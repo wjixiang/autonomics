@@ -17,7 +17,7 @@ pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
 pub static SYSTEM_SKILLS: &[SystemSkill] = &[
     SystemSkill {
         id: EVIDENCE_SKILL_ID,
-        version: "1.1.0",
+        version: "1.2.0",
         required_tools: &[
             "wiki_search",
             "wiki_get",
@@ -28,7 +28,7 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
     },
     SystemSkill {
         id: "autonomics-curation",
-        version: "1.0.0",
+        version: "1.1.0",
         required_tools: &[
             "wiki_search",
             "wiki_get",
@@ -107,6 +107,12 @@ pub(crate) fn package_markdown(id: &str, version: &str) -> Option<&'static str> 
         .or(match (id, version) {
             ("autonomics-evidence", "1.0.0") => Some(include_str!(
                 "../../managed-skills/autonomics-evidence/1.0.0.md"
+            )),
+            (EVIDENCE_SKILL_ID, "1.1.0") => Some(include_str!(
+                "../../managed-skills/autonomics-evidence/1.1.0.md"
+            )),
+            ("autonomics-curation", "1.0.0") => Some(include_str!(
+                "../../managed-skills/autonomics-curation/1.0.0.md"
             )),
             _ => None,
         })

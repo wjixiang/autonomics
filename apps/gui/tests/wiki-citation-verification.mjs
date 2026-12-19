@@ -113,7 +113,14 @@ try {
     pending_permissions: [],
     queued_prompts: [],
     stderr: [],
-    events: [],
+    events: [{
+      seq: 1,
+      session_id: "citation-session",
+      turn_id: "fixture-result",
+      kind: "assistant_message",
+      payload: { text: `I checked [[${title}]]. The field trial reported higher infiltration [@demo2025]. Unresolved key: \`missing2025\`.` },
+      created_at: now,
+    }],
   };
   const writes = [];
   let rejectCreation = true;
@@ -204,6 +211,14 @@ try {
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   await page.getByRole("tab", { name: session.title, exact: true }).waitFor();
+  const reply = page.locator(".md").filter({ hasText: "I checked" });
+  const wikiLink = reply.locator("a[href^='wiki:']", { hasText: title });
+  await wikiLink.waitFor();
+  assert.equal(decodeURIComponent(await wikiLink.getAttribute("href")), `wiki://${title}`);
+  const cite = reply.locator('a.md-citation[data-citekey="demo2025"]');
+  await cite.waitFor();
+  assert.equal(await cite.getAttribute("data-cite-number"), "1");
+  assert.equal(await reply.locator('a.md-citation[data-citekey="missing2025"]').count(), 0);
   assert.deepEqual(writes.map(({ path }) => path), ["/acp/sessions", "/acp/sessions", `/acp/sessions/${session.id}/prompt`]);
   const { workspace_id, harness_id, wiki_entry_id, research_task } = writes[1].body;
   assert.deepEqual(
