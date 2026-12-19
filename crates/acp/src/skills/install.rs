@@ -2208,39 +2208,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installs_embedded_evidence_and_preserves_local_edits() {
-        let fixture = Fixture::new();
-        let skill = &crate::skills::system::SYSTEM_SKILLS[0];
-        let mut request = fixture.request(
-            SkillInstallSource::System {
-                id: skill.id.into(),
-                version: skill.version.into(),
-            },
-            &["codex", "claude-code"],
-        );
-        request.scope = SkillScope::Workspace {
-            cwd: fixture.home(),
-        };
-        let outcome = install_skill(&request).await.unwrap();
-        assert_eq!(outcome.status, SkillInstallStatus::Installed);
-        assert_eq!(outcome.placements.len(), 2);
-        let markdown = outcome.canonical_path.join("SKILL.md");
-        assert_eq!(std::fs::read_to_string(&markdown).unwrap(), skill.markdown);
-        assert_eq!(
-            install_skill(&request).await.unwrap().status,
-            SkillInstallStatus::Unchanged
-        );
+    async fn installs_bundled_skills_and_preserves_local_edits() {
+        for skill in crate::skills::system::SYSTEM_SKILLS {
+            let fixture = Fixture::new();
+            let mut request = fixture.request(
+                SkillInstallSource::System {
+                    id: skill.id.into(),
+                    version: skill.version.into(),
+                },
+                &["codex", "claude-code"],
+            );
+            request.scope = SkillScope::Workspace {
+                cwd: fixture.home(),
+            };
+            let outcome = install_skill(&request).await.unwrap();
+            assert_eq!(outcome.status, SkillInstallStatus::Installed);
+            assert_eq!(outcome.placements.len(), 2);
+            let markdown = outcome.canonical_path.join("SKILL.md");
+            assert_eq!(std::fs::read_to_string(&markdown).unwrap(), skill.markdown);
+            assert_eq!(
+                install_skill(&request).await.unwrap().status,
+                SkillInstallStatus::Unchanged
+            );
 
-        std::fs::write(&markdown, "local edits").unwrap();
-        assert!(matches!(
-            install_skill(&request).await,
-            Err(AcpError::Conflict(_))
-        ));
-        assert_eq!(std::fs::read_to_string(markdown).unwrap(), "local edits");
-        assert_eq!(
-            list_installed(&request.ledger_dir).unwrap()[0].source,
-            request.source
-        );
+            std::fs::write(&markdown, "local edits").unwrap();
+            assert!(matches!(
+                install_skill(&request).await,
+                Err(AcpError::Conflict(_))
+            ));
+            assert_eq!(std::fs::read_to_string(markdown).unwrap(), "local edits");
+            assert_eq!(
+                list_installed(&request.ledger_dir).unwrap()[0].source,
+                request.source
+            );
+        }
     }
 
     fn is_link(path: &Path) -> bool {

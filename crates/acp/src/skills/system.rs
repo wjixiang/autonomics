@@ -14,17 +14,33 @@ pub struct SystemSkill {
 
 pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
 
-pub static SYSTEM_SKILLS: &[SystemSkill] = &[SystemSkill {
-    id: EVIDENCE_SKILL_ID,
-    version: "1.1.0",
-    required_tools: &[
-        "wiki_search",
-        "wiki_get",
-        "bib_resolve_citekeys",
-        "bib_get_article",
-    ],
-    markdown: include_str!("../../managed-skills/autonomics-evidence/SKILL.md"),
-}];
+pub static SYSTEM_SKILLS: &[SystemSkill] = &[
+    SystemSkill {
+        id: EVIDENCE_SKILL_ID,
+        version: "1.1.0",
+        required_tools: &[
+            "wiki_search",
+            "wiki_get",
+            "bib_resolve_citekeys",
+            "bib_get_article",
+        ],
+        markdown: include_str!("../../managed-skills/autonomics-evidence/SKILL.md"),
+    },
+    SystemSkill {
+        id: "autonomics-curation",
+        version: "1.0.0",
+        required_tools: &[
+            "wiki_search",
+            "wiki_get",
+            "literature_search",
+            "literature_import",
+            "bib_resolve_citekeys",
+            "bib_get_article",
+            "wiki_edit",
+        ],
+        markdown: include_str!("../../managed-skills/autonomics-curation/SKILL.md"),
+    },
+];
 
 /// Request to change a workspace's enabled harnesses or restore its last version.
 #[derive(serde::Deserialize)]
