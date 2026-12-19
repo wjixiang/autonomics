@@ -30,7 +30,7 @@ use crate::shared::BibShared;
 use crate::stored_files::{
     extracted_attachment_object_path, extracted_object_path, figure_object_path, literature_address,
 };
-use crate::zotero_extract::ZoteroExtractor;
+use crate::zotero_extract::RustPdfExtractor;
 use bib_types::FileFormat;
 
 /// How many extractions may run concurrently.
@@ -72,7 +72,7 @@ impl TextExtractor for DefaultExtractor {
 /// The process-wide extractor: Zotero SDT for PDF (via the bundled
 /// document-worker), built-in extraction for HTML/TXT.
 pub fn default_extractor() -> Arc<dyn TextExtractor> {
-    Arc::new(DefaultExtractor::new(Arc::new(ZoteroExtractor)))
+    Arc::new(DefaultExtractor::new(Arc::new(RustPdfExtractor)))
 }
 
 // ---------------------------------------------------------------------------

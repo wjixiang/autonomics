@@ -73,8 +73,7 @@ tar -xzf "$temporary_dir/$asset" -C "$temporary_dir"
 [[ -f "$temporary_dir/autonomics" ]] || die "archive does not contain autonomics"
 
 mkdir -p "$install_dir"
-# New releases include the pinned extraction engine and its own Node runtime.
-# Install the runtime before replacing the executable that will discover it.
+# Older release archives include a separate PDF extraction runtime.
 if [[ -d "$temporary_dir/zotero-extractor" ]]; then
   mkdir -p "$install_dir/zotero-extractor"
   cp -R "$temporary_dir/zotero-extractor/." "$install_dir/zotero-extractor/"

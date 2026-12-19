@@ -7,42 +7,20 @@ are independent of PDF zoom. The reading position and appearance survive
 reopening the document. Thumbnails and the page input navigate the source PDF's
 pages in both modes; the outline in Reading Mode comes from the SDT catalog.
 
-## Source analysis and port
+## Extraction and rendering
 
-This is a direct source port of the extraction chain that powers Zotero's
-Reading Mode, rather than an imitation based on the existing flattened text.
-Pinned upstream implementations are in `tools/zotero-extractor/vendor`:
-
-1. [document-worker getStructure](https://github.com/zotero/document-worker/blob/a8bab24c82a41435f125a17a4865951b74518117/src/pdf/index.js)
-   opens the original bytes with Zotero's PDF.js fork. Its custom PDF module
-   extracts characters, objects, font/line information and exact PDF geometry.
-2. [getFullStructure](https://github.com/zotero/document-worker/blob/a8bab24c82a41435f125a17a4865951b74518117/src/pdf/structure/structure.js)
-   runs the original ONNX block clusterer, repair model and classifier, then
-   Zotero's structure cleanup. Its SDT retains paragraph boundaries, headings,
-   lists, tables, notes, citations, excluded page furniture, outline and page
-   ranges. Paragraph part chains preserve text continued across columns/pages.
-3. [SDT fulltext projection](https://github.com/zotero/structured-document-text/blob/7963c11faac4595be3bbe86b7574704a22c67bed/src/fulltext.js)
-   produces the searchable text with paragraph separators. It is stored without
-   the old `split_whitespace().join(" ")` normalization.
-4. [Reader semantic renderer](https://github.com/zotero/reader/blob/4bfd82ee848e36e80aaff2a2c732615c89ad1e72/src/dom/sdt/lib/renderer.ts)
-   emits paragraphs, headings, lists, tables and stable block/text references.
-   The GUI uses this original renderer, including cross-page paragraph merging.
-5. [PDFPositionMapper](https://github.com/zotero/reader/blob/4bfd82ee848e36e80aaff2a2c732615c89ad1e72/src/common/sdt/pdf-position-mapper.ts)
-   maps semantic character ranges to original PDF character rectangles and back.
-   Reading Mode annotations use this source map; reflow screen rectangles are
-   never persisted as PDF coordinates.
-
-The original modules/models are unmodified. The added code supplies the Node
-host, Rust process/storage adapter, GUI controls, source-crop rendering and
-existing bibliography API integration. Version pins, notices and regeneration
-instructions are documented in [the extractor package](../tools/zotero-extractor/README.md).
+Autonomics extracts PDFs with the Rust backend and stores their text,
+figure links, and glyph coordinates as SDT. The GUI uses the vendored Zotero
+Reader renderer and position mapper for semantic reflow and selection.
+The pinned Zotero document worker supplies reference data for compatibility
+tests. Version pins and commands are in [the extractor package](../tools/zotero-extractor/README.md).
 
 ## Storage and migration
 
-New PDF uploads and re-extraction use Zotero SDT.
-The old local PDF text extractor and Tesseract OCR have been removed.
-If both PDF backends fail or yield no text, extraction is marked failed and the
-original file remains available for retry. HTML/TXT keep their built-in extraction. The complete SDT is stored separately from the searchable
+New PDF uploads and re-extraction use the Rust backend. When a PDF produces
+no usable text, extraction is marked failed and the original remains
+available for retry. HTML/TXT use their built-in extractors. The complete SDT
+is stored separately from the searchable
 text, under the attachment key:
 
 ```text
@@ -51,7 +29,7 @@ local://literature/{article}/attachments/{key}/extracted/fulltext.txt
 ```
 
 The cache envelope contains the original VFS path/hash and processor version.
-An attachment change or processor-version mismatch invalidates it. Deleting,
+An attachment change or unsupported processor version invalidates it. Existing supported Zotero caches remain readable and their source maps resolve quotes in Rust. Deleting,
 replacing or re-extracting an attachment removes the old semantic sidecar.
 A successful fallback without SDT also removes any stale source map.
 
@@ -90,10 +68,9 @@ copyable but cannot be highlighted through this API. Legacy highlights saved
 only in display coordinates are still displayed in the PDF; they are not
 invented as semantic Reading Mode positions.
 
-This port does not add a local OCR engine; missing structured text is reported rather than silently presenting
-flattened OCR output as Zotero SDT. Layout/model edge cases retain
-Zotero's own per-page degradation behavior. The full Zotero desktop note editor,
-EPUB/snapshot readers, read-aloud UI and split views are outside this PDF port.
+Reading Mode requires a structured source map. PDFs that require OCR report
+a conversion failure when no structured text can be extracted. Figure grouping
+and caption association use page geometry and can vary on unusual layouts.
 
 ## Verification
 
@@ -101,7 +78,7 @@ EPUB/snapshot readers, read-aloud UI and split views are outside this PDF port.
   reference links/lists, cross-page notes/paragraphs, printed contents, real
   scientific figures/tables and cross-page column-width variation.
 - Vendored source/model checksums; malformed-PDF failure.
-- Rust process tests with actual Node/ONNX extraction; paragraph/anchor retention.
+- Rust extraction tests for text, source mapping, PNG output, and cached Zotero anchors.
 - Rust storage/API tests for source/version invalidation and attachment cleanup.
 - Chromium tests using real extraction output: semantic layout, appearance,
   exact source-map highlight coordinates, mode toggles, location restoration,

@@ -66,7 +66,7 @@ pub mod unified_search;
 pub mod unified_tools;
 pub mod zotero_extract;
 pub mod zotero_model;
-pub use zotero_extract::ZoteroExtractor;
+pub use zotero_extract::{RustPdfExtractor, ZoteroExtractor};
 
 pub use bib_base::{BibBase, SearchEngineMode};
 pub use error::{Error, Result};

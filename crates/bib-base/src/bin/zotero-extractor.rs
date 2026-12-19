@@ -1,7 +1,7 @@
 use std::io::{self, Read};
 
 use base64::Engine as _;
-use bib_base::ZoteroExtractor;
+use bib_base::RustPdfExtractor;
 use serde_json::json;
 
 const MAX_INPUT_BYTES: u64 = 128 * 1024 * 1024;
@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if pdf.len() as u64 > MAX_INPUT_BYTES {
         return Err("PDF exceeds the input limit".into());
     }
-    let result = ZoteroExtractor::extract_native(pdf).await?;
+    let result = RustPdfExtractor::extract_native(pdf).await?;
     let images: Vec<_> = result
         .images
         .into_iter()

@@ -79,5 +79,5 @@ Opening Reading Mode generates a missing source map.
 The PDF reader also resolves older agent notes with `space:"char"` in memory
 when loading them, preserving their comment and tags. Failed legacy positioning
 is shown in the reader status instead of painting character offsets as page
-coordinates. Regenerate the host mapper with
+coordinates. Rust resolves server-side notes from both current and cached Zotero source maps. Regenerate the browser mapper with
 `node tools/zotero-extractor/build-anchor.mjs` after updating pinned Zotero code.

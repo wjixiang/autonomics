@@ -16,10 +16,6 @@ const MAX_GLYPHS: usize = 1_000_000;
 const MAX_IMAGE_TOTAL: usize = 32 * 1024 * 1024;
 type Rect = [f32; 4];
 
-pub(super) fn enabled() -> bool {
-    std::env::var_os("ZOTERO_EXTRACTOR_BACKEND").is_some_and(|value| value == "rust")
-}
-
 pub(super) fn is_native(document: &Value) -> bool {
     matches!(
         document
@@ -286,181 +282,9 @@ fn extract_pdf(bytes: Vec<u8>, export_images: bool) -> Result<ExtractedText> {
     })
 }
 
-#[derive(Clone, Copy)]
-struct Point {
-    block: usize,
-    leaf: usize,
-    offset: u32,
-    // Only non-whitespace characters participate in SDT text maps.
-    glyph: Option<usize>,
-}
-
-fn anchor_error(message: &str) -> Error {
-    Error::Anchor(message.into())
-}
-
-pub(super) fn anchor(document: &Value, quote: &str) -> Result<super::PdfQuoteGeometry> {
-    let missing = || anchor_error("PDF source map has no geometry for this quote");
-    let blocks = document["content"].as_array().ok_or_else(missing)?;
-    let mut text = String::new();
-    let mut points = Vec::new();
-    for (block, node) in blocks.iter().enumerate() {
-        let Some(leaves) = node["content"].as_array() else {
-            continue;
-        };
-        if !text.is_empty() && !text.ends_with(' ') {
-            points.push((text.len(), None));
-            text.push(' ');
-        }
-        for (leaf, node) in leaves.iter().enumerate() {
-            let Some(value) = node["text"].as_str() else {
-                continue;
-            };
-            let mut offset = 0;
-            let mut glyph = 0;
-            for ch in value.chars() {
-                let whitespace = ch.is_whitespace();
-                if !whitespace || !text.ends_with(' ') {
-                    points.push((
-                        text.len(),
-                        Some(Point {
-                            block,
-                            leaf,
-                            offset,
-                            glyph: (!whitespace).then_some(glyph),
-                        }),
-                    ));
-                    text.push(if whitespace { ' ' } else { ch });
-                }
-                offset += ch.len_utf16() as u32;
-                if !whitespace {
-                    glyph += ch.len_utf16();
-                }
-            }
-        }
-    }
-    let needle = quote.split_whitespace().collect::<Vec<_>>().join(" ");
-    let Some(start) = text.find(&needle).filter(|_| !needle.is_empty()) else {
-        return Err(anchor_error(
-            "quote cannot be mapped to PDF text; choose a shorter verbatim quote",
-        ));
-    };
-    let next = start + needle.chars().next().expect("nonempty quote").len_utf8();
-    if text[next..].contains(&needle) {
-        return Err(anchor_error(
-            "quote is ambiguous in PDF text; include more surrounding text",
-        ));
-    }
-    let begin = points.partition_point(|(byte, _)| *byte < start);
-    let end = points.partition_point(|(byte, _)| *byte < start + needle.len());
-    let first = points[begin].1.ok_or_else(missing)?;
-    let last = points[end - 1].1.ok_or_else(missing)?;
-    let mut page = None;
-    let mut rects = Vec::new();
-    let selected: Vec<_> = points[begin..end]
-        .iter()
-        .filter_map(|(_, point)| point.filter(|point| point.glyph.is_some()))
-        .collect();
-    for group in selected.chunk_by(|a, b| a.block == b.block && a.leaf == b.leaf) {
-        let first = group[0];
-        let leaf = &blocks[first.block]["content"][first.leaf];
-        let map: Vec<Vec<Value>> = serde_json::from_str(
-            leaf.pointer("/anchor/textMap")
-                .and_then(Value::as_str)
-                .ok_or_else(missing)?,
-        )?;
-        let run = map
-            .first()
-            .filter(|run| run.len() >= 7)
-            .ok_or_else(missing)?;
-        let run_page = run[1].as_u64().ok_or_else(missing)? as usize;
-        if page.replace(run_page).is_some_and(|page| page != run_page) {
-            return Err(anchor_error(
-                "quote spans multiple PDF pages; split it into one note per page",
-            ));
-        }
-        let mut cursor = run[2].as_f64().ok_or_else(missing)?;
-        let low = run[3].as_f64().ok_or_else(missing)?;
-        let high = run[5].as_f64().ok_or_else(missing)?;
-        let mut bounds: Option<(f64, f64)> = None;
-        let from = first.glyph.ok_or_else(missing)?;
-        let through = group
-            .last()
-            .and_then(|point| point.glyph)
-            .ok_or_else(missing)?;
-        if through >= run.len() - 6 {
-            return Err(missing());
-        }
-        for (index, item) in run[6..].iter().enumerate().take(through + 1) {
-            let delta = item[0].as_f64().ok_or_else(missing)?;
-            let width = item[1].as_f64().ok_or_else(missing)?;
-            let left = cursor + delta;
-            cursor = left + width;
-            if index >= from {
-                bounds = Some(bounds.map_or((left, cursor), |(l, r)| (l.min(left), r.max(cursor))));
-            }
-        }
-        let (left, right) = bounds.ok_or_else(missing)?;
-        let [x0, y0, x1, y1]: [f64; 4] =
-            serde_json::from_value(document["catalog"]["pages"][run_page]["viewRect"].clone())?;
-        let width = x1 - x0;
-        let height = y1 - y0;
-        let normalized = [
-            (left - x0) / width,
-            (low - y0) / height,
-            (right - x0) / width,
-            (high - y0) / height,
-        ];
-        if normalized
-            .iter()
-            .any(|v| !v.is_finite() || *v < -0.00001 || *v > 1.00001)
-        {
-            return Err(missing());
-        }
-        let [l, b, r, t] = normalized.map(|value| value.clamp(0.0, 1.0));
-        if l >= r || b >= t {
-            return Err(missing());
-        }
-        rects.push(bib_types::AnnotationRect {
-            left: l,
-            top: b,
-            width: r - l,
-            height: t - b,
-            space: Some("pdf".into()),
-            text_range: None,
-            anchor: None,
-        });
-    }
-    let source_hash = document
-        .pointer("/metadata/source/hash")
-        .and_then(Value::as_str)
-        .ok_or_else(missing)?;
-    let last_width = needle
-        .chars()
-        .next_back()
-        .expect("nonempty quote")
-        .len_utf16() as u32;
-    rects.first_mut().ok_or_else(missing)?.text_range = Some(bib_types::AnnotationTextRange {
-        source_hash: source_hash.into(),
-        start: vec![first.block as u32, first.leaf as u32, first.offset],
-        end: vec![
-            last.block as u32,
-            last.leaf as u32,
-            last.offset + last_width,
-        ],
-        quote: quote.into(),
-    });
-    let page = page
-        .and_then(|page| u32::try_from(page).ok())
-        .ok_or_else(missing)?;
-    Ok(super::PdfQuoteGeometry {
-        page: page + 1,
-        rects,
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::anchor::resolve as anchor;
     use super::*;
 
     #[tokio::test]
@@ -468,7 +292,7 @@ mod tests {
         let bytes = include_bytes!(
             "../../../../tools/zotero-extractor/test/fixtures/synthetic-list-links.pdf"
         );
-        let output = super::super::ZoteroExtractor::extract_native(bytes.to_vec())
+        let output = super::super::RustPdfExtractor::extract_native(bytes.to_vec())
             .await
             .unwrap();
         assert_eq!(output.extractor, NAME);

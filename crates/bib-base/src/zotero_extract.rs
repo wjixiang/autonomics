@@ -1,103 +1,26 @@
 //! SDT extraction, quote anchoring, and persistence.
-//! The default JavaScript host and models live in `tools/zotero-extractor`, separately
-//! licensed and pinned to upstream commits. PDF bytes travel over stdin; no
-//! uploaded path or filename is interpreted as a command argument.
-//!
-//! Besides the plain-text projection and the SDT structure, the host exports
-//! every non-excluded image block as a PNG (named `z-<content hash>.png` and
-//! linked from the node via `imageRef`) so figures live in the VFS next to
-//! the extracted text and are served by the same route.
-use crate::LiteratureFiles;
-use std::path::PathBuf;
-use std::process::Stdio;
-use std::time::Duration;
+//! The Rust extractor produces a text projection, SDT source maps, and
+//! content-addressed PNGs stored alongside the attachment.
 
 use async_trait::async_trait;
-use base64::Engine as _;
-use bib_types::{FileFormat, TextFormat};
-use serde::Deserialize;
+use bib_types::FileFormat;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
 
-use crate::extract::{ExtractedImage, MAX_EXTRACTED_IMAGES, MAX_IMAGE_BYTES};
 use crate::stored_files::{
     attachment_figure_object_path, figure_object_path, sanitize_figure_name,
 };
-use crate::{Error, ExtractedText, Result, TextExtractor};
+use crate::{Error, ExtractedText, LiteratureFiles, Result, TextExtractor};
 
+mod anchor;
 mod native;
 
-const MAX_OUTPUT: u64 = 128 * 1024 * 1024;
-const MAX_DIAGNOSTICS: u64 = 256 * 1024;
-
 #[derive(Default)]
-pub struct ZoteroExtractor;
+pub struct RustPdfExtractor;
 
-#[derive(Deserialize)]
-struct Output {
-    text: String,
-    structure: Value,
-    /// Host-extension figure payloads (base64 PNG). Absent in older hosts.
-    #[serde(default)]
-    images: Vec<OutputImage>,
-}
+pub use RustPdfExtractor as ZoteroExtractor;
 
-#[derive(Deserialize)]
-struct OutputImage {
-    name: String,
-    /// Base64-encoded PNG bytes.
-    data: String,
-}
-
-/// Decode and bound-check the host's figure payloads against the shared
-/// extractor limits. Invalid or oversized entries are skipped with a warning
-/// rather than failing the whole extraction.
-fn decode_output_images(images: Vec<OutputImage>) -> Vec<ExtractedImage> {
-    let mut decoded = Vec::with_capacity(images.len().min(MAX_EXTRACTED_IMAGES));
-    for image in &images {
-        if decoded.len() >= MAX_EXTRACTED_IMAGES {
-            tracing::warn!(
-                count = images.len(),
-                "Zotero host returned more than {MAX_EXTRACTED_IMAGES} figures; keeping the first ones"
-            );
-            break;
-        }
-        // Strict: the host only produces already-sanitized names, so accept
-        // nothing that normalization would rewrite (e.g. `../escape.png`).
-        let Some(name) = sanitize_figure_name(&image.name).filter(|name| name == &image.name)
-        else {
-            tracing::warn!(name = %image.name, "Zotero figure has unsafe name; skipping");
-            continue;
-        };
-        let data = match base64::engine::general_purpose::STANDARD.decode(&image.data) {
-            Ok(data) => data,
-            Err(error) => {
-                tracing::warn!(name = %name, error = %error, "Zotero figure is not valid base64; skipping");
-                continue;
-            }
-        };
-        if data.len() > MAX_IMAGE_BYTES {
-            tracing::warn!(
-                name = %name,
-                bytes = data.len(),
-                "Zotero figure exceeds {MAX_IMAGE_BYTES} bytes; skipping"
-            );
-            continue;
-        }
-        if decoded
-            .iter()
-            .any(|existing: &ExtractedImage| existing.name == name)
-        {
-            continue;
-        }
-        decoded.push(ExtractedImage { name, data });
-    }
-    decoded
-}
-
-impl ZoteroExtractor {
-    /// Extract a PDF through the Rust backend regardless of runtime configuration.
+impl RustPdfExtractor {
+    /// Extract an owned PDF on a bounded blocking worker.
     pub async fn extract_native(bytes: Vec<u8>) -> Result<ExtractedText> {
         // The blocking worker keeps its permit even if its caller is dropped.
         static RUNNERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -112,24 +35,8 @@ impl ZoteroExtractor {
         .await
         .map_err(|error| Error::Unknown(format!("Rust PDF worker failed: {error}")))?
     }
-
-    fn entrypoint() -> PathBuf {
-        if let Some(path) = std::env::var_os("ZOTERO_EXTRACTOR_PATH") {
-            return PathBuf::from(path);
-        }
-        if let Ok(executable) = std::env::current_exe() {
-            if let Some(parent) = executable.parent() {
-                let packaged = parent.join("zotero-extractor/extract.mjs");
-                if packaged.is_file() {
-                    return packaged;
-                }
-            }
-        }
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/zotero-extractor/extract.mjs")
-    }
 }
 
-#[derive(Deserialize)]
 pub(crate) struct PdfQuoteGeometry {
     pub page: u32,
     pub rects: Vec<crate::types::AnnotationRect>,
@@ -168,199 +75,23 @@ pub(crate) async fn anchor_pdf_quote(
             "PDF source map is stale; re-extract the attachment before retrying".into(),
         ));
     }
-    if native::is_native(&cache.structure) {
-        return native::anchor(&cache.structure, quote);
-    }
-    let script = ZoteroExtractor::entrypoint().with_file_name("anchor.mjs");
-    let bundled_node = script.with_file_name("node");
-    let node = std::env::var_os("ZOTERO_NODE").unwrap_or_else(|| {
-        if bundled_node.is_file() {
-            bundled_node.into_os_string()
-        } else {
-            "node".into()
-        }
-    });
-    let mut child = Command::new(node)
-        .arg(script)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| Error::Anchor(format!("cannot start PDF anchor resolver: {error}")))?;
-    let payload =
-        serde_json::to_vec(&serde_json::json!({"structure": cache.structure, "quote": quote}))?;
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let operation = async move {
-        let write = async move {
-            stdin.write_all(&payload).await?;
-            drop(stdin);
-            std::io::Result::Ok(())
-        };
-        let (write, output) = tokio::join!(write, child.wait_with_output());
-        write?;
-        output
-    };
-    let output = tokio::time::timeout(Duration::from_secs(30), operation)
+    let quote = quote.to_owned();
+    tokio::task::spawn_blocking(move || anchor::resolve(&cache.structure, &quote))
         .await
-        .map_err(|_| Error::Anchor("PDF anchor resolver timed out".into()))??;
-    if !output.status.success() {
-        return Err(Error::Anchor(
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ));
-    }
-    let geometry: PdfQuoteGeometry = serde_json::from_slice(&output.stdout)?;
-    if geometry.page == 0 || geometry.rects.is_empty() {
-        return Err(Error::Anchor(
-            "PDF anchor resolver returned no page geometry".into(),
-        ));
-    }
-    Ok(geometry)
+        .map_err(|error| Error::Anchor(format!("PDF quote resolver failed: {error}")))?
 }
 
 #[async_trait]
-impl TextExtractor for ZoteroExtractor {
+impl TextExtractor for RustPdfExtractor {
     fn name(&self) -> &'static str {
-        if native::enabled() {
-            native::NAME
-        } else {
-            "zotero-sdt"
-        }
+        native::NAME
     }
 
     async fn extract(&self, content: &[u8], format: FileFormat) -> Result<ExtractedText> {
         if format != FileFormat::Pdf {
-            return Err(Error::Unknown("Zotero SDT extraction expects a PDF".into()));
+            return Err(Error::Unknown("Rust PDF extraction expects a PDF".into()));
         }
-        if native::enabled() {
-            return Self::extract_native(content.to_vec()).await;
-        }
-        let entrypoint = Self::entrypoint();
-        let bundled_node = entrypoint.parent().map(|parent| parent.join("node"));
-        let node = std::env::var_os("ZOTERO_NODE").unwrap_or_else(|| {
-            bundled_node
-                .filter(|path| path.is_file())
-                .map(PathBuf::into_os_string)
-                .unwrap_or_else(|| "node".into())
-        });
-        let mut child = Command::new(node)
-            .arg(&entrypoint)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| Error::Unknown(format!(
-                "cannot start Zotero extractor ({}): {error}; install Node >=22 and run npm ci in tools/zotero-extractor",
-                entrypoint.display()
-            )))?;
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        let mut stdout = child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(MAX_OUTPUT + 1);
-        let mut stderr = child
-            .stderr
-            .take()
-            .expect("piped stderr")
-            .take(MAX_DIAGNOSTICS + 1);
-        let operation = async {
-            let write = async move {
-                stdin.write_all(content).await?;
-                drop(stdin);
-                std::io::Result::Ok(())
-            };
-            let read_out = async {
-                let mut bytes = Vec::new();
-                stdout.read_to_end(&mut bytes).await?;
-                std::io::Result::Ok(bytes)
-            };
-            let read_err = async {
-                let mut bytes = Vec::new();
-                stderr.read_to_end(&mut bytes).await?;
-                std::io::Result::Ok(bytes)
-            };
-            // Drain both output streams while writing so large documents cannot
-            // deadlock on full pipes. join! retains diagnostics on early exits.
-            tokio::join!(write, read_out, read_err, child.wait())
-        };
-        let (write, output, diagnostics, status) =
-            tokio::time::timeout(Duration::from_secs(180), operation)
-                .await
-                .map_err(|_| {
-                    Error::Unknown("Zotero extraction timed out after 180 seconds".into())
-                })?;
-        let output =
-            output.map_err(|error| Error::Unknown(format!("reading Zotero output: {error}")))?;
-        let diagnostics = diagnostics.unwrap_or_default();
-        let status = status
-            .map_err(|error| Error::Unknown(format!("waiting for Zotero extractor: {error}")))?;
-        if !status.success() {
-            let tail = diagnostics.len().saturating_sub(8192);
-            return Err(Error::Unknown(format!(
-                "Zotero extraction failed ({status}): {}",
-                String::from_utf8_lossy(&diagnostics[tail..])
-            )));
-        }
-        write.map_err(|error| Error::Unknown(format!("sending PDF to Zotero: {error}")))?;
-        if output.len() as u64 > MAX_OUTPUT || diagnostics.len() as u64 > MAX_DIAGNOSTICS {
-            return Err(Error::Unknown(
-                "Zotero output exceeded the extraction limit".into(),
-            ));
-        }
-        let result: Output = serde_json::from_slice(&output).map_err(|error| {
-            Error::Unknown(format!("invalid Zotero extraction response: {error}"))
-        })?;
-        if result
-            .structure
-            .pointer("/metadata/processor/type")
-            .and_then(Value::as_str)
-            != Some("pdf")
-            || !result.structure.get("content").is_some_and(Value::is_array)
-            || !result
-                .structure
-                .pointer("/catalog/pages")
-                .is_some_and(Value::is_array)
-        {
-            return Err(Error::Unknown(
-                "Zotero returned an invalid SDT document".into(),
-            ));
-        }
-        let images = decode_output_images(result.images);
-        let mut text = result.text;
-        append_figure_index(&mut text, &result.structure, &images);
-        Ok(ExtractedText {
-            text,
-            format: TextFormat::Plain,
-            extractor: self.name(),
-            images,
-            structure: Some(result.structure),
-        })
-    }
-}
-
-// Zotero's plain projection omits image blocks. Keep the upstream text intact
-// and append a page-indexed list of the payloads that survived decoding.
-fn append_figure_index(text: &mut String, node: &Value, images: &[ExtractedImage]) {
-    if images.is_empty() {
-        return;
-    }
-    if node["type"] == "image"
-        && let Some(name) = node["imageRef"].as_str()
-        && images.iter().any(|image| image.name == name)
-        && let Some(page) = node["anchor"]["pageRects"][0][0].as_u64()
-        && let Some(number) = page.checked_add(1)
-    {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str(&format!("![PDF page {number}](images/{name})"));
-    }
-    if let Some(children) = node["content"].as_array() {
-        for child in children {
-            append_figure_index(text, child, images);
-        }
+        Self::extract_native(content.to_vec()).await
     }
 }
 
@@ -602,7 +333,7 @@ pub async fn structured_fulltext(
     let bytes = crate::extraction::read_full(storage, &original)
         .await
         .map_err(|error| Error::Unknown(format!("reading PDF original: {error}")))?;
-    let mut extracted = ZoteroExtractor.extract(&bytes, FileFormat::Pdf).await?;
+    let mut extracted = RustPdfExtractor.extract(&bytes, FileFormat::Pdf).await?;
     // A replacement during extraction must not receive the old PDF's source map.
     let current = match key.as_deref() {
         Some(key) => shared.bib.get_attachment_fulltext(article_id, key).await?,
@@ -681,16 +412,15 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    #[ignore = "requires Node >=22 and npm ci in tools/zotero-extractor"]
-    async fn zotero_process_preserves_paragraphs_and_pdf_anchors() {
+    async fn rust_extractor_preserves_paragraphs_and_pdf_anchors() {
         let bytes = include_bytes!(
             "../../../tools/zotero-extractor/test/fixtures/synthetic-list-links.pdf"
         );
-        let result = ZoteroExtractor
+        let result = RustPdfExtractor
             .extract(bytes, FileFormat::Pdf)
             .await
             .unwrap();
-        assert_eq!(result.extractor, "zotero-sdt");
+        assert_eq!(result.extractor, "rust-sdt");
         assert!(
             result
                 .text
@@ -698,18 +428,20 @@ mod tests {
         );
         let structure = result.structure.unwrap();
         assert_eq!(structure["schemaVersion"], "1.2.0");
-        assert_eq!(structure["metadata"]["processor"]["version"], 15);
+        assert_eq!(
+            structure["metadata"]["processor"]["version"],
+            native::VERSION
+        );
         assert!(structure["content"][1]["anchor"]["pageRects"].is_array());
         assert!(structure["content"][1]["content"][0]["anchor"]["textMap"].is_string());
     }
 
     #[tokio::test]
-    #[ignore = "requires Node >=22 and npm ci in tools/zotero-extractor"]
-    async fn zotero_process_exports_figure_images_for_image_blocks() {
+    async fn rust_extractor_exports_figure_images_for_image_blocks() {
         let bytes = include_bytes!(
             "../../../tools/zotero-extractor/test/fixtures/paint-scene-pathologies.pdf"
         );
-        let result = ZoteroExtractor
+        let result = RustPdfExtractor
             .extract(bytes, FileFormat::Pdf)
             .await
             .unwrap();
@@ -743,48 +475,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires Node >=22 and npm ci in tools/zotero-extractor"]
-    async fn zotero_process_reports_malformed_pdf_without_hanging_on_stdin() {
-        let error = ZoteroExtractor
+    async fn rust_extractor_reports_malformed_pdf() {
+        let error = RustPdfExtractor
             .extract(b"not a PDF", FileFormat::Pdf)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("Zotero extraction failed"));
-    }
-
-    fn output_image(name: &str, data: &[u8]) -> OutputImage {
-        OutputImage {
-            name: name.to_owned(),
-            data: base64::engine::general_purpose::STANDARD.encode(data),
-        }
-    }
-
-    #[test]
-    fn decode_output_images_validates_names_and_base64() {
-        let png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-        let images = decode_output_images(vec![
-            output_image("z-abc123.png", &png),
-            output_image("z-abc123.png", &png), // duplicate: deduped
-            output_image("../escape.png", &png), // traversal: skipped
-            OutputImage {
-                name: "z-bad.png".into(),
-                data: "not base64!!".into(), // invalid: skipped
-            },
-        ]);
-        assert_eq!(images.len(), 1);
-        assert_eq!(images[0].name, "z-abc123.png");
-        assert_eq!(images[0].data, png.to_vec());
-    }
-
-    #[test]
-    fn decode_output_images_enforces_count_cap() {
-        let png = vec![1u8, 2, 3];
-        let images = decode_output_images(
-            (0..(crate::extract::MAX_EXTRACTED_IMAGES + 5))
-                .map(|i| output_image(&format!("z-{i:03}.png"), &png))
-                .collect(),
-        );
-        assert_eq!(images.len(), crate::extract::MAX_EXTRACTED_IMAGES);
+        assert!(error.to_string().contains("Rust PDF extraction failed"));
     }
 
     #[test]

@@ -1791,7 +1791,6 @@ async fn bib_structured_fulltext_cache_is_attachment_scoped_and_invalidated_on_r
 }
 
 #[tokio::test]
-#[ignore = "requires Node >=22 and npm ci in tools/zotero-extractor"]
 async fn bib_zotero_migrates_flattened_text_on_reading_mode_open() {
     use bib_types::{Article, FileFormat, FullText, FullTextSource};
     let (app, shared, _directory) = build_app_with_files().await;
@@ -1848,7 +1847,7 @@ async fn bib_zotero_migrates_flattened_text_on_reading_mode_open() {
     let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(body["structure"]["content"][1]["type"], "paragraph");
     let fulltext = shared.bib.get_fulltext(id).await.unwrap().unwrap();
-    assert_eq!(fulltext.extracted_by.as_deref(), Some("zotero-sdt"));
+    assert_eq!(fulltext.extracted_by.as_deref(), Some("rust-sdt"));
     assert!(
         fulltext
             .text_content

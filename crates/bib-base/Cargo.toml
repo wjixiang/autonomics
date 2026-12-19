@@ -19,7 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 chrono = { workspace = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio.workspace = true
 
 # Unified query layer
 eutils = { path = "../eutils" }
