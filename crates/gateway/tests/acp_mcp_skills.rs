@@ -285,14 +285,22 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
     .unwrap();
 
     let workspace = tempfile::tempdir().unwrap();
+    let install = json!({
+        "source": { "local_dir": { "path": pkg_dir } },
+        "providers": ["codex", "claude-code"],
+        "copies": false
+    });
+    let mut workspace_install = install.clone();
+    workspace_install["scope"] = json!({ "workspace": { "cwd": workspace.path() } });
+    let install_url = format!("{base}/acp/skills/install");
+    expect_json(
+        client.post(&install_url).json(&workspace_install),
+        reqwest::StatusCode::BAD_REQUEST,
+    )
+    .await;
     let install_resp = client
-        .post(format!("{base}/acp/skills/install"))
-        .json(&json!({
-            "source": { "local_dir": { "path": pkg_dir.display().to_string() } },
-            "scope": { "workspace": { "cwd": workspace.path().display().to_string() } },
-            "providers": ["codex", "claude-code"],
-            "copies": false
-        }))
+        .post(&install_url)
+        .json(&install)
         .send()
         .await
         .unwrap();
@@ -301,15 +309,9 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
     assert_eq!(installed["name"], "demo-bio-skill");
     assert_eq!(installed["status"], "installed");
 
-    // Scan workspace skills -> demo-bio-skill appears and is visible to codex & claude-code.
+    // Skills discovered from the user's home are visible to the configured harnesses.
     let scanned: Value = client
-        .get(format!(
-            "{base}/acp/skills?cwd={}&refresh=true",
-            percent_encoding::utf8_percent_encode(
-                &workspace.path().display().to_string(),
-                percent_encoding::NON_ALPHANUMERIC
-            )
-        ))
+        .get(format!("{base}/acp/skills?refresh=true"))
         .send()
         .await
         .unwrap()
@@ -331,13 +333,18 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
     assert!(visible.contains(&"codex"), "visible_to: {visible:?}");
     assert!(visible.contains(&"claude-code"), "visible_to: {visible:?}");
 
-    // Uninstall removes it cleanly.
-    let uninstall_resp = client
-        .post(format!("{base}/acp/skills/uninstall"))
-        .json(&json!({
+    let uninstall_url = format!("{base}/acp/skills/uninstall");
+    expect_json(
+        client.post(&uninstall_url).json(&json!({
             "name": "demo-bio-skill",
-            "scope": { "workspace": { "cwd": workspace.path().display().to_string() } }
-        }))
+            "scope": { "workspace": { "cwd": workspace.path() } }
+        })),
+        reqwest::StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let uninstall_resp = client
+        .post(&uninstall_url)
+        .json(&json!({ "name": "demo-bio-skill" }))
         .send()
         .await
         .unwrap();
@@ -471,7 +478,10 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
     .await;
     let workspace_id = workspace["id"].as_str().unwrap();
     let root = std::path::Path::new(workspace["root_path"].as_str().unwrap());
-    let skill_file = root.join(".agents/skills/autonomics-evidence/SKILL.md");
+    let skill_file = daemon
+        .acp
+        .home_dir()
+        .join(".agents/skills/autonomics-evidence/SKILL.md");
     let script = r#"
         IFS= read -r initialize
         printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true},"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
@@ -553,7 +563,7 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
     let no_http_id = no_http_harness["id"].as_str().unwrap();
     expect_json(
         client
-            .put(format!("{base}/workspaces/{workspace_id}/system-skills"))
+            .put(format!("{base}/skills/system/global"))
             .bearer_auth(&daemon.token)
             .json(&json!({
                 "action": "set",

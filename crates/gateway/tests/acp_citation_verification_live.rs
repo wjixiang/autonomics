@@ -113,9 +113,7 @@ async fn wiki_citation_verification_with_real_acp() {
     let workspace_id = workspace["id"].as_str().expect("created workspace id");
     response_json(
         client
-            .put(format!(
-                "{base}/acp/workspaces/{workspace_id}/system-skills"
-            ))
+            .put(format!("{base}/acp/skills/system/global"))
             .bearer_auth(&daemon.token)
             .json(&json!({
                 "skill_id": "autonomics-evidence",

@@ -311,7 +311,9 @@ async fn start_model_gateway(
     let token = uuid::Uuid::new_v4().simple().to_string();
     let addr_slot: Arc<ArcSwapOption<String>> = Arc::new(ArcSwapOption::default());
     let acp_storage = acp::AcpStorage::open(&config.acp_db_path).await.unwrap();
-    let acp_manager = acp::AcpManager::with_state_dir(
+    let acp_home = root.join("acp-home");
+    std::fs::create_dir_all(&acp_home).unwrap();
+    let acp_manager = acp::AcpManager::with_state_dir_and_home(
         acp_storage,
         config.data_dir.clone(),
         config.data_dir.join("acp-state"),
@@ -319,6 +321,8 @@ async fn start_model_gateway(
             addr: addr_slot.clone(),
             bearer_token: token.clone(),
         }),
+        acp_home,
+        Default::default(),
     )
     .await
     .unwrap();

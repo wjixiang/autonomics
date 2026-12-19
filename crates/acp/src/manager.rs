@@ -418,6 +418,7 @@ pub struct AcpManager {
     default_cwd: PathBuf,
     state_dir: PathBuf,
     home_dir: PathBuf,
+    skill_env: BTreeMap<String, String>,
     mcp: Option<McpEndpointConfig>,
     host_mcp: Arc<HostMcp>,
     relay: Arc<Relay>,
@@ -455,9 +456,28 @@ impl AcpManager {
         state_dir: PathBuf,
         mcp: Option<McpEndpointConfig>,
     ) -> Result<Arc<Self>> {
+        Self::with_state_dir_and_home(
+            storage,
+            default_cwd,
+            state_dir,
+            mcp,
+            resolve_home_dir(),
+            std::env::vars().collect(),
+        )
+        .await
+    }
+
+    /// Create a manager with explicit paths and environment for skill discovery and placement.
+    pub async fn with_state_dir_and_home(
+        storage: AcpStorage,
+        default_cwd: PathBuf,
+        state_dir: PathBuf,
+        mcp: Option<McpEndpointConfig>,
+        home_dir: PathBuf,
+        skill_env: BTreeMap<String, String>,
+    ) -> Result<Arc<Self>> {
         storage.reset_transient_statuses().await?;
         let storage = Arc::new(storage);
-        let home_dir = resolve_home_dir();
         let mcp_dir = state_dir.join("mcp");
         let skills_dir = state_dir.join("skills");
         let _ = std::fs::create_dir_all(&mcp_dir);
@@ -510,6 +530,7 @@ impl AcpManager {
             default_cwd,
             state_dir: state_dir.clone(),
             home_dir,
+            skill_env,
             mcp,
             host_mcp,
             relay,
@@ -4411,7 +4432,7 @@ impl AcpManager {
         let req = SkillScanRequest {
             home: self.home_dir.clone(),
             cwd: cwd.map(Path::to_path_buf),
-            env: std::env::vars().collect(),
+            env: self.skill_env.clone(),
             extra_roots,
             presets,
         };
@@ -4467,50 +4488,31 @@ impl AcpManager {
                 ));
             }
         };
-        let skills = self.system_skill_install(Some(workspace_id)).await?;
-        if !same_directory(cwd, &skills.root.to_string_lossy()) {
+        let workspace = self.workspaces.get(workspace_id).await?;
+        if workspace.archived || workspace.kind != crate::workspace::WorkspaceKind::Managed {
+            return Err(AcpError::InvalidConfig(
+                "Citation verification requires an active managed workspace".into(),
+            ));
+        }
+        if !same_directory(cwd, &workspace.root_path) {
             return Err(AcpError::Conflict(
                 "The session no longer runs in its managed workspace".into(),
             ));
         }
-        skills
-            .verify_binding(
-                self.global_system_skill_install(),
-                EVIDENCE_SKILL_ID,
-                harness.id.clone(),
-                provider,
-            )
+        self.global_system_skill_install()
+            .verify_binding(EVIDENCE_SKILL_ID, harness.id.clone(), provider)
             .await
     }
 
     fn global_system_skill_install(&self) -> SystemSkillInstall {
         SystemSkillInstall {
-            workspace_id: None,
             root: self.home_dir.clone(),
             ledger_dir: self.state_dir.join("skills"),
             provider_roots: resolve_environment_skill_provider_roots(
                 &self.home_dir,
-                &std::env::vars().collect(),
+                &self.skill_env,
             ),
         }
-    }
-
-    async fn system_skill_install(&self, workspace_id: Option<&str>) -> Result<SystemSkillInstall> {
-        let Some(workspace_id) = workspace_id else {
-            return Ok(self.global_system_skill_install());
-        };
-        let workspace = self.workspaces.get(workspace_id).await?;
-        if workspace.archived || workspace.kind != crate::workspace::WorkspaceKind::Managed {
-            return Err(AcpError::InvalidConfig(
-                "Expected an active managed workspace".into(),
-            ));
-        }
-        Ok(SystemSkillInstall {
-            workspace_id: Some(workspace.id),
-            root: workspace.root_path.into(),
-            ledger_dir: self.state_dir.join("skills"),
-            provider_roots: Default::default(),
-        })
     }
 
     async fn system_skill_providers(&self, harness_ids: &[String]) -> Result<Vec<String>> {
@@ -4536,30 +4538,22 @@ impl AcpManager {
         Ok(providers)
     }
 
-    pub async fn system_skills(&self, workspace_id: Option<&str>) -> Result<Vec<SystemSkillState>> {
-        self.system_skill_install(workspace_id).await?.states()
+    pub fn system_skills(&self) -> Result<Vec<SystemSkillState>> {
+        self.global_system_skill_install().states()
     }
 
     pub async fn preview_system_skill(
         &self,
-        workspace_id: Option<&str>,
         change: SystemSkillChange,
     ) -> Result<SystemSkillPreview> {
-        let installation = self.system_skill_install(workspace_id).await?;
         let providers = self.system_skill_providers(&change.harness_ids).await?;
-        let conflict = self
-            .active_system_skill_install_conflict(&installation)
-            .await?;
-        let mut preview = installation.preview(change, providers).await?;
-        if let Some(conflict) = conflict {
-            preview.conflicts.push(conflict.into());
-        }
-        Ok(preview)
+        self.global_system_skill_install()
+            .preview(change, providers)
+            .await
     }
 
     pub async fn apply_system_skill(
         &self,
-        workspace_id: Option<&str>,
         change: SystemSkillChange,
         revision: Option<String>,
     ) -> Result<SystemSkillState> {
@@ -4572,49 +4566,21 @@ impl AcpManager {
                     "Wait for ACP session startup or the current skill change to finish.".into(),
                 )
             })?;
-        let installation = self.system_skill_install(workspace_id).await?;
         let providers = self.system_skill_providers(&change.harness_ids).await?;
-        if let Some(conflict) = self
-            .active_system_skill_install_conflict(&installation)
-            .await?
-        {
-            return Err(AcpError::Conflict(conflict.into()));
-        }
-        let state = installation
+        let state = self
+            .global_system_skill_install()
             .apply(change, providers, revision, gate)
             .await?;
         self.emit_skills_changed();
         Ok(state)
     }
 
-    async fn active_system_skill_install_conflict(
-        &self,
-        installation: &SystemSkillInstall,
-    ) -> Result<Option<&'static str>> {
-        if installation.workspace_id.is_some() {
-            return Ok(self
-                .has_live_workspace_session(&installation.root)
-                .await?
-                .then_some("Stop running sessions in this workspace before applying changes."));
-        }
-        Ok((!self.active_session_ids().await.is_empty())
-            .then_some("Stop running ACP sessions before changing a global skill."))
-    }
-
-    async fn has_live_workspace_session(&self, root: &Path) -> Result<bool> {
-        for id in self.active_session_ids().await {
-            if let Some(row) = self.storage.get_session(&id).await?
-                && Path::new(&row.cwd).starts_with(root)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// List skills installed through Autonomics's managed skill ledger.
+    /// List global skills installed through Autonomics's managed skill ledger.
     pub fn list_installed_skills(&self) -> Result<Vec<ManagedSkillInstall>> {
-        list_installed(&self.state_dir.join("skills"))
+        Ok(list_installed(&self.state_dir.join("skills"))?
+            .into_iter()
+            .filter(|skill| skill.scope.is_global())
+            .collect())
     }
 
     /// Transactionally install a skill into the canonical root and target
@@ -4622,17 +4588,16 @@ impl AcpManager {
     pub async fn install_skill(
         &self,
         source: SkillInstallSource,
-        scope: InstallSkillScope,
         providers: Vec<String>,
         copies: bool,
         resolution: ConflictResolution,
     ) -> Result<SkillInstallOutcome> {
         let req = InstallSkillRequest {
             source,
-            scope,
+            scope: InstallSkillScope::Global,
             providers,
             home: self.home_dir.clone(),
-            env: std::env::vars().collect(),
+            env: self.skill_env.clone(),
             ledger_dir: self.state_dir.join("skills"),
             copies,
         };
@@ -4647,12 +4612,15 @@ impl AcpManager {
     pub async fn uninstall_skill(
         &self,
         name: &str,
-        scope: &InstallSkillScope,
         resolution: ConflictResolution,
     ) -> Result<Vec<PathBuf>> {
-        let removed =
-            uninstall_skill_resolving(name, scope, &self.state_dir.join("skills"), resolution)
-                .await?;
+        let removed = uninstall_skill_resolving(
+            name,
+            &InstallSkillScope::Global,
+            &self.state_dir.join("skills"),
+            resolution,
+        )
+        .await?;
         crate::skills::discovery::clear_skill_scan_cache();
         self.emit(AcpGatewayEvent::SkillsChanged);
         Ok(removed)
@@ -4671,7 +4639,7 @@ impl AcpManager {
         let req = SkillScanRequest {
             home: self.home_dir.clone(),
             cwd: Some(cwd.to_path_buf()),
-            env: std::env::vars().collect(),
+            env: self.skill_env.clone(),
             extra_roots,
             presets: vec![preset_id.to_string()],
         };
@@ -7734,6 +7702,84 @@ fn merge_opencode_config_env(env: &mut BTreeMap<String, String>, incoming: &str)
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn global_system_skill_install_allows_live_acp_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let home = root.join("home");
+        let manager = AcpManager::with_state_dir_and_home(
+            AcpStorage::open_in_memory().await.unwrap(),
+            root.clone(),
+            root.join("state"),
+            None,
+            home.clone(),
+            BTreeMap::new(),
+        )
+        .await
+        .unwrap();
+        let (workspace, _) = manager
+            .workspaces()
+            .ensure_managed("Skill installation", "skill-installation", None)
+            .await
+            .unwrap();
+        let script = r#"
+            IFS= read -r initialize
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}'
+            IFS= read -r open
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"skill-fixture"}}'
+            cat >/dev/null
+        "#;
+        let harness = manager
+            .create_harness(
+                &serde_json::from_value(json!({
+                    "name": "Skill fixture",
+                    "preset": "codex",
+                    "command": "sh",
+                    "args": ["-c", script],
+                    "attach_mcp": false,
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let session = manager
+            .create_session(
+                serde_json::from_value(json!({
+                    "workspace_id": workspace.id,
+                    "harness_id": harness.id,
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .summary
+            .id;
+        manager.start_session(&session).await.unwrap();
+        assert_eq!(manager.active_session_ids().await, vec![session.clone()]);
+
+        let change = || SystemSkillChange {
+            skill_id: "autonomics-curation".into(),
+            harness_ids: vec![harness.id.clone()],
+            action: crate::skills::system::SystemSkillAction::Set,
+            version: None,
+        };
+        let global = manager.preview_system_skill(change()).await.unwrap();
+        assert!(global.conflicts.is_empty(), "{:?}", global.conflicts);
+        let installed = manager
+            .apply_system_skill(change(), global.current.revision)
+            .await
+            .unwrap();
+        assert!(installed.version.is_some());
+        assert!(
+            home.join(".agents/skills/autonomics-curation/SKILL.md")
+                .is_file()
+        );
+        assert_eq!(manager.active_session_ids().await, vec![session.clone()]);
+
+        manager.stop_session(&session).await.unwrap();
+    }
 
     #[tokio::test]
     async fn selection_tool_profiles_use_explicit_allowlists() {

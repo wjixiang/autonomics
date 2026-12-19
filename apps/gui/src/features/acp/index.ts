@@ -24,7 +24,7 @@ export {
   createAcpSelectionSession,
   createAcpSession,
   deleteAcpSession,
-  fetchAcpSystemSkillInstallations,
+  fetchAcpGlobalSystemSkillInstallations,
 } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";

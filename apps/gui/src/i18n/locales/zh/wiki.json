@@ -91,7 +91,7 @@
     "workspace": "工作区",
     "harness": "Harness",
     "noWorkspaces": "请先创建托管 ACP 工作区。",
-    "noBindings": "请先为某个 harness 全局安装 Autonomics 证据技能，或将技能安装到此工作区。",
+    "noBindings": "请先为某个 harness 全局安装 Autonomics 证据技能。",
     "start": "开始核对",
     "starting": "正在启动核对…",
     "sessionTitle": "核对引用 · {{title}}",

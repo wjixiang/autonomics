@@ -1773,6 +1773,12 @@ fn install_sync(
     let system = matches!(&req.source, SkillInstallSource::System { .. });
     if previous
         .as_ref()
+        .is_some_and(|record| record.scope.is_global() != req.scope.is_global())
+    {
+        return Err(AcpError::Conflict("skill-install-conflict-scope".into()));
+    }
+    if previous
+        .as_ref()
         .is_some_and(|record| matches!(&record.source, SkillInstallSource::System { .. }) != system)
     {
         return Err(AcpError::Conflict(
@@ -1947,7 +1953,7 @@ fn uninstall_sync(
     let record = ledger.installs[index].clone();
     if matches!(record.source, SkillInstallSource::System { .. }) {
         return Err(AcpError::Conflict(
-            "Disable the system skill in its workspace to remove it.".into(),
+            "Manage bundled skills from the system skill settings.".into(),
         ));
     }
     let discard = resolution == ConflictResolution::ReplaceAndDiscardLocal;

@@ -173,7 +173,7 @@ export function ModelPicker({
         }
       }}
     >
-      <div className="flex h-10 items-center gap-1.5 border-b px-2 md:h-9 md:px-1.5">
+      <div className="flex h-10 items-center gap-1.5 px-2 md:h-9 md:px-1.5">
         <div className="min-w-0 flex-1 [&>div]:p-0">
           <CommandInput
             autoFocus={autoFocus}

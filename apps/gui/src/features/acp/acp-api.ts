@@ -17,7 +17,6 @@ import type {
   HarnessConfig,
   HarnessInput,
   HarnessPreset,
-  InstallSkillScope,
   ManagedSkillInstall,
   McpAccessMode,
   McpHostList,
@@ -539,46 +538,35 @@ export function fetchAcpSystemSkills(signal?: AbortSignal): Promise<AcpSystemSki
   return gatewayRequest("GET", "/acp/skills/system", undefined, { signal });
 }
 
-function systemSkillInstallationPath(workspaceId: string | null): string {
-  return workspaceId === null ? "/acp/skills/system/global" : `/acp/workspaces/${encodeURIComponent(workspaceId)}/system-skills`;
-}
-
-export function fetchAcpSystemSkillInstallations(
-  workspaceId: string | null,
+export function fetchAcpGlobalSystemSkillInstallations(
   signal?: AbortSignal,
 ): Promise<AcpSystemSkillState[]> {
   return gatewayRequest(
     "GET",
-    systemSkillInstallationPath(workspaceId),
+    "/acp/skills/system/global",
     undefined,
     { signal },
   );
 }
 
 export function previewAcpSystemSkill(
-  workspaceId: string | null,
   request: AcpSystemSkillRequest,
 ): Promise<AcpSystemSkillPreview> {
-  return gatewayRequest("POST", "/acp/skills/system/preview", {
-    ...request,
-    ...(workspaceId === null ? {} : { workspace_id: workspaceId }),
-  });
+  return gatewayRequest("POST", "/acp/skills/system/preview", request);
 }
 
 export function applyAcpSystemSkill(
-  workspaceId: string | null,
   request: AcpSystemSkillRequest & { revision: string | null },
 ): Promise<AcpSystemSkillState> {
   return gatewayRequest(
     "PUT",
-    systemSkillInstallationPath(workspaceId),
+    "/acp/skills/system/global",
     request,
   );
 }
 
 export function installAcpSkill(req: {
   source: SkillInstallSource;
-  scope: InstallSkillScope;
   providers: string[];
   copies?: boolean;
   conflict_resolution?: "replace_unmodified" | "replace_and_discard_local" | "cancel";
@@ -588,7 +576,6 @@ export function installAcpSkill(req: {
 
 export function uninstallAcpSkill(req: {
   name: string;
-  scope: InstallSkillScope;
   conflict_resolution?: "replace_unmodified" | "replace_and_discard_local" | "cancel";
 }): Promise<{ removed_paths: string[] }> {
   return gatewayRequest("POST", "/acp/skills/uninstall", req);

@@ -36,16 +36,29 @@ try {
 
   const skillId = "autonomics-evidence";
   const workspace = { id: "fixture", kind: "managed", name: "Evidence workspace", root_path: "/workspace", archived: false };
+  const globalPath = `/home/fixture/.agents/skills/${skillId}`;
+  const globalClaudePath = `/home/fixture/.claude/skills/${skillId}`;
+  const workspacePath = `${workspace.root_path}/.agents/skills/${skillId}`;
   const harnesses = [
     { id: "fixture-pi", preset: "pi", name: "Pi fixture", enabled: true },
     { id: "fixture-codex", preset: "codex", name: "Codex fixture", enabled: true },
     { id: "fixture-claude", preset: "claude-code", name: "Claude fixture", enabled: true },
   ];
-  let current = { skill_id: skillId, version: "1.0.0", previous_version: null, revision: "r1", harness_ids: ["fixture-codex", "fixture-unavailable"] };
-  let global = { skill_id: skillId, version: null, previous_version: null, revision: null, harness_ids: [] };
+  let global = { skill_id: skillId, version: "1.0.0", previous_version: null, revision: "r1", harness_ids: ["fixture-codex", "fixture-unavailable"] };
   let conflict = true;
   const previews = [];
   const writes = [];
+  const installedRecord = (state, scope, path) => ({
+    name: skillId,
+    source: { system: { id: skillId, version: state.version } },
+    scope,
+    canonical_path: path,
+    placements: harnesses.filter(harness => state.harness_ids.includes(harness.id))
+      .map(harness => ({
+        provider: harness.preset,
+        skill_path: scope === "global" && harness.preset === "claude-code" ? globalClaudePath : path,
+      })),
+  });
   await page.route(`${origin}/api/session`, (route) => route.fulfill({ json: {} }));
   await page.route("**/api/v1/**", (route) => {
     const request = route.request();
@@ -65,10 +78,21 @@ try {
         const name = `local-fixture-${index + 1}`;
         return { id: name, name, description: "A local skill", source_label: "User skills",
           directory_path: `/skills/${name}`, scope: "global", visible_to: ["pi"] };
-      }),
+      }).concat(global.version ? [{
+        id: "discovered-evidence", name: skillId, source_label: "Agent skills home",
+        directory_path: globalPath, scope: "global", visible_to: ["codex", "openclaude"],
+      }] : []).concat([{
+        id: "legacy-workspace-only", name: "legacy-workspace-only", source_label: "Workspace skills",
+        directory_path: "/workspace/.agents/skills/legacy-workspace-only", scope: "workspace", visible_to: ["claude-code"],
+      }]),
       sources: [], scanned_at: 0,
     } });
-    if (["/acp/presets", "/acp/sessions", "/storage/agents", "/acp/skills/providers", "/acp/skills/installed"].includes(path)) {
+    if (path === "/acp/skills/installed") {
+      const entries = [installedRecord(global, { workspace: { cwd: workspace.root_path } }, workspacePath)];
+      if (global.version) entries.push(installedRecord(global, "global", globalPath));
+      return route.fulfill({ json: entries });
+    }
+    if (["/acp/presets", "/acp/sessions", "/storage/agents"].includes(path)) {
       return route.fulfill({ json: [] });
     }
     if (path === "/acp/skills/system") {
@@ -77,27 +101,18 @@ try {
     if (path === "/acp/skills/system/preview") {
       const input = request.postDataJSON();
       assert.equal(input.skill_id, skillId);
-      if (input.workspace_id === undefined) {
-        return route.fulfill({ json: {
-          current: global,
-          version: "2.0.0",
-          placements: [{ provider: "shared", path: "/home/fixture/.agents/skills/autonomics-evidence", action: "install" }],
-          conflicts: [],
-        } });
-      }
-      assert.equal(input.workspace_id, workspace.id);
+      assert.equal(input.workspace_id, undefined);
       previews.push(input);
-      const version = input.action === "rollback" ? current.previous_version : input.version ?? current.version;
+      const version = input.action === "rollback" ? global.previous_version : input.version ?? global.version;
       return route.fulfill({ json: {
-        current,
+        current: global,
         version,
         placements: [{
-          provider: "claude-code",
-          path: "/workspace/.claude/skills/autonomics-evidence",
-          action: version === current.version ? "install" : "update",
+          provider: "claude-code", path: globalClaudePath,
+          action: version === global.version ? "install" : "update",
           conflict: conflict ? "A user skill occupies this path." : null,
         }],
-        conflicts: conflict ? ["/workspace/.claude/skills/autonomics-evidence: A user skill occupies this path."] : [],
+        conflicts: conflict ? [`${globalClaudePath}: A user skill occupies this path.`] : [],
       } });
     }
     if (path === "/acp/skills/system/global") {
@@ -106,26 +121,18 @@ try {
       const input = request.postDataJSON();
       assert.equal(input.revision, global.revision);
       assert.equal(input.workspace_id, undefined);
-      assert.deepEqual(input.harness_ids, ["fixture-pi", "fixture-codex", "fixture-claude"]);
-      global = { ...global, version: "2.0.0", revision: "global-1", harness_ids: input.harness_ids };
-      return route.fulfill({ json: global });
-    }
-    if (path === `/acp/workspaces/${workspace.id}/system-skills`) {
-      if (request.method() === "GET") return route.fulfill({ json: [current] });
-      assert.equal(request.method(), "PUT");
-      const input = request.postDataJSON();
-      assert.equal(input.revision, current.revision);
       writes.push(input);
-      const version = input.action === "rollback" ? current.previous_version : input.version ?? current.version;
-      current = {
-        ...current,
+      const version = input.action === "rollback" ? global.previous_version : input.version ?? global.version;
+      global = {
+        ...global,
         version,
-        previous_version: input.action === "rollback" ? null : version === current.version ? current.previous_version : current.version,
+        previous_version: input.action === "rollback" ? null : version === global.version ? global.previous_version : global.version,
         revision: `r${writes.length + 1}`,
         harness_ids: input.harness_ids,
       };
-      return route.fulfill({ json: current });
+      return route.fulfill({ json: global });
     }
+    assert.ok(!path.endsWith("/system-skills"), "the settings must use global skill APIs");
     return route.fulfill({ status: 404, json: { error: `not mocked: ${path}` } });
   });
 
@@ -133,7 +140,7 @@ try {
   await page.locator("nav").first().getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator("[data-settings-shell]").getByRole("tab", { name: "Skills", exact: true }).click();
   const search = page.getByPlaceholder("Search skills by name, description, or harness…");
-  const table = page.getByRole("table", { name: "Skills" });
+  const table = page.getByRole("table", { name: "Global skills" });
   const pagination = page.getByRole("navigation", { name: "Skill pages" });
   const next = pagination.getByRole("button", { name: "Next", exact: true });
   const previous = pagination.getByRole("button", { name: "Previous", exact: true });
@@ -141,6 +148,10 @@ try {
   assert.equal(await table.locator("tbody tr").count(), 20);
   assert.equal(await previous.isDisabled(), true);
   await table.getByText("local-fixture-1", { exact: true }).waitFor();
+  const localCells = table.getByRole("row", { name: /\blocal-fixture-1\b/ }).getByRole("cell");
+  await localCells.nth(1).getByText("/skills/local-fixture-1", { exact: true }).waitFor();
+  await localCells.nth(2).getByText("pi", { exact: true }).waitFor();
+  assert.equal(await table.getByText("legacy-workspace-only", { exact: true }).count(), 0);
   for (let pageNumber = 2; pageNumber <= 7; pageNumber++) {
     await next.click();
     await pagination.getByText(`Page ${pageNumber} of 7`).waitFor();
@@ -159,21 +170,22 @@ try {
   assert.equal(await page.getByRole("button", { name: "Manage installation" }).count(), 0);
   await search.fill(skillId);
   assert.equal(await page.getByText("local-fixture-1", { exact: true }).count(), 0);
-  await page.getByRole("button", { name: "Manage installation" }).click();
+  const bundledRow = table.getByRole("row", { name: new RegExp(skillId) });
+  const source = bundledRow.getByRole("cell").nth(1);
+  const visibleTo = bundledRow.getByRole("cell").nth(2);
+  assert.equal(await table.locator("thead th").count(), 3);
+  await source.getByText(globalPath, { exact: true }).waitFor();
+  assert.equal(await source.getByText(workspacePath, { exact: true }).count(), 0);
+  await visibleTo.getByText("codex", { exact: true }).waitFor();
+  assert.equal(await visibleTo.getByText("codex", { exact: true }).count(), 1);
+  await visibleTo.getByText("openclaude", { exact: true }).waitFor();
+  await search.fill("openclaude");
+  await bundledRow.waitFor();
+  await visibleTo.getByRole("button", { name: "Manage installation" }).click();
   const panel = page.getByTestId("acp-system-skills");
-  const globalScope = panel.getByRole("button", { name: "Install globally", exact: true });
-  const workspaceScope = panel.getByRole("button", { name: "Install in a workspace", exact: true });
   await panel.getByText("Global installation targets").waitFor();
-  assert.equal(await globalScope.getAttribute("aria-pressed"), "true");
+  assert.equal(await panel.getByRole("button", { name: "Install in a workspace" }).count(), 0);
   assert.equal(await panel.getByRole("combobox").count(), 0);
-  await panel.getByRole("checkbox", { name: "Select all available targets" }).click();
-  await panel.getByRole("button", { name: "Preview changes" }).click();
-  await panel.getByText("/home/fixture/.agents/skills/autonomics-evidence", { exact: true }).waitFor();
-  await panel.getByRole("button", { name: "Apply changes" }).click();
-  await panel.getByText("Installed version 2.0.0").waitFor();
-  await workspaceScope.click();
-  await panel.getByRole("combobox", { name: "Workspace" }).waitFor();
-  await panel.getByText("Installation targets for this workspace").waitFor();
   const preview = panel.getByTestId("acp-system-skill-preview");
   const apply = preview.getByRole("button", { name: "Apply changes" });
 
@@ -213,7 +225,7 @@ try {
   await preview.waitFor({ state: "hidden" });
   assert.equal(await selectAll.isChecked(), true);
   await panel.getByRole("button", { name: "Preview changes" }).click();
-  await preview.getByText("/workspace/.claude/skills/autonomics-evidence", { exact: true }).waitFor();
+  await preview.getByText(globalClaudePath, { exact: true }).waitFor();
   assert.deepEqual(previews.at(-1).harness_ids, ["fixture-codex", "fixture-claude", "fixture-pi"]);
   await apply.click();
   await preview.waitFor({ state: "hidden" });
@@ -236,10 +248,7 @@ try {
   await apply.click();
   await preview.waitFor({ state: "hidden" });
   assert.deepEqual(writes[3].harness_ids, ["fixture-codex", "fixture-pi"]);
-  await globalScope.click();
-  await panel.getByText("Global installation targets").waitFor();
-  assert.equal(await panel.getByRole("checkbox", { name: "Select all available targets" }).isChecked(), true);
-  await panel.getByText("Installed version 2.0.0").waitFor();
+  assert.equal(await panel.getByText("Installed version 1.0.0").count(), 1);
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

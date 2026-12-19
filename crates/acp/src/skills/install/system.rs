@@ -7,24 +7,14 @@ use crate::skills::system::{
 };
 
 pub(crate) struct SystemSkillInstall {
-    pub workspace_id: Option<String>,
     pub root: PathBuf,
     pub ledger_dir: PathBuf,
     pub provider_roots: BTreeMap<&'static str, PathBuf>,
 }
 
 impl SystemSkillInstall {
-    fn scope(&self) -> SkillScope {
-        match self.workspace_id {
-            Some(_) => SkillScope::Workspace {
-                cwd: self.root.clone(),
-            },
-            None => SkillScope::Global,
-        }
-    }
-
     fn identity(&self) -> String {
-        self.scope().identity(&self.root)
+        SkillScope::Global.identity(&self.root)
     }
 
     pub(crate) fn states(&self) -> Result<Vec<SystemSkillState>> {
@@ -36,38 +26,18 @@ impl SystemSkillInstall {
     }
 
     fn state(&self, ledger: &Ledger, id: &str) -> SystemSkillState {
-        let identity = self.identity();
-        let state = match &self.workspace_id {
-            Some(workspace_id) => ledger
-                .system_skills
-                .get(workspace_id)
-                .and_then(|skills| skills.get(id)),
-            None => ledger.global_system_skills.get(id),
-        };
-        if let Some(state) = state {
+        if let Some(state) = ledger.global_system_skills.get(id) {
             return state.clone();
         }
-        // Recognize installs from the original system-package endpoint.
-        let mut state = SystemSkillState {
+        SystemSkillState {
             skill_id: id.into(),
             ..Default::default()
-        };
-        if let Some(record) = ledger.installs.iter().find(|record| {
-            record.destination_identity == identity
-                && record.scope.is_global() == self.workspace_id.is_none()
-                && record.name == id
-        }) && let SkillInstallSource::System { version, .. } = &record.source
-        {
-            state.version = Some(version.clone());
-            state.revision = Some(record.operation_id.clone());
         }
-        state
     }
 
     /// Verify the exact placement reached by a bound harness.
     pub(crate) async fn verify_binding(
         self,
-        global: Self,
         skill_id: &'static str,
         harness_id: String,
         provider: &'static str,
@@ -76,13 +46,8 @@ impl SystemSkillInstall {
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let ledger = read_ledger(&self.ledger_dir)?;
-            let local = self.state(&ledger, skill_id);
-            let (installation, state) = if local.harness_ids.contains(&harness_id) {
-                (&self, local)
-            } else {
-                (&global, global.state(&ledger, skill_id))
-            };
-            installation.verify_binding_on_disk(&ledger, state, &harness_id, provider)
+            let state = self.state(&ledger, skill_id);
+            self.verify_binding_on_disk(&ledger, state, &harness_id, provider)
         })
         .await
         .map_err(|error| storage("skill-system-preflight", error))?
@@ -98,7 +63,7 @@ impl SystemSkillInstall {
         let skill_id = state.skill_id.as_str();
         let missing = || {
             AcpError::Conflict(format!(
-                "Install {skill_id} for this harness globally or in this workspace from Skills settings."
+                "Install {skill_id} globally for this harness from Skills settings."
             ))
         };
         let repair = |path: &Path, reason: &str| {
@@ -121,7 +86,7 @@ impl SystemSkillInstall {
         let identity = self.identity();
         let install = ledger.installs.iter().find(|record| {
             record.destination_identity == identity
-                && record.scope.is_global() == self.workspace_id.is_none()
+                && record.scope.is_global()
                 && record.name == skill_id
                 && record.canonical_path == canonical
                 && state.revision.as_deref() == Some(record.operation_id.as_str())
@@ -158,12 +123,7 @@ impl SystemSkillInstall {
     }
 
     fn destinations(&self, providers: &[String]) -> Result<Vec<SkillProviderDestination>> {
-        resolve_skill_provider_destinations(
-            &self.root,
-            self.workspace_id.is_none(),
-            providers,
-            &self.provider_roots,
-        )
+        resolve_skill_provider_destinations(&self.root, true, providers, &self.provider_roots)
     }
 
     fn placement_conflict(&self, path: &Path, owned: impl FnOnce(&Path) -> bool) -> Option<String> {
@@ -304,8 +264,7 @@ impl SystemSkillInstall {
             .position(|record| record.destination_identity == identity && record.name == *id);
         let record = existing.map(|index| &ledger.installs[index]);
         let previous = record.filter(|record| {
-            record.scope.is_global() == self.workspace_id.is_none()
-                && matches!(&record.source, SkillInstallSource::System { .. })
+            record.scope.is_global() && matches!(&record.source, SkillInstallSource::System { .. })
         });
         let canonical_root = canonical_skills_root(&self.root);
         let canonical = canonical_root.join(id);
@@ -465,7 +424,7 @@ impl SystemSkillInstall {
                             id: id.clone(),
                             version: version.clone(),
                         },
-                        scope: self.scope(),
+                        scope: SkillScope::Global,
                         providers: Vec::new(),
                         home: self.root.clone(),
                         env: BTreeMap::new(),
@@ -537,14 +496,9 @@ impl SystemSkillInstall {
                 revision: Some(journal.id.clone()),
                 harness_ids: plan.harness_ids,
             };
-            let skills = match &self.workspace_id {
-                Some(workspace_id) => ledger
-                    .system_skills
-                    .entry(workspace_id.clone())
-                    .or_default(),
-                None => &mut ledger.global_system_skills,
-            };
-            skills.insert(id.clone(), state.clone());
+            ledger
+                .global_system_skills
+                .insert(id.clone(), state.clone());
             write_ledger(&self.ledger_dir, &ledger)?;
             Ok(state)
         })();
@@ -646,25 +600,38 @@ mod tests {
     use crate::skills::system::EVIDENCE_SKILL_ID;
 
     #[tokio::test]
-    async fn global_system_skill_fallback_preserves_workspace_bindings_and_versions() {
+    async fn global_system_skill_ignores_and_preserves_legacy_workspace_bindings() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let ledger_dir = root.join("ledger");
         let user_home = root.join("home");
-        let workspace_root = root.join("project");
         let claude_root = root.join("claude-home/skills");
         let global = || SystemSkillInstall {
-            workspace_id: None,
             root: user_home.clone(),
             ledger_dir: ledger_dir.clone(),
             provider_roots: BTreeMap::from([("claude-code", claude_root.clone())]),
         };
-        let workspace = || SystemSkillInstall {
-            workspace_id: Some("project".into()),
-            root: workspace_root.clone(),
-            ledger_dir: ledger_dir.clone(),
-            provider_roots: BTreeMap::new(),
-        };
+        let legacy_path = root.join("project/.agents/skills/autonomics-evidence/SKILL.md");
+        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        std::fs::write(&legacy_path, "legacy workspace skill").unwrap();
+        let mut ledger = read_ledger(&ledger_dir).unwrap();
+        ledger
+            .system_skills
+            .entry("project".into())
+            .or_default()
+            .insert(
+                EVIDENCE_SKILL_ID.into(),
+                SystemSkillState {
+                    skill_id: EVIDENCE_SKILL_ID.into(),
+                    version: Some("1.0.0".into()),
+                    revision: Some("legacy".into()),
+                    harness_ids: vec!["claude".into(), "another-claude".into()],
+                    ..Default::default()
+                },
+            );
+        std::fs::create_dir_all(&ledger_dir).unwrap();
+        write_ledger(&ledger_dir, &ledger).unwrap();
+        assert!(global().states().unwrap()[0].version.is_none());
         let providers = vec!["claude-code".into()];
         let launch = Arc::new(tokio::sync::RwLock::new(()));
         let change = |action, ids: &[&str], version: Option<&str>| SystemSkillChange {
@@ -700,8 +667,8 @@ mod tests {
             )
             .await
             .unwrap();
-        let verified = workspace()
-            .verify_binding(global(), EVIDENCE_SKILL_ID, "claude".into(), "claude-code")
+        let verified = global()
+            .verify_binding(EVIDENCE_SKILL_ID, "claude".into(), "claude-code")
             .await
             .unwrap();
         assert_eq!(
@@ -710,32 +677,11 @@ mod tests {
         );
         assert_eq!(verified.version, "1.2.0");
         assert!(
-            workspace()
-                .verify_binding(
-                    global(),
-                    EVIDENCE_SKILL_ID,
-                    "another-claude".into(),
-                    "claude-code"
-                )
+            global()
+                .verify_binding(EVIDENCE_SKILL_ID, "another-claude".into(), "claude-code")
                 .await
                 .is_err()
         );
-
-        let local = workspace()
-            .apply(
-                change(SystemSkillAction::Set, &["claude"], Some("1.0.0")),
-                providers.clone(),
-                None,
-                launch.clone().write_owned().await,
-            )
-            .await
-            .unwrap();
-        let verified = workspace()
-            .verify_binding(global(), EVIDENCE_SKILL_ID, "claude".into(), "claude-code")
-            .await
-            .unwrap();
-        assert_eq!(verified.version, "1.0.0");
-        assert!(verified.markdown_path.starts_with(&workspace_root));
 
         let restored = global()
             .apply(
@@ -747,17 +693,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(restored.version.as_deref(), Some("1.1.0"));
-        let workspace_state = workspace().states().unwrap();
-        assert_eq!(workspace_state[0].revision, local.revision);
-        assert_eq!(workspace_state[0].version.as_deref(), Some("1.0.0"));
+        let ledger = read_ledger(&ledger_dir).unwrap();
+        let legacy = &ledger.system_skills["project"][EVIDENCE_SKILL_ID];
+        assert_eq!(legacy.revision.as_deref(), Some("legacy"));
+        assert_eq!(legacy.version.as_deref(), Some("1.0.0"));
+        assert_eq!(
+            std::fs::read_to_string(legacy_path).unwrap(),
+            "legacy workspace skill"
+        );
         std::fs::remove_file(&verified.markdown_path).unwrap();
         assert!(
-            workspace()
-                .verify_binding(global(), EVIDENCE_SKILL_ID, "claude".into(), "claude-code")
+            global()
+                .verify_binding(EVIDENCE_SKILL_ID, "claude".into(), "claude-code")
                 .await
                 .is_err()
         );
     }
+
     #[test]
     fn recovery_distinguishes_interrupted_and_committed_removal() {
         check_removal_recovery(false);

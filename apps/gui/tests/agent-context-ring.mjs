@@ -137,14 +137,18 @@ try {
   const offset = await ring.locator('circle').nth(1).getAttribute('stroke-dashoffset');
   assert.ok(Math.abs(Number(offset) - 2 * Math.PI * 7 * 0.9) < 0.01, `the arc covers a tenth of the ring, got offset ${offset}`);
 
-  // ── a near-full window turns the ring red; the next response re-fills it. ──
+  const usedArc = ring.locator('circle').nth(1);
+  const lowColor = await usedArc.getAttribute('stroke');
+  report({ input_tokens: 100000 });
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-context-ring"] button')?.dataset.contextUsage === '50');
+  const midColor = await usedArc.getAttribute('stroke');
+  assert.notEqual(midColor, lowColor);
   report({ input_tokens: 190000, output_tokens: 9000 });
-  await page.waitForFunction(() => document.querySelector('[data-testid="composer-context-ring"] button')?.classList.contains('text-destructive'));
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-context-ring"] button')?.dataset.contextUsage === '99.5');
+  assert.notEqual(await usedArc.getAttribute('stroke'), midColor);
   report(small);
-  await page.waitForFunction(() => {
-    const button = document.querySelector('[data-testid="composer-context-ring"] button');
-    return button?.dataset.contextUsage === '10' && !button.classList.contains('text-destructive');
-  });
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-context-ring"] button')?.dataset.contextUsage === '10');
+  assert.equal(await usedArc.getAttribute('stroke'), lowColor);
 
   // ── click opens the breakdown without taking focus from the composer. ──
   await composer.fill('草稿');

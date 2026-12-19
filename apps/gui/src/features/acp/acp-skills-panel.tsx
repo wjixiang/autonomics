@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, Folder, GitBranch, Package, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Folder, GitBranch, Package, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { GatewayHttpError } from "@/gateway";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,6 @@ import { useAcpState } from "./acp-store";
 import { AcpBundledSkillSettings } from "./acp-bundled-skill-settings";
 import type {
   AcpSystemSkill,
-  InstallSkillScope,
   ManagedSkillInstall,
   SkillDiscoveryResult,
   SkillInstallSource,
@@ -42,14 +42,11 @@ export function AcpSkillsPanel() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const [showInstall, setShowInstall] = useState(false);
 
   // Install form state
   const [sourceKind, setSourceKind] = useState<"git_hub" | "local_dir" | "archive">("git_hub");
   const [sourceValue, setSourceValue] = useState("");
   const [githubSubpath, setGithubSubpath] = useState("");
-  const [scopeKind, setScopeKind] = useState<"global" | "workspace">("global");
-  const [workspaceCwd, setWorkspaceCwd] = useState("");
   const [selectedProviders, setSelectedProviders] = useState<string[]>(["codex", "claude-code"]);
   const [installing, setInstalling] = useState(false);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
@@ -70,7 +67,7 @@ export function AcpSkillsPanel() {
       ]);
       setResult(scan);
       setProviders(provs);
-      setInstalled(managed);
+      setInstalled(managed.filter(entry => entry.scope === "global"));
       setCatalog(bundled);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
@@ -88,14 +85,40 @@ export function AcpSkillsPanel() {
     [installed],
   );
 
-  const filteredSkills = useMemo(() => {
+  const { bundledInstalls, bundledPaths } = useMemo(() => {
     const bundledIds = new Set(catalog.map(skill => skill.id));
-    const bundledPaths = new Set(installed.flatMap(record =>
-      record.source && "system" in record.source && bundledIds.has(record.source.system.id)
-        ? [record.canonical_path, ...record.placements.map(place => place.skill_path)]
-        : [],
-    ));
-    const items = (result?.skills ?? []).filter(skill => !bundledPaths.has(skill.directory_path));
+    const bundledInstalls = new Map<string, {
+      paths: Set<string>;
+      visibleTo: Set<string>;
+    }>();
+    const bundledPaths = new Map<string, string>();
+    for (const record of installed) {
+      if (!record.source || !("system" in record.source)) continue;
+      const id = record.source.system.id;
+      if (!bundledIds.has(id)) continue;
+      const install = bundledInstalls.get(id) ?? {
+        paths: new Set<string>(),
+        visibleTo: new Set<string>(),
+      };
+      install.paths.add(record.canonical_path);
+      bundledPaths.set(record.canonical_path, id);
+      for (const placement of record.placements) {
+        install.paths.add(placement.skill_path);
+        bundledPaths.set(placement.skill_path, id);
+        install.visibleTo.add(placement.provider);
+      }
+      bundledInstalls.set(id, install);
+    }
+    for (const skill of result?.skills ?? []) {
+      const id = bundledPaths.get(skill.directory_path);
+      const install = id && bundledInstalls.get(id);
+      if (install) skill.visible_to.forEach(provider => install.visibleTo.add(provider));
+    }
+    return { bundledInstalls, bundledPaths };
+  }, [catalog, installed, result]);
+
+  const filteredSkills = useMemo(() => {
+    const items = (result?.skills ?? []).filter(skill => skill.scope === "global" && !bundledPaths.has(skill.directory_path));
     const needle = query.trim().toLowerCase();
     if (!needle) return items;
     return items.filter(
@@ -105,42 +128,34 @@ export function AcpSkillsPanel() {
         skill.source_label.toLowerCase().includes(needle) ||
         skill.visible_to.some((p) => p.toLowerCase().includes(needle)),
     );
-  }, [result, query, catalog, installed]);
+  }, [result, query, bundledPaths]);
 
   const bundledLabel = t("skills.system.source");
   const needle = query.trim().toLowerCase();
-  const bundledMatches = catalog.filter(skill =>
-    skill.id.toLowerCase().includes(needle) || bundledLabel.toLowerCase().includes(needle),
-  );
-  const bundledInstalls = new Map<string, Set<"global" | "workspace">>();
-  for (const entry of installed) {
-    if (!entry.source || !("system" in entry.source)) continue;
-    const id = entry.source.system.id;
-    const scopes = bundledInstalls.get(id) ?? new Set<"global" | "workspace">();
-    scopes.add(entry.scope === "global" ? "global" : "workspace");
-    bundledInstalls.set(id, scopes);
-  }
-  const managedExternal = installed.filter(entry => !entry.source || !("system" in entry.source));
-
-  const rows = [
-    ...bundledMatches.map(skill => ({
+  const bundledMatches = catalog.map(skill => {
+    const install = bundledInstalls.get(skill.id);
+    return {
       key: `bundled:${skill.id}`,
       name: skill.id,
       description: undefined,
       source: bundledLabel,
-      scope: t(bundledInstalls.get(skill.id)?.size !== 1
-        ? "skills.system.bothScopes"
-        : bundledInstalls.get(skill.id)?.has("global") ? "skills.scopeGlobal" : "skills.scopeWorkspace"),
-      visibleTo: [] as string[],
-      managed: bundledInstalls.has(skill.id),
+      sourcePaths: install ? [...install.paths] : [],
+      visibleTo: install ? [...install.visibleTo] : [],
+      managed: Boolean(install),
       bundled: skill,
-    })),
+    };
+  }).filter(row => row.name.toLowerCase().includes(needle) || bundledLabel.toLowerCase().includes(needle)
+    || row.visibleTo.some(provider => provider.toLowerCase().includes(needle)));
+  const managedExternal = installed.filter(entry => !entry.source || !("system" in entry.source));
+
+  const rows = [
+    ...bundledMatches,
     ...filteredSkills.map(skill => ({
       key: `discovered:${skill.id}`,
       name: skill.name,
       description: skill.description,
       source: skill.source_label,
-      scope: skill.scope === "linked" ? t("skills.table.linked") : t(skill.scope === "global" ? "skills.scopeGlobal" : "skills.scopeWorkspace"),
+      sourcePaths: [skill.directory_path],
       visibleTo: skill.visible_to,
       managed: managedPaths.has(skill.directory_path),
       bundled: null,
@@ -171,19 +186,13 @@ export function AcpSkillsPanel() {
           : sourceKind === "local_dir"
             ? { local_dir: { path: sourceValue.trim() } }
             : { archive: { path: sourceValue.trim() } };
-      const scope: InstallSkillScope =
-        scopeKind === "global"
-          ? "global"
-          : { workspace: { cwd: workspaceCwd.trim() } };
       const outcome = await installAcpSkill({
         source,
-        scope,
         providers: selectedProviders,
       });
       toast.success(t("skills.installedToast", { name: outcome.name, status: outcome.status }));
       setSourceValue("");
       setGithubSubpath("");
-      setShowInstall(false);
       await load(true);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
@@ -196,7 +205,7 @@ export function AcpSkillsPanel() {
     const key = `${entry.name}:${entry.destination_identity}`;
     setRemovingKey(key);
     try {
-      await uninstallAcpSkill({ name: entry.name, scope: entry.scope });
+      await uninstallAcpSkill({ name: entry.name });
       toast.success(t("skills.uninstalledToast", { name: entry.name }));
       await load(true);
     } catch (cause) {
@@ -233,22 +242,21 @@ export function AcpSkillsPanel() {
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
             {t("harnesses.refresh")}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            onClick={() => setShowInstall((v) => !v)}
-          >
-            <Download className="size-3.5" />
-            {t("skills.install")}
-          </Button>
         </div>
       </div>
 
       {/* Transactional Install Form */}
-      {showInstall && (
-        <section className="space-y-3 rounded-xl border bg-card p-4 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
+      <section className="space-y-3 rounded-xl border bg-card p-4 text-xs">
+        <Tabs
+          value={sourceKind}
+          onValueChange={(value) => {
+            if (value === "git_hub" || value === "local_dir" || value === "archive") {
+              setSourceKind(value);
+            }
+          }}
+          className="gap-3"
+        >
+          <TabsList className="gap-1 rounded-xl border border-border/60 bg-background p-1 shadow-xs group-data-horizontal/tabs:h-auto dark:border-border/70 dark:bg-secondary/80">
             {(
               [
                 { id: "git_hub", icon: GitBranch },
@@ -256,120 +264,102 @@ export function AcpSkillsPanel() {
                 { id: "archive", icon: Package },
               ] as const
             ).map(({ id, icon: Icon }) => (
-              <Button
+              <TabsTrigger
                 key={id}
-                type="button"
-                size="xs"
-                variant={sourceKind === id ? "default" : "outline"}
-                onClick={() => setSourceKind(id)}
+                value={id}
+                className="h-auto flex-none rounded-[10px] border-0 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground data-active:bg-invert data-active:text-invert-foreground data-active:shadow-sm dark:data-active:border-0 dark:data-active:bg-background dark:data-active:text-invert-foreground dark:data-active:shadow-sm"
               >
-                <Icon className="size-3" />
+                <Icon className="size-3.5" />
                 {t(`skills.source.${id}`)}
-              </Button>
+              </TabsTrigger>
             ))}
-          </div>
+          </TabsList>
 
-          <div className="grid gap-2 sm:grid-cols-2">
+          <TabsContent value="git_hub" className="grid gap-2 sm:grid-cols-2">
             <Input
               value={sourceValue}
               onChange={(e) => setSourceValue(e.target.value)}
-              placeholder={
-                sourceKind === "git_hub"
-                  ? "owner/repo or https://github.com/..."
-                  : sourceKind === "local_dir"
-                    ? "/path/to/skill-folder"
-                    : "/path/to/skill.tar.gz or .zip"
-              }
+              placeholder="owner/repo or https://github.com/..."
               className="h-8 font-mono text-xs"
             />
-            {sourceKind === "git_hub" && (
-              <Input
-                value={githubSubpath}
-                onChange={(e) => setGithubSubpath(e.target.value)}
-                placeholder={t("skills.githubSubpathPlaceholder")}
-                className="h-8 font-mono text-xs"
-              />
-            )}
-          </div>
+            <Input
+              value={githubSubpath}
+              onChange={(e) => setGithubSubpath(e.target.value)}
+              placeholder={t("skills.githubSubpathPlaceholder")}
+              className="h-8 font-mono text-xs"
+            />
+          </TabsContent>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {t("skills.scopeLabel")}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant={scopeKind === "global" ? "secondary" : "outline"}
-              onClick={() => setScopeKind("global")}
-            >
-              {t("skills.scopeGlobal")}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant={scopeKind === "workspace" ? "secondary" : "outline"}
-              onClick={() => setScopeKind("workspace")}
-            >
-              {t("skills.scopeWorkspace")}
-            </Button>
-            {scopeKind === "workspace" && (
-              <Input
-                value={workspaceCwd}
-                onChange={(e) => setWorkspaceCwd(e.target.value)}
-                placeholder="/path/to/workspace"
-                className="h-7 max-w-xs flex-1 font-mono text-xs"
-              />
-            )}
-          </div>
+          <TabsContent value="local_dir">
+            <Input
+              value={sourceValue}
+              onChange={(e) => setSourceValue(e.target.value)}
+              placeholder="/path/to/skill-folder"
+              className="h-8 font-mono text-xs"
+            />
+          </TabsContent>
 
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {t("skills.targetProviders")}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {providers.slice(0, 16).map((prov) => {
-                const selected = selectedProviders.includes(prov.id);
-                return (
-                  <button
-                    key={prov.id}
-                    type="button"
-                    onClick={() => toggleProvider(prov.id)}
-                    className={cn(
-                      "rounded border px-2 py-0.5 text-[11px] transition-colors",
-                      selected
-                        ? "border-primary/50 bg-primary/10 font-medium text-foreground"
-                        : "border-border bg-muted/30 text-muted-foreground",
-                    )}
-                  >
-                    {prov.display_name}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <TabsContent value="archive">
+            <Input
+              value={sourceValue}
+              onChange={(e) => setSourceValue(e.target.value)}
+              placeholder="/path/to/skill.tar.gz or .zip"
+              className="h-8 font-mono text-xs"
+            />
+          </TabsContent>
+        </Tabs>
 
-          <div className="flex justify-end gap-2">
-            <Button type="button" size="xs" variant="ghost" onClick={() => setShowInstall(false)}>
-              {t("harnesses.cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              disabled={installing || !sourceValue.trim()}
-              onClick={() => void handleInstall()}
-            >
-              {installing ? t("skills.installing") : t("skills.installNow")}
-            </Button>
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {t("skills.targetProviders")}
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {providers.slice(0, 16).map((prov) => {
+              const selected = selectedProviders.includes(prov.id);
+              return (
+                <button
+                  key={prov.id}
+                  type="button"
+                  onClick={() => toggleProvider(prov.id)}
+                  className={cn(
+                    "rounded border px-2 py-0.5 text-[11px] transition-colors",
+                    selected
+                      ? "border-primary/50 bg-primary/10 font-medium text-foreground"
+                      : "border-border bg-muted/30 text-muted-foreground",
+                  )}
+                >
+                  {prov.display_name}
+                </button>
+              );
+            })}
           </div>
-        </section>
-      )}
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            size="xs"
+            disabled={installing || !sourceValue.trim()}
+            onClick={() => void handleInstall()}
+          >
+            {installing ? t("skills.installing") : t("skills.installNow")}
+          </Button>
+        </div>
+      </section>
 
       <Dialog open={selectedSkill !== null} onOpenChange={open => { if (!open) setSelectedSkill(null); }}>
         {selectedSkill && (
-          <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{selectedSkill.id}</DialogTitle>
-              <DialogDescription>{t("skills.system.manageDescription")}</DialogDescription>
+          <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-xl">
+            <DialogHeader className="border-b border-border/60 pb-3">
+              <div className="flex items-center gap-2.5 pr-6">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50 text-foreground dark:bg-secondary/80">
+                  <Package className="size-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <DialogTitle className="truncate font-mono text-sm font-semibold">{selectedSkill.id}</DialogTitle>
+                  <DialogDescription className="text-xs">{t("skills.system.manageDescription")}</DialogDescription>
+                </div>
+              </div>
             </DialogHeader>
             <AcpBundledSkillSettings providers={providers} skill={selectedSkill} />
           </DialogContent>
@@ -389,12 +379,7 @@ export function AcpSkillsPanel() {
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-medium">{entry.name}</span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {entry.scope === "global" ? t("skills.scopeGlobal") : t("skills.scopeWorkspace")}
-                      </Badge>
-                    </div>
+                    <div className="font-medium">{entry.name}</div>
                     <div className="truncate font-mono text-[10px] text-muted-foreground">
                       {entry.canonical_path}
                     </div>
@@ -429,20 +414,18 @@ export function AcpSkillsPanel() {
               <TableRow>
                 <TableHead scope="col">{t("skills.table.skill")}</TableHead>
                 <TableHead scope="col">{t("skills.table.source")}</TableHead>
-                <TableHead scope="col">{t("skills.table.scope")}</TableHead>
                 <TableHead scope="col">{t("skills.table.visibleTo")}</TableHead>
-                <TableHead scope="col" className="text-right">{t("skills.table.actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {visibleRows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-20 text-center text-muted-foreground">
+                  <TableCell colSpan={3} className="h-20 text-center text-muted-foreground">
                     {t("skills.empty")}
                   </TableCell>
                 </TableRow>
               )}
-              {visibleRows.map(({ key, name, description, source, scope, visibleTo, managed, bundled }) => (
+              {visibleRows.map(({ key, name, description, source, sourcePaths, visibleTo, managed, bundled }) => (
                 <TableRow key={key}>
                   <TableCell className="min-w-40 whitespace-normal">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -453,24 +436,41 @@ export function AcpSkillsPanel() {
                       <p className="line-clamp-2 max-w-sm text-xs text-muted-foreground" title={description}>{description}</p>
                     )}
                   </TableCell>
-                  <TableCell><Badge variant="outline">{source}</Badge></TableCell>
-                  <TableCell>{scope}</TableCell>
-                  <TableCell className="min-w-28 whitespace-normal">
-                    {visibleTo.length ? (
-                      <div className="flex flex-wrap items-center gap-1" title={visibleTo.join(", ")}>
-                        {visibleTo.slice(0, 6).map(preset => (
-                          <Badge key={preset} variant="secondary">{preset}</Badge>
+                  <TableCell className="min-w-40">
+                    <Badge variant="outline">{source}</Badge>
+                    {sourcePaths.length > 0 && (
+                      <div className="mt-1 flex max-w-64 flex-col gap-0.5">
+                        {sourcePaths.map(path => (
+                          <code key={path} title={path} className="truncate text-xs text-muted-foreground">
+                            {path}
+                          </code>
                         ))}
-                        {visibleTo.length > 6 && <span className="text-xs text-muted-foreground">+{visibleTo.length - 6}</span>}
                       </div>
-                    ) : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {bundled && (
-                      <Button size="xs" variant="outline" onClick={() => setSelectedSkill(bundled)}>
-                        {t("skills.system.manage")}
-                      </Button>
                     )}
+                  </TableCell>
+                  <TableCell className="min-w-28 whitespace-normal">
+                    <div className="flex items-center justify-between gap-2">
+                      {visibleTo.length ? (
+                        <div className="flex flex-wrap items-center gap-1" title={visibleTo.join(", ")}>
+                          {visibleTo.slice(0, 6).map(preset => (
+                            <Badge key={preset} variant="secondary">{preset}</Badge>
+                          ))}
+                          {visibleTo.length > 6 && <span className="text-xs text-muted-foreground">+{visibleTo.length - 6}</span>}
+                        </div>
+                      ) : <span className="text-muted-foreground">—</span>}
+                      {bundled && (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={t("skills.system.manage")}
+                          title={t("skills.system.manage")}
+                          onClick={() => setSelectedSkill(bundled)}
+                        >
+                          <Settings2 className="size-3.5" />
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

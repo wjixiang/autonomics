@@ -166,6 +166,7 @@
   },
   "effort": {
     "label": "推理",
+    "default": "默认",
     "none": "关闭",
     "minimal": "极简",
     "low": "低",

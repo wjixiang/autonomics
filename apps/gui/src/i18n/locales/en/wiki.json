@@ -91,7 +91,7 @@
     "workspace": "Workspace",
     "harness": "Harness",
     "noWorkspaces": "Create a managed ACP workspace to verify citations.",
-    "noBindings": "Install the Autonomics evidence skill for a harness globally or in this workspace.",
+    "noBindings": "Install the Autonomics evidence skill globally for a harness.",
     "start": "Start verification",
     "starting": "Starting verification…",
     "sessionTitle": "Verify citations · {{title}}",

@@ -181,6 +181,7 @@
   },
   "effort": {
     "label": "Reasoning",
+    "default": "Default",
     "none": "Off",
     "minimal": "Minimal",
     "low": "Low",

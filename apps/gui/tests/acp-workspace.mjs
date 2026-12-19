@@ -315,7 +315,7 @@ try {
             current_value: 'default',
             options: [
               { value: 'default', name: 'Default' },
-              { value: 'high', name: 'High' },
+              { value: 'high', name: 'Thinking: high' },
             ],
           },
         ],
@@ -602,6 +602,8 @@ try {
   await effort.evaluate(node => { node.style.width = '270px'; });
   const highEffort = effort.locator('[data-effort-option="high"]');
   const highEffortBounds = await highEffort.boundingBox();
+  const effortIcon = sessionView.getByTestId('composer-effort-icon');
+  const defaultEffortColor = await effortIcon.evaluate(node => getComputedStyle(node).color);
   await highEffort.click();
   assert.deepEqual(
     calls.find((c) => c.path === '/acp/sessions/sess-1/config' && c.body?.config_id === 'effort')?.body,
@@ -612,11 +614,23 @@ try {
     const { loadAcpSessionDetail } = await import('/src/features/acp/acp-store.ts');
     await loadAcpSessionDetail('sess-1');
   });
-  await sessionView.getByTestId('composer-effort-icon')
-    .locator('[data-filled="true"]').nth(1).waitFor({ state: 'visible' });
+  await effortIcon.locator('[data-filled="true"]').nth(1).waitFor({ state: 'visible' });
+  assert.notEqual(await effortIcon.evaluate(node => getComputedStyle(node).color), defaultEffortColor);
   const updatedHighEffortBounds = await highEffort.boundingBox();
   assert.equal(updatedHighEffortBounds.x, highEffortBounds.x);
   assert.equal(updatedHighEffortBounds.width, highEffortBounds.width);
+
+  const changeLanguage = (language) => page.evaluate(async (lang) => {
+    const { setLanguage } = await import('/src/i18n/index.ts');
+    setLanguage(lang);
+  }, language);
+  await changeLanguage('zh');
+  const localizedEffort = page.getByRole('radiogroup', { name: '推理力度', exact: true });
+  await localizedEffort.waitFor();
+  assert.ok(await localizedEffort.getByRole('radio', { name: '高', exact: true }).isChecked());
+  assert.equal(await localizedEffort.locator('[data-effort-option="high"]').getAttribute('title'), '高');
+  assert.equal(await sessionView.getByTestId('composer-effort-label').textContent(), '高');
+  await changeLanguage('en');
 
   // Composer permission pill switches the session's permission policy in place.
   const permissionPill = sessionView.getByRole('button', { name: 'Permissions', exact: true });

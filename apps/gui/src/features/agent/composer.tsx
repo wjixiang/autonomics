@@ -39,6 +39,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, statusLabel } from "./agent";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
+import { composerIndicatorColor } from "./composer-indicator-color";
 import { ContextUsageRing } from "./context-usage-ring";
 import type { ContextUsageSummary } from "./context-usage";
 import { ModelPicker } from "./model-picker";
@@ -258,11 +259,14 @@ export function AgentComposer(props: AgentComposerProps) {
   const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
   const showToolbar = showModelSettings || showPermission || showCompact || props.contextUsage ||
     props.contextControl || props.slashCommands?.length || props.onSlashOpen;
-  const effortItems: EffortOption[] = props.effortOptions
-    ?? EFFORT_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey), hint: option.hint }));
-  const currentEffortLabel = props.effortOptions
-    ? (props.effortOptions.find((option) => option.value === props.agentEffort)?.label ?? props.agentEffort ?? t("effort.label"))
-    : effortLabel(props.agentEffort);
+  const effortItems: EffortOption[] = (props.effortOptions ?? EFFORT_OPTIONS).map((option) => {
+    const labelKey = option.value === "default"
+      ? "effort.default"
+      : EFFORT_OPTIONS.find((level) => level.value === option.value)?.labelKey;
+    return labelKey ? { value: option.value, label: t(labelKey) } : option;
+  });
+  const selectedEffortIndex = effortItems.findIndex((option) => option.value === props.agentEffort);
+  const currentEffortLabel = effortItems[selectedEffortIndex]?.label ?? t("effort.label");
 
   const openModelPicker = async () => {
     setSlashQuery(null);
@@ -738,7 +742,6 @@ export function AgentComposer(props: AgentComposerProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [modelPickerOpen, wikiOpen, slashOpen, fileOpen]);
 
-  const selectedEffortIndex = effortItems.findIndex((option) => option.value === props.agentEffort);
   const showEffortControl = showEffort && props.agentEffort !== null && effortItems.length > 0;
   const showEffortIcon = showEffortControl && selectedEffortIndex >= 0;
   const effortBars = effortItems.filter((option) => option.value !== "none");
@@ -859,7 +862,7 @@ export function AgentComposer(props: AgentComposerProps) {
           data-testid="composer-slash-menu"
           role="listbox"
           aria-label={t("composer.slashCommands")}
-          className="absolute right-2 bottom-full z-30 mb-2 w-96 max-w-[calc(100%_-_1.5rem)] overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:right-3"
+          className="absolute inset-x-2 bottom-full z-30 mb-2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:inset-x-3"
         >
           <div className="max-h-56 overflow-y-auto p-1 md:max-h-72">
             {slashMatch.flat.length > 0 ? (() => {
@@ -1212,6 +1215,7 @@ export function AgentComposer(props: AgentComposerProps) {
                   <span
                     aria-hidden="true"
                     data-testid="composer-effort-icon"
+                    style={{ color: composerIndicatorColor(100 * filledEffortBars / Math.max(1, effortBars.length)) }}
                     className="flex h-3 shrink-0 items-end gap-px"
                   >
                     {effortBars.map((option, index) => (

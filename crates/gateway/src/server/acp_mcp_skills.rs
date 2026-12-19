@@ -87,10 +87,6 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(list_global_system_skills).put(apply_global_system_skill),
         )
         .route("/acp/skills/system/preview", post(preview_system_skill))
-        .route(
-            "/acp/workspaces/{id}/system-skills",
-            get(list_workspace_system_skills).put(apply_system_skill),
-        )
         .route("/acp/skills/uninstall", post(uninstall_skill))
 }
 
@@ -202,7 +198,7 @@ pub(crate) struct SkillProviderView {
 #[derive(Debug, Deserialize)]
 pub(crate) struct InstallSkillApiRequest {
     pub source: SkillInstallSource,
-    pub scope: InstallSkillScope,
+    pub scope: Option<InstallSkillScope>,
     #[serde(default)]
     pub providers: Vec<String>,
     #[serde(default)]
@@ -214,7 +210,7 @@ pub(crate) struct InstallSkillApiRequest {
 #[derive(Debug, Deserialize)]
 pub(crate) struct UninstallSkillApiRequest {
     pub name: String,
-    pub scope: InstallSkillScope,
+    pub scope: Option<InstallSkillScope>,
     #[serde(default)]
     pub conflict_resolution: ConflictResolution,
 }
@@ -666,40 +662,12 @@ pub(crate) async fn list_system_skills() -> Json<&'static [SystemSkill]> {
 pub(crate) async fn list_global_system_skills(
     State(state): State<GatewayState>,
 ) -> GatewayResult<Json<Vec<SystemSkillState>>> {
-    state
-        .acp
-        .system_skills(None)
-        .await
-        .map(Json)
-        .map_err(map_err)
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/acp/workspaces/{id}/system-skills",
-    tag = "acp",
-    params(("id" = String, Path, description = "Managed workspace ID")),
-    responses(
-        (status = 200, description = "Installed versions and harness bindings", body = [SystemSkillState]),
-        (status = 400, description = "Workspace is archived or unmanaged"),
-        (status = 404, description = "Workspace not found")
-    )
-)]
-pub(crate) async fn list_workspace_system_skills(
-    State(state): State<GatewayState>,
-    Path(workspace_id): Path<String>,
-) -> GatewayResult<Json<Vec<SystemSkillState>>> {
-    state
-        .acp
-        .system_skills(Some(&workspace_id))
-        .await
-        .map(Json)
-        .map_err(map_err)
+    state.acp.system_skills().map(Json).map_err(map_err)
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub(crate) struct PreviewSystemSkillRequest {
-    /// Omit for a global installation.
+    /// A workspace ID in an older client's request is rejected.
     workspace_id: Option<String>,
     #[serde(flatten)]
     change: SystemSkillChange,
@@ -712,8 +680,8 @@ pub(crate) struct PreviewSystemSkillRequest {
     request_body = PreviewSystemSkillRequest,
     responses(
         (status = 200, description = "Planned paths and conflicts", body = SystemSkillPreview),
-        (status = 400, description = "Invalid workspace or skill change"),
-        (status = 404, description = "Workspace, skill or harness not found"),
+        (status = 400, description = "Requested workspace scope or invalid skill change"),
+        (status = 404, description = "Skill or harness not found"),
         (status = 409, description = "Rollback unavailable or skill ledger busy")
     )
 )]
@@ -721,9 +689,12 @@ pub(crate) async fn preview_system_skill(
     State(state): State<GatewayState>,
     Json(req): Json<PreviewSystemSkillRequest>,
 ) -> GatewayResult<Json<SystemSkillPreview>> {
+    if req.workspace_id.is_some() {
+        return Err(workspace_skill_management_error());
+    }
     state
         .acp
-        .preview_system_skill(req.workspace_id.as_deref(), req.change)
+        .preview_system_skill(req.change)
         .await
         .map(Json)
         .map_err(map_err)
@@ -733,6 +704,8 @@ pub(crate) async fn preview_system_skill(
 pub(crate) struct ApplySystemSkillRequest {
     /// Revision returned by preview. Null represents a skill with no prior changes.
     revision: Option<String>,
+    /// A workspace ID in an older client's request is rejected.
+    workspace_id: Option<String>,
     #[serde(flatten)]
     change: SystemSkillChange,
 }
@@ -753,44 +726,28 @@ pub(crate) async fn apply_global_system_skill(
     State(state): State<GatewayState>,
     Json(req): Json<ApplySystemSkillRequest>,
 ) -> GatewayResult<Json<SystemSkillState>> {
+    if req.workspace_id.is_some() {
+        return Err(workspace_skill_management_error());
+    }
     state
         .acp
-        .apply_system_skill(None, req.change, req.revision)
+        .apply_system_skill(req.change, req.revision)
         .await
         .map(Json)
         .map_err(map_err)
 }
 
-#[utoipa::path(
-    put,
-    path = "/api/v1/acp/workspaces/{id}/system-skills",
-    tag = "acp",
-    params(("id" = String, Path, description = "Managed workspace ID")),
-    request_body = ApplySystemSkillRequest,
-    responses(
-        (status = 200, description = "Applied skill change", body = SystemSkillState),
-        (status = 400, description = "Invalid workspace or skill change"),
-        (status = 404, description = "Workspace, skill or harness not found"),
-        (status = 409, description = "Stale revision or install conflict")
-    )
-)]
-pub(crate) async fn apply_system_skill(
-    State(state): State<GatewayState>,
-    Path(workspace_id): Path<String>,
-    Json(req): Json<ApplySystemSkillRequest>,
-) -> GatewayResult<Json<SystemSkillState>> {
-    state
-        .acp
-        .apply_system_skill(Some(&workspace_id), req.change, req.revision)
-        .await
-        .map(Json)
-        .map_err(map_err)
+fn workspace_skill_management_error() -> GatewayError {
+    GatewayError::Message("Skill management supports global installations only.".into())
 }
 
 async fn install_skill(
     State(state): State<GatewayState>,
     Json(req): Json<InstallSkillApiRequest>,
 ) -> GatewayResult<(StatusCode, Json<SkillInstallOutcome>)> {
+    if req.scope.is_some_and(|scope| !scope.is_global()) {
+        return Err(workspace_skill_management_error());
+    }
     if matches!(&req.source, SkillInstallSource::System { .. }) {
         return Err(GatewayError::Message(
             "Use the system skill installation endpoints".into(),
@@ -800,7 +757,6 @@ async fn install_skill(
         .acp
         .install_skill(
             req.source,
-            req.scope,
             req.providers,
             req.copies,
             req.conflict_resolution,
@@ -814,9 +770,12 @@ async fn uninstall_skill(
     State(state): State<GatewayState>,
     Json(req): Json<UninstallSkillApiRequest>,
 ) -> GatewayResult<Json<UninstallSkillResponse>> {
+    if req.scope.is_some_and(|scope| !scope.is_global()) {
+        return Err(workspace_skill_management_error());
+    }
     let removed = state
         .acp
-        .uninstall_skill(&req.name, &req.scope, req.conflict_resolution)
+        .uninstall_skill(&req.name, req.conflict_resolution)
         .await
         .map_err(map_err)?;
     Ok(Json(UninstallSkillResponse {

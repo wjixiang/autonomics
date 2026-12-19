@@ -42,14 +42,10 @@ export type ContextUsageSummary = {
 
 export type ContextUsageRowList = readonly ContextUsageSummary["rows"][number][];
 
-/** Past this the window is nearly spent, so the ring turns red to say so. */
-const CRITICAL_PERCENTAGE = 90;
-
-/** What a ring draws: its fill clamped to 0-100, the red state, and the token counts as shown. */
+/** The ring fill clamped to 0–100 and the token counts shown alongside it. */
 export function contextUsageRingReadout(usage: ContextUsageSummary) {
   return {
     filled: Math.min(Math.max(usage.percentage, 0), 100),
-    critical: usage.percentage >= CRITICAL_PERCENTAGE,
     /** Null when the backend states only a percentage. */
     tokens:
       usage.usedTokens === null || usage.windowTokens === null

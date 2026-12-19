@@ -271,7 +271,7 @@
     "reload": "Reload",
     "acpHint": "Discover, probe, and configure external ACP agent harnesses.",
     "acpMcpHint": "Host-managed MCP servers shared across external ACP harnesses. Saved headers and OAuth tokens stay sealed in the local vault and are injected only through the loopback relay.",
-    "acpSkillsHint": "Discover, install, and manage skills across external ACP harnesses.",
+    "acpSkillsHint": "Discover, install, and manage global skills for external ACP harnesses.",
     "savingCredentials": "Saving credentials…",
     "savedCredentials": "Saved credentials for {{provider}}",
     "modelNameRequired": "Model name is required",

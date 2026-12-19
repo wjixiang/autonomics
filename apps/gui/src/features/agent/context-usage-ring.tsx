@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
+import { composerIndicatorColor } from "./composer-indicator-color";
 import {
   contextUsageRingReadout,
   formatContextTokenCount,
@@ -116,7 +117,7 @@ export function ContextUsageRing({
   compacting?: boolean;
 }) {
   const { t } = useTranslation("agent");
-  const { filled, critical, tokens } = usage ? contextUsageRingReadout(usage) : { filled: 0 };
+  const { filled, tokens } = usage ? contextUsageRingReadout(usage) : { filled: 0 };
   const percent = usage ? String(Math.round(usage.percentage * 10) / 10) : undefined;
   const label = tokens
     ? t("contextUsage.label", { ...tokens, percent })
@@ -152,10 +153,7 @@ export function ContextUsageRing({
               aria-expanded={open}
               data-context-usage={percent}
               data-context-usage-estimated={usage?.estimated ? "true" : undefined}
-              className={cn(
-                "flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11",
-                critical && "text-destructive",
-              )}
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
               // Opening the card with a pointer preserves the composer focus.
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
@@ -185,7 +183,7 @@ export function ContextUsageRing({
                   cy={RING_SIZE / 2}
                   r={RING_RADIUS}
                   fill="none"
-                  stroke="currentColor"
+                  stroke={composerIndicatorColor(filled)}
                   strokeWidth={RING_STROKE}
                   strokeLinecap="round"
                   strokeDasharray={RING_CIRCUMFERENCE}

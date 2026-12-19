@@ -1,4 +1,4 @@
-//! End-to-end tests for bundled skill preview and workspace bindings.
+//! End-to-end tests for bundled skill preview and global bindings.
 
 use std::path::Path;
 
@@ -52,10 +52,15 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     )
     .await;
     let workspace_id = workspace["id"].as_str().unwrap();
-    let root = Path::new(workspace["root_path"].as_str().unwrap());
+    let workspace_root = Path::new(workspace["root_path"].as_str().unwrap());
+    let root = daemon.acp.home_dir();
+    let legacy_skill = workspace_root.join(".agents/skills/autonomics-evidence/SKILL.md");
+    std::fs::create_dir_all(legacy_skill.parent().unwrap()).unwrap();
+    std::fs::write(&legacy_skill, "legacy workspace skill").unwrap();
     let shared = root.join(".agents/skills/autonomics-evidence/SKILL.md");
     let claude_dir = root.join(".claude/skills/autonomics-evidence");
-    let state_url = format!("{base}/workspaces/{workspace_id}/system-skills");
+    let state_url = format!("{base}/skills/system/global");
+    let legacy_url = format!("{base}/workspaces/{workspace_id}/system-skills");
 
     let mut harness_ids = Vec::new();
     for (name, preset) in [
@@ -81,12 +86,10 @@ async fn bundled_skill_preview_bindings_and_rollback() {
             .bearer_auth(&daemon.token)
             .json(&change)
     };
-    let preview = |change: &Value, workspace_id: &str| {
-        let mut change = change.clone();
-        change["workspace_id"] = json!(workspace_id);
+    let preview = |change: &Value| {
         http.post(format!("{base}/skills/system/preview"))
             .bearer_auth(&daemon.token)
-            .json(&change)
+            .json(change)
     };
     let restore = |harness_ids: Value| {
         json!({
@@ -105,25 +108,28 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     };
 
     let codex_only = set(json!([codex]), Some("1.0.0"));
-    let global_url = format!("{base}/skills/system/global");
-    let global_plan = successful(
-        http.post(format!("{base}/skills/system/preview"))
+    let mut workspace_change = codex_only.clone();
+    workspace_change["workspace_id"] = json!(workspace_id);
+    for request in [
+        http.get(&legacy_url).bearer_auth(&daemon.token),
+        http.put(&legacy_url)
             .bearer_auth(&daemon.token)
             .json(&codex_only),
+    ] {
+        has_status(request.send().await.unwrap(), StatusCode::NOT_FOUND).await;
+    }
+    has_status(
+        preview(&workspace_change).send().await.unwrap(),
+        StatusCode::BAD_REQUEST,
     )
     .await;
-    assert_eq!(global_plan["version"], "1.0.0");
-    let global_shared =
-        acp::skills::canonical_skills_root(daemon.acp.home_dir()).join("autonomics-evidence");
-    assert!(
-        global_plan["placements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|placement| placement["provider"] == "shared"
-                && placement["path"] == json!(global_shared))
-    );
-    let plan = successful(preview(&codex_only, workspace_id)).await;
+    has_status(
+        apply(&workspace_change, &Value::Null).send().await.unwrap(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+
+    let plan = successful(preview(&codex_only)).await;
     assert!(plan["current"]["version"].is_null());
     assert_eq!(plan["conflicts"], json!([]));
     assert_eq!(plan["version"], "1.0.0");
@@ -141,13 +147,10 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     assert!(!root.join(".claude").exists());
 
     has_status(
-        preview(
-            &set(json!(["unknown-harness"]), Some("1.0.0")),
-            workspace_id,
-        )
-        .send()
-        .await
-        .unwrap(),
+        preview(&set(json!(["unknown-harness"]), Some("1.0.0")))
+            .send()
+            .await
+            .unwrap(),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -156,7 +159,6 @@ async fn bundled_skill_preview_bindings_and_rollback() {
             .bearer_auth(&daemon.token)
             .json(&json!({
                 "source": { "system": {"id": "autonomics-evidence", "version": "1.0.0"} },
-                "scope": { "workspace": {"cwd": root} },
                 "providers": ["codex"],
             }))
             .send()
@@ -172,7 +174,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         let outside = tempfile::tempdir().unwrap();
         let linked = root.join(".agents");
         std::os::unix::fs::symlink(outside.path(), &linked).unwrap();
-        let unsafe_parent = successful(preview(&codex_only, workspace_id)).await;
+        let unsafe_parent = successful(preview(&codex_only)).await;
         assert!(!unsafe_parent["conflicts"].as_array().unwrap().is_empty());
         has_status(
             apply(&codex_only, &plan["current"]["revision"])
@@ -188,9 +190,6 @@ async fn bundled_skill_preview_bindings_and_rollback() {
 
     let installed = successful(apply(&codex_only, &plan["current"]["revision"])).await;
     assert_eq!(installed["harness_ids"], json!([codex]));
-    let global_states = successful(http.get(&global_url).bearer_auth(&daemon.token)).await;
-    assert_eq!(global_states[0]["skill_id"], "autonomics-evidence");
-    assert!(global_states[0]["version"].is_null());
     let original_skill = std::fs::read_to_string(&shared).unwrap();
     assert!(!claude_dir.exists());
     has_status(
@@ -198,7 +197,6 @@ async fn bundled_skill_preview_bindings_and_rollback() {
             .bearer_auth(&daemon.token)
             .json(&json!({
                 "name": "autonomics-evidence",
-                "scope": { "workspace": {"cwd": root} },
                 "conflict_resolution": "replace_and_discard_local",
             }))
             .send()
@@ -223,7 +221,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     let user_package = claude_dir.join("SKILL.md");
     std::fs::create_dir_all(&claude_dir).unwrap();
     std::fs::write(&user_package, "user-owned package").unwrap();
-    let blocked = successful(preview(&all_harnesses, workspace_id)).await;
+    let blocked = successful(preview(&all_harnesses)).await;
     assert!(
         blocked["placements"]
             .as_array()
@@ -256,7 +254,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     assert!(claude_dir.join("SKILL.md").is_file());
 
     let rollback = restore(json!([codex, claude, second_claude]));
-    let rollback_plan = successful(preview(&rollback, workspace_id)).await;
+    let rollback_plan = successful(preview(&rollback)).await;
     assert_eq!(rollback_plan["version"], "1.0.0");
     assert_eq!(rollback_plan["current"], updated);
     let restored = successful(apply(&rollback, &updated["revision"])).await;
@@ -280,7 +278,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
 
     let all_off = set(json!([]), None);
     std::fs::write(&shared, "user edits").unwrap();
-    let conflict = successful(preview(&all_off, workspace_id)).await;
+    let conflict = successful(preview(&all_off)).await;
     assert!(!conflict["conflicts"].as_array().unwrap().is_empty());
     has_status(
         apply(&all_off, &one_binding["revision"])
@@ -311,4 +309,8 @@ async fn bundled_skill_preview_bindings_and_rollback() {
 
     let states = successful(http.get(&state_url).bearer_auth(&daemon.token)).await;
     assert!(states.as_array().unwrap().contains(&uninstalled));
+    assert_eq!(
+        std::fs::read_to_string(legacy_skill).unwrap(),
+        "legacy workspace skill"
+    );
 }

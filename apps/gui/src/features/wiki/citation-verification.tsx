@@ -9,7 +9,7 @@ import {
   createAcpSession,
   ensureAcpLoaded,
   ensureAcpWorkspacesLoaded,
-  fetchAcpSystemSkillInstallations,
+  fetchAcpGlobalSystemSkillInstallations,
   openAcpSessionTab,
   submitAcpPrompt,
   useAcpState,
@@ -52,14 +52,13 @@ function VerificationForm({ entry, sending, onStarted }: {
   const workspaces = useAcpWorkspaces();
   const [workspaceId, setWorkspaceId] = useState("");
   const [harnessId, setHarnessId] = useState("");
-  const [bindings, setBindings] = useState<{ workspaceId: string; harnesses: string[] } | null>(null);
+  const [bindings, setBindings] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const managed = workspaces.workspaces?.filter(workspace => workspace.kind === "managed" && !workspace.archived);
   const workspace = managed?.find(item => item.id === workspaceId) ?? managed?.[0];
-  const selectedWorkspaceId = workspace?.id;
-  const harnesses = bindings?.workspaceId === selectedWorkspaceId && bindings
-    ? acp.harnesses.filter(harness => harness.enabled && bindings.harnesses.includes(harness.id)
+  const harnesses = workspace && bindings
+    ? acp.harnesses.filter(harness => harness.enabled && bindings.includes(harness.id)
       && (harness.preset === "codex" || harness.preset === "claude-code"))
     : [];
   const harness = harnesses.find(item => item.id === harnessId)
@@ -72,26 +71,19 @@ function VerificationForm({ entry, sending, onStarted }: {
   }, []);
 
   useEffect(() => {
-    if (!selectedWorkspaceId) return;
     const controller = new AbortController();
     setBindings(null);
-    void Promise.all([
-      fetchAcpSystemSkillInstallations(null, controller.signal),
-      fetchAcpSystemSkillInstallations(selectedWorkspaceId, controller.signal),
-    ]).then(
-      installations => {
+    void fetchAcpGlobalSystemSkillInstallations(controller.signal).then(
+      skills => {
         if (controller.signal.aborted) return;
-        const harnesses = installations.flatMap(skills =>
-          skills.find(skill => skill.skill_id === "autonomics-evidence" && skill.version)?.harness_ids ?? [],
-        );
-        setBindings({ workspaceId: selectedWorkspaceId, harnesses });
+        setBindings(skills.find(skill => skill.skill_id === "autonomics-evidence" && skill.version)?.harness_ids ?? []);
       },
       cause => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
       },
     );
     return () => controller.abort();
-  }, [selectedWorkspaceId, acp.skillsRevision]);
+  }, [acp.skillsRevision]);
 
   async function start() {
     if (!workspace || !harness || sending.current) return;
@@ -138,7 +130,7 @@ function VerificationForm({ entry, sending, onStarted }: {
           </select>
         </label>
       )}
-      {workspace && bindings?.workspaceId === workspace.id && acp.loaded && harnesses.length === 0 && (
+      {workspace && bindings && acp.loaded && harnesses.length === 0 && (
         <p className="text-sm text-muted-foreground">{t("citationVerification.noBindings")}</p>
       )}
       {harness && (
