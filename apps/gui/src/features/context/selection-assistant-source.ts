@@ -16,6 +16,7 @@ export type SelectionAssistantSource = {
   owner: HTMLElement;
   resource: ContextResource;
   anchor: (compact?: boolean) => DOMRect | null;
+  containsPoint?: (x: number, y: number) => boolean;
   focus?: () => void;
   edit?: SelectionEdit;
   /** The component already has its own selection toolbar. */
@@ -58,11 +59,43 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+const captureSources = new WeakMap<HTMLElement, {
+  source: SelectionAssistantSource;
+  range?: Range;
+  text?: string;
+}>();
+
+export function findSelectionCaptureSource(target: Element, x: number, y: number, range?: Range) {
+  for (let owner: Element | null = target; owner; owner = owner.parentElement) {
+    if (!(owner instanceof HTMLElement)) continue;
+    const capture = captureSources.get(owner);
+    if (!capture) continue;
+    if (capture.source.containsPoint) {
+      if (!range && capture.source.containsPoint(x, y)) return capture.source.resource;
+    } else if (range && capture.range && owner.contains(range.startContainer) && owner.contains(range.endContainer) &&
+      owner.contains(capture.range.startContainer) && owner.contains(capture.range.endContainer) &&
+      range.compareBoundaryPoints(Range.START_TO_START, capture.range) === 0 &&
+      range.compareBoundaryPoints(Range.END_TO_END, capture.range) === 0 &&
+      range.toString() === capture.text) {
+      return capture.source.resource;
+    }
+  }
+}
+
 export function useSelectionAssistantSource() {
   return useSyncExternalStore(subscribe, () => state);
 }
 
 export function publishSelectionAssistant(source: SelectionAssistantSource) {
+  if (source.containsPoint) {
+    captureSources.set(source.owner, { source });
+  } else {
+    const selection = window.getSelection();
+    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+    if (range && source.owner.contains(range.startContainer) && source.owner.contains(range.endContainer)) {
+      captureSources.set(source.owner, { source, range: range.cloneRange(), text: range.toString() });
+    }
+  }
   setState({ ...state, source });
 }
 

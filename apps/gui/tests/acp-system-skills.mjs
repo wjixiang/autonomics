@@ -49,6 +49,7 @@ try {
   const previews = [];
   const writes = [];
   const managementWrites = [];
+  const bulkWrites = [];
   const managedPath = "/home/fixture/.autonomics/skills/local-fixture-1";
   let adopted = null;
   const installedRecord = (state, scope, path) => ({
@@ -119,6 +120,26 @@ try {
         }))],
       };
       return route.fulfill({ json: adopted });
+    }
+    if (path === "/acp/skills/managed/bulk/preview") {
+      return route.fulfill({ json: {
+        ready: [2, 123].map(index => {
+          const name = `local-fixture-${index}`;
+          return { id: name, preview: {
+            name, source_path: `/skills/${name}`, canonical_path: `/home/fixture/.autonomics/skills/${name}`,
+            links: [], conflicts: [], digest: "fixture-digest", revision: null,
+          } };
+        }),
+        skipped: [{ id: "duplicate-1", name: "Ambiguous skill", source_path: "/skills/duplicate", reason: "Duplicate name." }],
+      } });
+    }
+    if (path === "/acp/skills/managed/bulk/apply") {
+      const input = request.postDataJSON();
+      bulkWrites.push(input);
+      return route.fulfill({ json: {
+        adopted: [{ name: "local-fixture-2" }],
+        skipped: [{ id: "local-fixture-123", name: "local-fixture-123", source_path: "/skills/local-fixture-123", reason: "Changed since preview." }],
+      } });
     }
     if (["/acp/presets", "/acp/sessions", "/storage/agents"].includes(path)) {
       return route.fulfill({ json: [] });
@@ -302,6 +323,25 @@ try {
   await adoption.getByRole("button", { name: "Create links", exact: true }).click();
   await adoption.waitFor({ state: "hidden" });
   assert.deepEqual(managementWrites[1].target, { kind: "managed", name: "local-fixture-1" });
+  await search.fill("local-fixture-1");
+  const bulkButton = page.getByRole("button", { name: "Take over all", exact: true });
+  const bulk = page.getByTestId("acp-bulk-skill-adoption");
+  await bulkButton.click();
+  await bulk.getByText("Ready to take over (2)", { exact: true }).waitFor();
+  await bulk.getByText("local-fixture-123", { exact: true }).waitFor();
+  await bulk.getByText("Duplicate name.", { exact: true }).waitFor();
+  assert.deepEqual(bulkWrites, []);
+  await bulk.getByRole("button", { name: "Cancel", exact: true }).click();
+  await bulk.waitFor({ state: "hidden" });
+  assert.deepEqual(bulkWrites, []);
+  await bulkButton.click();
+  await bulk.getByRole("button", { name: "Take over 2 skills", exact: true }).click();
+  await bulk.getByText("Skills taken over: 1", { exact: true }).waitFor();
+  await bulk.getByText("Skipped (2)", { exact: true }).waitFor();
+  await bulk.getByText("Changed since preview.", { exact: true }).waitFor();
+  assert.deepEqual(bulkWrites[0].items.map(item => item.id), ["local-fixture-2", "local-fixture-123"]);
+  await bulk.getByRole("button", { name: "Done", exact: true }).click();
+  await bulk.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

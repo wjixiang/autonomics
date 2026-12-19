@@ -1,5 +1,4 @@
 import type { ContextLocation } from "./context-location";
-import { useSyncExternalStore } from "react";
 
 export interface EditorTextSelection {
   editorId: string;
@@ -12,23 +11,18 @@ export interface EditorTextSelection {
   range: Range | null;
   /** True when the native browser selection has moved outside this tab. */
   preserved: boolean;
-  updatedAt: number;
 }
 
 const HIGHLIGHT_NAME = "editor-preserved-selection";
 const MAX_SELECTION_CHARS = 12_000;
 
 const byEditor = new Map<string, EditorTextSelection>();
-let cachedSelections: EditorTextSelection[] = [];
-const listeners = new Set<() => void>();
-
-function rebuildCache() {
-  cachedSelections = [...byEditor.values()].sort((a, b) => a.updatedAt - b.updatedAt);
-}
-
-function emit() {
-  rebuildCache();
-  for (const listener of listeners) listener();
+export function findDomEditorSelection(range: Range) {
+  return Array.from(byEditor.values()).find(selection => {
+    const saved = selection.range;
+    return saved && saved.startContainer === range.startContainer && saved.startOffset === range.startOffset &&
+      saved.endContainer === range.endContainer && saved.endOffset === range.endOffset;
+  });
 }
 
 function syncPreservedHighlights() {
@@ -69,7 +63,6 @@ export function setEditorSelection(input: {
     return;
   }
   const clipped = normalized.length > MAX_SELECTION_CHARS ? normalized.slice(0, MAX_SELECTION_CHARS) : normalized;
-  const prev = byEditor.get(input.editorId);
   const next: EditorTextSelection = {
     editorId: input.editorId,
     editorKind: input.editorKind,
@@ -79,13 +72,9 @@ export function setEditorSelection(input: {
     text: clipped,
     range: input.range,
     preserved: false,
-    updatedAt: Date.now(),
   };
   byEditor.set(input.editorId, next);
   syncPreservedHighlights();
-  if (!prev || prev.text !== next.text || prev.editorTitle !== next.editorTitle || prev.source !== next.source || JSON.stringify(prev.location) !== JSON.stringify(next.location) || prev.preserved !== next.preserved) {
-    emit();
-  }
 }
 
 export function setEditorSelectionPreserved(editorId: string, preserved: boolean): void {
@@ -93,7 +82,6 @@ export function setEditorSelectionPreserved(editorId: string, preserved: boolean
   if (!current || current.preserved === preserved) return;
   byEditor.set(editorId, { ...current, preserved });
   syncPreservedHighlights();
-  emit();
 }
 
 export function clearEditorSelection(editorId: string, domOnly = false): void {
@@ -101,27 +89,4 @@ export function clearEditorSelection(editorId: string, domOnly = false): void {
   if (!current || (domOnly && !current.range)) return;
   byEditor.delete(editorId);
   syncPreservedHighlights();
-  emit();
-}
-
-export function clearAllEditorSelections(): void {
-  if (byEditor.size === 0) return;
-  byEditor.clear();
-  syncPreservedHighlights();
-  emit();
-}
-
-function getEditorSelections(): EditorTextSelection[] {
-  return cachedSelections;
-}
-
-export function useEditorSelections(): EditorTextSelection[] {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    getEditorSelections,
-    getEditorSelections,
-  );
 }

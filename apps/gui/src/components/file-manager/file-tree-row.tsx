@@ -92,6 +92,7 @@ export const FileTreeRow = memo(function FileTreeRow({
       aria-expanded={node.entry.isDir && !node.searchResult ? isDirExpanded : undefined}
       aria-selected={isSelected}
       data-file-row={node.path}
+      data-file-directory={node.entry.isDir ? "" : undefined}
       data-file-id={`:/${node.path}`}
       data-file-explorer-drop-dir={rowDrop}
       className={cn(

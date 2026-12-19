@@ -9,7 +9,10 @@ use acp::mcp::types::{
     DiscoveredMcpServer, McpFileAgent, McpHostList, McpProbeReport, McpServerDetails,
     McpServerInput, McpServerView, McpSignInProgress, McpWorkspaces, SessionMcpView,
 };
-use acp::skills::install::managed::{SkillManagementPreview, SkillManagementRequest};
+use acp::skills::install::managed::{
+    BulkSkillAdoptionItem, BulkSkillAdoptionPreview, BulkSkillAdoptionResult,
+    SkillManagementPreview, SkillManagementRequest,
+};
 use acp::skills::install::{
     ConflictResolution, ManagedSkillInstall, SkillInstallOutcome, SkillInstallSource,
     SkillScope as InstallSkillScope,
@@ -87,6 +90,14 @@ pub(super) fn routes() -> Router<GatewayState> {
             post(preview_skill_management),
         )
         .route("/acp/skills/managed/apply", post(apply_skill_management))
+        .route(
+            "/acp/skills/managed/bulk/preview",
+            post(preview_bulk_skill_adoption),
+        )
+        .route(
+            "/acp/skills/managed/bulk/apply",
+            post(apply_bulk_skill_adoption),
+        )
         .route("/acp/skills/system", get(list_system_skills))
         .route(
             "/acp/skills/system/global",
@@ -689,6 +700,47 @@ pub(crate) async fn apply_skill_management(
     state
         .acp
         .apply_skill_management(req.request, req.preview)
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/skills/managed/bulk/preview",
+    tag = "acp",
+    responses((status = 200, description = "Global skills ready for adoption and skills that cannot be adopted", body = BulkSkillAdoptionPreview))
+)]
+pub(crate) async fn preview_bulk_skill_adoption(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<BulkSkillAdoptionPreview>> {
+    state
+        .acp
+        .preview_bulk_skill_adoption()
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct ApplyBulkSkillAdoptionRequest {
+    items: Vec<BulkSkillAdoptionItem>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/skills/managed/bulk/apply",
+    tag = "acp",
+    request_body = ApplyBulkSkillAdoptionRequest,
+    responses((status = 200, description = "Adopted skills and individual failures", body = BulkSkillAdoptionResult))
+)]
+pub(crate) async fn apply_bulk_skill_adoption(
+    State(state): State<GatewayState>,
+    Json(req): Json<ApplyBulkSkillAdoptionRequest>,
+) -> GatewayResult<Json<BulkSkillAdoptionResult>> {
+    state
+        .acp
+        .apply_bulk_skill_adoption(req.items)
         .await
         .map(Json)
         .map_err(map_err)

@@ -57,7 +57,8 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::managed::{
-    SkillManagement, SkillManagementPreview, SkillManagementRequest, SkillManagementTarget,
+    BulkSkillAdoptionItem, BulkSkillAdoptionPreview, BulkSkillAdoptionResult, SkillManagement,
+    SkillManagementPreview, SkillManagementRequest, SkillManagementTarget,
 };
 use crate::skills::install::system::{SystemSkillInstall, VerifiedSystemSkill};
 use crate::skills::install::{
@@ -4662,21 +4663,46 @@ impl AcpManager {
         expected: SkillManagementPreview,
     ) -> Result<ManagedSkillInstall> {
         let source = self.skill_management_source(&request.target).await;
-        let guard = self
-            .system_skill_launch_gate
+        let record = self
+            .skill_management()
+            .apply(request, source, expected, self.skill_change_guard()?)
+            .await?;
+        self.emit_skills_changed();
+        Ok(record)
+    }
+
+    pub async fn preview_bulk_skill_adoption(&self) -> Result<BulkSkillAdoptionPreview> {
+        let scan = self.scan_skills(None, Vec::new(), Vec::new(), true).await;
+        self.skill_management().preview_bulk(scan.skills).await
+    }
+
+    pub async fn apply_bulk_skill_adoption(
+        &self,
+        items: Vec<BulkSkillAdoptionItem>,
+    ) -> Result<BulkSkillAdoptionResult> {
+        if items.is_empty() {
+            return Ok(BulkSkillAdoptionResult::default());
+        }
+        let scan = self.scan_skills(None, Vec::new(), Vec::new(), true).await;
+        let result = self
+            .skill_management()
+            .apply_bulk(scan.skills, items, self.skill_change_guard()?)
+            .await?;
+        if !result.adopted.is_empty() {
+            self.emit_skills_changed();
+        }
+        Ok(result)
+    }
+
+    fn skill_change_guard(&self) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        self.system_skill_launch_gate
             .clone()
             .try_write_owned()
             .map_err(|_| {
                 AcpError::Conflict(
                     "Wait for ACP session startup or the current skill change to finish.".into(),
                 )
-            })?;
-        let record = self
-            .skill_management()
-            .apply(request, source, expected, guard)
-            .await?;
-        self.emit_skills_changed();
-        Ok(record)
+            })
     }
 
     /// Transactionally install a skill into the canonical root and target

@@ -516,7 +516,20 @@
       "canonicalPath": "Managed skill directory",
       "linkPaths": "Harness link paths",
       "addLinks": "Create links",
-      "applied": "Managed skill updated for {{name}}."
+      "applied": "Managed skill updated for {{name}}.",
+      "bulk": {
+        "action": "Take over all",
+        "description": "Review all scanned global skills, including those outside the current search or page. Each adopted skill leaves a symlink at its original location.",
+        "scanning": "Checking skill directories…",
+        "ready": "Ready to take over ({{count}})",
+        "skipped": "Skipped ({{count}})",
+        "empty": "No skills are ready to take over.",
+        "confirm": "Take over {{count}} skills",
+        "applying": "Taking over skills…",
+        "completed": "Skills taken over: {{count}}",
+        "cancel": "Cancel",
+        "done": "Done"
+      }
     },
     "system": {
       "globalSharedPlacement": "Shared user skills directory",
@@ -655,6 +668,7 @@
     "shownInStatusBar": "✓ shown in status bar"
   },
   "workspace": {
+    "folderReference": "Workspace folder reference",
     "fileReference": "Workspace file reference",
     "editFile": "Edit text",
     "saveFile": "Save",

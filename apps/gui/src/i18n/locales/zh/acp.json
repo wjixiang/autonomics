@@ -516,7 +516,20 @@
       "canonicalPath": "托管技能目录",
       "linkPaths": "软链接位置",
       "addLinks": "创建软链接",
-      "applied": "已更新 {{name}} 的托管设置。"
+      "applied": "已更新 {{name}} 的托管设置。",
+      "bulk": {
+        "action": "全部托管",
+        "description": "检查扫描到的全部全局技能，包括当前搜索和分页之外的条目。接管后的技能会在原位置留下软链接。",
+        "scanning": "正在检查技能目录…",
+        "ready": "可接管（{{count}}）",
+        "skipped": "跳过（{{count}}）",
+        "empty": "没有可接管的技能。",
+        "confirm": "接管 {{count}} 个技能",
+        "applying": "正在接管技能…",
+        "completed": "已接管 {{count}} 个技能",
+        "cancel": "取消",
+        "done": "完成"
+      }
     },
     "system": {
       "globalSharedPlacement": "用户共享技能目录",
@@ -655,6 +668,7 @@
     "shownInStatusBar": "✓ 状态栏显示中"
   },
   "workspace": {
+    "folderReference": "工作区文件夹引用",
     "fileReference": "工作区文件引用",
     "editFile": "编辑文本",
     "saveFile": "保存",

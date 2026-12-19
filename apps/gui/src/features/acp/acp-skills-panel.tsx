@@ -20,6 +20,7 @@ import {
 } from "./acp-api";
 import { useAcpState } from "./acp-store";
 import { AcpBundledSkillSettings } from "./acp-bundled-skill-settings";
+import { AcpBulkSkillAdoptionDialog } from "./acp-bulk-skill-adoption-dialog";
 import { AcpManagedSkillDialog, type ManagedSkillSelection } from "./acp-managed-skill-dialog";
 import type {
   AcpSystemSkill,
@@ -40,6 +41,7 @@ export function AcpSkillsPanel() {
   const [catalog, setCatalog] = useState<AcpSystemSkill[]>([]);
   const [selectedSkill, setSelectedSkill] = useState<AcpSystemSkill | null>(null);
   const [managedSelection, setManagedSelection] = useState<ManagedSkillSelection | null>(null);
+  const [bulkAdoptionOpen, setBulkAdoptionOpen] = useState(false);
   const [installed, setInstalled] = useState<ManagedSkillInstall[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -85,6 +87,10 @@ export function AcpSkillsPanel() {
   const managedPaths = useMemo(
     () => new Set(installed.flatMap(entry => [entry.canonical_path, ...entry.placements.map(place => place.skill_path)])),
     [installed],
+  );
+  const hasAdoptableSkills = result?.skills.some(skill =>
+    skill.scope === "global" && skill.source_kind === "home"
+      && !managedPaths.has(skill.directory_path) && !managedPaths.has(skill.canonical_directory_path ?? ""),
   );
 
   const { bundledInstalls, bundledPaths } = useMemo(() => {
@@ -240,6 +246,11 @@ export function AcpSkillsPanel() {
           />
         </div>
         <div className="flex items-center gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={loading || !hasAdoptableSkills}
+            onClick={() => setBulkAdoptionOpen(true)}>
+            <FolderInput className="size-3.5" />
+            {t("skills.adoption.bulk.action")}
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -374,6 +385,9 @@ export function AcpSkillsPanel() {
         )}
       </Dialog>
 
+      {bulkAdoptionOpen && (
+        <AcpBulkSkillAdoptionDialog onClose={() => setBulkAdoptionOpen(false)} onApplied={() => void load(true)} />
+      )}
       {managedSelection && (
         <AcpManagedSkillDialog selection={managedSelection} providers={providers}
           onClose={() => setManagedSelection(null)}

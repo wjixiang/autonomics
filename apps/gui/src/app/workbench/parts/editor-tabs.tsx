@@ -140,6 +140,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
           <div
             key={editor.id}
             role="tab"
+            data-context-tab-id={editor.id}
             data-context-drop={contextScope}
             data-dirty={dirty || undefined}
             draggable

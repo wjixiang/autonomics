@@ -3,7 +3,7 @@ export { DraftAttachmentChip, DraftContextAttachments } from "./draft-context-at
 export { combineResources, matchesAcknowledgedMessage, mergeDraftContext, restoreFailedContextDraft } from "./context-draft";
 export { parseContextMessage, resourceKey, serializeContext, type ContextResource } from "./context-model";
 
-export { clearEditorSelection, setEditorSelection, setEditorSelectionPreserved, useEditorSelections } from "./editor-selection";
+export { clearEditorSelection, setEditorSelection, setEditorSelectionPreserved } from "./editor-selection";
 export { ContextTray, useTrayResources } from "./context-tray";
 export { ContextPreview } from "./context-preview";
 export { articleContext, contextKindLabel } from "./context-labels";
@@ -16,3 +16,4 @@ export {
   takeSelectionAssistantRequest, useSelectionAssistantSource,
   type SelectionAssistantSource, type SelectionSourceInfo,
 } from "./selection-assistant-source";
+export { useSelectionTrayDrop } from "./selection-tray-drop";

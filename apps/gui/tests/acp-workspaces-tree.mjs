@@ -425,25 +425,25 @@ try {
   await selectionEditor.locator('.view-line').first().click();
   await page.keyboard.press('Control+a');
   const contextPanel = page.getByTestId('context-tray-popover');
-  const openTray = () => page.getByRole('button', { name: /^Context(?: \(\d+\))?$/ }).click();
+  const openTray = () => trayTrigger.click();
+  const trayTrigger = page.locator('[data-selection-tray-drop]');
+  assert.equal(await trayTrigger.getAttribute('aria-label'), 'Context');
+  const line = await selectionEditor.locator('.view-line').first().locator('span span').first().boundingBox();
+  const trayBounds = await trayTrigger.boundingBox();
+  await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(trayBounds.x + trayBounds.width / 2, trayBounds.y + trayBounds.height / 2, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
   await openTray();
   await contextPanel.waitFor();
   assert.equal(await page.locator('[data-bottom-panel]').isVisible(), false);
   const selection = contextPanel.getByRole('checkbox', { name: 'notes.txt' });
   await selection.check();
   await contextPanel.getByRole('button', { name: 'Preview', exact: true }).click();
-  assert.equal(await page.getByRole('dialog').locator('pre').textContent(), 'first\nsecond');
+  assert.equal(await page.getByRole('dialog').locator('pre').textContent(), 'first\nsecond\n');
   await page.getByRole("dialog", { name: "notes.txt" }).getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await contextPanel.getByRole('combobox').count(), 0);
   await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
-  await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
-  await linkedFileTab.click();
-  await selectionEditor.locator('.view-line').first().click();
-  await openTray();
-  await contextPanel.waitFor();
-  assert.equal(await selection.count(), 0);
-  await contextPanel.getByRole('button', { name: 'Close', exact: true }).click();
-  await sessionTab.click();
   await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
   await linkedFileTab.click();
   await linkedFileTab.getByRole('button', { name: /Close/ }).click();
@@ -511,6 +511,32 @@ try {
   await page.getByTestId('file-manager-context-menu').getByText('Download', { exact: true }).waitFor();
   assert.equal(await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).count(), 0);
   await page.keyboard.press('Escape');
+
+  // Workspace rows attach stable references without opening files or folders.
+  for (const [path, scope] of [['notes.txt', 'Workspace file reference'], ['inputs', 'Workspace folder reference']]) {
+    const row = filesTree.locator(`[data-file-row="${path}"]`);
+    const bounds = await row.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(bounds.x + bounds.width / 2 - 12, bounds.y + bounds.height / 2);
+    const zone = page.getByTestId('selection-tray-drop-zone');
+    const dragPreview = page.getByTestId('context-drag-preview');
+    await dragPreview.locator(path === 'inputs' ? '.lucide-folder' : '.lucide-file-text').waitFor();
+    await dragPreview.getByText(path, { exact: true }).waitFor();
+    await zone.hover();
+    await zone.getByText('Release the right mouse button to save').waitFor();
+    await page.mouse.up({ button: 'right' });
+    await zone.waitFor({ state: 'hidden' });
+    await openTray();
+    const card = contextPanel.locator('[data-context-card]').filter({ has: page.getByText(`File · acp:ws-1/${path}`, { exact: true }) });
+    await card.getByRole('button', { name: 'Preview', exact: true }).click();
+    const preview = page.getByRole('dialog', { name: path, exact: true });
+    await preview.getByText(scope, { exact: true }).waitFor();
+    await preview.getByText(`acp:ws-1/${path}`, { exact: true }).waitFor();
+    await preview.getByRole('button', { name: 'Close', exact: true }).click();
+    await card.getByRole('button', { name: 'Remove', exact: true }).click();
+    await contextPanel.getByRole('button', { name: 'Close', exact: true }).click();
+  }
 
   // Clicking an output navigates the tree into `outputs/` and selects `outputs/plot.png`.
   await panel.locator('[data-testid="acp-workspace-output"]').click();

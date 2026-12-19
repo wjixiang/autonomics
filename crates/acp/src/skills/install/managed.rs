@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::skills::types::{DiscoveredSkill, SkillScope as DiscoveryScope, SkillSourceKind};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -41,6 +42,40 @@ pub struct SkillManagementPreview {
     pub digest: String,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillAdoptionItem {
+    pub id: String,
+    pub preview: SkillManagementPreview,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillAdoptionIssue {
+    pub id: String,
+    pub name: String,
+    #[cfg_attr(feature = "schema", schema(value_type = Option<String>))]
+    pub source_path: Option<PathBuf>,
+    pub reason: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillAdoptionPreview {
+    pub ready: Vec<BulkSkillAdoptionItem>,
+    pub skipped: Vec<BulkSkillAdoptionIssue>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillAdoptionResult {
+    pub adopted: Vec<ManagedSkillInstall>,
+    pub skipped: Vec<BulkSkillAdoptionIssue>,
+}
+
+const DUPLICATE_NAME: &str =
+    "Several scanned skill folders have this name. Choose a source in the individual skill dialog.";
+
 pub(crate) struct SkillManagement {
     pub home: PathBuf,
     pub root: PathBuf,
@@ -49,6 +84,100 @@ pub(crate) struct SkillManagement {
 }
 
 impl SkillManagement {
+    pub(crate) async fn preview_bulk(
+        self,
+        scanned: Vec<DiscoveredSkill>,
+    ) -> Result<BulkSkillAdoptionPreview> {
+        let guard = lock_ledger(&self.ledger_dir).await?;
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let ledger = read_ledger(&self.ledger_dir)?;
+            let candidates = bulk_candidates(&ledger, scanned);
+            let duplicates = duplicate_names(&candidates);
+            let mut result = BulkSkillAdoptionPreview::default();
+            for skill in &candidates {
+                let planned = if duplicates.contains(skill.name.as_str()) {
+                    Err(AcpError::Conflict(DUPLICATE_NAME.into()))
+                } else {
+                    self.plan(&ledger, &adoption_request(&skill.id), Some(skill))
+                        .and_then(|plan| {
+                            check_preview_conflicts(&plan.preview)?;
+                            Ok(plan.preview)
+                        })
+                };
+                match planned {
+                    Ok(preview) => result.ready.push(BulkSkillAdoptionItem {
+                        id: skill.id.clone(),
+                        preview,
+                    }),
+                    Err(error) => result.skipped.push(BulkSkillAdoptionIssue {
+                        id: skill.id.clone(),
+                        name: skill.name.clone(),
+                        source_path: Some(skill.directory_path.clone()),
+                        reason: error.to_string(),
+                    }),
+                }
+            }
+            Ok(result)
+        })
+        .await
+        .map_err(|error| storage("skill-management-bulk-preview", error))?
+    }
+
+    pub(crate) async fn apply_bulk(
+        self,
+        scanned: Vec<DiscoveredSkill>,
+        items: Vec<BulkSkillAdoptionItem>,
+        launch_guard: tokio::sync::OwnedRwLockWriteGuard<()>,
+    ) -> Result<BulkSkillAdoptionResult> {
+        let guard = lock_ledger(&self.ledger_dir).await?;
+        tokio::task::spawn_blocking(move || {
+            let (_guard, _launch_guard) = (guard, launch_guard);
+            let candidates = bulk_candidates(&read_ledger(&self.ledger_dir)?, scanned);
+            let duplicates = duplicate_names(&candidates);
+            let by_id: BTreeMap<_, _> = candidates
+                .iter()
+                .map(|skill| (skill.id.as_str(), skill))
+                .collect();
+            let mut result = BulkSkillAdoptionResult::default();
+            let mut seen = BTreeSet::new();
+            for item in items {
+                if !seen.insert(item.id.clone()) {
+                    continue;
+                }
+                let outcome = (|| {
+                    let skill = by_id.get(item.id.as_str()).ok_or_else(|| {
+                        AcpError::Conflict(
+                            "This skill changed or is already managed. Preview again.".into(),
+                        )
+                    })?;
+                    if duplicates.contains(skill.name.as_str()) {
+                        return Err(AcpError::Conflict(DUPLICATE_NAME.into()));
+                    }
+                    let ledger = read_ledger(&self.ledger_dir)?;
+                    self.apply_plan(
+                        ledger,
+                        &adoption_request(&item.id),
+                        Some(skill),
+                        &item.preview,
+                    )
+                })();
+                match outcome {
+                    Ok(record) => result.adopted.push(record),
+                    Err(error) => result.skipped.push(BulkSkillAdoptionIssue {
+                        id: item.id,
+                        name: item.preview.name,
+                        source_path: item.preview.source_path,
+                        reason: error.to_string(),
+                    }),
+                }
+            }
+            Ok(result)
+        })
+        .await
+        .map_err(|error| storage("skill-management-bulk-apply", error))?
+    }
+
     pub(crate) async fn preview(
         self,
         request: SkillManagementRequest,
@@ -76,19 +205,27 @@ impl SkillManagement {
         tokio::task::spawn_blocking(move || {
             let (_guard, _launch_guard) = (guard, launch_guard);
             let ledger = read_ledger(&self.ledger_dir)?;
-            let plan = self.plan(&ledger, &request, scanned.as_ref())?;
-            if plan.preview != expected {
-                return Err(AcpError::Conflict(
-                    "The skill or its installation paths changed. Preview again.".into(),
-                ));
-            }
-            if !plan.preview.conflicts.is_empty() {
-                return Err(AcpError::Conflict(plan.preview.conflicts.join("\n")));
-            }
-            self.publish(ledger, plan)
+            self.apply_plan(ledger, &request, scanned.as_ref(), &expected)
         })
         .await
         .map_err(|error| storage("skill-management-apply", error))?
+    }
+
+    fn apply_plan(
+        &self,
+        ledger: Ledger,
+        request: &SkillManagementRequest,
+        scanned: Option<&DiscoveredSkill>,
+        expected: &SkillManagementPreview,
+    ) -> Result<ManagedSkillInstall> {
+        let plan = self.plan(&ledger, request, scanned)?;
+        if &plan.preview != expected {
+            return Err(AcpError::Conflict(
+                "The skill or its installation paths changed. Preview again.".into(),
+            ));
+        }
+        check_preview_conflicts(&plan.preview)?;
+        self.publish(ledger, plan)
     }
 
     fn plan(
@@ -105,7 +242,7 @@ impl SkillManagement {
                 .iter()
                 .position(|record| record.name == name && record.destination_identity == identity)
         };
-        let (name, source_path, existing) = match &request.target {
+        let (name, source_path, existing, digest, description) = match &request.target {
             SkillManagementTarget::Discovered { id } => {
                 let skill = scanned.filter(|skill| &skill.id == id).ok_or_else(|| {
                     AcpError::NotFound(
@@ -114,9 +251,9 @@ impl SkillManagement {
                 })?;
                 let source_path = adoption_source(skill, &root)?;
                 // Check bounds before reading the manifest or walking the package paths.
-                package_digest(&source_path)?;
+                let digest = package_digest(&source_path)?;
                 check_folder_paths(&source_path)?;
-                let (name, _) = read_skill_identity(&source_path)?;
+                let (name, description) = read_skill_identity(&source_path)?;
                 if crate::skills::system::SYSTEM_SKILLS
                     .iter()
                     .any(|skill| skill.id == name)
@@ -126,7 +263,7 @@ impl SkillManagement {
                         "A managed or bundled skill already uses {name}."
                     )));
                 }
-                (name, Some(source_path), None)
+                (name, Some(source_path), None, digest, description)
             }
             SkillManagementTarget::Managed { name } => {
                 let idx = find(name)
@@ -137,22 +274,22 @@ impl SkillManagement {
                         )
                     })
                     .ok_or_else(|| AcpError::NotFound("The managed skill was not found.".into()))?;
-                (name.clone(), None, Some(idx))
+                let canonical_path = root.join(name);
+                if ledger.installs[idx].canonical_path != canonical_path
+                    || !matches!(inspect_path(&canonical_path), PathState::Present(meta) if meta.is_dir() && !meta.file_type().is_symlink())
+                {
+                    return Err(AcpError::Conflict(
+                        "The managed skill directory is missing or has changed location.".into(),
+                    ));
+                }
+                let digest = package_digest(&canonical_path)?;
+                let (_, description) = read_skill_identity(&canonical_path)?;
+                (name.clone(), None, Some(idx), digest, description)
             }
         };
         let canonical_path = root.join(&name);
         let previous = existing.map(|idx| &ledger.installs[idx]);
         let content_path = source_path.as_deref().unwrap_or(&canonical_path);
-        if let Some(record) = previous
-            && (record.canonical_path != canonical_path
-                || !matches!(inspect_path(&canonical_path), PathState::Present(meta) if meta.is_dir() && !meta.file_type().is_symlink()))
-        {
-            return Err(AcpError::Conflict(
-                "The managed skill directory is missing or has changed location.".into(),
-            ));
-        }
-        let digest = package_digest(content_path)?;
-        let (_, description) = read_skill_identity(content_path)?;
         let mut conflicts = Vec::new();
         if source_path.is_some() && !matches!(inspect_path(&canonical_path), PathState::Missing) {
             conflicts.push(format!("{} already exists.", canonical_path.display()));
@@ -366,6 +503,57 @@ impl SkillManagement {
         std::fs::rename(path, &backup).map_err(|error| storage("skill-management-move", error))?;
         Ok(backup)
     }
+}
+
+fn check_preview_conflicts(preview: &SkillManagementPreview) -> Result<()> {
+    if !preview.conflicts.is_empty() {
+        return Err(AcpError::Conflict(preview.conflicts.join("\n")));
+    }
+    Ok(())
+}
+
+fn adoption_request(id: &str) -> SkillManagementRequest {
+    SkillManagementRequest {
+        target: SkillManagementTarget::Discovered { id: id.into() },
+        providers: Vec::new(),
+    }
+}
+
+fn bulk_candidates(ledger: &Ledger, scanned: Vec<DiscoveredSkill>) -> Vec<DiscoveredSkill> {
+    let managed: BTreeSet<&Path> = ledger
+        .installs
+        .iter()
+        .flat_map(|record| {
+            std::iter::once(record.canonical_path.as_path()).chain(
+                record
+                    .placements
+                    .iter()
+                    .map(|placement| placement.skill_path.as_path()),
+            )
+        })
+        .collect();
+    scanned
+        .into_iter()
+        .filter(|skill| {
+            skill.scope == DiscoveryScope::Global && skill.source_kind == SkillSourceKind::Home
+        })
+        .filter(|skill| {
+            !managed.contains(skill.directory_path.as_path())
+                && !skill
+                    .canonical_directory_path
+                    .as_deref()
+                    .is_some_and(|path| managed.contains(path))
+        })
+        .collect()
+}
+
+fn duplicate_names(skills: &[DiscoveredSkill]) -> BTreeSet<&str> {
+    let mut seen = BTreeSet::new();
+    skills
+        .iter()
+        .map(|skill| skill.name.as_str())
+        .filter(|name| !seen.insert(*name))
+        .collect()
 }
 
 struct ManagementPlan {

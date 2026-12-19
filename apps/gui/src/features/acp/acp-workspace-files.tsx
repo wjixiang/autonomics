@@ -224,7 +224,7 @@ export function AcpWorkspaceFiles(props: {
 
       {/* Embedded file manager in the workspace inspector */}
       {!expanded && (
-        <div className={`overflow-hidden ${props.fillHeight ? "min-h-0 flex-1" : "h-[22rem]"}`}>
+        <div data-context-workspace-id={props.workspaceId} className={`overflow-hidden ${props.fillHeight ? "min-h-0 flex-1" : "h-[22rem]"}`}>
           <WorkspaceSvarView
             workspaceId={props.workspaceId}
             dir={props.dir}

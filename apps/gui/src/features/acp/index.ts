@@ -71,7 +71,7 @@ export type {
   SelectionIntent,
 } from "./acp-types";
 
-export { acpFileLocation } from "./acp-file-context";
+export { acpFileLocation, acpFileReference } from "./acp-file-context";
 export { AcpWorkspaceFile } from "./acp-workspace-file";
 export { registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 export { configureAcpSessionModel, discoverAcpModels } from "./acp-model-selection";

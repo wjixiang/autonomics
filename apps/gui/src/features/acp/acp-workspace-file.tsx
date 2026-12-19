@@ -1,4 +1,4 @@
-import { acpFileLocation } from "./acp-file-context";
+import { acpFileLocation, acpFileReference } from "./acp-file-context";
 import type { SourceRange } from "@/features/context";
 import { AddToContext } from "@/features/context";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -155,7 +155,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
             <Pencil aria-hidden />
           </Button>
         )}
-        <AddToContext iconOnly resource={{ kind: "file", id: JSON.stringify([workspaceId, path]), title: path, scope: t("workspace.fileReference"), source: `acp:${workspaceId}/${path}`, location, content: path }} />
+        <AddToContext iconOnly resource={acpFileReference(workspaceId, path)} />
         <Button variant="ghost" size="icon-sm" aria-label={t("workspace.download")} title={t("workspace.download")} onClick={() => void downloadAcpWorkspaceFile(workspaceId, path).catch((error: unknown) => toast.error(String(error)))}>
           <Download aria-hidden />
         </Button>

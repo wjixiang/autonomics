@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DraftAttachmentChip, useContextBasket, type ContextResource } from "@/features/context";
+import { editorContextResource } from "./editor-context-resource";
 import { editorKind } from "./editor-registry";
 import { allGroups, getWorkbenchState, useWorkbenchState } from "./workbench-store";
 
@@ -32,15 +33,7 @@ export function useAgentContextBinding(scope: string) {
     const current = getWorkbenchState();
     const id = mode === "$follow" ? current.lastContextEditorId : mode;
     const editor = allGroups(current.groups).flatMap(([, group]) => group.editors).find(editor => editor.id === id);
-    const kind = editor && editorKind(editor.kind);
-    const snapshot = editor && kind?.agentContext?.(editor);
-    if (!editor || !kind || !snapshot) return null;
-    return {
-      kind: "editor", id: editor.id, title: kind.title(editor), source: editor.id,
-      scope: typeof snapshot.scope === "string" ? snapshot.scope : "文档当前状态（每次发送时更新）",
-      location: { uri: snapshot.entryId ? `wiki:${snapshot.entryId}` : `workbench:${editor.id}`, entryId: snapshot.entryId, path: editor.params.path },
-      revision: String(current.revision), content: JSON.stringify(snapshot, null, 2),
-    };
+    return editor ? editorContextResource(editor, current.revision) : null;
   };
   const resource = getResource();
   const label = mode === "$follow" ? t("contextBinding.followLabel", { title: resource?.title ?? t("contextBinding.noDoc") }) : resource?.title ?? "";

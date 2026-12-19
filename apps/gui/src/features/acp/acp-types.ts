@@ -807,6 +807,25 @@ export type SkillManagementPreview = {
   digest: string;
 };
 
+export type BulkSkillAdoptionItem = { id: string; preview: SkillManagementPreview };
+
+export type BulkSkillAdoptionIssue = {
+  id: string;
+  name: string;
+  source_path: string | null;
+  reason: string;
+};
+
+export type BulkSkillAdoptionPreview = {
+  ready: BulkSkillAdoptionItem[];
+  skipped: BulkSkillAdoptionIssue[];
+};
+
+export type BulkSkillAdoptionResult = {
+  adopted: ManagedSkillInstall[];
+  skipped: BulkSkillAdoptionIssue[];
+};
+
 export type AcpSystemSkill = {
   id: string;
   version: string;

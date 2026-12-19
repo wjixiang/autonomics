@@ -433,6 +433,11 @@ export function WikiMarkdownEditor({
                 const rect = update.view.coordsAtPos(point);
                 return rect ? DOMRect.fromRect({ x: rect.left, y: rect.top, width: 1, height: rect.bottom - rect.top }) : null;
               },
+              containsPoint: (x, y) => {
+                if (disposed || selectionVersion !== version || !current.selection.eq(update.view.state.selection)) return false;
+                const position = update.view.posAtCoords({ x, y });
+                return position !== null && ranges.some(({ from, to }) => from <= position && position <= to);
+              },
               focus: () => { if (!disposed) update.view.focus(); },
               edit: range && !current.readOnly ? {
                 isCurrent,

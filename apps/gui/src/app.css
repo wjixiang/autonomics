@@ -1516,3 +1516,21 @@ body {
     animation: none;
   }
 }
+
+:root[data-selection-drag-cursor="grabbing"] {
+  --selection-drag-cursor: grabbing;
+}
+
+:root[data-selection-drag-cursor="copy"] {
+  --selection-drag-cursor: copy;
+}
+
+:root[data-selection-drag-cursor],
+:root[data-selection-drag-cursor] * {
+  cursor: var(--selection-drag-cursor) !important;
+}
+
+[data-selection-drop-active] {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}

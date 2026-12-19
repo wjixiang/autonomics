@@ -11,12 +11,12 @@ import { FileText, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { openPdfReader, type PdfReaderHandle } from "@/features/reader";
 import { registerReaderOpener } from "@/features/reader/reader-opener";
-import type { ReaderSearchTarget } from "@/features/reader/reader-target";
+import type { ReaderSearchTarget, ReaderSelection } from "@/features/reader/reader-target";
 import { gatewayRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
 import {
-  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, selectionResource, useContextBasket,
-  type SelectionAssistantSource,
+  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, useContextBasket,
+  type ContextResource, type SelectionAssistantSource,
 } from "@/features/context";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
@@ -50,6 +50,16 @@ function ReaderEditorBody({ editor }: EditorContext) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const selectionReference = (selection: ReaderSelection): ContextResource => ({
+      kind: "evidence",
+      id: JSON.stringify([params.articleId, params.attachmentKey ?? null, selection.page ?? null, selection.start ?? null, selection.end ?? null, selection.annotationId ?? null, selection.regions, selection.text]),
+      title: i18n.t("workbench:reader.selectionTitle", { title: params.title }),
+      scope: "阅读器选中文本（非全文）",
+      source: `bib:${params.articleId}${params.attachmentKey ? ` · ${params.attachmentKey}` : ""}${selection.page ? ` · 第 ${selection.page} 页` : ""}${selection.start !== undefined ? ` · 字符 ${selection.start}–${selection.end}` : ""}`,
+      location: { uri: `bib:${params.articleId}`, articleId: params.articleId, attachmentKey: params.attachmentKey, contentHash: params.expectedHash, page: selection.page, start: selection.start, end: selection.end, annotationId: selection.annotationId, regions: selection.regions },
+      content: selection.text,
+      description: selection.description,
+    });
     let disposed = false;
     let handle: PdfReaderHandle | null = null;
     void (async () => {
@@ -74,19 +84,11 @@ function ReaderEditorBody({ editor }: EditorContext) {
           expectedHash: params.expectedHash ?? null,
           search: params.search ?? undefined,
           host,
-          onSelectionAssist: (owner, anchor, { text, description, ...position }) => {
-            const uri = `bib:${params.articleId}${params.attachmentKey ? `/${params.attachmentKey}` : ""}`;
+          onSelectionAssist: (owner, anchor, selection) => {
             const source: SelectionAssistantSource = {
               owner, anchor, hasToolbar: true,
               focus: () => owner.focus({ preventScroll: true }),
-              resource: {
-                ...selectionResource({
-                  title: params.title, source: uri,
-                  location: { uri, articleId: params.articleId, attachmentKey: params.attachmentKey,
-                    contentHash: params.expectedHash, ...position },
-                }, text),
-                description,
-              },
+              resource: selectionReference(selection),
             };
             publishSelectionAssistant(source);
             return { open: () => openSelectionAssistant(source), clear: () => clearSelectionAssistant(owner) };
@@ -97,16 +99,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
               void appAlert({ title: i18n.t("workbench:reader.selectAgentFirst") });
               return;
             }
-            current.add({
-              kind: "evidence",
-              id: JSON.stringify([params.articleId, params.attachmentKey ?? null, selection.page ?? null, selection.start ?? null, selection.end ?? null, selection.annotationId ?? null, selection.regions, selection.text]),
-              title: i18n.t("workbench:reader.selectionTitle", { title: params.title }),
-              scope: "阅读器选中文本（非全文）",
-              source: `bib:${params.articleId}${params.attachmentKey ? ` · ${params.attachmentKey}` : ""}${selection.page ? ` · 第 ${selection.page} 页` : ""}${selection.start !== undefined ? ` · 字符 ${selection.start}–${selection.end}` : ""}`,
-              location: { uri: `bib:${params.articleId}`, articleId: params.articleId, attachmentKey: params.attachmentKey, contentHash: params.expectedHash, page: selection.page, start: selection.start, end: selection.end, annotationId: selection.annotationId, regions: selection.regions },
-              content: selection.text,
-              description: selection.description,
-            });
+            current.add(selectionReference(selection));
           },
           // The reader destroyed while we are still mounted (its own
           // close button) → close the tab. The wrapper's own cleanup sets

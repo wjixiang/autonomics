@@ -39,6 +39,16 @@ export function publishMonacoSelection(
       const bounds = owner.getBoundingClientRect();
       return new DOMRect(bounds.left + visible.left, bounds.top + visible.top, 1, visible.height);
     },
+    containsPoint: (x, y) => {
+      const editor = getEditor();
+      if (!editor || editor.getModel() !== model || model.getVersionId() !== version) return false;
+      const target = editor.getTargetAtClientPoint(x, y);
+      const currentRanges = editor.getSelections()?.filter(selection => !selection.isEmpty());
+      return target?.type === monaco.editor.MouseTargetType.CONTENT_TEXT &&
+        currentRanges?.length === ranges.length &&
+        ranges.every(range => currentRanges.some(current => current.equalsRange(range))) &&
+        ranges.some(range => range.containsPosition(target.position));
+    },
     focus: () => getEditor()?.focus(),
     edit: range && isCurrent() ? {
       isCurrent,

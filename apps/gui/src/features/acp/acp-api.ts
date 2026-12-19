@@ -45,6 +45,9 @@ import type {
   SkillInstallSource,
   SkillManagementPreview,
   SkillManagementRequest,
+  BulkSkillAdoptionItem,
+  BulkSkillAdoptionPreview,
+  BulkSkillAdoptionResult,
   SkillProviderView,
   ForkSessionRequest,
   RewindCheckpointStatus,
@@ -545,6 +548,14 @@ export function applyAcpSkillManagement(
   preview: SkillManagementPreview,
 ): Promise<ManagedSkillInstall> {
   return gatewayRequest("POST", "/acp/skills/managed/apply", { ...request, preview });
+}
+
+export function previewAcpBulkSkillAdoption(signal?: AbortSignal): Promise<BulkSkillAdoptionPreview> {
+  return gatewayRequest("POST", "/acp/skills/managed/bulk/preview", undefined, { signal });
+}
+
+export function applyAcpBulkSkillAdoption(items: BulkSkillAdoptionItem[]): Promise<BulkSkillAdoptionResult> {
+  return gatewayRequest("POST", "/acp/skills/managed/bulk/apply", { items });
 }
 
 export function fetchAcpSystemSkills(signal?: AbortSignal): Promise<AcpSystemSkill[]> {

@@ -142,3 +142,73 @@ async fn adopted_skill_has_one_editable_source_for_all_harnesses() {
     assert!(canonical.join("SKILL.md").is_file());
     gateway.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bulk_adoption_leaves_ambiguous_and_changed_sources_in_place() {
+    let gateway = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
+    let home = gateway.acp.home_dir();
+    let create = |root: &str, name: &str, text: &str| {
+        let folder = home.join(root).join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\n---\n{text}\n"),
+        )
+        .unwrap();
+        folder
+    };
+    let safe = create(".agents/skills", "batch-safe", "Safe");
+    let stale = create(".agents/skills", "batch-stale", "Before");
+    let race = create(".agents/skills", "batch-race", "Initially unique");
+    let duplicate = create(".agents/skills", "batch-duplicate", "First");
+    let other_duplicate = create(".claude/skills", "batch-duplicate", "Second");
+    let endpoint = format!("http://{}/api/v1/acp/skills/managed/bulk", gateway.addr);
+    let client = Client::new();
+    let post = |suffix: &str| {
+        client
+            .post(format!("{endpoint}/{suffix}"))
+            .bearer_auth(&gateway.token)
+    };
+
+    let preview = response(post("preview"), StatusCode::OK).await;
+    let ready = preview["ready"].as_array().unwrap();
+    assert_eq!(ready.len(), 3, "{preview}");
+    assert_eq!(preview["skipped"].as_array().unwrap().len(), 2, "{preview}");
+    assert!(!std::fs::symlink_metadata(&safe).unwrap().is_symlink());
+
+    let added_late = create(".agents/skills", "batch-late", "Not in the preview");
+    let new_collision = create(".claude/skills", "batch-race", "New conflicting source");
+    create(".agents/skills", "batch-stale", "Changed after preview");
+    let applied = response(
+        post("apply").json(&json!({ "items": ready })),
+        StatusCode::OK,
+    )
+    .await;
+    let adopted = applied["adopted"].as_array().unwrap();
+    assert_eq!(adopted.len(), 1, "{applied}");
+    assert_eq!(adopted[0]["name"], "batch-safe");
+    assert_eq!(
+        std::fs::read_link(safe).unwrap(),
+        std::path::Path::new(adopted[0]["canonical_path"].as_str().unwrap())
+    );
+    assert_eq!(applied["skipped"].as_array().unwrap().len(), 2, "{applied}");
+    for unchanged in [
+        &stale,
+        &race,
+        &duplicate,
+        &other_duplicate,
+        &added_late,
+        &new_collision,
+    ] {
+        assert!(!std::fs::symlink_metadata(unchanged).unwrap().is_symlink());
+    }
+    let next = response(post("preview"), StatusCode::OK).await;
+    assert!(
+        !next["ready"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["preview"]["name"] == "batch-safe")
+    );
+    gateway.stop().await;
+}

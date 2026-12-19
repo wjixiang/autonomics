@@ -419,7 +419,16 @@ try {
 
   // ── the same passage again replaces, a different passage stacks ──
   await select('第一段', '要点甲');
-  await action.getByRole('button', { name: '加入中转站' }).click();
+  const trayTrigger = page.locator('[data-selection-tray-drop]');
+  const trayBounds = await trayTrigger.boundingBox();
+  const point = await page.evaluate(() => {
+    const rect = Array.from(getSelection().getRangeAt(0).getClientRects()).find(rect => rect.width && rect.height);
+    return { x: rect.left + Math.min(rect.width / 2, 20), y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(trayBounds.x + trayBounds.width / 2, trayBounds.y + trayBounds.height / 2, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
   await page.getByText(/已加入中转站/).first().waitFor({ timeout: 5_000 });
   await allocate();
   await agentTab().click();

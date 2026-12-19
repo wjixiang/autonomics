@@ -5,8 +5,12 @@ import { useTranslation } from "react-i18next";
 import { useContextBasket } from "./context-basket";
 import type { ContextResource } from "./context-model";
 
-function targetAt(x: number, y: number) {
-  return document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-context-drop]");
+export function contextDropTargetAt(x: number, y: number) {
+  return document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-context-drop]") ?? null;
+}
+
+export function activateContextDropTarget(target: HTMLElement) {
+  if (target.role === "tab" || target.hasAttribute("data-acp-session-row")) target.click();
 }
 
 // Keep snapshots in memory. Pointer capture also allows dragging images and
@@ -44,18 +48,18 @@ export function useContextDrag(onLoaded: () => void) {
         const { clientX: x, clientY: y } = event;
         if (!drag.moving && Math.hypot(x - drag.x, y - drag.y) < 5) return;
         drag.moving = true;
-        setGhost({ x, y, count: drag.resources.length, rect: targetAt(x, y)?.getBoundingClientRect() });
+        setGhost({ x, y, count: drag.resources.length, rect: contextDropTargetAt(x, y)?.getBoundingClientRect() });
       },
       onPointerUp(event: PointerEvent<HTMLDivElement>) {
         const drag = start.current;
         if (!drag || drag.id !== event.pointerId) return;
         cancel();
         if (!drag.moving || !basket) return;
-        const target = targetAt(event.clientX, event.clientY);
+        const target = contextDropTargetAt(event.clientX, event.clientY);
         const scope = target?.dataset.contextDrop;
         if (!target || !scope) return;
         basket.forScope(scope, "").addMany(drag.resources.map(item => ({ ...item })));
-        if (target.role === "tab" || target.hasAttribute("data-acp-session-row")) target.click();
+        activateContextDropTarget(target);
         onLoaded();
       },
       onLostPointerCapture: cancel,
