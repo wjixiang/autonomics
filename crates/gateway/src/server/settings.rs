@@ -19,7 +19,7 @@ pub(crate) const WRITABLE_SETTINGS: &[&str] = &autonomics_config::DISPLAY_KEYS;
 
 #[utoipa::path(get, path = "/api/v1/settings", tag = "settings", responses((status = 200, body = SettingsMap)))]
 pub(crate) async fn get_settings(State(state): State<GatewayState>) -> Json<SettingsMap> {
-    let display: crate::proto::DisplaySettings = state.models.display_settings().await.into();
+    let display = display_settings(&state);
     let flag = |on: bool| if on { "1" } else { "0" }.to_string();
     let settings = HashMap::from([
         (
@@ -70,9 +70,28 @@ pub(crate) async fn put_setting(
         ));
     }
     state
-        .models
-        .put_setting(&req.key, &req.value)
-        .await
+        .config
+        .set_field(
+            "runtime.display",
+            &req.key,
+            serde_json::Value::Bool(req.value == "1"),
+        )
         .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) fn display_settings(state: &GatewayState) -> DisplaySettings {
+    let display = state
+        .config
+        .section_typed::<autonomics_config::RuntimeDisplayConfig>()
+        .unwrap_or_default();
+    DisplaySettings {
+        collapse_thinking: display.collapse_thinking,
+        collapse_tool_calls: display.collapse_tool_calls,
+        collapse_tool_results: display.collapse_tool_results,
+        hide_tool_results: display.hide_tool_results,
+        hide_turn_diffs: display.hide_turn_diffs,
+        collapse_turn_diffs: display.collapse_turn_diffs,
+        chat_only: display.chat_only,
+    }
 }

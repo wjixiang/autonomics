@@ -18,45 +18,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
-import { gatewayRequest } from "@/gateway";
-import i18n from "@/i18n";
-import { appAlert } from "@/app/app-alert-dialog";
-import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
+import { NewAcpSessionDialog } from "@/features/acp";
 import { setBrowserTabFavicon } from "@/features/browser";
-import { ContextBasketScope, parseContextMessage, serializeContext, useAgentContextDraft } from "@/features/context";
 import { SelectionAssistant } from "@/features/selection-assistant";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
-import { useAgentContextBinding } from "./agent-context-binding";
-import { useAgentSlot } from "./agent-slot-registry";
 import { CommandPalette } from "./command-palette";
 import { openPalette, registerCommands } from "./command-registry";
 import { registerWorkbenchEditorKinds } from "./editor-kinds";
 import { useWorkbenchKeybindings } from "./keybindings";
-import { toggleEditorSidebar } from "./sidebar-toggle-registry";
 import { ActivityBar } from "./parts/activity-bar";
 import { BottomPanel } from "./parts/bottom-panel";
 import { EditorArea } from "./parts/editor-area";
 import { MobileAppBar, MobileMoreSheet, MobileNavBar, MobilePanelSheet, MobileTabSwitcher, useMobileSheets } from "./parts/mobile-shell";
 import { StatusBar } from "./parts/status-bar";
-import { WorkbenchRuntimeContext, WorkbenchSpawnContext, type AgentRuntime } from "./runtime-context";
+import { WorkbenchRuntimeContext, type GatewayRuntime } from "./runtime-context";
 import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
-  activateEditorById,
-  allGroups,
-  agentEditorId,
   bumpUnreadNotices,
   clearUnreadNotices,
-  closeEditor,
   getGroup,
   getWorkbenchState,
   openAgentEditor,
   openBrowserTab,
-  openEditor,
   setPanelHeight,
   setPanelVisible,
   syncBrowserEditorState,
@@ -68,144 +56,8 @@ import {
 registerWorkbenchEditorKinds();
 registerWikiSearchOpener(() => openPalette("wiki"));
 
-/** One workspace per visible agent group, with agent-scoped input and context. */
-function AgentWorkspaceHost({
-  path,
-  visible,
-  runtime,
-  onSpawn,
-  onToggleSidebar,
-  sidebarOpen,
-}: {
-  path: string;
-  visible: boolean;
-  runtime: AgentRuntime;
-  onSpawn: () => void;
-  onToggleSidebar?: () => void;
-  sidebarOpen?: boolean;
-}) {
-  const slot = useAgentSlot(path);
-  const contextId = runtime.activeContexts[path] ?? runtime.contexts[path]?.id ?? null;
-  const scope = JSON.stringify([path, contextId]);
-  const binding = useAgentContextBinding(scope);
-  useAgentContextDraft(path, contextId);
-  useEffect(() => {
-    if (visible && contextId) void runtime.ensureAgentHistory(path, contextId);
-  }, [contextId, path, visible, runtime.ensureAgentHistory]);
-  const refreshEffort = useCallback(() => {
-    if (visible) void runtime.refreshAgentEffort(path);
-  }, [runtime.refreshAgentEffort, path, visible]);
-  const select = (target: string) => {
-    runtime.selectAgent(target);
-    openAgentEditor(target);
-  };
-  return (
-    <ContextBasketScope scope={scope} label={leafName(path)}>
-      <AgentWorkspace
-        contextControl={binding.control}
-        contextAttachments={binding.attachments}
-        dockedSlot={slot}
-        active={visible}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={onToggleSidebar}
-        agents={
-          runtime.agents.some((agent) => agent.path === path)
-            ? runtime.agents
-            : [...runtime.agents, { path, agent_id: null, status: "Idle", ...runtime.agentModels[path] }]
-        }
-        activeAgent={path}
-        statuses={runtime.statuses}
-        messages={runtime.messages[path] ?? []}
-        historyLoading={runtime.historyLoading[path] ?? false}
-        queuedMessages={runtime.queuedMessages[path] ?? []}
-        onEditQueued={(id, text) => runtime.updateQueuedMessage(path, id, text)}
-        onDeleteQueued={(id) => runtime.deleteQueuedMessage(path, id)}
-        onReorderQueued={(ids) => runtime.reorderQueuedMessages(path, ids)}
-        onSteerQueued={(id) => runtime.steerQueuedMessage(path, id)}
-        streaming={runtime.streaming[path] ?? null}
-        usage={runtime.usage[path] ?? null}
-        display={runtime.display}
-        draft={runtime.drafts[path] ?? ""}
-        busy={runtime.sendingPaths[path] ? "send" : runtime.busy === "send" ? null : runtime.busy}
-        onDraftChange={(value) => runtime.setDraftFor(path, value)}
-        onSendMessage={(context) => {
-          const attached = parseContextMessage(context ?? "")?.resources ?? [];
-          const bound = binding.getResource();
-          const extras = bound ? [bound] : [];
-          return runtime.sendMessageTo(path, extras.length ? serializeContext([...attached, ...extras]) : context);
-        }}
-        onCancel={() =>
-          void gatewayRequest("POST", `/agents/${path}/cancel`).catch(
-            (cause) =>
-              void appAlert({
-                title: i18n.t("common:alert.operationFailed"),
-                description: String(cause),
-                destructive: true,
-              }),
-          )
-        }
-        onBranch={(role, text) =>
-          void runtime
-            .branchFrom(path, role, text)
-            // Select, then open: the same way a click in the agent list opens one.
-            .then((branchPath) => {
-              if (branchPath) select(branchPath);
-            })
-            .catch(
-              (cause) =>
-                void appAlert({
-                  title: i18n.t("common:alert.operationFailed"),
-                  description: String(cause),
-                  destructive: true,
-                }),
-            )
-        }
-        onCompact={() =>
-          gatewayRequest("POST", `/agents/${path}/compact`).catch(
-            (cause) =>
-              void appAlert({
-                title: i18n.t("common:alert.operationFailed"),
-                description: String(cause),
-                destructive: true,
-              }),
-          )
-        }
-        modelCatalog={runtime.modelCatalog}
-        modelGroups={runtime.modelGroups}
-        modelInfo={runtime.agentModels[path]}
-        onLoadModelCatalog={runtime.loadModelCatalog}
-        onChangeModel={runtime.setAgentModel}
-        agentEffort={runtime.agentEfforts[path]}
-        onRefreshEffort={refreshEffort}
-        onChangeEffort={runtime.setAgentEffort}
-        onSelectAgent={select}
-        openTabs={runtime.openTabs}
-        onCloseAgent={runtime.closeTab}
-        onSpawn={onSpawn}
-        storedAgents={runtime.storedAgents}
-        onSearchStoredAgents={(query) => void runtime.refreshStoredAgents(query)}
-        onResumeAgent={(agent) => {
-          void runtime
-            .resumeAgent(agent)
-            .then(() =>
-              openAgentEditor(runtime.agents.find((item) => item.agent_id === agent.id)?.path ?? agent.name),
-            )
-            .catch(
-              (cause) =>
-                void appAlert({
-                  title: i18n.t("common:alert.operationFailed"),
-                  description: String(cause),
-                  destructive: true,
-                }),
-            );
-        }}
-      />
-    </ContextBasketScope>
-  );
-}
-
-export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
-  const { t, i18n } = useTranslation("workbench");
+export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
+  const { t, i18n } = useTranslation(["workbench", "acp"]);
   const { mode } = useTheme();
   useEffect(() => window.autonomicsBrowser?.setTheme?.(mode), [mode]);
   const state = useWorkbenchState();
@@ -282,73 +134,11 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
     if (noticesVisible) clearUnreadNotices();
   }, [runtime.notices.length, noticesVisible]);
 
-  // Agent tab sync (runtime openTabs/activeAgent ⇔ workbench agent tabs).
-  useEffect(() => {
-    const openTabs = runtime.openTabs;
-    const activeAgent = runtime.activeAgent;
-    const livePaths = new Set<string>();
-    const activePaths = new Set<string>();
-    for (const [groupId, group] of allGroups(state.groups)) {
-      for (const editor of group?.editors ?? []) {
-        if (editor.kind !== "agent") continue;
-        const path = String(editor.params.path ?? "");
-        livePaths.add(path);
-        if (editor.id === group?.activeId) activePaths.add(path);
-        void groupId;
-      }
-    }
-    // Open tabs the runtime knows but the strip lacks (openTabs order).
-    for (const path of openTabs) {
-      if (!livePaths.has(path)) openAgentEditor(path, path === activeAgent);
-    }
-    // Close tabs the runtime dropped (closeTab from the strip already ran).
-    for (const path of livePaths) {
-      if (!openTabs.includes(path)) closeEditor(agentEditorId(path));
-    }
-    // Focus follows the runtime's active agent — but only when an agent
-    // tab is already the active editor (tab switching mirrors selection)
-    // or nothing is active yet. Opening another kind of editor must not
-    // have the sync effect steal focus back to the chat.
-    if (activeAgent && openTabs.includes(activeAgent) && !activePaths.has(activeAgent)) {
-      const activeGroup = getGroup(state.groups, state.groups.active);
-      const activeEditor = activeGroup?.editors.find((editor) => editor.id === activeGroup?.activeId);
-      if (!activeEditor || activeEditor.kind === "agent") {
-        activateEditorById(agentEditorId(activeAgent));
-      }
-    }
-  }, [runtime.openTabs, runtime.activeAgent, state.groups]);
-
-  const cancel = useCallback(() => {
-    void gatewayRequest("POST", `/agents/${runtime.activeAgent}/cancel`).catch(
-      (cause) =>
-        void appAlert({
-          title: i18n.t("common:alert.operationFailed"),
-          description: String(cause),
-          destructive: true,
-        }),
-    );
-  }, [runtime.activeAgent]);
-
-  const compact = useCallback(() => {
-    void gatewayRequest("POST", `/agents/${runtime.activeAgent}/compact`).catch(
-      (cause) =>
-        void appAlert({
-          title: i18n.t("common:alert.operationFailed"),
-          description: String(cause),
-          destructive: true,
-        }),
-    );
-  }, [runtime.activeAgent]);
-
   // Runtime-dependent commands (owner "shell-runtime").
   useEffect(
     () =>
       registerCommands("shell-runtime", [
-        { id: "agent.new", title: t("commands.newAgent"), category: "agent", keywords: "spawn create start agent", run: openSpawnDialog },
-        { id: "agent.cancel", title: t("commands.cancelAgent"), category: "agent", keywords: "stop abort interrupt", run: cancel },
-        { id: "agent.compact", title: t("commands.compactConversation"), category: "agent", keywords: "compress summarize context", run: compact },
-        { id: "agent.model", title: t("commands.selectModel"), category: "config", keywords: "model provider api key activate", run: () => openEditor({ kind: "config" }) },
-        { id: "agent.open", title: t("commands.openAgentTab"), category: "agent", keywords: "open chat transcript window", run: () => openAgentEditor(runtime.activeAgent) },
+        { id: "acp.new", title: t("acp:sidebar.newSession"), category: "agent", keywords: "create start new ACP session", run: openSpawnDialog },
         { id: "view.thinking", title: t("commands.toggleThinking"), category: "view", keywords: "collapse fold reasoning", run: () => void runtime.toggleDisplay("collapse_thinking") },
         { id: "view.tool-calls", title: t("commands.toggleToolCalls"), category: "view", keywords: "collapse fold function call", run: () => void runtime.toggleDisplay("collapse_tool_calls") },
         { id: "view.tool-results", title: t("commands.toggleToolResults"), category: "view", keywords: "collapse fold output", run: () => void runtime.toggleDisplay("collapse_tool_results") },
@@ -357,7 +147,7 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
         { id: "go.discover", title: t("commands.discover"), category: "research", keywords: "federated search sources subscriptions", run: () => openBibliographyEditor("discover") },
         { id: "go.subscriptions", title: t("commands.subscriptions"), category: "research", keywords: "feeds rss atom inbox", run: () => openBibliographyEditor("subscriptions") },
       ]),
-    [runtime, cancel, compact, openSpawnDialog, t, i18n.language],
+    [runtime, openSpawnDialog, t, i18n.language],
   );
 
   const logout = useCallback(() => void runtime.logout(), [runtime]);
@@ -370,22 +160,8 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
     [state.panel.visible],
   );
 
-  const activeAgent = runtime.activeAgent;
-  const agentEditors = allGroups(state.groups)
-    .flatMap(([, group]) =>
-      group.editors
-        .filter((editor) => editor.kind === "agent")
-        .map((editor) => ({
-          id: editor.id,
-          path: String(editor.params.path ?? ""),
-          visible: editor.id === group.activeId,
-        })),
-    )
-    .filter((item) => item.path);
-
   return (
     <WorkbenchRuntimeContext.Provider value={runtime}>
-      <WorkbenchSpawnContext.Provider value={openSpawnDialog}>
         <main
           data-workbench=""
           data-mobile={mobile || undefined}
@@ -434,53 +210,11 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
             </>
           )}
 
-          {agentEditors.map(({ id, path, visible }) => (
-            <AgentWorkspaceHost
-              key={path}
-              path={path}
-              visible={visible}
-              runtime={runtime}
-              onSpawn={openSpawnDialog}
-              onToggleSidebar={() => {
-                toggleEditorSidebar(id);
-              }}
-            />
-          ))}
-
-          <AgentDialogs
-            agents={runtime.agents}
-            messages={runtime.messages[activeAgent] ?? []}
-            onResumeAgent={runtime.resumeAgent}
-            onShutdownAgent={runtime.shutdownAgent}
-            onCloseTab={runtime.closeTab}
-          />
-
-          <SpawnAgentDialog
-            open={spawnOpen}
-            onOpenChange={setSpawnOpen}
-            busy={runtime.busy}
-            onSpawnAgent={runtime.spawnAgent}
-          />
-
+          <NewAcpSessionDialog open={spawnOpen} onOpenChange={setSpawnOpen} />
           <CommandPalette
-            onOpenAgent={(agent) => {
-              void runtime
-                .resumeAgent(agent)
-                .then(() =>
-                  openAgentEditor(runtime.agents.find((item) => item.agent_id === agent.id)?.path ?? agent.name),
-                )
-                .catch(
-                  (cause) =>
-                    void appAlert({
-                      title: i18n.t("common:alert.operationFailed"),
-                      description: String(cause),
-                      destructive: true,
-                    }),
-                );
-            }}
+            onOpenAgent={(agent) => openAgentEditor(agent.name)}
           />
         </main>
-      </WorkbenchSpawnContext.Provider>
     </WorkbenchRuntimeContext.Provider>
   );
 }

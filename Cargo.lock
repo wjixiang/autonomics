@@ -811,8 +811,6 @@ name = "autonomics"
 version = "0.1.0"
 dependencies = [
  "acp",
- "agentik-core",
- "agentik-types",
  "autonomics-config",
  "autonomics-tui",
  "bib-base",

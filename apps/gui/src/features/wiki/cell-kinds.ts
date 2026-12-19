@@ -53,7 +53,7 @@ export const CELL_KINDS: CellKindDef[] = [
   { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "excalidraw", label: "绘图", description: "用 Excalidraw 绘制流程图、架构图与示意图。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "quiz", label: "题目", description: "一道 MedQuiz 格式的题目，可作答并判分。", emptyBody: () => null },
-  { name: "agent", label: "Agent", description: "新建或引用一个 Agent 对话，编辑模式下可直接继续对话。", emptyBody: () => ({ agent_id: "", agent_path: "" }) },
+  { name: "agent", label: "对话归档", description: "引用一段已归档的对话。", insertable: false, emptyBody: () => ({ agent_id: "", agent_path: "" }) },
   { name: "acp", label: "ACP", description: "引用一个外部 ACP Harness 会话（Claude Code、Codex 等），编辑模式下可直接继续对话。", emptyBody: () => ({ session_id: "", title: "", harness_id: "", harness_name: "" }) },
 ];
 

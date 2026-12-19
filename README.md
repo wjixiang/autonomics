@@ -2,75 +2,41 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-Autonomics is a research assistant for biomedical science built around LLM agents. It focuses on information integration: finding and reading literature, keeping a bibliography library, writing and maintaining a wiki, collecting knowledge in manuscripts, and managing files through a virtual file system. Agents work in a resident daemon that is shared by a terminal UI, a desktop/web GUI, and a headless CLI. Statistical analysis and other compute-heavy work is delegated to external tools; this repository does not ship its own analysis engine.
+Autonomics is a biomedical research workspace for literature, bibliography, Wiki, manuscripts and research files. Its desktop and web interfaces and headless CLI run tasks through external ACP harnesses. Autonomics manages the research data, skills, tool access and session history.
 
 The root Cargo workspace is an active research codebase: APIs and configuration paths may still change.
-
-## TUI Demo
-
-An agent reads 100 simulated predictions in the TUI. Model A has higher accuracy, while model B ranks first on balanced accuracy. When a false negative costs five times as much as a false positive, the total cost is 41 for A and 19 for B.
-
-![Autonomics TUI comparing two classifiers by accuracy, balanced accuracy, and error cost](docs/demos/model-benchmark.gif)
-
-[Asciinema recording](docs/demos/model-benchmark.cast) · [Example data](docs/demos/model-benchmark.csv)
 
 ## System Contract
 
 The system spans four planes:
 
-- **Model cockpit**: a resident gateway daemon, streaming conversations, persistent memory, and a constrained multi-agent tree.
-- **Evidence plane**: biomedical and literature APIs, a unified literature gateway, full-text storage, bibliography records, and the wiki in one runtime.
-- **File plane**: a virtual file system over local and optional S3/OSS mounts, an allowlisted resource downloader, and manuscripts stored as VFS files.
-- **Interfaces**: a terminal UI, a desktop/web GUI, a headless CLI, and a versioned HTTP API, all talking to the same daemon.
-
-Autonomics is not a general-purpose chat application or a monolithic pipeline. Agents do not hold host credentials: they act through the tools the runtime exposes.
+- **ACP sessions** use the external harness for models, conversations and permission requests.
+- **Research data** includes literature, bibliography, the Wiki, manuscripts and tracked files.
+- **Interfaces** include the desktop and web GUI, headless CLI and versioned HTTP API.
 
 ## System Architecture
 
-![System architecture](docs/diagrams/architecture.png)
-
-Thin frontends talk to one resident daemon. `autonomics serve` owns the `RuntimeHost` as the single writer of all state: it restores the persisted agent layout at boot, serves REST + SSE on `127.0.0.1:8765` (bearer-token guarded, with `Last-Event-ID` replay), and keeps agents running when frontends exit. The daemon is started explicitly (`autonomics serve`, after `autonomics prepare` provisions the daemon's local prerequisites); the TUI and `autonomics run` connect to it and never spawn it — bare `autonomics` prints a getting-started guide.
+The resident gateway keeps ACP sessions available when a frontend disconnects. It serves REST and SSE with replay, holds the state directory lock, and exposes research tools to ACP sessions through MCP. Start it with `autonomics serve` and configure an external harness in Settings.
 
 ```text
-Ratatui TUI (thin client)     ──REST/SSE──▶  gateway daemon (`autonomics serve`)
-Desktop / web GUI                                127.0.0.1:8765 · bearer token
-Headless CLI (`autonomics run`)                  EventHub replay · agents survive frontends
-        |                                              |
-        └──────────── events ────────────── RuntimeHost (single writer)
-  agent tree rooted at /root … restored at daemon boot
-        |
-        ├── agents, one kind each
-        |     literature, bibliography, wiki, manuscripts, memory
-        |     spawn_agent + delegate_to  (delegation is the only
-        |     inter-agent channel: parent → direct child)
-        |
-        v
-  ToolFunction calls
-        ├── bibliography, discovery, literature APIs
-        ├── wiki and manuscript tools
-        ├── vfs tool (local and remote domains)
-        └── resource downloads (allowlisted)
-
-Shared data plane:
-  VFS (OpenDAL) -> local and optional S3/OSS mounts
-  local embedding models -> bibliography semantic search
+Desktop / web GUI ─┐
+Headless CLI ──────┴─ REST/SSE ── Gateway ─── ACP ── External harness and model
+                                     │                       │
+                                     ├─ Wiki, bibliography   │
+                                     └─ Managed skills, MCP ◄─┘
 ```
 
-## Agents
+Previous built-in conversations are available in the read-only conversation archive, including older Wiki conversation cards.
 
-Agents form a tree rooted at `/root`. Every agent has exactly one kind, which fixes its system prompt and toolset. Orchestration is deliberately constrained: communication is delegation-only and strictly parent → direct child; an agent sees only itself, its parent, and its children. Delegations are first-class records with statuses (pending/running/completed/interrupted/failed) persisted across daemon restarts. The six host tools are `spawn_agent`, `delegate_to`, `get_agent_info`, `list_agents`, `get_agent_history`, and `interrupt_agent`.
+## Managed skills
 
-## Self-Improvement
-
-### Skills in the wiki
-
-Skills are reusable procedures in ordinary wiki entries. Agents discover them with `wiki_search` / `wiki_get`, check applicability, and execute with existing tools; the curator maintains them through ordinary wiki edits and version history. There is no separate skill module, installation directory, skill toolset, publication workflow, or dashboard. Existing SKILL.md content can be handed to the curator for incorporation into entries; legacy directories are neither automatically imported nor deleted.
+Use Settings → Skills to install bundled skills or take over scanned external skills. Harnesses share the managed copy through symbolic links.
 
 ## Capability Map
 
 | Area | Main crates | What it provides |
 | --- | --- | --- |
-| Model orchestration | `agentik-sdk`, `agentik-types`, `agentik-proc`, `agentik-core`, `agentik-network`, `runtime` | Streaming LLM clients, tool schemas and calls, persistent memory, unified agent template and per-agent config, delegation-only multi-agent topology, and a sync-to-async host. |
+| ACP sessions | `acp`, `gateway`, `headless` | External harnesses, session events, permission requests, MCP and managed skills. |
 | Knowledge | `wiki`, `manuscript-core`, `manuscript-engine` | Cell-based wiki with search, attachments, and agent tools; LaTeX manuscripts with citations resolved from the literature library. |
 | Literature | `arxiv`, `openalex`, `crossref`, `semantic-scholar`, `europepmc`, `bib-types`, `bib-base` | Unified literature search and discovery (PubMed, arXiv, bioRxiv, OpenAlex, Crossref, Semantic Scholar, Europe PMC), a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
 | Data infrastructure | `vfs`, `resource-downloader`, `text-embedding` | OpenDAL-backed VFS, allowlisted downloads, and local text embeddings. |
@@ -137,24 +103,21 @@ The binary is `autonomics`; with no subcommand it prints a getting-started guide
 
 ```bash
 autonomics                         # probe + readiness guide (no side effects)
-autonomics prepare [--check]       # provision the daemon's prerequisites (verify only)
-autonomics tui                     # interactive terminal frontend (needs the daemon)
-autonomics serve --daemon          # start the detached gateway daemon
+autonomics serve          # start the detached gateway daemon
 autonomics serve status | stop | restart  # inspect / stop / restart the daemon
-autonomics run "..." --json        # one headless prompt through the daemon
-autonomics cache refresh-opengwas
+autonomics run --harness "Codex" "..." --json
 autonomics bib list
 ```
 
 With Cargo, pass the subcommand after `--`; for example:
 
 ```bash
-cargo run -p autonomics -- run "Summarize recent GWAS meta-analyses of BMI." --json
+cargo run -p autonomics -- run --harness "Codex" "Summarize recent GWAS meta-analyses of BMI." --json
 ```
 
 ### Configure the runtime
 
-Model providers are configured in the TUI (Select model) or through the gateway's model-config API and stored in the application database. Built-in provider presets include Aliyun Bailian, DeepSeek, MiMo, MiniMax, Moonshot, OpenAI/ChatGPT, OpenRouter, SenseNova, StepFun, and Z.ai, and custom Anthropic-compatible endpoints are supported. Models are selected per agent as `provider:model`, or as a named strategy group (`group:<id>`) that routes several models by ordered fallback or weighted split — see [the design note](docs/design/model-strategy-groups.md).
+Configure and authenticate models through the external harness. When a harness advertises multiple models, choose one in the ACP session or use its model ID with `autonomics run --model`. The embedding provider for research search has its own Settings page.
 
 Scientific API credentials must be present in the process environment. Export the variables in your shell or service definition. Use [`.env.example`](.env.example) as the template, and provide only the credentials for services you use. Common examples include:
 
@@ -176,7 +139,7 @@ curl http://127.0.0.1:8765/api/health
 curl 'http://127.0.0.1:8765/api/v1/bib/articles?query=gwas&limit=10'
 ```
 
-The API also exposes live agent control (`/api/v1/agents…`), the SSE event stream (`/api/v1/events`), the wiki (`/api/v1/wiki…`), and the VFS (`/api/v1/vfs…`). The frontend development workflow is documented in [docs/api-server_zh.md](docs/api-server_zh.md).
+The API also exposes ACP sessions (`/api/v1/acp/sessions`), the SSE event stream (`/api/v1/events`), the wiki (`/api/v1/wiki…`), and the VFS (`/api/v1/vfs…`). The frontend development workflow is documented in [docs/api-server_zh.md](docs/api-server_zh.md).
 
 ## Development
 

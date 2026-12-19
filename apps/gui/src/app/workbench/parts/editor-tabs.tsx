@@ -1,26 +1,22 @@
 /**
  * Editor tab strip for one editor group. Tabs carry the registered kind's
- * title/icon; closing consults the kind's confirmLeave veto. Agent tabs
- * drive the runtime: activating selects the agent, closing closes the
- * runtime's view window (which the shell syncs back into the strip).
+ * title/icon; closing consults the kind's confirmLeave veto.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { editorDrag, setEditorDrag } from "../editor-drag";
 import { ChevronDown, X } from "lucide-react";
-import { useWorkbenchRuntime } from "../runtime-context";
 import { cn } from "@/lib/utils";
 import { editorKind } from "../editor-registry";
 import { getEditorTitleOverride, useEditorTitleVersion } from "../editor-tab-api";
 import { useDirtyDocuments } from "../dirty-documents";
-import { activateEditor, moveEditor, closeEditor, getGroup, useWorkbenchState, type EditorGroup, type GroupId } from "../workbench-store";
+import { activateEditor, moveEditor, closeEditor, type EditorGroup, type GroupId } from "../workbench-store";
 
 export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
   const { t } = useTranslation("workbench");
   useEditorTitleVersion();
   const dirtyDocuments = useDirtyDocuments();
-  const state = useWorkbenchState();
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [overflow, setOverflow] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -98,14 +94,11 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
   const drop = (index: number) => {
     if (!editorDrag) return;
     const drag = editorDrag;
-    const dragged = getGroup(state.groups, drag.groupId)?.editors.find((item) => item.id === drag.id);
     moveEditor(drag.groupId, drag.id, props.groupId, index);
-    if (dragged?.kind === "agent") runtime.selectAgent(String(dragged.params.path ?? ""));
     setEditorDrag(null);
     stopDragScroll();
     setDropIndex(null);
   };
-  const runtime = useWorkbenchRuntime();
   const isMain = props.groupId === "main";
 
   return (
@@ -126,11 +119,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
         const Icon = kind.icon?.(editor);
         const title = getEditorTitleOverride(editor.id) ?? kind.title(editor);
         const longName = getEditorTitleOverride(editor.id) ?? kind.name?.(editor) ?? title;
-        const isAgent = editor.kind === "agent";
-        const path = isAgent ? String(editor.params.path ?? "") : "";
-        const contextScope = path
-          ? JSON.stringify([path, runtime.activeContexts[path] ?? runtime.contexts[path]?.id ?? null])
-          : editor.kind === "acp-session" && editor.params.sessionId ? `acp:${editor.params.sessionId}` : undefined;
+        const contextScope = editor.kind === "acp-session" && editor.params.sessionId ? `acp:${editor.params.sessionId}` : undefined;
         const resource = kind.resource?.(editor);
         const dirty = resource ? dirtyDocuments.includes(resource) : Boolean((editor.state as { dirty?: boolean } | null)?.dirty);
         return (
@@ -158,14 +147,12 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
               const target = editors[next];
               if (!target) return;
               activateEditor(props.groupId, target.id);
-              if (target.kind === "agent") runtime.selectAgent(String(target.params.path ?? ""));
               requestAnimationFrame(() => stripRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true }));
             }}
             aria-label={title}
             title={longName}
             onClick={() => {
               activateEditor(props.groupId, editor.id);
-              if (isAgent) runtime.selectAgent(String(editor.params.path ?? ""));
             }}
             className={cn(
               "group/tab relative flex min-w-20 max-w-48 shrink cursor-pointer items-center gap-1.5 border-r px-2.5 text-xs",
@@ -186,8 +173,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
               disabled={editor.pinned}
               onClick={(event) => {
                 event.stopPropagation();
-                if (isAgent) runtime.closeTab(String(editor.params.path ?? ""));
-                else closeEditor(editor.id);
+                closeEditor(editor.id);
               }}
               className="rounded-sm p-0.5 opacity-0 transition hover:bg-accent focus-visible:opacity-100 group-hover/tab:opacity-100 disabled:opacity-30"
             >
@@ -208,7 +194,6 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
               const Icon = kind.icon?.(editor);
               return <button key={editor.id} type="button" role="menuitem" title={kind.name?.(editor) ?? kind.title(editor)} className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent", editor.id === props.group.activeId && "bg-accent")} onClick={() => {
                 activateEditor(props.groupId, editor.id);
-                if (editor.kind === "agent") runtime.selectAgent(String(editor.params.path ?? ""));
                 if (menuRef.current) menuRef.current.open = false;
               }}>{kind.renderIcon ? kind.renderIcon(editor) : Icon && <Icon className="size-3.5 shrink-0" />}<span className="truncate">{kind.title(editor)}</span></button>;
             })}

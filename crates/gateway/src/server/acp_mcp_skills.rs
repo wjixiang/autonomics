@@ -709,7 +709,7 @@ pub(crate) async fn apply_skill_management(
     post,
     path = "/api/v1/acp/skills/managed/bulk/preview",
     tag = "acp",
-    responses((status = 200, description = "Global skills ready for adoption and skills that cannot be adopted", body = BulkSkillAdoptionPreview))
+    responses((status = 200, description = "Identical global skill groups, groups with versions to choose from, and blocked skills", body = BulkSkillAdoptionPreview))
 )]
 pub(crate) async fn preview_bulk_skill_adoption(
     State(state): State<GatewayState>,

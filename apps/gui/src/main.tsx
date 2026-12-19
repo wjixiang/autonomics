@@ -15,6 +15,6 @@ ReactDOM.createRoot(container).render(
   <>
     <ContextMenuPolicy />
     <App />
-    <Toaster position="bottom-center" />
+    <Toaster position="top-right" />
   </>,
 );

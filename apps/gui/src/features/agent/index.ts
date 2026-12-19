@@ -9,7 +9,6 @@ if (!i18next.hasResourceBundle("en", "agent")) i18next.addResourceBundle("en", "
 
 export {
   AgentStatusIcon,
-  SpawnAgentDialog,
   agentStatusIconMeta,
   agentStatusTone,
   copyText,
@@ -18,7 +17,6 @@ export {
   statusLabel,
   type DisplaySettings,
 } from "./agent";
-export { AgentWorkspace, type AgentWorkspaceMode } from "./agent-workspace";
 export { AgentTranscript, AssistantMarkdown, type TranscriptRewind } from "./agent-transcript";
 export { computeTurnDiffs, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff";
 export { TurnDiffCard } from "./turn-diff-card";
@@ -30,6 +28,4 @@ export { summarizeReportedUsage, summarizeTokenUsage, type ContextUsageSummary }
 export { TokenUsageBadge } from "./token-usage";
 export { AgentComposer, EFFORT_OPTIONS, effortLabel, modelPillLabel, modelShortLabel } from "./composer";
 export type { SlashCommandItem, SlashCommandKind } from "./slash-commands";
-export { AgentInspector, AgentPlan, InspectorHeading, InspectorViewToggles } from "./inspector";
-export { AgentDialogs, openAgentDialog, type AgentDialogKind } from "./dialogs";
-export { layoutSideOpen, readAgentLayout, writeAgentLayout } from "./agent-layout";
+export { AgentPlan, InspectorHeading, InspectorViewToggles } from "./inspector";

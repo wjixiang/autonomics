@@ -16,7 +16,6 @@ mod config;
 mod mcp;
 mod run;
 mod serve;
-mod tui;
 
 use clap::{Parser, Subcommand};
 
@@ -27,7 +26,6 @@ pub use config::{ConfigAction, ConfigArgs, Format};
 pub use mcp::{McpAction, McpArgs, McpConnectArgs, McpStdioBridgeArgs};
 pub use run::RunArgs;
 pub use serve::{ServeAction, ServeArgs};
-pub use tui::TuiArgs;
 
 #[derive(Debug, Parser)]
 pub struct Cli {
@@ -37,14 +35,10 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Launch the interactive TUI (requires a running daemon — see
-    /// `autonomics serve`).
-    Tui(TuiArgs),
-
     /// Bibliography management — upload full-text PDFs, list pending requests.
     Bib(BibArgs),
 
-    /// Headless mode
+    /// Execute one prompt with an external ACP harness
     Run(RunArgs),
 
     /// Run the resident backend gateway daemon (agents keep running

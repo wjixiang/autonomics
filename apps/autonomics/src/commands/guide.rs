@@ -45,16 +45,34 @@ async fn guide() -> Result<()> {
     if report.has_fatal_gaps() {
         if !daemon_running {
             println!("  1. {}", t!("cli.guide.stepServe"));
-            println!("  2. {}", t!("cli.guide.stepTui"));
+            println!(
+                "  2. {}",
+                t!(
+                    "cli.guide.stepOpenGui",
+                    address = gateway::daemon::env_addr()
+                )
+            );
         } else {
             println!("  1. {}", t!("cli.guide.stepServeRestart"));
         }
     } else if daemon_running {
-        println!("  {}", t!("cli.guide.stepTuiReady"));
+        println!(
+            "  {}",
+            t!(
+                "cli.guide.stepOpenGui",
+                address = gateway::daemon::env_addr()
+            )
+        );
         println!("  {}", t!("cli.guide.stepServeStopDone"));
     } else {
         println!("  1. {}", t!("cli.guide.stepServeClean"));
-        println!("  2. {}", t!("cli.guide.stepTui"));
+        println!(
+            "  2. {}",
+            t!(
+                "cli.guide.stepOpenGui",
+                address = gateway::daemon::env_addr()
+            )
+        );
     }
     Ok(())
 }

@@ -140,12 +140,10 @@ cli.guide.stepServeRestart:
 cli.guide.stepServeStopDone:
   en: "`autonomics serve stop` when you are done"
   zh: "结束时执行 `autonomics serve stop`"
-cli.guide.stepTui:
-  en: "`autonomics tui`         # then launch the TUI"
-  zh: "`autonomics tui`         # 然后启动 TUI"
-cli.guide.stepTuiReady:
-  en: "`autonomics tui` — the daemon is up and readiness is clean"
-  zh: "`autonomics tui` —— 守护进程已就绪且检查通过"
+cli.guide.stepOpenGui:
+  en: "Open http://%{address}/ to configure an ACP harness and start a session."
+  zh: "打开 http://%{address}/，配置 ACP harness 并启动会话。"
+
 cli.run.emptyStdinPrompt:
   en: "prompt (read from stdin) is empty"
   zh: "prompt(从 stdin 读取)为空"

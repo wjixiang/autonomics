@@ -21,7 +21,14 @@ pub(crate) async fn gateway_status(State(state): State<GatewayState>) -> Json<Ga
         version: state.version.to_string(),
         uptime_secs: state.started.elapsed().as_secs(),
         last_seq: state.hub.last_seq(),
-        agent_count: state.contexts.snapshot().len(),
+        acp_session_count: state.acp.active_session_ids().await.len(),
+        #[cfg(feature = "test-util")]
+        agent_count: state
+            .legacy
+            .as_ref()
+            .map_or(0, |harness| harness.contexts.snapshot().len()),
+        #[cfg(not(feature = "test-util"))]
+        agent_count: 0,
     })
 }
 
@@ -29,7 +36,7 @@ pub(crate) async fn api_index() -> Json<serde_json::Value> {
     Json(json!({
         "name": "autonomics-gateway",
         "version": 1,
-        "modules": ["gateway", "agents", "sessions", "storage", "model-config", "bib", "wiki"],
+        "modules": ["gateway", "acp", "storage", "bib", "wiki"],
         "swagger_url": "/swagger-ui",
         "openapi_url": "/api/v1/api-docs/openapi.json",
     }))

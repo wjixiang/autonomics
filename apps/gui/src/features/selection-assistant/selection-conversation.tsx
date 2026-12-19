@@ -3,7 +3,7 @@ import { Check, Copy, ExternalLink, LoaderCircle, PencilLine, Square, X } from "
 import { useTranslation } from "react-i18next";
 import { openConfigEditor } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
-import { gatewayRequest, GatewayHttpError, newGatewayRequestId } from "@/gateway";
+import { GatewayHttpError, newGatewayRequestId } from "@/gateway";
 import {
   AcpPermissionGate, cacheAcpSessionDetail, cancelAcpSelectionTurn, configureAcpSessionModel, createAcpSelectionSession, createAcpSession, deleteAcpSession, ensureAcpLoaded, loadAcpSessionDetail,
   openAcpSessionTab, submitAcpPrompt, useAcpState, type AcpPromptAttachment, type SelectionIntent,
@@ -15,7 +15,7 @@ import {
 } from "@/features/context";
 import { SelectionDiff } from "./selection-diff";
 import { selectionResult } from "./selection-result";
-import { useSelectionExecution, useRewriteReadTools, useTextRewrite } from "./selection-harness-settings";
+import { useSelectionExecution, useRewriteReadTools } from "./selection-harness-settings";
 
 const EMPTY_EVENTS = [] as const;
 
@@ -42,11 +42,6 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const tray = useContextBasket();
   const sending = useRef(false);
   const readTools = useRewriteReadTools();
-  const textRewrite = useTextRewrite();
-  const textAbort = useRef<AbortController | null>(null);
-  const [textRunning, setTextRunning] = useState(false);
-  const [textResult, setTextResult] = useState<{ text: string; reason: "end_turn" | "cancelled" } | null>(null);
-  useEffect(() => () => textAbort.current?.abort(), []);
   const { harness, model } = useSelectionExecution(intent);
   const [creating, setCreating] = useState(false);
   const [priorExchange, setPriorExchange] = useState<ContextResource>();
@@ -65,18 +60,16 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const sourceResource = source.resource;
   const tooLong = sourceResource.kind !== "image" && sourceResource.content.length > SELECTION_ASSISTANT_MAX_CHARS;
   const rewrite = intent === "rewrite";
-  const direct = rewrite && textRewrite.enabled;
   const session = acp.sessions.find(item => item.id === request?.sessionId);
   const detail = request ? acp.details[request.sessionId] : undefined;
   const stream = request ? acp.streaming[request.sessionId] : undefined;
   const events = detail?.events ?? EMPTY_EVENTS;
   const allowReadTools = detail?.selection_read_tools;
-  const acpResult = useMemo(() => request ? selectionResult(events, request.id, allowReadTools) : null,
+  const result = useMemo(() => request ? selectionResult(events, request.id, allowReadTools) : null,
     [events, request, allowReadTools]);
-  const result = textResult ? { ...textResult, error: undefined, accepted: true, usedTools: false } : acpResult;
   const finished = result?.reason !== undefined || result?.error !== undefined;
   const accepted = request?.status === "accepted" || Boolean(result?.accepted);
-  const running = textRunning || creating || (request !== null && !finished && (accepted || request.status === "sending"));
+  const running = creating || (request !== null && !finished && (accepted || request.status === "sending"));
   const answer = (result?.text ?? "") + (running && request && stream?.turnId === request.id
     ? (result?.text ? "\n\n" : "") + stream.text : "");
   const responseIntent = request?.intent ?? intent;
@@ -88,7 +81,7 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
   const needInstruction = !running && !finished && !applied;
   const composerDraft = parseContextMessage(instruction);
   const instructionText = (composerDraft?.text ?? instruction).trim();
-  const canSend = Boolean(instructionText && (direct ? textRewrite.model : harness) && needInstruction && request?.status !== "uncertain" &&
+  const canSend = Boolean(instructionText && harness && needInstruction && request?.status !== "uncertain" &&
     !tooLong && (!rewrite || !stale));
   const status = running ? "running" : finished || applied ? "result" : "idle";
 
@@ -184,30 +177,6 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
     }
   }
 
-  async function generateTextRewrite(text: string) {
-    if (!textRewrite.model || sending.current) return;
-    const controller = new AbortController();
-    textAbort.current = controller;
-    sending.current = true;
-    setTextRunning(true);
-    setError("");
-    setCopied(false);
-    try {
-      const result: { replacement: string } = await gatewayRequest(
-        "POST", "/selection/rewrite", { ...textRewrite.model, text }, { signal: controller.signal },
-      );
-      controller.signal.throwIfAborted();
-      setTextResult({ text: JSON.stringify(result), reason: "end_turn" });
-    } catch (cause) {
-      if (controller.signal.aborted) setTextResult({ text: "", reason: "cancelled" });
-      else setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      textAbort.current = null;
-      sending.current = false;
-      setTextRunning(false);
-    }
-  }
-
   function send() {
     if (!canSend) return;
     const related = new Map([
@@ -228,22 +197,10 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
       setError(t("assistant.longAttachment"));
       return;
     }
-    if (direct) {
-      if (attachments.length) {
-        setError(t("assistant.textRewriteNoImages"));
-        return;
-      }
-      void generateTextRewrite(text);
-    } else {
-      void perform({ id: newGatewayRequestId(), text, attachments, intent, status: "sending" });
-    }
+    void perform({ id: newGatewayRequestId(), text, attachments, intent, status: "sending" });
   }
 
   async function stop() {
-    if (textAbort.current) {
-      textAbort.current.abort();
-      return;
-    }
     if (!request || stopping || !accepted || !running) return;
     setStopping(true);
     setError("");
@@ -273,7 +230,6 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
       });
     }
     setRequest(null);
-    setTextResult(null);
     setError("");
     setConfirmDelete(false);
     if (!keepInstruction) setInstruction("");
@@ -329,8 +285,8 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
       </div>
       {applied ? <p role="status" className="flex items-center gap-1.5 text-sm"><Check className="size-4 text-primary" />{t("assistant.applied")}</p>
         : needInstruction && request?.status !== "uncertain" ? <>
-          {(direct ? !textRewrite.model : !harness && (acp.loaded || acp.error)) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {!direct && acp.error ? <span role="alert" className="text-destructive">{acp.error}</span> : <span>{t(direct ? "assistant.chooseTextModel" : "assistant.configureHarness")}</span>}
+          {(!harness && (acp.loaded || acp.error)) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {acp.error ? <span role="alert" className="text-destructive">{acp.error}</span> : <span>{t("assistant.configureHarness")}</span>}
             <Button type="button" size="xs" variant="outline" onClick={() => { onFold(); openConfigEditor("general"); }}>
               {t("assistant.openSelectionSettings")}
             </Button>
@@ -352,7 +308,7 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
         </> : null}
       {running && <>
         {responseIntent === "ask" && answer ? <AssistantMarkdown text={answer} streaming /> : <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          <LoaderCircle className="size-3.5 motion-safe:animate-spin" />{t(textRunning ? "assistant.generatingTextRewrite" : creating ? "assistant.creatingSession" : accepted ? "assistant.working" : "assistant.submitting")}
+          <LoaderCircle className="size-3.5 motion-safe:animate-spin" />{t(creating ? "assistant.creatingSession" : accepted ? "assistant.working" : "assistant.submitting")}
         </p>}
         {request && permissions.map(permission => <AcpPermissionGate key={permission.request_id} permission={permission}
           sessionId={request.sessionId} onResolved={() => { void loadAcpSessionDetail(request.sessionId); }} />)}
@@ -396,9 +352,9 @@ export function SelectionConversation({ source, intent, visible, onIntentChange,
       onSend={send}
       onCancel={() => void stop()}
     />}
-    {(textRunning || (running && request) || request?.status === "uncertain" || (finished && !applied) || (rewrite && stale && !applied)) &&
+    {(running && request || request?.status === "uncertain" || (finished && !applied) || (rewrite && stale && !applied)) &&
     <div className="flex shrink-0 flex-wrap justify-end gap-1.5 border-t px-3 py-2">
-      {(textRunning || (running && request)) && <Button type="button" size="xs" variant="outline" disabled={(!textRunning && !accepted) || stopping || stopRequested} onClick={() => void stop()}><Square />{t(stopping || stopRequested ? "assistant.stopping" : "assistant.stop")}</Button>}
+      {(running && request) && <Button type="button" size="xs" variant="outline" disabled={!accepted || stopping || stopRequested} onClick={() => void stop()}><Square />{t(stopping || stopRequested ? "assistant.stopping" : "assistant.stop")}</Button>}
       {!running && !finished && request?.status === "uncertain" && <>
         <Button type="button" variant="ghost" size="xs" onClick={() => void loadAcpSessionDetail(request.sessionId)}>{t("assistant.refresh")}</Button>
         <Button type="button" size="xs" onClick={() => void perform(request)}>{t("assistant.retry")}</Button>

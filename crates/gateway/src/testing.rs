@@ -357,9 +357,14 @@ async fn start_model_gateway(
         #[cfg(unix)]
         remote_hosts,
         hub: hub.clone(),
-        contexts: contexts.clone(),
-        control: host.control(),
-        infra: host.infra(),
+        legacy: Some(crate::server::state::LegacyHarness {
+            contexts: contexts.clone(),
+            control: host.control(),
+            infra: host.infra(),
+            models,
+            model_slot,
+        }),
+        infra: host.infra().research,
         acp: acp_manager.clone(),
         acp_adapter_releases: Arc::new(
             adapter_registry
@@ -367,9 +372,8 @@ async fn start_model_gateway(
                 .unwrap_or_default(),
         ),
         mcp: mcp_server,
-        models,
         config: config_store,
-        model_slot,
+        embedding_defaults: config.embedding.clone(),
         addr: addr_slot.clone(),
         started: std::time::Instant::now(),
         shutdown: shutdown.clone(),

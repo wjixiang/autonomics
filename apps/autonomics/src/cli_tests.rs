@@ -13,15 +13,19 @@ fn bare_invocation_has_no_command() {
 }
 
 #[test]
-fn tui_parses_its_flags() {
-    let Command::Tui(args) = parse(&["tui", "--nocapture"]).unwrap().command.unwrap() else {
-        panic!("tui subcommand");
+fn headless_requires_an_acp_harness() {
+    let Command::Run(run) = parse(&["run", "--harness", "Codex", "--json", "Hello"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("run subcommand");
     };
-    assert!(args.nocapture);
-    assert!(
-        !parse(&["tui", "--config", "x.toml"]).is_ok(),
-        "there is no TUI configuration file; see `autonomics config`"
-    );
+    assert_eq!(run.harness, "Codex");
+    assert_eq!(run.prompt.as_deref(), Some("Hello"));
+    assert!(run.json);
+    assert!(parse(&["run", "Hello"]).is_err());
+    assert!(parse(&["tui"]).is_err());
 }
 
 fn parse(argv: &[&str]) -> Result<Cli, clap::Error> {

@@ -144,7 +144,7 @@ async fn adopted_skill_has_one_editable_source_for_all_harnesses() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn bulk_adoption_leaves_ambiguous_and_changed_sources_in_place() {
+async fn bulk_adoption_merges_identical_copies_and_keeps_the_selected_version() {
     let gateway = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
     let home = gateway.acp.home_dir();
     let create = |root: &str, name: &str, text: &str| {
@@ -160,8 +160,23 @@ async fn bulk_adoption_leaves_ambiguous_and_changed_sources_in_place() {
     let safe = create(".agents/skills", "batch-safe", "Safe");
     let stale = create(".agents/skills", "batch-stale", "Before");
     let race = create(".agents/skills", "batch-race", "Initially unique");
-    let duplicate = create(".agents/skills", "batch-duplicate", "First");
-    let other_duplicate = create(".claude/skills", "batch-duplicate", "Second");
+    let identical = create(".agents/skills", "batch-identical", "Same");
+    let identical_copy = create(".claude/skills", "batch-identical", "Same");
+    let first = create(".agents/skills", "batch-versions", "Same manifest");
+    let second = create(".claude/skills", "batch-versions", "Same manifest");
+    let second_copy = create(".copilot/skills", "batch-versions", "Same manifest");
+    for (source, guide) in [
+        (&first, "Original guide"),
+        (&second, "Updated guide"),
+        (&second_copy, "Updated guide"),
+    ] {
+        std::fs::create_dir_all(source.join("references")).unwrap();
+        std::fs::write(source.join("references/guide.md"), guide).unwrap();
+    }
+    let unchanged_first = create(".agents/skills", "batch-undecided", "First");
+    let unchanged_second = create(".claude/skills", "batch-undecided", "Second");
+    let stale_first = create(".agents/skills", "batch-changed-version", "First");
+    let stale_second = create(".claude/skills", "batch-changed-version", "Second");
     let endpoint = format!("http://{}/api/v1/acp/skills/managed/bulk", gateway.addr);
     let client = Client::new();
     let post = |suffix: &str| {
@@ -172,43 +187,114 @@ async fn bulk_adoption_leaves_ambiguous_and_changed_sources_in_place() {
 
     let preview = response(post("preview"), StatusCode::OK).await;
     let ready = preview["ready"].as_array().unwrap();
-    assert_eq!(ready.len(), 3, "{preview}");
-    assert_eq!(preview["skipped"].as_array().unwrap().len(), 2, "{preview}");
-    assert!(!std::fs::symlink_metadata(&safe).unwrap().is_symlink());
+    assert_eq!(ready.len(), 4, "{preview}");
+    assert!(
+        preview["skipped"].as_array().unwrap().is_empty(),
+        "{preview}"
+    );
+    let choices = preview["needs_choice"].as_array().unwrap();
+    assert_eq!(choices.len(), 3, "{preview}");
+    let group = |name: &str| choices.iter().find(|group| group["name"] == name).unwrap();
+    let versions = group("batch-versions")["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    for version in versions {
+        let digest = version["digest"].as_str().unwrap();
+        assert!(
+            preview["manifest_previews"][digest]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Same manifest")
+        );
+    }
+    let winner = versions
+        .iter()
+        .find(|version| version["source_paths"] == json!([second, second_copy]))
+        .unwrap();
+    assert!(!std::fs::symlink_metadata(&identical).unwrap().is_symlink());
+
+    let invalid = response(
+        post("apply").json(&json!({ "items": [{
+            "group": group("batch-undecided"),
+            "selected_digest": "absent",
+        }] })),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(invalid["skipped"].as_array().unwrap().len(), 1, "{invalid}");
 
     let added_late = create(".agents/skills", "batch-late", "Not in the preview");
     let new_collision = create(".claude/skills", "batch-race", "New conflicting source");
     create(".agents/skills", "batch-stale", "Changed after preview");
+    create(
+        ".agents/skills",
+        "batch-changed-version",
+        "Changed after preview",
+    );
+    let mut items: Vec<_> = ready
+        .iter()
+        .map(|group| json!({ "group": group, "selected_digest": group["versions"][0]["digest"] }))
+        .collect();
+    items.push(json!({
+        "group": group("batch-versions"),
+        "selected_digest": winner["digest"],
+    }));
+    let changed_group = group("batch-changed-version");
+    items.push(json!({
+        "group": changed_group,
+        "selected_digest": changed_group["versions"][1]["digest"],
+    }));
     let applied = response(
-        post("apply").json(&json!({ "items": ready })),
+        post("apply").json(&json!({ "items": items })),
         StatusCode::OK,
     )
     .await;
     let adopted = applied["adopted"].as_array().unwrap();
-    assert_eq!(adopted.len(), 1, "{applied}");
-    assert_eq!(adopted[0]["name"], "batch-safe");
+    assert_eq!(adopted.len(), 3, "{applied}");
+    let canonical = |name: &str| {
+        let record = adopted
+            .iter()
+            .find(|record| record["name"] == name)
+            .unwrap();
+        std::path::Path::new(record["canonical_path"].as_str().unwrap())
+    };
+    assert_eq!(std::fs::read_link(safe).unwrap(), canonical("batch-safe"));
+    for source in [&identical, &identical_copy] {
+        assert_eq!(
+            std::fs::read_link(source).unwrap(),
+            canonical("batch-identical")
+        );
+    }
+    let selected = canonical("batch-versions");
     assert_eq!(
-        std::fs::read_link(safe).unwrap(),
-        std::path::Path::new(adopted[0]["canonical_path"].as_str().unwrap())
+        std::fs::read_to_string(selected.join("references/guide.md")).unwrap(),
+        "Updated guide"
     );
-    assert_eq!(applied["skipped"].as_array().unwrap().len(), 2, "{applied}");
+    for source in [&first, &second, &second_copy] {
+        assert_eq!(std::fs::read_link(source).unwrap(), selected);
+    }
+    assert_eq!(applied["skipped"].as_array().unwrap().len(), 3, "{applied}");
     for unchanged in [
         &stale,
         &race,
-        &duplicate,
-        &other_duplicate,
         &added_late,
         &new_collision,
+        &unchanged_first,
+        &unchanged_second,
+        &stale_first,
+        &stale_second,
     ] {
         assert!(!std::fs::symlink_metadata(unchanged).unwrap().is_symlink());
     }
     let next = response(post("preview"), StatusCode::OK).await;
-    assert!(
-        !next["ready"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["preview"]["name"] == "batch-safe")
-    );
+    for bucket in ["ready", "needs_choice"] {
+        assert!(
+            !next[bucket]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|group| { adopted.iter().any(|record| record["name"] == group["name"]) }),
+            "{next}"
+        );
+    }
     gateway.stop().await;
 }

@@ -315,6 +315,13 @@ pub struct LagFrame {
     pub resume_seq: u64,
 }
 
+/// Bootstrap state for ACP clients subscribing to the gateway event stream.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct GatewaySnapshot {
+    pub last_seq: u64,
+    pub display_settings: DisplaySettings,
+}
+
 /// Cold-start snapshot for a freshly connected frontend. `last_seq` is read
 /// from the hub *after* the rest of the snapshot is serialized, so applying
 /// the snapshot and then all live frames with `seq > last_seq` (dedup by
@@ -325,17 +332,25 @@ pub struct StateSnapshot {
     pub active_model_spec: Option<String>,
     /// Live registered agents (from `HostControl::get_status`).
     #[schema(schema_with = opaque_object)]
+    #[serde(default)]
     pub agents: Vec<AgentInfo>,
     /// Known per-agent sole contexts, folded by the driver from
     /// `AgentEvent::ContextList`. Absent until an agent has been asked
     /// (`GET /agents/{name}/context`) or emitted a list.
     #[schema(schema_with = opaque_object)]
+    #[serde(default)]
     pub contexts: HashMap<String, ContextInfo>,
     pub display_settings: DisplaySettings,
     /// Daemon-wide defaults resolved from the runtime configuration.
     #[schema(schema_with = opaque_object)]
+    #[serde(default = "inactive_runtime_defaults")]
     pub runtime_defaults: AgentRuntimeConfig,
+    #[serde(default)]
     pub model_catalog: ModelCatalog,
+}
+
+fn inactive_runtime_defaults() -> AgentRuntimeConfig {
+    AgentRuntimeConfig::new(false, false)
 }
 
 /// Display toggles persisted in the daemon's `settings` table.
@@ -547,6 +562,8 @@ pub struct GatewayStatus {
     pub uptime_secs: u64,
     pub last_seq: u64,
     pub agent_count: usize,
+    #[serde(default)]
+    pub acp_session_count: usize,
 }
 
 // ── Requests / responses ──────────────────────────────────────────────

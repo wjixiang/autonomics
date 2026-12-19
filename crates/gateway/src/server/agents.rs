@@ -8,13 +8,13 @@ use axum::http::StatusCode;
 use runtime::control::AgentInfo;
 
 use super::error::{GatewayError, GatewayResult};
-use super::state::GatewayState;
+use super::state::LegacyHarness;
 use crate::proto::*;
 
 // ── agents ───────────────────────────────────────────────────────────
 
 #[utoipa::path(get, path = "/api/v1/agents", tag = "agents", responses((status = 200, body = Object)))]
-pub(crate) async fn list_agents(State(state): State<GatewayState>) -> Json<Vec<AgentInfo>> {
+pub(crate) async fn list_agents(State(state): State<LegacyHarness>) -> Json<Vec<AgentInfo>> {
     Json(
         state
             .control
@@ -33,7 +33,7 @@ pub(crate) async fn list_agents(State(state): State<GatewayState>) -> Json<Vec<A
     responses((status = 200, body = SpawnAgentResponse), (status = 409, description = "Agent name conflict or no model configured"))
 )]
 pub(crate) async fn spawn_agent(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Json(req): Json<SpawnAgentRequest>,
 ) -> GatewayResult<Json<SpawnAgentResponse>> {
     let parent_path: agentik_types::AgentPath = req
@@ -95,7 +95,7 @@ pub(crate) async fn spawn_agent(
     )
 )]
 pub(crate) async fn deliver_message(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
     Json(req): Json<DeliverMessageRequest>,
 ) -> GatewayResult<StatusCode> {
@@ -149,7 +149,7 @@ fn map_queue_error(
     )
 )]
 pub(crate) async fn update_queued_message(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path((name, id)): Path<(String, String)>,
     Json(req): Json<UpdateQueuedMessageRequest>,
 ) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
@@ -170,7 +170,7 @@ pub(crate) async fn update_queued_message(
     )
 )]
 pub(crate) async fn delete_queued_message(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path((name, id)): Path<(String, String)>,
 ) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
     let result = state.control.delete_queued_message(&name, &id).await;
@@ -188,7 +188,7 @@ pub(crate) async fn delete_queued_message(
     )
 )]
 pub(crate) async fn reorder_queued_messages(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
     Json(req): Json<ReorderQueuedMessagesRequest>,
 ) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
@@ -206,7 +206,7 @@ pub(crate) async fn reorder_queued_messages(
     )
 )]
 pub(crate) async fn steer_queued_message(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path((name, id)): Path<(String, String)>,
 ) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
     let result = state.control.steer_queued_message(&name, &id).await;
@@ -230,7 +230,7 @@ pub(crate) async fn steer_queued_message(
     )
 )]
 pub(crate) async fn branch_agent(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
     Json(req): Json<BranchAgentRequest>,
 ) -> GatewayResult<Json<BranchAgentResponse>> {
@@ -334,7 +334,7 @@ pub(crate) async fn branch_agent(
 
 #[utoipa::path(post, path = "/api/v1/agents/{name}/cancel", tag = "agents", responses((status = 202, description = "Cancel requested")))]
 pub(crate) async fn cancel_agent(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
 ) -> StatusCode {
     state.control.cancel_agent(&name);
@@ -343,7 +343,7 @@ pub(crate) async fn cancel_agent(
 
 #[utoipa::path(post, path = "/api/v1/agents/{name}/compact", tag = "agents", responses((status = 202, description = "Compaction requested")))]
 pub(crate) async fn compact_agent(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
 ) -> StatusCode {
     state.control.compact_agent(&name);
@@ -352,7 +352,7 @@ pub(crate) async fn compact_agent(
 
 #[utoipa::path(post, path = "/api/v1/agents/{name}/shutdown", tag = "agents", responses((status = 202, description = "Shutdown requested")))]
 pub(crate) async fn shutdown_agent(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
 ) -> StatusCode {
     state.control.shutdown_agent(&name);
@@ -361,7 +361,7 @@ pub(crate) async fn shutdown_agent(
 
 #[utoipa::path(get, path = "/api/v1/agents/{name}/model", tag = "agents", responses((status = 200, body = AgentModelInfoView), (status = 404, description = "Agent not found")))]
 pub(crate) async fn get_agent_model(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
 ) -> GatewayResult<Json<AgentModelInfoView>> {
     let info = if let Some(info) = state.control.agent_model_info(&name).await {
@@ -444,7 +444,7 @@ pub(crate) async fn get_agent_model(
 /// record (mirrors the TUI's `set_agent_model` + `persist_agent_model`).
 #[utoipa::path(put, path = "/api/v1/agents/{name}/model", tag = "agents", request_body = SetAgentModelRequest, responses((status = 202, description = "Model updated"), (status = 400, description = "Model could not be resolved")))]
 pub(crate) async fn set_agent_model(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
     Json(req): Json<SetAgentModelRequest>,
 ) -> GatewayResult<StatusCode> {
@@ -486,7 +486,7 @@ pub(crate) async fn set_agent_model(
     responses((status = 200, body = BrowserMonitorView))
 )]
 pub(crate) async fn get_agent_browser(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
 ) -> GatewayResult<Json<BrowserMonitorView>> {
     use base64::Engine as _;
@@ -530,7 +530,7 @@ pub(crate) async fn get_agent_browser(
 
 #[utoipa::path(get, path = "/api/v1/agents/{name}/config", tag = "agents", responses((status = 200, body = AgentRuntimeConfigView), (status = 404, description = "Agent not found")))]
 pub(crate) async fn get_agent_config(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
 ) -> GatewayResult<Json<AgentRuntimeConfigView>> {
     let record = state
@@ -561,7 +561,7 @@ pub(crate) async fn get_agent_config(
 
 #[utoipa::path(put, path = "/api/v1/agents/{name}/config", tag = "agents", request_body = SetAgentRuntimeConfigRequest, responses((status = 200, body = AgentRuntimeConfigView), (status = 400, description = "Invalid agent configuration")))]
 pub(crate) async fn set_agent_config(
-    State(state): State<GatewayState>,
+    State(state): State<LegacyHarness>,
     Path(name): Path<String>,
     Json(req): Json<SetAgentRuntimeConfigRequest>,
 ) -> GatewayResult<Json<AgentRuntimeConfigView>> {

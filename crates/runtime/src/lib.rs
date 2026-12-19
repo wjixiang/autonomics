@@ -24,7 +24,7 @@ pub use config::{RuntimeConfig, RuntimeConfigBuilder};
 pub use control::{HostCommand, HostControl, HostStatus};
 pub use error::{Error, Result};
 pub use host::{
-    AgentHandle, HostEvent, NextEvent, RuntimeHost, SharedInfra, TaggedEvent,
+    AgentHandle, HostEvent, NextEvent, ResearchServices, RuntimeHost, SharedInfra, TaggedEvent,
     bibliography_file_storage,
 };
 pub use host_tools::host_tools;

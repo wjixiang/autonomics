@@ -822,16 +822,60 @@ impl GatewayClient {
         self.get(&format!("/acp/sessions/{id}")).await
     }
 
-    pub async fn acp_send_prompt(&self, id: &str, text: &str) -> Result<()> {
+    pub async fn acp_start_session(&self, id: &str) -> Result<acp::SessionDetail> {
+        self.request(
+            reqwest::Method::POST,
+            &format!("/acp/sessions/{id}/start"),
+            None::<&serde_json::Value>,
+        )
+        .await
+    }
+
+    pub async fn acp_set_config_option(
+        &self,
+        id: &str,
+        req: &acp::SetConfigOptionRequest,
+    ) -> Result<Vec<acp::ConfigOption>> {
+        self.send(
+            reqwest::Method::PUT,
+            &format!("/acp/sessions/{id}/config"),
+            Some(req),
+        )
+        .await
+    }
+
+    pub async fn acp_set_model(
+        &self,
+        id: &str,
+        req: &acp::SetModelRequest,
+    ) -> Result<acp::SessionModelsState> {
+        self.send(
+            reqwest::Method::PUT,
+            &format!("/acp/sessions/{id}/model"),
+            Some(req),
+        )
+        .await
+    }
+
+    pub async fn acp_submit_prompt(&self, id: &str, text: &str) -> Result<(String, bool)> {
+        #[derive(serde::Deserialize)]
+        struct Receipt {
+            turn_id: String,
+            queued: bool,
+        }
         let body = serde_json::json!({ "text": text });
-        let _: serde_json::Value = self
+        let receipt: Receipt = self
             .request(
                 reqwest::Method::POST,
                 &format!("/acp/sessions/{id}/prompt"),
                 Some(&body),
             )
             .await?;
-        Ok(())
+        Ok((receipt.turn_id, receipt.queued))
+    }
+
+    pub async fn acp_send_prompt(&self, id: &str, text: &str) -> Result<()> {
+        self.acp_submit_prompt(id, text).await.map(|_| ())
     }
 
     pub async fn acp_cancel_turn(&self, id: &str) -> Result<()> {

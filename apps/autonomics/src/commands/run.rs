@@ -1,25 +1,12 @@
-//! Headless run subcommand — thin CLI shell over the gateway runner.
-//!
-//! The prompt is submitted to the resident gateway daemon
-//! (`headless::gateway_runner::run_via_gateway`, which must already be
-//! running — `autonomics serve`).
-//!
-//! Responsibilities are deliberately narrow: prompt assembly (args +
-//! stdin), processor selection (`--json` vs human), the `-o`
-//! last-message file, and the exit-code contract. Everything else
-//! belongs to the headless library, so the CLI and any future adapter
-//! share one execution path.
-//!
-//! Exit codes (see docs/headless-run-design.md §3):
-//! 0 turn completed · 1 turn failed · 2 run cancelled · 3 startup error.
+//! Submit a single prompt to an external ACP harness via the gateway.
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use headless::gateway_runner::{GatewayRunConfig, run_via_gateway};
+use headless::RunError;
+use headless::acp_runner::{AcpRunConfig, run_acp};
 use headless::processor::{HumanProcessor, JsonlProcessor, OutputProcessor};
-use headless::{RunError, RunSummary};
 use i18n::t;
 use tokio_util::sync::CancellationToken;
 
@@ -31,10 +18,6 @@ const EXIT_CANCELLED: i32 = 2;
 const EXIT_STARTUP: i32 = 3;
 
 pub fn run_headless(args: RunArgs) -> color_eyre::Result<()> {
-    if let Err(message) = validate_run_args(&args) {
-        eprintln!("error: {message}");
-        std::process::exit(EXIT_STARTUP);
-    }
     let prompt = match resolve_prompt(args.prompt.clone()) {
         Ok(prompt) => prompt,
         Err(message) => {
@@ -44,14 +27,6 @@ pub fn run_headless(args: RunArgs) -> color_eyre::Result<()> {
     };
     let prompt_hash = headless::manifest::prompt_hash(&prompt);
     let run_id = uuid::Uuid::new_v4();
-    let agent_runtime = match parse_agent_runtime(&args) {
-        Ok(runtime) => runtime,
-        Err(message) => {
-            eprintln!("error: {message}");
-            std::process::exit(EXIT_STARTUP);
-        }
-    };
-
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
     let cancel = CancellationToken::new();
@@ -65,11 +40,36 @@ pub fn run_headless(args: RunArgs) -> color_eyre::Result<()> {
         }
     });
     runtime.block_on(async {
-        let (summary, model_used) =
-            run_on_gateway(&args, &agent_runtime, prompt, run_id, cancel).await;
+        let config = AcpRunConfig {
+            run_id,
+            prompt,
+            harness: args.harness,
+            workspace_id: args.workspace,
+            title: args.name,
+            model: args.model,
+            timeout: args.timeout.map(Duration::from_secs),
+            cancel,
+        };
+        let result = if args.json {
+            let mut processor = JsonlProcessor::new(std::io::stdout());
+            let result = run_acp(config, &mut processor).await;
+            write_last_message(
+                args.output_last_message.as_deref(),
+                processor.last_message(),
+            );
+            result
+        } else {
+            let mut processor = HumanProcessor::new(std::io::stderr(), std::io::stdout());
+            let result = run_acp(config, &mut processor).await;
+            write_last_message(
+                args.output_last_message.as_deref(),
+                processor.last_message(),
+            );
+            result
+        };
 
-        match summary {
-            Ok(summary) => {
+        match result {
+            Ok((summary, model_used)) => {
                 if let Some(path) = args.manifest.as_deref() {
                     let meta = headless::manifest::ManifestMeta {
                         run_id,
@@ -104,91 +104,6 @@ pub fn run_headless(args: RunArgs) -> color_eyre::Result<()> {
             }
         }
     })
-}
-
-/// The default path: submit the prompt to the resident gateway daemon
-/// (auto-started when absent). Returns the run result plus the model
-/// name used (for the manifest).
-async fn run_on_gateway(
-    args: &RunArgs,
-    agent_runtime: &agentik_core::AgentRuntimeOverrides,
-    prompt: String,
-    run_id: uuid::Uuid,
-    cancel: CancellationToken,
-) -> (Result<RunSummary, RunError>, Option<String>) {
-    let config = GatewayRunConfig {
-        run_id,
-        prompt,
-        agent_name: Some(args.name.clone()),
-        agent_runtime: agent_runtime.clone(),
-        model: args.model.clone(),
-        timeout: args.timeout.map(Duration::from_secs),
-        cancel,
-    };
-
-    let result = if args.json {
-        let mut processor = JsonlProcessor::new(std::io::stdout());
-        let result = run_via_gateway(config, &mut processor).await;
-        write_last_message(
-            args.output_last_message.as_deref(),
-            processor.last_message(),
-        );
-        result
-    } else {
-        let mut processor = HumanProcessor::new(std::io::stderr(), std::io::stdout());
-        let result = run_via_gateway(config, &mut processor).await;
-        write_last_message(
-            args.output_last_message.as_deref(),
-            processor.last_message(),
-        );
-        result
-    };
-
-    // Manifest hint: --model's name part, else the daemon's active
-    // model. The daemon is up whenever execution reached this far;
-    // `daemon_active_model_name` handles the not-running case itself.
-    let model_used = match args.model.as_deref() {
-        Some(spec) => Some(
-            spec.rsplit_once(':')
-                .map(|(_, name)| name.to_string())
-                .unwrap_or_else(|| spec.to_string()),
-        ),
-        None => daemon_active_model_name().await,
-    };
-    (result, model_used)
-}
-
-/// Best-effort read of the daemon's active model name (manifest hint).
-async fn daemon_active_model_name() -> Option<String> {
-    let token = gateway::manager::read_token();
-    let client =
-        gateway::GatewayClient::new(&gateway::daemon::env_addr(), token.as_deref()).ok()?;
-    let spec = client.state().await.ok()?.active_model_spec?;
-    Some(
-        spec.rsplit_once(':')
-            .map(|(_, name)| name.to_string())
-            .unwrap_or(spec),
-    )
-}
-
-fn validate_run_args(args: &RunArgs) -> Result<(), String> {
-    if let Err(error) = agentik_types::validate_segment(&args.name) {
-        return Err(t!("cli.run.invalidName", name = args.name, error = error).into_owned());
-    }
-    Ok(())
-}
-
-fn parse_agent_runtime(args: &RunArgs) -> Result<agentik_core::AgentRuntimeOverrides, String> {
-    let mut runtime = match args.agent_config.as_deref() {
-        Some(raw) => serde_json::from_str(raw)
-            .map_err(|e| t!("cli.run.invalidAgentConfig", error = e).into_owned())?,
-        None => agentik_core::AgentRuntimeOverrides::default(),
-    };
-    if args.no_memory {
-        runtime.use_memory = Some(false);
-        runtime.generate_memory = Some(false);
-    }
-    Ok(runtime)
 }
 
 fn resolve_prompt(arg_prompt: Option<String>) -> Result<String, String> {
@@ -248,7 +163,3 @@ fn write_last_message(path: Option<&Path>, message: Option<&str>) {
     }
     let _ = std::io::stdout().flush();
 }
-
-#[cfg(test)]
-#[path = "run_tests.rs"]
-mod run_tests;

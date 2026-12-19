@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import i18next from "@/i18n";
-import { ContextPreview, parseContextMessage, parseSelectionReplacement, contextKindLabel, type ContextResource } from "@/features/context";
+import { parseContextMessage, parseSelectionReplacement } from "@/features/context";
+import { AttachedReferences } from "./attached-references";
 import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
 import { AgentMarkdownBody, useAgentMarkdown } from "./agent-markdown";
@@ -55,15 +56,6 @@ import { TurnDiffCard } from "./turn-diff-card";
 
 /** Sliding-window transcript rendering: only the tail of the message list
  *  stays mounted; earlier messages load on demand (button or scroll-to-top). */
-function HistoryAttachment({ resource, imagePath }: { resource: ContextResource; imagePath?: string }) {
-  const [open, setOpen] = useState(false);
-  return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-medium">{contextKindLabel[resource.kind]} · {resource.title}</summary>
-    <p className="break-all text-muted-foreground">{resource.scope} · {resource.source}</p>
-    {open && <ContextPreview resource={resource} imagePath={imagePath} />}
-  </details>;
-}
-
 export const DEFAULT_WINDOW = 60;
 export const LOAD_CHUNK = 80;
 export const MAX_WINDOW = 500;
@@ -337,13 +329,13 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
             {t(message.selectionIntent === "rewrite" ? "context:assistant.modeRewrite" : "context:assistant.modeAsk")}
           </p>}
           {attached?.text ?? message.text}
-          {attached && <details className="mt-2 whitespace-normal border-t pt-2 text-xs">
-            <summary className="cursor-pointer">{t("message.attachedRefs", { count: attached.resources.length })}</summary>
-            <div className="mt-2 flex max-h-64 flex-col gap-2 overflow-y-auto">
-              {attached.resources.map((resource, index) =>
-                <HistoryAttachment key={index} resource={resource} imagePath={message.historyImagePaths?.[resource.id]} />)}
-            </div>
-          </details>}
+          {attached && (
+            <AttachedReferences
+              resources={attached.resources}
+              historyImagePaths={message.historyImagePaths}
+              hasMessageText={Boolean(attached.text.trim())}
+            />
+          )}
         </div>
         {message.text.trim() && <MessageActions copyLabel={t("message.copyMessage")} onCopy={() => onCopy(attached?.text ?? message.text)}
           onRewind={rewind && (!rewind.canRewind || rewind.canRewind(message)) ? () => rewind.onRewind(message) : undefined}
@@ -507,7 +499,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
 });
 
 /** The transcript viewport, extracted so it can be frozen by element
- *  identity: AgentWorkspace memoizes this element and reuses the committed
+ *  identity: consumers can memoize this element and reuse the committed
  *  one while its host tab is occluded. Consumes no ambient context on
  *  purpose — a context update inside would defeat the element-identity
  *  bailout. */
@@ -768,7 +760,7 @@ export function TranscriptArea({
 /**
  * Self-contained interactive transcript for embedded surfaces such as a wiki
  * agent cell. Reuses the exact same message rows, trace grouping, code copy,
- * citation hover cards and resource link handlers as `AgentWorkspace`.
+ * citation hover cards and resource link handlers.
  */
 export function AgentTranscript({
   messages,

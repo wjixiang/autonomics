@@ -23,7 +23,6 @@ import {
   NotebookText,
   PanelLeft,
   PanelRight,
-  Plus,
   Rss,
   Settings,
   SlidersHorizontal,
@@ -53,14 +52,13 @@ import { leafName } from "@/features/agent";
 import { ConfigView } from "@/features/system";
 import { Button } from "@/components/ui/button";
 import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
-import { setAgentSlot } from "./agent-slot-registry";
 import { boundedContextText } from "./editor-context-snapshots";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
 import { registerAcpWorkspaceFileEditorKind } from "./editors/acp-workspace-file-editor";
 import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
 import { registerReaderEditorKind } from "./editors/reader-editor";
-import { AgentSidebar } from "./parts/agent-sidebar";
-import { useOpenSpawnAgentDialog, useWorkbenchRuntime } from "./runtime-context";
+import { AgentArchiveList, AgentArchiveTranscript } from "./parts/agent-archive";
+import { useWorkbenchRuntime } from "./runtime-context";
 import { useEditorSidebarToggle } from "./sidebar-toggle-registry";
 import { openBibliographyRecordEditor } from "./static-commands";
 import { WikiLocalGraph } from "./wiki-local-graph";
@@ -73,6 +71,7 @@ import {
   getWorkbenchState,
   openBrowserTab,
   openConfigEditor,
+  openAgentEditor,
   openEditor,
   openWikiEntryEditor,
   patchEditorParams,
@@ -118,7 +117,6 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ConfigView
-        activeAgent={runtime.activeAgent}
         display={runtime.display}
         saveDisplay={runtime.saveDisplay}
         initialTab={initialTab}
@@ -253,80 +251,24 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
 // Agent workspace & chat tabs
 // ---------------------------------------------------------------------------
 
-function AgentsWorkspaceBody({ editor }: EditorContext) {
-  const { t } = useTranslation(["workbench", "agent"]);
-  const openSpawn = useOpenSpawnAgentDialog();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
-  return (
-    <ContainerSidebarLayout
-      open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
-      sidebarLabel={t("workbench:views.agents")}
-      storageKey="autonomics.agents.sidebar.width"
-      defaultWidth={260}
-      openInitiallyAsDrawer
-      sidebar={<AgentSidebar onSpawn={openSpawn} />}
-    >
-      <div className="tab-header flex items-center gap-2 border-b px-2">
-        <Button
-          size="icon-sm"
-          variant={sidebarOpen ? "secondary" : "ghost"}
-          aria-label={t("workbench:commands.toggleSidebar")}
-          aria-pressed={sidebarOpen}
-          onClick={() => setSidebarOpen((open) => !open)}
-        >
-          <PanelLeft />
-        </Button>
-        <Bot className="size-4 text-muted-foreground" />
-        <span className="text-xs font-medium">{t("workbench:views.agents")}</span>
-        <span className="flex-1" />
-        <Button size="sm" variant="outline" onClick={openSpawn}>
-          <Plus className="size-3.5" />
-          {t("workbench:commands.newAgent")}
-        </Button>
-      </div>
-      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-        <div className="max-w-sm space-y-3">
-          <p className="text-sm text-muted-foreground">{t("agent:workspace.selectAgent")}</p>
-          <Button size="sm" onClick={openSpawn}>
-            <Plus className="size-3.5" />
-            {t("workbench:commands.newAgent")}
-          </Button>
-        </div>
-      </div>
-    </ContainerSidebarLayout>
-  );
+function AgentsWorkspaceBody() {
+  const { t } = useTranslation("workbench");
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <h1 className="border-b px-4 py-2 text-sm font-medium">{t("archive.title")}</h1>
+    <AgentArchiveList onSelect={(agent) => openAgentEditor(agent.name)} />
+  </div>;
 }
 
 function AgentEditorBody({ editor }: EditorContext) {
   const { t } = useTranslation("workbench");
   const path = String(editor.params.path ?? "");
-  const openSpawn = useOpenSpawnAgentDialog();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
-  // Stable ref callback: an inline closure would detach/attach on every
-  // render and emit through the registry — force-re-rendering the whole
-  // shell — forever.
-  const setSlot = useCallback((node: HTMLDivElement | null) => setAgentSlot(path, node), [path]);
-  // Each visible agent group receives its own portaled workspace alongside
-  // its own independent collapsible sidebar.
-  return (
-    <ContainerSidebarLayout
-      open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
-      sidebarLabel={t("views.agents")}
-      storageKey="autonomics.agents.sidebar.width"
-      defaultWidth={260}
-      sidebar={<AgentSidebar agentPath={path} onSpawn={openSpawn} />}
-    >
-      <div
-        ref={setSlot}
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
-        data-agent-slot={path}
-      />
-    </ContainerSidebarLayout>
-  );
+  return <div className="flex min-h-0 flex-1 flex-col">
+    <header className="flex items-center gap-2 border-b px-4 py-2 text-sm">
+      <span className="truncate" title={path}>{path}</span>
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("archive.readOnly")}</span>
+    </header>
+    <AgentArchiveTranscript key={path} path={path} />
+  </div>;
 }
 
 // ---------------------------------------------------------------------------

@@ -553,32 +553,13 @@ async fn swagger_docs_expose_the_gateway_api() {
     let expected_paths = [
         "/api/v1/gateway/status",
         "/api/v1/state",
-        "/api/v1/agents",
-        "/api/v1/agents/{name}/messages",
-        "/api/v1/agents/{name}/cancel",
-        "/api/v1/agents/{name}/compact",
-        "/api/v1/agents/{name}/shutdown",
-        "/api/v1/agents/{name}/model",
-        "/api/v1/agents/{name}/config",
         "/api/v1/agents/{name}/context",
         "/api/v1/agents/{agent_id}/sessions/{session_id}/history",
         "/api/v1/agents/{agent_id}/sessions/{session_id}/plan",
         "/api/v1/storage/agents",
-        "/api/v1/storage/agents/{id}",
         "/api/v1/storage/agents/{id}/sessions",
-        "/api/v1/model-config",
-        "/api/v1/model-config/provider",
-        "/api/v1/model-config/model",
-        "/api/v1/model-config/active-model",
-        "/api/v1/model-config/groups",
-        "/api/v1/model-config/groups/{id}",
-        "/api/v1/model-config/chatgpt/login",
-        "/api/v1/model-config/chatgpt/refresh",
-        "/api/v1/model-config/gemini/oauth/capabilities",
-        "/api/v1/model-config/gemini/oauth/auth-url",
-        "/api/v1/model-config/gemini/oauth/exchange-code",
-        "/api/v1/model-config/gemini/refresh",
-        "/api/v1/model-config/providers/{name}/catalog",
+        "/api/v1/acp/sessions",
+        "/api/v1/embedding-config",
         "/api/v1/settings",
         "/api/v1/events",
     ];
@@ -593,8 +574,13 @@ async fn swagger_docs_expose_the_gateway_api() {
             .as_object()
             .unwrap()
             .keys()
-            .all(|path| !path.starts_with("/api/v1/skills") && path != "/api/v1/profiles"),
-        "removed skill and profile endpoints must not be advertised"
+            .all(|path| !path.starts_with("/api/v1/skills")
+                && !path.starts_with("/api/v1/model-config")
+                && !matches!(
+                    path.as_str(),
+                    "/api/v1/profiles" | "/api/v1/agents" | "/api/v1/selection/rewrite"
+                )),
+        "retired endpoints must not be advertised"
     );
     assert_eq!(
         openapi["components"]["securitySchemes"]["bearer_auth"]["type"],

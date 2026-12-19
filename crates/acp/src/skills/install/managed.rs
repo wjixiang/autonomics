@@ -42,11 +42,29 @@ pub struct SkillManagementPreview {
     pub digest: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillAdoptionVersion {
+    pub digest: String,
+    #[cfg_attr(feature = "schema", schema(value_type = Vec<String>))]
+    pub source_paths: Vec<PathBuf>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillAdoptionGroup {
+    pub name: String,
+    #[cfg_attr(feature = "schema", schema(value_type = String))]
+    pub canonical_path: PathBuf,
+    pub versions: Vec<BulkSkillAdoptionVersion>,
+}
+
+#[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct BulkSkillAdoptionItem {
-    pub id: String,
-    pub preview: SkillManagementPreview,
+    pub group: BulkSkillAdoptionGroup,
+    pub selected_digest: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,10 +77,19 @@ pub struct BulkSkillAdoptionIssue {
     pub reason: String,
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct BulkSkillManifestPreview {
+    pub text: String,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct BulkSkillAdoptionPreview {
-    pub ready: Vec<BulkSkillAdoptionItem>,
+    pub ready: Vec<BulkSkillAdoptionGroup>,
+    pub needs_choice: Vec<BulkSkillAdoptionGroup>,
+    pub manifest_previews: BTreeMap<String, BulkSkillManifestPreview>,
     pub skipped: Vec<BulkSkillAdoptionIssue>,
 }
 
@@ -72,9 +99,6 @@ pub struct BulkSkillAdoptionResult {
     pub adopted: Vec<ManagedSkillInstall>,
     pub skipped: Vec<BulkSkillAdoptionIssue>,
 }
-
-const DUPLICATE_NAME: &str =
-    "Several scanned skill folders have this name. Choose a source in the individual skill dialog.";
 
 pub(crate) struct SkillManagement {
     pub home: PathBuf,
@@ -92,28 +116,28 @@ impl SkillManagement {
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let ledger = read_ledger(&self.ledger_dir)?;
-            let candidates = bulk_candidates(&ledger, scanned);
-            let duplicates = duplicate_names(&candidates);
             let mut result = BulkSkillAdoptionPreview::default();
-            for skill in &candidates {
-                let planned = if duplicates.contains(skill.name.as_str()) {
-                    Err(AcpError::Conflict(DUPLICATE_NAME.into()))
-                } else {
-                    self.plan(&ledger, &adoption_request(&skill.id), Some(skill))
-                        .and_then(|plan| {
-                            check_preview_conflicts(&plan.preview)?;
-                            Ok(plan.preview)
-                        })
-                };
-                match planned {
-                    Ok(preview) => result.ready.push(BulkSkillAdoptionItem {
-                        id: skill.id.clone(),
-                        preview,
-                    }),
+            for (name, sources) in bulk_candidates(&ledger, scanned) {
+                match self.plan_bulk_group(&ledger, &name, &sources) {
+                    Ok(plan) if plan.group.versions.len() == 1 => result.ready.push(plan.group),
+                    Ok(mut plan) => {
+                        for version in &plan.group.versions {
+                            if let Some(manifest) = plan
+                                .plans
+                                .get_mut(&version.source_paths[0])
+                                .and_then(|source| source.manifest_preview.take())
+                            {
+                                result
+                                    .manifest_previews
+                                    .insert(version.digest.clone(), manifest);
+                            }
+                        }
+                        result.needs_choice.push(plan.group);
+                    }
                     Err(error) => result.skipped.push(BulkSkillAdoptionIssue {
-                        id: skill.id.clone(),
-                        name: skill.name.clone(),
-                        source_path: Some(skill.directory_path.clone()),
+                        id: name.clone(),
+                        name,
+                        source_path: sources.first().map(|skill| skill.directory_path.clone()),
                         reason: error.to_string(),
                     }),
                 }
@@ -134,40 +158,28 @@ impl SkillManagement {
         tokio::task::spawn_blocking(move || {
             let (_guard, _launch_guard) = (guard, launch_guard);
             let candidates = bulk_candidates(&read_ledger(&self.ledger_dir)?, scanned);
-            let duplicates = duplicate_names(&candidates);
-            let by_id: BTreeMap<_, _> = candidates
-                .iter()
-                .map(|skill| (skill.id.as_str(), skill))
-                .collect();
             let mut result = BulkSkillAdoptionResult::default();
             let mut seen = BTreeSet::new();
             for item in items {
-                if !seen.insert(item.id.clone()) {
+                let name = &item.group.name;
+                if !seen.insert(name.clone()) {
                     continue;
                 }
                 let outcome = (|| {
-                    let skill = by_id.get(item.id.as_str()).ok_or_else(|| {
-                        AcpError::Conflict(
-                            "This skill changed or is already managed. Preview again.".into(),
-                        )
-                    })?;
-                    if duplicates.contains(skill.name.as_str()) {
-                        return Err(AcpError::Conflict(DUPLICATE_NAME.into()));
-                    }
+                    let sources = candidates.get(name).ok_or_else(bulk_group_changed)?;
                     let ledger = read_ledger(&self.ledger_dir)?;
-                    self.apply_plan(
-                        ledger,
-                        &adoption_request(&item.id),
-                        Some(skill),
-                        &item.preview,
-                    )
+                    let actual = self.plan_bulk_group(&ledger, name, sources)?;
+                    if actual.group != item.group {
+                        return Err(bulk_group_changed());
+                    }
+                    self.publish(ledger, actual.select(&item.selected_digest)?)
                 })();
                 match outcome {
                     Ok(record) => result.adopted.push(record),
                     Err(error) => result.skipped.push(BulkSkillAdoptionIssue {
-                        id: item.id,
-                        name: item.preview.name,
-                        source_path: item.preview.source_path,
+                        id: name.clone(),
+                        name: name.clone(),
+                        source_path: None,
                         reason: error.to_string(),
                     }),
                 }
@@ -211,6 +223,56 @@ impl SkillManagement {
         .map_err(|error| storage("skill-management-apply", error))?
     }
 
+    fn plan_bulk_group(
+        &self,
+        ledger: &Ledger,
+        name: &str,
+        sources: &[DiscoveredSkill],
+    ) -> Result<BulkManagementPlan> {
+        let mut plans = BTreeMap::new();
+        for skill in sources {
+            let plan = self.plan(ledger, &adoption_request(&skill.id), Some(skill))?;
+            check_preview_conflicts(&plan.preview)?;
+            if plan.preview.name != name {
+                return Err(bulk_group_changed());
+            }
+            let source = plan.preview.source_path.as_ref().expect("adoption source");
+            plans.insert(source.clone(), plan);
+        }
+        let first = plans.values().next().ok_or_else(bulk_group_changed)?;
+        let mut versions = BTreeMap::new();
+        for (source, plan) in &plans {
+            if source
+                .ancestors()
+                .skip(1)
+                .any(|parent| plans.contains_key(parent))
+            {
+                return Err(AcpError::Conflict(
+                    "Same-name skill folders are nested inside one another.".into(),
+                ));
+            }
+            let digest = &plan.preview.digest;
+            let version = versions
+                .entry(digest)
+                .or_insert_with(|| BulkSkillAdoptionVersion {
+                    digest: digest.clone(),
+                    source_paths: Vec::new(),
+                    description: plan.description.clone(),
+                });
+            version.source_paths.push(source.clone());
+        }
+        let mut versions: Vec<_> = versions.into_values().collect();
+        versions.sort_by(|left, right| left.source_paths[0].cmp(&right.source_paths[0]));
+        Ok(BulkManagementPlan {
+            group: BulkSkillAdoptionGroup {
+                name: name.into(),
+                canonical_path: first.preview.canonical_path.clone(),
+                versions,
+            },
+            plans,
+        })
+    }
+
     fn apply_plan(
         &self,
         ledger: Ledger,
@@ -242,6 +304,7 @@ impl SkillManagement {
                 .iter()
                 .position(|record| record.name == name && record.destination_identity == identity)
         };
+        let mut manifest_preview = None;
         let (name, source_path, existing, digest, description) = match &request.target {
             SkillManagementTarget::Discovered { id } => {
                 let skill = scanned.filter(|skill| &skill.id == id).ok_or_else(|| {
@@ -253,7 +316,13 @@ impl SkillManagement {
                 // Check bounds before reading the manifest or walking the package paths.
                 let digest = package_digest(&source_path)?;
                 check_folder_paths(&source_path)?;
-                let (name, description) = read_skill_identity(&source_path)?;
+                let manifest = read_skill_manifest(&source_path)?;
+                let (name, description) = skill_manifest_identity(&source_path, &manifest)?;
+                let end = manifest.floor_char_boundary(4096);
+                manifest_preview = Some(BulkSkillManifestPreview {
+                    text: manifest[..end].into(),
+                    truncated: end < manifest.len(),
+                });
                 if crate::skills::system::SYSTEM_SKILLS
                     .iter()
                     .any(|skill| skill.id == name)
@@ -333,6 +402,8 @@ impl SkillManagement {
         // Existing aliases through the original folder resolve once this link is made.
         links.sort_by_key(|link| source_path.as_ref() != Some(&link.path));
         Ok(ManagementPlan {
+            manifest_preview,
+            replacements: BTreeMap::new(),
             existing,
             identity,
             description,
@@ -380,6 +451,9 @@ impl SkillManagement {
             }
             for link in &preview.links {
                 let parent = link.path.parent().expect("skill link has a parent");
+                if let Some(digest) = plan.replacements.get(&link.path) {
+                    self.back_up_package(&link.path, digest, &mut journal)?;
+                }
                 if !links_to(&link.path, &preview.canonical_path) {
                     std::fs::create_dir_all(parent)
                         .map_err(|error| storage("skill-management-link", error))?;
@@ -399,8 +473,10 @@ impl SkillManagement {
                         .map_err(|error| storage("skill-management-link", error))?;
                 }
                 for provider in link.providers.iter().map(String::as_str).chain(
-                    (preview.source_path.as_ref() == Some(&link.path) && link.providers.is_empty())
-                        .then_some("shared"),
+                    ((preview.source_path.as_ref() == Some(&link.path)
+                        || plan.replacements.contains_key(&link.path))
+                        && link.providers.is_empty())
+                    .then_some("shared"),
                 ) {
                     if !placements
                         .iter()
@@ -464,9 +540,8 @@ impl SkillManagement {
         )?;
         let copied = copy_tree(source, &staged, &SKILL_TREE_LIMITS)
             .map_err(|error| storage("skill-management-stage", format!("{error:?}")))?;
-        let backup = self.back_up(source, journal)?;
+        self.back_up_package(source, &preview.digest, journal)?;
         if copied.digest != preview.digest
-            || !tree_is(&backup, Some(&preview.digest))
             || !matches!(inspect_path(&preview.canonical_path), PathState::Missing)
         {
             return Err(AcpError::Conflict(
@@ -484,6 +559,19 @@ impl SkillManagement {
         )?;
         std::fs::rename(staged, &preview.canonical_path)
             .map_err(|error| storage("skill-management-publish", error))?;
+        Ok(())
+    }
+
+    fn back_up_package(&self, path: &Path, digest: &str, journal: &mut Journal) -> Result<()> {
+        if !matches!(inspect_path(path), PathState::Present(meta) if meta.is_dir()) {
+            return Err(bulk_group_changed());
+        }
+        let backup = self.back_up(path, journal)?;
+        if !matches!(inspect_path(&backup), PathState::Present(meta) if meta.is_dir())
+            || !tree_is(&backup, Some(digest))
+        {
+            return Err(bulk_group_changed());
+        }
         Ok(())
     }
 
@@ -519,7 +607,10 @@ fn adoption_request(id: &str) -> SkillManagementRequest {
     }
 }
 
-fn bulk_candidates(ledger: &Ledger, scanned: Vec<DiscoveredSkill>) -> Vec<DiscoveredSkill> {
+fn bulk_candidates(
+    ledger: &Ledger,
+    scanned: Vec<DiscoveredSkill>,
+) -> BTreeMap<String, Vec<DiscoveredSkill>> {
     let managed: BTreeSet<&Path> = ledger
         .installs
         .iter()
@@ -532,7 +623,8 @@ fn bulk_candidates(ledger: &Ledger, scanned: Vec<DiscoveredSkill>) -> Vec<Discov
             )
         })
         .collect();
-    scanned
+    let mut groups: BTreeMap<String, Vec<DiscoveredSkill>> = BTreeMap::new();
+    for skill in scanned
         .into_iter()
         .filter(|skill| {
             skill.scope == DiscoveryScope::Global && skill.source_kind == SkillSourceKind::Home
@@ -544,19 +636,49 @@ fn bulk_candidates(ledger: &Ledger, scanned: Vec<DiscoveredSkill>) -> Vec<Discov
                     .as_deref()
                     .is_some_and(|path| managed.contains(path))
         })
-        .collect()
+    {
+        groups.entry(skill.name.clone()).or_default().push(skill);
+    }
+    groups
 }
 
-fn duplicate_names(skills: &[DiscoveredSkill]) -> BTreeSet<&str> {
-    let mut seen = BTreeSet::new();
-    skills
-        .iter()
-        .map(|skill| skill.name.as_str())
-        .filter(|name| !seen.insert(*name))
-        .collect()
+fn bulk_group_changed() -> AcpError {
+    AcpError::Conflict("The skill or its source folders changed. Preview again.".into())
+}
+
+struct BulkManagementPlan {
+    group: BulkSkillAdoptionGroup,
+    plans: BTreeMap<PathBuf, ManagementPlan>,
+}
+
+impl BulkManagementPlan {
+    fn select(mut self, digest: &str) -> Result<ManagementPlan> {
+        let version = self
+            .group
+            .versions
+            .iter()
+            .find(|version| version.digest == digest)
+            .ok_or_else(|| {
+                invalid(
+                    "skill-management-version",
+                    "Select a version from the preview.",
+                )
+            })?;
+        let mut chosen = self
+            .plans
+            .remove(&version.source_paths[0])
+            .expect("each version has a validated plan");
+        for (source, plan) in self.plans {
+            chosen.preview.links.extend(plan.preview.links);
+            chosen.replacements.insert(source, plan.preview.digest);
+        }
+        Ok(chosen)
+    }
 }
 
 struct ManagementPlan {
+    manifest_preview: Option<BulkSkillManifestPreview>,
+    replacements: BTreeMap<PathBuf, String>,
     preview: SkillManagementPreview,
     existing: Option<usize>,
     identity: String,
@@ -636,11 +758,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_link_failure_restores_the_original_folder() {
+    fn a_link_failure_restores_all_original_folders() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let source = root.join("provider/skills/notes");
         let canonical = root.join(".autonomics/skills/notes");
+        let alternate = root.join("other-provider/skills/notes");
         let occupied = root.join("z-provider/skills/notes");
         let manager = SkillManagement {
             home: root.clone(),
@@ -650,9 +773,14 @@ mod tests {
         };
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("SKILL.md"), "---\nname: notes\n---\nkeep me").unwrap();
+        std::fs::create_dir_all(&alternate).unwrap();
+        std::fs::write(alternate.join("SKILL.md"), "---\nname: notes\n---\nother").unwrap();
         std::fs::create_dir_all(&occupied).unwrap();
         let digest = package_digest(&source).unwrap();
+        let alternate_digest = package_digest(&alternate).unwrap();
         let plan = ManagementPlan {
+            manifest_preview: None,
+            replacements: BTreeMap::from([(alternate.clone(), alternate_digest.clone())]),
             existing: None,
             identity: SkillScope::Global.identity(&root),
             description: None,
@@ -663,6 +791,10 @@ mod tests {
                 links: vec![
                     SkillManagementLink {
                         path: source.clone(),
+                        providers: Vec::new(),
+                    },
+                    SkillManagementLink {
+                        path: alternate.clone(),
                         providers: Vec::new(),
                     },
                     SkillManagementLink {
@@ -680,8 +812,10 @@ mod tests {
                 .publish(read_ledger(&manager.ledger_dir).unwrap(), plan)
                 .is_err()
         );
-        assert!(tree_is(&source, Some(&digest)));
-        assert!(!std::fs::symlink_metadata(&source).unwrap().is_symlink());
+        for (original, digest) in [(&source, digest), (&alternate, alternate_digest)] {
+            assert!(tree_is(original, Some(&digest)));
+            assert!(!std::fs::symlink_metadata(original).unwrap().is_symlink());
+        }
         assert!(occupied.is_dir());
         assert!(!canonical.exists());
         assert!(

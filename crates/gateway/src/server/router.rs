@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-use axum::routing::{delete, get, patch, post, put};
+#[cfg(feature = "test-util")]
+use axum::routing::{delete, patch, put};
+use axum::routing::{get, post};
 use serde_json::json;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -12,8 +14,8 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    acp, agents, config, context, datalake, events, gui, hydration, lifecycle, mcp, mcp_relay,
-    model_config, settings, storage,
+    acp, config, context, datalake, embedding, events, gui, hydration, lifecycle, mcp_relay,
+    settings, storage,
 };
 
 /// Build the gateway API router. Routes are relative and mounted by the
@@ -22,6 +24,14 @@ pub fn api_router(state: GatewayState) -> Router {
     let router = Router::new();
     #[cfg(unix)]
     let router = router.merge(super::remote_hosts::routes());
+    #[cfg(feature = "test-util")]
+    let router = match &state.legacy {
+        Some(harness) => router.merge(legacy_routes(harness.clone())).route(
+            "/storage/agents/{id}",
+            patch(storage::rename_storage_agent).delete(storage::delete_storage_agent),
+        ),
+        None => router,
+    };
     router
         .merge(acp::routes())
         .merge(datalake::routes())
@@ -32,6 +42,44 @@ pub fn api_router(state: GatewayState) -> Router {
         // ── hydration ──
         .route("/state", get(hydration::get_state))
         .route("/events", get(events::get_events))
+        // ── archive (persisted agents / history / plans) ──
+        .route("/agents/{name}/context", get(context::request_context_list))
+        .route("/storage/agents", get(storage::list_storage_agents))
+        .route(
+            "/storage/agents/{id}/sessions",
+            get(storage::list_stored_sessions),
+        )
+        .route(
+            "/agents/{agent_id}/sessions/{session_id}/history",
+            get(storage::get_history),
+        )
+        .route(
+            "/agents/{agent_id}/sessions/{session_id}/plan",
+            get(storage::get_plan),
+        )
+        .route(
+            "/embedding-config",
+            get(embedding::get_embedding_config).put(embedding::put_embedding_config),
+        )
+        // ── settings ──
+        .route(
+            "/settings",
+            get(settings::get_settings).put(settings::put_setting),
+        )
+        // ── unified configuration ──
+        .route("/config", get(config::get_config))
+        .route(
+            "/config/{namespace}",
+            get(config::get_config_section).put(config::put_config_section),
+        )
+        .with_state(state)
+}
+
+#[cfg(feature = "test-util")]
+fn legacy_routes(harness: super::state::LegacyHarness) -> Router<GatewayState> {
+    use super::{agents, model_config};
+
+    Router::new()
         // ── agents (live) ──
         .route(
             "/agents",
@@ -63,28 +111,8 @@ pub fn api_router(state: GatewayState) -> Router {
             get(agents::get_agent_config).put(agents::set_agent_config),
         )
         .route("/agents/{name}/browser", get(agents::get_agent_browser))
-        .route("/agents/{name}/context", get(context::request_context_list))
-        // ── storage (persisted agents / history / plans) ──
-        .route("/storage/agents", get(storage::list_storage_agents))
-        .route(
-            "/storage/agents/{id}",
-            patch(storage::rename_storage_agent).delete(storage::delete_storage_agent),
-        )
-        .route(
-            "/storage/agents/{id}/sessions",
-            get(storage::list_stored_sessions),
-        )
-        .route(
-            "/agents/{agent_id}/sessions/{session_id}/history",
-            get(storage::get_history),
-        )
-        .route(
-            "/agents/{agent_id}/sessions/{session_id}/plan",
-            get(storage::get_plan),
-        )
         // ── model config ──
         .route("/model-config", get(model_config::get_model_config))
-        .route("/selection/rewrite", post(model_config::rewrite_selection))
         .route("/model-config/provider", put(model_config::put_provider))
         .route(
             "/model-config/model",
@@ -127,22 +155,7 @@ pub fn api_router(state: GatewayState) -> Router {
             "/model-config/providers/{name}/catalog",
             post(model_config::fetch_catalog),
         )
-        .route(
-            "/embedding-config",
-            get(model_config::get_embedding_config).put(model_config::put_embedding_config),
-        )
-        // ── settings ──
-        .route(
-            "/settings",
-            get(settings::get_settings).put(settings::put_setting),
-        )
-        // ── unified configuration ──
-        .route("/config", get(config::get_config))
-        .route(
-            "/config/{namespace}",
-            get(config::get_config_section).put(config::put_config_section),
-        )
-        .with_state(state)
+        .with_state(harness)
 }
 
 /// Compose the daemon's full public router: the gateway API under

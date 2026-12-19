@@ -44,7 +44,6 @@ import { cycleThemeMode } from "@/lib/theme";
 import { useKeyboardOpen } from "@/lib/viewport";
 import { languages, setLanguage } from "@/i18n";
 import { useAcpPendingPermissionCount } from "@/features/acp";
-import { leafName } from "@/features/agent";
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
 import { editorKind } from "../editor-registry";
@@ -57,7 +56,6 @@ import {
   activateEditor,
   allGroups,
   closeEditor,
-  openAgentEditor,
   openEditor,
   setPanelVisible,
   useWorkbenchState,
@@ -194,19 +192,16 @@ export function MobileAppBar(props: { onOpenTabs: () => void }) {
 
 export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation("workbench");
-  const runtime = useWorkbenchRuntime();
   const tabs = useOpenTabs();
   const describe = useEditorTitle();
   const dirtyDocuments = useDirtyDocuments();
 
   const select = (groupId: GroupId, editor: EditorRef) => {
     activateEditor(groupId, editor.id);
-    if (editor.kind === "agent") runtime.selectAgent(String(editor.params.path ?? ""));
     props.onOpenChange(false);
   };
   const close = (editor: EditorRef) => {
-    if (editor.kind === "agent") runtime.closeTab(String(editor.params.path ?? ""));
-    else closeEditor(editor.id);
+    closeEditor(editor.id);
   };
   const closeOthers = () => {
     for (const { editor, active } of tabs) {
@@ -302,28 +297,13 @@ function NavItem(props: { id: string; label: string; icon: LucideIcon; active: b
 
 export function MobileNavBar(props: { onMore: () => void }) {
   const { t } = useTranslation("workbench");
-  const runtime = useWorkbenchRuntime();
   const state = useWorkbenchState();
   const keyboardOpen = useKeyboardOpen();
-  const { editor: activeEditor } = useActiveEditorContext();
   const destination = useActiveDestination();
   const pendingAcp = useAcpPendingPermissionCount();
   const pendingNotices = state.panel.unreadNotices > 0 && !state.panel.visible;
 
-  const openAgents = () => {
-    if (activeEditor?.kind === "agent" || activeEditor?.kind === "agents") {
-      // Re-tapping the active destination reveals its list (iOS tab-bar convention).
-      toggleEditorSidebar(activeEditor.id);
-      return;
-    }
-    const target = runtime.activeAgent || runtime.openTabs[0] || runtime.agents[0]?.path;
-    if (target) {
-      runtime.selectAgent(target);
-      openAgentEditor(target);
-    } else {
-      openEditor({ kind: "agents" });
-    }
-  };
+  const openAgents = () => openEditor({ kind: "agents" });
 
   if (keyboardOpen) return null;
   return (
@@ -391,7 +371,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
       : mode === "dark"
         ? { icon: Moon, label: t("theme.dark") }
         : { icon: Monitor, label: t("theme.system") };
-  const activeInfo = runtime.agents.find((agent) => agent.path === runtime.activeAgent);
   const go = (action: () => void) => {
     props.onOpenChange(false);
     action();
@@ -447,14 +426,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
               <dt className="sr-only">{tc("workbench.statusbar.label")}</dt>
               <dd>{runtime.connected ? tc("workbench.statusbar.connected") : tc("workbench.statusbar.disconnected")}</dd>
             </div>
-            {runtime.activeAgent && (
-              <div className="flex min-w-0 gap-2">
-                <dt className="shrink-0">{t("views.agents")}</dt>
-                <dd className="min-w-0 truncate text-foreground/80">
-                  {leafName(runtime.activeAgent)} · {activeInfo?.model ?? tc("workbench.statusbar.noModel")}
-                </dd>
-              </div>
-            )}
           </dl>
         </div>
       </SheetContent>

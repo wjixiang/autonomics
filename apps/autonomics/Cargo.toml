@@ -18,8 +18,6 @@ ratatui = "0.30.0"
 gateway = { path = "../../crates/gateway" }
 acp = { path = "../../crates/acp" }
 reqwest = { version = "0.13", features = ["json"] }
-agentik-core = { path = "../../crates/agentik-core" }
-agentik-types = { path = "../../crates/agentik-types" }
 tokio-util = { version = "0.7", features = ["rt"] }
 headless = { path = "../../crates/headless" }
 autonomics-config = { path = "../../crates/config" }

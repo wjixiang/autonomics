@@ -56,37 +56,27 @@ impl BrowserPool {
         self.by_path.get(path).is_some_and(|w| w.strong_count() > 0)
     }
 }
-/// Process-level shared infrastructure created once and reused by all agents.
-///
-/// Cloning is cheap — every field is `Arc`-backed.
+/// Research services shared by the gateway, ACP and the legacy runtime.
 #[derive(Clone)]
-pub struct SharedInfra {
-    /// The agent workspace as a plain directory: downloads, manuscripts, and ACP workspaces.
+pub struct ResearchServices {
     pub workspace: Arc<LocalStore>,
-    /// Files downloaded by browser agents (`state_dir/browser-downloads`).
-    pub browser_downloads: Arc<LocalStore>,
-    /// The bibliography's stored original files and their derived files.
     pub literature_files: Arc<bib_base::LiteratureFiles>,
     pub storage: Arc<dyn AgentStorage>,
-    /// Process-wide RCSB PDB HTTP client shared by every enabled agent.
-    pub rcsb: Arc<RcsbClient>,
-    /// Process-wide OpenGWAS HTTP client shared by every enabled agent; its
-    /// Bearer token and cache directory reload live from `external.resources`.
-    pub opengwas: Arc<opengwas::OpengwasClient>,
-    /// Central, policy-gated downloader shared by every enabled agent.
-    pub resource_downloader: Arc<DownloadManager>,
-    /// Bibliography storage + literature gateway, opened **once** per
-    /// process and shared by every spawned agent.
     pub bib: Arc<bib_base::BibShared>,
-    /// Base persistent-memory backend. Each agent gets a clone with its own
-    /// resolved runtime overrides while sharing the store and grounding sink.
-    pub memory: Arc<MemoryBackend>,
-    /// Wiki 知识库的 worker 控制句柄(附件 blob 落在
-    /// `file_storage` 的 `wiki-attachments` 虚拟目录)。无条件启用:
-    /// 每个 agent 挂读组工具,REST 端点始终可用。
     pub wiki: Arc<WikiHandle>,
-    /// Process-wide cross-machine data lake (`state_dir/datalake.db`).
     pub datalake: Arc<data_lake::DataLake>,
+    pub opengwas: Arc<opengwas::OpengwasClient>,
+    pub state_dir: std::path::PathBuf,
+}
+
+/// Resources needed by the legacy Agentik execution loop.
+#[derive(Clone)]
+pub struct SharedInfra {
+    pub research: ResearchServices,
+    pub browser_downloads: Arc<LocalStore>,
+    pub rcsb: Arc<RcsbClient>,
+    pub resource_downloader: Arc<DownloadManager>,
+    pub memory: Arc<MemoryBackend>,
     /// Optional external ACP harness & session manager, installed by the
     /// daemon (or test harness) via [`RuntimeHost::set_acp`]. Stored in an
     /// `ArcSwapOption` so clones of `SharedInfra` observe late installation
@@ -111,32 +101,33 @@ pub struct SharedInfra {
     /// its deferred browser session (per-agent overrides belong on
     /// `AgentConfig` once we have a use case).
     pub(super) browser_options_template: BrowserOptions,
-    /// The resolved configuration's state directory.
-    pub state_dir: std::path::PathBuf,
 }
 
-impl SharedInfra {
-    /// Open all shared resources from a global [`RuntimeConfig`].
-    ///
-    /// The config's `data_dir`, `state_dir`, `agent_db` are consumed here.
-    /// Per-agent settings (identity, prompts, tool flags) are **not** read —
-    /// those are passed to [`RuntimeHost::spawn_agent`](super::RuntimeHost::spawn_agent)
-    /// instead.
+impl std::ops::Deref for SharedInfra {
+    type Target = ResearchServices;
+
+    fn deref(&self) -> &Self::Target {
+        &self.research
+    }
+}
+
+impl ResearchServices {
+    /// Open the research stores and the archive used for existing Wiki agent cards.
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
-        tracing::info!("SharedInfra::open: starting");
+        Self::open_with_archive(config)
+            .await
+            .map(|(services, _)| services)
+    }
 
+    async fn open_with_archive(config: &RuntimeConfig) -> Result<(Self, Arc<TursoAgentStorage>)> {
         ensure_runtime_dirs(config)?;
-
         let workspace = Arc::new(LocalStore::new(workspace_root(config)));
-        let browser_downloads = Arc::new(LocalStore::new(browser_download_root(config)));
         let literature_files = Arc::new(
             bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
         );
-
         let turso_store = open_agent_storage(config).await?;
         let storage: Arc<dyn AgentStorage> = turso_store.clone();
-        let rcsb = Arc::new(RcsbClient::new());
         let opengwas = Arc::new(
             opengwas::OpengwasClient::with_dynamic_auth(
                 config.opengwas_token.as_deref(),
@@ -148,52 +139,28 @@ impl SharedInfra {
                     .expect("default OpenGWAS client")
             }),
         );
-        let memory = open_memory(config).await?;
         let bib = open_bibliography(config, &workspace, &literature_files).await?;
         bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
         let wiki = open_wiki(config, storage.clone()).await?;
-        spawn_wiki_agent_sync(&turso_store, &wiki);
         let datalake = Arc::new(
             data_lake::DataLake::open(config.state_dir.join("datalake.db"))
                 .await
                 .map_err(|error| Error::Other(format!("open data lake: {error}")))?,
         );
 
-        tracing::info!("SharedInfra::open: all infrastructure ready");
-
-        let mut browser_options = BrowserOptions::default();
-        browser_options.headless = config.browser_headless;
-        browser_options.no_sandbox = config.browser_no_sandbox;
-        browser_options.download_dir = Some(browser_download_root(config));
-        browser_options.download_vfs_path = Some(BROWSER_DOWNLOAD_WORKSPACE_PATH.to_string());
-        let downloader_config = resource_downloader::runtime::load(&config.state_dir)
-            .map_err(|error| Error::Other(format!("load resource downloader config: {error}")))?
-            .unwrap_or_else(|| config.downloader.clone());
-        let resource_downloader = Arc::new(
-            DownloadManager::new(downloader_config, workspace.clone())
-                .map_err(|error| Error::Other(format!("open resource downloader: {error}")))?,
-        );
-
-        Ok(Self {
-            workspace,
-            browser_downloads,
-            literature_files,
-            storage,
-            rcsb,
-            opengwas,
-            resource_downloader,
-            bib,
-            memory,
-            wiki,
-            datalake,
-            acp: Arc::new(ArcSwapOption::empty()),
-            runtime_handle: tokio::runtime::Handle::current(),
-            host_control: None,
-            default_router: Arc::new(ArcSwap::from_pointee(ArcSwapOption::empty())),
-            browsers: Arc::new(tokio::sync::Mutex::new(BrowserPool::default())),
-            browser_options_template: browser_options,
-            state_dir: config.state_dir.clone(),
-        })
+        Ok((
+            Self {
+                workspace,
+                literature_files,
+                storage,
+                bib,
+                wiki,
+                datalake,
+                opengwas,
+                state_dir: config.state_dir.clone(),
+            },
+            turso_store,
+        ))
     }
 
     /// Apply updated `external.resources` credentials live across every shared
@@ -213,6 +180,43 @@ impl SharedInfra {
         {
             tracing::warn!(%error, "failed to update OpenGWAS credentials");
         }
+    }
+}
+
+impl SharedInfra {
+    /// Open resources for the legacy execution loop.
+    pub async fn open(config: &RuntimeConfig) -> Result<Self> {
+        let (research, agent_store) = ResearchServices::open_with_archive(config).await?;
+        spawn_wiki_agent_sync(&agent_store, &research.wiki);
+        let browser_downloads = Arc::new(LocalStore::new(browser_download_root(config)));
+        let rcsb = Arc::new(RcsbClient::new());
+        let memory = open_memory(config).await?;
+        let mut browser_options = BrowserOptions::default();
+        browser_options.headless = config.browser_headless;
+        browser_options.no_sandbox = config.browser_no_sandbox;
+        browser_options.download_dir = Some(browser_download_root(config));
+        browser_options.download_vfs_path = Some(BROWSER_DOWNLOAD_WORKSPACE_PATH.to_string());
+        let downloader_config = resource_downloader::runtime::load(&config.state_dir)
+            .map_err(|error| Error::Other(format!("load resource downloader config: {error}")))?
+            .unwrap_or_else(|| config.downloader.clone());
+        let resource_downloader = Arc::new(
+            DownloadManager::new(downloader_config, research.workspace.clone())
+                .map_err(|error| Error::Other(format!("open resource downloader: {error}")))?,
+        );
+
+        Ok(Self {
+            research,
+            browser_downloads,
+            rcsb,
+            resource_downloader,
+            memory,
+            acp: Arc::new(ArcSwapOption::empty()),
+            runtime_handle: tokio::runtime::Handle::current(),
+            host_control: None,
+            default_router: Arc::new(ArcSwap::from_pointee(ArcSwapOption::empty())),
+            browsers: Arc::new(tokio::sync::Mutex::new(BrowserPool::default())),
+            browser_options_template: browser_options,
+        })
     }
 
     /// Spawn a new agent from an [`AgentConfig`].

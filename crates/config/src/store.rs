@@ -83,7 +83,6 @@ impl ConfigStore {
         }
         let key_path = Self::key_path_for(db_path);
         let store = Self::open_inner(db_path, Some(key_path))?;
-        store.migrate_plaintext_provider_keys()?;
         store.migrate_legacy_display_settings()?;
         Ok(store)
     }
@@ -295,6 +294,40 @@ impl ConfigStore {
                 write_section(&conn, "runtime.display", &section).await?;
             }
             Ok(moved)
+        })
+    }
+
+    /// Keep the existing embedding setting compatible with previously configured installations.
+    pub fn embedding_settings(&self) -> Result<Option<String>> {
+        self.with_conn(move |handle| async move {
+            let conn = handle.connect().await?;
+            if !table_exists(&conn, "settings").await? {
+                return Ok(None);
+            }
+            let row = query_one(
+                &conn,
+                "SELECT value FROM settings WHERE key = 'embedding_config'",
+                (),
+            )
+            .await?;
+            row.map(|row| row.get::<String>(0)).transpose()
+        })
+    }
+
+    pub fn save_embedding_settings(&self, json: String) -> Result<()> {
+        self.with_conn(move |handle| async move {
+            let conn = handle.connect().await?;
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                (),
+            )
+            .await?;
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('embedding_config', ?1)",
+                (json,),
+            )
+            .await?;
+            Ok(())
         })
     }
 

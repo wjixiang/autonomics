@@ -1,4 +1,14 @@
 {
+  "archive": {
+    "title": "对话归档",
+    "search": "搜索归档对话",
+    "loading": "正在加载归档…",
+    "loadFailed": "无法加载归档。",
+    "empty": "未找到归档对话。",
+    "missing": "此对话已不可用。",
+    "readOnly": "只读",
+    "emptyCard": "可关联一段归档对话。"
+  },
   "palette": {
     "title": "搜索与命令面板",
     "description": "Ctrl+K 打开 · 统一搜索标签页、命令、知识库与文献 · Tab 筛选 · Enter 执行。",
@@ -38,7 +48,7 @@
       "tabs": "标签页",
       "commands": "命令",
       "wiki": "知识库",
-      "agents": "Agent",
+      "agents": "对话归档",
       "literature": "文献",
       "acp": "ACP"
     },
@@ -47,7 +57,7 @@
       "commands": "命令",
       "wiki": "知识库",
       "wikiRecent": "最近知识库词条",
-      "agents": "Agent",
+      "agents": "对话归档",
       "literature": "文献",
       "literatureRecent": "最新文献",
       "acp": "ACP"
@@ -100,7 +110,7 @@
       "showAll": "显示全部",
       "commands": "命令",
       "wiki": "知识库",
-      "agents": "Agent",
+      "agents": "对话归档",
       "literature": "文献",
       "acp": "ACP"
     }
@@ -130,7 +140,7 @@
     "openWiki": "打开知识库",
     "openWikiGraph": "打开知识图谱",
     "newWikiEntry": "新建词条",
-    "openAgents": "显示 Agent 概览",
+    "openAgents": "打开对话归档",
     "openAcp": "打开外部 ACP 面板",
     "openAcpHarnesses": "配置外部 ACP Harness",
     "openConfig": "打开设置",
@@ -153,7 +163,7 @@
     "browser": "内置浏览器",
     "bibliography": "文献与证据",
     "wiki": "知识库",
-    "agents": "Agent",
+    "agents": "对话归档",
     "acp": "外部 ACP",
     "datalake": "数据湖",
     "events": "事件流",

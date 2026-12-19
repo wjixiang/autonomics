@@ -1,11 +1,11 @@
 // App shell: boot/login gates, the context basket scope and the workbench
-// shell. All agent state and gateway wiring lives in use-agent-runtime;
+// shell. All agent state and gateway wiring lives in use-gateway-runtime;
 // the workbench (activity bar / side bar / editor area / panel / aux bar)
 // lives in app/workbench/.
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ContextBasketProvider } from "@/features/context";
-import { useAgentRuntime } from "@/app/use-agent-runtime";
+import { useGatewayRuntime } from "@/app/use-gateway-runtime";
 import { WorkbenchShell } from "@/app/workbench/workbench-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,7 +15,7 @@ const BOOT_INDICATOR_DELAY_MS = 350;
 
 export function App() {
   const { t } = useTranslation();
-  const runtime = useAgentRuntime();
+  const runtime = useGatewayRuntime();
   const [showBootStatus, setShowBootStatus] = useState(false);
 
   useEffect(() => {
@@ -72,7 +72,7 @@ export function App() {
     );
   }
 
-  if (!runtime.connected && !runtime.agents.length) {
+  if (!runtime.connected) {
     return (
       <div className="grid h-full place-items-center p-4 sm:p-8 pt-safe pb-safe">
         <Card className="w-full max-w-lg p-5 sm:p-6">

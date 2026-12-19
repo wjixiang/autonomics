@@ -2,46 +2,48 @@
 
 use axum::Json;
 use axum::extract::State;
+#[cfg(feature = "test-util")]
 use axum::http::StatusCode;
 
-use super::error::{GatewayError, GatewayResult};
+#[cfg(feature = "test-util")]
+use super::error::GatewayError;
+use super::error::GatewayResult;
 use super::state::GatewayState;
 use crate::proto::*;
 
-// ── hydration ────────────────────────────────────────────────────────
-
-#[utoipa::path(get, path = "/api/v1/state", tag = "hydration", responses((status = 200, body = StateSnapshot)))]
+#[utoipa::path(get, path = "/api/v1/state", tag = "hydration", responses((status = 200, body = GatewaySnapshot)))]
 pub(crate) async fn get_state(
     State(state): State<GatewayState>,
-) -> GatewayResult<Json<StateSnapshot>> {
-    let catalog = state
-        .models
-        .catalog()
-        .await
-        .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let catalog: crate::proto::ModelCatalog = catalog.into();
-    let live_agents = state
-        .control
-        .get_status()
-        .await
-        .map(|s| s.agents)
-        .unwrap_or_default();
-    let display_settings = state.models.display_settings().await.into();
-    // Serialize the snapshot body first, then read `last_seq` — the
-    // hydration protocol (connect → snapshot → apply live frames with
-    // seq > last_seq) tolerates extra frames but never gaps.
-    let snapshot = StateSnapshot {
-        last_seq: 0, // filled below
-        active_model_spec: catalog.active_model.clone(),
-        agents: live_agents,
-        contexts: state.contexts.snapshot(),
+) -> GatewayResult<Json<serde_json::Value>> {
+    let display_settings = super::settings::display_settings(&state);
+    #[cfg(feature = "test-util")]
+    if let Some(harness) = &state.legacy {
+        let catalog: ModelCatalog = harness
+            .models
+            .catalog()
+            .await
+            .map_err(|error| {
+                GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            })?
+            .into();
+        let agents = harness
+            .control
+            .get_status()
+            .await
+            .map(|status| status.agents)
+            .unwrap_or_default();
+        return Ok(Json(serde_json::json!(StateSnapshot {
+            last_seq: state.hub.last_seq(),
+            active_model_spec: catalog.active_model.clone(),
+            agents,
+            contexts: harness.contexts.snapshot(),
+            display_settings,
+            runtime_defaults: harness.infra.memory.runtime_config(),
+            model_catalog: catalog,
+        })));
+    }
+    Ok(Json(serde_json::json!(GatewaySnapshot {
+        last_seq: state.hub.last_seq(),
         display_settings,
-        runtime_defaults: state.infra.memory.runtime_config(),
-        model_catalog: catalog,
-    };
-    let last_seq = state.hub.last_seq();
-    Ok(Json(StateSnapshot {
-        last_seq,
-        ..snapshot
-    }))
+    })))
 }

@@ -21,23 +21,20 @@ pub struct RunArgs {
     #[arg(long, short = 'o', value_name = "FILE")]
     pub output_last_message: Option<PathBuf>,
 
-    /// Create or restore the agent at /root/<NAME>. Concurrent live agents
-    /// with the same name fall back to a unique suffix.
-    #[arg(long, value_name = "NAME")]
+    /// Enabled ACP harness name or ID, as configured in Autonomics.
+    #[arg(long, value_name = "HARNESS")]
+    pub harness: String,
+
+    /// Saved ACP workspace ID. Defaults to the current directory.
+    #[arg(long, value_name = "WORKSPACE_ID")]
+    pub workspace: Option<String>,
+
+    /// Title of the new ACP session.
+    #[arg(long, default_value = "CLI prompt", value_name = "TITLE")]
     pub name: String,
 
-    /// Per-agent runtime overrides as JSON, e.g.
-    /// `--agent-config '{"use_memory":false,"generate_memory":false}'`.
-    #[arg(long = "agent-config", value_name = "JSON")]
-    pub agent_config: Option<String>,
-
-    /// Disable memory injection, tools, and generation for this run.
-    #[arg(long)]
-    pub no_memory: bool,
-
-    /// Model override as `provider_name:model_name` (default: the
-    /// gateway daemon's active model).
-    #[arg(long, value_name = "SPEC")]
+    /// Model ID advertised by the external harness. Uses its default if omitted.
+    #[arg(long, value_name = "MODEL_ID")]
     pub model: Option<String>,
 
     /// Wall-clock budget in seconds for the whole run. On expiry the run

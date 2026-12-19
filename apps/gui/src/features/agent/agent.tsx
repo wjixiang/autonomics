@@ -1,10 +1,4 @@
-/**
- * Shared agent helpers and the spawn dialog. The old AgentView host frame
- * (center slot + inspector panel + dialogs + palette) moved into the
- * workbench shell: the workspace docks in the auxiliary bar, the inspector
- * lives in inspector.tsx, the dialogs in dialogs.tsx, the palette in
- * app/workbench/command-palette.tsx.
- */
+/** Shared transcript and composer helpers. */
 import {
   CircleDashed,
   CircleSlash,
@@ -16,18 +10,7 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import i18next from "i18next";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 export type DisplaySettings = {
@@ -119,45 +102,4 @@ export function agentStatusTone(status?: string) {
 
 export function statusLabel(status?: string) {
   return (status ?? "idle").toLowerCase();
-}
-
-/** Spawn form used by the workbench shell (palette, workspace tab bar and
- *  title-bar actions all open it). */
-export function SpawnAgentDialog({
-  open,
-  onOpenChange,
-  busy,
-  onSpawnAgent,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  busy: string | null;
-  onSpawnAgent: (input: { name: string; parentPath: string }) => Promise<void>;
-}) {
-  const { t } = useTranslation("agent");
-  const [spawnName, setSpawnName] = useState("");
-  const [spawnParent, setSpawnParent] = useState("/root");
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("spawn.title")}</DialogTitle>
-          <DialogDescription>{t("spawn.description")}</DialogDescription>
-        </DialogHeader>
-        <form
-          className="grid gap-3"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            await onSpawnAgent({ name: spawnName, parentPath: spawnParent });
-            onOpenChange(false);
-          }}
-        >
-          <Input value={spawnName} placeholder={t("spawn.namePlaceholder")} onChange={(event) => setSpawnName(event.target.value)} required />
-          <Input value={spawnParent} placeholder="/root" onChange={(event) => setSpawnParent(event.target.value)} required />
-          <Button type="submit" disabled={busy === "spawn"}>{t("spawn.submit")}</Button>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
 }

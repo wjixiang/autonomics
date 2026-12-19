@@ -8,18 +8,13 @@ use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::fmt::time::OffsetTime;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 
-// Pure binary layout: all application modules are declared here. The
-// interactive TUI frontend lives in the `autonomics-tui` crate; this
-// binary keeps the CLI, one-shot commands, the daemon (`serve`) and the
-// readiness diagnostics, and calls into `autonomics_tui` for everything
-// terminal-interactive.
 mod cli;
 mod commands;
 mod diagnostics;
 
 /// Logging for frontend / one-shot commands (everything except the
 /// daemon `serve` path, which runs `init_gateway_logging` instead).
-fn init_frontend_logging(nocapture: bool) -> color_eyre::Result<()> {
+fn init_frontend_logging() -> color_eyre::Result<()> {
     color_eyre::install()?;
 
     // Absolute and CWD-independent: under the state dir (`~/.autonomics`
@@ -73,25 +68,17 @@ fn init_frontend_logging(nocapture: bool) -> color_eyre::Result<()> {
 
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter(env_filter)
-        .with_ansi(nocapture) // ANSI colors only when writing to a terminal
+        .with_ansi(false)
         .with_target(false)
         .with_file(true)
         .with_line_number(true)
         .with_span_events(FmtSpan::NONE)
         .with_timer(timer);
 
-    if nocapture {
-        // Write to BOTH the log file and stderr so all output is visible
-        // in the terminal during debugging.
-        subscriber
-            .with_writer(file_writer.and(std::io::stderr))
-            .init();
-    } else {
-        subscriber.with_writer(file_writer).init();
-    }
+    subscriber.with_writer(file_writer).init();
 
     tracing::info!(
-        "logging initialized — logs directory: {} (nocapture: {nocapture})",
+        "logging initialized — logs directory: {}",
         log_dir.display()
     );
     Ok(())
@@ -102,7 +89,7 @@ fn main() -> color_eyre::Result<()> {
     if manuscript_engine::run_worker_if_requested() {
         return Ok(());
     }
-    // Parse CLI first so we can read --nocapture before logging init.
+    // Parse CLI before installing command-specific logging.
     let cli = Cli::parse();
 
     // Daemon process: `serve` (launcher or detached child) runs its own
@@ -119,17 +106,10 @@ fn main() -> color_eyre::Result<()> {
         return commands::mcp::run_mcp(args);
     }
 
-    // Determine nocapture: true if any subcommand (or the default Tui) has it.
-    let nocapture = match &cli.command {
-        Some(Command::Tui(args)) => args.nocapture,
-        _ => false,
-    };
-
-    init_frontend_logging(nocapture)?;
+    init_frontend_logging()?;
 
     match cli.command {
         None => commands::guide::run_guide(),
-        Some(Command::Tui(args)) => commands::tui::run_tui(args),
         Some(Command::Bib(bib)) => {
             let runtime = tokio::runtime::Runtime::new()
                 .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;

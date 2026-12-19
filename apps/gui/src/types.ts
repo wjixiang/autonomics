@@ -260,9 +260,6 @@ export type ProviderRow = {
 
 export type StateSnapshot = {
   last_seq: number;
-  active_model_spec: string | null;
-  agents: AgentInfo[];
-  contexts: Record<string, ContextInfo>;
   display_settings: {
     collapse_thinking: boolean;
     collapse_tool_calls: boolean;
@@ -270,14 +267,6 @@ export type StateSnapshot = {
     hide_tool_results?: boolean;
     hide_turn_diffs?: boolean;
     collapse_turn_diffs?: boolean;
-  };
-  model_catalog: {
-    providers: ProviderRow[];
-    models: ModelRow[];
-    active_model: string | null;
-    openai_token?: OpenaiTokenState | null;
-    gemini_token?: GeminiTokenState | null;
-    groups?: ModelGroup[];
   };
 };
 

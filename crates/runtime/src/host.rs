@@ -52,7 +52,7 @@ mod wiki_demo_preview;
 
 pub use agent_handle::AgentHandle;
 pub use events::{ActivationCause, HostEvent, NextEvent, RemovalCause, TaggedEvent};
-pub use shared_infra::SharedInfra;
+pub use shared_infra::{ResearchServices, SharedInfra};
 pub use storage_dirs::bibliography_file_storage;
 
 use events::{PendingDelivery, SpawnNotice};

@@ -124,7 +124,7 @@ pub(crate) fn print_serve_status(status: &GatewayStatus) {
     );
     println!("  addr        {}", status.addr);
     println!("  bib web     {}/", base_url);
-    println!("  agents      {}", status.agent_count);
+    println!("  ACP sessions {}", status.acp_session_count);
     println!("  last seq    {}", status.last_seq);
 }
 

@@ -31,10 +31,8 @@ import { cycleThemeMode } from "@/lib/theme";
 import { useAcpPendingPermissionCount } from "@/features/acp";
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
-import { useWorkbenchRuntime } from "../runtime-context";
-import { toggleEditorSidebar } from "../sidebar-toggle-registry";
 import { openBibliographyEditor } from "../static-commands";
-import { openAgentEditor, openBrowserTab, openEditor, useWorkbenchState } from "../workbench-store";
+import { openBrowserTab, openEditor, useWorkbenchState } from "../workbench-store";
 
 function RailButton(props: {
   label: string;
@@ -78,7 +76,6 @@ export function ActivityBar(props: {
 }) {
   const { t } = useTranslation("workbench");
   const state = useWorkbenchState();
-  const runtime = useWorkbenchRuntime();
   const { mode } = useTheme();
   const theme =
     mode === "light"
@@ -105,19 +102,7 @@ export function ActivityBar(props: {
     state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
   const pendingAcpApprovals = useAcpPendingPermissionCount();
 
-  const openAgents = () => {
-    if (activeEditor?.kind === "agent") {
-      toggleEditorSidebar(activeEditor.id);
-      return;
-    }
-    const target = runtime.activeAgent || runtime.openTabs[0] || runtime.agents[0]?.path;
-    if (target) {
-      runtime.selectAgent(target);
-      openAgentEditor(target);
-    } else {
-      openEditor({ kind: "agents" });
-    }
-  };
+  const openAgents = () => openEditor({ kind: "agents" });
 
   return (
     <nav

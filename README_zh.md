@@ -2,75 +2,37 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-Autonomics 是一个围绕 LLM 智能体构建的生物医学科研助手。它聚焦于信息整合：检索与阅读文献、维护文献库、编写与维护 wiki、在手稿中沉淀知识，以及通过虚拟文件系统管理文件。智能体运行在一个常驻守护进程中，终端 UI、桌面/Web GUI 与无头 CLI 共用同一个守护进程。统计分析等重计算工作交给外部工具；本仓库不自带分析引擎。
-
-根 Cargo 工作空间是一个活跃的科研代码库：API 与配置路径仍可能变化。
-
-## TUI 演示
-
-智能体在 TUI 中读取 100 条模拟预测。模型 A 的准确率更高，模型 B 的平衡准确率排第一。当假阴性的代价是假阳性的五倍时，A 的总代价为 41，B 为 19。
-
-![Autonomics TUI 比较两个分类器的准确率、平衡准确率与错误代价](docs/demos/model-benchmark.gif)
-
-[Asciinema 录制](docs/demos/model-benchmark.cast) · [示例数据](docs/demos/model-benchmark.csv)
+Autonomics 是面向生物医学研究的工作台，集成文献检索、文献库、Wiki、手稿和研究文件。桌面端、网页端和无头 CLI 通过外部 ACP harness 执行任务，Autonomics 管理研究数据、技能、工具访问和会话历史。
 
 ## 系统契约
 
-系统分为四个平面：
-
-- **模型驾驶舱**：常驻 gateway 守护进程、流式对话、持久记忆，以及受约束的多智能体树。
-- **证据平面**：生物医学与文献 API、统一文献检索、全文存储、文献库记录与 wiki，同处一个运行时。
-- **文件平面**：覆盖本地与可选 S3/OSS 挂载的虚拟文件系统、allowlist 资源下载器，以及以 VFS 文件形式保存的手稿。
-- **界面**：终端 UI、桌面/Web GUI、无头 CLI 与版本化 HTTP API，全部连接同一个守护进程。
-
-Autonomics 不是通用聊天应用，也不是单体流水线。智能体不持有主机凭据：它们通过运行时暴露的工具行事。
+- **ACP 会话**由外部 harness 管理模型、对话和权限请求。
+- **研究数据**包括文献、文献库、Wiki、手稿和文件。
+- **操作入口**包括桌面端、网页端、无头 CLI 和版本化 HTTP API。
 
 ## 系统架构
 
-![系统架构](docs/diagrams/architecture.png)
-
-瘦前端连接一个常驻守护进程。`autonomics serve` 持有 `RuntimeHost`，作为全部状态的唯一写入者：启动时恢复已持久化的智能体布局，在 `127.0.0.1:8765` 上提供 REST + SSE（Bearer 令牌保护，支持 `Last-Event-ID` 重放），并在前端退出后让智能体继续运行。守护进程需显式启动（`autonomics serve`，启动前先用 `autonomics prepare` 准备守护进程的本地前置条件）；TUI 与 `autonomics run` 只连接守护进程，从不自行拉起——直接运行 `autonomics` 会打印入门指南。
+常驻 Gateway 持有状态目录的单写者锁。它提供 REST 和支持重放的 SSE，通过 MCP 向 ACP 会话提供研究工具。前端断开后，ACP 会话继续运行。运行 `autonomics serve` 启动服务，在设置中配置外部 harness。
 
 ```text
-Ratatui TUI（瘦客户端）   ──REST/SSE──▶  gateway 守护进程（`autonomics serve`）
-桌面 / Web GUI                                127.0.0.1:8765 · Bearer 令牌
-无头 CLI（`autonomics run`）                   EventHub 重放 · 智能体在前端退出后继续运行
-        |                                              |
-        └──────────── events ────────────── RuntimeHost（唯一写入者）
-  以 /root 为根的智能体树 …… 守护进程启动时恢复
-        |
-        ├── 智能体，各有一种 kind
-        |     文献、文献库、wiki、手稿、记忆
-        |     spawn_agent + delegate_to（委派是唯一的
-        |       智能体间通道：父 → 直接子）
-        |
-        v
-  ToolFunction 调用
-        ├── 文献库、发现、文献 API
-        ├── wiki 与手稿工具
-        ├── vfs 工具（本地与远端域）
-        └── 资源下载（allowlist）
-
-共享数据平面：
-  VFS (OpenDAL) -> 本地与可选 S3/OSS 挂载
-  本地嵌入模型 -> 文献库语义检索
+桌面端 / 网页端 ─┐
+无头 CLI ──────┴─ REST/SSE ── Gateway ─── ACP ── 外部 harness 与模型
+                                  │                       │
+                                  ├─ Wiki、文献库           │
+                                  └─ 托管技能、MCP ◄────────┘
 ```
 
-## 智能体
+以前的内置对话与 Wiki 对话卡片可通过只读归档查看。
 
-智能体构成一棵以 `/root` 为根的树。每个智能体恰有一种 kind，kind 决定其系统提示与工具集。编排受到刻意约束：通信只能委派，且严格为父 → 直接子；智能体只能看到自己、父智能体与子智能体。委派是一等记录，带有状态（pending/running/completed/interrupted/failed），并在守护进程重启后保留。六个宿主工具是 `spawn_agent`、`delegate_to`、`get_agent_info`、`list_agents`、`get_agent_history` 与 `interrupt_agent`。
+## 托管技能
 
-## 自我改进
-
-### Wiki 中的技能
-
-技能是普通 wiki 词条中的可复用流程。智能体用 `wiki_search` / `wiki_get` 发现技能，判断适用性后用现有工具执行；curator 通过普通的 wiki 编辑与版本历史维护它们。没有独立的技能模块、安装目录、技能工具集、发布流程或面板。已有的 SKILL.md 内容可以交给 curator 并入词条；旧目录既不会被自动导入，也不会被删除。
+在「设置 → 技能」安装系统技能，或将扫描到的外部技能移入全局托管目录。多个 harness 通过软链接使用同一份托管技能。
 
 ## 能力地图
 
 | 领域 | 主要 crate | 提供什么 |
 | --- | --- | --- |
-| 模型编排 | `agentik-sdk`、`agentik-types`、`agentik-proc`、`agentik-core`、`agentik-network`、`runtime` | 流式 LLM 客户端、工具 schema 与调用、持久记忆、智能体 kind 与 profile、仅委派的多智能体拓扑，以及同步转异步的宿主。 |
+| ACP 会话 | `acp`、`gateway`、`headless` | 外部 harness、会话流、权限请求、MCP 和托管技能。 |
 | 知识 | `wiki`、`manuscript-core`、`manuscript-engine` | 带 cell、检索、附件与智能体工具的 wiki；引文从文献库解析的 LaTeX 手稿。 |
 | 文献 | `arxiv`、`openalex`、`crossref`、`semantic-scholar`、`europepmc`、`bib-types`、`bib-base` | 统一文献检索与发现（PubMed、arXiv、bioRxiv、OpenAlex、Crossref、Semantic Scholar、Europe PMC）、文献库、全文存储与抽取，以及 BibTeX/RIS/Markdown/CSL 导出。 |
 | 数据基础设施 | `vfs`、`resource-downloader`、`text-embedding` | 基于 OpenDAL 的 VFS、allowlist 下载与本地文本嵌入。 |
@@ -137,24 +99,21 @@ cargo run -p autonomics
 
 ```bash
 autonomics                         # 探测 + 就绪指南（无副作用）
-autonomics prepare [--check]       # 准备守护进程的前置条件（仅校验）
-autonomics tui                     # 交互式终端前端（需要守护进程）
-autonomics serve --daemon          # 启动分离模式的 gateway 守护进程
+autonomics serve          # 启动分离模式的 gateway 守护进程
 autonomics serve status | stop | restart  # 查看 / 停止 / 重启守护进程
-autonomics run "..." --json        # 经守护进程的一次无头提问
-autonomics cache refresh-opengwas
+autonomics run --harness "Codex" "..." --json
 autonomics bib list
 ```
 
 使用 Cargo 时把子命令放在 `--` 之后，例如：
 
 ```bash
-cargo run -p autonomics -- run "总结最近关于 BMI 的 GWAS meta 分析。" --json
+cargo run -p autonomics -- run --harness "Codex" "总结最近关于 BMI 的 GWAS meta 分析。" --json
 ```
 
 ### 配置运行时
 
-模型服务商在 TUI（Select model）或经 gateway 的 model-config API 配置，存储在应用数据库中。内置服务商预设包括 Aliyun Bailian、DeepSeek、MiMo、MiniMax、Moonshot、OpenAI/ChatGPT、OpenRouter、SenseNova、StepFun 与 Z.ai，也支持自定义 Anthropic 兼容端点。模型按智能体以 `provider:model` 选择，也可以选一个可命名的策略组（`group:<id>`），把多个模型按顺序主备或加权分流路由——见[设计说明](docs/design/model-strategy-groups.md)。
+模型配置和登录由外部 harness 处理。如果 harness 提供多个模型，可以在 ACP 会话中切换，也可以通过 `autonomics run --model` 指定模型 ID。研究检索使用的嵌入服务有独立的设置页。
 
 科研 API 凭据必须存在于进程环境中。请在 shell 或服务定义中导出变量。以 [`.env.example`](.env.example) 为模板，只为你使用的服务提供凭据。常见示例：
 
@@ -176,7 +135,7 @@ curl http://127.0.0.1:8765/api/health
 curl 'http://127.0.0.1:8765/api/v1/bib/articles?query=gwas&limit=10'
 ```
 
-API 还提供实时智能体控制（`/api/v1/agents…`）、SSE 事件流（`/api/v1/events`）、wiki（`/api/v1/wiki…`）与 VFS（`/api/v1/vfs…`）。前端开发工作流见 [docs/api-server_zh.md](docs/api-server_zh.md)。
+API 还提供ACP 会话（`/api/v1/acp/sessions`）、SSE 事件流（`/api/v1/events`）、wiki（`/api/v1/wiki…`）与 VFS（`/api/v1/vfs…`）。前端开发工作流见 [docs/api-server_zh.md](docs/api-server_zh.md)。
 
 ## 开发
 

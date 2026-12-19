@@ -1,24 +1,12 @@
-/**
- * Agent inspector: overview card, browser monitor, plan, view toggles and
- * actions. Relocated verbatim (layout-wise) from the retired AgentView;
- * it now lives as the second column of the auxiliary agent pane.
- */
-
-import { BrowserMonitor } from "./browser-monitor";
 import { Fragment, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
-import { Check, Circle, CircleDashed, Copy, RefreshCw, X } from "lucide-react";
-import type { AgentInfo, ChatItem } from "@/types";
-import { Button } from "@/components/ui/button";
+import { Check, Circle, CircleDashed, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { DisplaySettings } from "./agent";
-import { statusLabel } from "./agent";
-import { TokenUsageBadge } from "./token-usage";
 
 function planStepStatus(status: unknown) {
   const value = String(status ?? "").replace(/[_\s-]/g, "").toLowerCase();
@@ -122,79 +110,5 @@ export function InspectorViewToggles({
         </CardContent>
       </Card>
     </section>
-  );
-}
-
-export type AgentInspectorProps = {
-  activeAgent: string;
-  activeInfo: AgentInfo | undefined;
-  /** Lifecycle label for the active agent (statuses[activeAgent]). */
-  status?: string;
-  plan: { revision: number; update: any } | null;
-  messages?: ChatItem[];
-  usage: { input: number; output: number; cache: number } | null;
-  display: DisplaySettings;
-  /** Whether the inspector panel is visibly open. */
-  inspectorOpen: boolean;
-  onToggleDisplay: (key: keyof DisplaySettings) => void;
-  onOpenCopy: () => void;
-  onRefreshHistory: () => void;
-};
-
-export function AgentInspector(props: AgentInspectorProps) {
-  const { t } = useTranslation("agent");
-  const { activeAgent, activeInfo, plan, usage, display, inspectorOpen } = props;
-  const running = statusLabel(props.status);
-  const planSteps: { step: string; status: string }[] = plan?.update?.plan ?? [];
-  const explanation = plan?.update?.explanation;
-
-  return (
-    <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
-      <section>
-        <h2 className="mb-1.5 text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.overview")}</h2>
-        <Card className="p-2.5 text-xs">
-          <div className="truncate" title={activeAgent}>{activeAgent || t("inspector.noAgent")}</div>
-          <div className="mt-1.5 space-y-1 text-muted-foreground">
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">{t("inspector.model")}</span>
-              <span className="truncate">{activeInfo?.model ?? "—"}</span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">{t("inspector.status")}</span>
-              <span className="truncate">{activeAgent ? running : "—"}</span>
-            </div>
-            {usage && (
-              <div className="flex justify-between gap-2">
-                <span className="shrink-0">{t("inspector.tokens")}</span>
-                <TokenUsageBadge usage={usage} className="shrink-0" />
-              </div>
-            )}
-          </div>
-        </Card>
-      </section>
-
-      <section>
-        <h2 className="mb-1.5 text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.browser")}</h2>
-        {inspectorOpen && activeAgent ? <BrowserMonitor activeAgent={activeAgent} open={inspectorOpen} /> : <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">{t("inspector.noAgentSelected")}</div>}
-      </section>
-
-      <AgentPlan steps={planSteps} explanation={explanation} />
-
-      <InspectorViewToggles display={display} onToggleDisplay={props.onToggleDisplay} />
-
-      <section>
-        <h2 className="mb-1.5 text-[10px] font-medium tracking-widest text-muted-foreground uppercase">{t("inspector.actions")}</h2>
-        <Card size="sm" className="gap-0 py-0">
-          <CardContent className="p-1.5">
-            <div className="grid grid-cols-2 gap-1.5">
-              {/* Cancel(终止)与 Compact(压缩)已移入 composer:
-                  终止合并进发送按钮的运行态,压缩是 composer 图标。 */}
-              <Button size="xs" variant="secondary" onClick={props.onOpenCopy}><Copy />{t("inspector.copy")}</Button>
-              <Button size="xs" variant="secondary" onClick={props.onRefreshHistory}><RefreshCw />{t("inspector.refresh")}</Button>
-            </div>
-          </CardContent>
-        </Card>
-      </section>
-    </ScrollArea>
   );
 }

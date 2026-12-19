@@ -807,7 +807,19 @@ export type SkillManagementPreview = {
   digest: string;
 };
 
-export type BulkSkillAdoptionItem = { id: string; preview: SkillManagementPreview };
+export type BulkSkillAdoptionVersion = {
+  digest: string;
+  source_paths: string[];
+  description: string | null;
+};
+
+export type BulkSkillAdoptionGroup = {
+  name: string;
+  canonical_path: string;
+  versions: BulkSkillAdoptionVersion[];
+};
+
+export type BulkSkillAdoptionItem = { group: BulkSkillAdoptionGroup; selected_digest: string };
 
 export type BulkSkillAdoptionIssue = {
   id: string;
@@ -817,7 +829,9 @@ export type BulkSkillAdoptionIssue = {
 };
 
 export type BulkSkillAdoptionPreview = {
-  ready: BulkSkillAdoptionItem[];
+  ready: BulkSkillAdoptionGroup[];
+  needs_choice: BulkSkillAdoptionGroup[];
+  manifest_previews: Record<string, { text: string; truncated: boolean }>;
   skipped: BulkSkillAdoptionIssue[];
 };
 

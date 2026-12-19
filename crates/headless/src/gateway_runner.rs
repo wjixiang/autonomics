@@ -75,7 +75,7 @@ pub async fn run_via_gateway<P: OutputProcessor>(
 /// Probe the daemon and build a client, refusing to spawn anything:
 /// the daemon is started explicitly (`autonomics serve`) after
 /// provisioning (`autonomics prepare`), never by a frontend.
-async fn connect_or_hint() -> Result<gateway::GatewayClient, RunError> {
+pub(crate) async fn connect_or_hint() -> Result<gateway::GatewayClient, RunError> {
     match gateway::manager::probe().await {
         Ok(Some(_)) => {}
         Ok(None) => {

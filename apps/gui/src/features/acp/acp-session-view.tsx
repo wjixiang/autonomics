@@ -710,7 +710,6 @@ export function AcpSessionBody({
       data-acp-session={detail.id}
       data-context-drop={basket?.scope ?? undefined}
     >
-      {/* Same thin status row as `AgentWorkspace`. */}
       <div className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         {headerStart}
         <AgentStatusIcon status={status} />

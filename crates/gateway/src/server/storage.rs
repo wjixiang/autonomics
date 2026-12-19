@@ -50,6 +50,7 @@ pub(crate) async fn list_storage_agents(
     Ok(Json(records))
 }
 
+#[cfg(feature = "test-util")]
 #[utoipa::path(delete, path = "/api/v1/storage/agents/{id}", tag = "storage", responses((status = 204, description = "Agent deleted"), (status = 500, description = "Storage delete failed")))]
 pub(crate) async fn delete_storage_agent(
     State(state): State<GatewayState>,
@@ -65,15 +66,16 @@ pub(crate) async fn delete_storage_agent(
         .delete_agent(id)
         .await
         .map_err(|e| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if let Some(record) = record {
+    if let (Some(record), Some(harness)) = (record, &state.legacy) {
         // Eviction (cause `evicted`) + an identity event so every
         // connected frontend — not just this caller — closes its views.
-        state.control.evict_agent(&record.name);
-        state.control.notify_identity_deleted(id, &record.name);
+        harness.control.evict_agent(&record.name);
+        harness.control.notify_identity_deleted(id, &record.name);
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[cfg(feature = "test-util")]
 #[utoipa::path(patch, path = "/api/v1/storage/agents/{id}", tag = "storage", request_body = RenameAgentRequest, responses((status = 204, description = "Agent renamed"), (status = 404, description = "Agent not found")))]
 pub(crate) async fn rename_storage_agent(
     State(state): State<GatewayState>,
@@ -104,7 +106,9 @@ pub(crate) async fn rename_storage_agent(
     // the identity under two paths — the same zombie hazard delete guards
     // against. The identity re-activates under the new path on demand.
     if renamed {
-        state.control.evict_agent(&old_name);
+        if let Some(harness) = &state.legacy {
+            harness.control.evict_agent(&old_name);
+        }
         if let Err(error) = state
             .infra
             .wiki
@@ -116,9 +120,11 @@ pub(crate) async fn rename_storage_agent(
     }
     // Identity event: every connected frontend rebinds its views from the
     // old path to the new one, not just the caller that issued the rename.
-    state
-        .control
-        .notify_identity_renamed(id, &old_name, &new_name);
+    if let Some(harness) = &state.legacy {
+        harness
+            .control
+            .notify_identity_renamed(id, &old_name, &new_name);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

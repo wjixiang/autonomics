@@ -4,7 +4,6 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { editorDrag, setEditorDrag, useEditorDrag } from "../editor-drag";
-import { useWorkbenchRuntime } from "../runtime-context";
 import { BookOpen, Library, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import i18n from "@/i18n";
@@ -128,8 +127,6 @@ function placeHost(zone: HTMLDivElement, host: HTMLDivElement, id: string, regis
 function EditorGroupPane(props: { groupId: GroupId; group: EditorGroup; registry: HostRegistry }) {
   const dragging = useEditorDrag();
   const [dropZone, setDropZone] = useState<"center" | DropDirection | null>(null);
-  const runtime = useWorkbenchRuntime();
-  const workbench = useWorkbenchState();
   const mobile = useIsMobile();
   const setZone = useCallback((node: HTMLDivElement | null) => {
     if (!node) { props.registry.zones.delete(props.groupId); return; }
@@ -153,7 +150,6 @@ function EditorGroupPane(props: { groupId: GroupId; group: EditorGroup; registry
   const activateGroup = () => {
     if (getWorkbenchState().groups.active === props.groupId) return;
     setActiveGroup(props.groupId);
-    if (activeEditor?.kind === "agent") runtime.selectAgent(String(activeEditor.params.path ?? ""));
   };
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-editor-group={props.groupId} onPointerDownCapture={activateGroup} onFocusCapture={activateGroup}>
@@ -175,10 +171,8 @@ function EditorGroupPane(props: { groupId: GroupId; group: EditorGroup; registry
         onDrop={(event) => {
           if (!editorDrag) return;
           event.preventDefault();
-          const dragged = getGroup(workbench.groups, editorDrag.groupId)?.editors.find((item) => item.id === editorDrag!.id);
           if (dropZone && dropZone !== "center") splitEditorAt(editorDrag.groupId, editorDrag.id, props.groupId, dropZone);
           else moveEditor(editorDrag.groupId, editorDrag.id, props.groupId, props.group.editors.length);
-          if (dragged?.kind === "agent") runtime.selectAgent(String(dragged.params.path ?? ""));
           setEditorDrag(null);
           setDropZone(null);
         }}
@@ -210,7 +204,6 @@ function LayoutNode({ node, path, registry }: { node: EditorLayout; path: string
 }
 /** The portal target is stable even when its DOM host moves between panes. */
 function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; groupId: GroupId; active: boolean; registry: HostRegistry }) {
-  const runtime = useWorkbenchRuntime();
   const [host] = useState(() => {
     const element = document.createElement("div");
     element.className = "absolute inset-0 min-h-0 min-w-0";
@@ -226,14 +219,11 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
     const focusGroup = () => {
       if (getWorkbenchState().groups.active === groupId) return;
       setActiveGroup(groupId);
-      const group = getGroup(getWorkbenchState().groups, groupId);
-      const selected = group?.editors.find(item => item.id === group.activeId);
-      if (selected?.kind === "agent") runtime.selectAgent(String(selected.params.path ?? ""));
     };
     host.addEventListener("pointerdown", focusGroup, true);
     host.addEventListener("focusin", focusGroup, true);
     return () => { host.removeEventListener("pointerdown", focusGroup, true); host.removeEventListener("focusin", focusGroup, true); };
-  }, [groupId, host, runtime]);
+  }, [groupId, host]);
   // Manage text selection at the tab-container level so clicking outside this
   // tab preserves the selection highlight instead of destroying it.
   // For agent tabs, selections inside message content are preserved even when

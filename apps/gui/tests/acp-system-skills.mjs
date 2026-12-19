@@ -122,15 +122,26 @@ try {
       return route.fulfill({ json: adopted });
     }
     if (path === "/acp/skills/managed/bulk/preview") {
+      const group = (name, versions) => ({
+        name, canonical_path: `/home/fixture/.autonomics/skills/${name}`,
+        versions: versions.map((source_paths, index) => ({
+          source_paths, digest: `fixture-digest-${index + 1}`, description: null,
+        })),
+      });
       return route.fulfill({ json: {
-        ready: [2, 123].map(index => {
-          const name = `local-fixture-${index}`;
-          return { id: name, preview: {
-            name, source_path: `/skills/${name}`, canonical_path: `/home/fixture/.autonomics/skills/${name}`,
-            links: [], conflicts: [], digest: "fixture-digest", revision: null,
-          } };
-        }),
-        skipped: [{ id: "duplicate-1", name: "Ambiguous skill", source_path: "/skills/duplicate", reason: "Duplicate name." }],
+        ready: [
+          group("local-fixture-2", [["/skills/local-fixture-2", "/other-skills/local-fixture-2"]]),
+          group("local-fixture-123", [["/skills/local-fixture-123"]]),
+        ],
+        needs_choice: [
+          group("different-versions", [["/skills/different-versions"], ["/other-skills/different-versions"]]),
+          group("undecided", [["/skills/undecided"], ["/other-skills/undecided"]]),
+        ],
+        manifest_previews: {
+          "fixture-digest-1": { text: "Old instructions", truncated: false },
+          "fixture-digest-2": { text: "Updated instructions", truncated: false },
+        },
+        skipped: [{ id: "occupied", name: "Occupied", source_path: "/skills/occupied", reason: "Destination occupied." }],
       } });
     }
     if (path === "/acp/skills/managed/bulk/apply") {
@@ -329,17 +340,30 @@ try {
   await bulkButton.click();
   await bulk.getByText("Ready to take over (2)", { exact: true }).waitFor();
   await bulk.getByText("local-fixture-123", { exact: true }).waitFor();
-  await bulk.getByText("Duplicate name.", { exact: true }).waitFor();
+  await bulk.getByText("Destination occupied.", { exact: true }).waitFor();
+  await bulk.getByText("/other-skills/local-fixture-2", { exact: true }).waitFor();
+  const versions = bulk.getByRole("group", { name: "different-versions" });
+  assert(await versions.getByRole("radio", { name: "Leave this skill unchanged" }).isChecked());
+  await versions.getByText("Preview SKILL.md", { exact: true }).last().click();
+  await versions.getByText("Updated instructions", { exact: true }).waitFor();
+  await versions.getByRole("radio", { name: /Keep version 2/ }).check();
+  await bulk.getByRole("button", { name: "Take over 3 skills", exact: true }).waitFor();
   assert.deepEqual(bulkWrites, []);
   await bulk.getByRole("button", { name: "Cancel", exact: true }).click();
   await bulk.waitFor({ state: "hidden" });
   assert.deepEqual(bulkWrites, []);
   await bulkButton.click();
-  await bulk.getByRole("button", { name: "Take over 2 skills", exact: true }).click();
+  await bulk.getByRole("button", { name: "Take over 2 skills", exact: true }).waitFor();
+  await versions.getByRole("radio", { name: /Keep version 2/ }).check();
+  await bulk.getByRole("button", { name: "Take over 3 skills", exact: true }).click();
   await bulk.getByText("Skills taken over: 1", { exact: true }).waitFor();
   await bulk.getByText("Skipped (2)", { exact: true }).waitFor();
   await bulk.getByText("Changed since preview.", { exact: true }).waitFor();
-  assert.deepEqual(bulkWrites[0].items.map(item => item.id), ["local-fixture-2", "local-fixture-123"]);
+  assert.deepEqual(bulkWrites[0].items.map(item => [item.group.name, item.selected_digest]), [
+    ["local-fixture-2", "fixture-digest-1"],
+    ["local-fixture-123", "fixture-digest-1"],
+    ["different-versions", "fixture-digest-2"],
+  ]);
   await bulk.getByRole("button", { name: "Done", exact: true }).click();
   await bulk.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);

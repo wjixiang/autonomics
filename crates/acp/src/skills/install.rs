@@ -608,6 +608,10 @@ fn check_folder_paths(dir: &Path) -> Result<()> {
 /// (Orca `validateSkillPackageName`). A `SKILL.md` that is itself a link
 /// could be any file, so it never counts.
 fn read_skill_identity(dir: &Path) -> Result<(String, Option<String>)> {
+    skill_manifest_identity(dir, &read_skill_manifest(dir)?)
+}
+
+fn read_skill_manifest(dir: &Path) -> Result<String> {
     let skill_file = dir.join("SKILL.md");
     match inspect_path(&skill_file) {
         PathState::Present(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
@@ -623,7 +627,12 @@ fn read_skill_identity(dir: &Path) -> Result<(String, Option<String>)> {
     std::fs::File::open(&skill_file)
         .and_then(|mut file| file.read_to_end(&mut content))
         .map_err(|error| storage("skill-package-skill-markdown-required", error))?;
-    let frontmatter = parse_skill_frontmatter(&String::from_utf8_lossy(&content));
+    Ok(String::from_utf8(content)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
+fn skill_manifest_identity(dir: &Path, manifest: &str) -> Result<(String, Option<String>)> {
+    let frontmatter = parse_skill_frontmatter(manifest);
     let name = match frontmatter.name {
         Some(name) => name,
         None => dir

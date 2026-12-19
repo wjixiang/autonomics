@@ -1,29 +1,14 @@
 //! The daemon entry point — `autonomics serve`.
 //!
-//! Startup order (each step before the next):
-//!
-//! 1. resolve config + bind address + token policy;
-//! 2. open the model storage (app DB — single writer via the instance
-//!    lock taken inside `RuntimeHost::open`) and spawn the model actor;
-//! 3. open the RuntimeHost and install the default model slot;
-//! 4. build the EventHub + session cache + shared gateway state;
-//! 5. bind the HTTP server, and only then write the token/pid files
-//!    (a frontend probing `/gateway/status` never sees a half-started
-//!    daemon);
-//! 6. run the driver loop until shutdown; then graceful-stop the server
-//!    and all agents.
+//! Owns the state directory, research services and external ACP sessions.
 
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use runtime::model_bootstrap::{ConfigModelStorage, ModelStorage, ModelStorageError};
-use runtime::{RuntimeConfig, RuntimeHost};
-use tokio::sync::mpsc;
+use runtime::{ResearchServices, RuntimeConfig};
 use tokio_util::sync::CancellationToken;
 
-use crate::driver::{self, ContextCache};
 use crate::hub::EventHub;
-use crate::hub::spawn_model_event_bridge;
 use crate::server::{GatewayState, router_with_bib};
 
 pub const GATEWAY_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -42,10 +27,8 @@ pub enum DaemonError {
         "another instance holds the single-writer lock: {path} — is a gateway already running? (`autonomics serve stop` to stop it)"
     )]
     InstanceLockHeld { path: std::path::PathBuf },
-    #[error("failed to open runtime host: {0}")]
+    #[error("failed to open research services: {0}")]
     HostOpen(#[from] runtime::Error),
-    #[error("model store error: {0}")]
-    ModelStore(#[from] ModelStorageError),
     #[error("configuration store: {0}")]
     Config(#[from] autonomics_config::ConfigError),
     #[error("failed to bind HTTP server on {addr}: {source}")]
@@ -97,79 +80,27 @@ pub async fn run_daemon(
     opts: DaemonOptions,
     shutdown: CancellationToken,
 ) -> Result<(), DaemonError> {
-    // SIGTERM is the operator's stop channel: cancel the same token the
-    // removed HTTP shutdown endpoint used to fire, so the graceful path
-    // below (server drain, agent grace, pid-file removal) runs
-    // unchanged. Installed before anything slow, so a stop request
-    // during startup is never missed; a daemon too wedged to service
-    // the signal still dies via SIGTERM's default disposition.
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| DaemonError::Message(format!("install SIGTERM handler: {e}")))?;
-    let shutdown_on_signal = shutdown.clone();
-    tokio::spawn(async move {
-        if sigterm.recv().await.is_some() {
-            tracing::info!("SIGTERM received; shutting down");
-            shutdown_on_signal.cancel();
-        }
-    });
-
     let DaemonOptions {
-        mut config,
+        config,
         addr,
         env_token,
         detach_stdio_on_ready,
     } = opts;
 
-    // ── Model worker + default model ─────────────────────────────────
-    // The worker lives in the runtime crate; this is only the wiring:
-    // storage in, model events bridged onto the hub.
-    let models_storage = Arc::new(ConfigModelStorage::open(&config.app_db_path)?);
-    // Every manuscript compile (API and agent tool alike) uses the
-    // resolved `runtime.tectonic` section from here on.
-    runtime::manuscript_tools::install_engine_config(&config);
-    runtime::config::install_oauth_settings(&config.oauth);
-    if let Ok(Some(json)) = models_storage
-        .get_setting(runtime::model_actor::EMBEDDING_CONFIG_KEY)
-        .await
-    {
-        match serde_json::from_str::<text_embedding::EmbeddingConfig>(&json) {
-            Ok(embedding) => config.embedding = embedding,
-            Err(error) => {
-                tracing::warn!(%error, "invalid persisted embedding config; using startup default")
-            }
-        }
-    }
-    let hub = EventHub::new();
-
-    // ── RuntimeHost (takes the instance lock) ────────────────────────
-    let mut host = match RuntimeHost::open(&config).await {
-        Ok(host) => host,
+    let _instance_lock = match runtime::instance_lock::acquire(&config.state_dir) {
+        Ok(lock) => lock,
         Err(runtime::Error::InstanceLockHeld { path }) => {
             return Err(DaemonError::InstanceLockHeld { path });
         }
-        Err(e) => return Err(e.into()),
+        Err(error) => return Err(error.into()),
     };
+    let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
+    runtime::manuscript_tools::install_engine_config(&config);
+    let infra = ResearchServices::open(&config).await?;
+    let hub = EventHub::new();
 
-    let (model_events, model_event_rx) = mpsc::unbounded_channel();
-    let models = runtime::model_actor::start(models_storage, model_events);
-    spawn_model_event_bridge(model_event_rx, hub.clone());
-    let model_slot = models.model_slot();
-    host.set_model(model_slot.clone());
-    // Virtual-actor activation resolves per-agent `preferred_model`
-    // specs (a model or a strategy group) through the model actor.
-    host.set_model_resolver(models.clone());
-    // Agents without their own selection share the default's router slot,
-    // so making a strategy group the default reaches all of them.
-    host.set_default_router(models.router_slot());
-    // Install the startup default model before any agent activates —
-    // preference-less identities inherit this slot.
-    models.activate_default().await;
-
-    // Startup proactive ChatGPT token refresh (8-day/24h rule).
-    let _ = models.ensure_fresh();
-
-    // ── Gateway state + server ───────────────────────────────────────
-    let contexts = ContextCache::new();
     // The bound address is only known after `start()` — bind resolves
     // after the router is built — so handlers read it through this cell,
     // installed once the server owns its socket (before the token file
@@ -196,16 +127,12 @@ pub async fn run_daemon(
     .map_err(|error| DaemonError::Message(format!("init ACP manager: {error}")))?;
     acp_manager
         .workspaces()
-        .set_datalake(host.infra().datalake.clone());
-    let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
+        .set_datalake(infra.datalake.clone());
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()
         .unwrap_or_default();
-    let mcp_server = crate::server::mcp::McpServer::from_infra(
-        &host.infra(),
-        initial_mcp_config,
-        GATEWAY_VERSION,
-    );
+    let mcp_server =
+        crate::server::mcp::McpServer::from_infra(&infra, initial_mcp_config, GATEWAY_VERSION);
     acp_manager
         .relay()
         .register_builtin(
@@ -216,7 +143,6 @@ pub async fn run_daemon(
             }),
         )
         .await;
-    host.set_acp(acp_manager.clone());
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     // Poll external harness account quotas until the daemon stops.
     acp_manager.start_usage_monitor(shutdown.clone());
@@ -229,15 +155,14 @@ pub async fn run_daemon(
         #[cfg(unix)]
         remote_hosts,
         hub: hub.clone(),
-        contexts: contexts.clone(),
-        control: host.control(),
-        infra: host.infra(),
+        infra,
+        #[cfg(feature = "test-util")]
+        legacy: None,
         acp: acp_manager.clone(),
         acp_adapter_releases: Arc::default(),
         mcp: mcp_server,
-        models: models.clone(),
         config: config_store,
-        model_slot: model_slot.clone(),
+        embedding_defaults: config.embedding.clone(),
         addr: addr_slot.clone(),
         started: std::time::Instant::now(),
         shutdown: shutdown.clone(),
@@ -284,9 +209,22 @@ pub async fn run_daemon(
 
     write_private_file(&config.state_dir.join(ADDRESS_FILE), &bound_address);
 
+    let shutdown_on_signal = shutdown.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = shutdown_on_signal.cancelled() => {}
+            signal = sigterm.recv() => {
+                if signal.is_some() {
+                    tracing::info!("SIGTERM received; shutting down");
+                    shutdown_on_signal.cancel();
+                }
+            }
+        }
+    });
+
     tracing::info!(
         addr = %server.addr(),
-        "gateway daemon listening (agents keep running after frontends disconnect)"
+        "gateway daemon listening (ACP sessions keep running after frontends disconnect)"
     );
 
     // Resume unfinished full-text extractions (rows left pending/running
@@ -301,23 +239,12 @@ pub async fn run_daemon(
         },
     );
 
-    // ── Driver loop (sole consumer of the host) ──────────────────────
-    let mut host = driver::run(host, hub, contexts, shutdown.clone()).await;
+    shutdown.cancelled().await;
 
-    // ── Graceful shutdown ────────────────────────────────────────────
     if let Err(error) = server.shutdown().await {
         tracing::warn!(error = %error, "failed to shut down HTTP server");
     }
     acp_manager.shutdown_all().await;
-    if tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        host.shutdown_all_agents_and_wait(),
-    )
-    .await
-    .is_err()
-    {
-        tracing::warn!("agents did not shut down within grace; dropping host");
-    }
     let _ = std::fs::remove_file(config.state_dir.join(ADDRESS_FILE));
     let _ = std::fs::remove_file(config.state_dir.join(PID_FILE));
     tracing::info!("gateway daemon stopped");

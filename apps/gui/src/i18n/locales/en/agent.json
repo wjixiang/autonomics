@@ -84,6 +84,11 @@
   },
   "message": {
     "attachedRefs": "References sent with the message ({{count}})",
+    "copyRef": "Copy reference content",
+    "copiedRef": "Reference copied",
+    "expandRef": "View full reference",
+    "refLines_one": "{{count}} line",
+    "refLines_other": "{{count}} lines",
     "generating": "Generating…",
     "assistant": "Assistant",
     "copyReply": "Copy assistant reply",

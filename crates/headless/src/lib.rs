@@ -31,6 +31,7 @@
 
 #![deny(clippy::print_stdout)]
 
+pub mod acp_runner;
 pub mod event;
 pub mod gateway_runner;
 pub mod manifest;

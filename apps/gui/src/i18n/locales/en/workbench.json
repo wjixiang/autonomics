@@ -1,4 +1,14 @@
 {
+  "archive": {
+    "title": "Conversation archive",
+    "search": "Search archived conversations",
+    "loading": "Loading archive…",
+    "loadFailed": "Could not load the archive.",
+    "empty": "No archived conversations found.",
+    "missing": "This conversation is unavailable.",
+    "readOnly": "Read only",
+    "emptyCard": "Link an archived conversation to this card."
+  },
   "palette": {
     "title": "Search & command palette",
     "description": "Ctrl+K to open · search tabs, commands, knowledge base, or literature · Tab to filter · Enter to open.",
@@ -38,7 +48,7 @@
       "tabs": "Open Tabs",
       "commands": "Commands",
       "wiki": "Knowledge Base",
-      "agents": "Agents",
+      "agents": "Conversation archive",
       "literature": "Literature",
       "acp": "ACP"
     },
@@ -47,7 +57,7 @@
       "commands": "Commands",
       "wiki": "Knowledge Base",
       "wikiRecent": "Recent Knowledge Base",
-      "agents": "Agents",
+      "agents": "Conversation archive",
       "literature": "Literature",
       "literatureRecent": "Newest Literature",
       "acp": "ACP"
@@ -100,7 +110,7 @@
       "showAll": "Show everything",
       "commands": "Commands",
       "wiki": "Wiki",
-      "agents": "Agents",
+      "agents": "Conversation archive",
       "literature": "Literature",
       "acp": "ACP"
     }
@@ -130,7 +140,7 @@
     "openWiki": "Open knowledge base",
     "openWikiGraph": "Open knowledge graph",
     "newWikiEntry": "New wiki entry",
-    "openAgents": "Show agent overview",
+    "openAgents": "Open conversation archive",
     "openAcp": "Open external ACP sidebar",
     "openAcpHarnesses": "Configure external ACP harnesses",
     "openConfig": "Open settings",
@@ -153,7 +163,7 @@
     "browser": "Browser",
     "bibliography": "Bibliography",
     "wiki": "Knowledge base",
-    "agents": "Agent",
+    "agents": "Conversation archive",
     "acp": "External ACP",
     "datalake": "Data Lake",
     "events": "Events",

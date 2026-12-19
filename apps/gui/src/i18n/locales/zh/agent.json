@@ -69,6 +69,10 @@
   },
   "message": {
     "attachedRefs": "随消息发送的引用（{{count}}）",
+    "copyRef": "复制引用内容",
+    "copiedRef": "已复制引用内容",
+    "expandRef": "查看完整引用",
+    "refLines": "{{count}} 行",
     "generating": "生成中…",
     "assistant": "Assistant",
     "copyReply": "复制助手回复",

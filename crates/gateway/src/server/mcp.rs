@@ -36,7 +36,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use runtime::SharedInfra;
+use runtime::ResearchServices;
 use serde_json::{Value, json};
 use wiki::artifacts::ArtifactStore;
 
@@ -211,7 +211,7 @@ const DESKTOP_BROWSER_META: McpToolMeta = McpToolMeta {
     annotations: McpToolAnnotations::new(false, false, false, true),
 };
 
-/// Shared MCP handler state built once at gateway startup from [`SharedInfra`].
+/// Shared MCP handler state built once at gateway startup from [`ResearchServices`].
 #[derive(Clone)]
 pub struct McpServer {
     registry: Arc<ToolRegistry>,
@@ -226,7 +226,7 @@ impl McpServer {
     /// Assemble the Knowledge System MCP surface from daemon-wide shared
     /// infrastructure and initial `runtime.mcp` configuration.
     pub fn from_infra(
-        infra: &SharedInfra,
+        infra: &ResearchServices,
         initial_config: RuntimeMcpConfig,
         version: &'static str,
     ) -> Self {
