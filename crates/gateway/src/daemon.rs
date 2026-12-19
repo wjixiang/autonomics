@@ -203,6 +203,7 @@ pub async fn run_daemon(
         .unwrap_or_default();
     let mcp_server = crate::server::mcp::McpServer::from_infra(
         &host.infra(),
+        acp_manager.clone(),
         initial_mcp_config,
         GATEWAY_VERSION,
     );

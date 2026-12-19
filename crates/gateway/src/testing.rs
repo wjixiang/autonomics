@@ -335,8 +335,12 @@ async fn start_model_gateway(
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()
         .unwrap_or_default();
-    let mcp_server =
-        crate::server::mcp::McpServer::from_infra(&host.infra(), initial_mcp_config, "test");
+    let mcp_server = crate::server::mcp::McpServer::from_infra(
+        &host.infra(),
+        acp_manager.clone(),
+        initial_mcp_config,
+        "test",
+    );
     acp_manager
         .relay()
         .register_builtin(

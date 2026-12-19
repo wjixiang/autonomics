@@ -1053,6 +1053,28 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
     )
     .await;
     let ro_tools = list_ro["result"]["tools"].as_array().unwrap();
+    for name in ["acp_list_harnesses", "acp_list_sessions", "acp_get_session"] {
+        assert!(ro_tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+    for name in ["acp_dispatch", "acp_control_session"] {
+        assert!(!ro_tools.iter().any(|tool| tool["name"] == name), "{name}");
+        let denied = mcp_call(
+            mcp_url.clone(),
+            auth.clone(),
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name }
+            }),
+        )
+        .await;
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert!(
+            denied["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("access_mode = full")
+        );
+    }
     let wiki_search_tool = ro_tools
         .iter()
         .find(|t| t["name"] == "wiki_search")
@@ -1313,6 +1335,17 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    let list_full = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/list" }),
+    )
+    .await;
+    let full_tools = list_full["result"]["tools"].as_array().unwrap();
+    for name in ["acp_dispatch", "acp_control_session"] {
+        assert!(full_tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+
     let erased = mcp_call(
         mcp_url.clone(),
         auth.clone(),
@@ -1435,6 +1468,20 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .await
         .unwrap();
 
+    let relay_list = mcp_call(
+        relay_url.clone(),
+        format!("Bearer {tok_curate}"),
+        json!({ "jsonrpc": "2.0", "id": 19, "method": "tools/list" }),
+    )
+    .await;
+    assert!(
+        relay_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tool| { !tool["name"].as_str().unwrap().starts_with("acp_") })
+    );
+
     // RO session cannot call wiki_create via relay.
     let ro_create = mcp_call(
         relay_url.clone(),
@@ -1503,7 +1550,7 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
+async fn mcp_acp_dispatch_packs_context_and_controls_session() {
     let daemon = start_mock_gateway("unused").await;
     let base = format!("http://{}/api/v1", daemon.addr);
     let http = reqwest::Client::new();
@@ -1628,26 +1675,47 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
         .error_for_status()
         .unwrap();
 
-    // 3. Execute acp_dispatch wired to the live SharedInfra sources.
-    let caller = agentik_types::AgentPath::try_from("/root/researcher").unwrap();
-    let tools = runtime::acp_tools::acp_tools_with_context(
-        daemon.infra.acp_manager(),
-        &caller,
-        runtime::acp_tools::AcpContextSources {
-            wiki: Some(daemon.infra.wiki.clone()),
-            bib: Some(daemon.infra.bib.clone()),
-            workspace: Some(daemon.infra.workspace.clone()),
-            browser_downloads: Some(daemon.infra.browser_downloads.clone()),
-        },
-    );
-    let dispatch = tools
-        .iter()
-        .find(|t| t.definition.name == "acp_dispatch")
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "full" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
         .unwrap();
 
-    let turn1_res = dispatch
-        .implementation
-        .execute(json!({
+    let mcp_call = |name: &'static str, arguments: Value| {
+        let http = &http;
+        let auth = &auth;
+        let url = format!("http://{}/mcp", daemon.addr);
+        async move {
+            let response: Value = http
+                .post(url)
+                .header("Authorization", auth)
+                .timeout(TEST_TIMEOUT)
+                .json(&json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments }
+                }))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(response["result"]["isError"], false, "{response}");
+            serde_json::from_str::<Value>(
+                response["result"]["content"][0]["text"].as_str().unwrap(),
+            )
+            .unwrap()
+        }
+    };
+
+    let turn1 = mcp_call(
+        "acp_dispatch",
+        json!({
             "harness": "Context Mock Harness",
             "title": "Batch vs Disease check",
             "wiki_entry_id": entry_id,
@@ -1659,15 +1727,9 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
                 "file_paths": ["cohort_a.tsv"]
             },
             "task": "Verify whether batch confounds disease status."
-        }))
-        .await
-        .unwrap();
-    assert!(
-        !turn1_res.is_error.unwrap_or(false),
-        "turn 1 failed: {}",
-        turn1_res.text_content()
-    );
-    let turn1: Value = serde_json::from_str(&turn1_res.text_content()).unwrap();
+        }),
+    )
+    .await;
     let session_id = turn1["session_id"].as_str().unwrap().to_string();
     assert_eq!(turn1["assistant_text"], "Verified cohort independence.");
     assert_eq!(turn1["mcp_attached"], true);
@@ -1732,16 +1794,15 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
     );
 
     // 5. Follow-up dispatch on the same session_id is idempotent (no duplicate acp cell).
-    let turn2_res = dispatch
-        .implementation
-        .execute(json!({
+    let turn2 = mcp_call(
+        "acp_dispatch",
+        json!({
             "session_id": session_id,
             "wiki_entry_id": entry_id,
             "task": "Run sensitivity check."
-        }))
-        .await
-        .unwrap();
-    let turn2: Value = serde_json::from_str(&turn2_res.text_content()).unwrap();
+        }),
+    )
+    .await;
     assert_eq!(turn2["wiki_attach"]["already_attached"], true);
     assert_eq!(turn2["wiki_attach"]["cell_id"], acp_cell_id);
 
@@ -1763,6 +1824,20 @@ async fn acp_dispatch_packs_context_refs_and_auto_attaches_wiki_canvas_cell() {
         .filter(|c| c["kind"] == "acp")
         .count();
     assert_eq!(acp_cell_count, 1);
+
+    let stopped = mcp_call(
+        "acp_control_session",
+        json!({
+            "session_id": session_id,
+            "action": "stop"
+        }),
+    )
+    .await;
+    assert_eq!(stopped["action"], "stop");
+    assert_eq!(stopped["session_id"], session_id);
+
+    let detail = mcp_call("acp_get_session", json!({ "session_id": session_id })).await;
+    assert_eq!(detail["summary"]["status"], "stopped");
 
     tokio::time::timeout(Duration::from_secs(10), daemon.stop())
         .await
