@@ -1,5 +1,6 @@
 //! Research service configuration and shared infrastructure.
 
+pub mod acp_tools;
 pub mod config;
 pub mod datalake_tools;
 pub mod desktop_browser;

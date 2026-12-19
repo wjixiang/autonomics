@@ -53,13 +53,14 @@ const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
 /// check runs in the handler.
 pub const MCP_MAX_BODY_HARD_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 
-/// Knowledge subsystem domain owning a tool.
+/// Subsystem owning a tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpDomain {
     Wiki,
     Bibliography,
     DataLake,
     Browser,
+    Acp,
 }
 
 /// Minimum access tier required to list and invoke a tool.
@@ -129,6 +130,7 @@ pub struct EffectiveMcpPolicy {
     pub enable_wiki_write: bool,
     pub enable_bib_write: bool,
     citation_verification: bool,
+    direct_acp_access: bool,
 }
 
 impl EffectiveMcpPolicy {
@@ -138,6 +140,7 @@ impl EffectiveMcpPolicy {
             enable_wiki_write: cfg.enable_wiki_write,
             enable_bib_write: cfg.enable_bib_write,
             citation_verification: false,
+            direct_acp_access: false,
         }
     }
 
@@ -147,6 +150,7 @@ impl EffectiveMcpPolicy {
             enable_wiki_write: cfg.enable_wiki_write,
             enable_bib_write: cfg.enable_bib_write,
             citation_verification: false,
+            direct_acp_access: false,
         }
     }
 
@@ -165,6 +169,7 @@ impl EffectiveMcpPolicy {
             McpDomain::Bibliography => self.enable_bib_write,
             McpDomain::DataLake => false,
             McpDomain::Browser => false,
+            McpDomain::Acp => self.direct_acp_access,
         }
     }
 
@@ -181,6 +186,9 @@ impl EffectiveMcpPolicy {
                         | "bib_get_article"
                         | "bib_search_library"
                 );
+        }
+        if meta.domain == McpDomain::Acp && !self.direct_acp_access {
+            return false;
         }
         match meta.tier {
             McpTier::ReadOnly => true,
@@ -201,7 +209,9 @@ impl EffectiveMcpPolicy {
     pub fn any_write_enabled(self) -> bool {
         !self.citation_verification
             && self.mode.rank() >= McpAccessMode::Curate.rank()
-            && (self.enable_wiki_write || self.enable_bib_write)
+            && (self.enable_wiki_write
+                || self.enable_bib_write
+                || (self.direct_acp_access && self.mode == McpAccessMode::Full))
     }
 }
 
@@ -227,6 +237,7 @@ impl McpServer {
     /// infrastructure and initial `runtime.mcp` configuration.
     pub fn from_infra(
         infra: &ResearchServices,
+        acp: Arc<acp::AcpManager>,
         initial_config: RuntimeMcpConfig,
         version: &'static str,
     ) -> Self {
@@ -302,6 +313,38 @@ impl McpServer {
             McpTier::ReadOnly,
         );
 
+        let caller = "/root/acp_mcp";
+        // Only register ACP tools needed to discover, dispatch, and control sessions.
+        for mut tool in runtime::acp_tools::acp_tools_with_context(
+            Some(acp),
+            caller,
+            runtime::acp_tools::AcpContextSources {
+                wiki: Some(Arc::clone(&infra.wiki)),
+                bib: Some(Arc::clone(&infra.bib)),
+                workspace: Some(Arc::clone(&infra.workspace)),
+                browser_downloads: Some(Arc::clone(&infra.browser_downloads)),
+            },
+        ) {
+            let tier = match tool.definition.name.as_str() {
+                "acp_list_harnesses"
+                | "acp_list_sessions"
+                | "acp_get_session"
+                | "acp_list_workspaces" => McpTier::ReadOnly,
+                "acp_dispatch" => {
+                    tool.definition.description = "Dispatch a task to an external ACP harness. \
+                        Pass session_id to continue a session, or harness to create one. \
+                        This call waits for the turn result. Use acp_list_sessions and \
+                        acp_get_session to inspect progress and acp_control_session to cancel. \
+                        Permission mode cannot exceed the harness policy."
+                        .to_string();
+                    McpTier::Full
+                }
+                "acp_control_session" => McpTier::Full,
+                _ => continue,
+            };
+            push_group(vec![tool], McpDomain::Acp, tier);
+        }
+
         let mut registry = ToolRegistry::new();
         registry
             .register_all(registrations)
@@ -343,7 +386,11 @@ impl McpServer {
 
     /// Effective policy for direct `/mcp` callers.
     pub fn direct_policy(&self) -> EffectiveMcpPolicy {
-        EffectiveMcpPolicy::from_config(&self.config.load())
+        // Relay grants are scoped to research tools, even for full-access harnesses.
+        EffectiveMcpPolicy {
+            direct_acp_access: true,
+            ..EffectiveMcpPolicy::from_config(&self.config.load())
+        }
     }
 
     /// Verify that the installed evidence workflow's required tools are registered and allowed.
@@ -529,7 +576,7 @@ impl McpServer {
     async fn call_tool(
         &self,
         name: &str,
-        arguments: Value,
+        mut arguments: Value,
         policy: EffectiveMcpPolicy,
         caller_session_id: Option<&str>,
         browser: Option<&ToolRegistration>,
@@ -594,13 +641,24 @@ impl McpServer {
             return mcp_tool_error(format!("validation failed: {error}"));
         }
 
+        if name == "acp_dispatch"
+            && !policy.enable_wiki_write
+            && let Some(args) = arguments.as_object_mut()
+        {
+            args.insert("attach_to_wiki".to_string(), Value::Bool(false));
+        }
+
         let output: ProgressBuffer = Arc::new(std::sync::Mutex::new(ProgressLog::new()));
         let ctx = ToolContext {
             output: Some(output),
             metadata: Arc::new(std::sync::Mutex::new(Value::Null)),
         };
 
-        let timeout = Duration::from_secs(implementation.timeout_seconds().clamp(5, 300));
+        let timeout = Duration::from_secs(if name == "acp_dispatch" {
+            implementation.timeout_seconds()
+        } else {
+            implementation.timeout_seconds().clamp(5, 300)
+        });
         let outcome = match tokio::time::timeout(
             timeout,
             implementation.execute_with_context(arguments, &ctx),
@@ -631,7 +689,7 @@ impl McpServer {
                 tier = ?tool_meta.tier,
                 session = caller_session_id.unwrap_or("direct"),
                 ok = outcome.1,
-                "mcp knowledge write tool executed"
+                "mcp write tool executed"
             );
         }
 
@@ -655,6 +713,7 @@ impl McpServer {
 
 fn annotations_for_tool(name: &str, tier: McpTier) -> McpToolAnnotations {
     match name {
+        "acp_dispatch" => McpToolAnnotations::new(false, true, false, true),
         // Wiki append-only provenance
         "wiki_attach_artifact" => McpToolAnnotations::new(false, false, false, false),
         // Wiki curation
@@ -700,6 +759,13 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
     if policy.citation_verification {
         return format!("Tool '{name}' is unavailable during citation verification.");
     }
+    if meta.domain == McpDomain::Acp {
+        return if policy.direct_acp_access {
+            format!("Tool '{name}' requires runtime.mcp.access_mode = full.")
+        } else {
+            format!("Tool '{name}' is available through the direct /mcp endpoint.")
+        };
+    }
     let required_tier = match meta.tier {
         McpTier::ReadOnly => "read_only",
         McpTier::Curate => "curate",
@@ -710,6 +776,7 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
         McpDomain::Bibliography => ("Bibliography", "runtime.mcp.enable_bib_write"),
         McpDomain::DataLake => ("Data Lake", "runtime.mcp"),
         McpDomain::Browser => ("Desktop browser", "runtime.mcp"),
+        McpDomain::Acp => unreachable!("handled above"),
     };
     if !policy.domain_write_enabled(meta.domain) && meta.tier != McpTier::ReadOnly {
         format!(
@@ -772,11 +839,17 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
                 .to_string(),
         );
     }
-    if policy.mode == McpAccessMode::Full {
+    if policy.mode == McpAccessMode::Full && (policy.enable_wiki_write || policy.enable_bib_write) {
         parts.push(
             "Full maintenance mode is active: destructive cleanup tools (wiki_purge, wiki_detach, \
              bib_empty_trash, bib_manage_collection erase) are unlocked — double-check scope \
              before invoking them."
+                .to_string(),
+        );
+    }
+    if policy.direct_acp_access && policy.mode == McpAccessMode::Full {
+        parts.push(
+            "Use acp_dispatch to run work on an ACP harness and acp_control_session to manage sessions."
                 .to_string(),
         );
     }

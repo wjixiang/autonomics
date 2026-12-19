@@ -131,8 +131,12 @@ pub async fn run_daemon(
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()
         .unwrap_or_default();
-    let mcp_server =
-        crate::server::mcp::McpServer::from_infra(&infra, initial_mcp_config, GATEWAY_VERSION);
+    let mcp_server = crate::server::mcp::McpServer::from_infra(
+        &infra,
+        acp_manager.clone(),
+        initial_mcp_config,
+        GATEWAY_VERSION,
+    );
     acp_manager
         .relay()
         .register_builtin(

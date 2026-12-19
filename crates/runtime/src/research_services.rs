@@ -15,6 +15,7 @@ use crate::storage_dirs::{
 #[derive(Clone)]
 pub struct ResearchServices {
     pub workspace: Arc<LocalStore>,
+    pub browser_downloads: Arc<LocalStore>,
     pub literature_files: Arc<bib_base::LiteratureFiles>,
     pub bib: Arc<bib_base::BibShared>,
     pub wiki: Arc<WikiHandle>,
@@ -28,6 +29,7 @@ impl ResearchServices {
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
         ensure_runtime_dirs(config)?;
         let workspace = Arc::new(LocalStore::new(workspace_root(config)));
+        let browser_downloads = Arc::new(LocalStore::new(crate::storage_dirs::browser_download_root(config)));
         let literature_files = Arc::new(
             bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
@@ -54,6 +56,7 @@ impl ResearchServices {
 
         Ok(Self {
             workspace,
+            browser_downloads,
             literature_files,
             bib,
             wiki,

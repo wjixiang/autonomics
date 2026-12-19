@@ -732,6 +732,28 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
     )
     .await;
     let ro_tools = list_ro["result"]["tools"].as_array().unwrap();
+    for name in ["acp_list_harnesses", "acp_list_sessions", "acp_get_session"] {
+        assert!(ro_tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+    for name in ["acp_dispatch", "acp_control_session"] {
+        assert!(!ro_tools.iter().any(|tool| tool["name"] == name), "{name}");
+        let denied = mcp_call(
+            mcp_url.clone(),
+            auth.clone(),
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name }
+            }),
+        )
+        .await;
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert!(
+            denied["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("access_mode = full")
+        );
+    }
     let wiki_search_tool = ro_tools
         .iter()
         .find(|t| t["name"] == "wiki_search")
@@ -992,6 +1014,17 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    let list_full = mcp_call(
+        mcp_url.clone(),
+        auth.clone(),
+        json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/list" }),
+    )
+    .await;
+    let full_tools = list_full["result"]["tools"].as_array().unwrap();
+    for name in ["acp_dispatch", "acp_control_session"] {
+        assert!(full_tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+
     let erased = mcp_call(
         mcp_url.clone(),
         auth.clone(),
@@ -1114,6 +1147,20 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .await
         .unwrap();
 
+    let relay_list = mcp_call(
+        relay_url.clone(),
+        format!("Bearer {tok_curate}"),
+        json!({ "jsonrpc": "2.0", "id": 19, "method": "tools/list" }),
+    )
+    .await;
+    assert!(
+        relay_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tool| { !tool["name"].as_str().unwrap().starts_with("acp_") })
+    );
+
     // RO session cannot call wiki_create via relay.
     let ro_create = mcp_call(
         relay_url.clone(),
@@ -1175,6 +1222,301 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         upgraded_create["result"]["isError"], false,
         "{upgraded_create}"
     );
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mcp_acp_dispatch_packs_context_and_controls_session() {
+    let daemon = start_test_gateway().await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = reqwest::Client::new();
+    let auth = format!("Bearer {}", daemon.token);
+
+    // 1. Seed a Wiki entry with an anchor cell, a VFS file, and a local Bib article.
+    let entry: Value = http
+        .post(format!("{base}/wiki/entries"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "title": "Competing Hypotheses Canvas",
+            "content": "Hypothesis A: effect driven by disease state rather than batch."
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let entry_id = entry["id"].as_str().unwrap().to_string();
+    let initial_doc: Value = http
+        .get(format!("{base}/wiki/entries/{entry_id}/cells"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let initial_mtime = initial_doc["mtime"].as_i64().unwrap();
+    let saved_doc: Value = http
+        .put(format!("{base}/wiki/entries/{entry_id}/cells"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "mtime": initial_mtime,
+            "cells": [
+                {
+                    "kind": "md",
+                    "body": "Hypothesis A: effect driven by disease state rather than batch."
+                }
+            ]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let anchor_cell_id = saved_doc["cells"][0]["id"].as_str().unwrap().to_string();
+    assert!(!anchor_cell_id.is_empty());
+
+    daemon
+        .infra
+        .workspace
+        .write_bytes("cohort_a.tsv", b"donor\tbatch\nD1\tB1\n".to_vec())
+        .await
+        .unwrap();
+
+    let mut article =
+        bib_types::Article::new("art-cohort-1", "Independent Cohort Validation Study");
+    article.year = Some(2025);
+    article.journal = Some("Nature Genetics".into());
+    daemon.infra.bib.bib.upsert_article(&article).await.unwrap();
+    let citekey = daemon
+        .infra
+        .bib
+        .bib
+        .get_article("art-cohort-1")
+        .await
+        .unwrap()
+        .unwrap()
+        .citekey
+        .expect("saved article should receive a citekey");
+
+    // 2. Register a mock external ACP harness that validates the packed Research
+    //    Context header (Wiki summary, Bib citekey, VFS path, MCP hint) on turn 1
+    //    and handles a follow-up turn 2.
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"ctx-mock","title":"Context Mock","version":"1.0"},"agentCapabilities":{"mcpCapabilities":{"http":true},"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-ctx-1"}}'
+        IFS= read -r prompt_1
+        case "$prompt_1" in
+            *'Autonomics Research Context'*'Competing Hypotheses Canvas'*'Independent Cohort Validation Study'*'cohort_a.tsv'*'wiki_attach_artifact'*)
+                ;;
+            *)
+                exit 7
+                ;;
+        esac
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-ctx-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Verified cohort independence."}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        IFS= read -r prompt_2
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-ctx-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Follow-up sensitivity check passed."}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+        IFS= read -r close_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}'
+    "#;
+
+    http.post(format!("{base}/acp/harnesses"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "name": "Context Mock Harness",
+            "preset": "codex",
+            "command": "sh",
+            "args": ["-c", script],
+            "env": {},
+            "env_remove": [],
+            "permission_mode": "auto_allow_workspace",
+            "attach_mcp": true,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "full" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let mcp_call = |name: &'static str, arguments: Value| {
+        let http = &http;
+        let auth = &auth;
+        let url = format!("http://{}/mcp", daemon.addr);
+        async move {
+            let response: Value = http
+                .post(url)
+                .header("Authorization", auth)
+                .timeout(TEST_TIMEOUT)
+                .json(&json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": name, "arguments": arguments }
+                }))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(response["result"]["isError"], false, "{response}");
+            serde_json::from_str::<Value>(
+                response["result"]["content"][0]["text"].as_str().unwrap(),
+            )
+            .unwrap()
+        }
+    };
+
+    let turn1 = mcp_call(
+        "acp_dispatch",
+        json!({
+            "harness": "Context Mock Harness",
+            "title": "Batch vs Disease check",
+            "wiki_entry_id": entry_id,
+            "near_cell_id": anchor_cell_id,
+            "edge_label": "verifies",
+            "context_refs": {
+                "wiki_entries": ["Competing Hypotheses Canvas"],
+                "bib_citekeys": [citekey],
+                "file_paths": ["cohort_a.tsv"]
+            },
+            "task": "Verify whether batch confounds disease status."
+        }),
+    )
+    .await;
+    let session_id = turn1["session_id"].as_str().unwrap().to_string();
+    assert_eq!(turn1["assistant_text"], "Verified cohort independence.");
+    assert_eq!(turn1["mcp_attached"], true);
+    assert_eq!(turn1["context_packed"]["mcp_hint_included"], true);
+    assert_eq!(
+        turn1["context_packed"]["bib_citekeys_packed"],
+        json!([citekey])
+    );
+    assert_eq!(
+        turn1["context_packed"]["file_paths_packed"],
+        json!(["cohort_a.tsv"])
+    );
+    assert_eq!(turn1["wiki_attach"]["already_attached"], false);
+    let acp_cell_id = turn1["wiki_attach"]["cell_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(turn1["wiki_attach"]["edge_id"].as_str().is_some());
+
+    // 4. Verify the Wiki 2D canvas now holds the live `acp` cell, the labeled edge
+    //    from anchor_cell_id, and the auto-synced transcript!
+    let synced_doc = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let doc: Value = http
+                .get(format!("{base}/wiki/entries/{entry_id}/cells"))
+                .header("Authorization", &auth)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let maybe_cell = doc["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["id"] == acp_cell_id);
+            if let Some(cell) = maybe_cell
+                && cell["body"]["transcript"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Verified cohort independence.")
+            {
+                break doc;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for auto-attached wiki acp cell transcript sync");
+
+    let edges = synced_doc["edges"].as_array().unwrap();
+    assert!(
+        edges.iter().any(|e| {
+            e["from_cell_id"] == anchor_cell_id
+                && e["to_cell_id"] == acp_cell_id
+                && e["label"] == "verifies"
+        }),
+        "expected labeled edge from anchor cell to acp cell: {edges:?}"
+    );
+
+    // 5. Follow-up dispatch on the same session_id is idempotent (no duplicate acp cell).
+    let turn2 = mcp_call(
+        "acp_dispatch",
+        json!({
+            "session_id": session_id,
+            "wiki_entry_id": entry_id,
+            "task": "Run sensitivity check."
+        }),
+    )
+    .await;
+    assert_eq!(turn2["wiki_attach"]["already_attached"], true);
+    assert_eq!(turn2["wiki_attach"]["cell_id"], acp_cell_id);
+
+    let after_doc: Value = http
+        .get(format!("{base}/wiki/entries/{entry_id}/cells"))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let acp_cell_count = after_doc["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "acp")
+        .count();
+    assert_eq!(acp_cell_count, 1);
+
+    let stopped = mcp_call(
+        "acp_control_session",
+        json!({
+            "session_id": session_id,
+            "action": "stop"
+        }),
+    )
+    .await;
+    assert_eq!(stopped["action"], "stop");
+    assert_eq!(stopped["session_id"], session_id);
+
+    let detail = mcp_call("acp_get_session", json!({ "session_id": session_id })).await;
+    assert_eq!(detail["summary"]["status"], "stopped");
 
     tokio::time::timeout(Duration::from_secs(10), daemon.stop())
         .await
