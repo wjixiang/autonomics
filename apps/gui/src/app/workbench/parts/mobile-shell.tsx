@@ -100,7 +100,7 @@ function useEditorTitle() {
     const kind = editorKind(editor.kind);
     const title = getEditorTitleOverride(editor.id) ?? kind?.title(editor) ?? editor.id;
     const name = getEditorTitleOverride(editor.id) ?? kind?.name?.(editor) ?? title;
-    return { title, name, Icon: kind?.icon?.(editor) };
+    return { title, name, Icon: kind?.icon?.(editor), iconNode: kind?.renderIcon?.(editor) };
   };
 }
 
@@ -152,7 +152,7 @@ export function MobileAppBar(props: { onOpenTabs: () => void }) {
           title={info?.name}
           className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left active:bg-accent"
         >
-          {Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+          {info?.iconNode ?? (Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />)}
           <span className="min-w-0 truncate text-[15px] font-semibold">{info?.title ?? "Autonomics"}</span>
         </button>
         <button
@@ -228,7 +228,7 @@ export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: b
         <div role="listbox" aria-label={t("mobile.openTabs")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {tabs.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">{t("mobile.noTabs")}</p>}
           {tabs.map(({ groupId, editor, active }) => {
-            const { title, name, Icon } = describe(editor);
+            const { title, name, Icon, iconNode } = describe(editor);
             const resource = editorKind(editor.kind)?.resource?.(editor);
             const dirty = resource ? dirtyDocuments.includes(resource) : Boolean((editor.state as { dirty?: boolean } | null)?.dirty);
             return (
@@ -246,7 +246,7 @@ export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: b
                   className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left"
                 >
                   <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background">
-                    {Icon ? <Icon className="size-4" aria-hidden /> : null}
+                    {iconNode ?? (Icon ? <Icon className="size-4" aria-hidden /> : null)}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">

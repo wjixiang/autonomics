@@ -247,7 +247,7 @@ export function MarkdownBlock({
     <>
       <div
         ref={containerRef}
-        className="md wiki-md break-words text-sm"
+        className="agent-content-width md wiki-md break-words text-sm"
         dangerouslySetInnerHTML={{ __html: html }}
       />
       <WikiVisualBlocks root={containerRef} />

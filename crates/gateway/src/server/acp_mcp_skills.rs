@@ -9,6 +9,7 @@ use acp::mcp::types::{
     DiscoveredMcpServer, McpFileAgent, McpHostList, McpProbeReport, McpServerDetails,
     McpServerInput, McpServerView, McpSignInProgress, McpWorkspaces, SessionMcpView,
 };
+use acp::skills::install::managed::{SkillManagementPreview, SkillManagementRequest};
 use acp::skills::install::{
     ConflictResolution, ManagedSkillInstall, SkillInstallOutcome, SkillInstallSource,
     SkillScope as InstallSkillScope,
@@ -81,6 +82,11 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/skills/providers", get(list_skill_providers))
         .route("/acp/skills/installed", get(list_installed_skills))
         .route("/acp/skills/install", post(install_skill))
+        .route(
+            "/acp/skills/managed/preview",
+            post(preview_skill_management),
+        )
+        .route("/acp/skills/managed/apply", post(apply_skill_management))
         .route("/acp/skills/system", get(list_system_skills))
         .route(
             "/acp/skills/system/global",
@@ -641,6 +647,51 @@ async fn list_installed_skills(
 ) -> GatewayResult<Json<Vec<ManagedSkillInstall>>> {
     let installed = state.acp.list_installed_skills().map_err(map_err)?;
     Ok(Json(installed))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/skills/managed/preview",
+    tag = "acp",
+    request_body = SkillManagementRequest,
+    responses((status = 200, description = "Managed location, harness links and conflicts", body = SkillManagementPreview))
+)]
+pub(crate) async fn preview_skill_management(
+    State(state): State<GatewayState>,
+    Json(req): Json<SkillManagementRequest>,
+) -> GatewayResult<Json<SkillManagementPreview>> {
+    state
+        .acp
+        .preview_skill_management(req)
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct ApplySkillManagementRequest {
+    #[serde(flatten)]
+    request: SkillManagementRequest,
+    preview: SkillManagementPreview,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/skills/managed/apply",
+    tag = "acp",
+    request_body = ApplySkillManagementRequest,
+    responses((status = 200, description = "Committed managed skill", body = ManagedSkillInstall))
+)]
+pub(crate) async fn apply_skill_management(
+    State(state): State<GatewayState>,
+    Json(req): Json<ApplySkillManagementRequest>,
+) -> GatewayResult<Json<ManagedSkillInstall>> {
+    state
+        .acp
+        .apply_skill_management(req.request, req.preview)
+        .await
+        .map(Json)
+        .map_err(map_err)
 }
 
 #[utoipa::path(

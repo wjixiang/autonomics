@@ -198,6 +198,10 @@ pub struct DiscoveredSkill {
     pub root_paths: Vec<PathBuf>,
     #[cfg_attr(feature = "schema", schema(value_type = String))]
     pub directory_path: PathBuf,
+    /// The directory containing the resolved SKILL.md shared by all aliases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schema(value_type = Option<String>))]
+    pub canonical_directory_path: Option<PathBuf>,
     #[cfg_attr(feature = "schema", schema(value_type = String))]
     pub skill_file_path: PathBuf,
     pub scope: SkillScope,

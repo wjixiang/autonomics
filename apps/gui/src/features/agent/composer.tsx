@@ -107,6 +107,7 @@ export type PermissionOption = {
   value: string;
   label: string;
   description?: string;
+  icon?: ReactNode;
 };
 
 export type AgentComposerProps = {
@@ -181,7 +182,7 @@ export type AgentComposerProps = {
   onPasteContext?: (resources: ContextResource[]) => void;
   /** Permission policy of the active backend (e.g. ACP `permission_mode`).
    *  Omit to hide the pill. */
-  permission?: { value: string; label: string; title?: string };
+  permission?: { value: string; label: string; title?: string; icon?: ReactNode };
   permissionOptions?: PermissionOption[];
   onChangePermission?: (path: string, value: string) => Promise<void>;
   /** Backend/harness slash commands & skills surfaced when typing `/` (or `$`). */
@@ -256,6 +257,10 @@ export function AgentComposer(props: AgentComposerProps) {
   const currentModelShort = modelPillLabel(props.currentModelSpec ?? null, currentGroup?.name);
   const switchReason = currentGroup ? props.modelInfo?.switch_reason ?? null : null;
   const showPermission = Boolean(props.permission && props.permissionOptions?.length && props.onChangePermission);
+  const activePermissionIcon =
+    props.permission?.icon ??
+    props.permissionOptions?.find((option) => option.value === props.permission?.value)?.icon ??
+    <Shield className="size-3.5" />;
   const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
   const showToolbar = showModelSettings || showPermission || showCompact || props.contextUsage ||
     props.contextControl || props.slashCommands?.length || props.onSlashOpen;
@@ -1134,13 +1139,14 @@ export function AgentComposer(props: AgentComposerProps) {
               <DropdownMenuTrigger
                 type="button"
                 data-composer-popover=""
+                data-permission-mode={props.permission!.value}
                 aria-label={t("composer.permissionLabel")}
                 title={props.permission?.title ?? t("composer.iconTitle", { label: t("composer.permissionLabel"), value: props.permission!.label })}
                 className={cn(
                   "flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent pointer-coarse:size-11",
                 )}
               >
-                <Shield className="size-3.5" />
+                {activePermissionIcon}
                 <span className="sr-only" data-testid="composer-permission-label">{props.permission!.label}</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64" data-permission-option-menu="">
@@ -1150,15 +1156,17 @@ export function AgentComposer(props: AgentComposerProps) {
                       key={option.value}
                       data-permission-option={option.value}
                       data-checked={option.value === props.permission!.value ? "true" : undefined}
+                      className={cn(option.icon && "items-start gap-2")}
                       onClick={() => {
                         if (option.value !== props.permission!.value) void props.onChangePermission!(activeAgent, option.value);
                       }}
                     >
+                      {option.icon && <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">{option.icon}</span>}
                       <div className="min-w-0 flex-1">
                         <div className="text-sm">{option.label}</div>
                         {option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
                       </div>
-                      {option.value === props.permission!.value && <Check className="size-3.5 shrink-0" />}
+                      {option.value === props.permission!.value && <Check className={cn("size-3.5 shrink-0", option.icon && "mt-0.5")} />}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>

@@ -863,6 +863,10 @@ fn merge_scanned_skill(
                     root_path: skill.root_path.clone(),
                     root_paths: vec![skill.root_path.clone()],
                     directory_path: skill.directory_path.clone(),
+                    canonical_directory_path: skill
+                        .canonical_skill_file
+                        .parent()
+                        .map(Path::to_path_buf),
                     skill_file_path: skill.skill_file_path.clone(),
                     scope,
                     visible_to: Vec::new(),

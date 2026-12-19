@@ -14,9 +14,6 @@ import {
   Radar,
   RefreshCw,
   Search,
-  Shield,
-  ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Trash2,
   X,
@@ -42,6 +39,7 @@ import { GatewayHttpError } from "@/gateway";
 import { AcpAdapterVersionPanel } from "./acp-adapter-version-panel";
 import { AcpNativeCliPanel, type NativeCliPanelProps } from "./acp-native-cli-panel";
 import { AcpRunnersPanel } from "./acp-runners-panel";
+import { PermissionModeIcon } from "./acp-permission-icon";
 import {
   applyAcpAdapterVersion,
   checkAcpAdapterVersion,
@@ -249,16 +247,6 @@ function formatCommandPreview(
   return parts.filter(Boolean).join(" ");
 }
 
-function PermissionModeIcon({ mode }: { mode: PermissionMode }) {
-  if (mode === "auto_allow_all") {
-    return <ShieldAlert className="size-3.5 shrink-0 text-amber-500" />;
-  }
-  if (mode === "auto_allow_workspace") {
-    return <ShieldCheck className="size-3.5 shrink-0 text-sky-500" />;
-  }
-  return <Shield className="size-3.5 shrink-0 text-muted-foreground" />;
-}
-
 function ProbeResultPanel({
   result,
   onPickAuthMethod,
@@ -460,7 +448,10 @@ function HarnessInlineForm({
         </div>
 
         <div className="flex items-center gap-2">
-          <PermissionModeIcon mode={draft.permissionMode} />
+          <PermissionModeIcon
+            mode={draft.permissionMode}
+            className={draft.permissionMode === "ask" ? "text-muted-foreground" : undefined}
+          />
           <Select
             items={permissionModeItems}
             value={draft.permissionMode}

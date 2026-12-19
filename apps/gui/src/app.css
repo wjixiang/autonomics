@@ -70,7 +70,7 @@
    elevation shadows. ── */
 :root {
   --tab-header-height: 40px;
-  --agent-content-max-width: 56rem;
+  --content-max-width: 56rem;
   --background: #ffffff;
   --foreground: #24292f;
   --muted: #f6f8fa;
@@ -512,7 +512,7 @@ body {
 /* ── agent composer CodeMirror input ── */
 .agent-content-width {
   width: 100%;
-  max-width: var(--agent-content-max-width);
+  max-width: var(--content-max-width);
   margin-inline: auto;
 }
 

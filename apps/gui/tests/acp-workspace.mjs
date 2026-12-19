@@ -632,10 +632,15 @@ try {
   assert.equal(await sessionView.getByTestId('composer-effort-label').textContent(), '高');
   await changeLanguage('en');
 
-  // Composer permission pill switches the session's permission policy in place.
+  // Composer permission pill switches the session's permission policy in place
+  // and updates its icon to distinguish each permission mode.
   const permissionPill = sessionView.getByRole('button', { name: 'Permissions', exact: true });
   assert.equal(await permissionPill.getByTestId('composer-permission-label').textContent(), 'Ask every time');
+  assert.equal(await permissionPill.getAttribute('data-permission-mode'), 'ask');
+  await permissionPill.locator('svg.lucide-shield-question-mark').waitFor();
   await permissionPill.click();
+  await page.locator('[data-permission-option="auto_allow_workspace"] svg.lucide-shield-check').waitFor();
+  await page.locator('[data-permission-option="auto_allow_all"] svg.lucide-shield-off').waitFor();
   await page.locator('[data-permission-option="auto_allow_workspace"]').click();
   assert.deepEqual(
     calls.find((c) => c.method === 'PATCH' && c.path === '/acp/sessions/sess-1')?.body,
@@ -644,6 +649,16 @@ try {
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-testid="composer-permission-label"]')?.textContent === 'Auto-allow workspace',
   );
+  assert.equal(await permissionPill.getAttribute('data-permission-mode'), 'auto_allow_workspace');
+  await permissionPill.locator('svg.lucide-shield-check').waitFor();
+
+  await permissionPill.click();
+  await page.locator('[data-permission-option="auto_allow_all"]').click();
+  await page.waitForFunction(
+    () => document.querySelector('[data-acp-session="sess-1"] [data-testid="composer-permission-label"]')?.textContent === 'Auto-allow all',
+  );
+  assert.equal(await permissionPill.getAttribute('data-permission-mode'), 'auto_allow_all');
+  await permissionPill.locator('svg.lucide-shield-off').waitFor();
 
   await sessionView.getByRole('button', { name: 'Allow once' }).click();
   assert.deepEqual(

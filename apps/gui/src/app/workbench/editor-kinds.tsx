@@ -809,6 +809,19 @@ export function registerWorkbenchEditorKinds(): void {
     closeSession: (sessionId) => {
       closeEditor(`acp-session:${editorKey({ sessionId })}`);
     },
+    isSessionActive: (sessionId) => {
+      const id = `acp-session:${editorKey({ sessionId })}`;
+      const { groups } = getWorkbenchState();
+      return allGroups(groups).some(
+        ([groupId, group]) => groupId === groups.active && group.activeId === id,
+      );
+    },
+    isSessionOpen: (sessionId) => {
+      const id = `acp-session:${editorKey({ sessionId })}`;
+      return allGroups(getWorkbenchState().groups).some(([, group]) =>
+        group.editors.some((editor) => editor.id === id),
+      );
+    },
   });
 
   registerEditorKind({

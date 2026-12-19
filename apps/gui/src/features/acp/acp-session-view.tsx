@@ -38,6 +38,7 @@ import {
   deleteAcpQueuedPrompt,
   discoverAcpSessionCommands,
   ensureAcpLoaded,
+  isAcpSessionWorking,
   loadAcpSessionDetail,
   openAcpSessionTab,
   reorderAcpQueuedPrompts,
@@ -50,6 +51,7 @@ import { fetchAcpWorkspaceFiles, searchAcpWorkspaceFiles } from "./acp-workspace
 import { isFileLink } from "@/lib/file-links";
 import { resolveAcpFileLink } from "./acp-file-links";
 import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
+import { PermissionModeIcon } from "./acp-permission-icon";
 import type { PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
@@ -655,11 +657,16 @@ export function AcpSessionBody({
         );
       }}
       showEffort={Boolean(effort)}
-      permission={detail.selection_only ? undefined : { value: detail.permission_mode, label: t(`permissions.${detail.permission_mode}`) }}
+      permission={detail.selection_only ? undefined : {
+        value: detail.permission_mode,
+        label: t(`permissions.${detail.permission_mode}`),
+        icon: <PermissionModeIcon mode={detail.permission_mode} />,
+      }}
       permissionOptions={detail.selection_only ? [] : PERMISSION_MODES.map((mode) => ({
         value: mode,
         label: t(`permissions.${mode}`),
         description: t(PERMISSION_DESCRIPTION_KEYS[mode]),
+        icon: <PermissionModeIcon mode={mode} />,
       }))}
       onChangePermission={async (id, value) => {
         try {
@@ -905,14 +912,65 @@ export function AcpSessionView(props: {
   );
 }
 
-/** Reactive harness icon for an `acp-session` workbench editor tab. */
+/** Reactive harness icon for an `acp-session` workbench editor tab.
+ *  Wraps the brand icon in a spinning ring while the session is actively working. */
 export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
   const acp = useAcpState();
+  useEffect(() => {
+    ensureAcpLoaded();
+  }, []);
   const session =
     acp.details[sessionId] ?? acp.sessions.find((item) => item.id === sessionId);
-  if (!session) {
-    return <AcpAgentIcon name="ACP" variant="inline" size={14} custom />;
-  }
-  const icon = resolveHarnessIconProps(session, acp.harnesses);
-  return <AcpAgentIcon {...icon} variant="inline" size={14} />;
+  const streaming = Boolean(acp.streaming[sessionId]);
+  const sending = Boolean(
+    acp.pendingPrompts[sessionId]?.some((item) => item.status === "sending"),
+  );
+  const working = isAcpSessionWorking(session?.status, { streaming, sending });
+  const glyphSize = working ? 10 : 14;
+  const iconNode = session ? (
+    <AcpAgentIcon
+      {...resolveHarnessIconProps(session, acp.harnesses)}
+      variant="inline"
+      size={glyphSize}
+    />
+  ) : (
+    <AcpAgentIcon name="ACP" variant="inline" size={glyphSize} custom />
+  );
+
+  return (
+    <span
+      aria-hidden="true"
+      data-acp-tab-icon={sessionId}
+      data-acp-working={working ? "true" : "false"}
+      className="relative inline-flex size-[18px] shrink-0 items-center justify-center"
+    >
+      {working && (
+        <svg
+          viewBox="0 0 18 18"
+          width={18}
+          height={18}
+          fill="none"
+          aria-hidden="true"
+          data-acp-tab-spinner=""
+          className="pointer-events-none absolute inset-0 animate-spin text-primary motion-reduce:animate-none"
+        >
+          <circle
+            cx="9"
+            cy="9"
+            r="8"
+            stroke="currentColor"
+            strokeOpacity="0.22"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M9 1a8 8 0 0 1 8 8"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+      {iconNode}
+    </span>
+  );
 }

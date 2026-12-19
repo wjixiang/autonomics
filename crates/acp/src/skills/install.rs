@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AcpError, Result};
 
+pub mod managed;
 pub(crate) mod system;
 
 use super::discovery::is_skill_staging_entry_name;
@@ -233,6 +234,11 @@ impl SkillScope {
 pub enum SkillInstallSource {
     /// A versioned package shipped with Autonomics.
     System { id: String, version: String },
+    /// A scanned skill transferred to Autonomics' managed store.
+    Adopted {
+        #[cfg_attr(feature = "schema", schema(value_type = String))]
+        former_path: PathBuf,
+    },
     /// A folder holding a `SKILL.md`.
     LocalDir {
         #[cfg_attr(feature = "schema", schema(value_type = String))]
@@ -528,6 +534,8 @@ enum JournalStep {
     Staged { path: PathBuf },
     /// The real tree at `from` was moved aside to `backup`.
     Displaced { from: PathBuf, backup: PathBuf },
+    /// A user's original skill, retained until the adoption commits.
+    AdoptedSource { from: PathBuf, backup: PathBuf },
     /// A link that stood at `path` was removed; nothing can bring it back.
     RemovedLink { path: PathBuf },
     /// A placement `path` was made in `mode`, a tree of `digest` for a copy.
@@ -1297,6 +1305,12 @@ pub async fn install_skill_resolving(
             Some((extracted, None))
         }
         SkillInstallSource::LocalDir { .. } | SkillInstallSource::System { .. } => None,
+        SkillInstallSource::Adopted { .. } => {
+            return Err(invalid(
+                "skill-install-source",
+                "Use the skill adoption endpoint.",
+            ));
+        }
     };
     tokio::task::spawn_blocking(move || {
         let _guard = guard;
@@ -1328,6 +1342,20 @@ fn undo_steps(steps: &[JournalStep], canonical_path: &Path) -> Vec<PathBuf> {
             },
             // Nothing can bring a removed link back.
             JournalStep::RemovedLink { .. } => {}
+            JournalStep::AdoptedSource { from, backup } => {
+                if matches!(inspect_path(from), PathState::Missing)
+                    && std::fs::rename(backup, from).is_ok()
+                {
+                    removed.push(backup.clone());
+                } else if matches!(inspect_path(backup), PathState::Present(_)) {
+                    tracing::warn!(
+                        target: "acp::skills",
+                        original = %from.display(),
+                        backup = %backup.display(),
+                        "The original skill could not be restored and remains in its backup"
+                    );
+                }
+            }
             JournalStep::Displaced { from, backup } => {
                 if matches!(inspect_path(from), PathState::Missing) {
                     if std::fs::rename(backup, from).is_ok() {
@@ -1354,7 +1382,9 @@ fn finalize_steps(journal: &Journal) -> Vec<PathBuf> {
     for step in &journal.steps {
         let leftover = match step {
             JournalStep::Staged { path } | JournalStep::RemovedLink { path } => Some(path),
-            JournalStep::Displaced { backup, .. } => Some(backup),
+            JournalStep::Displaced { backup, .. } | JournalStep::AdoptedSource { backup, .. } => {
+                Some(backup)
+            }
             JournalStep::Placed { .. } => None,
         };
         if let Some(leftover) = leftover
@@ -1770,6 +1800,14 @@ fn install_sync(
         .iter()
         .position(|install| install.name == name && install.destination_identity == identity);
     let previous = existing.map(|index| ledger.installs[index].clone());
+    if previous
+        .as_ref()
+        .is_some_and(|record| matches!(record.source, SkillInstallSource::Adopted { .. }))
+    {
+        return Err(AcpError::Conflict(
+            "Use the managed skill's canonical directory to update its content.".into(),
+        ));
+    }
     let system = matches!(&req.source, SkillInstallSource::System { .. });
     if previous
         .as_ref()
@@ -1954,6 +1992,11 @@ fn uninstall_sync(
     if matches!(record.source, SkillInstallSource::System { .. }) {
         return Err(AcpError::Conflict(
             "Manage bundled skills from the system skill settings.".into(),
+        ));
+    }
+    if matches!(record.source, SkillInstallSource::Adopted { .. }) {
+        return Err(AcpError::Conflict(
+            "This skill owns its original files in the managed store.".into(),
         ));
     }
     let discard = resolution == ConflictResolution::ReplaceAndDiscardLocal;

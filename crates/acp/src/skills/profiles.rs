@@ -687,6 +687,7 @@ mod tests {
 
     fn skill(root_paths: Vec<&str>, kind: SkillSourceKind) -> DiscoveredSkill {
         DiscoveredSkill {
+            canonical_directory_path: None,
             id: String::new(),
             name: "demo-save".into(),
             description: None,

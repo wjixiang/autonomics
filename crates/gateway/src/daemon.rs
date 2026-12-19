@@ -182,7 +182,7 @@ pub async fn run_daemon(
     let acp_storage = acp::AcpStorage::open(&config.acp_db_path)
         .await
         .map_err(|error| DaemonError::Message(format!("open ACP storage: {error}")))?;
-    let acp_manager = acp::AcpManager::with_state_dir(
+    let acp_manager = acp::AcpManager::with_managed_skill_root(
         acp_storage,
         config.data_dir.clone(),
         config.data_dir.join("acp-state"),
@@ -190,6 +190,7 @@ pub async fn run_daemon(
             addr: addr_slot.clone(),
             bearer_token: gateway_token.clone(),
         }),
+        config.state_dir.join("skills"),
     )
     .await
     .map_err(|error| DaemonError::Message(format!("init ACP manager: {error}")))?;

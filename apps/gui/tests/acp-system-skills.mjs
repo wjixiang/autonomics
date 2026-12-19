@@ -48,6 +48,9 @@ try {
   let conflict = true;
   const previews = [];
   const writes = [];
+  const managementWrites = [];
+  const managedPath = "/home/fixture/.autonomics/skills/local-fixture-1";
+  let adopted = null;
   const installedRecord = (state, scope, path) => ({
     name: skillId,
     source: { system: { id: skillId, version: state.version } },
@@ -76,7 +79,8 @@ try {
     if (path === "/acp/skills") return route.fulfill({ json: {
       skills: Array.from({ length: 123 }, (_, index) => {
         const name = `local-fixture-${index + 1}`;
-        return { id: name, name, description: "A local skill", source_label: "User skills",
+        return { id: name, name, description: "A local skill", source_label: "User skills", source_kind: "home",
+          canonical_directory_path: index === 0 && adopted ? managedPath : undefined,
           directory_path: `/skills/${name}`, scope: "global", visible_to: ["pi"] };
       }).concat(global.version ? [{
         id: "discovered-evidence", name: skillId, source_label: "Agent skills home",
@@ -90,7 +94,31 @@ try {
     if (path === "/acp/skills/installed") {
       const entries = [installedRecord(global, { workspace: { cwd: workspace.root_path } }, workspacePath)];
       if (global.version) entries.push(installedRecord(global, "global", globalPath));
+      if (adopted) entries.push(adopted);
       return route.fulfill({ json: entries });
+    }
+    if (path === "/acp/skills/managed/preview") {
+      const input = request.postDataJSON();
+      const source = input.target.kind === "discovered" ? "/skills/local-fixture-1" : null;
+      const links = input.providers.map(provider => ({ path: `/harnesses/${provider}/local-fixture-1`, providers: [provider] }));
+      if (source) links.unshift({ path: source, providers: [] });
+      return route.fulfill({ json: {
+        name: "local-fixture-1", source_path: source, canonical_path: managedPath, links,
+        conflicts: [], revision: adopted ? "managed-1" : null, digest: "fixture-digest",
+      } });
+    }
+    if (path === "/acp/skills/managed/apply") {
+      const input = request.postDataJSON();
+      assert.equal(input.preview.canonical_path, managedPath);
+      managementWrites.push(input);
+      adopted = {
+        name: "local-fixture-1", scope: "global", canonical_path: managedPath, destination_identity: "fixture-home",
+        source: { adopted: { former_path: "/skills/local-fixture-1" } },
+        placements: [...(adopted?.placements ?? []), ...input.providers.map(provider => ({
+          provider, mode: "symlink", skill_path: `/harnesses/${provider}/local-fixture-1`,
+        }))],
+      };
+      return route.fulfill({ json: adopted });
     }
     if (["/acp/presets", "/acp/sessions", "/storage/agents"].includes(path)) {
       return route.fulfill({ json: [] });
@@ -249,6 +277,31 @@ try {
   await preview.waitFor({ state: "hidden" });
   assert.deepEqual(writes[3].harness_ids, ["fixture-codex", "fixture-pi"]);
   assert.equal(await panel.getByText("Installed version 1.0.0").count(), 1);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  await search.fill("local-fixture-1");
+  const external = table.getByRole("row", { name: /\blocal-fixture-1\b/ });
+  await external.getByRole("button", { name: "Take over skill" }).click();
+  const adoption = page.getByTestId("acp-managed-skill-dialog");
+  await adoption.getByRole("checkbox", { name: "codex", exact: true }).click();
+  await adoption.getByRole("button", { name: "Preview changes" }).click();
+  await adoption.getByText(managedPath, { exact: true }).waitFor();
+  await adoption.getByText("/skills/local-fixture-1", { exact: true }).waitFor();
+  await adoption.getByText("/harnesses/codex/local-fixture-1", { exact: true }).waitFor();
+  assert.equal(managementWrites.length, 0);
+  await adoption.getByRole("button", { name: "Take over skill", exact: true }).click();
+  await adoption.waitFor({ state: "hidden" });
+  assert.deepEqual(managementWrites[0].target, { kind: "discovered", id: "local-fixture-1" });
+  await external.getByText("Managed", { exact: true }).waitFor();
+  assert.equal(await external.getByRole("button", { name: "Take over skill" }).count(), 0);
+  await page.getByRole("button", { name: "Manage harness links" }).click();
+  assert.equal(await adoption.getByRole("checkbox", { name: "codex", exact: true }).count(), 0);
+  await adoption.getByRole("checkbox", { name: "claude-code", exact: true }).click();
+  await adoption.getByRole("button", { name: "Preview changes" }).click();
+  await adoption.getByText("/harnesses/claude-code/local-fixture-1", { exact: true }).waitFor();
+  await adoption.getByRole("button", { name: "Create links", exact: true }).click();
+  await adoption.waitFor({ state: "hidden" });
+  assert.deepEqual(managementWrites[1].target, { kind: "managed", name: "local-fixture-1" });
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

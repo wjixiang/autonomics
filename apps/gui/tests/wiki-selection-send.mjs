@@ -733,11 +733,6 @@ try {
   assert.deepEqual(metaPuts.at(-1).alias, ['tomato', '西红柿']);
   assert.equal(metaPuts.at(-1).expected_mtime, metaPuts.at(-2).expected_mtime + 1, 'consecutive inline saves chain updated mtime');
 
-  // The language switcher in the status bar is one button, not a button inside a button.
-  await lone.bringToFront();
-  await lone.getByRole('button', { name: '切换语言', exact: true }).click();
-  await lone.getByRole('menuitem', { name: 'English', exact: true }).waitFor();
-  await lone.keyboard.press('Escape');
   for (const open of context.pages()) {
     assert.deepEqual(await open.evaluate(() => window.__nestedMarkup), [], 'no element nested inside itself');
   }

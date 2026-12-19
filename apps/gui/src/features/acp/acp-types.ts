@@ -748,6 +748,7 @@ export type DiscoveredSkill = {
   root_path: string;
   root_paths: string[];
   directory_path: string;
+  canonical_directory_path?: string;
   skill_file_path: string;
   scope: SkillDiscoveryScope;
   visible_to: string[];
@@ -779,7 +780,7 @@ export type ManagedSkillInstall = {
   name: string;
   scope: InstallSkillScope;
   destination_identity: string;
-  source?: SkillInstallSource | { system: { id: string; version: string } };
+  source?: SkillInstallSource | { system: { id: string; version: string } } | { adopted: { former_path: string } };
   canonical_path: string;
   digest: string;
   installed_at: number;
@@ -789,6 +790,21 @@ export type ManagedSkillInstall = {
     skill_path: string;
     mode: "canonical" | "symlink" | "copy";
   }[];
+};
+
+export type SkillManagementRequest = {
+  target: { kind: "discovered"; id: string } | { kind: "managed"; name: string };
+  providers: string[];
+};
+
+export type SkillManagementPreview = {
+  name: string;
+  source_path: string | null;
+  canonical_path: string;
+  links: { path: string; providers: string[] }[];
+  conflicts: string[];
+  revision: string | null;
+  digest: string;
 };
 
 export type AcpSystemSkill = {

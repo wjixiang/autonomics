@@ -41,6 +41,7 @@ export {
   deleteAcpQueuedPrompt,
   ensureAcpAccountUsageLoaded,
   ensureAcpLoaded,
+  isAcpSessionWorking,
   loadAcpSessionDetail,
   openAcpHarnessesTab,
   openAcpSessionTab,

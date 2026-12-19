@@ -9,7 +9,6 @@ import { AgentStatusIcon, leafName, statusLabel } from "@/features/agent";
 import { AcpUsageStatusSegment } from "@/features/acp";
 import { RssSyncStatus } from "@/features/discovery";
 import { TokenUsageBadge } from "@/features/agent/token-usage";
-import { LanguageSwitcher } from "@/i18n/language-switcher";
 import type { AgentRuntime } from "../runtime-context";
 import { ContextTrayPopover } from "./context-tray-popover";
 import { useActiveEditorContext } from "../active-editor-context";
@@ -46,7 +45,6 @@ export function StatusBar({ runtime }: { runtime: AgentRuntime }) {
         <RssSyncStatus />
         <ContextTrayPopover />
         <AcpUsageStatusSegment />
-        <LanguageSwitcher className="size-4 shrink-0 [&_svg]:size-3" />
       </span>
     </footer>
   );

@@ -43,6 +43,8 @@ import type {
   SkillDiscoveryResult,
   SkillInstallOutcome,
   SkillInstallSource,
+  SkillManagementPreview,
+  SkillManagementRequest,
   SkillProviderView,
   ForkSessionRequest,
   RewindCheckpointStatus,
@@ -532,6 +534,17 @@ export function fetchAcpSkillProviders(): Promise<SkillProviderView[]> {
 
 export function fetchInstalledAcpSkills(): Promise<ManagedSkillInstall[]> {
   return gatewayRequest("GET", "/acp/skills/installed");
+}
+
+export function previewAcpSkillManagement(request: SkillManagementRequest): Promise<SkillManagementPreview> {
+  return gatewayRequest("POST", "/acp/skills/managed/preview", request);
+}
+
+export function applyAcpSkillManagement(
+  request: SkillManagementRequest,
+  preview: SkillManagementPreview,
+): Promise<ManagedSkillInstall> {
+  return gatewayRequest("POST", "/acp/skills/managed/apply", { ...request, preview });
 }
 
 export function fetchAcpSystemSkills(signal?: AbortSignal): Promise<AcpSystemSkill[]> {

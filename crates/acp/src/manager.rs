@@ -56,6 +56,9 @@ use crate::protocol::{
 use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
+use crate::skills::install::managed::{
+    SkillManagement, SkillManagementPreview, SkillManagementRequest, SkillManagementTarget,
+};
 use crate::skills::install::system::{SystemSkillInstall, VerifiedSystemSkill};
 use crate::skills::install::{
     ConflictResolution, InstallSkillRequest, ManagedSkillInstall, SkillInstallOutcome,
@@ -419,6 +422,7 @@ pub struct AcpManager {
     state_dir: PathBuf,
     home_dir: PathBuf,
     skill_env: BTreeMap<String, String>,
+    managed_skill_root: PathBuf,
     mcp: Option<McpEndpointConfig>,
     host_mcp: Arc<HostMcp>,
     relay: Arc<Relay>,
@@ -456,13 +460,25 @@ impl AcpManager {
         state_dir: PathBuf,
         mcp: Option<McpEndpointConfig>,
     ) -> Result<Arc<Self>> {
-        Self::with_state_dir_and_home(
+        let root = state_dir.join("managed-skills");
+        Self::with_managed_skill_root(storage, default_cwd, state_dir, mcp, root).await
+    }
+
+    pub async fn with_managed_skill_root(
+        storage: AcpStorage,
+        default_cwd: PathBuf,
+        state_dir: PathBuf,
+        mcp: Option<McpEndpointConfig>,
+        managed_skill_root: PathBuf,
+    ) -> Result<Arc<Self>> {
+        Self::with_skill_paths(
             storage,
             default_cwd,
             state_dir,
             mcp,
             resolve_home_dir(),
             std::env::vars().collect(),
+            managed_skill_root,
         )
         .await
     }
@@ -475,6 +491,28 @@ impl AcpManager {
         mcp: Option<McpEndpointConfig>,
         home_dir: PathBuf,
         skill_env: BTreeMap<String, String>,
+    ) -> Result<Arc<Self>> {
+        let root = state_dir.join("managed-skills");
+        Self::with_skill_paths(
+            storage,
+            default_cwd,
+            state_dir,
+            mcp,
+            home_dir,
+            skill_env,
+            root,
+        )
+        .await
+    }
+
+    async fn with_skill_paths(
+        storage: AcpStorage,
+        default_cwd: PathBuf,
+        state_dir: PathBuf,
+        mcp: Option<McpEndpointConfig>,
+        home_dir: PathBuf,
+        skill_env: BTreeMap<String, String>,
+        managed_skill_root: PathBuf,
     ) -> Result<Arc<Self>> {
         storage.reset_transient_statuses().await?;
         let storage = Arc::new(storage);
@@ -531,6 +569,7 @@ impl AcpManager {
             state_dir: state_dir.clone(),
             home_dir,
             skill_env,
+            managed_skill_root,
             mcp,
             host_mcp,
             relay,
@@ -4581,6 +4620,63 @@ impl AcpManager {
             .into_iter()
             .filter(|skill| skill.scope.is_global())
             .collect())
+    }
+
+    fn skill_management(&self) -> SkillManagement {
+        SkillManagement {
+            home: self.home_dir.clone(),
+            root: self.managed_skill_root.clone(),
+            ledger_dir: self.state_dir.join("skills"),
+            provider_roots: resolve_environment_skill_provider_roots(
+                &self.home_dir,
+                &self.skill_env,
+            ),
+        }
+    }
+
+    async fn skill_management_source(
+        &self,
+        target: &SkillManagementTarget,
+    ) -> Option<crate::skills::types::DiscoveredSkill> {
+        let SkillManagementTarget::Discovered { id } = target else {
+            return None;
+        };
+        self.scan_skills(None, Vec::new(), Vec::new(), true)
+            .await
+            .skills
+            .into_iter()
+            .find(|skill| &skill.id == id)
+    }
+
+    pub async fn preview_skill_management(
+        &self,
+        request: SkillManagementRequest,
+    ) -> Result<SkillManagementPreview> {
+        let source = self.skill_management_source(&request.target).await;
+        self.skill_management().preview(request, source).await
+    }
+
+    pub async fn apply_skill_management(
+        &self,
+        request: SkillManagementRequest,
+        expected: SkillManagementPreview,
+    ) -> Result<ManagedSkillInstall> {
+        let source = self.skill_management_source(&request.target).await;
+        let guard = self
+            .system_skill_launch_gate
+            .clone()
+            .try_write_owned()
+            .map_err(|_| {
+                AcpError::Conflict(
+                    "Wait for ACP session startup or the current skill change to finish.".into(),
+                )
+            })?;
+        let record = self
+            .skill_management()
+            .apply(request, source, expected, guard)
+            .await?;
+        self.emit_skills_changed();
+        Ok(record)
     }
 
     /// Transactionally install a skill into the canonical root and target

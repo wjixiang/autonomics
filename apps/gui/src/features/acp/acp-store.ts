@@ -7,6 +7,8 @@
  */
 
 import { useSyncExternalStore } from "react";
+import i18next from "i18next";
+import { toast } from "sonner";
 import {
   deleteAcpQueuedPromptApi,
   fetchAcpAccountUsage,
@@ -102,8 +104,89 @@ let nextLocalErrorId = -1000;
 let nextPendingPromptSeq = 1;
 const promptSendChains = new Map<string, Promise<unknown>>();
 
+type PendingTurnCompletion = {
+  turnId: string;
+  stopReason: string;
+  error?: string | null;
+};
+
+const pendingTurnCompletions = new Map<string, PendingTurnCompletion>();
+const notifiedTurnIds = new Set<string>();
+const MAX_NOTIFIED_TURN_IDS = 200;
+
 function isTerminalSessionStatus(status: SessionStatus): boolean {
   return status === "idle" || status === "stopped" || status === "error";
+}
+
+export function isAcpSessionWorking(
+  status: SessionStatus | undefined,
+  options?: { streaming?: boolean; sending?: boolean },
+): boolean {
+  if (status === "running" || status === "starting") return true;
+  if (status === "waiting_permission") return false;
+  return Boolean(options?.streaming || options?.sending);
+}
+
+function rememberNotifiedTurn(key: string): boolean {
+  if (notifiedTurnIds.has(key)) return false;
+  notifiedTurnIds.add(key);
+  if (notifiedTurnIds.size > MAX_NOTIFIED_TURN_IDS) {
+    const oldest = notifiedTurnIds.values().next().value;
+    if (oldest !== undefined) notifiedTurnIds.delete(oldest);
+  }
+  return true;
+}
+
+function truncateToastDetail(text: string, max = 160): string {
+  const compact = text.replace(/\s+/g, " ").trim();
+  return compact.length > max ? `${compact.slice(0, max - 1)}…` : compact;
+}
+
+function notifyAcpTurnCompleted(
+  sessionId: string,
+  completion: PendingTurnCompletion,
+): void {
+  const dedupeKey = `${sessionId}:${completion.turnId}`;
+  if (!rememberNotifiedTurn(dedupeKey)) return;
+
+  const session =
+    state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
+  if (session?.selection_only && !openers?.isSessionOpen?.(sessionId)) return;
+
+  const normalizedReason = completion.stopReason.trim().toLowerCase();
+  const errorText = completion.error?.trim() || "";
+  const failed = Boolean(errorText) || normalizedReason === "error";
+  if (!failed && (normalizedReason === "cancelled" || normalizedReason === "canceled")) {
+    return;
+  }
+
+  const title =
+    session?.title?.trim() || i18next.t("workbench:editorKinds.acpSession");
+  const isActive = openers?.isSessionActive?.(sessionId) ?? false;
+  const action = isActive
+    ? undefined
+    : {
+        label: i18next.t("acp:session.taskCompletedAction"),
+        onClick: () => openAcpSessionTab(sessionId, title),
+      };
+
+  if (failed) {
+    toast.error(i18next.t("acp:session.taskFailedToast", { title }), {
+      description: errorText ? truncateToastDetail(errorText) : undefined,
+      action,
+    });
+    return;
+  }
+
+  const harnessName = session?.harness_name?.trim() || "";
+  const description =
+    harnessName && !title.toLowerCase().includes(harnessName.toLowerCase())
+      ? harnessName
+      : undefined;
+  toast.success(i18next.t("acp:session.taskCompletedToast", { title }), {
+    description,
+    action,
+  });
 }
 
 function withoutStreaming(
@@ -388,6 +471,8 @@ type AcpOpeners = {
   openHarnesses: () => void;
   openUsage?: () => void;
   closeSession: (sessionId: string) => void;
+  isSessionActive?: (sessionId: string) => boolean;
+  isSessionOpen?: (sessionId: string) => boolean;
 };
 
 let openers: AcpOpeners | null = null;
@@ -767,9 +852,19 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         ? withoutStreaming(state.streaming, summary.id)
         : state.streaming;
       emit({ sessions, details, streaming });
+      if (isTerminalSessionStatus(summary.status)) {
+        const completed = pendingTurnCompletions.get(summary.id);
+        if (completed) {
+          pendingTurnCompletions.delete(summary.id);
+          notifyAcpTurnCompleted(summary.id, completed);
+        }
+      } else {
+        pendingTurnCompletions.delete(summary.id);
+      }
       return;
     }
     case "session_deleted": {
+      pendingTurnCompletions.delete(event.session_id);
       suggestionRevisions.delete(event.session_id);
       questionRevisions.delete(event.session_id);
       const sessions = state.sessions.filter((s) => s.id !== event.session_id);
@@ -787,6 +882,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       return;
     }
     case "session_rewound": {
+      pendingTurnCompletions.delete(event.session_id);
       suggestionRevisions.set(event.session_id, state.revision + 1);
       questionRevisions.set(event.session_id, state.revision + 1);
       const detail = event.detail;
@@ -821,6 +917,10 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       let nextPendingPrompts = state.pendingPrompts;
       if (event.event.kind === "user_prompt" && event.event.turn_id) {
         const turnId = event.event.turn_id;
+        const pendingCompletion = pendingTurnCompletions.get(event.session_id);
+        if (pendingCompletion && pendingCompletion.turnId !== turnId) {
+          pendingTurnCompletions.delete(event.session_id);
+        }
         if (nextQueuedPrompts?.some((item) => item.id === turnId)) {
           nextQueuedPrompts = nextQueuedPrompts.filter((item) => item.id !== turnId);
         }
@@ -1097,6 +1197,21 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         else delete nextPendingPrompts[event.session_id];
       }
       emit({ streaming, pendingPrompts: nextPendingPrompts });
+      const completion: PendingTurnCompletion = {
+        turnId: event.turn_id,
+        stopReason: event.stop_reason,
+        error: event.error,
+      };
+      const status = knownSessionStatus(event.session_id);
+      const hasQueued =
+        (state.details[event.session_id]?.queued_prompts?.length ?? 0) > 0 ||
+        (state.pendingPrompts[event.session_id]?.length ?? 0) > 0;
+      if ((!status || isTerminalSessionStatus(status)) && !hasQueued) {
+        pendingTurnCompletions.delete(event.session_id);
+        notifyAcpTurnCompleted(event.session_id, completion);
+      } else {
+        pendingTurnCompletions.set(event.session_id, completion);
+      }
       return;
     }
     case "queue_updated": {

@@ -110,6 +110,8 @@ use crate::proto::*;
         acp_routes::set_mode,
         acp_routes::set_model,
         acp_mcp_skills::list_system_skills,
+        acp_mcp_skills::preview_skill_management,
+        acp_mcp_skills::apply_skill_management,
         acp_mcp_skills::list_global_system_skills,
         acp_mcp_skills::apply_global_system_skill,
         acp_mcp_skills::preview_system_skill,

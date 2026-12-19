@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Folder, GitBranch, Package, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
+import { Folder, FolderInput, GitBranch, Link2, Package, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import {
 } from "./acp-api";
 import { useAcpState } from "./acp-store";
 import { AcpBundledSkillSettings } from "./acp-bundled-skill-settings";
+import { AcpManagedSkillDialog, type ManagedSkillSelection } from "./acp-managed-skill-dialog";
 import type {
   AcpSystemSkill,
   ManagedSkillInstall,
@@ -38,6 +39,7 @@ export function AcpSkillsPanel() {
   const [providers, setProviders] = useState<SkillProviderView[]>([]);
   const [catalog, setCatalog] = useState<AcpSystemSkill[]>([]);
   const [selectedSkill, setSelectedSkill] = useState<AcpSystemSkill | null>(null);
+  const [managedSelection, setManagedSelection] = useState<ManagedSkillSelection | null>(null);
   const [installed, setInstalled] = useState<ManagedSkillInstall[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -110,7 +112,7 @@ export function AcpSkillsPanel() {
       bundledInstalls.set(id, install);
     }
     for (const skill of result?.skills ?? []) {
-      const id = bundledPaths.get(skill.directory_path);
+      const id = bundledPaths.get(skill.directory_path) ?? bundledPaths.get(skill.canonical_directory_path ?? "");
       const install = id && bundledInstalls.get(id);
       if (install) skill.visible_to.forEach(provider => install.visibleTo.add(provider));
     }
@@ -118,7 +120,8 @@ export function AcpSkillsPanel() {
   }, [catalog, installed, result]);
 
   const filteredSkills = useMemo(() => {
-    const items = (result?.skills ?? []).filter(skill => skill.scope === "global" && !bundledPaths.has(skill.directory_path));
+    const items = (result?.skills ?? []).filter(skill => skill.scope === "global"
+      && !bundledPaths.has(skill.directory_path) && !bundledPaths.has(skill.canonical_directory_path ?? ""));
     const needle = query.trim().toLowerCase();
     if (!needle) return items;
     return items.filter(
@@ -143,6 +146,7 @@ export function AcpSkillsPanel() {
       visibleTo: install ? [...install.visibleTo] : [],
       managed: Boolean(install),
       bundled: skill,
+      adoptionId: null,
     };
   }).filter(row => row.name.toLowerCase().includes(needle) || bundledLabel.toLowerCase().includes(needle)
     || row.visibleTo.some(provider => provider.toLowerCase().includes(needle)));
@@ -150,16 +154,20 @@ export function AcpSkillsPanel() {
 
   const rows = [
     ...bundledMatches,
-    ...filteredSkills.map(skill => ({
-      key: `discovered:${skill.id}`,
-      name: skill.name,
-      description: skill.description,
-      source: skill.source_label,
-      sourcePaths: [skill.directory_path],
-      visibleTo: skill.visible_to,
-      managed: managedPaths.has(skill.directory_path),
-      bundled: null,
-    })),
+    ...filteredSkills.map(skill => {
+      const managed = managedPaths.has(skill.directory_path) || managedPaths.has(skill.canonical_directory_path ?? "");
+      return {
+        key: `discovered:${skill.id}`,
+        name: skill.name,
+        description: skill.description,
+        source: skill.source_label,
+        sourcePaths: [skill.directory_path],
+        visibleTo: skill.visible_to,
+        managed,
+        bundled: null,
+        adoptionId: skill.source_kind === "home" && !managed ? skill.id : null,
+      };
+    }),
   ];
   const pageCount = Math.max(1, Math.ceil(rows.length / SKILLS_PER_PAGE));
   const currentPage = Math.min(page, pageCount - 1);
@@ -366,6 +374,15 @@ export function AcpSkillsPanel() {
         )}
       </Dialog>
 
+      {managedSelection && (
+        <AcpManagedSkillDialog selection={managedSelection} providers={providers}
+          onClose={() => setManagedSelection(null)}
+          onApplied={() => {
+            setManagedSelection(null);
+            void load(true);
+          }} />
+      )}
+
       {/* Managed Installs */}
       {managedExternal.length > 0 && (
         <section className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
@@ -384,7 +401,21 @@ export function AcpSkillsPanel() {
                       {entry.canonical_path}
                     </div>
                   </div>
-                  {!(entry.source && "system" in entry.source) && (
+                  {entry.source && "adopted" in entry.source ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setManagedSelection({
+                        name: entry.name,
+                        target: { kind: "managed", name: entry.name },
+                        installedProviders: entry.placements.map(placement => placement.provider),
+                      })}
+                    >
+                      <Link2 className="size-3" />
+                      {t("skills.adoption.manageLinks")}
+                    </Button>
+                  ) : (
                     <Button
                       type="button"
                       size="xs"
@@ -425,7 +456,7 @@ export function AcpSkillsPanel() {
                   </TableCell>
                 </TableRow>
               )}
-              {visibleRows.map(({ key, name, description, source, sourcePaths, visibleTo, managed, bundled }) => (
+              {visibleRows.map(({ key, name, description, source, sourcePaths, visibleTo, managed, bundled, adoptionId }) => (
                 <TableRow key={key}>
                   <TableCell className="min-w-40 whitespace-normal">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -468,6 +499,19 @@ export function AcpSkillsPanel() {
                           onClick={() => setSelectedSkill(bundled)}
                         >
                           <Settings2 className="size-3.5" />
+                        </Button>
+                      )}
+                      {adoptionId && (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          aria-label={t("skills.adoption.adopt")}
+                          title={t("skills.adoption.adopt")}
+                          onClick={() => setManagedSelection({ name, target: { kind: "discovered", id: adoptionId } })}
+                        >
+                          <FolderInput className="size-3.5" />
                         </Button>
                       )}
                     </div>

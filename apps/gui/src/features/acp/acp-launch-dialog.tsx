@@ -8,9 +8,6 @@ import {
   Plug,
   Search,
   Settings2,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -27,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { createAcpSession } from "./acp-api";
 import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 import { AcpAgentIcon } from "./acp-agent-icon";
+import { PermissionModeIcon } from "./acp-permission-icon";
 import {
   cacheAcpSessionDetail,
   ensureAcpLoaded,
@@ -48,11 +46,6 @@ const PERMISSION_MODES: PermissionMode[] = [
   "auto_allow_workspace",
   "auto_allow_all",
 ];
-const PERMISSION_ICONS: Record<PermissionMode, typeof ShieldAlert> = {
-  ask: ShieldAlert,
-  auto_allow_workspace: ShieldCheck,
-  auto_allow_all: ShieldOff,
-};
 const PERMISSION_DESCRIPTION_KEYS: Record<PermissionMode, string> = {
   ask: "permissions.askDesc",
   auto_allow_workspace: "permissions.autoAllowWorkspaceDesc",
@@ -232,7 +225,6 @@ export function NewAcpSessionDialog(props: {
     );
   }, [enabledHarnesses, railQuery]);
 
-  const PermissionIcon = PERMISSION_ICONS[permissionMode];
   const canCreate = Boolean(harness) && !creating;
   const hasPrompt = prompt.trim().length > 0;
 
@@ -378,7 +370,7 @@ export function NewAcpSessionDialog(props: {
                 title={t("newSessionDialog.options.permission")}
                 onClick={() => togglePanel("permission")}
               >
-                <PermissionIcon />
+                <PermissionModeIcon mode={permissionMode} />
                 <span className={cn("max-w-32 truncate", panel === "permission" && "text-foreground")}>
                   {t(`permissions.${permissionMode}`)}
                 </span>
@@ -426,20 +418,17 @@ export function NewAcpSessionDialog(props: {
 
             {panel === "permission" && (
               <div role="radiogroup" aria-label={t("newSessionDialog.options.permission")} className="grid gap-0.5">
-                {PERMISSION_MODES.map((mode) => {
-                  const Icon = PERMISSION_ICONS[mode];
-                  return (
-                    <ChoiceRow
-                      key={mode}
-                      checked={permissionMode === mode}
-                      onSelect={() => { setPermissionMode(mode); setPanel(null); }}
-                      icon={<Icon />}
-                      label={t(`permissions.${mode}`)}
-                      description={t(PERMISSION_DESCRIPTION_KEYS[mode])}
-                      testId={`permission:${mode}`}
-                    />
-                  );
-                })}
+                {PERMISSION_MODES.map((mode) => (
+                  <ChoiceRow
+                    key={mode}
+                    checked={permissionMode === mode}
+                    onSelect={() => { setPermissionMode(mode); setPanel(null); }}
+                    icon={<PermissionModeIcon mode={mode} />}
+                    label={t(`permissions.${mode}`)}
+                    description={t(PERMISSION_DESCRIPTION_KEYS[mode])}
+                    testId={`permission:${mode}`}
+                  />
+                ))}
               </div>
             )}
 
