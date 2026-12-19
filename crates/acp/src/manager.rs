@@ -3255,25 +3255,29 @@ impl AcpManager {
             } else {
                 let call_fut = live.process.rpc.call("session/prompt", params, None);
                 tokio::pin!(call_fut);
-                tokio::select! {
-                    // Poll the prompt first so its frame always precedes a
-                    // cancellation sent during this small startup window.
-                    biased;
-                    res = &mut call_fut => res,
-                    _ = cancel.cancelled() => {
-                        self.cancel_turn_permissions(&live, &turn_id).await;
-                        let _ = live.process.rpc.notify(
-                            "session/cancel",
-                            json!({ "sessionId": live.external_session_id }),
-                        );
-                        match tokio::time::timeout(CANCEL_TIMEOUT, &mut call_fut).await {
-                            Ok(res) => res,
-                            Err(_) => {
-                                cancel_timed_out = true;
-                                Err(AcpError::Cancelled)
+                // Enqueue the prompt before observing cancellation. Once it
+                // is in flight, prioritize cancellation even if denying a
+                // pending permission made the prompt response ready too.
+                match futures::poll!(&mut call_fut) {
+                    std::task::Poll::Ready(res) => res,
+                    std::task::Poll::Pending => tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            let _ = live.process.rpc.notify(
+                                "session/cancel",
+                                json!({ "sessionId": live.external_session_id }),
+                            );
+                            self.cancel_turn_permissions(&live, &turn_id).await;
+                            match tokio::time::timeout(CANCEL_TIMEOUT, &mut call_fut).await {
+                                Ok(res) => res,
+                                Err(_) => {
+                                    cancel_timed_out = true;
+                                    Err(AcpError::Cancelled)
+                                }
                             }
                         }
-                    }
+                        res = &mut call_fut => res,
+                    },
                 }
             };
 
@@ -3573,22 +3577,26 @@ impl AcpManager {
                 continue;
             }
 
-            if drop_live {
-                if cancel_timed_out {
-                    live.process.shutdown(None, false).await;
-                }
+            if cancel_timed_out {
+                live.process.shutdown(None, false).await;
+            }
+            {
+                // A concurrent stop may have removed this process already.
+                // Only the registered process can commit its final status.
                 let mut sessions = self.live.write().await;
                 if sessions
                     .get(&session_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &live))
                 {
-                    sessions.remove(&session_id);
+                    let _ = self
+                        .storage
+                        .update_session_status(&session_id, next_status, error_msg.as_deref())
+                        .await;
+                    if drop_live {
+                        sessions.remove(&session_id);
+                    }
                 }
             }
-            let _ = self
-                .storage
-                .update_session_status(&session_id, next_status, error_msg.as_deref())
-                .await;
             self.emit_session_summary(&session_id).await;
             break;
         }
@@ -8989,6 +8997,72 @@ done
         let detail = manager.get_session(&sid).await.unwrap();
         assert!(detail.prompt_suggestion.is_none());
         assert!(detail.pending_permissions.is_empty());
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_during_permission_wait_reaches_the_agent() {
+        let script = r#"
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-cancel"}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"ext-cancel","toolCall":{"toolCallId":"tc-1","title":"Waiting for approval","kind":"read"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}'
+            while read -r line; do
+                case "$line" in
+                    *'"id":99'*'"outcome":"cancelled"'*)
+                        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+                        ;;
+                    *'"method":"session/cancel"'*'"sessionId":"ext-cancel"'*)
+                        printf '%s' "$line" > "$ACP_TEST_CAPTURE"
+                        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cancel","update":{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"Cancel received"}]}]}}}'
+                        ;;
+                esac
+            done
+        "#;
+        let (dir, manager, sid) = capturing_manager(script.into()).await;
+        let mut events = manager.subscribe();
+        let tracked = manager
+            .send_prompt_tracked(&sid, "Start work".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(
+                events.recv().await.unwrap(),
+                AcpGatewayEvent::PermissionRequested { .. }
+            ) {}
+        })
+        .await
+        .unwrap();
+
+        manager.cancel_turn(&sid).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), tracked.outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .stop_reason,
+            "cancelled"
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(
+                events.recv().await.unwrap(),
+                AcpGatewayEvent::PromptSuggestionUpdated { suggestion: Some(text), .. }
+                    if text == "Cancel received"
+            ) {}
+        })
+        .await
+        .unwrap();
+        assert!(dir.path().join("prompt.json").is_file());
+        assert!(
+            manager
+                .get_session(&sid)
+                .await
+                .unwrap()
+                .pending_permissions
+                .is_empty()
+        );
         manager.stop_session(&sid).await.unwrap();
     }
 
