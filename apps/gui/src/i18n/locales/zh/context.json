@@ -57,7 +57,8 @@
   "browser": {
     "addressPlaceholder": "搜索或输入网址",
     "reload": "刷新",
-    "stopLoading": "停止加载"
+    "stopLoading": "停止加载",
+    "newTab": "新建浏览器标签页"
   },
   "assistant": {
     "rewriteBackend": "改写方式",

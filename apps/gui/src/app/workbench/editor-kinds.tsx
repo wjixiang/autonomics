@@ -17,6 +17,7 @@ import {
   Database,
   FilePlus2,
   FileText,
+  Globe,
   Library,
   Network,
   NotebookText,
@@ -32,7 +33,7 @@ import { AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, open
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
-import { BrowserPane } from "@/features/browser";
+import { BrowserPane, BrowserTabIcon, clearBrowserTabFavicon } from "@/features/browser";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
@@ -66,9 +67,11 @@ import { WikiLocalGraph } from "./wiki-local-graph";
 import {
   activateEditorById,
   allGroups,
+  browserTabId,
   closeEditor,
   editorKey,
   getWorkbenchState,
+  openBrowserTab,
   openConfigEditor,
   openEditor,
   openWikiEntryEditor,
@@ -76,6 +79,7 @@ import {
   patchEditorState,
   pruneUnknownEditors,
   useWorkbenchState,
+  type BrowserEditorState,
   type WikiEntryEditorState,
 } from "./workbench-store";
 
@@ -541,6 +545,34 @@ function DataLakeEditorBody({ editor }: EditorContext) {
   );
 }
 
+function BrowserEditorBody({ editor }: EditorContext) {
+  const tabId = browserTabId(editor);
+  const savedUrl = (editor.state as BrowserEditorState | null)?.url ?? "";
+  return (
+    <BrowserPane
+      key={tabId}
+      tabId={tabId}
+      initialUrl={savedUrl}
+      onNewTab={() => openBrowserTab({ sourceTabId: tabId })}
+    />
+  );
+}
+
+function browserTabTitle(editor: EditorContext["editor"]): string {
+  const state = editor.state as BrowserEditorState | null;
+  if (state?.title?.trim()) return state.title.trim();
+  if (state?.url) {
+    const parsed = URL.parse(state.url);
+    if (parsed?.host) return parsed.host;
+  }
+  return i18n.t("workbench:views.browser");
+}
+
+function browserTabName(editor: EditorContext["editor"]): string {
+  const state = editor.state as BrowserEditorState | null;
+  return state?.url || browserTabTitle(editor);
+}
+
 // ---------------------------------------------------------------------------
 // Registration + bridges
 // ---------------------------------------------------------------------------
@@ -554,11 +586,16 @@ export function registerWorkbenchEditorKinds(): void {
 
   registerEditorKind({
     kind: "browser",
-    title: () => "Browser",
-    body: BrowserPane,
+    title: browserTabTitle,
+    name: browserTabName,
+    icon: () => Globe,
+    renderIcon: (editor) => <BrowserTabIcon tabId={browserTabId(editor)} />,
+    body: BrowserEditorBody,
     mount: "ephemeral",
-    onClose: () => {
-      void window.autonomicsBrowser?.command("close").catch(console.error);
+    onClose: (editor) => {
+      const tabId = browserTabId(editor);
+      clearBrowserTabFavicon(tabId);
+      void window.autonomicsBrowser?.command(tabId, "close").catch(console.error);
     },
   });
 

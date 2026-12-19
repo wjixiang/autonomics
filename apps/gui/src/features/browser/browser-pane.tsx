@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, LoaderCircle, Plus, RotateCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
 import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
 import { readBrowserPreferences, resolveBrowserInput } from "./browser-preferences";
+import { setBrowserTabFavicon } from "./browser-tab-icon";
 
-type BrowserState = {
+export type BrowserState = {
   url: string;
   title: string;
+  favicon?: string;
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   error: string;
   sharedAgent: string | null;
+};
+
+export type BrowserOpenRequest = {
+  tabId?: string;
+  url?: string;
+  activate?: boolean;
+  sourceTabId?: string | null;
 };
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -32,23 +41,33 @@ type PageSelection = {
 declare global {
   interface Window {
     autonomicsBrowser?: {
-      setBounds(bounds: Bounds | null): void;
+      setBounds(tabId: string, bounds: Bounds | null): void;
       setTheme?(mode: ThemeMode): void;
-      command(action: Action, address?: string | null): Promise<BrowserState>;
-      subscribe(listener: (state: BrowserState) => void): () => void;
-      selection(): Promise<PageSelection | null>;
-      onOpen(listener: () => void): () => void;
-      onSelectionOpened(listener: (selection: PageSelection) => void): () => void;
+      command(tabId: string, action: Action, address?: string | null): Promise<BrowserState>;
+      subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
+      selection(tabId: string): Promise<PageSelection | null>;
+      onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
+      onSelectionOpened(listener: (tabId: string, selection: PageSelection) => void): () => void;
     };
   }
 }
 
-export function BrowserPane() {
+export function BrowserPane({
+  tabId,
+  initialUrl = "",
+  onNewTab,
+}: {
+  tabId: string;
+  initialUrl?: string;
+  onNewTab?: () => void;
+}) {
   const { t } = useTranslation("context");
   const bridge = window.autonomicsBrowser;
   const viewport = useRef<HTMLDivElement>(null);
+  const initialUrlRef = useRef(initialUrl);
+  initialUrlRef.current = initialUrl;
   const [state, setState] = useState<BrowserState>();
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(initialUrl);
   const [commandError, setCommandError] = useState("");
   const [selectionPreview, setSelectionPreview] = useState<{ url: string; src: string } | null>(null);
   const url = state?.url;
@@ -74,29 +93,40 @@ export function BrowserPane() {
 
   useEffect(() => {
     const owner = viewport.current;
-    const unsubscribe = bridge?.onSelectionOpened(openPageSelection);
+    const unsubscribe = bridge?.onSelectionOpened((incomingTabId, selection) => {
+      if (incomingTabId === tabId) openPageSelection(selection);
+    });
     return () => {
       unsubscribe?.();
       if (owner) clearSelectionAssistant(owner);
     };
-  }, [bridge, openPageSelection]);
+  }, [bridge, openPageSelection, tabId]);
 
   useEffect(() => {
     if (!bridge) return;
     let active = true;
-    const update = (next: BrowserState) => { if (active) setState(next); };
-    const unsubscribe = bridge.subscribe(update);
-    const { homePage } = readBrowserPreferences();
-    void (homePage ? bridge.command("start", homePage) : bridge.command("state")).then(update, (error: Error) => {
+    const update = (next: BrowserState) => {
+      if (!active) return;
+      setState(next);
+      setBrowserTabFavicon(tabId, next.favicon);
+    };
+    const unsubscribe = bridge.subscribe((incomingTabId, next) => {
+      if (incomingTabId === tabId) update(next);
+    });
+    const targetUrl = initialUrlRef.current || readBrowserPreferences().homePage;
+    void (targetUrl ? bridge.command(tabId, "start", targetUrl) : bridge.command(tabId, "state")).then(update, (error: Error) => {
       if (active) setCommandError(error.message);
     });
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [bridge]);
+  }, [bridge, tabId]);
 
-  useEffect(() => { if (url !== undefined) setAddress(url); }, [url]);
+  useEffect(() => {
+    if (url) setAddress(url);
+    else if (url === "" && !state?.loading) setAddress("");
+  }, [url, state?.loading]);
 
   useEffect(() => {
     if (!bridge || !url || !viewport.current) return;
@@ -122,7 +152,7 @@ export function BrowserPane() {
       const bounds = visible ? { x, y, width, height } : null;
       const signature = JSON.stringify(bounds);
       if (signature !== previous) {
-        bridge.setBounds(bounds);
+        bridge.setBounds(tabId, bounds);
         previous = signature;
       }
       frame = requestAnimationFrame(sync);
@@ -130,13 +160,13 @@ export function BrowserPane() {
     sync();
     return () => {
       cancelAnimationFrame(frame);
-      bridge.setBounds(null);
+      bridge.setBounds(tabId, null);
     };
-  }, [bridge, url]);
+  }, [bridge, tabId, url]);
 
   function run(action: Action, target?: string | null) {
     setCommandError("");
-    void bridge?.command(action, target).then(setState, (error: Error) => setCommandError(error.message));
+    void bridge?.command(tabId, action, target).then(setState, (error: Error) => setCommandError(error.message));
   }
 
   if (!bridge) return <p className="p-4 text-sm">The browser preview is available in the Electron desktop shell.</p>;
@@ -145,7 +175,17 @@ export function BrowserPane() {
   const loading = state?.loading ?? false;
   const loadButtonLabel = t(loading ? "browser.stopLoading" : "browser.reload");
   return (
-    <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Browser">
+    <section
+      className="flex h-full min-h-0 flex-col bg-background"
+      aria-label="Browser"
+      data-browser-tab-id={tabId}
+      onKeyDown={(event) => {
+        if (onNewTab && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "t") {
+          event.preventDefault();
+          onNewTab();
+        }
+      }}
+    >
       <form
         className="tab-header flex items-center gap-2 border-b px-2"
         onSubmit={(event) => {
@@ -161,13 +201,24 @@ export function BrowserPane() {
           className="relative grid size-6 shrink-0 place-items-center disabled:opacity-40">
           {loading ? (
             <>
-              <span aria-hidden className="absolute size-5 rounded-full border border-current border-b-transparent motion-safe:animate-spin" />
-              <X aria-hidden size={12} />
+              <LoaderCircle aria-hidden size={20} strokeWidth={1.75} className="absolute animate-spin" />
+              <X aria-hidden size={11} />
             </>
           ) : <RotateCw aria-hidden size={16} />}
         </button>
         <input aria-label="Address" autoFocus value={address} onChange={(event) => setAddress(event.target.value)}
           placeholder={t("browser.addressPlaceholder")} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm" />
+        {onNewTab && (
+          <button
+            type="button"
+            aria-label={t("browser.newTab")}
+            title={t("browser.newTab")}
+            onClick={onNewTab}
+            className="grid size-6 shrink-0 place-items-center rounded hover:bg-accent"
+          >
+            <Plus aria-hidden size={16} />
+          </button>
+        )}
       </form>
       {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{error}</p>}
       <div ref={viewport} className="group relative min-h-0 flex-1 overflow-hidden" aria-label={state?.title || "Web page"}>

@@ -34,7 +34,7 @@ import { useActiveEditorContext } from "../active-editor-context";
 import { useWorkbenchRuntime } from "../runtime-context";
 import { toggleEditorSidebar } from "../sidebar-toggle-registry";
 import { openBibliographyEditor } from "../static-commands";
-import { openAgentEditor, openEditor, useWorkbenchState } from "../workbench-store";
+import { openAgentEditor, openBrowserTab, openEditor, useWorkbenchState } from "../workbench-store";
 
 function RailButton(props: {
   label: string;
@@ -202,7 +202,7 @@ export function ActivityBar(props: {
             title={t("views.browser")}
             icon={Globe}
             active={activeEditor?.kind === "browser"}
-            onClick={() => openEditor({ kind: "browser" })}
+            onClick={() => openBrowserTab()}
           />
         )}
       </div>

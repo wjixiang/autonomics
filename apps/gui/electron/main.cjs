@@ -1,4 +1,5 @@
-const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, nativeTheme, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeTheme, session, shell } = require("electron");
+const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
@@ -169,37 +170,242 @@ app.whenReady().then(async () => {
   if (process.platform === "linux" || process.platform === "win32") {
     window.removeMenu();
   }
-  const view = new WebContentsView({
-    webPreferences: { session: guest, sandbox: true, contextIsolation: true, nodeIntegration: false },
-  });
-  view.setVisible(false);
-  window.contentView.addChildView(view);
-  const page = view.webContents;
   const shellContents = window.webContents;
-  agentBrowser = await startAgentBrowser(page, stateDir, allowedPage);
+  const tabs = new Map();
+  const emptyBrowserState = () => ({
+    url: "",
+    title: "",
+    favicon: "",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    error: "",
+    sharedAgent: null,
+  });
+  const validTabId = (tabId) => typeof tabId === "string" && tabId.length > 0 && tabId.length <= 256;
+  const MAX_FAVICON_BYTES = 128 * 1024;
+  const INLINE_FAVICON_RE = /^data:image\/(?:png|x-icon|vnd\.microsoft\.icon|jpeg|jpg|gif|webp|avif|svg\+xml)(?:;charset=[^;,]+)?(?:;base64)?,/i;
+  const ALLOWED_FAVICON_MIME_RE = /^image\/(?:png|x-icon|vnd\.microsoft\.icon|jpeg|jpg|gif|webp|avif|svg\+xml)$/i;
+  const FAVICON_MIME_BY_EXT = {
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".avif": "image/avif",
+  };
+
+  async function resolveFavicon(favicons) {
+    if (!Array.isArray(favicons)) return "";
+    for (const candidate of favicons.slice(0, 4)) {
+      if (typeof candidate !== "string" || !candidate) continue;
+      if (INLINE_FAVICON_RE.test(candidate) && candidate.length <= MAX_FAVICON_BYTES) {
+        return candidate;
+      }
+      if (!allowedPage(candidate)) continue;
+      try {
+        const response = await guest.fetch(candidate, {
+          redirect: "follow",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok || (response.url && !allowedPage(response.url))) continue;
+        const length = Number(response.headers.get("content-length"));
+        if (Number.isFinite(length) && length > MAX_FAVICON_BYTES) continue;
+        let mime = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+        if (!ALLOWED_FAVICON_MIME_RE.test(mime)) {
+          const ext = path.extname(URL.parse(response.url || candidate)?.pathname || "").toLowerCase();
+          mime = FAVICON_MIME_BY_EXT[ext] || "";
+        }
+        if (!ALLOWED_FAVICON_MIME_RE.test(mime)) continue;
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length === 0 || bytes.length > MAX_FAVICON_BYTES) continue;
+        return `data:${mime};base64,${bytes.toString("base64")}`;
+      } catch {
+        // Ignore unreachable or timed-out favicon candidates and try the next one.
+      }
+    }
+    return "";
+  }
+
+  agentBrowser = await startAgentBrowser((tabId) => tabs.get(tabId)?.page ?? null, stateDir, allowedPage);
   const fromWorkbench = (event) => event.sender === shellContents && event.senderFrame === shellContents.mainFrame
     && URL.parse(event.senderFrame.url)?.origin === workbench.origin;
 
-  let pendingLoad;
-  async function loadPage(address) {
+  function tabState(tab) {
+    if (!tab || tab.destroyed || tab.page.isDestroyed()) return emptyBrowserState();
+    return {
+      url: allowedPage(tab.page.getURL()) ? tab.page.getURL() : "",
+      title: tab.page.getTitle(),
+      favicon: tab.favicon,
+      loading: tab.page.isLoading(),
+      canGoBack: tab.page.navigationHistory.canGoBack(),
+      canGoForward: tab.page.navigationHistory.canGoForward(),
+      error: tab.error,
+      sharedAgent: agentBrowser?.tabId === tab.id ? agentBrowser.agent : null,
+    };
+  }
+
+  function publish(tab) {
+    if (!tab || tab.destroyed || tab.page.isDestroyed() || shellContents.isDestroyed()) return;
+    shellContents.send("browser:state", tab.id, tabState(tab));
+  }
+
+  async function loadPage(tab, address) {
     const load = { stopped: false };
-    pendingLoad = load;
+    tab.pendingLoad = load;
     try {
-      await page.loadURL(address);
+      await tab.page.loadURL(address);
     } catch (cause) {
-      if (!load.stopped && cause.code !== "ERR_ABORTED" && cause.errno !== -3) throw cause;
+      if (!load.stopped && !tab.destroyed && !tab.page.isDestroyed() && cause.code !== "ERR_ABORTED" && cause.errno !== -3) {
+        throw cause;
+      }
     } finally {
-      if (pendingLoad === load) pendingLoad = undefined;
+      if (tab.pendingLoad === load) tab.pendingLoad = undefined;
     }
   }
 
-  async function openWorkbenchLink(address) {
-    if (!allowedPage(address) || URL.parse(shellContents.getURL())?.origin !== workbench.origin) return;
-    shellContents.send("browser:open");
-    await loadPage(address);
+  async function selectedText(tab, frame, point) {
+    if (!tab || tab.destroyed || tab.page.isDestroyed() || !tab.view.getVisible()
+      || !frame || !allowedPage(tab.page.getURL()) || !allowedPage(frame.url)) return null;
+    return captureBrowserSelection(tab.page, frame, point).catch(() => null);
   }
 
-  shellContents.setWindowOpenHandler(({ url }) => {
+  function ensureTab(tabId) {
+    const existing = tabs.get(tabId);
+    if (existing && !existing.destroyed && !existing.page.isDestroyed()) return existing;
+    const view = new WebContentsView({
+      webPreferences: { session: guest, sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    view.setVisible(false);
+    window.contentView.addChildView(view);
+    const page = view.webContents;
+    const tab = { id: tabId, view, page, favicon: "", faviconSeq: 0, error: "", pendingLoad: undefined, destroyed: false };
+    tabs.set(tabId, tab);
+
+    page.setWindowOpenHandler(({ url, disposition }) => {
+      if (allowedPage(url)) {
+        void openBrowserTabInWorkbench(url, {
+          activate: disposition !== "background-tab",
+          sourceTabId: tab.id,
+        }).catch(console.error);
+      }
+      return { action: "deny" };
+    });
+    for (const name of ["will-frame-navigate", "will-redirect"]) {
+      page.on(name, (event) => {
+        if (!allowedPage(event.url)) event.preventDefault();
+      });
+    }
+    for (const name of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"]) {
+      page.on(name, () => publish(tab));
+    }
+    page.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return;
+      tab.faviconSeq += 1;
+      if (tab.favicon) {
+        tab.favicon = "";
+        publish(tab);
+      }
+    });
+    page.on("page-favicon-updated", (_event, favicons) => {
+      const seq = ++tab.faviconSeq;
+      void resolveFavicon(favicons).then((resolved) => {
+        if (tab.destroyed || tab.page.isDestroyed() || tab.faviconSeq !== seq) return;
+        if (resolved !== tab.favicon) {
+          tab.favicon = resolved;
+          publish(tab);
+        }
+      });
+    });
+    page.on("did-start-loading", () => {
+      tab.error = "";
+      publish(tab);
+    });
+    page.on("did-fail-load", (_event, code, description, _url, mainFrame) => {
+      if (!mainFrame || code === -3 || tab.pendingLoad?.stopped) return;
+      tab.error = description;
+      publish(tab);
+    });
+    page.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || input.alt || input.shift) return;
+      const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+      if (mod && input.key.toLowerCase() === "t") {
+        event.preventDefault();
+        if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+          shellContents.send("browser:open", { tabId: randomUUID(), activate: true, sourceTabId: tab.id });
+        }
+      }
+    });
+    page.on("context-menu", (_event, params) => {
+      const isZh = app.getLocale().startsWith("zh");
+      const items = [];
+      if (params.linkURL && allowedPage(params.linkURL)) {
+        items.push(
+          {
+            label: isZh ? "在新标签页中打开链接" : "Open link in new tab",
+            click: () => {
+              void openBrowserTabInWorkbench(params.linkURL, { activate: true, sourceTabId: tab.id }).catch(console.error);
+            },
+          },
+          {
+            label: isZh ? "复制链接地址" : "Copy link address",
+            click: () => clipboard.writeText(params.linkURL),
+          },
+        );
+      }
+      if (params.selectionText.trim() && !params.isEditable) {
+        if (items.length) items.push({ type: "separator" });
+        items.push(
+          { role: "copy" },
+          {
+            label: isZh ? "询问网页选区" : "Ask about page selection",
+            click: async () => {
+              const selection = await selectedText(tab, params.frame ?? page.mainFrame, { x: params.x, y: params.y, height: 1 });
+              if (selection && !shellContents.isDestroyed()) shellContents.send("browser:selection-opened", tab.id, selection);
+            },
+          },
+        );
+      }
+      if (!items.length) return;
+      Menu.buildFromTemplate(items).popup({ window });
+    });
+    return tab;
+  }
+
+  async function closeTab(tabId) {
+    const tab = tabs.get(tabId);
+    if (!tab) return;
+    tabs.delete(tabId);
+    tab.destroyed = true;
+    if (tab.pendingLoad) tab.pendingLoad.stopped = true;
+    tab.view.setVisible(false);
+    if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
+    const revoke = agentBrowser?.tabId === tabId ? agentBrowser.share(null) : Promise.resolve();
+    if (!tab.page.isDestroyed()) tab.page.close();
+    await revoke;
+  }
+
+  async function openBrowserTabInWorkbench(address, { activate = true, sourceTabId = null } = {}) {
+    if (!allowedPage(address) || shellContents.isDestroyed() || URL.parse(shellContents.getURL())?.origin !== workbench.origin) {
+      return null;
+    }
+    const tabId = randomUUID();
+    const tab = ensureTab(tabId);
+    const loading = loadPage(tab, address);
+    if (!shellContents.isDestroyed()) {
+      shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId });
+    }
+    await loading;
+    return tabId;
+  }
+
+  async function openWorkbenchLink(address, options = {}) {
+    await openBrowserTabInWorkbench(address, { activate: options.activate ?? true });
+  }
+
+  shellContents.setWindowOpenHandler(({ url, disposition }) => {
     const target = URL.parse(url);
     if (target?.origin === "https://auth.openai.com"
         && target.pathname === "/api/accounts/authorize"
@@ -208,7 +414,7 @@ app.whenReady().then(async () => {
         console.error("Could not open the system browser for ChatGPT sign-in.");
       });
     } else {
-      void openWorkbenchLink(url).catch(console.error);
+      void openWorkbenchLink(url, { activate: disposition !== "background-tab" }).catch(console.error);
     }
     return { action: "deny" };
   });
@@ -223,67 +429,16 @@ app.whenReady().then(async () => {
   }
   shellContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
-      view.setVisible(false);
+      for (const tab of tabs.values()) tab.view.setVisible(false);
       if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
     }
   });
-  page.setWindowOpenHandler(() => ({ action: "deny" }));
-  for (const name of ["will-frame-navigate", "will-redirect"]) {
-    page.on(name, (event) => {
-      if (!allowedPage(event.url)) event.preventDefault();
-    });
-  }
 
-  let error = "";
-  function state() {
-    return {
-      url: allowedPage(page.getURL()) ? page.getURL() : "",
-      title: page.getTitle(),
-      loading: page.isLoading(),
-      canGoBack: page.navigationHistory.canGoBack(),
-      canGoForward: page.navigationHistory.canGoForward(),
-      error,
-      sharedAgent: agentBrowser?.agent ?? null,
-    };
-  }
-
-  function publish() {
-    if (!shellContents.isDestroyed()) shellContents.send("browser:state", state());
-  }
-
-  for (const name of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"]) {
-    page.on(name, publish);
-  }
-  page.on("did-start-loading", () => {
-    error = "";
-    publish();
-  });
-  page.on("did-fail-load", (_event, code, description, _url, mainFrame) => {
-    if (!mainFrame || code === -3 || pendingLoad?.stopped) return;
-    error = description;
-    publish();
-  });
-
-  async function selectedText(frame, point) {
-    if (!view.getVisible() || !frame || !allowedPage(page.getURL()) || !allowedPage(frame.url)) return null;
-    return captureBrowserSelection(page, frame, point).catch(() => null);
-  }
-
-  page.on("context-menu", (_event, params) => {
-    if (!params.selectionText.trim() || params.isEditable) return;
-    const label = app.getLocale().startsWith("zh") ? "询问网页选区" : "Ask about page selection";
-    Menu.buildFromTemplate([
-      { role: "copy" },
-      { label, click: async () => {
-        const selection = await selectedText(params.frame ?? page.mainFrame, { x: params.x, y: params.y, height: 1 });
-        if (selection && !shellContents.isDestroyed()) shellContents.send("browser:selection-opened", selection);
-      } },
-    ]).popup({ window });
-  });
-
-  ipcMain.handle("browser:selection", (event) => {
+  ipcMain.handle("browser:selection", (event, tabId) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser selection sender");
-    return selectedText(page.focusedFrame ?? page.mainFrame);
+    const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
+    if (!tab) return null;
+    return selectedText(tab, tab.page.focusedFrame ?? tab.page.mainFrame);
   });
 
   ipcMain.on("browser:theme", (event, mode) => {
@@ -292,38 +447,45 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.on("browser:bounds", (event, bounds) => {
-    if (!fromWorkbench(event)) return;
+  ipcMain.on("browser:bounds", (event, tabId, bounds) => {
+    if (!fromWorkbench(event) || !validTabId(tabId)) return;
+    const tab = tabs.get(tabId);
+    if (!tab || tab.destroyed || tab.page.isDestroyed()) return;
     if (bounds === null) {
-      view.setVisible(false);
+      tab.view.setVisible(false);
       return;
     }
     const { x, y, width, height } = bounds;
     if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1) return;
     const [clientWidth, clientHeight] = window.getContentSize();
     if (x >= clientWidth || y >= clientHeight) return;
-    view.setBounds({ x, y, width: Math.min(width, clientWidth - x), height: Math.min(height, clientHeight - y) });
-    view.setVisible(true);
+    tab.view.setBounds({ x, y, width: Math.min(width, clientWidth - x), height: Math.min(height, clientHeight - y) });
+    tab.view.setVisible(true);
   });
 
-  ipcMain.handle("browser:command", async (event, action, address) => {
+  ipcMain.handle("browser:command", async (event, tabId, action, address) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser command sender");
+    if (!validTabId(tabId)) throw new Error("Invalid browser tab identifier");
     if (action === "close") {
-      view.setVisible(false);
-      const revoke = agentBrowser.share(null);
-      await page.loadURL("about:blank");
-      page.navigationHistory.clear();
-      await revoke;
-    } else if (action === "share") {
+      await closeTab(tabId);
+      return emptyBrowserState();
+    }
+    const tab = ensureTab(tabId);
+    const page = tab.page;
+    if (action === "share") {
       if (address !== null && !allowedPage(page.getURL())) throw new Error("Open a page before sharing.");
-      await agentBrowser.share(address);
-      publish();
+      const previousTabId = agentBrowser?.tabId ?? null;
+      await agentBrowser.share(address, address === null ? null : tabId);
+      if (previousTabId && previousTabId !== tabId) publish(tabs.get(previousTabId));
+      publish(tab);
     } else if (action === "go" || action === "start") {
-      if (action === "start" && (allowedPage(page.getURL()) || page.isLoadingMainFrame())) return state();
+      if (action === "start" && (tab.pendingLoad || allowedPage(page.getURL()) || page.isLoadingMainFrame())) {
+        return tabState(tab);
+      }
       if (typeof address !== "string" || !allowedPage(address)) {
         throw new Error("Enter an HTTP or HTTPS address outside the Autonomics service ports.");
       }
-      await loadPage(address);
+      await loadPage(tab, address);
     } else if (action === "back" && page.navigationHistory.canGoBack()) {
       page.navigationHistory.goBack();
     } else if (action === "forward" && page.navigationHistory.canGoForward()) {
@@ -331,10 +493,10 @@ app.whenReady().then(async () => {
     } else if (action === "reload" && page.getURL()) {
       page.reload();
     } else if (action === "stop" && page.isLoading()) {
-      if (pendingLoad) pendingLoad.stopped = true;
+      if (tab.pendingLoad) tab.pendingLoad.stopped = true;
       page.stop();
     }
-    return state();
+    return tabState(tab);
   });
 
   ipcMain.handle("desktop:open-external-link", async (event, address) => {
@@ -424,10 +586,16 @@ app.whenReady().then(async () => {
     ipcMain.removeAllListeners("browser:bounds");
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
+    ipcMain.removeHandler("browser:selection");
+    ipcMain.removeHandler("desktop:open-external-link");
     ipcMain.removeHandler("desktop:save-file");
     ipcMain.removeHandler("desktop:open-acp-workspace-file");
     ipcMain.removeHandler("desktop:pick-folder");
-    page.close();
+    for (const tab of tabs.values()) {
+      tab.destroyed = true;
+      if (!tab.page.isDestroyed()) tab.page.close();
+    }
+    tabs.clear();
   });
   await window.loadURL(workbench.href);
 }).catch((error) => {

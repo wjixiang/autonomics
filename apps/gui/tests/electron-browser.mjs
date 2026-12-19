@@ -65,12 +65,27 @@ const gateway = await serve(async (request, response) => {
     response.end();
   }
 });
+const inlineIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2322c55e'/%3E%3C/svg%3E";
 const fixture = await serve((request, response) => {
   if (request.url === "/slow") return;
+  if (request.url === "/favicon.svg") {
+    response.writeHead(200, { "Content-Type": "image/svg+xml" });
+    return response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#3b82f6"/></svg>');
+  }
+  if (request.url === "/favicon.ico") {
+    response.writeHead(404);
+    return response.end();
+  }
   response.writeHead(200, { "Content-Type": "text/html" });
-  response.end(request.url === "/second"
-    ? "<title>Second fixture</title><h1>Second page</h1>"
-    : '<title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a>');
+  const pages = {
+    "/second": `<link rel="icon" href="${inlineIcon}"><title>Second fixture</title><h1>Second page</h1>`,
+    "/third": "<title>Third fixture</title><h1>Third page</h1>",
+    "/fourth": "<title>Fourth fixture</title><h1>Fourth page</h1>",
+    "/fifth": "<title>Fifth fixture</title><h1>Fifth page</h1>",
+    "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
+  };
+  response.end(pages[request.url]
+    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a>');
 });
 
 let app;
@@ -87,6 +102,9 @@ try {
     },
   });
   const shell = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
+  });
   await shell.setViewportSize({ width: 1280, height: 800 });
   shell.setDefaultTimeout(15000);
   shell.on("pageerror", error => console.error(error));
@@ -130,14 +148,26 @@ try {
       document.body.prepend(link);
     }
   }, fixture.origin);
+  const browserRegion = shell.locator('section[aria-label="Browser"]');
+  const activeTabId = () => browserRegion.getAttribute("data-browser-tab-id");
+
   await shell.getByRole("link", { name: "Open fixture in new tab" }).click();
-  await shell.getByLabel("Second fixture").waitFor();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  const secondTab = shell.getByRole("tab", { name: "Second fixture", exact: true });
+  await secondTab.waitFor();
+  await secondTab.locator('img[src^="data:image/svg+xml,"]').waitFor();
   await shell.getByRole("link", { name: "Open fixture in same tab" }).click();
-  await shell.getByLabel("First fixture").waitFor();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  const firstTab = shell.getByRole("tab", { name: "First fixture", exact: true });
+  await firstTab.waitFor();
+  await firstTab.locator('img[src^="data:image/svg+xml;base64,"]').waitFor();
+  await secondTab.waitFor();
   assert.equal(new URL(shell.url()).origin, gateway.origin);
+
   const expectBrowserTheme = async (mode) => {
     await app.evaluate(async ({ BrowserWindow, nativeTheme }, expected) => {
-      const contents = BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents;
+      const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible())?.webContents;
+      if (!contents) throw new Error("No visible browser WebContentsView");
       const deadline = Date.now() + 5000;
       let dark;
       while (Date.now() < deadline) {
@@ -153,6 +183,117 @@ try {
   await expectBrowserTheme("system");
   await shell.getByRole("button", { name: /Color theme: Follow system/ }).click();
   await expectBrowserTheme("light");
+
+  // Multi-tab flows inside web pages: target="_blank", window.open, background tab, context-menu "Open link in new tab", and toolbar "+"
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    await contents.executeJavaScript('document.querySelector("#blank").click()');
+  });
+  await browserRegion.getByLabel("Third fixture").waitFor();
+  const thirdTab = shell.getByRole("tab", { name: "Third fixture", exact: true });
+  await thirdTab.waitFor();
+  assert.equal(await thirdTab.locator("img").count(), 0);
+  // Source tab ("First fixture") remains open; switch back to it.
+  await shell.getByRole("tab", { name: "First fixture", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+
+  // window.open() opens a new foreground tab
+  await app.evaluate(async ({ BrowserWindow }, target) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    await contents.executeJavaScript(`window.open(${JSON.stringify(target)}, "_blank")`);
+  }, fixture.origin + "/fourth");
+  await browserRegion.getByLabel("Fourth fixture").waitFor();
+  await shell.getByRole("tab", { name: "Fourth fixture", exact: true }).waitFor();
+  await shell.getByRole("tab", { name: "First fixture", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+
+  // Middle-click / Ctrl+click opens a background tab without leaving the active tab
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const point = await contents.executeJavaScript(`(() => {
+      const rect = document.querySelector("#bg").getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    contents.sendInputEvent({ type: "mouseDown", x: point.x, y: point.y, button: "middle", clickCount: 1 });
+    contents.sendInputEvent({ type: "mouseUp", x: point.x, y: point.y, button: "middle", clickCount: 1 });
+  });
+  const fifthTab = shell.getByRole("tab", { name: "Fifth fixture", exact: true });
+  await fifthTab.waitFor();
+  // Active tab is still First fixture
+  assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).getAttribute("aria-selected"), "true");
+  await fifthTab.click();
+  await browserRegion.getByLabel("Fifth fixture").waitFor();
+
+  // Right-click link -> "Open link in new tab"
+  await app.evaluate(async ({ BrowserWindow, Menu }, linkUrl) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const popup = Menu.prototype.popup;
+    let openInNewTab;
+    Menu.prototype.popup = function () {
+      openInNewTab = this.items.find(item => /Open link in new tab|在新标签页中打开链接/.test(item.label));
+    };
+    try {
+      contents.emit("context-menu", {}, { linkURL: linkUrl, selectionText: "", isEditable: false, x: 20, y: 20 });
+    } finally {
+      Menu.prototype.popup = popup;
+    }
+    if (!openInNewTab) throw new Error("Missing 'Open link in new tab' context menu item");
+    await openInNewTab.click();
+  }, fixture.origin + "/sixth");
+  await browserRegion.getByLabel("Sixth fixture").waitFor();
+  await shell.getByRole("tab", { name: "Sixth fixture", exact: true }).waitFor();
+
+  // Toolbar "+" button opens a new browser tab with the configured startup page
+  const tabsBeforePlus = await shell.getByRole("tab", { name: "First fixture", exact: true }).count();
+  await shell.getByRole("button", { name: "New browser tab", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforePlus + 1);
+
+  // Split view displays two browser tabs side by side simultaneously
+  await shell.keyboard.press("Control+Shift+P");
+  await shell.getByRole("option", { name: /Split editor|拆分编辑器/ }).click();
+  const mainBrowser = shell.locator('[data-editor-group="main"] section[aria-label="Browser"]');
+  const secondaryBrowser = shell.locator('[data-editor-group="secondary"] section[aria-label="Browser"]');
+  await mainBrowser.waitFor();
+  await secondaryBrowser.waitFor();
+  assert.notEqual(
+    await mainBrowser.getAttribute("data-browser-tab-id"),
+    await secondaryBrowser.getAttribute("data-browser-tab-id"),
+  );
+  const mainBox = await mainBrowser.boundingBox();
+  const secondaryBox = await secondaryBrowser.boundingBox();
+  assert.ok(mainBox && secondaryBox && mainBox.width > 0 && secondaryBox.width > 0);
+  assert.ok(mainBox.x + mainBox.width <= secondaryBox.x + 1);
+  await app.evaluate(async ({ BrowserWindow }, rightPaneX) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const [clientWidth] = win.getContentSize();
+    if (rightPaneX >= clientWidth) return;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const visible = win.contentView.children.filter(view => view.getVisible());
+      if (visible.length === 2) {
+        const [a, b] = visible.map(view => view.getBounds()).sort((left, right) => left.x - right.x);
+        if (a.width > 0 && b.width > 0 && a.x + a.width <= b.x) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const snapshot = win.contentView.children.map(view => ({
+      visible: view.getVisible(),
+      bounds: view.getBounds(),
+      url: view.webContents.getURL(),
+      title: view.webContents.getTitle(),
+    }));
+    throw new Error(`Expected two side-by-side visible browser views in split layout: ${JSON.stringify(snapshot)}`);
+  }, Math.ceil(secondaryBox.x));
+  await shell.locator('[data-editor-group="secondary"]').getByRole("tab", { name: "First fixture", exact: true }).locator("button").click();
+
+  // Clean up extra tabs before testing reload/stop, selection, and agent sharing
+  for (const name of ["Sixth fixture", "Fifth fixture", "Fourth fixture", "Third fixture"]) {
+    await shell.getByRole("tab", { name, exact: true }).locator("button").click();
+  }
+  await shell.getByRole("tab", { name: "First fixture", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+
   const reload = shell.getByRole("button", { name: "Reload", exact: true });
   const reloadBounds = await reload.boundingBox();
   const address = shell.getByRole("textbox", { name: "Address" });
@@ -161,12 +302,22 @@ try {
   const stop = shell.getByRole("button", { name: "Stop loading", exact: true });
   await stop.waitFor();
   assert.deepEqual(await stop.boundingBox(), reloadBounds);
+  const spinner = stop.locator("svg.animate-spin");
+  await spinner.waitFor();
+  const initialTransform = await spinner.evaluate(el => {
+    const cs = getComputedStyle(el);
+    if (cs.animationName !== "spin") throw new Error(`Expected spin animation, got ${cs.animationName}`);
+    return cs.transform;
+  });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const rotatedTransform = await spinner.evaluate(el => getComputedStyle(el).transform);
+  assert.notEqual(rotatedTransform, initialTransform);
   await stop.click();
   await reload.waitFor();
-  await shell.getByLabel("First fixture").waitFor();
+  await browserRegion.getByLabel("First fixture").waitFor();
   assert.deepEqual(await shell.locator('section[aria-label="Browser"] [role="alert"]').allTextContents(), []);
   await app.evaluate(async ({ BrowserWindow, Menu }) => {
-    const contents = BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents;
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
     await contents.executeJavaScript(`(() => {
       const node = document.querySelector("#passage").firstChild;
       const range = document.createRange();
@@ -198,7 +349,9 @@ try {
   await shell.locator("[data-selection-preview] img").waitFor();
   await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
   await assistant.waitFor({ state: "hidden" });
-  await shell.evaluate(recipient => window.autonomicsBrowser.command("share", recipient), agent);
+
+  const sharedTabId = await activeTabId();
+  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, agent]);
 
   const descriptor = join(stateDir, "electron-browser.json");
   const { port, token: bridgeToken } = JSON.parse(await readFile(descriptor, "utf8"));
@@ -214,7 +367,7 @@ try {
   assert.equal(read.elements.find(element => element.tag === "input")?.selector, "#note");
   assert.equal((await action({ action: "type", url: read.url, selector: "#note", text: "Agent wrote this" })).status, 200);
   const guest = await app.evaluate(async ({ BrowserWindow }, backend) => {
-    const view = BrowserWindow.getAllWindows()[0].contentView.children.at(-1);
+    const view = BrowserWindow.getAllWindows()[0].contentView.children.find(child => child.getVisible());
     return {
       visible: view.getVisible(),
       value: await view.webContents.executeJavaScript("document.querySelector('#note').value"),
@@ -227,8 +380,12 @@ try {
   }, gateway.origin);
   assert.deepEqual(guest, { visible: true, value: "Agent wrote this", appBridge: "undefined", desktopBridge: "undefined", gatewayBlocked: true });
 
+  // Closing an unshared browser tab keeps the shared tab active and shared
+  await shell.getByRole("tab", { name: "Second fixture", exact: true }).locator("button").click();
+  assert.equal((await action({ action: "read" })).status, 200);
+
   assert.equal((await action({ action: "click", url: read.url, selector: "#next" })).status, 200);
-  await shell.getByLabel("Second fixture").waitFor();
+  await browserRegion.getByLabel("Second fixture").waitFor();
   assert.equal((await action({ action: "scroll", url: read.url, delta: 200 })).status, 400);
   const destination = join(stateDir, "export.txt");
   await app.evaluate(({ dialog }, filePath) => {
@@ -237,22 +394,27 @@ try {
   assert.equal(await shell.evaluate(() =>
     window.autonomicsDesktop.saveFile("export.txt", new TextEncoder().encode("desktop export"))), destination);
   assert.equal(await readFile(destination, "utf8"), "desktop export");
-  await shell.evaluate(() => window.autonomicsBrowser.command("share", null));
+  await shell.evaluate((id) => window.autonomicsBrowser.command(id, "share", null), sharedTabId);
   assert.equal((await action({ action: "read" })).status, 403);
   await assert.rejects(readFile(descriptor), { code: "ENOENT" });
   const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
-  await shell.evaluate((recipient) => window.autonomicsBrowser.command("share", recipient), acp);
+  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, acp]);
   assert.equal((await action({ action: "read" })).status, 403);
   const acpRead = await (await action({ action: "read" }, acp)).json();
   assert.equal(acpRead.title, "Second fixture");
   assert.equal((await action({ action: "scroll", url: acpRead.url, delta: 100 }, acp)).status, 200);
-  await shell.getByRole("tab", { name: "Browser", exact: true }).locator("button").click();
+  await shell.getByRole("tab", { name: "Second fixture", exact: true }).locator("button").click();
   await shell.getByRole("textbox", { name: "Address" }).waitFor({ state: "detached" });
   assert.equal((await action({ action: "read" })).status, 403);
   assert.equal((await action({ action: "read" }, acp)).status, 403);
   await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
-  await shell.getByLabel("First fixture").waitFor();
-  console.log("Electron browser: selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
+  await browserRegion.getByLabel("First fixture").waitFor();
+  // Clicking the sidebar Browser button again always opens another new tab
+  const tabsBeforeSidebar = await shell.getByRole("tab", { name: "First fixture", exact: true }).count();
+  await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
+  console.log("Electron browser: multi-tab opening, selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
 } finally {
   await app?.close();
   gateway.server.close();

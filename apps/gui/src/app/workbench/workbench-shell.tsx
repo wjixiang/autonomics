@@ -22,6 +22,7 @@ import { gatewayRequest } from "@/gateway";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
 import { AgentWorkspace, AgentDialogs, SpawnAgentDialog, leafName } from "@/features/agent";
+import { setBrowserTabFavicon } from "@/features/browser";
 import { ContextBasketScope, parseContextMessage, serializeContext, useAgentContextDraft } from "@/features/context";
 import { SelectionAssistant } from "@/features/selection-assistant";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
@@ -54,9 +55,11 @@ import {
   getGroup,
   getWorkbenchState,
   openAgentEditor,
+  openBrowserTab,
   openEditor,
   setPanelHeight,
   setPanelVisible,
+  syncBrowserEditorState,
   togglePanel,
   useWorkbenchState,
 } from "./workbench-store";
@@ -208,7 +211,18 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   useEffect(() => {
     const browser = window.autonomicsBrowser;
     if (!browser) return;
-    const unsubscribe = browser.onOpen(() => openEditor({ kind: "browser" }));
+    const unsubscribeOpen = browser.onOpen((request) => {
+      openBrowserTab({
+        tabId: request?.tabId,
+        url: request?.url,
+        activate: request?.activate ?? true,
+        sourceTabId: request?.sourceTabId ?? null,
+      });
+    });
+    const unsubscribeState = browser.subscribe((tabId, next) => {
+      syncBrowserEditorState(tabId, next);
+      setBrowserTabFavicon(tabId, next.favicon);
+    });
     function openWebLink(event: MouseEvent) {
       if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
       const link = event.target.closest<HTMLAnchorElement>("a[href]");
@@ -221,7 +235,8 @@ export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
     document.addEventListener("click", openWebLink);
     return () => {
       document.removeEventListener("click", openWebLink);
-      unsubscribe();
+      unsubscribeOpen();
+      unsubscribeState();
     };
   }, []);
   // Entering the phone layout starts with the content: a panel left open on

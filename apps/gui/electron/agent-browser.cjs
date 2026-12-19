@@ -54,10 +54,11 @@ function pageOperation(input) {
   return { typed: input.selector };
 }
 
-async function startAgentBrowser(page, stateDir, allowedPage) {
+async function startAgentBrowser(getPage, stateDir, allowedPage) {
   const descriptor = path.join(stateDir, "electron-browser.json");
   const token = randomBytes(32).toString("hex");
   let agent = null;
+  let sharedTabId = null;
   let busy = false;
   let updates = Promise.resolve();
 
@@ -84,7 +85,10 @@ async function startAgentBrowser(page, stateDir, allowedPage) {
           (input.action === "scroll" && (!Number.isInteger(input.delta) || Math.abs(input.delta) > 4000))) {
         return send(400, { error: "Invalid browser action" });
       }
-      if (!allowedPage(page.getURL()) || page.isLoadingMainFrame()) return send(409, { error: "Open a page and wait for it to finish loading." });
+      const page = sharedTabId ? getPage(sharedTabId) : null;
+      if (!page || page.isDestroyed() || !allowedPage(page.getURL()) || page.isLoadingMainFrame()) {
+        return send(409, { error: "Open a page and wait for it to finish loading." });
+      }
       busy = executing = true;
       // A dedicated world uses browser DOM APIs without sharing the page's JavaScript globals.
       const result = await page.executeJavaScriptInIsolatedWorld(1001, [{
@@ -103,11 +107,15 @@ async function startAgentBrowser(page, stateDir, allowedPage) {
   });
   const port = server.address().port;
 
-  function share(nextAgent) {
+  function share(nextAgent, tabId = null) {
     if (nextAgent !== null && (typeof nextAgent !== "string" || (!nextAgent.startsWith("/") && !/^acp:[0-9a-f-]{36}$/.test(nextAgent)) || nextAgent.length > 512)) {
       return Promise.reject(new Error("Select an agent first."));
     }
+    if (nextAgent !== null && (typeof tabId !== "string" || !tabId)) {
+      return Promise.reject(new Error("Select a browser tab first."));
+    }
     agent = nextAgent;
+    sharedTabId = nextAgent === null ? null : tabId;
     const update = updates.catch(() => {}).then(async () => {
       if (nextAgent === null) {
         const current = await fs.readFile(descriptor, "utf8").catch(() => "");
@@ -127,10 +135,16 @@ async function startAgentBrowser(page, stateDir, allowedPage) {
     return update;
   }
 
-  return { port, share, get agent() { return agent; }, async close() {
-    server.close();
-    await share(null);
-  } };
+  return {
+    port,
+    share,
+    get agent() { return agent; },
+    get tabId() { return sharedTabId; },
+    async close() {
+      server.close();
+      await share(null);
+    },
+  };
 }
 
 module.exports = { startAgentBrowser };

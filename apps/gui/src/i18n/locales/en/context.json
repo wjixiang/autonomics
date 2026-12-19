@@ -57,7 +57,8 @@
   "browser": {
     "addressPlaceholder": "Search or enter an address",
     "reload": "Reload",
-    "stopLoading": "Stop loading"
+    "stopLoading": "Stop loading",
+    "newTab": "New browser tab"
   },
   "assistant": {
     "rewriteBackend": "Rewrite backend",

@@ -62,6 +62,12 @@ export type WikiEntryEditorState = {
   title: string;
 };
 
+/** A browser editor's persisted display metadata (title + last URL). */
+export type BrowserEditorState = {
+  title?: string;
+  url?: string;
+};
+
 /** Stable editor id: `kind:key` with recursively sorted object keys, so the
  *  same logical editor opened with differently-ordered params reuses the tab. */
 export function editorKey(params: Record<string, unknown>): string {
@@ -305,6 +311,8 @@ export type OpenEditorOptions = {
   state?: unknown;
   /** Defaults to the active group. */
   group?: GroupId;
+  /** Insert directly after this editor when it exists in the target group. */
+  afterId?: EditorId;
   /** Defaults to true; false keeps the tab in the background. */
   activate?: boolean;
 };
@@ -325,7 +333,11 @@ export function openEditor(options: OpenEditorOptions): EditorId {
   const groupId = getGroup(state.groups, options.group ?? state.groups.active) ? options.group ?? state.groups.active : "main";
   const group = getGroup(state.groups, groupId)!;
   const editor: EditorRef = { id, kind: options.kind, params, state: options.state ?? null, pinned: false };
-  const groups = putGroup(state.groups, groupId, { editors: [...group.editors, editor], activeId: options.activate === false ? group.activeId : id });
+  const afterIndex = options.afterId ? group.editors.findIndex(item => item.id === options.afterId) : -1;
+  const editors = afterIndex >= 0
+    ? [...group.editors.slice(0, afterIndex + 1), editor, ...group.editors.slice(afterIndex + 1)]
+    : [...group.editors, editor];
+  const groups = putGroup(state.groups, groupId, { editors, activeId: options.activate === false ? group.activeId : id });
   commit({ ...state, groups: { ...groups, active: options.activate === false ? groups.active : groupId } });
   return id;
 }
@@ -363,6 +375,75 @@ export function openConfigEditor(tab?: string): EditorId {
     patchEditorState(id, { tab, tabNonce: (previous?.tabNonce ?? 0) + 1 });
   }
   return id;
+}
+
+export function browserTabId(editor: Pick<EditorRef, "id" | "params">): string {
+  return typeof editor.params.tabId === "string" && editor.params.tabId ? editor.params.tabId : editor.id;
+}
+
+export function findBrowserEditorByTabId(tabId: string): [GroupId, EditorRef] | null {
+  for (const [groupId, group] of allGroups(state.groups)) {
+    const found = group.editors.find(editor => editor.kind === "browser" && browserTabId(editor) === tabId);
+    if (found) return [groupId, found];
+  }
+  return null;
+}
+
+export function openBrowserTab(options: {
+  tabId?: string;
+  url?: string;
+  activate?: boolean;
+  sourceTabId?: string | null;
+  group?: GroupId;
+} = {}): EditorId {
+  const tabId = options.tabId || crypto.randomUUID();
+  const existing = findBrowserEditorByTabId(tabId);
+  if (existing) {
+    if (options.activate !== false) activateEditor(existing[0], existing[1].id);
+    return existing[1].id;
+  }
+  const source = options.sourceTabId ? findBrowserEditorByTabId(options.sourceTabId) : null;
+  return openEditor({
+    kind: "browser",
+    params: { tabId },
+    state: options.url ? { url: options.url } : null,
+    group: options.group ?? source?.[0],
+    afterId: source?.[1].id,
+    activate: options.activate ?? true,
+  });
+}
+
+export function openOrFocusBrowserTab(): EditorId {
+  const activeGroup = getGroup(state.groups, state.groups.active);
+  const activeEditor = activeGroup?.editors.find(editor => editor.id === activeGroup.activeId);
+  if (activeEditor?.kind === "browser") return activeEditor.id;
+  const inActiveGroup = activeGroup?.editors.find(editor => editor.kind === "browser");
+  if (inActiveGroup) {
+    activateEditor(state.groups.active, inActiveGroup.id);
+    return inActiveGroup.id;
+  }
+  for (const [groupId, group] of allGroups(state.groups)) {
+    const existing = group.editors.find(editor => editor.kind === "browser");
+    if (existing) {
+      activateEditor(groupId, existing.id);
+      return existing.id;
+    }
+  }
+  return openBrowserTab();
+}
+
+export function syncBrowserEditorState(tabId: string, next: { title?: string; url?: string }): void {
+  const found = findBrowserEditorByTabId(tabId);
+  if (!found) return;
+  const editor = found[1];
+  const prev = editor.state as BrowserEditorState | null;
+  const nextTitle = next.title?.trim() ?? "";
+  const nextUrl = next.url ?? "";
+  const urlChanged = Boolean(nextUrl && nextUrl !== prev?.url);
+  const title = nextTitle || (urlChanged ? "" : prev?.title ?? "");
+  const url = nextUrl || prev?.url || "";
+  if (title === (prev?.title ?? "") && url === (prev?.url ?? "")) return;
+  patchEditorState(editor.id, { title, url });
 }
 
 export function openWikiEntryEditor(entryId: string, options: { title?: string; mode?: "read" | "edit"; forceNew?: boolean } = {}): EditorId {
