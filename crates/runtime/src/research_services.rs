@@ -47,7 +47,7 @@ impl ResearchServices {
                     .expect("default OpenGWAS client")
             }),
         );
-        let bib = open_bibliography(config, &workspace, &literature_files).await?;
+        let bib = open_bibliography(config, &literature_files).await?;
         bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
         let wiki = open_wiki(config).await?;
         let datalake = Arc::new(
@@ -134,7 +134,6 @@ fn bib_external_credentials(
 /// that enables bibliography shares this handle and its connection pool.
 async fn open_bibliography(
     config: &RuntimeConfig,
-    workspace: &Arc<LocalStore>,
     files: &Arc<bib_base::LiteratureFiles>,
 ) -> Result<Arc<bib_base::BibShared>> {
     let bib_db_path = config.bib_db_path.clone();
@@ -146,11 +145,9 @@ async fn open_bibliography(
         bib_base::BibShared::open_with_storage(
             &bib_db_path,
             config.bib_http.clone(),
-            Some(workspace.clone()),
             Some(files.clone()),
         )
-        .await?
-        .with_file_storage(files.clone()),
+        .await?,
     );
     Ok(bib)
 }

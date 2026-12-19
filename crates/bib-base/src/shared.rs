@@ -21,8 +21,6 @@
 //! clone to each spawned agent is cheap.
 
 use crate::LiteratureFiles;
-use local_fs::LocalStore;
-use manuscript_core::ManuscriptStore;
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
@@ -101,8 +99,6 @@ pub struct ExternalResourceCredentials {
 /// (`Arc`-backed).
 #[derive(Clone)]
 pub struct BibShared {
-    /// Source-first LaTeX projects owned by this bibliography library.
-    pub manuscripts: Arc<manuscript_core::ManuscriptStore>,
     /// RSS/Atom feed subscriptions: feeds, inbox items and scheduler state.
     pub rss: crate::rss::RssStore,
     rss_scheduler: Arc<tokio::sync::OnceCell<crate::rss::RssScheduler>>,
@@ -192,38 +188,18 @@ impl BibShared {
         path: impl AsRef<std::path::Path>,
         http_opts: crate::BibHttpOptions,
     ) -> Result<Self> {
-        Self::open_with_storage(path, http_opts, None, None).await
+        Self::open_with_storage(path, http_opts, None).await
     }
 
     /// Open with explicit file stores.
     ///
-    /// `workspace` is the directory holding each project's manuscripts (under
-    /// `manuscripts/`); without it they fall back to a `manuscripts-vfs`
-    /// directory next to the database. `files` serves the stored original
-    /// files addressed by `bib.db` rows (see [`LiteratureFiles`]).
+    /// `files` serves the originals addressed by bibliography rows.
     pub async fn open_with_storage(
         path: impl AsRef<std::path::Path>,
         http_opts: crate::BibHttpOptions,
-        workspace: Option<Arc<LocalStore>>,
         files: Option<Arc<LiteratureFiles>>,
     ) -> Result<Self> {
         let bib = Arc::new(BibBase::open(path.as_ref().to_string_lossy().as_ref()).await?);
-        let manuscripts = Arc::new(if let Some(storage) = workspace.as_ref() {
-            ManuscriptStore::from_storage(storage.clone(), "/manuscripts")
-                .map_err(|e| crate::Error::Unknown(e.to_string()))?
-        } else if path.as_ref() == std::path::Path::new(":memory:") {
-            manuscript_core::ManuscriptStore::open_in_memory()
-                .await
-                .map_err(|e| crate::Error::Unknown(e.to_string()))?
-        } else {
-            let root = path
-                .as_ref()
-                .parent()
-                .unwrap_or_else(|| std::path::Path::new("."));
-            manuscript_core::ManuscriptStore::open(root.join("manuscripts-vfs").to_string_lossy())
-                .await
-                .map_err(|e| crate::Error::Unknown(e.to_string()))?
-        });
         let rss = crate::rss::RssStore::open(path.as_ref().to_string_lossy().as_ref())
             .await
             .map_err(|error| crate::Error::Unknown(error.to_string()))?;
@@ -260,7 +236,6 @@ impl BibShared {
         let gateway = Arc::new(gateway);
         let extractor = crate::extraction::default_extractor();
         Ok(Self {
-            manuscripts,
             rss,
             rss_scheduler: Default::default(),
             discovery_acquisitions: Default::default(),
@@ -293,11 +268,6 @@ impl BibShared {
     /// HTTP options.
     pub async fn open_in_memory_with(http_opts: crate::BibHttpOptions) -> Result<Self> {
         let bib = Arc::new(BibBase::open_in_memory().await?);
-        let manuscripts = Arc::new(
-            manuscript_core::ManuscriptStore::open_in_memory()
-                .await
-                .map_err(|e| crate::Error::Unknown(e.to_string()))?,
-        );
         let rss = crate::rss::RssStore::open(":memory:")
             .await
             .map_err(|error| crate::Error::Unknown(error.to_string()))?;
@@ -325,7 +295,6 @@ impl BibShared {
         ));
         let extractor = crate::extraction::default_extractor();
         Ok(Self {
-            manuscripts,
             rss,
             rss_scheduler: Default::default(),
             discovery_acquisitions: Default::default(),

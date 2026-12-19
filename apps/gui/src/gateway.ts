@@ -569,16 +569,6 @@ export function watchBibCollections(onChange: () => void): () => void {
   return () => { stopped = true; };
 }
 
-/** Load an immutable compiler artifact through the authenticated transport. */
-export async function fetchManuscriptArtifact(projectId: string, buildId: string, kind: "pdf" = "pdf"): Promise<Uint8Array> {
-  const response = await fetch(webApiPath(`/bib/manuscripts/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(buildId)}/${kind}`), {credentials: "same-origin"});
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    throw new Error(payload?.error ?? `Unable to load manuscript PDF (${response.status})`);
-  }
-  return new Uint8Array(await response.arrayBuffer());
-}
-
 /** Save binary exports through the desktop chooser or browser download. */
 export async function saveBinaryFile(defaultPath: string, bytes: Uint8Array, contentType: string): Promise<string | null> {
   const filename = defaultPath.split(/[\\/]/).pop()?.replace(/[\x00-\x1f]/g, "_") || "export";

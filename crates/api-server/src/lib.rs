@@ -20,5 +20,3 @@ pub use server::{
 
 mod bib_transfer;
 mod bib_transfer_parser;
-
-mod manuscripts;

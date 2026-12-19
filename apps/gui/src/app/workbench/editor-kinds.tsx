@@ -1,5 +1,5 @@
 /**
- * Editor kinds. Every feature container (bibliography, manuscripts,
+ * Editor kinds. Every feature container (bibliography,
  * subscriptions, reader, wiki, agent chat, ACP, config) lives in the
  * editor area and independently manages its own collapsible sidebar on demand.
  */
@@ -83,7 +83,7 @@ import {
 // ---------------------------------------------------------------------------
 
 function BibliographyEditorBody({ editor }: EditorContext) {
-  const workspace: BibliographyWorkspace = ["library", "discover", "subscriptions", "manuscripts"].includes(
+  const workspace: BibliographyWorkspace = ["library", "discover", "subscriptions"].includes(
     String(editor.params.workspace),
   )
     ? (editor.params.workspace as BibliographyWorkspace)
@@ -628,19 +628,16 @@ export function registerWorkbenchEditorKinds(): void {
     kind: "bibliography",
     title: (editor) =>
       ({
-        manuscripts: i18n.t("workbench:bibViews.manuscripts"),
         discover: i18n.t("workbench:bibViews.discover"),
         subscriptions: i18n.t("workbench:bibViews.subscriptions"),
       })[String(editor.params.workspace)] ?? i18n.t("workbench:views.bibliography"),
     name: (editor) =>
       ({
-        manuscripts: "Manuscripts",
         discover: "Discover",
         subscriptions: "Subscriptions",
       })[String(editor.params.workspace)] ?? "Bibliography",
     icon: (editor) =>
       ({
-        manuscripts: FileText,
         discover: Compass,
         subscriptions: Rss,
       })[String(editor.params.workspace)] ?? Library,

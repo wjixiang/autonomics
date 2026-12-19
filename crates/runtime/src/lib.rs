@@ -6,7 +6,6 @@ pub mod datalake_tools;
 pub mod desktop_browser;
 pub mod error;
 pub mod instance_lock;
-pub mod manuscript_tools;
 mod research_services;
 mod storage_dirs;
 

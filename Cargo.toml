@@ -1,6 +1,5 @@
 [workspace]
 members = [
-  "crates/manuscript-core",
   "crates/research-tools",
   "crates/research-tool-macros",
   "crates/gwascatalog-sdk",
@@ -27,7 +26,6 @@ members = [
   "crates/europepmc",
   "crates/openalex",
   "crates/semantic-scholar",
-  "crates/manuscript-engine",
   "crates/crossref",
   "crates/rcsb",
   "crates/string-sdk",

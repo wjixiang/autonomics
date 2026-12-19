@@ -74,8 +74,8 @@ fn set_get_unset_and_export_round_trip() {
         .unwrap();
 
         run(ConfigAction::Set {
-            key: "runtime.tectonic.offline".into(),
-            value: "true".into(),
+            key: "runtime.http.connect_timeout_secs".into(),
+            value: "7".into(),
         })
         .unwrap();
         run(ConfigAction::Set {
@@ -89,9 +89,12 @@ fn set_get_unset_and_export_round_trip() {
         })
         .unwrap();
         let store = ConfigStore::open(db).unwrap();
-        let tectonic = store.resolve("runtime.tectonic", None).unwrap();
-        assert_eq!(tectonic.values["offline"], true);
-        assert_eq!(tectonic.origins["offline"].source, ConfigSource::Db);
+        let http = store.resolve("runtime.http", None).unwrap();
+        assert_eq!(http.values["connect_timeout_secs"], 7);
+        assert_eq!(
+            http.origins["connect_timeout_secs"].source,
+            ConfigSource::Db
+        );
         assert_eq!(
             store.resolve("external.resources", None).unwrap().values["pubmed_api_key"],
             "s3cr3t"
@@ -108,14 +111,14 @@ fn set_get_unset_and_export_round_trip() {
         );
 
         run(ConfigAction::Unset {
-            key: "runtime.tectonic.offline".into(),
+            key: "runtime.http.connect_timeout_secs".into(),
         })
         .unwrap();
         assert!(
             store
-                .section("runtime.tectonic")
+                .section("runtime.http")
                 .unwrap()
-                .get("offline")
+                .get("connect_timeout_secs")
                 .is_none()
         );
     });
@@ -123,13 +126,6 @@ fn set_get_unset_and_export_round_trip() {
 
 fn a_value_of_the_wrong_type_is_refused_before_it_is_stored() {
     with_throwaway_db(|db| {
-        assert!(
-            run(ConfigAction::Set {
-                key: "runtime.tectonic.offline".into(),
-                value: "maybe".into(),
-            })
-            .is_err()
-        );
         assert!(
             run(ConfigAction::Set {
                 key: "runtime.http.connect_timeout_secs".into(),

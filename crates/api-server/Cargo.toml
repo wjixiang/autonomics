@@ -9,8 +9,6 @@ description = "Composable local HTTP API server hosted by the Autonomics gateway
 [dependencies]
 utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
 zip.workspace = true
-manuscript-engine = { path = "../manuscript-engine" }
-manuscript-core = { path = "../manuscript-core" }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }
 axum = { version = "0.8", features = ["multipart"] }

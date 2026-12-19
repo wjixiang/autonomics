@@ -86,9 +86,6 @@ fn init_frontend_logging() -> color_eyre::Result<()> {
 
 fn main() -> color_eyre::Result<()> {
     i18n::init_locale();
-    if manuscript_engine::run_worker_if_requested() {
-        return Ok(());
-    }
     // Parse CLI before installing command-specific logging.
     let cli = Cli::parse();
 

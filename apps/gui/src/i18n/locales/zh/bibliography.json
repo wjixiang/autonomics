@@ -724,138 +724,19 @@
   "citationRenderer": {
     "noBibliography": "引用样式未生成参考文献表"
   },
-  "manuscripts": {
-    "workspace": {
-      "busy": {
-        "saving": "保存中",
-        "compiling": "编译中",
-        "creating": "创建中",
-        "opening": "打开中",
-        "uploadingAsset": "上传附件",
-        "creatingFile": "创建文件",
-        "deletingAsset": "删除附件",
-        "exporting": "导出源文件",
-        "refreshing": "刷新中",
-        "restoring": "恢复版本",
-        "restoringProject": "正在恢复项目…"
-      },
-      "recovery": {
-        "backupFailed": "本地草稿备份失败：{{message}}。当前编辑仍保留，请保存到服务器后再关闭。",
-        "readFailed": "无法读取本地草稿：{{message}}",
-        "restoredBanner": "已恢复此项目的本地草稿。保存时将校验原版本，避免覆盖其他协作者的修改。",
-        "conflictTitle": "版本冲突 · {{path}}",
-        "conflictBody": "左侧编辑器保留你的内容；下方对照显示服务器版本与本地草稿。合并后重新保存。",
-        "conflictResolve": "已对照，保留草稿并更新基线",
-        "conflictError": "文件已被其他协作者更新。本地编辑已保留，请对照版本后合并。",
-        "backDirtyError": "请先保存本地编辑，再返回项目列表。"
-      },
-      "home": {
-        "titleAria": "手稿标题",
-        "titlePlaceholder": "新手稿标题",
-        "createButton": "新建 LaTeX 手稿",
-        "myManuscripts": "我的手稿",
-        "projectCount": "{{n}} 个项目",
-        "loading": "正在加载手稿…",
-        "referenceCount": "{{n}} 篇参考文献",
-        "emptyTitle": "第一篇手稿，从这里开始",
-        "emptyBody": "每个项目包含独立的源文件、编译记录与版本历史。"
-      },
-      "files": {
-        "heading": "项目文件",
-        "uploadAria": "上传图片",
-        "uploadTitle": "上传图片或 PDF",
-        "newFileAria": "新建源文件",
-        "newFileTitle": "新建文件",
-        "createButton": "创建",
-        "filesNavAria": "项目文件",
-        "insertAssetTitle": "插入图像路径",
-        "deleteAssetAria": "删除 {{path}}",
-        "assetTooLarge": "附件不能超过 16 MiB",
-        "assetExists": "此附件已存在，请先重命名上传文件。",
-        "outline": "文档大纲",
-        "outlineEmpty": "章节标题将显示在这里。",
-        "libraryButton": "文献库与引用"
-      },
-      "editorPane": {
-        "backAria": "返回手稿列表",
-        "dismissErrorAria": "关闭错误",
-        "menuAria": "论文操作",
-        "downloadAria": "下载源文件 ZIP",
-        "downloadTitle": "下载源文件 ZIP",
-        "downloadItem": "下载源文件 ZIP",
-        "save": "保存",
-        "compile": "编译",
-        "historyAria": "版本历史",
-        "historyTitle": "版本历史",
-        "historyItem": "版本历史",
-        "logItem": "编译日志",
-        "dirtyTitle": "有未保存的修改",
-        "savedTitle": "所有修改已保存",
-        "selectFile": "请选择源文件。",
-        "mobileEditor": "编辑",
-        "mobilePreview": "PDF"
-      },
-      "panels": {
-        "history": "版本历史",
-        "library": "插入引用",
-        "closeAria": "关闭面板",
-        "historyIntro": "{{path}} 的保存记录。恢复会创建一个新版本，保留完整历史。",
-        "revisionLabel": "版本 {{revision}}",
-        "viewSource": "查看源文件",
-        "restore": "恢复此版本",
-        "librarySearchAria": "搜索文献库",
-        "librarySearchPlaceholder": "搜索文献库…",
-        "libraryIntro": "点击文献即可插入 \\\\cite{引用键}。编译时按正文引用的键自动生成参考文献；也可以直接用文献库里的引用键自己写引用。",
-        "citationKeyMissing": "此文献在文献库中没有引用键",
-        "insertCitation": "插入引用",
-        "projectHistoryIntro": "项目历史：每次保存都是整个项目的一次提交。点击可查看改了什么。",
-        "projectHistoryEmpty": "还没有提交，下次保存即开始记录。",
-        "commitFiles": "{{n}} 个文件",
-        "change_added": "新增",
-        "change_deleted": "删除",
-        "change_modified": "修改",
-        "binaryChange": "二进制文件，没有文本预览。",
-        "restoreProject": "恢复整个项目到此提交",
-        "restoreProjectConfirm": "把整个项目恢复到此提交？内容不同的文件会另存为新版本，不会丢失任何东西。"
-      }
-    },
-    "pdf": {
-      "sectionAria": "编译后的 PDF",
-      "heading": "PDF 预览",
-      "fitAria": "适应宽度",
-      "fitTitle": "适应宽度",
-      "zoomOutAria": "缩小",
-      "zoomOutTitle": "缩小",
-      "zoomInAria": "放大",
-      "zoomInTitle": "放大",
-      "downloadAria": "下载 PDF",
-      "downloadTitle": "下载 PDF",
-      "pageAria": "PDF 第 {{page}} 页",
-      "prevAria": "上一页",
-      "nextAria": "下一页",
-      "emptyTitle": "从源文件到论文",
-      "emptyBody": "编译 LaTeX 后，PDF 将显示在这里。",
-      "liveOffTitle": "实时预览已关闭。点击开启：输入停顿时自动编译未保存的文本。",
-      "liveOnTitle": "实时预览已开启：输入停顿时编译未保存的文本。点击关闭。",
-      "liveRunningTitle": "正在编译实时预览…",
-      "liveFailedTitle": "实时预览无法编译当前文本，显示的是上一次的结果。详情见构建日志。"
-    },
-    "source": {
-      "editorAria": "LaTeX 源文件 {{path}}",
-      "proposedChanges": "源码对照",
-      "citeMarker": "“{{key}}”不在文献库中，也不在项目的 .bib 文件里",
-      "citeHoverMissing": "“{{key}}”不在文献库中。修正引用键或把文献加入文献库后才能编译。",
-      "citeOpenHint": "Ctrl/Cmd+点击或 F12 在文献库中打开这篇文章"
-    },
-    "log": {
-      "title": "编译日志",
-      "empty": "打开论文项目以查看编译日志。",
-      "noBuild": "点击“编译”生成 PDF 并查看诊断。",
-      "buildLabel": "构建 {{id}}",
-      "noOutput": "没有编译输出。"
-    },
-    "drafts": {
-      "invalidFormat": "本地草稿格式无效，未覆盖服务器文件。"
-    }
+  "pdfPreview": {
+    "sectionAria": "PDF 预览",
+    "heading": "PDF 预览",
+    "fitAria": "适应宽度",
+    "fitTitle": "适应宽度",
+    "zoomOutAria": "缩小",
+    "zoomOutTitle": "缩小",
+    "zoomInAria": "放大",
+    "zoomInTitle": "放大",
+    "downloadAria": "下载 PDF",
+    "downloadTitle": "下载 PDF",
+    "pageAria": "PDF 第 {{page}} 页",
+    "prevAria": "上一页",
+    "nextAria": "下一页"
   }
 }

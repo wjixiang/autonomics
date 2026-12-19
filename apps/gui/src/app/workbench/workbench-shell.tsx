@@ -1,7 +1,7 @@
 /**
  * Workbench shell: activity bar / editor area / bottom panel / status bar.
  *
- * Every workspace (bibliography, manuscripts, reader, wiki, VFS, agent chat,
+ * Every workspace (bibliography, reader, wiki, VFS, agent chat,
  * ACP, config) lives in the editor area as tabs and independently maintains
  * its own sidebar on demand — there is no global workbench sidebar or
  * container-binding mechanism.
@@ -125,7 +125,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
         { id: "view.thinking", title: t("commands.toggleThinking"), category: "view", keywords: "collapse fold reasoning", run: () => void runtime.toggleDisplay("collapse_thinking") },
         { id: "view.tool-calls", title: t("commands.toggleToolCalls"), category: "view", keywords: "collapse fold function call", run: () => void runtime.toggleDisplay("collapse_tool_calls") },
         { id: "view.tool-results", title: t("commands.toggleToolResults"), category: "view", keywords: "collapse fold output", run: () => void runtime.toggleDisplay("collapse_tool_results") },
-        { id: "go.manuscripts", title: t("commands.manuscripts"), category: "research", keywords: "manuscript latex writing overleaf 手稿 写作", run: () => openBibliographyEditor("manuscripts") },
         { id: "go.library", title: t("commands.library"), category: "research", keywords: "papers articles fulltext collections", run: () => openBibliographyEditor("library") },
         { id: "go.discover", title: t("commands.discover"), category: "research", keywords: "federated search sources subscriptions", run: () => openBibliographyEditor("discover") },
         { id: "go.subscriptions", title: t("commands.subscriptions"), category: "research", keywords: "feeds rss atom inbox", run: () => openBibliographyEditor("subscriptions") },

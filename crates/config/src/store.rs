@@ -654,10 +654,14 @@ mod tests {
         let store = store();
         assert!(
             store
-                .set_field("runtime.tectonic", "offline", Value::String("yes".into()))
+                .set_field(
+                    "runtime.http",
+                    "connect_timeout_secs",
+                    Value::String("yes".into())
+                )
                 .is_err()
         );
-        assert!(store.section("runtime.tectonic").unwrap().is_empty());
+        assert!(store.section("runtime.http").unwrap().is_empty());
     }
 
     #[test]

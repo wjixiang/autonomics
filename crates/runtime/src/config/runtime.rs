@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use autonomics_config::{ExternalResourcesConfig, RuntimeGatewayConfig, RuntimeTectonicConfig};
+use autonomics_config::{ExternalResourcesConfig, RuntimeGatewayConfig};
 use bib_base::BibHttpOptions;
 
 use super::builder::RuntimeConfigBuilder;
@@ -77,9 +77,6 @@ pub struct RuntimeConfig {
     /// [`ENV_HTTP_REQUEST_TIMEOUT_SECS`], and [`ENV_HTTP_PROXY`].
     #[serde(default)]
     pub bib_http: BibHttpOptions,
-    /// Embedded manuscript compiler settings (`runtime.tectonic`).
-    #[serde(default)]
-    pub tectonic: RuntimeTectonicConfig,
     /// Daemon listen address (`runtime.gateway`).
     #[serde(default)]
     pub gateway: RuntimeGatewayConfig,
@@ -171,7 +168,6 @@ impl RuntimeConfig {
                 .and_then(|store| store.resolve(namespace, None).ok())
         };
         let http = section("runtime.http");
-        let tectonic = section("runtime.tectonic");
         let gateway = section("runtime.gateway");
         let external_resources: ExternalResourcesConfig = section("external.resources")
             .unwrap_or_else(|| autonomics_config::resolve::<ExternalResourcesConfig>(None, None))
@@ -221,10 +217,6 @@ impl RuntimeConfig {
             browser_download_dir,
             embedding: base.and_then(|b| b.embedding.clone()).unwrap_or_default(),
             bib_http: resolve_bib_http(base, http.as_ref()),
-            tectonic: tectonic
-                .as_ref()
-                .and_then(|r| r.typed().ok())
-                .unwrap_or_default(),
             gateway: gateway
                 .as_ref()
                 .and_then(|r| r.typed().ok())

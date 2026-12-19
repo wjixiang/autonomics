@@ -18,7 +18,7 @@ Gateway ── AcpManager ── ACP ──► 外部 harness（模型、对话�
    │                                                 ▼
    ├── 会话记录、事件、权限请求 ◄────────────── 会话授权的 MCP relay
    └── 研究服务 ◄──────────────────────────── Research MCP
-       Wiki / 文献库 / 数据湖 / 手稿 / 领域资源
+       Wiki / 文献库 / 数据湖 / 领域资源
 ```
 
 | 归属 | 负责的行为 |
@@ -38,7 +38,6 @@ Gateway ── AcpManager ── ACP ──► 外部 harness（模型、对话�
 | 查证与引用 `autonomics-evidence` | Wiki 读取、`bib_*` 查询、`literature_search` | 明确区分本库、外部候选、缺失证据，验证 citekey |
 | 导入与知识维护 `autonomics-curation` | `curate` 层文献导入、Wiki 编辑和版本历史 | 写前核对目标，写后读回。MCP 的手工导入没有浏览器抓页，导出仅内联，`literature_attach` 也未注册，分别补齐或注明限制 |
 | 数据定位 `autonomics-data` | 数据湖位置列表、搜索、检查，已有工作区挂载 | 注册、同步、删除、远端执行分开授权。沿用已有远端服务与审批 |
-| 手稿 `autonomics-manuscript` | [手稿工具](../../crates/runtime/src/manuscript_tools.rs)已有读、改、编译和修订检查 | 分批开放 MCP，按 ACP 会话归因，保留基础修订号检查，编译单独控制 |
 | 专业资源查询，按工作流分包 | Open Targets、ChEMBL、RCSB、STRING、KEGG、GWAS Catalog、OpenGWAS 的 Rust 实现 | 优先开放查询，凭据、限流、缓存留在服务端。下载与落盘另行授权 |
 | 网页、下载、文件与产物 | 会话型 `desktop_browser`、工作区、`wiki_attach_artifact` | 区分桌面浏览器与内置 `browser_*`，保留受管下载和存储边界。常规代码与终端交给外部，验证产物路径和来源 |
 | 上下文、记忆、计划、委派 | [context_pack](../../crates/runtime/src/acp_tools/context_pack.rs)、Wiki 的 ACP 卡片、ACP 会话存档 | 将引用打包与挂卡从内置 dispatch 提取为普通服务。会话计划交给外部，跨会话记忆只按授权提供。需要跨 harness 协作时由 Gateway 限制子任务范围、深度、取消和预算 |
@@ -157,7 +156,7 @@ Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已
 | P0 基线 | 记录内置任务样例、数据变化、耗时和错误。固定测试库、Wiki 条目及缺失引用，建立任务清单 | 每项能力都有归属，能在隔离副本上比较结果，不对真实数据双写 |
 | P1 只读试点 | Skills 面板启用 `autonomics-evidence`，Wiki 提供「核对引用」，先支持托管工作区的 Codex、Claude Code | 每种拟启用的适配器都独立通过真实加载、真实调用、引用正确性、拒绝越权与卸载测试。只给通过的组合开放入口 |
 | P2 受控写入 | 加入文献导入、Wiki 更新和工作区产物。将上下文打包、挂卡和结果回写移出内置调度路径 | 可验证写入归因、版本冲突、部分成功恢复、取消和重启。新任务可按工作区选 ACP 为默认 |
-| P3 扩展与替换 | 按使用频率补齐手稿、数据湖、专业资源、浏览器、下载和协作。GUI、TUI、headless 共用同一任务选择与会话路由 | 完成所需任务无需启动内置 agent。保留 CLI 的 JSONL、退出码、取消和结果文件契约，无法交互审批时明确失败 |
+| P3 扩展与替换 | 按使用频率补齐数据湖、专业资源、浏览器、下载和协作。GUI、TUI、headless 共用同一任务选择与会话路由 | 完成所需任务无需启动内置 agent。保留 CLI 的 JSONL、退出码、取消和结果文件契约，无法交互审批时明确失败 |
 | P4 解耦与退役 | 默认关闭内置执行，保留历史读取与限时兼容开关。再删除已无调用方的执行路径 | 无内置模型配置、无 RuntimeHost 实例时，Gateway 能启动并完成研究任务。所有必保任务通过，旧记录可读，无在途旧任务 |
 
 **关键工程依赖。** [daemon.rs](../../crates/gateway/src/daemon.rs) 当前先启动 `RuntimeHost`，再从 `host.infra()` 取得 MCP、Wiki 和数据湖依赖。[实例锁](../../crates/runtime/src/host.rs) 也在 Host 中。P1 可保留这条启动链，P2 起并行拆分。先把单写者锁和研究服务初始化提升到 daemon，令 MCP、工作区、Wiki 和历史读取共享同一组句柄，再将内置 `HostControl`、driver、模型路由和 agent 激活改为可选。处理 `/state`、历史和旧命令路由的无 Host 状态。可继续复用 `ToolRegistration`、工具宏和存储类型，删除执行循环无需先重写所有工具。

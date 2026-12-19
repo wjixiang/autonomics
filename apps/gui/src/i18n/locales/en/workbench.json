@@ -133,7 +133,6 @@
     "toggleThinking": "Toggle thinking blocks",
     "toggleToolCalls": "Toggle tool calls",
     "toggleToolResults": "Toggle tool results",
-    "manuscripts": "Manuscripts",
     "library": "Bibliography library",
     "discover": "Discover literature",
     "subscriptions": "RSS subscriptions",
@@ -152,7 +151,6 @@
   },
   "bibViews": {
     "library": "Library",
-    "manuscripts": "Manuscripts",
     "discover": "Discover",
     "subscriptions": "Subscriptions",
     "workspaceAria": "Bibliography workspace"

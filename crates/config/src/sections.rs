@@ -177,48 +177,6 @@ impl Section for RuntimeHttpConfig {
     }
 }
 
-/// `runtime.tectonic` — the embedded manuscript compiler.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuntimeTectonicConfig {
-    pub worker: Option<String>,
-    pub cache_dir: Option<String>,
-    pub bundle: Option<String>,
-    pub offline: bool,
-    /// Clamped to 5..=600 seconds when applied, as before.
-    pub timeout_secs: u64,
-}
-
-impl Default for RuntimeTectonicConfig {
-    fn default() -> Self {
-        Self {
-            worker: None,
-            cache_dir: None,
-            bundle: None,
-            offline: false,
-            timeout_secs: 300,
-        }
-    }
-}
-
-impl Section for RuntimeTectonicConfig {
-    const SPEC: SectionSpec = SectionSpec {
-        namespace: "runtime.tectonic",
-        restart_required: false,
-        fields: &[
-            field("worker", Some("AUTONOMICS_MANUSCRIPT_WORKER"), Kind::Path),
-            field("cache_dir", Some("AUTONOMICS_TECTONIC_CACHE"), Kind::Path),
-            field("bundle", Some("AUTONOMICS_TECTONIC_BUNDLE"), Kind::Str),
-            field("offline", Some("AUTONOMICS_TECTONIC_OFFLINE"), Kind::Bool),
-            field(
-                "timeout_secs",
-                Some("AUTONOMICS_TECTONIC_TIMEOUT_SECS"),
-                Kind::U64,
-            ),
-        ],
-    };
-}
-
 /// `runtime.gateway` — where the daemon listens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -498,7 +456,6 @@ impl Section for RuntimeMcpConfig {
 /// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
-    <RuntimeTectonicConfig as Section>::SPEC,
     <RuntimeGatewayConfig as Section>::SPEC,
     <RuntimeDisplayConfig as Section>::SPEC,
     <ExternalResourcesConfig as Section>::SPEC,
@@ -655,10 +612,6 @@ macro_rules! per_section {
                 type $t = RuntimeHttpConfig;
                 $body
             }
-            "runtime.tectonic" => {
-                type $t = RuntimeTectonicConfig;
-                $body
-            }
             "runtime.gateway" => {
                 type $t = RuntimeGatewayConfig;
                 $body
@@ -769,10 +722,17 @@ mod tests {
 
     #[test]
     fn a_stored_value_of_the_wrong_type_is_ignored() {
-        let stored = db(&[("offline", Value::String("yes please".into()))]);
-        let r = resolve::<RuntimeTectonicConfig>(Some(&stored), None);
-        assert_eq!(r.values["offline"], false);
-        assert_eq!(r.origins["offline"].source, ConfigSource::Default);
+        let _guard = env_lock();
+        let stored = db(&[("connect_timeout_secs", Value::String("soon".into()))]);
+        let r = resolve::<RuntimeHttpConfig>(Some(&stored), None);
+        assert_eq!(
+            r.values["connect_timeout_secs"],
+            RuntimeHttpConfig::default().connect_timeout_secs
+        );
+        assert_eq!(
+            r.origins["connect_timeout_secs"].source,
+            ConfigSource::Default
+        );
     }
 
     #[test]
@@ -790,11 +750,9 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_bad_enums_and_addresses() {
+    fn validation_rejects_invalid_gateway_addresses() {
         let bad = db(&[("bind_addr", Value::String("everywhere".into()))]);
         assert!(validate::<RuntimeGatewayConfig>(&bad).is_err());
-        let bad = db(&[("offline", Value::from(1u64))]);
-        assert!(validate::<RuntimeTectonicConfig>(&bad).is_err());
     }
 
     #[test]

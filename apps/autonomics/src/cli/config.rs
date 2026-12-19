@@ -34,7 +34,7 @@ pub enum ConfigAction {
         /// Dotted key: `<namespace>.<field>`.
         key: String,
     },
-    /// Store one value, e.g. `runtime.tectonic.offline true`.
+    /// Store one value, e.g. `runtime.http.connect_timeout_secs 7`.
     Set {
         /// Dotted key: `<namespace>.<field>`.
         key: String,

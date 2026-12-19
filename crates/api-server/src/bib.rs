@@ -72,7 +72,6 @@ pub fn router(shared: BibShared) -> Router {
         });
     }
     Router::new()
-        .merge(crate::manuscripts::router())
         .merge(crate::discovery::router())
         .merge(crate::bib_transfer::router())
         .merge(crate::rss::router())

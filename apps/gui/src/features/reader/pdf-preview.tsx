@@ -11,23 +11,12 @@ import {
   Maximize2,
   Minus,
   Plus,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { saveBinaryFile } from "@/gateway";
-import { locate, locateSelection, parseSynctex, type SynctexLocation, type SynctexMap } from "./synctex";
-import { locateSelectedText } from "./pdf-selection";
+import "./pdf-preview.css";
+
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-
-export type PdfSync = {
-  path: string;
-  line: number;
-  range: { startLine: number; endLine: number; text: string } | null;
-};
-type PdfMark = { left: number; top: number; width: number; height: number };
-
-/** Live preview: off by choice, idle, compiling, or the last draft failed. */
-export type LiveState = "off" | "idle" | "running" | "failed";
 
 // Pages are rendered once they come near the viewport and stay rendered.
 const LOOKAHEAD = "150% 0px";
@@ -50,8 +39,6 @@ function PdfPage({
   height,
   render,
   register,
-  marks,
-  persistent,
 }: {
   document: pdfjs.PDFDocumentProxy;
   number: number;
@@ -61,8 +48,6 @@ function PdfPage({
   height: number;
   render: boolean;
   register: (element: HTMLDivElement | null) => void;
-  marks?: PdfMark[];
-  persistent: boolean;
 }) {
   const { t } = useTranslation("bibliography");
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -108,23 +93,15 @@ function PdfPage({
     <div
       ref={register}
       data-page={number}
-      className="manuscript-page"
+      className="file-pdf-page"
       style={{ width: width * zoom, height: height * zoom }}
     >
       <canvas
         ref={canvas}
-        aria-label={t("manuscripts.pdf.pageAria", { page: number })}
+        aria-label={t("pdfPreview.pageAria", { page: number })}
         hidden={!ready}
       />
-      {!ready && <div className="manuscript-page-pending">{number}</div>}
-      {marks?.map((mark, index) => (
-        <span
-          key={index}
-          className={persistent ? "manuscript-sync-mark is-selection" : "manuscript-sync-mark"}
-          style={mark}
-          aria-hidden="true"
-        />
-      ))}
+      {!ready && <div className="file-pdf-page-pending">{number}</div>}
     </div>
   );
 }
@@ -132,22 +109,9 @@ function PdfPage({
 export function PdfPreview({
   bytes,
   title,
-  mainFile,
-  synctex = null,
-  sync = null,
-  live = "off",
-  onToggleLive,
 }: {
-  bytes: Uint8Array | null;
+  bytes: Uint8Array;
   title: string;
-  /** Needed to read the SyncTeX map, whose main-file entries are unnamed. */
-  mainFile?: string;
-  /** The map of the build the displayed PDF came from. */
-  synctex?: Uint8Array | null;
-  /** Follow the source cursor or selection. */
-  sync?: PdfSync | null;
-  live?: LiveState;
-  onToggleLive?: () => void;
 }) {
   const { t } = useTranslation("bibliography");
   const preview = useRef<HTMLElement>(null);
@@ -159,8 +123,6 @@ export function PdfPreview({
     [zoom, setZoom] = useState(1),
     [size, setSize] = useState({ width: 595, height: 842 }),
     [rendered, setRendered] = useState<ReadonlySet<number>>(new Set()),
-    [map, setMap] = useState<SynctexMap | null>(null),
-    [marks, setMarks] = useState<ReadonlyMap<number, PdfMark[]>>(new Map()),
     [error, setError] = useState("");
   const count = document?.numPages ?? 0;
 
@@ -185,7 +147,6 @@ export function PdfPreview({
     setDocument(null);
     setCurrent(1);
     setRendered(new Set());
-    if (!bytes) return;
     let alive = true;
     const task = pdfjs.getDocument({
       data: bytes.slice(),
@@ -210,18 +171,6 @@ export function PdfPreview({
       void task.destroy();
     };
   }, [bytes]);
-
-  useEffect(() => {
-    setMap(null);
-    if (!synctex) return;
-    let alive = true;
-    void parseSynctex(synctex).then((parsed) => {
-      if (alive) setMap(parsed);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [synctex]);
 
   // Fit the page width to the pane; a narrower pane or a new document refits.
   useEffect(() => {
@@ -291,57 +240,6 @@ export function PdfPreview({
     };
   }, [count, zoom]);
 
-  useEffect(() => {
-    setMarks(new Map());
-    if (!sync || !document) return;
-    const root = scroller.current;
-    if (!root) return;
-
-    let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const show = (locations: SynctexLocation[]) => {
-      if (!current) return;
-      const first = locations[0];
-      const element = first && pages.current.get(first.page);
-      if (!element) return;
-
-      const pageMarks = new Map<number, PdfMark[]>();
-      for (const box of locations) {
-        const mark = {
-          left: box.x * zoom,
-          top: Math.max(0, box.y - box.height) * zoom,
-          width: box.width * zoom,
-          height: Math.max(box.height + box.depth, 10) * zoom,
-        };
-        const existing = pageMarks.get(box.page);
-        if (existing) existing.push(mark);
-        else pageMarks.set(box.page, [mark]);
-      }
-
-      const offset = !sync.range && first.line > sync.line
-        ? 0
-        : Math.max(0, first.y - first.height) * zoom - root.clientHeight * 0.28;
-      root.scrollTo({ top: Math.max(0, topIn(root, element) + offset), behavior: "smooth" });
-      setMarks(pageMarks);
-      if (!sync.range) timer = setTimeout(() => setMarks(new Map()), 1600);
-    };
-
-    if (sync.range) {
-      const anchors = map ? locateSelection(map, sync.path, sync.range, mainFile ?? "") : [];
-      const cursor = map && locate(map, sync.path, sync.line, mainFile ?? "");
-      void locateSelectedText(document, sync.range.text, anchors.length ? anchors : cursor ? [cursor] : [])
-        .then(show)
-        .catch(() => {});
-    } else if (map) {
-      const box = locate(map, sync.path, sync.line, mainFile ?? "");
-      if (box) show([{ ...box, width: Math.max(box.width, 24) }]);
-    }
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [sync, map, document, zoom, mainFile]);
-
   const goTo = (page: number) => {
     const root = scroller.current;
     const element = pages.current.get(Math.max(1, Math.min(count, page)));
@@ -349,42 +247,22 @@ export function PdfPreview({
     else if (element) element.scrollIntoView({ behavior: "smooth" });
   };
   const download = () => {
-    if (bytes)
-      void saveBinaryFile(`${title}.pdf`, bytes, "application/pdf").catch(
-        (error) => setError(String(error)),
-      );
+    void saveBinaryFile(`${title}.pdf`, bytes, "application/pdf").catch(
+      (error) => setError(String(error)),
+    );
   };
-  const liveLabel = {
-    off: "manuscripts.pdf.liveOffTitle",
-    idle: "manuscripts.pdf.liveOnTitle",
-    running: "manuscripts.pdf.liveRunningTitle",
-    failed: "manuscripts.pdf.liveFailedTitle",
-  }[live];
   return (
-    <section ref={preview} className="manuscript-preview" aria-label={t("manuscripts.pdf.sectionAria")}>
-      <div className="manuscript-pane-heading">
+    <section ref={preview} className="file-pdf-preview" aria-label={t("pdfPreview.sectionAria")}>
+      <div className="file-pdf-pane-heading">
         <span>
-          <FileText size={14} /> {t("manuscripts.pdf.heading")}
+          <FileText size={14} /> {t("pdfPreview.heading")}
         </span>
-        <div className="manuscript-inline">
-          {onToggleLive && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className={`manuscript-live-toggle is-${live}`}
-              aria-pressed={live !== "off"}
-              title={t(liveLabel)}
-              aria-label={t(liveLabel)}
-              onClick={onToggleLive}
-            >
-              <Zap />
-            </Button>
-          )}
+        <div className="file-pdf-inline">
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={t("manuscripts.pdf.fitAria")}
-            title={t("manuscripts.pdf.fitTitle")}
+            aria-label={t("pdfPreview.fitAria")}
+            title={t("pdfPreview.fitTitle")}
             onClick={() => setFit(true)}
           >
             <Maximize2 />
@@ -392,8 +270,8 @@ export function PdfPreview({
           <Button
             variant="ghost"
             size="icon-xs"
-            title={t("manuscripts.pdf.zoomOutTitle")}
-            aria-label={t("manuscripts.pdf.zoomOutAria")}
+            title={t("pdfPreview.zoomOutTitle")}
+            aria-label={t("pdfPreview.zoomOutAria")}
             onClick={() => {
               setFit(false);
               setZoom(Math.max(0.2, zoom - 0.1));
@@ -405,8 +283,8 @@ export function PdfPreview({
           <Button
             variant="ghost"
             size="icon-xs"
-            title={t("manuscripts.pdf.zoomInTitle")}
-            aria-label={t("manuscripts.pdf.zoomInAria")}
+            title={t("pdfPreview.zoomInTitle")}
+            aria-label={t("pdfPreview.zoomInAria")}
             onClick={() => {
               setFit(false);
               setZoom(Math.min(3, zoom + 0.1));
@@ -417,9 +295,8 @@ export function PdfPreview({
           <Button
             variant="ghost"
             size="icon-xs"
-            title={t("manuscripts.pdf.downloadTitle")}
-            aria-label={t("manuscripts.pdf.downloadAria")}
-            disabled={!bytes}
+            title={t("pdfPreview.downloadTitle")}
+            aria-label={t("pdfPreview.downloadAria")}
             onClick={download}
           >
             <Download />
@@ -427,13 +304,13 @@ export function PdfPreview({
         </div>
       </div>
       {error && (
-        <p role="alert" className="manuscript-error">
+        <p role="alert" className="file-pdf-error">
           {error}
         </p>
       )}
-      {document ? (
+      {document && (
         <>
-          <div ref={scroller} className="manuscript-paper-scroll">
+          <div ref={scroller} className="file-pdf-paper-scroll">
             {Array.from({ length: count }, (_, index) => index + 1).map((number) => (
               <PdfPage
                 key={number}
@@ -447,16 +324,14 @@ export function PdfPreview({
                   if (element) pages.current.set(number, element);
                   else pages.current.delete(number);
                 }}
-                marks={marks.get(number)}
-                persistent={Boolean(sync?.range)}
               />
             ))}
           </div>
-          <div className="manuscript-pagination">
+          <div className="file-pdf-pagination">
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label={t("manuscripts.pdf.prevAria")}
+              aria-label={t("pdfPreview.prevAria")}
               disabled={current <= 1}
               onClick={() => goTo(current - 1)}
             >
@@ -468,7 +343,7 @@ export function PdfPreview({
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label={t("manuscripts.pdf.nextAria")}
+              aria-label={t("pdfPreview.nextAria")}
               disabled={current >= count}
               onClick={() => goTo(current + 1)}
             >
@@ -476,13 +351,6 @@ export function PdfPreview({
             </Button>
           </div>
         </>
-      ) : (
-        <div className="manuscript-preview-empty">
-          <FileText size={36} strokeWidth={1} />
-          <h3>{t("manuscripts.pdf.emptyTitle")}</h3>
-          <p>{t("manuscripts.pdf.emptyBody")}</p>
-          <small>Tectonic · XeTeX / BibTeX</small>
-        </div>
       )}
     </section>
   );

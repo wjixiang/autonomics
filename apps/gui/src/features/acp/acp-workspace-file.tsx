@@ -6,8 +6,7 @@ import { Download, Loader2, Pencil, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { PdfPreview } from "@/features/bibliography";
-import { DelimitedFileViewer, LoadedFileViewer, classifyAttachment } from "@/features/reader";
+import { DelimitedFileViewer, LoadedFileViewer, PdfPreview, classifyAttachment } from "@/features/reader";
 import { GatewayHttpError } from "@/gateway";
 import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText } from "./acp-workspace-api";
 
