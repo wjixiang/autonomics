@@ -156,8 +156,6 @@ pub async fn run_daemon(
         remote_hosts,
         hub: hub.clone(),
         infra,
-        #[cfg(feature = "test-util")]
-        legacy: None,
         acp: acp_manager.clone(),
         acp_adapter_releases: Arc::default(),
         mcp: mcp_server,

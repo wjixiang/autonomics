@@ -121,7 +121,6 @@
   "rightSidebar": {
     "title": "会话设置",
     "toggle": "切换会话设置栏",
-    "collapse": "收起会话设置栏",
     "tabs": {
       "settings": "会话设置",
       "files": "工作区文件",

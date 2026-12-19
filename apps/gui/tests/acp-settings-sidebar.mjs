@@ -107,11 +107,9 @@ try {
         json: {
           last_seq: 0, agents: [], contexts: {},
           display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
-          model_catalog: { providers: [], models: [], groups: [], active_model: null },
         },
       });
     }
-    if (path === '/model-config') return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: '', model: '', batch_size: 32, timeout_secs: 30 } });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
@@ -605,7 +603,7 @@ try {
     { attach_mcp: false },
   );
 
-  // 3. The status-row toggle and the panel collapse button close/reopen it.
+  // 3. The status-row toggle closes/reopens it; the sidebar header has no duplicate collapse button.
   const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
   assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'true');
   // Ctrl+B keeps owning the navigation sidebar only; settings stay docked.
@@ -619,10 +617,7 @@ try {
   assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'false');
   await settingsToggle.click();
   await settingsSidebar.waitFor({ state: 'visible' });
-  await settingsSidebar.getByRole('button', { name: 'Collapse session settings' }).click();
-  await settingsSidebar.waitFor({ state: 'detached' });
-  await settingsToggle.click();
-  await settingsSidebar.waitFor({ state: 'visible' });
+  assert.equal(await settingsSidebar.getByRole('button', { name: 'Collapse session settings' }).count(), 0);
 
   // Large worktrees keep the list scrollable without mounting every row.
   bulkGitChanges = true;

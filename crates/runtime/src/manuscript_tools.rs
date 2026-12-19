@@ -3,7 +3,7 @@
 //! stale agent write can never overwrite a newer human or agent revision.
 use agentik_core::tools::{ToolError, ToolFunction, ToolRegistration};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult;
+use agentik_types::ToolResult;
 use async_trait::async_trait;
 use bib_base::BibBase;
 use manuscript_core::ManuscriptStore;
@@ -377,7 +377,7 @@ mod tests {
     }
     fn payload(result: ToolResult) -> serde_json::Value {
         match result.content {
-            agentik_sdk::types::ToolResultContent::Json(value) => value,
+            agentik_types::ToolResultContent::Json(value) => value,
             _ => unreachable!("tools return JSON"),
         }
     }

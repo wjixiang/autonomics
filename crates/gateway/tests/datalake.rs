@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gateway::testing::start_mock_gateway;
+use gateway::testing::start_test_gateway;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ impl Api {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn datalake_rest_lifecycle_workspace_promote_and_mcp_readonly() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let api = Api::new(daemon.addr, &daemon.token);
 
     // 1. Locations + local probe.

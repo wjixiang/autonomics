@@ -3,7 +3,7 @@
 //! broadcast. The polling loop is never started here, so no provider is
 //! read from this machine.
 
-use gateway::testing::start_mock_gateway;
+use gateway::testing::start_test_gateway;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ fn client(token: &str) -> reqwest::Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn account_usage_readings_and_preferences_round_trip() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let base = format!("http://{}/api/v1/acp/usage", daemon.addr);
 
     let state: Value = client(&daemon.token)
@@ -145,7 +145,7 @@ async fn account_usage_readings_and_preferences_round_trip() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn saved_credentials_are_sealed_and_never_echoed() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let base = format!("http://{}/api/v1/acp/usage/credentials", daemon.addr);
     let client = client(&daemon.token);
     let secret = "sk-usage-test-secret-0123456789abcdef";
@@ -262,7 +262,7 @@ async fn saved_credentials_are_sealed_and_never_echoed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reading_of_one_provider_can_be_forced() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let client = client(&daemon.token);
     let base = format!("http://{}/api/v1/acp/usage/refresh", daemon.addr);
     // Polling is not running here: a refresh request is accepted, changes

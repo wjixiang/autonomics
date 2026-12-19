@@ -72,8 +72,8 @@ use tokio::sync::Mutex;
 use turso::{IntoParams, Value, params_from_iter};
 use uuid::Uuid;
 
-use agentik_sdk::types::messages::{ContentBlock, Message, Role};
 use agentik_types::AgentPlan;
+use agentik_types::messages::{ContentBlock, Message, Role};
 
 use crate::storage::{AgentRecord, AgentSnapshot, AgentStorage, StorageError};
 
@@ -529,15 +529,6 @@ impl TursoAgentStorage {
                  WHERE name NOT LIKE '/root%'",
                 (),
             )
-            .await;
-
-        // ── Migration: retire the agent_profiles registry table ──
-        //
-        // The persisted profile-blueprint table is no longer read. Drop it so
-        // legacy databases don't carry dead rows.
-        let _ = self
-            .conn
-            .execute("DROP TABLE IF EXISTS agent_profiles", ())
             .await;
 
         // Seed the durable transcript with any live WAL rows created before
@@ -1693,11 +1684,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent_config::AgentConfig;
-    use crate::context::ContextState;
-    use crate::lifecycle::AgentLifecycleStatus;
-    use crate::storage::AgentRuntimeOverrides;
-    use agentik_sdk::AgentMessageExt;
+    use crate::storage::ContextState;
+    use agentik_types::AgentLifecycleStatus;
+    use agentik_types::AgentMessageExt;
 
     /// Real-data migration rehearsal. Point AUTONOMICS_MIGRATION_SMOKE_DB at
     /// a *copy* of a production agent.db and run with --ignored. Applies the
@@ -2382,96 +2371,6 @@ mod tests {
         assert!(store.get_agent(agent_id).await.unwrap().is_none());
     }
 
-    // ── Per-agent config_json ──────────────────────────────
-
-    #[tokio::test]
-    async fn test_agent_config_json_round_trip() {
-        let store = TursoAgentStorage::open_in_memory().await.unwrap();
-        let config = AgentConfig {
-            preferred_model: Some("anthropic:claude-sonnet-5".into()),
-            runtime: AgentRuntimeOverrides {
-                use_memory: Some(false),
-                generate_memory: Some(true),
-                reasoning_effort: None,
-            },
-        };
-
-        store
-            .upsert_agent(AgentRecord {
-                id: Uuid::new_v4(),
-                name: "/root/dev-agent".into(),
-                config_json: config.to_json(),
-                created_at: 0,
-                last_active: 0,
-            })
-            .await
-            .unwrap();
-
-        let record = store
-            .get_agent_by_name("/root/dev-agent")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(AgentConfig::from_json(&record.config_json), config);
-    }
-
-    #[tokio::test]
-    async fn test_legacy_agent_profiles_table_is_dropped_on_open() {
-        // Std-only fresh tmpdir (same pattern as the WAL-recovery tests).
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "agentik-profile-drop-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("agent.db");
-
-        // Simulate a legacy database: open, re-create the retired table,
-        // then reopen — the migration must drop it.
-        {
-            let store = TursoAgentStorage::open(&db_path).await.unwrap();
-            store
-                .conn
-                .execute(
-                    "CREATE TABLE agent_profiles (
-                        id              TEXT PRIMARY KEY,
-                        name            TEXT NOT NULL UNIQUE,
-                        description     TEXT NOT NULL DEFAULT '',
-                        config_json     TEXT NOT NULL,
-                        created_at      INTEGER NOT NULL,
-                        updated_at      INTEGER NOT NULL
-                    )",
-                    (),
-                )
-                .await
-                .unwrap();
-            store
-                .conn
-                .execute(
-                    "INSERT INTO agent_profiles VALUES ('legacy-id', 'researcher', '', '{}', 0, 0)",
-                    (),
-                )
-                .await
-                .unwrap();
-        }
-
-        let reopened = TursoAgentStorage::open(&db_path).await.unwrap();
-        let mut rows = reopened
-            .conn
-            .query(
-                "SELECT name FROM sqlite_master
-                 WHERE type = 'table' AND name = 'agent_profiles'",
-                params_from_iter([] as [Value; 0]),
-            )
-            .await
-            .unwrap();
-        assert!(
-            rows.next().await.unwrap().is_none(),
-            "agent_profiles must be dropped when reopening a legacy database"
-        );
-    }
-
     #[tokio::test]
     async fn test_plan_save_and_load() {
         let store = TursoAgentStorage::open_in_memory().await.unwrap();
@@ -2857,7 +2756,3 @@ mod wal_recovery_tests {
         assert_eq!(std::fs::read(&db).unwrap(), b"only-main");
     }
 }
-
-#[cfg(test)]
-#[path = "turso_storage/memory_tests.rs"]
-mod memory_tests;

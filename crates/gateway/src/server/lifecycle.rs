@@ -22,13 +22,6 @@ pub(crate) async fn gateway_status(State(state): State<GatewayState>) -> Json<Ga
         uptime_secs: state.started.elapsed().as_secs(),
         last_seq: state.hub.last_seq(),
         acp_session_count: state.acp.active_session_ids().await.len(),
-        #[cfg(feature = "test-util")]
-        agent_count: state
-            .legacy
-            .as_ref()
-            .map_or(0, |harness| harness.contexts.snapshot().len()),
-        #[cfg(not(feature = "test-util"))]
-        agent_count: 0,
     })
 }
 

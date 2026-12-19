@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 
 // Message rail beside the agent transcript, ported from Orca's NativeChatMessageRail.
 const origin = 'http://127.0.0.1:1455';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1455', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1455', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '', browser;
 server.stdout.on('data', chunk => output += chunk);
 server.stderr.on('data', chunk => output += chunk);
@@ -26,7 +26,7 @@ async function settled(page, read) {
 
 try {
   for (let n = 0; !output.includes(origin); n++) {
-    if (server.exitCode !== null || n > 120) throw new Error(output);
+    if (server.exitCode !== null || n > 600) throw new Error(output);
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined), args: ['--no-sandbox'] });
@@ -34,17 +34,15 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(() => {
-    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
-  });
+  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.route('**/api/session', route => route.fulfill({ json: {} }));
   let pairs = 40;
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/events')) return new Promise(() => {});
-    if (path.endsWith('/state')) return route.fulfill({ json: {
-      last_seq: 0, agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
-      contexts: { '/root/alpha': { id: 's1' } },
-    } });
+    if (path.endsWith('/state')) return route.fulfill({ json: { last_seq: 0 } });
+    if (path.endsWith('/gateway/status')) return route.fulfill({ json: { running: true } });
+    if (path.endsWith('/context')) return route.fulfill({ json: { agent_id: 'a1', context: { id: 's1' } } });
     if (path.endsWith('/sessions/s1/history')) {
       const rows = [];
       for (let n = 0; n < pairs; n++) {
@@ -54,15 +52,23 @@ try {
       return route.fulfill({ json: rows });
     }
     if (path.endsWith('/storage/agents')) return route.fulfill({ json: [] });
+    if (path.endsWith('/acp/harnesses') || path.endsWith('/acp/presets') || path.endsWith('/acp/sessions') || path.endsWith('/acp/workspaces')) {
+      return route.fulfill({ json: [] });
+    }
     // The status bar reads account usage on boot; the page crashes without it.
     if (path.endsWith('/acp/usage')) return route.fulfill({ json: { preferences: { status_bar_mode: 'compact', pinned_providers: [], enabled_providers: {} }, providers: {} } });
-    return route.fulfill({ json: {} });
+    return route.fulfill({ status: 404, json: {} });
   });
 
   const open = async count => {
     pairs = count;
     await page.goto(origin);
-    const workspace = page.locator('[data-agent-workspace="/root/alpha"]');
+    await page.locator("[data-workbench]").waitFor();
+    await page.evaluate(async () => {
+      const { openAgentEditor } = await import("/src/app/workbench/workbench-store.ts");
+      openAgentEditor("/root/alpha");
+    });
+    const workspace = page.locator('[data-archive-path="/root/alpha"]');
     const rail = workspace.locator('[data-transcript-rail]');
     await rail.waitFor();
     const viewport = workspace.locator('[data-slot="scroll-area-viewport"]').first();
@@ -91,12 +97,27 @@ try {
   await settled(page, () => currentLabel(rail));
   assert.equal(await currentLabel(rail), 'Message 40 of 40: Question 39', 'at the end, the latest message is the reading position');
 
-  // Long chats list on hover instead of previewing one message.
+  // Hovering a tick opens the filterable list panel, highlighting and scrolling to that tick's message.
   await rail.getByRole('button').nth(3).hover();
   await panel.waitFor();
-  assert.equal(await preview.count(), 0, 'a long chat opens the list, not a preview');
+  assert.equal(await preview.count(), 0, 'the rail always opens the list panel, not a hover card');
   assert.equal(await filter.inputValue(), '');
   assert.equal(await workspace.evaluate(() => document.activeElement?.tagName), 'BODY', 'a hover-opened list leaves focus where it was');
+  assert.match(await panel.locator('[data-hovered]').innerText(), /Question 6/, 'hovering tick #3 highlights its message in the panel');
+
+  // Sweeping across rail ticks updates the highlighted message and scrolls the list to match.
+  await rail.getByRole('button').first().hover();
+  await page.waitForTimeout(80);
+  assert.match(await panel.locator('[data-hovered]').innerText(), /Question 0/, 'hovering the first tick highlights and scrolls to the first message');
+  await rail.getByRole('button').last().hover();
+  await page.waitForTimeout(80);
+  assert.match(await panel.locator('[data-hovered]').innerText(), /Question 39/, 'hovering the last tick highlights and scrolls to the last message');
+
+  // Moving into the panel and hovering a row clears the rail hover highlight so only one row is highlighted.
+  await panel.getByText('Question 38', { exact: true }).hover();
+  await page.waitForTimeout(50);
+  assert.equal(await panel.locator('[data-hovered]').count(), 0, 'hovering a row inside the panel clears the rail tick hover highlight');
+
   // Typing in the filter takes focus; moving the pointer away closes a list nobody typed in.
   await page.mouse.move(700, 300);
   await panel.waitFor({ state: 'detached' });
@@ -158,6 +179,11 @@ try {
   await settled(page, () => viewport.evaluate(el => Math.round(el.scrollTop)));
   assert.equal(await currentLabel(rail), 'Message 40 of 40: Question 39', 'Space jumps from the focused tick');
 
+  // Scrolling up updates the active reading tick to the message at the top fold (not stuck at the bottom).
+  await viewport.evaluate(el => { el.scrollTop = Math.round(el.scrollHeight * 0.4); });
+  const midLabel = await settled(page, () => currentLabel(rail));
+  assert.notEqual(midLabel, 'Message 40 of 40: Question 39', 'scrolling up moves the active tick off the bottom message');
+
   // The rail over the wheel hands the scroll to the transcript.
   const before = await viewport.evaluate(el => el.scrollTop);
   await page.mouse.move(1400, 450);
@@ -165,34 +191,102 @@ try {
   await page.waitForTimeout(200);
   assert.ok(await viewport.evaluate(el => el.scrollTop) < before, 'wheel over the rail scrolls the transcript');
 
-  // Narrow panes hide the rail: its preview and list would cover the transcript.
+  // Narrow panes hide the rail: its list would cover the transcript.
   await page.setViewportSize({ width: 500, height: 900 });
   await rail.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1440, height: 900 });
   await rail.waitFor();
 
-  // ── A short thread: everything fits as ticks ───────────────────────────────
+  // ── A short thread: same searchable list panel and tick-hover sync ─────────
   ({ workspace, rail, viewport, row } = await open(12));
   const shortPanel = workspace.locator('[data-transcript-rail-panel]');
+  const shortFilter = shortPanel.getByPlaceholder('Filter your messages');
   assert.equal(await rail.getByRole('button').count(), 12, 'a short chat draws every message');
-  // Hovering a tick previews the message and its reply.
+  // Hovering a tick opens the same filterable list panel and syncs the hovered row.
   await rail.getByRole('button').nth(3).hover();
-  await preview.getByText('Question 3', { exact: true }).waitFor();
-  assert.equal(await preview.getByText(/^Answer 3/).count(), 1, 'the preview carries the reply');
-  await page.waitForTimeout(300);
-  assert.equal(await shortPanel.count(), 0, 'a short chat previews instead of listing');
+  await shortPanel.waitFor();
+  assert.equal(await preview.count(), 0, 'short chats use the unified list panel, not a hover card');
+  assert.equal(await shortFilter.count(), 1, 'short chats also show the search box');
+  assert.match(await shortPanel.locator('[data-hovered]').innerText(), /Question 3/, 'hovering tick #3 highlights Question 3');
+  await rail.getByRole('button').nth(8).hover();
+  await page.waitForTimeout(80);
+  assert.match(await shortPanel.locator('[data-hovered]').innerText(), /Question 8/, 'moving to tick #8 updates the highlighted row');
   await rail.getByRole('button').nth(3).click();
   await row('Question 3').waitFor();
   await settled(page, () => viewport.evaluate(el => Math.round(el.scrollTop)));
   assert.ok(Math.abs(await rowTop(viewport, row('Question 3'))) <= 2, 'clicking a tick puts its message at the top edge');
   assert.equal(await currentLabel(rail), 'Message 4 of 12: Question 3', 'the reading position follows the jump');
+  await page.mouse.move(700, 300);
+  await shortPanel.waitFor({ state: 'detached' });
+  await rail.getByRole('button').nth(3).focus();
   await page.keyboard.press('Alt+ArrowDown');
-  await page.waitForTimeout(300);
-  assert.equal(await shortPanel.count(), 0, 'the list needs more messages than ticks');
+  await workspace.locator('[data-transcript-rail-panel][role="dialog"]').waitFor();
+  assert.equal(await shortFilter.evaluate(el => document.activeElement === el), true, 'Alt+ArrowDown also opens the searchable list in short chats');
 
-  // A single message still gets its tick.
-  ({ rail } = await open(1));
+  // A single message still gets its tick and searchable list panel.
+  ({ workspace, rail } = await open(1));
   assert.equal(await rail.getByRole('button').count(), 1);
+  await rail.getByRole('button').first().hover();
+  await workspace.locator('[data-transcript-rail-panel]').waitFor();
+  assert.match(await workspace.locator('[data-transcript-rail-panel] [data-hovered]').innerText(), /Question 0/);
+
+  // ── Busy/streaming ACP session: streaming deltas do not yank panel scroll ──
+  const acpEvents = [];
+  let evSeq = 1;
+  for (let n = 0; n < 30; n++) {
+    acpEvents.push({ seq: evSeq++, session_id: 'busy-1', turn_id: `t${n}`, kind: 'user_prompt', payload: { text: `Busy Prompt ${n}` }, created_at: 1760000000000 + n * 60000 });
+    acpEvents.push({ seq: evSeq++, session_id: 'busy-1', turn_id: `t${n}`, kind: 'assistant_message', payload: { text: `Busy Reply ${n}\n\n${'Body '.repeat(40)}` }, created_at: 1760000005000 + n * 60000 });
+    acpEvents.push({ seq: evSeq++, session_id: 'busy-1', turn_id: `t${n}`, kind: 'turn_end', payload: { stop_reason: 'end_turn' }, created_at: 1760000006000 + n * 60000 });
+  }
+  const busyDetail = {
+    id: 'busy-1',
+    harness_id: 'h1',
+    harness_name: 'Fixture',
+    title: 'Busy Streaming Session',
+    cwd: '/tmp/work',
+    additional_dirs: [],
+    permission_mode: 'ask',
+    attach_mcp: false,
+    mcp_access: 'read_only',
+    mcp_attached: false,
+    status: 'running',
+    live: true,
+    pending_permissions_count: 0,
+    created_at: 1760000000000,
+    updated_at: 1760000000000,
+    config_options: [],
+    available_commands: [],
+    plan: [],
+    pending_permissions: [],
+    queued_prompts: [{ id: 'q-live', text: 'Queued next prompt', created_at: 1760000099000 }],
+    stderr: [],
+    events: acpEvents,
+  };
+  await page.evaluate(async (detail) => {
+    const store = await import('/src/features/acp/acp-store.ts');
+    store.cacheAcpSessionDetail(detail);
+    store.openAcpSessionTab(detail.id, detail.title);
+  }, busyDetail);
+  await page.getByText('Busy Prompt 29', { exact: true }).waitFor();
+  const busyRail = page.locator('[data-transcript-rail]').last();
+  const busyPanel = page.locator('[data-transcript-rail-panel]').last();
+  await busyRail.getByRole('button').first().hover();
+  await busyPanel.waitFor();
+  assert.match(await busyPanel.locator('[data-hovered]').innerText(), /Busy Prompt 0/, 'hovering first tick in busy session highlights Busy Prompt 0');
+  // Move pointer into panel, scroll to middle, then stream assistant chunks and verify scroll is preserved.
+  await busyPanel.getByText('Busy Prompt 2', { exact: true }).hover();
+  const listScroller = busyPanel.locator('.overflow-y-auto');
+  await listScroller.evaluate(el => { el.scrollTop = 180; });
+  const scrollBeforeStream = await listScroller.evaluate(el => Math.round(el.scrollTop));
+  await page.evaluate(async () => {
+    const store = await import('/src/features/acp/acp-store.ts');
+    for (let i = 0; i < 5; i++) {
+      store.applyAcpEvent({ kind: 'assistant_chunk', session_id: 'busy-1', text: `streaming delta ${i} ` });
+    }
+  });
+  await page.waitForTimeout(150);
+  const scrollAfterStream = await listScroller.evaluate(el => Math.round(el.scrollTop));
+  assert.equal(scrollAfterStream, scrollBeforeStream, 'streaming assistant deltas must not yank the rail panel scroll position');
 
   assert.deepEqual(errors, []);
   console.log('agent-transcript-rail: all assertions passed');

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use agentik_core::tools::{ToolError, ToolFunction};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult as AgentToolResult;
+use agentik_types::ToolResult as AgentToolResult;
 use async_trait::async_trait;
 
 use super::{helpers::query, json_err};

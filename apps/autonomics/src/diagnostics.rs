@@ -27,13 +27,13 @@ impl Category {
 /// The full readiness picture.
 #[derive(Debug, Clone)]
 pub struct ReadinessReport {
-    pub model: Category,
+    pub embedding: Category,
 }
 
 impl ReadinessReport {
     /// Whether any fatal category blocks daemon startup.
     pub fn has_fatal_gaps(&self) -> bool {
-        !self.model.is_ready()
+        !self.embedding.is_ready()
     }
 
     /// Shared human rendering: one line per category.
@@ -44,7 +44,7 @@ impl ReadinessReport {
     /// The same rendering as [`Self::print`], as a string — the daemon
     /// child logs it to the file log (its stdout is closed).
     pub fn render(&self) -> String {
-        render_category("model", &self.model)
+        render_category("embedding", &self.embedding)
     }
 }
 
@@ -57,25 +57,25 @@ fn render_category(name: &str, category: &Category) -> String {
 }
 
 /// Run every readiness category against `config`. Zero network.
-pub async fn check_readiness(config: &gateway::RuntimeConfig) -> ReadinessReport {
+pub fn check_readiness(config: &gateway::RuntimeConfig) -> ReadinessReport {
     ReadinessReport {
-        model: check_model(config).await,
+        embedding: check_embedding(config),
     }
 }
 
 /// The embedding provider: when enabled, both the base URL and the
 /// model name must be configured. With the feature off the daemon runs
 /// on the corpus-fitted BM25 fallback.
-async fn check_model(config: &gateway::RuntimeConfig) -> Category {
+fn check_embedding(config: &gateway::RuntimeConfig) -> Category {
     if !config.embedding.enabled {
-        return Category::Skipped(t!("cli.diag.modelDisabledSkipped").into_owned());
+        return Category::Skipped(t!("cli.diag.embeddingDisabledSkipped").into_owned());
     }
     if config.embedding.base_url.trim().is_empty() || config.embedding.model.trim().is_empty() {
-        return Category::Failed(t!("cli.diag.modelEmptyFailed").into_owned());
+        return Category::Failed(t!("cli.diag.embeddingEmptyFailed").into_owned());
     }
     Category::Ok(
         t!(
-            "cli.diag.modelOk",
+            "cli.diag.embeddingOk",
             model = config.embedding.model,
             url = config.embedding.base_url
         )
@@ -88,8 +88,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_category_decides_has_fatal_gaps() {
-        let report = |model| ReadinessReport { model };
+    fn embedding_category_decides_has_fatal_gaps() {
+        let report = |embedding| ReadinessReport { embedding };
 
         // Ready, and skipped is ready too (embedding disabled).
         assert!(!report(Category::Ok("fine".into())).has_fatal_gaps());
@@ -101,16 +101,16 @@ mod tests {
     #[test]
     fn render_labels_each_outcome() {
         let report = ReadinessReport {
-            model: Category::Skipped("embedding disabled".into()),
+            embedding: Category::Skipped("embedding disabled".into()),
         };
         assert!(
             report
                 .render()
-                .starts_with("model    skip embedding disabled\n")
+                .starts_with("embedding skip embedding disabled\n")
         );
         let report = ReadinessReport {
-            model: Category::Failed("no model".into()),
+            embedding: Category::Failed("no model".into()),
         };
-        assert!(report.render().starts_with("model    FAIL no model\n"));
+        assert!(report.render().starts_with("embedding FAIL no model\n"));
     }
 }

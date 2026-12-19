@@ -37,7 +37,7 @@ Autonomics 是面向生物医学研究的工作台，集成文献检索、文献
 | 文献 | `arxiv`、`openalex`、`crossref`、`semantic-scholar`、`europepmc`、`bib-types`、`bib-base` | 统一文献检索与发现（PubMed、arXiv、bioRxiv、OpenAlex、Crossref、Semantic Scholar、Europe PMC）、文献库、全文存储与抽取，以及 BibTeX/RIS/Markdown/CSL 导出。 |
 | 数据基础设施 | `vfs`、`resource-downloader`、`text-embedding` | 基于 OpenDAL 的 VFS、allowlist 下载与本地文本嵌入。 |
 | 科研数据客户端 | `eutils`、`opengwas`、`gwascatalog-sdk`、`opentargets`、`chembl`、`string-sdk`、`kegg`、`rcsb` | PubMed/Entrez/GEO、OpenGWAS、GWAS Catalog、Open Targets、ChEMBL、STRING、KEGG 与 RCSB PDB 的 SDK 与智能体工具。 |
-| 界面 | `apps/autonomics`、`gateway`、`api-server`、`headless`、`apps/gui`、`acp` | 常驻 gateway 守护进程、流式终端对话、无头 CLI 执行、`/api/v1` HTTP API、桌面/Web GUI，以及供外部编辑器使用的 ACP 端点。 |
+| 界面 | `apps/autonomics`、`gateway`、`api-server`、`headless`、`apps/gui`、`acp` | 常驻 gateway 守护进程、文献库 TUI、无头 ACP 执行、`/api/v1` HTTP API、桌面/Web GUI，以及供外部编辑器使用的 ACP 端点。 |
 
 ## 工作空间结构
 
@@ -49,10 +49,10 @@ autonomics/
 │   ├── bib-connector/            文献库的浏览器连接器
 │   └── vscode-bridge/            面向 ACP 客户端的编辑器桥接
 ├── crates/
-│   ├── agentik-*/                LLM SDK、类型、过程宏、运行时、网络
+│   ├── agentik-*/                对话归档、工具类型和过程宏
 │   ├── gateway/, headless/       常驻守护进程与无头 CLI 执行
 │   ├── api-server/               版本化 HTTP API
-│   ├── runtime/                  RuntimeHost 与共享智能体基础设施
+│   ├── runtime/                  共享研究服务和网关配置
 │   ├── vfs/                      基于 OpenDAL 的虚拟文件系统与 vbash 工具
 │   ├── bib-*, wiki/              文献库与 wiki
 │   ├── manuscript-*
@@ -165,12 +165,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ### 平台与基础设施
 
-- [SDK 指南](docs/sdk_zh.md)：消息、流式、服务商适配器、工具、文件、批处理与用量。
-- [智能体运行时](docs/agent-runtime_zh.md)：智能体循环、上下文、记忆、生命周期与编排。
 - [工具编写](docs/tool-authoring_zh.md)：类型化 `ToolFunction` 输入与生成的 schema。
 - [Gateway 架构设计](docs/design/gateway-architecture.md)：常驻守护进程、线协议与多前端设计。
 - [Headless 运行模式设计](docs/headless-run-design.md)：`autonomics run`、`RunEvent` 契约与退出码。
-- [模型策略组](docs/design/model-strategy-groups.md)：顺序主备与加权分流。
 - [以知识为核心的词条](docs/design/knowledge-centric-entries_zh.md)与 [wiki 作为信息索引](docs/design/wiki-information-index_zh.md)。
 - [本地基础设施](infra/README.md)：Garage 对象存储测试环境。
 

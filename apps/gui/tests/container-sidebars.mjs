@@ -1,34 +1,28 @@
 // End-to-end verification of independent per-container sidebars:
 // - No global unified workbench sidebar or secondary sidebar.
-// - Each container (Library, Manuscripts, Subscriptions, Wiki, Wiki Entry,
-//   VFS, VFS File, Agent, ACP, ACP Session) independently manages its own
+// - The library, manuscripts, Wiki and ACP containers manage their own
 //   collapsible sidebar, responding to both its own toggle button and Ctrl+B.
-// - Bottom panel renders only global Events & Notices; manuscript build log
+// - Bottom panel renders global events; manuscript build log
 //   lives inside the Manuscripts container.
-// - Mobile viewport exposes ActivityBar horizontally without overflow and
-//   container sidebars open as dismissible overlay drawers.
+// - Mobile layout avoids horizontal overflow and container sidebars open as
+//   dismissible overlay drawers.
 
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "vite";
 
-const origin = "http://127.0.0.1:1455";
-const server = spawn(
-  process.execPath,
-  ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "1455", "--strictPort", "--bypass-lock"],
-  { stdio: ["ignore", "pipe", "pipe"] },
-);
-let output = "";
+const port = 1477;
+const origin = `http://127.0.0.1:${port}`;
+const cacheDir = mkdtempSync(join(tmpdir(), "autonomics-sidebars-"));
+let server;
 let browser;
-server.stdout.on("data", (chunk) => { output += chunk; });
-server.stderr.on("data", (chunk) => { output += chunk; });
 
 try {
-  for (let n = 0; !output.includes(origin); n++) {
-    if (server.exitCode !== null || n > 200) throw new Error(output);
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  server = await createServer({ cacheDir, server: { host: "127.0.0.1", port, strictPort: true } });
+  await server.listen();
 
   browser = await chromium.launch({
     executablePath:
@@ -49,25 +43,12 @@ try {
   });
 
   await page.route(`${origin}/api/session`, (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/v1/events", () => new Promise(() => {}));
   await page.route("**/api/v1/**", (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/v1", "");
-    if (path === "/state") {
-      return route.fulfill({
-        json: {
-          last_seq: 0,
-          agents: [{ path: "/root/alpha", agent_id: "a1", status: "Idle", model: "openai:gpt-5" }],
-          contexts: { "/root/alpha": { id: "ctx-1" } },
-          display_settings: {},
-        },
-      });
-    }
+    if (path === "/events") return new Promise(() => {});
+    if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
     if (path === "/storage/agents") return route.fulfill({ json: [] });
-    if (path === "/agents/root/alpha/history" || path === "/agents/root/alpha/sessions") {
-      return route.fulfill({ json: [] });
-    }
-    if (path === "/agents/root/alpha/effort") return route.fulfill({ json: { effort: null } });
     if (path === "/bib/collections") {
       return route.fulfill({ json: { collections: [{ id: "c1", name: "Core Papers", article_ids: [] }] } });
     }
@@ -124,22 +105,9 @@ try {
     if (path === "/wiki/entries/w1/links") return route.fulfill({ json: { outgoing: [], incoming: [] } });
     if (path === "/wiki/entries/w1/mentions") return route.fulfill({ json: { mentions: [] } });
     if (path === "/wiki/entries/w1/versions") return route.fulfill({ json: { versions: [] } });
-    if (path === "/vfs/mounts") return route.fulfill({ json: { mounts: [] } });
-    if (path === "/vfs/list") {
-      return route.fulfill({
-        json: {
-          path: "/",
-          entries: [{ path: "/readme.md", name: "readme.md", is_dir: false, size: 12 }],
-          returned: 1,
-          truncated: false,
-        },
-      });
+    if (["/acp/presets", "/acp/harnesses", "/acp/workspaces"].includes(path)) {
+      return route.fulfill({ json: [] });
     }
-    if (path === "/vfs/text") {
-      return route.fulfill({ json: { contents: "# Hello VFS", size: 11, truncated: false } });
-    }
-    if (path === "/acp/presets") return route.fulfill({ json: [] });
-    if (path === "/acp/harnesses") return route.fulfill({ json: [] });
     if (path === "/acp/usage") {
       return route.fulfill({
         json: {
@@ -189,8 +157,8 @@ try {
   await page.locator(".manuscript-workspace aside[data-container-sidebar]").waitFor({ state: "detached" });
   await page.keyboard.press("Control+b");
   await page.locator(".manuscript-workspace aside[data-container-sidebar]").waitFor({ state: "visible" });
-  await page.locator(".manuscript-source").getByRole("button", { name: "Manuscript actions" }).click();
-  await page.getByRole("menuitem", { name: /Build log/i }).click();
+  await page.getByRole("button", { name: "Manuscript actions" }).press("Enter");
+  await page.getByRole("menuitem", { name: /Build log/i }).press("Enter");
   await page.locator(".manuscript-activity").getByText("! Undefined control sequence").waitFor();
 
   // 4. Wiki workspace has its sidebar open by default; wiki-entry tab toggles its own sidebar on demand.
@@ -204,24 +172,7 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByText("Spatial Transcriptomics", { exact: true }).waitFor();
 
-  // 5. VFS workspace has its sidebar open; vfs-file tab toggles its own sidebar on demand.
-  await rail.getByRole("button", { name: "VFS files", exact: true }).click();
-  await page.locator("[data-vfs-sidebar]:visible [data-vfs-path='/readme.md']").click();
-  await page.locator("[data-vfs-editor='/readme.md']").waitFor();
-  assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
-  await page.keyboard.press("Control+b");
-  await page.locator("aside[data-container-sidebar]:visible [data-vfs-path='/readme.md']").waitFor();
-
-  // 6. Agent tab starts with sidebar collapsed; toggles via Ctrl+B and ActivityBar repeat click.
-  await rail.getByRole("button", { name: "Agent", exact: true }).click();
-  await page.locator('[data-agent-workspace="/root/alpha"]').waitFor();
-  assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
-  await page.keyboard.press("Control+b");
-  await page.locator("aside[data-container-sidebar]:visible #agent-sidebar-list").waitFor();
-  await rail.getByRole("button", { name: "Agent", exact: true }).click();
-  assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
-
-  // 7. ACP workspace has its sidebar open; opening a session keeps the sidebar
+  // 5. ACP workspace has its sidebar open; opening a session keeps the sidebar
   //    open, and the session tab still toggles it on demand. Session settings
   //    dock in a right-hand sidebar of their own.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
@@ -234,12 +185,15 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible [data-acp-sidebar-tab="list"]').waitFor();
 
-  // 8. Bottom panel has only Events & Notices (no view-location menus).
+  // 6. Bottom panel shows the gateway event stream.
   await page.keyboard.press("Control+j");
-  const bottomTabs = await page.locator("section[data-bottom-panel] [role='tab']").allTextContents();
-  assert.deepEqual(bottomTabs, ["Events", "Notices"]);
+  const bottomPanel = page.locator("section[data-bottom-panel]");
+  await bottomPanel.getByRole("heading", { name: "Events", exact: true }).waitFor();
+  assert.equal(await bottomPanel.getByRole("tab").count(), 0);
+  await page.keyboard.press("Control+j");
+  await bottomPanel.waitFor({ state: "hidden" });
 
-  // 9. Split-pane narrow container on a wide desktop viewport switches to drawer mode
+  // 7. Split-pane narrow container on a wide desktop viewport switches to drawer mode
   //    based on container width (not viewport width), without squishing main content.
   await page.evaluate(async () => {
     const store = await import("/src/app/workbench/workbench-store.ts");
@@ -275,18 +229,31 @@ try {
     return el?.getAttribute("data-sidebar-mode") === "push";
   });
 
-  // 10. Mobile viewport: horizontal ActivityBar visible, zero overflow, overlay sidebar dismissible.
+  // 8. Mobile layout fits the viewport and the sidebar can be dismissed.
   await page.setViewportSize({ width: 390, height: 844 });
-  await rail.waitFor({ state: "visible" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator("[data-mobile-app-bar]").waitFor();
+  await page.evaluate(async () => {
+    const { openAcpSessionTab } = await import("/src/features/acp/acp-store.ts");
+    openAcpSessionTab("s1", "Analysis Run");
+  });
+  await page.locator('[data-acp-session="s1"]').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
   await page.keyboard.press("Control+b");
-  await page.locator('aside[data-container-sidebar][data-sidebar-mode="drawer"]:visible').waitFor();
-  await page.getByRole("button", { name: "Collapse side bar" }).click({ position: { x: 340, y: 200 } });
-  assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
+  const mobileDrawer = page.locator('aside[data-container-sidebar][data-sidebar-mode="drawer"]:visible');
+  await mobileDrawer.waitFor();
+  const backdrop = page.getByRole("button", { name: "Collapse side bar" });
+  const backdropBounds = await backdrop.boundingBox();
+  const isRight = await mobileDrawer.getAttribute("data-sidebar-side") === "right";
+  await backdrop.click({
+    position: { x: isRight ? 8 : backdropBounds.width - 8, y: backdropBounds.height / 2 },
+  });
+  await page.locator("aside[data-container-sidebar]:visible").waitFor({ state: "hidden" });
 
   assert.deepEqual(errors, []);
-  console.log("PASS: container-sidebars.mjs (all 10 per-container push/drawer sidebar checks passed)");
+  console.log("PASS: container-sidebars.mjs (all per-container push/drawer sidebar checks passed)");
 } finally {
   await browser?.close();
-  server.kill("SIGTERM");
+  await server?.close();
+  rmSync(cacheDir, { recursive: true, force: true });
 }

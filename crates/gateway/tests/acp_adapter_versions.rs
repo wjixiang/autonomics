@@ -7,7 +7,7 @@ use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::{Json, Router, routing::get};
-use gateway::testing::start_mock_gateway_with_adapter_registry;
+use gateway::testing::start_test_gateway_with_adapter_registry;
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -38,7 +38,7 @@ async fn adapter_version_endpoints_use_read_only_metadata_and_revision_checked_w
     let registry_url = format!("http://{}", listener.local_addr().unwrap());
     let registry_server =
         tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
-    let gateway = start_mock_gateway_with_adapter_registry(registry_url.parse().unwrap()).await;
+    let gateway = start_test_gateway_with_adapter_registry(registry_url.parse().unwrap()).await;
     let harnesses = format!("http://{}/api/v1/acp/harnesses", gateway.addr);
     let http = reqwest::Client::new();
 

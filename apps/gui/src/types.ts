@@ -17,7 +17,7 @@ export type PlanStep = {
 
 export type GatewayFrame = {
   seq: number;
-  kind: "agent" | "host" | "notice" | "wiki" | "acp" | "lag";
+  kind: "wiki" | "acp" | "lag";
   data: any;
 };
 
@@ -104,31 +104,6 @@ export type QueuedMessage = {
   mutable?: boolean;
 };
 
-export type AgentQueuedMessage = {
-  id: string;
-  text: string;
-  created_at: number;
-};
-
-export type AgentInfo = {
-  path: string;
-  agent_id: string | null;
-  status: string;
-  model?: string | null;
-  context_length?: number | null;
-  queued_messages?: AgentQueuedMessage[];
-};
-
-/** `GET /agents/{name}/model`: the model serving requests plus, for an
- *  agent on a strategy group, the group and why its member changed. */
-export type AgentModelInfo = {
-  model: string;
-  context_length: number;
-  reasoning_effort?: string | null;
-  group?: string | null;
-  switch_reason?: string | null;
-};
-
 export type ContextInfo = {
   id: string;
   title?: string | null;
@@ -162,100 +137,9 @@ export type StoredAgent = {
   name: string;
   config_json: {
     preferred_model?: string;
-    runtime?: AgentRuntimeOverrides;
   };
   created_at: number;
   last_active: number;
-};
-
-export type ModelRow = {
-  model_name: string;
-  provider_name: string;
-  context_length: number;
-  max_output_tokens: number;
-  vision_ability: boolean;
-  supports_function_calling: boolean;
-  supports_streaming: boolean;
-  supports_thinking: boolean;
-  thinking_enabled: boolean;
-  input_token_price: number;
-  output_token_price: number;
-  custom: boolean;
-};
-
-/** One model in a strategy group. */
-export type ModelGroupMember = {
-  /** Zero-based; the failover order. */
-  position: number;
-  provider_name: string;
-  model_name: string;
-  /** Relative weight for the `weighted` strategy. */
-  weight: number;
-  /** False once a catalogue refresh or deletion removed the model; the
-   *  runtime skips such members. */
-  resolvable: boolean;
-  reason?: string;
-};
-
-/** A named set of models routed as one selection (`group:<id>`). */
-export type ModelGroup = {
-  id: string;
-  name: string;
-  strategy: "failover" | "weighted";
-  members: ModelGroupMember[];
-  created_at: number;
-  updated_at: number;
-};
-
-export type OpenaiTokenState = {
-  present: boolean;
-  expired: boolean;
-};
-
-export type GeminiTokenState = {
-  present: boolean;
-  expired: boolean;
-  oauth_type?: string | null;
-  project_id?: string | null;
-  tier_id?: string | null;
-  email?: string | null;
-};
-
-export type GeminiOAuthCapabilities = {
-  ai_studio_oauth_enabled: boolean;
-  required_redirect_uris: string[];
-};
-
-export type GeminiAuthUrlResponse = {
-  auth_url: string;
-  session_id: string;
-  state: string;
-  redirect_uri: string;
-  oauth_type: string;
-};
-
-export type CustomModelDraft = {
-  provider_name: string;
-  original_model_name: string | null;
-  model_name: string;
-  context_length: string;
-  max_output_tokens: string;
-  vision_ability: boolean;
-  supports_function_calling: boolean;
-  supports_streaming: boolean;
-  supports_thinking: boolean;
-  thinking_enabled: boolean;
-  input_token_price: string;
-  output_token_price: string;
-};
-
-export type ProviderRow = {
-  id: number;
-  name: string;
-  provider_type: string;
-  base_url: string;
-  api_key: string;
-  auth_method: string;
 };
 
 export type StateSnapshot = {
@@ -361,30 +245,6 @@ export type BibDetail = {
     total_chars: number;
     truncated: boolean;
     next_offset?: number | null;
-  };
-};
-
-export type AgentRuntimeOverrides = {
-  use_memory?: boolean | null;
-  generate_memory?: boolean | null;
-  reasoning_effort?:
-    | "none"
-    | "minimal"
-    | "low"
-    | "medium"
-    | "high"
-    | "xhigh"
-    | "max"
-    | "ultra"
-    | null;
-};
-
-export type AgentRuntimeConfigView = {
-  runtime: AgentRuntimeOverrides;
-  effective: {
-    use_memory: boolean;
-    generate_memory: boolean;
-    reasoning_effort?: string | null;
   };
 };
 

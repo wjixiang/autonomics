@@ -1,5 +1,5 @@
 // Port of Orca's NativeChatRailMessagePanel.tsx.
-// The long-chat list beside the rail: inline (no portal, no global Escape) so hover mode never owns focus or keys.
+// The message list beside the rail: inline (no portal, no global Escape) so hover mode never owns focus or keys.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -43,12 +43,14 @@ export function RailMessagePanel({
   items,
   positions,
   activeId,
+  hoveredId,
   mode,
   focusRequest,
   onPick,
   onEscape,
   onPromote,
   onFocusLeave,
+  onClearHover,
   onPointerEnter,
   onPointerLeave,
 }: {
@@ -59,12 +61,15 @@ export function RailMessagePanel({
   /** Each message's place in the whole conversation, as its tick numbers it. */
   positions: ReadonlyMap<number, number>;
   activeId: number | null;
+  /** The rail tick currently hovered, highlighted and scrolled into view. */
+  hoveredId: number | null;
   mode: RailListMode;
   focusRequest: number;
   onPick: (id: number) => void;
   onEscape: () => void;
   onPromote: () => void;
   onFocusLeave: () => void;
+  onClearHover: () => void;
   onPointerEnter: (event: React.PointerEvent) => void;
   onPointerLeave: (event: React.PointerEvent) => void;
 }) {
@@ -81,7 +86,13 @@ export function RailMessagePanel({
   const listRef = useRef<HTMLDivElement | null>(null);
   const sizerRef = useRef<HTMLDivElement | null>(null);
   const [timeWidth, setTimeWidth] = useState(0);
-  const alignRef = useRef<"center" | "auto">("center");
+  const [scrollCommand, setScrollCommand] = useState<{ version: number; align: "center" | "auto" } | null>(null);
+  const didInitialScrollRef = useRef(false);
+  const lastHoveredScrollRef = useRef<number | null>(null);
+  const appliedCommandRef = useRef(0);
+  const requestScroll = (align: "center" | "auto") => {
+    setScrollCommand((current) => ({ version: (current?.version ?? 0) + 1, align }));
+  };
 
   const results = useMemo(() => filterRailItems(items, query), [items, query]);
   const times = useMemo(() => {
@@ -107,7 +118,8 @@ export function RailMessagePanel({
     return () => observer.disconnect();
   }, []);
 
-  let highlightIndex = results.findIndex((result) => result.item.id === highlightId);
+  const hoveredIndex = hoveredId === null ? -1 : results.findIndex((result) => result.item.id === hoveredId);
+  let highlightIndex = hoveredIndex !== -1 ? hoveredIndex : results.findIndex((result) => result.item.id === highlightId);
   if (highlightIndex === -1 && results.length > 0) {
     const active = query.trim() ? -1 : results.findIndex((result) => result.item.id === activeId);
     highlightIndex = active !== -1 ? active : query.trim() ? 0 : results.length - 1;
@@ -128,12 +140,33 @@ export function RailMessagePanel({
   const viewportHeight = virtualizer.scrollRect?.height ?? 0;
   const { scrollToIndex } = virtualizer;
 
-  // Keep the highlight in view when it or the results move; wheel browsing changes neither.
+  // Initial scroll once the list viewport has measured; background item updates never yank wheel browsing.
   useLayoutEffect(() => {
-    if (highlightIndex < 0 || viewportHeight === 0) return;
-    scrollToIndex(highlightIndex, { align: alignRef.current });
-    alignRef.current = "auto";
-  }, [highlightIndex, results, viewportHeight, scrollToIndex]);
+    if (didInitialScrollRef.current || viewportHeight === 0 || highlightIndex < 0) return;
+    didInitialScrollRef.current = true;
+    lastHoveredScrollRef.current = hoveredId;
+    scrollToIndex(highlightIndex, { align: "center" });
+  }, [highlightIndex, hoveredId, scrollToIndex, viewportHeight]);
+
+  // Follow rail tick hover by centering the corresponding message in the list.
+  useLayoutEffect(() => {
+    if (!didInitialScrollRef.current || viewportHeight === 0) return;
+    if (hoveredId === null) {
+      lastHoveredScrollRef.current = null;
+      return;
+    }
+    if (hoveredId === lastHoveredScrollRef.current) return;
+    lastHoveredScrollRef.current = hoveredId;
+    if (hoveredIndex >= 0) scrollToIndex(hoveredIndex, { align: "center" });
+  }, [hoveredId, hoveredIndex, scrollToIndex, viewportHeight]);
+
+  // Explicit user-driven scroll requests (filter edits, Escape clear, ArrowUp/ArrowDown).
+  useLayoutEffect(() => {
+    if (!scrollCommand || scrollCommand.version === appliedCommandRef.current) return;
+    if (viewportHeight === 0 || highlightIndex < 0) return;
+    appliedCommandRef.current = scrollCommand.version;
+    scrollToIndex(highlightIndex, { align: scrollCommand.align });
+  }, [highlightIndex, scrollCommand, scrollToIndex, viewportHeight]);
 
   // A keyboard open moves focus to the filter, also when hover had already mounted the panel.
   useLayoutEffect(() => {
@@ -145,7 +178,11 @@ export function RailMessagePanel({
 
   const move = (step: number) => {
     const next = results[Math.min(results.length - 1, Math.max(0, highlightIndex + step))];
-    if (next) setHighlightId(next.item.id);
+    if (next) {
+      if (hoveredId !== null) onClearHover();
+      setHighlightId(next.item.id);
+      requestScroll("auto");
+    }
   };
   // Enter acts on what the reader can see: an offscreen highlight is scrolled in first.
   const pickHighlighted = () => {
@@ -199,9 +236,10 @@ export function RailMessagePanel({
         event.preventDefault();
         event.stopPropagation();
         if (query.length > 0) {
-          alignRef.current = "center";
+          if (hoveredId !== null) onClearHover();
           setHighlightId(null);
           setQuery("");
+          requestScroll("center");
           return;
         }
         onEscape();
@@ -226,9 +264,10 @@ export function RailMessagePanel({
           aria-activedescendant={focused && highlighted && highlightMounted ? optionId(highlighted.item.id) : undefined}
           onChange={(event) => {
             const next = event.target.value;
-            alignRef.current = next.trim() ? "auto" : "center";
+            if (hoveredId !== null) onClearHover();
             setHighlightId(null);
             setQuery(next);
+            requestScroll(next.trim() ? "auto" : "center");
           }}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -271,6 +310,7 @@ export function RailMessagePanel({
             if (!result) return null;
             const { item } = result;
             const selected = virtualItem.index === highlightIndex;
+            const railHovered = hoveredId !== null && item.id === hoveredId;
             const current = item.id === activeId;
             const display = railRowDisplay(railItemLabel(item, t), result.match);
             const { mark } = display;
@@ -283,10 +323,12 @@ export function RailMessagePanel({
                 aria-setsize={focused ? results.length : undefined}
                 aria-posinset={focused ? virtualItem.index + 1 : undefined}
                 tabIndex={-1}
-                // Only a keyboard cursor fills the row; the pointer's row shows by hover.
-                data-selected={focused && selected}
+                // Highlight either the keyboard cursor or the tick hovered on the rail; otherwise CSS hover owns the row.
+                data-selected={(focused && hoveredId === null && selected) || undefined}
+                data-hovered={railHovered || undefined}
                 data-current={current || undefined}
                 onPointerMove={() => {
+                  if (hoveredId !== null) onClearHover();
                   if (focused && highlightId !== item.id) setHighlightId(item.id);
                 }}
                 onClick={() => onPick(item.id)}
@@ -294,7 +336,7 @@ export function RailMessagePanel({
                   "absolute top-0 left-0 flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                   // The reader's place: an accent bar and bold title, kept apart from the hover and keyboard fill.
                   "data-current:text-foreground data-current:before:absolute data-current:before:top-1/2 data-current:before:left-0.5 data-current:before:h-3.5 data-current:before:w-[3px] data-current:before:-translate-y-1/2 data-current:before:rounded-full data-current:before:bg-primary",
-                  "data-selected:bg-accent data-selected:text-accent-foreground",
+                  "data-selected:bg-accent data-selected:text-accent-foreground data-hovered:bg-accent data-hovered:text-accent-foreground",
                 )}
                 style={{ transform: `translateY(${virtualItem.start}px)` }}
               >

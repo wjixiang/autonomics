@@ -54,7 +54,29 @@ function formatLocationBadge(resource: ContextResource, formatLines: (count: num
       return `p.${loc.page}`;
     }
   }
+  if (resource.kind === "article") {
+    try {
+      const parsed: unknown = JSON.parse(resource.content);
+      if (parsed && typeof parsed === "object" && typeof (parsed as { year?: unknown }).year === "number") {
+        return String((parsed as { year: number }).year);
+      }
+    } catch {
+      // Ignore non-JSON article payloads.
+    }
+    return null;
+  }
   if (resource.kind !== "image" && resource.content.trim()) {
+    const trimmed = resource.content.trim();
+    if (resource.kind === "evidence" && trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && typeof (parsed as { snippet?: unknown }).snippet === "string") {
+          return null;
+        }
+      } catch {
+        // Fall through to plain line count.
+      }
+    }
     const lines = resource.content.split(/\r?\n/).length;
     if (lines > 1) return formatLines(lines);
   }
@@ -214,7 +236,7 @@ export function AttachedReferences({
           <Paperclip aria-hidden className="size-3 shrink-0 opacity-75" />
           <span className="font-medium">{t("message.attachedRefs", { count: resources.length })}</span>
         </summary>
-        <div className="mt-2 flex max-h-[28rem] flex-col gap-1.5 overflow-y-auto">
+        <div className="mt-2 max-h-[28rem] space-y-1.5 overflow-y-auto">
           {resources.map((resource, index) => {
             const imagePath = historyImagePaths?.[resource.id];
             return (
@@ -243,24 +265,24 @@ export function AttachedReferences({
                     {contextKindLabel[expanded.resource.kind]}
                   </span>
                 </div>
-                {expandedMeta && (
-                  <DialogDescription className="break-all text-xs">
-                    {expandedMeta}
-                  </DialogDescription>
+                {(expandedMeta || canCopyExpanded) && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <DialogDescription className="min-w-0 flex-1 break-all text-xs">
+                      {expandedMeta}
+                    </DialogDescription>
+                    {canCopyExpanded && (
+                      <button
+                        type="button"
+                        onClick={() => copy(expanded.resource.content)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {copied ? <Check aria-hidden className="size-3 text-emerald-500" /> : <Copy aria-hidden className="size-3" />}
+                        {t(copied ? "message.copiedRef" : "message.copyRef")}
+                      </button>
+                    )}
+                  </div>
                 )}
               </DialogHeader>
-              {canCopyExpanded && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => copy(expanded.resource.content)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {copied ? <Check aria-hidden className="size-3 text-emerald-500" /> : <Copy aria-hidden className="size-3" />}
-                    {t(copied ? "message.copiedRef" : "message.copyRef")}
-                  </button>
-                </div>
-              )}
               <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 p-3.5">
                 <ContextPreview resource={expanded.resource} imagePath={expanded.imagePath} />
               </div>

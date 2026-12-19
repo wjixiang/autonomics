@@ -157,7 +157,6 @@ try {
             collapse_tool_calls: false,
             collapse_tool_results: false,
           },
-          model_catalog: { providers: [], models: [], groups: [], active_model: null },
         },
       });
     }
@@ -165,8 +164,6 @@ try {
     if (path === '/agents') return route.fulfill({ json: [] });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
-    if (path === '/model-config') return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
-    if (path === '/model-groups') return route.fulfill({ json: { groups: [] } });
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: '', model: '', batch_size: 32, timeout_secs: 30 } });
     if (path === '/auth/chatgpt/status') return route.fulfill({ json: { logged_in: false } });
     if (path === '/auth/gemini/status') return route.fulfill({ json: { logged_in: false } });

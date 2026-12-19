@@ -121,7 +121,6 @@
   "rightSidebar": {
     "title": "Session settings",
     "toggle": "Toggle session settings",
-    "collapse": "Collapse session settings",
     "tabs": {
       "settings": "Session settings",
       "files": "Workspace files",

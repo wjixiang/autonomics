@@ -27,7 +27,3 @@ impl ToolFunction for WeatherTool {
     }
 }
 ```
-
-内置生命周期工具（`attempt_complete`、`abort_task`）驱动智能体状态转换（`IDLE` / `ABORTED`）。
-
-更多关于智能体运行时和过程宏的细节，见 [智能体运行时](agent-runtime.md)。

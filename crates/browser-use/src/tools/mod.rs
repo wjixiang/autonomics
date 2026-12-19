@@ -73,7 +73,7 @@ pub fn registrations(session: Arc<BrowserSession>) -> Vec<ToolRegistration> {
 
 #[cfg(test)]
 mod tests {
-    use agentik_sdk::types::ToolInput;
+    use agentik_types::ToolInput;
     use serde_json::Value;
 
     /// Field descriptions must land in the generated JSON Schema — the

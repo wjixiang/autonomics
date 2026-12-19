@@ -2,12 +2,12 @@
 //! `/mcp-relay/*` engine (with Antigravity normalization and Origin rejection),
 //! session `/mcp` drift view, and Skills discovery/install/uninstall APIs.
 
-use gateway::testing::start_mock_gateway;
+use gateway::testing::start_test_gateway;
 use serde_json::{Value, json};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gateway_host_mcp_relay_and_skills_end_to_end() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let client = reqwest::Client::builder()
         .default_headers({
             let mut h = reqwest::header::HeaderMap::new();
@@ -361,7 +361,7 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires DeepSeek Harness (`dsh`) installed locally"]
 async fn dsh_live_acp_session_connects_with_research_mcp() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let client = reqwest::Client::builder()
         .default_headers({
             let mut h = reqwest::header::HeaderMap::new();
@@ -460,7 +460,7 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
     use acp::mcp::relay::BUILTIN_RESEARCH;
     use reqwest::StatusCode;
 
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let client = reqwest::Client::builder()
         .timeout(gateway::testing::TEST_TIMEOUT)
         .build()

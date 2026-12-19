@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use agentik_core::tools::{ExecutionMode, ProgressRecord, ToolContext, ToolError, ToolFunction};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult;
+use agentik_types::ToolResult;
 use async_trait::async_trait;
 use serde_json::Value;
 

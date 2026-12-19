@@ -294,7 +294,7 @@ function parseSseEvent(raw: string): {
     }
   }
   if (id === null || !data) return null;
-  if (kind !== "agent" && kind !== "host" && kind !== "notice" && kind !== "wiki" && kind !== "acp" && kind !== "lag") {
+  if (kind !== "wiki" && kind !== "acp" && kind !== "lag") {
     return null;
   }
   try {

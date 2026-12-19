@@ -211,7 +211,12 @@ function hasTrailingPersistedError(
 ): boolean {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const ev = events[i];
-    if (ev.kind === "permission_request" || ev.kind === "plan" || ev.kind === "turn_end") {
+    if (
+      ev.kind === "permission_request" ||
+      (ev.kind === "permission_resolved" && Boolean(ev.payload?.auto_approved)) ||
+      ev.kind === "plan" ||
+      ev.kind === "turn_end"
+    ) {
       continue;
     }
     if (ev.kind === "error") {

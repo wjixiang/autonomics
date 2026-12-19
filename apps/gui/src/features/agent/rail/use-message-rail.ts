@@ -17,16 +17,15 @@ const ALIGN_ARRIVED_PX = 2;
 export type MessageRailState = {
   /** Every prompt the rail knows, whether or not the transcript window mounts it. */
   items: readonly RailItem[];
-  /** More prompts than the pane has ticks for: hovering the rail lists them instead of previewing one. */
-  listMode: boolean;
   /** Ticks the list pane's height allows; longer threads are sampled down to this. */
   maxTicks: number;
   activeId: number | null;
   /** Light a tick now, ahead of the scroll that is taking the reader to it. */
   onActivate: (id: number) => void;
   visible: boolean;
-  previewId: number | null;
-  onPreview: (id: number | null) => void;
+  /** The tick currently hovered on the rail, synced with the message list panel. */
+  hoveredId: number | null;
+  onHover: (id: number | null) => void;
   focusId: number | null;
   /** Keep the focused item's tick mounted so arrow keys can reach unsampled messages. */
   onFocusItem: (id: number | null) => void;
@@ -57,7 +56,7 @@ export function useMessageRail({
   const [wideEnough, setWideEnough] = useState(true);
   const [maxTicks, setMaxTicks] = useState(RAIL_MAX_TICKS);
   const [pendingId, setPendingId] = useState<number | null>(null);
-  const [previewId, setPreviewId] = useState<number | null>(null);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [focusId, setFocusId] = useState<number | null>(null);
 
   // Read fresh arrays and nodes through refs so listeners and timers stay subscribed.
@@ -100,7 +99,7 @@ export function useMessageRail({
           firstTop = top;
           firstId = id;
         }
-        if (top <= element.scrollTop && top >= foldTop) {
+        if (top <= ALIGN_ARRIVED_PX && top >= foldTop) {
           foldTop = top;
           foldId = id;
         }
@@ -202,18 +201,17 @@ export function useMessageRail({
   return useMemo(
     () => ({
       items,
-      listMode: items.length > maxTicks,
       maxTicks,
       activeId,
       onActivate,
       visible: wideEnough && items.length > 0,
-      previewId,
-      onPreview: setPreviewId,
+      hoveredId,
+      onHover: setHoveredId,
       focusId,
       onFocusItem: setFocusId,
       pendingId,
       onSelect,
     }),
-    [items, maxTicks, activeId, onActivate, wideEnough, previewId, focusId, pendingId, onSelect],
+    [items, maxTicks, activeId, onActivate, wideEnough, hoveredId, focusId, pendingId, onSelect],
   );
 }

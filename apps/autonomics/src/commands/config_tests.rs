@@ -69,7 +69,7 @@ fn set_get_unset_and_export_round_trip() {
     with_throwaway_db(|db| {
         // Nothing stored: a secret reports only whether it is configured.
         run(ConfigAction::Get {
-            key: "runtime.oauth.gemini_client_secret".into(),
+            key: "external.resources.pubmed_api_key".into(),
         })
         .unwrap();
 
@@ -84,7 +84,7 @@ fn set_get_unset_and_export_round_trip() {
         })
         .unwrap();
         run(ConfigAction::Set {
-            key: "runtime.oauth.gemini_client_secret".into(),
+            key: "external.resources.pubmed_api_key".into(),
             value: "s3cr3t".into(),
         })
         .unwrap();
@@ -93,7 +93,7 @@ fn set_get_unset_and_export_round_trip() {
         assert_eq!(tectonic.values["offline"], true);
         assert_eq!(tectonic.origins["offline"].source, ConfigSource::Db);
         assert_eq!(
-            store.resolve("runtime.oauth", None).unwrap().values["gemini_client_secret"],
+            store.resolve("external.resources", None).unwrap().values["pubmed_api_key"],
             "s3cr3t"
         );
 
@@ -139,7 +139,7 @@ fn a_value_of_the_wrong_type_is_refused_before_it_is_stored() {
         );
         assert!(
             run(ConfigAction::Set {
-                key: "runtime.agent.tool_images".into(),
+                key: "runtime.http.request_timeout_secs".into(),
                 value: "sometimes".into(),
             })
             .is_err()

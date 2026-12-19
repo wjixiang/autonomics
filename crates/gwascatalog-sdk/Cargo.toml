@@ -9,7 +9,7 @@ rust-version.workspace = true
 bib-types = { path = "../bib-types" }
 agentik-core = { path = "../agentik-core" }
 agentik-proc = { path = "../agentik-proc" }
-agentik-sdk = { path = "../agentik-sdk" }
+agentik-types = { path = "../agentik-types" }
 async-trait.workspace = true
 local-fs = { path = "../local-fs" }
 futures = { workspace = true }

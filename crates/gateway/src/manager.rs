@@ -175,7 +175,6 @@ mod tests {
             version: "0.1.0".to_owned(),
             addr: "127.0.0.1:8765".to_owned(),
             uptime_secs: 10,
-            agent_count: 0,
             acp_session_count: 0,
             last_seq: 0,
         }

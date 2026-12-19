@@ -7,9 +7,7 @@ use gateway::{GatewayClient, acp};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{
-    RunError, RunSummary, event::*, gateway_runner::connect_or_hint, processor::OutputProcessor,
-};
+use crate::{RunError, RunSummary, event::*, processor::OutputProcessor};
 
 pub struct AcpRunConfig {
     pub run_id: Uuid,
@@ -372,4 +370,26 @@ async fn wait_for_turn<P: OutputProcessor>(
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
+}
+
+async fn connect_or_hint() -> Result<gateway::GatewayClient, RunError> {
+    match gateway::manager::probe().await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Err(RunError::Gateway(
+                "the gateway daemon is not running — start it with `autonomics serve` \
+                 before running headless prompts"
+                    .into(),
+            ));
+        }
+        Err(e) => {
+            return Err(RunError::Gateway(format!(
+                "cannot reach the gateway daemon: {e} (check `autonomics serve status`)"
+            )));
+        }
+    }
+    let token = gateway::manager::read_token();
+    let addr = gateway::daemon::env_addr();
+    gateway::GatewayClient::new(&addr, token.as_deref())
+        .map_err(|e| RunError::Gateway(e.to_string()))
 }

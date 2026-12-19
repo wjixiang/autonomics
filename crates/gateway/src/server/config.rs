@@ -14,30 +14,10 @@ use super::error::{GatewayError, GatewayResult};
 use super::state::GatewayState;
 use crate::proto::*;
 
-fn served_spec(
-    _state: &GatewayState,
-    namespace: &str,
-) -> GatewayResult<&'static autonomics_config::SectionSpec> {
-    if matches!(
-        namespace,
-        "runtime.agent" | "runtime.memory" | "runtime.oauth"
-    ) {
-        #[cfg(feature = "test-util")]
-        if _state.legacy.is_some() {
-            return autonomics_config::spec(namespace).map_err(invalid);
-        }
-        return Err(GatewayError::Status(
-            StatusCode::NOT_FOUND,
-            format!("Unknown configuration section `{namespace}`"),
-        ));
-    }
-    autonomics_config::spec(namespace).map_err(invalid)
-}
-
 /// Build the response for one section: effective values (secrets
 /// redacted) and where each came from.
 fn section(state: &GatewayState, namespace: &str) -> GatewayResult<ConfigSection> {
-    let spec = served_spec(state, namespace)?;
+    let spec = autonomics_config::spec(namespace).map_err(invalid)?;
     let resolved = state.config.resolve(namespace, None).map_err(internal)?;
     Ok(ConfigSection {
         namespace: spec.namespace.to_string(),
@@ -102,7 +82,7 @@ pub(crate) async fn put_config_section(
     let fields = body.as_object().cloned().ok_or_else(|| {
         GatewayError::Message("body must be a table of field names to values".into())
     })?;
-    let spec = served_spec(&state, &namespace)?;
+    let spec = autonomics_config::spec(&namespace).map_err(invalid)?;
     let stored = state.config.section(&namespace).map_err(internal)?;
     let mut values = stored;
     let mut applied = HashMap::new();

@@ -98,8 +98,6 @@ export function ActivityBar(props: {
     activeEditor?.kind === "acp-session" ||
     activeEditor?.kind === "acp-harnesses";
   const datalakeActive = activeEditor?.kind === "datalake";
-  const pendingNotices =
-    state.panel.unreadNotices > 0 && (!state.panel.visible || state.panel.tab !== "notices");
   const pendingAcpApprovals = useAcpPendingPermissionCount();
 
   const openAgents = () => openEditor({ kind: "agents" });
@@ -209,7 +207,6 @@ export function ActivityBar(props: {
           icon={PanelBottom}
           pressed={state.panel.visible}
           active={state.panel.visible}
-          badge={pendingNotices}
           onClick={props.onTogglePanel}
         />
         <RailButton

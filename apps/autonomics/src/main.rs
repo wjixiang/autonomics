@@ -61,7 +61,7 @@ fn init_frontend_logging() -> color_eyre::Result<()> {
     // exactly as agentik_core is spelled below.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "autonomics=debug,autonomics_tui=debug,agentik_core=debug,agentik_sdk=debug,\
+            "autonomics=debug,autonomics_tui=debug,agentik_core=debug,\
              runtime=debug,wiki=info",
         )
     });

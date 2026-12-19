@@ -272,10 +272,9 @@ use crate::proto::*;
         (name = "gateway", description = "Daemon lifecycle and health"),
         (name = "acp", description = "Independent external ACP harnesses and interactive sessions"),
         (name = "hydration", description = "Frontend state bootstrap and SSE"),
-        (name = "agents", description = "Live agent control"),
-        (name = "context", description = "Agent working-context control"),
-        (name = "storage", description = "Persisted agents, sessions, and history"),
-        (name = "model-config", description = "Model providers, active model, and embedding"),
+        (name = "context", description = "Archived session context"),
+        (name = "storage", description = "Archived conversations and session history"),
+        (name = "embedding", description = "Embedding configuration for research data"),
         (name = "settings", description = "Display settings"),
     ),
     modifiers(&BearerSecurityAddon)
@@ -454,7 +453,7 @@ mod tests {
         let operation = |doc: &serde_json::Value, path: &str| {
             doc["paths"][path]["get"]["security"]
                 .as_array()
-                .unwrap()
+                .unwrap_or_else(|| panic!("missing GET security metadata for {path}"))
                 .clone()
         };
         assert!(
@@ -486,7 +485,7 @@ mod tests {
             );
         }
         assert!(
-            !operation(&optional, "/api/v1/agents")
+            !operation(&optional, "/api/v1/acp/sessions")
                 .iter()
                 .any(|rule| rule == &serde_json::json!({}))
         );

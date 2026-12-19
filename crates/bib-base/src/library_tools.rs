@@ -33,7 +33,7 @@ use std::sync::Arc;
 use crate::shared::BibShared;
 use agentik_core::tools::{ToolError, ToolFunction, ToolRegistration};
 use agentik_proc::tool;
-use agentik_sdk::types::{ToolResult as AgentToolResult, ToolResultBlock};
+use agentik_types::{ToolResult as AgentToolResult, ToolResultBlock};
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bib_types::{
@@ -2727,7 +2727,7 @@ fn format_extension(format: bib_types::ExportFormat) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentik_sdk::types::ToolResultContent;
+    use agentik_types::ToolResultContent;
 
     // ── bib_export ────────────────────────────────────────────────────────
 
@@ -3306,7 +3306,7 @@ mod tests {
         assert!(matches!(&blocks[0], ToolResultBlock::Text { text } if text.contains("aaa.jpg")));
         match &blocks[1] {
             ToolResultBlock::Image {
-                source: agentik_sdk::types::ToolImageSource::Base64 { media_type, data },
+                source: agentik_types::ToolImageSource::Base64 { media_type, data },
             } => {
                 assert_eq!(media_type, "image/jpeg");
                 assert_eq!(

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use agentik_core::tools::{ToolError, ToolFunction};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult;
+use agentik_types::ToolResult;
 use async_trait::async_trait;
 use bib_types::{ExtractStatus, FileFormat, FullText, FullTextSource};
 

@@ -251,7 +251,7 @@ pub enum WikiCommand {
 /// 发布到变更广播;失败命令不发布。只带词条 id 不带正文 —— 订阅方
 /// (网关 SSE → GUI)据此让缓存失效并重拉,事件体与正文大小无关。
 /// 改名会连带改写引用方正文,经 `Updated` 的 id 列表一次性带出。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WikiChange {
     Created { ids: Vec<String> },

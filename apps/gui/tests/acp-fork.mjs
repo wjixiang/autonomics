@@ -139,10 +139,8 @@ try {
       return route.fulfill({ json: {
         last_seq: 0, agents: [], contexts: {},
         display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
-        model_catalog: { providers: [], models: [], groups: [], active_model: null },
       } });
     }
-    if (path === '/model-config') return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b', batch_size: 32, timeout_secs: 30 } });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });

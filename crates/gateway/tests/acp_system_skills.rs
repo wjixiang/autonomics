@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gateway::testing::start_mock_gateway;
+use gateway::testing::start_test_gateway;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ async fn has_status(response: Response, expected: StatusCode) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bundled_skill_preview_bindings_and_rollback() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let http = Client::new();
     let base = format!("http://{}/api/v1/acp", daemon.addr);
     let catalog = successful(

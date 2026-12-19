@@ -77,15 +77,12 @@ try {
             collapse_tool_calls: false,
             collapse_tool_results: false,
           },
-          model_catalog: { providers: [], models: [], groups: [], active_model: null },
         },
       });
     }
     if (path === '/status' || path === '/gateway/status') return route.fulfill({ json: { status: 'ok', running: true, version: 'test', uptime_secs: 1 } });
     if (path === '/agents' || path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
-    if (path === '/model-config') return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
-    if (path === '/model-groups') return route.fulfill({ json: { groups: [] } });
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: '', model: '', batch_size: 32, timeout_secs: 30 } });
     if (path === '/auth/chatgpt/status' || path === '/auth/gemini/status') return route.fulfill({ json: { logged_in: false } });
     if (path.startsWith('/bib/')) return route.fulfill({ json: { collections: [], articles: [], sources: [], rules: [], items: [], total: 0 } });

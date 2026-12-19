@@ -1,6 +1,5 @@
 // Run with: npm run test:agent-turn-diff
-// Covers Orca-style inline changed-files tracking (`TurnDiffCard`) across both
-// internal agent sessions (`fs` edit/write/patch/rm) and ACP harness sessions
+// Covers inline changed-file tracking in ACP sessions
 // (structured `diff` blocks, path relativization, live in-progress turns,
 // multi-edit aggregation, inline diff expansion, and click-to-open).
 import { chromium } from 'playwright';
@@ -20,72 +19,6 @@ const stateSnapshot = {
   agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
   contexts: { '/root/alpha': { id: 's1', title: 'Alpha main', created_at: 1, last_active: 2 } },
   display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
-};
-
-const internalHistory = {
-  messages: [
-    { id: 'u1', role: 'user', content: [{ type: 'text', text: 'Update files with fs tool' }] },
-    {
-      id: 'a1',
-      role: 'assistant',
-      content: [
-        { type: 'tool_use', name: 'fs', input: { op: 'read', path: 'README.md' } },
-        {
-          type: 'tool_use',
-          name: 'fs',
-          input: {
-            op: 'edit',
-            path: 'src/lib.rs',
-            old_string: 'fn alpha() {\n    1\n}',
-            new_string: 'fn alpha() {\n    2\n    3\n}',
-          },
-        },
-        {
-          type: 'tool_use',
-          name: 'fs',
-          input: {
-            op: 'write',
-            path: 'notes/summary.md',
-            content: '# Summary\nLine two\nLine three\n',
-          },
-        },
-        {
-          type: 'tool_use',
-          name: 'fs',
-          input: {
-            op: 'edit',
-            path: 'src/broken.rs',
-            old_string: 'missing',
-            new_string: 'never',
-          },
-        },
-        {
-          type: 'tool_use',
-          name: 'fs',
-          input: {
-            op: 'rm',
-            path: 'tmp/obsolete.txt',
-          },
-        },
-      ],
-    },
-    {
-      id: 'tr1',
-      role: 'user',
-      content: [
-        { type: 'tool_result', content: 'readme content' },
-        { type: 'tool_result', content: { path: 'src/lib.rs', replacements: 1 } },
-        { type: 'tool_result', content: { path: 'notes/summary.md', size: 28 } },
-        { type: 'tool_result', is_error: true, content: 'old_string not found' },
-        { type: 'tool_result', content: { path: 'tmp/obsolete.txt', removed: true } },
-      ],
-    },
-    {
-      id: 'a2',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'All internal edits finished.' }],
-    },
-  ],
 };
 
 const acpSessionSummary = {
@@ -284,9 +217,7 @@ const mock = http.createServer((req, res) => {
       ),
     });
   }
-  if (path === '/api/v1/model-config') return json({ providers: [], models: [], active_model: null, groups: [] });
   if (path === '/api/v1/embedding-config') return json({ enabled: false, base_url: '', model: '', batch_size: 16, timeout_secs: 30 });
-  if (path.endsWith('/config') && path.startsWith('/api/v1/agents/')) return json({ runtime: {}, effective: {} });
   if (path === '/api/v1/config') return json({ sections: [] });
   if (path === '/api/v1/events') {
     res.writeHead(200, {
@@ -297,7 +228,6 @@ const mock = http.createServer((req, res) => {
     res.write(': connected\n\n');
     return;
   }
-  if (path === '/api/v1/agents/a1/sessions/s1/history') return json(internalHistory);
   if (path.startsWith('/api/v1/bib/')) return json({ collections: [], articles: [], total: 0, revision: 0 });
   if (path === '/api/v1/acp/workspaces') {
     return json([
@@ -402,132 +332,6 @@ try {
 
   const executablePath = process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
-
-  // 1. Internal agent workspace: `fs` tool calls (edit, write, rm; ignores read & failed edit)
-  {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
-    const errors = [];
-    page.on('pageerror', (error) => {
-      errors.push(error.message);
-      console.error('ACP PAGE ERROR:', error.stack);
-    });
-    await page.addInitScript(() => {
-      localStorage.setItem('autonomics.lang', 'en');
-      localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
-    });
-
-    await page.goto(origin);
-    await page.getByText('All internal edits finished.').waitFor({ state: 'visible' });
-
-    const card = page.locator('[data-turn-diff]');
-    assert.equal(await card.count(), 1, 'internal agent turn renders one TurnDiffCard');
-    const cardHeader = card.locator('[data-slot="turn-diff-header"]');
-    await cardHeader.getByText('3 changed files').waitFor({ state: 'visible' });
-    // edit src/lib.rs (+2 -1) + write notes/summary.md (+3) + rm tmp/obsolete.txt (0/0) => +5 -1
-    await cardHeader.getByText('+5', { exact: true }).waitFor({ state: 'visible' });
-    await cardHeader.getByText('-1', { exact: true }).waitFor({ state: 'visible' });
-
-    // Failed edit and read_file must NOT appear.
-    assert.equal(await card.locator('[data-turn-diff-file="src/broken.rs"]').count(), 0, 'failed edit excluded');
-    assert.equal(await card.locator('[data-turn-diff-file="README.md"]').count(), 0, 'read op excluded');
-
-    // Verify per-file rows and badges.
-    const libRow = card.locator('[data-turn-diff-file="src/lib.rs"]');
-    await libRow.getByText('lib.rs', { exact: true }).waitFor({ state: 'visible' });
-    await libRow.getByText('src/', { exact: true }).waitFor({ state: 'visible' });
-    await libRow.getByText('· RS', { exact: true }).waitFor({ state: 'visible' });
-
-    const deletedRow = card.locator('[data-turn-diff-file="tmp/obsolete.txt"]');
-    await deletedRow.getByText('· Deleted', { exact: true }).waitFor({ state: 'visible' });
-
-    // Expand src/lib.rs inline diff and verify added/removed lines.
-    const toggle = libRow.locator('[data-slot="turn-diff-toggle"]');
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-    await toggle.click();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-    const code = libRow.locator('[data-slot="turn-diff-code"]');
-    await code.waitFor({ state: 'visible' });
-    const diffText = await code.innerText();
-    assert.ok(diffText.includes('2') && diffText.includes('3'), 'expanded diff shows new lines');
-
-    // Collapse and re-expand the whole TurnDiffCard via its header trigger.
-    assert.equal(await cardHeader.getAttribute('aria-expanded'), 'true', 'card starts expanded by default');
-    await cardHeader.click();
-    await page.waitForTimeout(240);
-    assert.equal(await cardHeader.getAttribute('aria-expanded'), 'false', 'clicking header collapses card');
-    assert.equal(await card.locator('[data-turn-diff-file="src/lib.rs"]').count(), 0, 'collapsed card hides file rows');
-    await cardHeader.click();
-    await page.waitForTimeout(240);
-    assert.equal(await cardHeader.getAttribute('aria-expanded'), 'true', 'clicking header again expands card');
-    await card.locator('[data-turn-diff-file="src/lib.rs"]').waitFor({ state: 'visible' });
-
-    assert.deepEqual(errors, [], 'no page errors in internal agent test');
-    await page.close();
-  }
-
-  // 1b. Settings UI: toggle show/hide and default collapse for TurnDiffCard
-  {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
-    const errors = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.addInitScript(() => {
-      localStorage.setItem('autonomics.lang', 'en');
-      localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
-    });
-
-    await page.goto(origin);
-    await page.getByText('All internal edits finished.').waitFor({ state: 'visible' });
-
-    // Open Settings -> Appearance -> Conversation display.
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const settings = page.locator('[data-settings-shell]');
-    await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    const showSwitch = settings.getByRole('switch', { name: 'Show changed files' });
-    const collapseSwitch = settings.getByRole('switch', { name: 'Collapse changed files' });
-    await showSwitch.waitFor({ state: 'visible' });
-    await collapseSwitch.waitFor({ state: 'visible' });
-    assert.equal(await showSwitch.getAttribute('aria-checked'), 'true', 'showTurnDiffs defaults to on');
-    assert.equal(await collapseSwitch.getAttribute('aria-checked'), 'false', 'collapseTurnDiffs defaults to off');
-
-    // Enable default collapse and verify PUT /settings + collapsed card on transcript tab.
-    await collapseSwitch.click();
-    await page.waitForTimeout(150);
-    assert.ok(
-      savedSettings.some((s) => s.key === 'collapse_turn_diffs' && s.value === '1'),
-      `expected collapse_turn_diffs=1 to be saved, got ${JSON.stringify(savedSettings)}`,
-    );
-
-    // Switch back to agent tab — untouched card should now be collapsed by default.
-    await page.getByRole('tab', { name: /alpha/i }).click();
-    const card = page.locator('[data-turn-diff]');
-    await card.waitFor({ state: 'visible' });
-    const header = card.locator('[data-slot="turn-diff-header"]');
-    assert.equal(await header.getAttribute('aria-expanded'), 'false', 'card starts collapsed when collapse_turn_diffs is on');
-    await page.waitForTimeout(260);
-    assert.equal(await card.locator('[data-turn-diff-file]').count(), 0, 'collapsed card hides file rows');
-
-    // Clicking the collapsed header still expands that card on demand.
-    await header.click();
-    await page.waitForTimeout(240);
-    assert.equal(await header.getAttribute('aria-expanded'), 'true', 'collapsed card expands when clicked');
-    await card.locator('[data-turn-diff-file="src/lib.rs"]').waitFor({ state: 'visible' });
-
-    // Turn off Show changed files -> TurnDiffCard disappears completely.
-    await page.getByRole('tab', { name: 'Settings', exact: true }).click();
-    await settings.getByRole('switch', { name: 'Show changed files' }).click();
-    await page.waitForTimeout(150);
-    assert.ok(
-      savedSettings.some((s) => s.key === 'hide_turn_diffs' && s.value === '1'),
-      `expected hide_turn_diffs=1 to be saved, got ${JSON.stringify(savedSettings)}`,
-    );
-    await page.getByRole('tab', { name: /alpha/i }).click();
-    assert.equal(await page.locator('[data-turn-diff]').count(), 0, 'TurnDiffCard hidden when hide_turn_diffs is on');
-
-    // Reset display settings before ACP test.
-    dynamicDisplaySettings = { ...stateSnapshot.display_settings };
-    assert.deepEqual(errors, [], 'no page errors in settings test');
-    await page.close();
-  }
 
   // 2. ACP session: settled turn (multi-edit merge + relative path + click-to-open) + live running turn
   {

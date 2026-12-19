@@ -12,8 +12,7 @@ export const RAIL_TICK_PITCH_PX = 11;
 const RAIL_MIN_TICKS = 3;
 /** The rail is centered in the list, so this share leaves room above and below it before the composer. */
 const RAIL_MAX_HEIGHT_SHARE = 0.7;
-/** Reply previews stop here; prompts stop at the same bound the list searches. */
-export const RAIL_PREVIEW_MAX_CHARS = 600;
+/** Prompts stop at the same bound the list searches. */
 export const RAIL_SEARCH_MAX_CHARS = 200;
 
 /** Ticks that fit within 70% of the list pane's height, capped at the long-thread maximum. */
@@ -31,8 +30,6 @@ export type RailItem = {
   hasImages: boolean;
   /** When it was sent; null for reconstructed history, whose timestamps are synthetic. */
   timestamp: number | null;
-  /** Preview of the agent's reply. */
-  reply: string;
 };
 
 /** Message rows carry this attribute so the rail can locate them. */
@@ -54,31 +51,19 @@ function userPreview(message: ChatItem): { text: string; hasImages: boolean } {
   return preview;
 }
 
-const replies = new WeakMap<ChatItem, string>();
-
-function replyPreview(message: ChatItem): string {
-  let reply = replies.get(message);
-  if (reply === undefined) {
-    const flat = message.text.replace(/\s+/g, " ").trim();
-    reply = flat.length > RAIL_PREVIEW_MAX_CHARS ? `${flat.slice(0, RAIL_PREVIEW_MAX_CHARS)}…` : flat;
-    replies.set(message, reply);
-  }
-  return reply;
-}
-
 export type RailItems = {
   items: readonly RailItem[];
   /** The user message each assistant row belongs to, for resolving the row at the top edge. */
   ownerOf: ReadonlyMap<number, number>;
 };
 
-/** Every user message, oldest first, each with the first reply that follows it.
- *  Unchanged messages keep their item, so streaming text only replaces the last one. */
+/** Every user message, oldest first.
+ *  Unchanged user messages keep their item and array identity, so streaming assistant
+ *  deltas never churn the rail list. */
 export function buildRailItems(messages: readonly ChatItem[], previous: readonly RailItem[] = []): RailItems {
   const items: RailItem[] = [];
   const ownerOf = new Map<number, number>();
   let open: RailItem | null = null;
-  let openIndex = -1;
   messages.forEach((message, index) => {
     if (message.role === "user") {
       const preview = userPreview(message);
@@ -88,18 +73,10 @@ export function buildRailItems(messages: readonly ChatItem[], previous: readonly
         prior?.id === message.id && prior.index === index && prior.text === preview.text &&
         prior.hasImages === preview.hasImages && prior.timestamp === timestamp
           ? prior
-          : { id: message.id, index, text: preview.text, hasImages: preview.hasImages, timestamp, reply: "" };
-      openIndex = items.length;
+          : { id: message.id, index, text: preview.text, hasImages: preview.hasImages, timestamp };
       items.push(open);
     } else if (message.role === "assistant") {
-      if (open) {
-        const reply = replyPreview(message);
-        if (reply !== open.reply) {
-          open = { ...open, reply };
-          items[openIndex] = open;
-        }
-        ownerOf.set(message.id, open.id);
-      }
+      if (open) ownerOf.set(message.id, open.id);
     }
   });
   const same =

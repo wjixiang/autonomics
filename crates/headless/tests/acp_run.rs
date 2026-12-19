@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gateway::{acp, testing::start_mock_gateway};
+use gateway::{acp, testing::start_test_gateway};
 use headless::{
     acp_runner::{AcpRunConfig, run_acp_with_client},
     processor::{JsonlProcessor, Outcome},
@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn external_acp_turn_preserves_jsonl_and_the_final_message() {
-    let daemon = start_mock_gateway("unused built-in reply").await;
+    let daemon = start_test_gateway().await;
     let client = daemon.client();
     let script = r#"
         IFS= read -r line

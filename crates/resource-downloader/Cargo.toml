@@ -14,7 +14,7 @@ object-store = ["opendal/services-s3", "opendal/services-oss"]
 agent-tools = [
   "dep:agentik-core",
   "dep:agentik-proc",
-  "dep:agentik-sdk",
+  "dep:agentik-types",
   "dep:schemars",
 ]
 
@@ -34,7 +34,7 @@ opendal.workspace = true
 
 agentik-core = { path = "../agentik-core", optional = true }
 agentik-proc = { path = "../agentik-proc", optional = true }
-agentik-sdk = { path = "../agentik-sdk", optional = true }
+agentik-types = { path = "../agentik-types", optional = true }
 schemars = { workspace = true, optional = true }
 local-fs = { path = "../local-fs" }
 

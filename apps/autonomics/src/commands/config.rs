@@ -292,7 +292,6 @@ pub fn run_config(args: ConfigArgs) -> Result<()> {
                 t!(
                     "cli.config.imported",
                     sections = report.sections.len(),
-                    providers = report.providers,
                     kept = report.kept_secrets
                 )
             );

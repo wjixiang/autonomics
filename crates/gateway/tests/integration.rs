@@ -1,43 +1,20 @@
 //! End-to-end tests for the gateway daemon: a real axum server on an
-//! ephemeral port, a mock model, and a real `GatewayClient` + SSE pump.
-//! No network beyond loopback, no API keys — the same reliability
-//! keystone the headless tests established, now over the wire.
+//! ephemeral port and a real `GatewayClient` and SSE pump.
 
 use std::time::Duration;
 
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
-use gateway::client::{EventPump, GatewayClient, GatewayFrame};
-use gateway::proto::HostEventView;
-use gateway::testing::{TEST_TIMEOUT, start_mock_gateway};
-
-/// Collect pump frames until `pred` matches; fails on timeout.
-async fn wait_for_frame<F>(
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<GatewayFrame>,
-    pred: F,
-) -> GatewayFrame
-where
-    F: Fn(&GatewayFrame) -> bool,
-{
-    tokio::time::timeout(TEST_TIMEOUT, async {
-        loop {
-            let frame = rx.recv().await.expect("pump channel open");
-            if pred(&frame) {
-                return frame;
-            }
-        }
-    })
-    .await
-    .expect("frame arrived within timeout")
-}
+use gateway::client::{EventPump, GatewayClient};
+use gateway::testing::{TEST_TIMEOUT, start_test_gateway};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn context_hydration_uses_bound_session_without_activating_dormant_agent() {
     use agentik_core::storage::AgentRecord;
-    use agentik_sdk::AgentMessageExt;
+    use agentik_types::AgentMessageExt;
     use uuid::Uuid;
 
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let client = daemon.client();
     let storage = daemon.infra.storage.as_ref();
     let id = Uuid::new_v4();
@@ -57,7 +34,7 @@ async fn context_hydration_uses_bound_session_without_activating_dormant_agent()
     storage
         .append_message(
             bound,
-            &agentik_sdk::types::messages::Message::user("bound conversation"),
+            &agentik_types::messages::Message::user("bound conversation"),
         )
         .await
         .unwrap();
@@ -67,13 +44,13 @@ async fn context_hydration_uses_bound_session_without_activating_dormant_agent()
     storage
         .append_message(
             newer,
-            &agentik_sdk::types::messages::Message::user("unrelated newer conversation"),
+            &agentik_types::messages::Message::user("unrelated newer conversation"),
         )
         .await
         .unwrap();
     storage.bind_agent_context(id, bound).await.unwrap();
 
-    // TUI and GUI use this same context response and history endpoint.
+    // The read-only archive uses the stored context binding.
     let context = client.list_contexts(path).await.unwrap();
     assert_eq!(context.agent_id, id);
     assert_eq!(context.context.unwrap().id, bound);
@@ -84,7 +61,6 @@ async fn context_hydration_uses_bound_session_without_activating_dormant_agent()
             .unwrap()
             .contains("bound conversation")
     );
-    assert!(client.state().await.unwrap().agents.is_empty());
     let found = client
         .search_storage_agents("methylation_method", 100)
         .await
@@ -118,306 +94,8 @@ async fn context_hydration_uses_bound_session_without_activating_dormant_agent()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn spawn_chat_turn_and_shutdown_over_the_wire() {
-    let gateway_daemon = start_mock_gateway("The answer is 2.").await;
-    let client = gateway_daemon.client();
-
-    // Hydration first.
-    let state = client.state().await.unwrap();
-    assert!(state.agents.is_empty());
-
-    // Start the event pump.
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    EventPump::spawn(client.clone(), state.last_seq, tx);
-
-    // Spawn an agent from the unified template.
-    let path = client
-        .spawn_agent("worker", "/root", None, None)
-        .await
-        .unwrap();
-    assert!(
-        path.ends_with("worker"),
-        "spawn returns the full path: {path}"
-    );
-
-    // Registration arrives as a host frame.
-    let registered = wait_for_frame(&mut rx, |f| {
-        matches!(
-            f,
-            GatewayFrame::Sequenced {
-                inner: gateway::client::FrameInner::Host(HostEventView::AgentRegistered { .. }),
-                ..
-            }
-        )
-    })
-    .await;
-    let GatewayFrame::Sequenced {
-        seq: registered_seq,
-        inner: gateway::client::FrameInner::Host(HostEventView::AgentRegistered { info, cause, .. }),
-    } = registered
-    else {
-        unreachable!()
-    };
-    // The capability info carries the live model — frontends read this
-    // field to render the agent's model without extra round-trips.
-    assert_eq!(info.model.as_deref(), Some("mock-model"));
-    assert_eq!(info.context_length, Some(8192));
-    // A gateway spawn is operator-initiated: focus may steal.
-    assert_eq!(cause, gateway::proto::ActivationCauseView::UserInitiated);
-
-    // Deliver a user message; the scripted mock model completes the turn.
-    client.deliver_message(&path, "What is 1+1?").await.unwrap();
-    let completed = wait_for_frame(&mut rx, |f| {
-        matches!(
-            f,
-            GatewayFrame::Sequenced {
-                inner: gateway::client::FrameInner::Agent {
-                    event: agentik_types::AgentEvent::TurnCompleted { .. },
-                    ..
-                },
-                ..
-            }
-        )
-    })
-    .await;
-
-    // Every frame carries an increasing seq — the hub's total order.
-    let GatewayFrame::Sequenced {
-        seq: completed_seq, ..
-    } = completed
-    else {
-        unreachable!()
-    };
-    assert!(completed_seq > registered_seq);
-
-    // /state now lists the live agent, and the driver's context cache has
-    // the agent's sole context (requested at registration, refreshed after
-    // each completed turn).
-    let refreshed = tokio::time::timeout(TEST_TIMEOUT, async {
-        loop {
-            let snapshot = client.state().await.unwrap();
-            if snapshot.agents.iter().any(|a| a.path == path)
-                && snapshot.contexts.contains_key(&path)
-            {
-                return snapshot;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("agent + contexts visible in /state");
-    assert!(refreshed.contexts.contains_key(&path));
-    let state_agent = refreshed
-        .agents
-        .iter()
-        .find(|a| a.path == path)
-        .expect("agent listed in /state");
-    assert_eq!(state_agent.model.as_deref(), Some("mock-model"));
-    let context = client.list_contexts(&path).await.unwrap();
-    assert_eq!(Some(context.agent_id), state_agent.agent_id);
-    assert_eq!(context.context.unwrap().id, refreshed.contexts[&path].id);
-
-    // Hot-swap the model through the same control path the gateway's
-    // PUT /agents/{name}/model handler uses, then expect the change
-    // event and a refreshed /state (the relay stores asynchronously, so
-    // poll until the snapshot flips).
-    gateway_daemon
-        .infra
-        .host_control
-        .as_ref()
-        .expect("host control installed")
-        .set_agent_model(
-            &path,
-            gateway::testing::renamed_mock_model("mock-model-b", 4096),
-        );
-    let changed = wait_for_frame(&mut rx, |f| {
-        matches!(
-            f,
-            GatewayFrame::Sequenced {
-                inner: gateway::client::FrameInner::Host(HostEventView::AgentModelChanged {
-                    spec,
-                    context_length,
-                    ..
-                }),
-                ..
-            } if spec == "mock-model-b" && *context_length == 4096
-        )
-    })
-    .await;
-    assert!(matches!(
-        changed,
-        GatewayFrame::Sequenced { seq, .. } if seq > registered_seq
-    ));
-    let swapped = tokio::time::timeout(TEST_TIMEOUT, async {
-        loop {
-            let snapshot = client.state().await.unwrap();
-            if snapshot
-                .agents
-                .iter()
-                .any(|a| a.path == path && a.model.as_deref() == Some("mock-model-b"))
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    assert!(swapped.is_ok(), "/state reflects the swapped model");
-
-    let records = client.list_storage_agents().await.unwrap();
-    let record = records
-        .iter()
-        .find(|record| record.name == path)
-        .expect("worker agent record persisted");
-    let stored_sessions = client.list_stored_sessions(record.id).await.unwrap();
-    assert!(
-        stored_sessions.iter().any(|session| session.active),
-        "stored session list includes the live session"
-    );
-
-    let initial_config = client.agent_runtime_config(&path).await.unwrap();
-    assert!(!initial_config.effective.use_memory);
-    assert!(!initial_config.effective.generate_memory);
-    let saved_config = client
-        .set_agent_runtime_config(
-            &path,
-            agentik_core::AgentRuntimeOverrides {
-                use_memory: Some(true),
-                generate_memory: Some(false),
-                reasoning_effort: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(saved_config.effective.use_memory);
-    assert!(!saved_config.effective.generate_memory);
-    let refreshed_config = client.agent_runtime_config(&path).await.unwrap();
-    assert!(refreshed_config.effective.use_memory);
-    assert!(!refreshed_config.effective.generate_memory);
-
-    // Replay: reconnect with Last-Event-ID below the terminal frame and
-    // observe the replayed TurnCompleted again (dedup is the client's
-    // job — the raw stream must still deliver it).
-    let replay_response = client.connect_events(registered_seq).await.unwrap();
-    let mut replay = replay_response.bytes_stream().eventsource();
-    let saw_turn_completed = tokio::time::timeout(TEST_TIMEOUT, async {
-        loop {
-            match replay.next().await {
-                Some(Ok(event)) => {
-                    if event.event == "agent" && event.data.contains("\"TurnCompleted\"") {
-                        return true;
-                    }
-                }
-                _ => return false,
-            }
-        }
-    })
-    .await
-    .expect("replay delivers the missed frame");
-    assert!(saw_turn_completed);
-
-    // Graceful shutdown over the wire.
-    gateway_daemon.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rename_storage_agent_evicts_the_live_instance() {
-    let gateway_daemon = start_mock_gateway("ok").await;
-    let client = gateway_daemon.client();
-    let state = client.state().await.unwrap();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    EventPump::spawn(client.clone(), state.last_seq, tx);
-
-    let path = client
-        .spawn_agent("worker", "/root", None, None)
-        .await
-        .unwrap();
-    wait_for_frame(&mut rx, |f| {
-        matches!(
-            f,
-            GatewayFrame::Sequenced {
-                inner: gateway::client::FrameInner::Host(HostEventView::AgentRegistered { .. }),
-                ..
-            }
-        )
-    })
-    .await;
-
-    let record = client
-        .list_storage_agents()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|record| record.name == path)
-        .expect("spawned identity persisted");
-
-    // Rename the identity: storage flips to the new path and the live
-    // instance running under the old path is evicted (unregistered) —
-    // otherwise it would keep emitting under a path no record claims and
-    // a later re-activation could double-activate the identity.
-    let new_path = "/root/renamed".to_string();
-    client
-        .rename_agent_record(record.id, &new_path)
-        .await
-        .unwrap();
-
-    // Eviction of the old-path instance carries cause `evicted`…
-    let unregistered = wait_for_frame(&mut rx, |f| {
-        matches!(
-            f,
-            GatewayFrame::Sequenced {
-                inner: gateway::client::FrameInner::Host(HostEventView::AgentUnregistered {
-                    path: p,
-                    cause: gateway::proto::RemovalCauseView::Evicted,
-                }),
-                ..
-            } if *p == path
-        )
-    })
-    .await;
-    assert!(matches!(unregistered, GatewayFrame::Sequenced { .. }));
-    // …followed by the identity event every connected frontend uses to
-    // rebind its views (not just the client that issued the PATCH).
-    let renamed = wait_for_frame(&mut rx, |f| {
-        matches!(
-            f,
-            GatewayFrame::Sequenced {
-                inner: gateway::client::FrameInner::Host(HostEventView::IdentityRenamed {
-                    agent_id,
-                    new_path: np,
-                    ..
-                }),
-                ..
-            } if *agent_id == record.id && *np == new_path
-        )
-    })
-    .await;
-    assert!(matches!(renamed, GatewayFrame::Sequenced { .. }));
-
-    let gone = tokio::time::timeout(TEST_TIMEOUT, async {
-        loop {
-            let snapshot = client.state().await.unwrap();
-            if !snapshot.agents.iter().any(|a| a.path == path) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    assert!(gone.is_ok(), "/state no longer lists the old path");
-
-    let records = client.list_storage_agents().await.unwrap();
-    assert!(
-        records.iter().any(|record| record.name == new_path),
-        "storage lists the renamed path"
-    );
-
-    gateway_daemon.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bearer_token_gates_the_api() {
-    let gateway_daemon = start_mock_gateway("x").await;
+    let gateway_daemon = start_test_gateway().await;
 
     // Without the token: 401.
     let unauthenticated = GatewayClient::new(&gateway_daemon.addr.to_string(), None).unwrap();
@@ -434,7 +112,7 @@ async fn bearer_token_gates_the_api() {
 /// authenticates with an `HttpOnly` session cookie instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn browser_never_sees_the_bearer_token() {
-    let gateway_daemon = start_mock_gateway("x").await;
+    let gateway_daemon = start_test_gateway().await;
     let base = format!("http://{}", gateway_daemon.addr);
     let http = reqwest::Client::new();
     let token = &gateway_daemon.token;
@@ -496,7 +174,7 @@ async fn browser_never_sees_the_bearer_token() {
 /// A wrong token must not mint a session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn session_login_rejects_a_wrong_token() {
-    let gateway_daemon = start_mock_gateway("x").await;
+    let gateway_daemon = start_test_gateway().await;
     let base = format!("http://{}", gateway_daemon.addr);
     let http = reqwest::Client::new();
 
@@ -520,7 +198,7 @@ async fn session_login_rejects_a_wrong_token() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn swagger_docs_expose_the_gateway_api() {
-    let gateway_daemon = start_mock_gateway("x").await;
+    let gateway_daemon = start_test_gateway().await;
     let base = format!("http://{}", gateway_daemon.addr);
     let http = reqwest::Client::new();
 
@@ -628,335 +306,9 @@ async fn swagger_docs_expose_the_gateway_api() {
 /// The served catalog must carry the SDK's built-in provider presets —
 /// thin clients (the GUI) have no in-process registry and would otherwise
 /// show no built-in models at all (only storage rows such as ChatGPT's).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn model_config_catalog_serves_builtin_presets() {
-    use agentik_sdk::provider::registry;
-
-    let gateway_daemon = start_mock_gateway("unused").await;
-    let client = gateway_daemon.client();
-
-    let catalog = client.model_catalog().await.unwrap();
-
-    // Every built-in provider type is listed, configured or not; the test
-    // database is fresh, so all rows are credential-less placeholders.
-    let types = registry::known_provider_types();
-    assert_eq!(
-        catalog.providers.len(),
-        types.len(),
-        "one row per known provider type"
-    );
-    assert!(
-        catalog
-            .providers
-            .iter()
-            .all(|p| p.id < 0 && p.api_key.is_empty()),
-        "placeholder rows use negative ids and carry no credentials"
-    );
-
-    // Presets are served for the registry types (zai's GLM flagship among
-    // them), marked non-custom, and grouped by provider then model name.
-    let zai = registry::preset_models(&agentik_sdk::model::ProviderType::from("zai"))
-        .unwrap()
-        .len();
-    assert_eq!(
-        catalog
-            .models
-            .iter()
-            .filter(|m| m.provider_name == "zai")
-            .count(),
-        zai,
-        "zai presets are served in full"
-    );
-    assert!(
-        catalog
-            .models
-            .iter()
-            .any(|m| m.provider_name == "zai" && !m.custom && m.model_name.starts_with("glm")),
-        "zai's GLM presets appear"
-    );
-    assert!(
-        catalog.models.iter().all(|m| !m.custom),
-        "preset rows are not custom"
-    );
-    let keys: Vec<(&str, &str)> = catalog
-        .models
-        .iter()
-        .map(|m| (m.provider_name.as_str(), m.model_name.as_str()))
-        .collect();
-    let mut sorted = keys.clone();
-    sorted.sort();
-    assert_eq!(keys, sorted, "grouped by provider then model name");
-
-    gateway_daemon.stop().await;
-}
-
-/// Strategy groups over the wire: validation, rename, the default slot,
-/// and the delete conflict that names what still selects the group. The
-/// members include the same model name on two providers — they must stay
-/// two distinct members. (Custom rows reject colons; a colon-carrying
-/// preset name is covered where members resolve, by pair rather than by
-/// splitting a spec.)
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn model_groups_round_trip_and_refuse_deletion_while_selected() {
-    use gateway::client::ClientError;
-    use gateway::proto::{
-        SaveModelGroupMember as Member, SaveModelGroupRequest as Group, SaveModelRequest,
-        SaveProviderRequest,
-    };
-
-    fn api_error<T>(
-        result: Result<T, gateway::client::ClientError>,
-    ) -> gateway::client::ClientError {
-        match result {
-            Err(error) => error,
-            Ok(_) => panic!("the request must be refused"),
-        }
-    }
-
-    let daemon = start_mock_gateway("unused").await;
-    let client = daemon.client();
-
-    let provider = |name: &str, kind: &str, key: &str| SaveProviderRequest {
-        name: name.to_string(),
-        provider_type: kind.to_string(),
-        base_url: "http://127.0.0.1:1".to_string(),
-        api_key: key.to_string(),
-    };
-    client
-        .save_provider(&provider("ollama", "ollama", ""))
-        .await
-        .unwrap();
-    client
-        .save_provider(&provider("deepseek", "deepseek", "k"))
-        .await
-        .unwrap();
-    let model = |provider: &str, name: &str| SaveModelRequest {
-        provider_name: provider.to_string(),
-        original_model_name: None,
-        model_name: name.to_string(),
-        context_length: 32_768,
-        max_output_tokens: 4_096,
-        vision_ability: true,
-        supports_function_calling: true,
-        supports_streaming: true,
-        supports_thinking: false,
-        thinking_enabled: false,
-        input_token_price: 0.0,
-        output_token_price: 0.0,
-    };
-    for (provider, name) in [
-        ("ollama", "local-small"),
-        ("deepseek", "local-small"),
-        ("deepseek", "gpt-x"),
-    ] {
-        client.save_model(&model(provider, name)).await.unwrap();
-    }
-
-    let group = |name: &str, strategy: &str, members: Vec<Member>| Group {
-        name: name.to_string(),
-        strategy: strategy.to_string(),
-        members,
-    };
-    let member = |provider: &str, name: &str, weight: u32| Member {
-        provider_name: provider.to_string(),
-        model_name: name.to_string(),
-        weight,
-    };
-
-    // ── validation ────────────────────────────────────────────────
-    let duplicate = client
-        .create_model_group(&group(
-            "dup",
-            "failover",
-            vec![
-                member("ollama", "local-small", 1),
-                member("ollama", "local-small", 1),
-            ],
-        ))
-        .await;
-    assert!(
-        matches!(api_error(duplicate), ClientError::Api { status: 400, ref message } if message.contains("more than once"))
-    );
-
-    let missing = client
-        .create_model_group(&group("missing", "failover", vec![member("ghost", "x", 1)]))
-        .await;
-    assert!(
-        matches!(api_error(missing), ClientError::Api { status: 400, ref message } if message.contains("member `ghost:x`"))
-    );
-
-    let empty = client
-        .create_model_group(&group("empty", "failover", vec![]))
-        .await;
-    assert!(
-        matches!(api_error(empty), ClientError::Api { status: 400, ref message } if message.contains("at least one member"))
-    );
-
-    let zero = client
-        .create_model_group(&group(
-            "zero",
-            "weighted",
-            vec![member("ollama", "local-small", 0)],
-        ))
-        .await;
-    assert!(
-        matches!(api_error(zero), ClientError::Api { status: 400, ref message } if message.contains("positive weight"))
-    );
-
-    let unknown_strategy = client
-        .create_model_group(&group(
-            "odd",
-            "round-robin",
-            vec![member("ollama", "local-small", 1)],
-        ))
-        .await;
-    assert!(
-        matches!(api_error(unknown_strategy), ClientError::Api { status: 400, ref message } if message.contains("unknown strategy"))
-    );
-    assert!(
-        client.model_catalog().await.unwrap().groups.is_empty(),
-        "refused groups are not stored"
-    );
-
-    // ── create: three members, two of them the same model name ─────
-    let created = client
-        .create_model_group(&group(
-            "本地优先",
-            "weighted",
-            vec![
-                member("ollama", "local-small", 3),
-                member("deepseek", "local-small", 1),
-                member("deepseek", "gpt-x", 2),
-            ],
-        ))
-        .await
-        .unwrap();
-    let id = created.id.clone();
-    assert!(!id.is_empty(), "the daemon assigns the stable id");
-    let specs: Vec<String> = created.members.iter().map(|member| member.spec()).collect();
-    assert_eq!(
-        specs,
-        vec![
-            "ollama:local-small",
-            "deepseek:local-small",
-            "deepseek:gpt-x"
-        ],
-        "members are identified by provider and model"
-    );
-    assert!(created.members.iter().all(|member| member.resolvable));
-    assert_eq!(created.members[0].weight, 3);
-
-    // ── rename and reshape keep the id every selection references ───
-    let renamed = client
-        .replace_model_group(
-            &id,
-            &group(
-                "renamed",
-                "failover",
-                vec![
-                    member("deepseek", "gpt-x", 1),
-                    member("ollama", "local-small", 1),
-                ],
-            ),
-        )
-        .await
-        .unwrap();
-    assert_eq!(renamed.id, id);
-    assert_eq!(renamed.name, "renamed");
-    assert_eq!(renamed.strategy, "failover");
-    assert_eq!(
-        renamed.members.len(),
-        2,
-        "replacing drops the removed member"
-    );
-
-    let clash = client
-        .create_model_group(&group(
-            "renamed",
-            "failover",
-            vec![member("ollama", "local-small", 1)],
-        ))
-        .await;
-    assert!(
-        matches!(api_error(clash), ClientError::Api { status: 409, .. }),
-        "group names are unique"
-    );
-
-    let unknown = client
-        .replace_model_group(
-            "no-such-group",
-            &group("x", "failover", vec![member("ollama", "local-small", 1)]),
-        )
-        .await;
-    assert!(matches!(
-        api_error(unknown),
-        ClientError::Api { status: 404, .. }
-    ));
-
-    // ── the group can be the daemon default ─────────────────────────
-    let selection = format!("group:{id}");
-    client.set_active_model(&selection).await.unwrap();
-    let catalog = client.model_catalog().await.unwrap();
-    assert_eq!(catalog.active_model.as_deref(), Some(selection.as_str()));
-    assert_eq!(catalog.groups.len(), 1);
-    assert_eq!(
-        catalog.groups[0].id, id,
-        "the catalogue serves the renamed group under the same id"
-    );
-
-    // ── … which is exactly why it cannot be deleted yet ─────────────
-    let refused = client.delete_model_group(&id).await;
-    assert!(
-        matches!(api_error(refused), ClientError::Api { status: 409, ref message } if message.contains("global default model"))
-    );
-
-    // ── an agent on the group blocks deletion the same way ─────────
-    client.set_active_model("ollama:local-small").await.unwrap();
-    let path = client
-        .spawn_agent("pooled", "/root", None, Some(&selection))
-        .await
-        .unwrap();
-    let info = client.agent_model_info(&path).await.unwrap();
-    assert_eq!(
-        info.group.as_deref(),
-        Some("renamed"),
-        "the agent reports its group before its first turn"
-    );
-    assert_eq!(
-        info.model, "deepseek:gpt-x",
-        "…with the group's first member as the stand-in"
-    );
-    assert_eq!(info.switch_reason, None, "nothing has switched yet");
-
-    let refused = client.delete_model_group(&id).await;
-    match api_error(refused) {
-        ClientError::Api {
-            status: 409,
-            message,
-        } if message.contains("pooled") => {}
-        other => panic!("an agent's group must be protected: {other:?}"),
-    }
-
-    // ── re-pointed, the group can go ───────────────────────────────
-    client
-        .set_agent_model(&path, "deepseek:gpt-x")
-        .await
-        .unwrap();
-    let info = client.agent_model_info(&path).await.unwrap();
-    assert_eq!(info.model, "deepseek:gpt-x");
-    assert_eq!(info.group, None, "a plain model selection reports no group");
-    client.delete_model_group(&id).await.unwrap();
-    assert!(client.model_catalog().await.unwrap().groups.is_empty());
-
-    daemon.stop().await;
-}
-
-/// A committed wiki write surfaces on the one shared SSE stream as a
-/// `wiki` frame naming the entry (ids only). Covers the worker →
-/// broadcast → hub bridge wiring.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn wiki_write_is_published_as_a_wiki_frame() {
-    let gateway_daemon = start_mock_gateway("unused").await;
+    let gateway_daemon = start_test_gateway().await;
     let base = format!("http://{}", gateway_daemon.addr);
     // Subscribe before writing: the stream does not replay pre-connect changes.
     let response = reqwest::Client::new()
@@ -999,117 +351,4 @@ async fn wiki_write_is_published_as_a_wiki_frame() {
         serde_json::json!({ "kind": "created", "ids": [id.to_string()] })
     );
     gateway_daemon.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn branch_agent_supports_encoded_paths_live_collisions_and_dormant_agents() {
-    use agentik_core::storage::AgentRecord;
-    use agentik_sdk::AgentMessageExt;
-    use agentik_sdk::types::messages::Message;
-    use serde_json::{Value, json};
-    use uuid::Uuid;
-
-    let daemon = gateway::testing::start_mock_gateway_with_model(
-        gateway::testing::scripted_text_model_n("unused", 0),
-    )
-    .await;
-    let storage = daemon.infra.storage.as_ref();
-    let base = format!("http://{}", daemon.addr);
-    let http = reqwest::Client::new();
-
-    // Seed a dormant (persisted-only, non-live) agent with a conversation.
-    let parent_id = Uuid::new_v4();
-    let parent_path = "/root/dormant";
-    storage
-        .upsert_agent(AgentRecord {
-            id: parent_id,
-            name: parent_path.into(),
-            config_json: agentik_core::AgentConfig::new().to_json(),
-            created_at: 1,
-            last_active: 1,
-        })
-        .await
-        .unwrap();
-    let session_id = Uuid::new_v4();
-    storage.start_session(parent_id, session_id).await.unwrap();
-    let user_msg = Message::user("first question");
-    let assistant_msg = Message::assistant_text("first answer");
-    storage.append_message(session_id, &user_msg).await.unwrap();
-    storage
-        .append_message(session_id, &assistant_msg)
-        .await
-        .unwrap();
-    storage
-        .bind_agent_context(parent_id, session_id)
-        .await
-        .unwrap();
-
-    // Unencoded multi-segment path does not match Axum's single-segment `{name}`.
-    let unencoded = http
-        .post(format!("{base}/api/v1/agents/{parent_path}/branch"))
-        .bearer_auth(&daemon.token)
-        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(unencoded.status(), reqwest::StatusCode::NOT_FOUND);
-
-    // Dormant agent can be branched directly via percent-encoded path.
-    let first: Value = http
-        .post(format!("{base}/api/v1/agents/%2Froot%2Fdormant/branch"))
-        .bearer_auth(&daemon.token)
-        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(first["path"], "/root/dormant/branch");
-
-    // A second branch while `/root/dormant/branch` is live allocates `branch_1`.
-    let second: Value = http
-        .post(format!("{base}/api/v1/agents/%2Froot%2Fdormant/branch"))
-        .bearer_auth(&daemon.token)
-        .json(&json!({ "message_id": assistant_msg.id, "role": "assistant", "ordinal": 1 }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(second["path"], "/root/dormant/branch_1");
-
-    // Branching from the live child whose own segment is `branch` also works.
-    let nested: Value = http
-        .post(format!(
-            "{base}/api/v1/agents/%2Froot%2Fdormant%2Fbranch/branch"
-        ))
-        .bearer_auth(&daemon.token)
-        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(nested["path"], "/root/dormant/branch/branch");
-
-    // Unknown agent still returns 404.
-    let missing = http
-        .post(format!("{base}/api/v1/agents/%2Froot%2Fmissing/branch"))
-        .bearer_auth(&daemon.token)
-        .json(&json!({ "message_id": user_msg.id, "role": "user", "ordinal": 1 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
-
-    daemon.stop().await;
 }

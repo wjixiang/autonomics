@@ -33,7 +33,6 @@ export type SettingsSearchEntry = {
   description?: string;
   keywords?: string;
   targetId?: string;
-  providerName?: string;
 };
 
 export function SettingsShell({

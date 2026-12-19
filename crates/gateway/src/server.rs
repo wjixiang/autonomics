@@ -1,5 +1,5 @@
-//! The gateway's axum server: agent control surface, hydration queries,
-//! storage access, model-config API, and the SSE event stream.
+//! The gateway's axum server for ACP sessions, research services,
+//! archived conversations, configuration, and events.
 
 mod acp;
 mod acp_git;
@@ -9,8 +9,6 @@ mod acp_runners;
 mod acp_usage;
 pub(crate) mod acp_versions;
 mod acp_workspaces;
-#[cfg(feature = "test-util")]
-mod agents;
 mod auth;
 mod config;
 mod context;
@@ -24,8 +22,6 @@ mod hydration;
 mod lifecycle;
 pub(crate) mod mcp;
 pub(crate) mod mcp_relay;
-#[cfg(feature = "test-util")]
-mod model_config;
 #[cfg(unix)]
 pub(crate) mod remote_hosts;
 mod router;

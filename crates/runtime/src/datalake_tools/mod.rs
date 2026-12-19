@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use agentik_core::tools::{ToolError, ToolFunction, ToolRegistration};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult;
+use agentik_types::ToolResult;
 use async_trait::async_trait;
 use data_lake::{
     AssetPatch, DataLake, LocationInput, LocationKind, LocationPatch, RegisterRequest, SearchQuery,
@@ -733,7 +733,7 @@ impl ToolFunction for DataLakeSyncAndManageTool {
     }
 }
 
-/// The complete five-tool surface for built-in local agents.
+/// The five data-lake tools available to research sessions.
 pub fn datalake_tool_registrations(
     datalake: Arc<DataLake>,
     wiki: Option<Arc<wiki::service::WikiHandle>>,

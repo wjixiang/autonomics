@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use gateway::testing::{scripted_text_model_n, start_mock_gateway_with_model};
+use gateway::testing::start_test_gateway;
 use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use tokio::process::Command;
@@ -40,8 +40,7 @@ async fn wiki_citation_verification_with_real_acp() {
                 .expect("AUTONOMICS_LIVE_ACP_ARGS must be a JSON array of strings")
         },
     );
-    let daemon =
-        start_mock_gateway_with_model(scripted_text_model_n("Unused internal model", 0)).await;
+    let daemon = start_test_gateway().await;
     let origin = format!("http://{}", daemon.addr);
     let base = format!("{origin}/api/v1");
     let client = Client::builder()

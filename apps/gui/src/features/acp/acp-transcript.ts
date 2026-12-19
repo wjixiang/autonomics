@@ -42,8 +42,14 @@ export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEven
   const compactionIndex = new Map<string, number>();
 
   for (const ev of events) {
-    if (ev.kind === "permission_request" || ev.kind === "plan") {
-      // Live pending permissions & plan have dedicated reactive UI surfaces.
+    if (
+      ev.kind === "permission_request" ||
+      ev.kind === "plan" ||
+      (ev.kind === "permission_resolved" && Boolean(ev.payload?.auto_approved))
+    ) {
+      // Live pending permissions & plan have dedicated reactive UI surfaces;
+      // policy auto-approvals stay in the event log without cluttering the
+      // transcript or splitting consecutive work containers.
       continue;
     }
     if (ev.kind === "tool_call") {
@@ -438,6 +444,7 @@ export function acpMessages(
         });
         break;
       case "permission_resolved": {
+        if (payload.auto_approved) break;
         const decision = payload.decision as { outcome?: string; option_id?: string } | undefined;
         const outcome =
           decision?.outcome === "selected" ? decision.option_id : "cancelled";
@@ -446,9 +453,7 @@ export function acpMessages(
           ...base,
           id: ev.seq * 4,
           role: "system",
-          text: payload.auto_approved
-            ? i18next.t("acp:permissions.autoApproved", { title })
-            : i18next.t("acp:permissions.manuallyResolved", { title, outcome }),
+          text: i18next.t("acp:permissions.manuallyResolved", { title, outcome }),
         });
         break;
       }

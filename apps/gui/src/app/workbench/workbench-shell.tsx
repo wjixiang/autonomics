@@ -39,8 +39,6 @@ import { WorkbenchRuntimeContext, type GatewayRuntime } from "./runtime-context"
 import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
-  bumpUnreadNotices,
-  clearUnreadNotices,
   getGroup,
   getWorkbenchState,
   openAgentEditor,
@@ -119,20 +117,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
       panel.collapse();
     }
   }, [state.panel.visible, mobile]);
-
-  // Unread notice badge: count notices that arrived while the notices tab
-  // was not in front.
-  const seenNoticesRef = useRef(0);
-  const noticesVisible = state.panel.visible && state.panel.tab === "notices";
-  useEffect(() => {
-    const count = runtime.notices.length;
-    if (count > seenNoticesRef.current) {
-      const hiddenCount = count - seenNoticesRef.current;
-      if (!noticesVisible) bumpUnreadNotices(hiddenCount);
-    }
-    seenNoticesRef.current = Math.max(count, seenNoticesRef.current);
-    if (noticesVisible) clearUnreadNotices();
-  }, [runtime.notices.length, noticesVisible]);
 
   // Runtime-dependent commands (owner "shell-runtime").
   useEffect(

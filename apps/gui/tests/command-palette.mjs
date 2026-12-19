@@ -196,10 +196,6 @@ try {
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(60000);
 
-  await page.addInitScript(() => {
-    localStorage.setItem("autonomics.openTabs", JSON.stringify(["/root/alpha", "/root/beta"]));
-  });
-
   const errors = [];
   page.on("pageerror", (error) => {
     errors.push(error.message);
@@ -211,30 +207,12 @@ try {
     const url = new URL(route.request().url());
     const path = url.pathname.replace("/api/v1", "");
     if (path === "/events") return;
-    if (path === "/state") {
-      return route.fulfill({
-        json: {
-          last_seq: 0,
-          agents: [
-            { path: "/root/alpha", agent_id: "a1", status: "Idle" },
-            { path: "/root/beta", agent_id: "a2", status: "Idle" },
-          ],
-          contexts: {
-            "/root/alpha": { id: "s1", title: "Alpha main", created_at: 2, last_active: 3 },
-            "/root/beta": { id: "s2", title: "Beta main", created_at: 1, last_active: 1 },
-          },
-          display_settings: {
-            collapse_thinking: true,
-            collapse_tool_calls: true,
-            collapse_tool_results: true,
-          },
-        },
-      });
+    if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
+    if (path.endsWith("/context")) {
+      return route.fulfill({ json: { agent_id: "archive", context: { id: "archived-session" } } });
     }
-    if (path.endsWith("/history")) {
-      return route.fulfill({
-        json: { messages: [{ id: "m1", role: "assistant", content: [{ type: "text", text: "Ready" }] }] },
-      });
+    if (path.endsWith("/history") || path === "/storage/agents") {
+      return route.fulfill({ json: [] });
     }
     if (path === "/wiki/cells") {
       const term = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -419,7 +397,6 @@ try {
       "/acp/workspaces": ACP_WORKSPACES,
       "/acp/harnesses": ACP_HARNESSES,
       "/acp/runners": [],
-      "/model-config": { providers: [], models: [], groups: [], active_model: null },
       "/embedding-config": {
         enabled: true,
         base_url: "http://127.0.0.1:11434",
@@ -438,7 +415,12 @@ try {
   });
 
   await page.goto(origin, { waitUntil: "domcontentloaded" });
-  await page.locator('[data-agent-workspace="/root/alpha"]').waitFor();
+  await page.locator("main[data-workbench]").waitFor();
+  await page.evaluate(async () => {
+    const { openAgentEditor } = await import("/src/app/workbench/workbench-store.ts");
+    openAgentEditor("/root/alpha");
+  });
+  await page.locator('[data-archive-path="/root/alpha"]').waitFor();
 
   // 1. Ctrl+P must NOT open a separate palette (merged into Ctrl+K).
   await page.keyboard.press("Control+p");
@@ -482,9 +464,8 @@ try {
     "non-matching wiki entry should be filtered out",
   );
 
-  // 4b. The same keystrokes also search persisted agent identities
-  // (`GET /storage/agents?q=…`): the Agents section appears alongside wiki,
-  // and selecting a row resumes that identity and opens its chat tab.
+  // 4b. Search the conversation archive alongside Wiki entries.
+  // Selecting a row opens the stored transcript.
   const STORED_AGENTS = [
     { id: "st-1", name: "/root/apeglm-reviewer", config_json: { preferred_model: "sonnet" }, created_at: 1, last_active: 2 },
     { id: "st-2", name: "/root/unrelated-writer", config_json: {}, created_at: 1, last_active: 1 },
@@ -499,8 +480,8 @@ try {
   const agentRow = dialog.getByRole("option", { name: /apeglm-reviewer/ });
   await agentRow.waitFor();
   assert.ok(
-    (await dialog.locator('[data-slot="palette-section-header"]').allInnerTexts()).some((h) => /agent/i.test(h)),
-    "expected agents header",
+    (await dialog.locator('[data-slot="palette-section-header"]').allInnerTexts()).some((h) => h.includes("对话归档")),
+    "expected conversation archive header",
   );
   assert.equal(await dialog.getByText("unrelated-writer").count(), 0, "non-matching agent should be filtered out");
   await agentRow.click();

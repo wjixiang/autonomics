@@ -123,10 +123,8 @@ try {
       return route.fulfill({ json: {
         last_seq: 0, agents: [], contexts: {},
         display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
-        model_catalog: { providers: [], models: [], groups: [], active_model: null },
       } });
     }
-    if (path === '/model-config') return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b', batch_size: 32, timeout_secs: 30 } });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
@@ -150,7 +148,11 @@ try {
       historyReads++;
       return route.fulfill({ contentType: 'image/png', body: Buffer.from(imagePrompt.attachments[0].data, 'base64') });
     }
-    if (path === '/acp/sessions/s1' && method === 'GET') {
+    if (path === '/acp/sessions/s1/start' && method === 'POST') {
+      sessions[0].live = true;
+      sessions[0].status = 'idle';
+    }
+    if ((path === '/acp/sessions/s1' && method === 'GET') || (path === '/acp/sessions/s1/start' && method === 'POST')) {
       return route.fulfill({ json: {
         ...sessions[0], agent_info: { name: 'mock-acp', version: '1.0' },
         capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
@@ -287,7 +289,7 @@ try {
   });
   await page.route('**/api/v1/events', () => new Promise(() => {}));
 
-  await page.goto(origin, { waitUntil: 'domcontentloaded' });
+  await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.locator('main[data-workbench]').waitFor();
 
   const rail = page.locator('nav').first();
@@ -935,6 +937,8 @@ try {
   await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
   await contextPanel.waitFor({ state: 'hidden' });
   await session.locator('[data-composer-input]').fill('Review the marked image');
+  const start = session.getByRole('button', { name: /inactive. Click to start/ });
+  if (await start.isVisible()) await start.click();
   const posted = page.waitForResponse(response => response.url().endsWith('/acp/sessions/s1/prompt'));
   await session.getByRole('button', { name: 'Send', exact: true }).click();
   assert.equal((await posted).status(), 202);

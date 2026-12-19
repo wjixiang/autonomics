@@ -55,7 +55,6 @@ import { PermissionModeIcon } from "./acp-permission-icon";
 import type { PermissionMode, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
-const ACP_MODEL_SPEC = "acp";
 const NOOP = () => {};
 
 /** Session permission policies, most to least restrictive. */
@@ -65,23 +64,6 @@ const PERMISSION_DESCRIPTION_KEYS = {
   auto_allow_workspace: "permissions.autoAllowWorkspaceDesc",
   auto_allow_all: "permissions.autoAllowAllDesc",
 } as const;
-
-function toModelRow(name: string) {
-  return {
-    model_name: name,
-    provider_name: ACP_MODEL_SPEC,
-    context_length: 0,
-    max_output_tokens: 0,
-    vision_ability: false,
-    supports_function_calling: false,
-    supports_streaming: false,
-    supports_thinking: false,
-    thinking_enabled: false,
-    input_token_price: 0,
-    output_token_price: 0,
-    custom: true,
-  };
-}
 
 /**
  * Status row, transcript, permission gates and composer of one ACP session.
@@ -625,26 +607,19 @@ export function AcpSessionBody({
       emptyDraftAction={detail.live && detail.status === "idle" && !queuedMessages.length
         ? { label: t("session.stop"), onActivate: () => void stopHarness() }
         : undefined}
-      currentModelSpec={currentModelName ? `${ACP_MODEL_SPEC}:${currentModelName}` : null}
-      modelCatalog={models ? models.choices.map((choice) => toModelRow(choice.name)) : []}
-      modelGroups={[]}
-      groupModelsByProvider={false}
-      onLoadModelCatalog={async () => {
+      currentModelId={models?.current}
+      currentModelName={currentModelName}
+      availableModels={models?.choices}
+      onLoadModels={async () => {
         if (sessionStops.current.has(detail.id) || models || (detail.live && detail.status !== "starting")) return;
         await startHarness();
       }}
-      onChangeModel={async (_session, spec) => {
-        const choice = models?.choices.find((item) => item.name === spec.slice(`${ACP_MODEL_SPEC}:`.length));
-        if (!choice || !models) return;
-        if (models.kind === "config") {
-          await setAcpConfigOption(detail.id, models.optionId, choice.value).catch((cause) =>
-            reportAcpSessionError(detail.id, cause),
-          );
-          return;
-        }
-        await setAcpModel(detail.id, choice.value).catch((cause) =>
-          reportAcpSessionError(detail.id, cause),
-        );
+      onChangeModel={async (id) => {
+        if (!models) return;
+        const pending = models.kind === "config"
+          ? setAcpConfigOption(detail.id, models.optionId, id)
+          : setAcpModel(detail.id, id);
+        await pending.catch(cause => reportAcpSessionError(detail.id, cause));
       }}
       contextUsage={summarizeReportedUsage(detail.usage?.used, detail.usage?.size)}
       agentEffort={effort ? effort.current : undefined}

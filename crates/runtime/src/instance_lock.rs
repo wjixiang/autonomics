@@ -1,7 +1,7 @@
 //! Single-writer advisory lock for the runtime state directory.
 //!
-//! `RuntimeHost::open` acquires an exclusive `flock` on
-//! `<state_dir>/runtime.lock` before any database is opened. Two Autonomics
+//! The gateway acquires an exclusive `flock` on
+//! `<state_dir>/runtime.lock` before opening the service databases. Two Autonomics
 //! processes pointing at the same `state_dir` (e.g. the gateway daemon and
 //! a second `tui serve`) would otherwise double-write `agent.db` /
 //! `bib.db`; database-level dual-writer consistency is a much bigger
@@ -10,7 +10,7 @@
 //! instead.
 //!
 //! Frontends that only *talk* to the running host (the thin-client TUI,
-//! web, desktop) never call `RuntimeHost::open` and are unaffected. The
+//! web, desktop) never acquire this lock and are unaffected. The
 //! standalone `bib` / `cache` CLI subcommands open the databases
 //! read-mostly and have coexisted with a running TUI for a long time; the
 //! lock deliberately does not try to cover them.

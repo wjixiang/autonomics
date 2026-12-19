@@ -49,13 +49,12 @@ async fn agent_tools_resolve_summarize_and_preview() {
         }))
         .await
         .unwrap();
-    let agentik_sdk::types::ToolResultContent::Blocks(blocks) = result.content else {
+    let agentik_types::ToolResultContent::Blocks(blocks) = result.content else {
         panic!("network image tool should return image blocks");
     };
-    assert!(blocks.iter().any(|block| {
-        matches!(
-            block,
-            agentik_sdk::types::ToolResultBlock::Image { source: _ }
-        )
-    }));
+    assert!(
+        blocks
+            .iter()
+            .any(|block| { matches!(block, agentik_types::ToolResultBlock::Image { source: _ }) })
+    );
 }

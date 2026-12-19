@@ -1,27 +1,5 @@
-//! The `autonomics` interactive TUI frontend, as a standalone library.
-//!
-//! Extracted from the `autonomics` binary crate: this crate owns the
-//! ratatui application (`app`), all widgets, the `xai_textarea` editor,
-//! and the shared UI state/event plumbing. The
-//! `autonomics` binary keeps the CLI, the one-shot commands, the daemon
-//! (`serve`) and the readiness diagnostics, and calls into this crate
-//! for everything terminal-interactive.
-//!
-//! Module names are unchanged from the original binary layout, so
-//! internal `crate::` paths needed no rewriting.
+//! Terminal bibliography browser used by `autonomics bib tui`.
 
-pub mod app;
-pub mod app_event;
-pub mod app_event_sender;
-pub mod clipboard_copy;
-pub mod state;
+mod md_theme;
 pub mod theme;
 pub mod widgets;
-pub mod xai_textarea;
-
-/// Launch the interactive TUI (the `autonomics tui` subcommand body).
-pub fn run_tui() -> color_eyre::Result<()> {
-    i18n::init_locale();
-    let mut app = app::App::new()?;
-    app.start()
-}

@@ -27,7 +27,3 @@ impl ToolFunction for WeatherTool {
     }
 }
 ```
-
-The built-in lifecycle tools (`attempt_complete`, `abort_task`) drive agent state transitions (`IDLE` / `ABORTED`).
-
-For more on the agent runtime and proc macros, see [Agent Runtime](agent-runtime.md).

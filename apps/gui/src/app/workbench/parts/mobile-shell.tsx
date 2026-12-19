@@ -297,11 +297,9 @@ function NavItem(props: { id: string; label: string; icon: LucideIcon; active: b
 
 export function MobileNavBar(props: { onMore: () => void }) {
   const { t } = useTranslation("workbench");
-  const state = useWorkbenchState();
   const keyboardOpen = useKeyboardOpen();
   const destination = useActiveDestination();
   const pendingAcp = useAcpPendingPermissionCount();
-  const pendingNotices = state.panel.unreadNotices > 0 && !state.panel.visible;
 
   const openAgents = () => openEditor({ kind: "agents" });
 
@@ -316,7 +314,7 @@ export function MobileNavBar(props: { onMore: () => void }) {
       <NavItem id="wiki" label={t("views.wiki")} icon={BookOpen} active={destination === "wiki"} onClick={() => openEditor({ kind: "wiki" })} />
       <NavItem id="agents" label={t("views.agents")} icon={Bot} active={destination === "agents"} onClick={openAgents} />
       <NavItem id="acp" label={t("mobile.acp")} icon={Terminal} active={destination === "acp"} badge={pendingAcp > 0} onClick={() => openEditor({ kind: "acp" })} />
-      <NavItem id="more" label={t("mobile.more")} icon={Ellipsis} active={destination === "more"} badge={pendingNotices} onClick={props.onMore} />
+      <NavItem id="more" label={t("mobile.more")} icon={Ellipsis} active={destination === "more"} onClick={props.onMore} />
     </nav>
   );
 }
@@ -361,7 +359,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
   const { t, i18n } = useTranslation("workbench");
   const { t: tc } = useTranslation();
   const runtime = useWorkbenchRuntime();
-  const state = useWorkbenchState();
   const { editor } = useActiveEditorContext();
   const { mode } = useTheme();
   const workspace = editor?.kind === "bibliography" ? String(editor.params.workspace ?? "library") : null;
@@ -395,7 +392,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
             <MoreRow
               icon={PanelBottom}
               label={t("mobile.panel")}
-              detail={state.panel.unreadNotices > 0 ? <span className="rounded-full bg-destructive px-1.5 text-[11px] font-semibold text-white">{state.panel.unreadNotices}</span> : null}
               onClick={() => go(() => setPanelVisible(true))}
             />
             <MoreRow icon={theme.icon} label={t("mobile.theme")} detail={<span className="text-xs text-muted-foreground">{theme.label}</span>} onClick={cycleThemeMode} />

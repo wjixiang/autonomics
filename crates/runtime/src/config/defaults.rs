@@ -13,19 +13,14 @@ use std::path::PathBuf;
 /// Defaults to `$HOME/.autonomics/data` (absolute, independent of CWD).
 pub(crate) const DEFAULT_DATA_DIR: &str = ".autonomics/data";
 
-/// Default directory for agent-internal databases.
+/// Default directory for local databases and gateway state.
 ///
 /// Override via builder `.state_dir(…)` or env `AUTONOMICS_STATE_DIR`.
 /// Defaults to `~/.autonomics` (absolute, independent of CWD).
 pub(crate) const DEFAULT_STATE_DIR: &str = ".autonomics";
 
-/// Default agent persistence database filename (relative to `state_dir`).
+/// Default conversation archive filename (relative to `state_dir`).
 pub(crate) const DEFAULT_AGENT_DB: &str = "agent.db";
-
-/// Default persistent-memory knowledge database filename.
-///
-/// Override via builder `.knowledge_db_path(…)` or env `AUTONOMICS_KNOWLEDGE_DB`.
-pub(crate) const DEFAULT_KNOWLEDGE_DB: &str = "knowledge.db";
 
 /// Default file name of the wiki knowledge db under the state dir.
 pub(crate) const DEFAULT_WIKI_DB: &str = "wiki.db";
@@ -38,14 +33,10 @@ pub(crate) const DEFAULT_ACP_DB: &str = "acp.db";
 /// Override via builder `.bib_db_path(…)` or env `AUTONOMICS_BIB_DB`.
 pub(crate) const DEFAULT_BIB_DB: &str = "bib.db";
 
-/// Default TUI application database (model config, settings, etc.; turso-backed).
+/// Default application configuration database.
 ///
 /// Override via builder `.app_db_path(…)` or env `AUTONOMICS_APP_DB`.
 pub(crate) const DEFAULT_APP_DB: &str = "config.db";
-
-/// Default agent identity string.
-pub(crate) const DEFAULT_AGENT_IDENTITY: &str = "You are a biomedical research assistant \
-     specializing in genomics, GWAS analysis, and literature mining.";
 
 // ---------------------------------------------------------------------------
 // Environment variable names
@@ -68,11 +59,6 @@ pub const ENV_WIKI_DB: &str = "AUTONOMICS_WIKI_DB";
 
 /// Env var overriding the independent ACP harness/session DB path.
 pub const ENV_ACP_DB: &str = "AUTONOMICS_ACP_DB";
-
-/// Env var overriding the persistent-memory knowledge DB path.
-pub const ENV_KNOWLEDGE_DB: &str = "AUTONOMICS_KNOWLEDGE_DB";
-
-/// Env var overriding the writing-system DB path.
 
 /// Env var naming the unified configuration database (Bootstrap layer).
 /// `AUTONOMICS_APP_DB` is kept as a compatible alias.
@@ -103,11 +89,6 @@ pub const ENV_HTTP_REQUEST_TIMEOUT_SECS: &str = "AUTONOMICS_HTTP_REQUEST_TIMEOUT
 /// proxy (e.g. `http://proxy.corp:3128`).
 pub const ENV_HTTP_PROXY: &str = "AUTONOMICS_HTTP_PROXY";
 
-/// Env var enabling or disabling memory read/injection.
-pub const ENV_USE_MEMORY: &str = "AUTONOMICS_USE_MEMORY";
-
-/// Env var enabling or disabling startup memory generation.
-pub const ENV_GENERATE_MEMORY: &str = "AUTONOMICS_GENERATE_MEMORY";
 /// Read a non-empty env var as a [`PathBuf`].
 pub(crate) fn env_path(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)

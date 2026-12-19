@@ -4,8 +4,6 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-#[cfg(feature = "test-util")]
-use axum::routing::{delete, patch, put};
 use axum::routing::{get, post};
 use serde_json::json;
 use utoipa_swagger_ui::SwaggerUi;
@@ -24,14 +22,6 @@ pub fn api_router(state: GatewayState) -> Router {
     let router = Router::new();
     #[cfg(unix)]
     let router = router.merge(super::remote_hosts::routes());
-    #[cfg(feature = "test-util")]
-    let router = match &state.legacy {
-        Some(harness) => router.merge(legacy_routes(harness.clone())).route(
-            "/storage/agents/{id}",
-            patch(storage::rename_storage_agent).delete(storage::delete_storage_agent),
-        ),
-        None => router,
-    };
     router
         .merge(acp::routes())
         .merge(datalake::routes())
@@ -73,89 +63,6 @@ pub fn api_router(state: GatewayState) -> Router {
             get(config::get_config_section).put(config::put_config_section),
         )
         .with_state(state)
-}
-
-#[cfg(feature = "test-util")]
-fn legacy_routes(harness: super::state::LegacyHarness) -> Router<GatewayState> {
-    use super::{agents, model_config};
-
-    Router::new()
-        // ── agents (live) ──
-        .route(
-            "/agents",
-            get(agents::list_agents).post(agents::spawn_agent),
-        )
-        .route("/agents/{name}/messages", post(agents::deliver_message))
-        .route(
-            "/agents/{name}/queue/reorder",
-            put(agents::reorder_queued_messages),
-        )
-        .route(
-            "/agents/{name}/queue/{id}",
-            patch(agents::update_queued_message).delete(agents::delete_queued_message),
-        )
-        .route(
-            "/agents/{name}/queue/{id}/steer",
-            post(agents::steer_queued_message),
-        )
-        .route("/agents/{name}/branch", post(agents::branch_agent))
-        .route("/agents/{name}/cancel", post(agents::cancel_agent))
-        .route("/agents/{name}/compact", post(agents::compact_agent))
-        .route("/agents/{name}/shutdown", post(agents::shutdown_agent))
-        .route(
-            "/agents/{name}/model",
-            get(agents::get_agent_model).put(agents::set_agent_model),
-        )
-        .route(
-            "/agents/{name}/config",
-            get(agents::get_agent_config).put(agents::set_agent_config),
-        )
-        .route("/agents/{name}/browser", get(agents::get_agent_browser))
-        // ── model config ──
-        .route("/model-config", get(model_config::get_model_config))
-        .route("/model-config/provider", put(model_config::put_provider))
-        .route(
-            "/model-config/model",
-            put(model_config::put_model).delete(model_config::delete_model),
-        )
-        .route(
-            "/model-config/active-model",
-            put(model_config::put_active_model),
-        )
-        .route("/model-config/groups", post(model_config::create_group))
-        .route(
-            "/model-config/groups/{id}",
-            put(model_config::replace_group).delete(model_config::delete_group),
-        )
-        .route(
-            "/model-config/chatgpt/login",
-            post(model_config::chatgpt_login),
-        )
-        .route(
-            "/model-config/chatgpt/refresh",
-            post(model_config::chatgpt_refresh),
-        )
-        .route(
-            "/model-config/gemini/oauth/capabilities",
-            get(model_config::gemini_oauth_capabilities),
-        )
-        .route(
-            "/model-config/gemini/oauth/auth-url",
-            post(model_config::gemini_oauth_auth_url),
-        )
-        .route(
-            "/model-config/gemini/oauth/exchange-code",
-            post(model_config::gemini_oauth_exchange_code),
-        )
-        .route(
-            "/model-config/gemini/refresh",
-            post(model_config::gemini_refresh),
-        )
-        .route(
-            "/model-config/providers/{name}/catalog",
-            post(model_config::fetch_catalog),
-        )
-        .with_state(harness)
 }
 
 /// Compose the daemon's full public router: the gateway API under

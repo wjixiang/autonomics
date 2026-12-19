@@ -21,7 +21,6 @@ const origin = 'http://127.0.0.1:1428';
 
 const state = {
   last_seq: 0,
-  active_model_spec: null,
   agents: [],
   contexts: {},
   display_settings: {
@@ -29,7 +28,6 @@ const state = {
     collapse_tool_calls: false,
     collapse_tool_results: false,
   },
-  model_catalog: { providers: [], models: [], active_model: null },
 };
 
 const ENTRY = {

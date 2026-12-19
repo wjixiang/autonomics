@@ -17,7 +17,7 @@ async-trait.workspace = true
 schemars.workspace = true
 agentik-core = { path = "../agentik-core" }
 agentik-proc = { path = "../agentik-proc" }
-agentik-sdk = { path = "../agentik-sdk" }
+agentik-types = { path = "../agentik-types" }
 base64 = "0.22"
 
 [dev-dependencies]

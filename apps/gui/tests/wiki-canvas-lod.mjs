@@ -158,7 +158,6 @@ try {
       },
     }),
   );
-  await context.route('**/api/v1/model-config', (route) => route.fulfill({ json: { groups: [], models: [] } }));
   await context.route('**/api/v1/storage/agents**', (route) => route.fulfill({ json: [] }));
   await context.route('**/api/v1/bib/**', (route) =>
     route.fulfill({ json: { collections: [], articles: [], total: 0 } }),

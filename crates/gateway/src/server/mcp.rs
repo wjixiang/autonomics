@@ -426,7 +426,7 @@ impl McpServer {
         let browser = caller_session_id
             .filter(|sid| !sid.is_empty() && !sid.starts_with("probe:"))
             .map(|sid| {
-                ToolRegistration::from(runtime::host::desktop_browser::DesktopBrowserTool {
+                ToolRegistration::from(runtime::desktop_browser::DesktopBrowserTool {
                     state_dir: self.state_dir.clone(),
                     agent: format!("acp:{sid}"),
                 })
@@ -598,8 +598,6 @@ impl McpServer {
         let ctx = ToolContext {
             output: Some(output),
             metadata: Arc::new(std::sync::Mutex::new(Value::Null)),
-            session: None,
-            invoker: None,
         };
 
         let timeout = Duration::from_secs(implementation.timeout_seconds().clamp(5, 300));
@@ -972,11 +970,10 @@ mod tests {
             .into_iter()
             .chain(excluded)
         {
-            let mut stub =
-                ToolRegistration::from(runtime::host::desktop_browser::DesktopBrowserTool {
-                    state_dir: directory.path().to_owned(),
-                    agent: "unused".into(),
-                });
+            let mut stub = ToolRegistration::from(runtime::desktop_browser::DesktopBrowserTool {
+                state_dir: directory.path().to_owned(),
+                agent: "unused".into(),
+            });
             stub.definition.name = name.into();
             registry.register(stub).unwrap();
             meta.insert(

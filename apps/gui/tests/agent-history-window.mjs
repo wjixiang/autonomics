@@ -4,13 +4,13 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:1454';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1454', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1454', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '', browser;
 server.stdout.on('data', chunk => output += chunk);
 server.stderr.on('data', chunk => output += chunk);
 try {
   for (let n = 0; !output.includes(origin); n++) {
-    if (server.exitCode !== null || n > 120) throw new Error(output);
+    if (server.exitCode !== null || n > 600) throw new Error(output);
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined), args: ['--no-sandbox'] });
@@ -19,7 +19,6 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
-    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
     // Record every mounted row, including rows removed by a later effect.
     // Checking only the settled DOM misses a synchronous full-history render.
     window.mountedHistoryRows = new Set();
@@ -41,10 +40,8 @@ try {
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/events')) return new Promise(() => {});
-    if (path.endsWith('/state')) return route.fulfill({ json: {
-      last_seq: 0, agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
-      contexts: { '/root/alpha': { id: 's1' } },
-    } });
+    if (path.endsWith('/state')) return route.fulfill({ json: { last_seq: 0 } });
+    if (path.endsWith('/context')) return route.fulfill({ json: { agent_id: 'a1', context: { id: 's1' } } });
     if (path.endsWith('/sessions/s1/history')) {
       await release;
       return route.fulfill({ json: Array.from({ length: count }, (_, index) => ({
@@ -52,18 +49,21 @@ try {
       })) });
     }
     if (path.endsWith('/storage/agents')) return route.fulfill({ json: [] });
-    return route.fulfill({ json: {} });
+    return route.fulfill({ status: 404, json: {} });
   });
   await page.goto(origin);
-  const workspace = page.locator('[data-agent-workspace="/root/alpha"]');
-  const composer = workspace.getByPlaceholder('输入消息…');
-  await composer.fill('draft while loading');
+  await page.locator("[data-workbench]").waitFor();
+  await page.evaluate(async () => {
+    const { openAgentEditor } = await import("/src/app/workbench/workbench-store.ts");
+    openAgentEditor("/root/alpha");
+  });
+  const workspace = page.locator('[data-archive-path="/root/alpha"]');
+  await workspace.waitFor();
   releaseHistory();
   await workspace.getByText(`History row ${count - 1}`, { exact: true }).waitFor();
   const mounted = await page.evaluate(() => [...window.mountedHistoryRows]);
   assert.equal(mounted.length, 60, 'the first commit must mount only the tail, never the entire history');
   assert.ok(mounted.every(index => index >= count - 60));
-  assert.equal(await composer.getAttribute('data-composer-value'), 'draft while loading');
 
   const viewport = workspace.locator('[data-slot="scroll-area-viewport"]').first();
   await viewport.evaluate(el => { el.scrollTop = 250; });
@@ -85,7 +85,6 @@ try {
   await workspace.getByRole('button', { name: 'Scroll to bottom' }).click();
   await workspace.getByText(`History row ${count - 1}`, { exact: true }).waitFor();
   assert.equal(await workspace.locator('.md').count(), 60);
-  await composer.fill('workbench remains usable');
   assert.deepEqual(errors, []);
   console.log('agent-history-window: all assertions passed');
 } finally {

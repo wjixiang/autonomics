@@ -164,13 +164,7 @@ try {
             collapse_tool_calls: false,
             collapse_tool_results: false,
           },
-          model_catalog: { providers: [], models: [], groups: [], active_model: null },
         },
-      });
-    }
-    if (path === '/model-config') {
-      return route.fulfill({
-        json: { providers: [], models: [], groups: [], active_model: null },
       });
     }
     if (path === '/embedding-config') {
@@ -362,11 +356,25 @@ try {
             seq: 3,
             session_id: 'sess-1',
             turn_id: 't1',
+            kind: 'permission_resolved',
+            payload: {
+              request_id: 'perm-auto-1',
+              title: 'Edit analysis.R',
+              kind: 'edit',
+              decision: { outcome: 'selected', option_id: 'allow-once' },
+              auto_approved: true,
+            },
+            created_at: now,
+          },
+          {
+            seq: 4,
+            session_id: 'sess-1',
+            turn_id: 't1',
             kind: 'tool_call',
             payload: { toolCallId: 'tc-2', title: 'Read analysis.R', kind: 'read', status: 'completed' },
             created_at: now,
           },
-          { seq: 4, session_id: 'sess-1', turn_id: 't1', kind: 'assistant_message', payload: { text: 'Prepared `analysis.R` for execution.' }, created_at: now },
+          { seq: 5, session_id: 'sess-1', turn_id: 't1', kind: 'assistant_message', payload: { text: 'Prepared `analysis.R` for execution.' }, created_at: now },
         ],
       };
       calls.push({ method, path, body });
@@ -401,10 +409,25 @@ try {
       return route.fulfill({ json: details['sess-1'] });
     }
     if (path === '/acp/sessions/sess-1/permissions/perm-1' && method === 'POST') {
-      calls.push({ method, path, body: req.postDataJSON() });
+      const decision = req.postDataJSON();
+      calls.push({ method, path, body: decision });
       details['sess-1'].pending_permissions = [];
       details['sess-1'].pending_permissions_count = 0;
       details['sess-1'].status = 'idle';
+      details['sess-1'].events.push({
+        seq: 6,
+        session_id: 'sess-1',
+        turn_id: 't1',
+        kind: 'permission_resolved',
+        payload: {
+          request_id: 'perm-1',
+          title: 'Run Rscript analysis.R',
+          kind: 'execute',
+          decision,
+          auto_approved: false,
+        },
+        created_at: Date.now(),
+      });
       sessions = [{ ...sessions[0], pending_permissions_count: 0, status: 'idle' }];
       return route.fulfill({ status: 204, body: '' });
     }
@@ -434,10 +457,9 @@ try {
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   await page.locator('main[data-workbench]').waitFor();
 
-  // 1. Settings panel includes the unified ACP Harnesses section, while Models stays free of legacy ACP buttons.
+  // 1. Settings panel includes an ACP Harnesses section.
   const rail = page.locator('nav').first();
   await rail.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('heading', { name: 'Providers' }).waitFor();
   await page.locator('[data-settings-nav="acp"]').waitFor();
   assert.equal(await page.getByRole('button', { name: /Add DeepSeek ACP/i }).count(), 0);
   assert.equal(await page.getByRole('button', { name: /Add Claude Code ACP/i }).count(), 0);
@@ -530,7 +552,10 @@ try {
   await sessionView.getByText('Run Rscript analysis.R').waitFor();
   assert.equal(await sessionView.getByTestId('composer-model-label').textContent(), 'Claude Sonnet');
   assert.equal(await sessionView.getByLabel('Model', { exact: true }).count(), 0, 'model lives in the composer pill, not a header select');
-  // Consecutive tool steps fold into the shared work container (collapsed by default).
+  // Consecutive tool steps fold into the shared work container (collapsed by default),
+  // even when policy auto-approvals occur between tool calls.
+  assert.equal(await sessionView.locator('[data-slot="work-trigger"]').count(), 1, 'auto-approved permissions must not split work containers');
+  assert.equal(await sessionView.getByText(/Auto-approved:/).count(), 0, 'auto-approved permissions must not emit redundant system messages');
   await sessionView.locator('[data-slot="work-trigger"]').first().click();
   await sessionView.getByText('alpha <- 0.01').waitFor();
   await sessionView.locator('[data-slot="trace-line"]', { hasText: 'Edit analysis.R' })
@@ -587,7 +612,7 @@ try {
   await settingsSidebar.waitFor({ state: 'visible' });
 
   await sessionView.getByRole('button', { name: 'Switch model' }).click();
-  await page.locator('[data-model-option="acp:Claude Opus"]').click();
+  await page.locator('[data-model-option="opus"]').click();
   assert.deepEqual(
     calls.find((c) => c.path === '/acp/sessions/sess-1/config' && c.body?.config_id === 'model')?.body,
     { config_id: 'model', value: 'opus' },
@@ -665,6 +690,11 @@ try {
     calls.find((c) => c.path === '/acp/sessions/sess-1/permissions/perm-1')?.body,
     { outcome: 'selected', option_id: 'allow-once' },
   );
+  await page.evaluate(async () => {
+    const { loadAcpSessionDetail } = await import('/src/features/acp/acp-store.ts');
+    await loadAcpSessionDetail('sess-1');
+  });
+  await sessionView.getByText('Permission decision: Run Rscript analysis.R (allow-once)').waitFor();
 
   await stopProcess.waitFor();
   await composer.fill(' ');

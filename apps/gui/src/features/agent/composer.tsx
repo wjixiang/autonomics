@@ -25,7 +25,6 @@ import {
   SquareSlash,
   Terminal,
 } from "lucide-react";
-import type { AgentModelInfo, ModelGroup, ModelRow } from "@/types";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -42,7 +41,7 @@ import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { composerIndicatorColor } from "./composer-indicator-color";
 import { ContextUsageRing } from "./context-usage-ring";
 import type { ContextUsageSummary } from "./context-usage";
-import { ModelPicker } from "./model-picker";
+import { ModelPicker, type SessionModelChoice } from "./model-picker";
 import {
   filterAndGroupSlashCommands,
   findActiveSlashCommandQuery,
@@ -72,18 +71,6 @@ export const EFFORT_OPTIONS = [
 export function effortLabel(effort: string | null | undefined) {
   const key = EFFORT_OPTIONS.find((option) => option.value === effort)?.labelKey ?? "effort.label";
   return i18next.t(`agent:${key}`);
-}
-
-/** `provider:model` spec → display short name (last `:` segment). */
-export function modelShortLabel(spec: string | null | undefined) {
-  return spec ? (spec.split(":").filter(Boolean).pop() ?? spec) : null;
-}
-
-/** What the composer shows for the agent's model: `group · member` when a
- *  strategy group is configured, else the plain model. */
-export function modelPillLabel(spec: string | null | undefined, group: string | null | undefined) {
-  const member = modelShortLabel(spec);
-  return group ? `${group} · ${member ?? "?"}` : member;
 }
 
 /** Lifecycle states that mean "no turn in flight" — anything else keeps
@@ -130,20 +117,11 @@ export type AgentComposerProps = {
   streamingActive: boolean;
   /** Lifecycle status of the active agent, e.g. "idle" / "Streaming". */
   status?: string;
-  /** Active agent's current `provider:model` spec (drives the pill label
-   *  and the checked row in the switcher). */
-  currentModelSpec?: string | null;
-  /** Cached catalog rows (all providers) for the composer model switcher. */
-  modelCatalog?: ModelRow[];
-  /** Strategy groups, listed above the models in the switcher. */
-  modelGroups?: ModelGroup[];
-  /** Group and switch reason from `GET /agents/{name}/model`, once read. */
-  modelInfo?: AgentModelInfo | null;
-  /** Fetches the catalog once; the switcher awaits it before opening so
-   *  the list never shows a stale empty state. */
-  onLoadModelCatalog?: () => Promise<void>;
-  /** Hot-swaps the agent's model to a `provider:model` spec. */
-  onChangeModel?: (path: string, spec: string) => Promise<void>;
+  currentModelId?: string | null;
+  currentModelName?: string | null;
+  availableModels?: SessionModelChoice[];
+  onLoadModels?: () => Promise<void>;
+  onChangeModel?: (id: string) => Promise<void>;
   /** Effective reasoning effort for the active agent (`undefined` = not
    *  loaded yet, `null` = the model has no thinking support). */
   agentEffort?: string | null;
@@ -160,14 +138,11 @@ export type AgentComposerProps = {
   sendDisabled?: boolean;
   activation?: { label: string; onActivate: () => void } | { label: string; pending: true };
   emptyDraftAction?: { label: string; onActivate: () => void };
-  /** 终止当前回复(POST /agents/{id}/cancel)。 */
+  /** 终止当前 ACP 回复。 */
   onCancel: () => void;
-  /** 压缩对话(POST /agents/{id}/compact)——上下文用量浮卡内的操作。 */
+  /** 上下文用量浮卡内的 ACP 对话压缩操作。 */
   onCompact?: () => void | Promise<unknown>;
   compacting?: boolean;
-  /** Group catalog rows under collapsible provider headers. Defaults to true
-   *  for internal agents; external sessions with a flat list pass false. */
-  groupModelsByProvider?: boolean;
   /** Show reasoning effort in the model picker. Off for backends with no effort ladder. */
   showEffort?: boolean;
   /** Custom effort choices for backends that advertise their own ladder
@@ -200,7 +175,7 @@ export function AgentComposer(props: AgentComposerProps) {
   const { t } = useTranslation("agent");
   const isMobile = useIsMobile();
   const { activeAgent, draft, busy, streamingActive, status, focusInput, activation } = props;
-  const showModel = Boolean(props.onLoadModelCatalog && props.onChangeModel);
+  const showModel = Boolean(props.onLoadModels && props.onChangeModel);
   const showEffort = Boolean(props.onChangeEffort) && props.showEffort !== false;
   const showCompact = Boolean(props.onCompact) && props.showCompact !== false;
   const imagePaste = props.imagePaste !== false;
@@ -253,9 +228,7 @@ export function AgentComposer(props: AgentComposerProps) {
   );
   const tone = agentStatusTone(status);
   const running = statusLabel(status);
-  const currentGroup = props.modelGroups?.find(group => group.name === props.modelInfo?.group) ?? null;
-  const currentModelShort = modelPillLabel(props.currentModelSpec ?? null, currentGroup?.name);
-  const switchReason = currentGroup ? props.modelInfo?.switch_reason ?? null : null;
+  const currentModelShort = props.currentModelName ?? null;
   const showPermission = Boolean(props.permission && props.permissionOptions?.length && props.onChangePermission);
   const activePermissionIcon =
     props.permission?.icon ??
@@ -278,7 +251,7 @@ export function AgentComposer(props: AgentComposerProps) {
     setWikiQuery(null);
     setModelPickerError(null);
     try {
-      await props.onLoadModelCatalog?.();
+      await props.onLoadModels?.();
     } catch (cause) {
       setModelPickerError(String(cause));
     }
@@ -756,9 +729,9 @@ export function AgentComposer(props: AgentComposerProps) {
     label: t("composer.effortLabel"),
     value: currentEffortLabel,
   });
-  const modelTitle = currentGroup
-    ? t("modelGroup.groupTitle", { group: currentGroup.name, model: props.currentModelSpec ?? "?", reason: switchReason ? t("modelGroup.switched", { reason: switchReason }) : "" })
-    : props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel");
+  const modelTitle = currentModelShort
+    ? t("composer.currentModelTitle", { spec: currentModelShort })
+    : t("composer.chooseModel");
   const changeEffort = async (value: string) => {
     if (effortSaving || !props.onChangeEffort) return;
     setEffortSaving(true);
@@ -773,14 +746,11 @@ export function AgentComposer(props: AgentComposerProps) {
     <>
       {showModel && (
         <ModelPicker
-          modelCatalog={props.modelCatalog ?? []}
-          modelGroups={props.modelGroups ?? []}
-          modelInfo={props.modelInfo}
-          currentModelSpec={props.currentModelSpec ?? null}
+          models={props.availableModels ?? []}
+          current={props.currentModelId ?? null}
           error={modelPickerError}
           autoFocus={!isMobile}
-          groupByProvider={props.groupModelsByProvider !== false}
-          onSelect={(spec) => void props.onChangeModel?.(activeAgent, spec)}
+          onSelect={(id) => void props.onChangeModel?.(id)}
           onClose={() => setModelPickerOpen(false)}
         />
       )}
@@ -1199,11 +1169,6 @@ export function AgentComposer(props: AgentComposerProps) {
 
           {/* Right controls: model settings, context ring, and primary send/cancel button. */}
           <div className="ml-auto flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1.5">
-            {switchReason && (
-              <span data-model-switch-reason="" className="hidden min-w-0 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground sm:inline" title={switchReason}>
-                {t("modelGroup.switched", { reason: switchReason })}
-              </span>
-            )}
             {showModelSettings && <button
               type="button"
               data-composer-popover=""

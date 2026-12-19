@@ -9,11 +9,9 @@
 
 use std::time::Duration;
 
-use agentik_core::AgentRuntimeOverrides;
-use agentik_types::{AgentEvent, AgentPlan};
+use agentik_types::AgentPlan;
 use eventsource_stream::Eventsource;
 use futures::{Stream, StreamExt};
-use runtime::control::AgentInfo;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -36,16 +34,8 @@ pub enum GatewayFrame {
 
 #[derive(Debug, Clone)]
 pub enum FrameInner {
-    Agent { agent: String, event: AgentEvent },
-    Host(HostEventView),
-    Notice(GatewayNotice),
     Acp(acp::AcpGatewayEvent),
-}
-
-#[derive(serde::Deserialize)]
-struct AgentEnvelope {
-    agent: String,
-    event: AgentEvent,
+    Wiki(wiki::service::WikiChange),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -250,114 +240,12 @@ impl GatewayClient {
 
     // ── hydration ──
 
-    pub async fn state(&self) -> Result<StateSnapshot> {
+    pub async fn state(&self) -> Result<GatewaySnapshot> {
         self.get("/state").await
     }
 
     // ── agents ──
 
-    pub async fn list_agents(&self) -> Result<Vec<AgentInfo>> {
-        self.get("/agents").await
-    }
-
-    /// Spawn an agent from the unified template. Returns the registered path.
-    pub async fn spawn_agent(
-        &self,
-        name: &str,
-        parent_path: &str,
-        runtime: Option<AgentRuntimeOverrides>,
-        model_spec: Option<&str>,
-    ) -> Result<String> {
-        let response: SpawnAgentResponse = self
-            .send(
-                reqwest::Method::POST,
-                "/agents",
-                Some(&SpawnAgentRequest {
-                    name: name.to_string(),
-                    parent_path: parent_path.to_string(),
-                    runtime,
-                    model_spec: model_spec.map(String::from),
-                }),
-            )
-            .await?;
-        Ok(response.path)
-    }
-
-    pub async fn deliver_message(&self, agent: &str, text: impl Into<String>) -> Result<()> {
-        self.fire(
-            reqwest::Method::POST,
-            &format!("/agents/{}/messages", encode_segment(agent)),
-            Some(&DeliverMessageRequest { text: text.into() }),
-        )
-        .await
-    }
-
-    pub async fn cancel_agent(&self, agent: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::POST,
-            &format!("/agents/{}/cancel", encode_segment(agent)),
-            None::<&serde_json::Value>,
-        )
-        .await
-    }
-
-    pub async fn compact_agent(&self, agent: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::POST,
-            &format!("/agents/{}/compact", encode_segment(agent)),
-            None::<&serde_json::Value>,
-        )
-        .await
-    }
-
-    pub async fn shutdown_agent(&self, agent: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::POST,
-            &format!("/agents/{}/shutdown", encode_segment(agent)),
-            None::<&serde_json::Value>,
-        )
-        .await
-    }
-
-    pub async fn agent_model_info(&self, agent: &str) -> Result<AgentModelInfoView> {
-        self.get(&format!("/agents/{}/model", encode_segment(agent)))
-            .await
-    }
-
-    pub async fn agent_runtime_config(&self, agent: &str) -> Result<AgentRuntimeConfigView> {
-        self.get(&format!("/agents/{}/config", encode_segment(agent)))
-            .await
-    }
-
-    pub async fn set_agent_runtime_config(
-        &self,
-        agent: &str,
-        runtime: agentik_core::AgentRuntimeOverrides,
-    ) -> Result<AgentRuntimeConfigView> {
-        self.send(
-            reqwest::Method::PUT,
-            &format!("/agents/{}/config", encode_segment(agent)),
-            Some(&SetAgentRuntimeConfigRequest { runtime }),
-        )
-        .await
-    }
-
-    /// Hot-swap an agent's model (also persists the preference).
-    pub async fn set_agent_model(&self, agent: &str, spec: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::PUT,
-            &format!("/agents/{}/model", encode_segment(agent)),
-            Some(&SetAgentModelRequest {
-                spec: spec.to_string(),
-            }),
-        )
-        .await
-    }
-
-    // ── context ──
-
-    /// Resolve the identity and sole context for live or dormant views.
-    /// Live agents also refresh `ContextList` on the event stream.
     pub async fn list_contexts(&self, agent: &str) -> Result<AgentContextResponse> {
         self.get(&format!("/agents/{}/context", encode_segment(agent)))
             .await
@@ -396,33 +284,11 @@ impl GatewayClient {
             .await
     }
 
-    pub async fn delete_agent_record(&self, agent_id: Uuid) -> Result<()> {
-        self.fire(
-            reqwest::Method::DELETE,
-            &format!("/storage/agents/{agent_id}"),
-            None::<&serde_json::Value>,
-        )
-        .await
-    }
-
-    pub async fn rename_agent_record(&self, agent_id: Uuid, new_path: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::PATCH,
-            &format!("/storage/agents/{agent_id}"),
-            Some(&RenameAgentRequest {
-                path: new_path.to_string(),
-            }),
-        )
-        .await
-    }
-
-    /// Merged session history (transcript + compacted summaries + live
-    /// rows), exactly what the TUI used to assemble in-process.
     pub async fn session_history(
         &self,
         agent_id: Uuid,
         session_id: Uuid,
-    ) -> Result<Vec<agentik_sdk::types::messages::Message>> {
+    ) -> Result<Vec<agentik_types::messages::Message>> {
         self.get(&format!("/agents/{agent_id}/sessions/{session_id}/history"))
             .await
     }
@@ -433,169 +299,6 @@ impl GatewayClient {
     }
 
     // ── model config ──
-
-    pub async fn model_catalog(&self) -> Result<ModelCatalog> {
-        self.get("/model-config").await
-    }
-
-    pub async fn save_provider(&self, request: &SaveProviderRequest) -> Result<()> {
-        self.fire(
-            reqwest::Method::PUT,
-            "/model-config/provider",
-            Some(request),
-        )
-        .await
-    }
-
-    /// Add or update a custom model; built-in SDK presets are read-only.
-    pub async fn save_model(&self, request: &SaveModelRequest) -> Result<()> {
-        self.fire(reqwest::Method::PUT, "/model-config/model", Some(request))
-            .await
-    }
-
-    /// Remove a custom model row. Built-in SDK presets are protected by the
-    /// daemon-side guard and return an HTTP 400. The provider and model
-    /// names travel as query parameters so the wire form stays RESTful
-    /// even though DELETE has no body.
-    pub async fn delete_model(&self, request: &DeleteModelRequest) -> Result<()> {
-        let path = format!(
-            "/model-config/model?provider_name={}&model_name={}",
-            encode_segment(&request.provider_name),
-            encode_segment(&request.model_name),
-        );
-        self.fire(reqwest::Method::DELETE, &path, None::<&serde_json::Value>)
-            .await
-    }
-
-    /// Create a strategy group. Every member must resolve against the
-    /// current catalogue.
-    pub async fn create_model_group(
-        &self,
-        request: &SaveModelGroupRequest,
-    ) -> Result<ModelGroupView> {
-        self.request(reqwest::Method::POST, "/model-config/groups", Some(request))
-            .await
-    }
-
-    /// Replace a strategy group's name, strategy and members.
-    pub async fn replace_model_group(
-        &self,
-        id: &str,
-        request: &SaveModelGroupRequest,
-    ) -> Result<ModelGroupView> {
-        self.request(
-            reqwest::Method::PUT,
-            &format!("/model-config/groups/{}", encode_segment(id)),
-            Some(request),
-        )
-        .await
-    }
-
-    /// Delete a strategy group. A group still selected by the global
-    /// default or by an agent is refused with an error naming them.
-    pub async fn delete_model_group(&self, id: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::DELETE,
-            &format!("/model-config/groups/{}", encode_segment(id)),
-            None::<&serde_json::Value>,
-        )
-        .await
-    }
-
-    /// Validate, persist, and activate the default model. On success the
-    /// daemon broadcasts `ModelChanged`.
-    pub async fn set_active_model(&self, spec: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::PUT,
-            "/model-config/active-model",
-            Some(&SetActiveModelRequest {
-                spec: spec.to_string(),
-            }),
-        )
-        .await
-    }
-
-    /// Start a ChatGPT login; the daemon completes it in the background
-    /// and reports via a `ChatgptLogin` notice frame.
-    pub async fn start_chatgpt_login(&self) -> Result<String> {
-        let response: ChatgptLoginStart = self
-            .send(
-                reqwest::Method::POST,
-                "/model-config/chatgpt/login",
-                None::<&serde_json::Value>,
-            )
-            .await?;
-        Ok(response.url)
-    }
-
-    pub async fn refresh_chatgpt(&self) -> Result<bool> {
-        let response: ChatgptRefreshResponse = self
-            .send(
-                reqwest::Method::POST,
-                "/model-config/chatgpt/refresh",
-                None::<&serde_json::Value>,
-            )
-            .await?;
-        Ok(response.refreshed)
-    }
-
-    pub async fn gemini_oauth_capabilities(&self) -> Result<GeminiOAuthCapabilitiesView> {
-        self.send(
-            reqwest::Method::GET,
-            "/model-config/gemini/oauth/capabilities",
-            None::<&serde_json::Value>,
-        )
-        .await
-    }
-
-    pub async fn gemini_oauth_auth_url(
-        &self,
-        req: &GeminiAuthUrlRequest,
-    ) -> Result<GeminiAuthUrlResponse> {
-        self.send(
-            reqwest::Method::POST,
-            "/model-config/gemini/oauth/auth-url",
-            Some(req),
-        )
-        .await
-    }
-
-    pub async fn gemini_oauth_exchange_code(
-        &self,
-        req: &GeminiExchangeCodeRequest,
-    ) -> Result<GeminiLoginInfo> {
-        self.send(
-            reqwest::Method::POST,
-            "/model-config/gemini/oauth/exchange-code",
-            Some(req),
-        )
-        .await
-    }
-
-    pub async fn refresh_gemini(&self) -> Result<bool> {
-        let response: GeminiRefreshResponse = self
-            .send(
-                reqwest::Method::POST,
-                "/model-config/gemini/refresh",
-                None::<&serde_json::Value>,
-            )
-            .await?;
-        Ok(response.refreshed)
-    }
-
-    pub async fn fetch_catalog(&self, provider: &str, base_url: &str) -> Result<()> {
-        self.fire(
-            reqwest::Method::POST,
-            &format!(
-                "/model-config/providers/{}/catalog",
-                encode_segment(provider)
-            ),
-            Some(&FetchCatalogRequest {
-                base_url: base_url.to_string(),
-            }),
-        )
-        .await
-    }
 
     pub async fn embedding_config(&self) -> Result<EmbeddingConfigView> {
         self.get("/embedding-config").await
@@ -958,10 +661,8 @@ pub fn encode_segment(value: &str) -> String {
 /// (the headless gateway runner).
 #[derive(Debug, Clone)]
 pub enum ParsedFrame {
-    Agent { agent: String, event: AgentEvent },
-    Host(HostEventView),
-    Notice(GatewayNotice),
     Acp(acp::AcpGatewayEvent),
+    Wiki(wiki::service::WikiChange),
     Lag { missed: u64, resume_seq: u64 },
 }
 
@@ -970,15 +671,7 @@ pub enum ParsedFrame {
 pub fn parse_frame(event: &eventsource_stream::Event) -> Option<(u64, ParsedFrame)> {
     let seq = event.id.parse::<u64>().ok()?;
     let parsed = match event.event.as_str() {
-        "agent" => {
-            let envelope: AgentEnvelope = serde_json::from_str(&event.data).ok()?;
-            ParsedFrame::Agent {
-                agent: envelope.agent,
-                event: envelope.event,
-            }
-        }
-        "host" => ParsedFrame::Host(serde_json::from_str(&event.data).ok()?),
-        "notice" => ParsedFrame::Notice(serde_json::from_str(&event.data).ok()?),
+        "wiki" => ParsedFrame::Wiki(serde_json::from_str(&event.data).ok()?),
         "acp" => ParsedFrame::Acp(serde_json::from_str(&event.data).ok()?),
         "lag" => {
             let lag: LagFrame = serde_json::from_str(&event.data).ok()?;
@@ -1042,11 +735,7 @@ impl EventPump {
                                     }
                                     continue;
                                 }
-                                ParsedFrame::Agent { agent, event } => {
-                                    FrameInner::Agent { agent, event }
-                                }
-                                ParsedFrame::Host(view) => FrameInner::Host(view),
-                                ParsedFrame::Notice(notice) => FrameInner::Notice(notice),
+                                ParsedFrame::Wiki(change) => FrameInner::Wiki(change),
                                 ParsedFrame::Acp(ev) => FrameInner::Acp(ev),
                             };
                             last_seq = seq;

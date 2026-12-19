@@ -1,7 +1,5 @@
 use thiserror::Error;
 
-use agentik_core::error::AgentError;
-use agentik_core::memory::Error as MemoryError;
 use agentik_core::storage::StorageError;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -10,17 +8,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
-    #[error("failed to build agent: {0}")]
-    AgentBuild(#[from] AgentError),
-
     #[error("OpenGWAS setup failed: {0}")]
     Opengwas(#[from] opengwas::OpengwasError),
 
     #[error("agent storage error: {0}")]
     Storage(#[from] StorageError),
-
-    #[error("memory knowledge store error: {0}")]
-    Memory(#[from] MemoryError),
 
     #[error("bibliography init failed: {0}")]
     Bib(#[from] bib_base::Error),

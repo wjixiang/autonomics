@@ -11,11 +11,25 @@ use async_trait::async_trait;
 use thiserror::Error;
 use uuid::Uuid;
 
-use agentik_sdk::types::messages::Message;
+use agentik_types::messages::Message;
 use agentik_types::{AgentPlan, ContextTelemetry, TurnTelemetry};
 
-use crate::context::ContextState;
-use crate::lifecycle::AgentLifecycleStatus;
+use serde::{Deserialize, Serialize};
+
+/// Serialized snapshot payload used by existing conversation archives.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ContextState {
+    pub messages: Vec<Message>,
+    pub summary: Option<String>,
+    /// Summaries from compaction ancestors, oldest first.
+    /// Copied at compaction time so `render_context` is self-contained.
+    #[serde(default)]
+    pub ancestor_summaries: Vec<String>,
+    #[serde(default)]
+    pub telemetry: ContextTelemetry,
+}
+
+use agentik_types::AgentLifecycleStatus;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Data types
@@ -48,11 +62,6 @@ pub struct TimestampedMessage {
 
 /// One row in the `agents` registry table.
 ///
-/// `config_json` holds the serialized per-agent configuration
-/// ([`crate::agent_config::AgentConfig`]) as an opaque JSON value to
-/// avoid a circular dependency between `agentik-core` and the `runtime`
-/// crate. Legacy rows may carry old profile fields; `AgentConfig::from_json`
-/// ignores unknown keys.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AgentRecord {
     pub id: Uuid,
@@ -101,35 +110,6 @@ pub enum PersistOp {
         messages: Vec<Message>,
     },
 }
-
-// ═══════════════════════════════════════════════════════════════════════
-// Agent runtime overrides
-// ═══════════════════════════════════════════════════════════════════════
-
-/// Optional per-agent settings layered on the daemon-wide runtime defaults.
-///
-/// `None` means "inherit". The structure is deliberately shared by
-/// [`crate::AgentConfig`], the TUI, the gateway wire protocol, and headless
-/// embedders; new per-agent settings should be added here rather than to a
-/// frontend-specific type.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentRuntimeOverrides {
-    /// Inject the persistent-memory summary and allow memory tools.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_memory: Option<bool>,
-    /// Run persistent-memory extraction and consolidation for this agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generate_memory: Option<bool>,
-    /// Per-agent reasoning-effort override. `None` inherits the model's
-    /// standard `medium` default, except where a required-thinking model's
-    /// lightweight fallback applies. Applied at request time, so changes
-    /// hot-reload.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<agentik_types::ReasoningEffort>,
-}
-
-pub use agentik_memory::AgentRuntimeConfig;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Error

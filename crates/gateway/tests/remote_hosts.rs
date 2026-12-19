@@ -1,13 +1,13 @@
 #![cfg(unix)]
 
-use gateway::testing::{scripted_text_model_n, start_mock_gateway_with_model};
+use gateway::testing::start_test_gateway;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 #[tokio::test]
 async fn remote_host_registration_requires_auth_and_starts_disconnected() {
-    let daemon = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
+    let daemon = start_test_gateway().await;
     let client = Client::new();
     let url = format!("http://{}/api/v1/hosts", daemon.addr);
     let id = Uuid::new_v4();
@@ -85,7 +85,7 @@ async fn remote_host_registration_requires_auth_and_starts_disconnected() {
 async fn reconnects_after_real_ssh_disconnect() {
     use std::{path::PathBuf, time::Duration};
     let pid_file = PathBuf::from(std::env::var_os("AUTONOMICS_TEST_SSH_PID").unwrap());
-    let controller = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
+    let controller = start_test_gateway().await;
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("executor.toml");
     let state = root.path().join("state");

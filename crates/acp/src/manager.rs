@@ -101,6 +101,7 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(8);
+const DEFAULT_SKILL_INSTRUCTIONS: &str = "开始任务前，检查当前可用 skills 的描述。若有 skill 与任务直接匹配，主动读取其 `SKILL.md` 并按其中的流程执行，无需等待用户点名。没有匹配项时，按常规流程处理。";
 const CLAUDE_SELECTION_MIN_VERSION: &str = "0.115.1";
 
 const PI_ACP_SELECTION_MIN_VERSION: &str = "0.0.36";
@@ -1543,7 +1544,7 @@ impl AcpManager {
         }
         let additional_dirs = resolve_additional_dirs(&req.additional_dirs)?;
         let skill_roots = resolve_additional_dirs(&req.linked_skill_roots)?;
-        let scope = session_scope(
+        let mut scope = session_scope(
             &additional_dirs,
             &skill_roots,
             req.standing_instructions.as_deref(),
@@ -1553,6 +1554,12 @@ impl AcpManager {
                 workspace.as_ref()
             },
         );
+        if matches!(profile, SessionProfile::Standard)
+            && req.standing_instructions.is_none()
+            && scope.standing_instructions.is_none()
+        {
+            scope.standing_instructions = Some(DEFAULT_SKILL_INSTRUCTIONS.to_owned());
+        }
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         let title = req
@@ -2815,6 +2822,10 @@ impl AcpManager {
     }
 
     async fn prepare_wire_text(live: &LiveSession, text: &str) -> String {
+        // Leave standalone commands intact and keep the prefix for the next task.
+        if command_only_prompt(text).is_some() || crate::dialect::is_compact_prompt(text) {
+            return text.to_owned();
+        }
         // Build wire prompt text: consume one-shot standing instructions /
         // linked-skills fallback prefix, and append any mid-session linked
         // skill deltas while keeping the user's raw prompt in `user_prompt`.
@@ -5046,6 +5057,10 @@ impl AcpManager {
                 Ok(None) => {
                     prompt_prefix = Some(combined_instructions.clone());
                 }
+                Err(err) if combined_instructions == DEFAULT_SKILL_INSTRUCTIONS => {
+                    tracing::debug!(session_id, error = %err, "ACP using prompt context for default skill instructions");
+                    prompt_prefix = Some(combined_instructions.clone());
+                }
                 Err(err) => {
                     self.fail_session_startup(session_id, &err.to_string())
                         .await;
@@ -5225,7 +5240,12 @@ impl AcpManager {
             .as_ref()
             .is_some_and(|l| l.takes_session_meta)
         {
-            if !antigravity_takes_system_prompt(initialize_meta.as_ref()) {
+            if antigravity_takes_system_prompt(initialize_meta.as_ref()) {
+                true
+            } else if combined_instructions == DEFAULT_SKILL_INSTRUCTIONS {
+                prompt_prefix = Some(combined_instructions.clone());
+                false
+            } else {
                 process.shutdown(None, false).await;
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
@@ -5238,7 +5258,6 @@ impl AcpManager {
                     .await;
                 return Err(err);
             }
-            true
         } else {
             true
         };
@@ -6435,8 +6454,6 @@ impl AcpManager {
         };
         permission.turn_id = turn_id.clone();
 
-        self.flush_text_buffers(&live, turn_id.as_deref()).await;
-
         if let Some(decision) = evaluate_auto_permission(
             mode,
             &cwd,
@@ -6484,6 +6501,8 @@ impl AcpManager {
             });
             return;
         }
+
+        self.flush_text_buffers(&live, turn_id.as_deref()).await;
 
         let manager = Arc::clone(self);
         tokio::spawn(async move {
@@ -9248,11 +9267,9 @@ done
         assert_eq!(prompt[0]["type"], "image");
         assert_eq!(prompt[0]["mimeType"], "image/png");
         assert_eq!(prompt[0]["data"], "aGVsbG8=");
-        assert!(
-            prompt[1]["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("what is this")
+        assert_eq!(
+            prompt[1]["text"],
+            format!("{DEFAULT_SKILL_INSTRUCTIONS}\n\nwhat is this")
         );
 
         // The stored prompt keeps the user's text and only names the image.
@@ -9346,7 +9363,11 @@ done
         let captured = read_capture(dir.path());
         let prompt = captured["params"]["prompt"].as_array().unwrap();
         assert_eq!(prompt[0]["type"], "image");
-        assert!(prompt[1]["text"].as_str().unwrap().is_empty());
+        assert_eq!(
+            prompt[1]["text"],
+            format!("{DEFAULT_SKILL_INSTRUCTIONS}\n\n")
+        );
+        assert!(payload_text(&manager, &sid).await.is_empty());
     }
 
     async fn payload_text(manager: &AcpManager, sid: &str) -> String {

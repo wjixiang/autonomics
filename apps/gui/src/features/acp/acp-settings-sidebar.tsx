@@ -3,8 +3,7 @@
 // stays navigation-only (workspace tree + session list).
 import { useContext, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderTree, GitBranch, PanelRightClose, SlidersHorizontal } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { FolderTree, GitBranch, SlidersHorizontal } from "lucide-react";
 import { SidebarHostActiveContext, useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
 import { AcpInspector } from "./acp-inspector";
@@ -23,7 +22,7 @@ const SETTINGS_TABS = [
 
 export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation("acp");
-  const { close, open } = useContainerSidebar();
+  const { open } = useContainerSidebar();
   const hostActive = useContext(SidebarHostActiveContext);
   const acp = useAcpState();
   const workspaceState = useAcpWorkspaces();
@@ -89,16 +88,6 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
             );
           })}
         </div>
-        <span className="flex-1" />
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={t("rightSidebar.collapse")}
-          title={t("rightSidebar.collapse")}
-          onClick={close}
-        >
-          <PanelRightClose className="size-4" />
-        </Button>
       </div>
 
       <div

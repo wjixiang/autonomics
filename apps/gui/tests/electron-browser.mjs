@@ -32,7 +32,6 @@ const gateway = await serve(async (request, response) => {
     }));
     if (pathname === "/api/v1/wiki/entries") return response.end('{"entries":[]}');
     if (pathname === "/api/v1/wiki/tasks") return response.end('{"tasks":[]}');
-    if (pathname === "/api/v1/model-config") return response.end('{"providers":[],"models":[],"groups":[]}');
     if (pathname === "/api/v1/acp/sessions" || pathname === "/api/v1/acp/harnesses" ||
       pathname === "/api/v1/acp/workspaces" || pathname === "/api/v1/acp/presets") return response.end("[]");
     if (pathname === "/api/v1/acp/usage") return response.end(JSON.stringify({

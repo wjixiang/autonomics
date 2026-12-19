@@ -41,7 +41,7 @@ Use Settings → Skills to install bundled skills or take over scanned external 
 | Literature | `arxiv`, `openalex`, `crossref`, `semantic-scholar`, `europepmc`, `bib-types`, `bib-base` | Unified literature search and discovery (PubMed, arXiv, bioRxiv, OpenAlex, Crossref, Semantic Scholar, Europe PMC), a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
 | Data infrastructure | `vfs`, `resource-downloader`, `text-embedding` | OpenDAL-backed VFS, allowlisted downloads, and local text embeddings. |
 | Scientific data clients | `eutils`, `opengwas`, `gwascatalog-sdk`, `opentargets`, `chembl`, `string-sdk`, `kegg`, `rcsb` | SDKs and agent tools for PubMed/Entrez/GEO, OpenGWAS, GWAS Catalog, Open Targets, ChEMBL, STRING, KEGG, and RCSB PDB. |
-| Interfaces | `apps/autonomics`, `gateway`, `api-server`, `headless`, `apps/gui`, `acp` | Resident gateway daemon, streaming terminal chat, headless CLI execution, the `/api/v1` HTTP API, the desktop/web GUI, and an ACP endpoint for external editors. |
+| Interfaces | `apps/autonomics`, `gateway`, `api-server`, `headless`, `apps/gui`, `acp` | Resident gateway daemon, bibliography TUI, headless ACP execution, the `/api/v1` HTTP API, the desktop/web GUI, and an ACP endpoint for external editors. |
 
 ## Workspace Layout
 
@@ -53,10 +53,10 @@ autonomics/
 │   ├── bib-connector/            Browser connector for the bibliography
 │   └── vscode-bridge/            Editor bridge for ACP clients
 ├── crates/
-│   ├── agentik-*/                LLM SDK, types, proc macros, runtime, networking
+│   ├── agentik-*/                Conversation archive, tool types, and proc macros
 │   ├── gateway/, headless/       Resident daemon and headless CLI execution
 │   ├── api-server/               Versioned HTTP API
-│   ├── runtime/                  RuntimeHost and shared agent infrastructure
+│   ├── runtime/                  Shared research services and the gateway configuration
 │   ├── vfs/                      OpenDAL-backed virtual file system and vbash tools
 │   ├── bib-*, wiki/              Literature library and wiki
 │   ├── manuscript-*
@@ -169,12 +169,9 @@ Many topic guides have Chinese editions (`*_zh.md`) alongside the English origin
 
 ### Platform and infrastructure
 
-- [SDK guide](docs/sdk.md): messages, streaming, provider adapters, tools, files, batches, and usage.
-- [Agent runtime](docs/agent-runtime.md): agent loop, context, memory, lifecycle, and orchestration.
 - [Tool authoring](docs/tool-authoring.md): typed `ToolFunction` inputs and generated schemas.
 - [Gateway architecture](docs/design/gateway-architecture.md): the resident daemon, wire protocol, and multi-frontend design (Chinese).
 - [Headless run design](docs/headless-run-design.md): `autonomics run`, the `RunEvent` contract, and exit codes (Chinese).
-- [Model strategy groups](docs/design/model-strategy-groups.md): ordered and weighted model selection (Chinese).
 - [Knowledge-centric entries](docs/design/knowledge-centric-entries_zh.md) and [wiki as information index](docs/design/wiki-information-index_zh.md) (Chinese).
 - [Local infrastructure](infra/README.md): the Garage object-storage test stack.
 

@@ -1,10 +1,7 @@
 //! External run-event contract for headless execution.
 //!
-//! This schema is the stable wire format emitted on stdout in `--json`
-//! mode (one JSON object per line). It is deliberately defined here,
-//! independent of `agentik_types::AgentEvent`, so the internal event enum
-//! can evolve without breaking external consumers — the same separation
-//! codex's `exec_events.rs` keeps from its protocol types.
+//! The `--json` mode emits these records on stdout, one JSON object per
+//! line.
 //!
 //! Naming follows codex: dot-namespaced event tags (`turn.started`,
 //! `item.completed`, …) with items carrying typed payloads. Token-level
@@ -147,23 +144,6 @@ pub struct Telemetry {
     pub tool_result_count: u64,
     pub failed_tool_result_count: u64,
     pub time_consume_ms: u64,
-}
-
-impl From<agentik_types::TurnTelemetry> for Telemetry {
-    fn from(value: agentik_types::TurnTelemetry) -> Self {
-        Self {
-            input_tokens: value.input_tokens,
-            output_tokens: value.output_tokens,
-            cache_read_input_tokens: value.cache_read_input_tokens,
-            cache_creation_input_tokens: value.cache_creation_input_tokens,
-            total_tokens: value.total_tokens,
-            llm_call_count: value.llm_call_count,
-            total_tool_use: value.total_tool_use,
-            tool_result_count: value.tool_result_count,
-            failed_tool_result_count: value.failed_tool_result_count,
-            time_consume_ms: value.time_consume_ms,
-        }
-    }
 }
 
 /// An item happening inside a turn, with its typed payload.

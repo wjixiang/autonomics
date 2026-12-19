@@ -11,13 +11,13 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const origin = 'http://127.0.0.1:1455';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1455', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1455', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '', browser;
 server.stdout.on('data', chunk => output += chunk);
 server.stderr.on('data', chunk => output += chunk);
 try {
   for (let n = 0; !output.includes(origin); n++) {
-    if (server.exitCode !== null || n > 120) throw new Error(output);
+    if (server.exitCode !== null || n > 600) throw new Error(output);
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   browser = await chromium.launch({ executablePath: process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined), args: ['--no-sandbox'] });
@@ -25,17 +25,12 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(() => {
-    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
-  });
   const bibRequests = [];
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/events')) return new Promise(() => {});
-    if (path.endsWith('/state')) return route.fulfill({ json: {
-      last_seq: 0, agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
-      contexts: { '/root/alpha': { id: 's1' } },
-    } });
+    if (path.endsWith('/state')) return route.fulfill({ json: { last_seq: 0 } });
+    if (path.endsWith('/context')) return route.fulfill({ json: { agent_id: 'a1', context: { id: 's1' } } });
     if (path.endsWith('/sessions/s1/history')) return route.fulfill({ json: [
       { id: 'm0', role: 'assistant', content: [{ type: 'text', text: 'See [@smith2024a-k3x9; @jones2021.ab] and again [@smith2024a-k3x9], code `[@smith2024a-k3x9]`.' }] },
       { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'Numbering restarts [@jones2021.ab].' }] },
@@ -51,17 +46,22 @@ try {
         : route.fulfill({ status: 404, json: { error: 'not found' } });
     }
     if (path.endsWith('/storage/agents')) return route.fulfill({ json: [] });
-    return route.fulfill({ json: {} });
+    return route.fulfill({ status: 404, json: {} });
   });
   await page.goto(origin);
-  const workspace = page.locator('[data-agent-workspace="/root/alpha"]');
+  await page.locator("[data-workbench]").waitFor();
+  await page.evaluate(async () => {
+    const { openAgentEditor } = await import("/src/app/workbench/workbench-store.ts");
+    openAgentEditor("/root/alpha");
+  });
+  const workspace = page.locator('[data-archive-path="/root/alpha"]');
   const groups = workspace.locator('.md .md-citation-group');
   await workspace.getByText('Numbering restarts', { exact: false }).waitFor();
   assert.equal(await groups.count(), 3, 'one group per `[@…]`, none for the code span');
 
   // [citekey, reference number] for each mark in the n-th message body.
   const messageMarks = index => page.evaluate((index) => {
-    const body = document.querySelectorAll('[data-agent-workspace="/root/alpha"] .md')[index];
+    const body = document.querySelectorAll('[data-archive-path="/root/alpha"] .md')[index];
     return [...body.querySelectorAll('.md-citation')].map(node => [node.dataset.citekey, node.dataset.citeNumber]);
   }, index);
   assert.deepEqual(await messageMarks(0), [['smith2024a-k3x9', '1'], ['jones2021.ab', '2'], ['smith2024a-k3x9', '1']]);

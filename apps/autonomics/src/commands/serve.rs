@@ -373,7 +373,7 @@ async fn run_daemon_child(config: gateway::RuntimeConfig) -> color_eyre::Result<
     // lock. The report is mirrored to stderr (piped back to the
     // launcher), so a fatal gate abort shows it in the CLI error; the
     // file log keeps the full record.
-    let report = crate::diagnostics::check_readiness(&config).await;
+    let report = crate::diagnostics::check_readiness(&config);
     tracing::info!("startup readiness report:\n{}", report.render());
     if report.has_fatal_gaps() {
         tracing::error!(
@@ -443,7 +443,6 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
     config.bib_db_path = absolute(&config.bib_db_path);
     config.app_db_path = absolute(&config.app_db_path);
     config.agent_db = absolute(&config.agent_db);
-    config.knowledge_db_path = absolute(&config.knowledge_db_path);
     config.wiki_db_path = absolute(&config.wiki_db_path);
     config.acp_db_path = absolute(&config.acp_db_path);
     config.browser_download_dir = config
@@ -493,7 +492,7 @@ fn init_gateway_logging(state_dir: &std::path::Path) -> color_eyre::Result<()> {
     // exactly as agentik_core is spelled below.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "gateway=debug,runtime=debug,agentik_core=debug,agentik_sdk=debug,\
+            "gateway=debug,runtime=debug,agentik_core=debug,\
              autonomics=info,wiki=info",
         )
     });

@@ -1,7 +1,5 @@
 // Run with npm run test:composer-slash.
 // Covers Orca-style slash command triggering, autocomplete, decoration & sending:
-//   - Internal Agent: toolbar `/` trigger, Escape dismiss, `/compact` immediate Enter execution,
-//     `/model` Ctrl+Enter local dispatch, path `/usr/bin` suppression
 //   - ACP Session: dormant `GET /acp/sessions/{id}/commands?probe=true` discovery,
 //     grouped Commands + Skills, exact-match ranking, zero-arg immediate send (`/compact`),
 //     Tab/Enter completion + inline `.cm-composer-slash-cmd` pill + `.cm-composer-slash-hint`,
@@ -105,14 +103,9 @@ const acpSession = {
 
 const snapshot = {
   last_seq: 0,
-  agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle', model: 'demo:fast' }],
-  contexts: { '/root/alpha': { id: 's1', title: 'Alpha main', created_at: 1, last_active: 2 } },
-  display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
 };
 
 const stats = {
-  agentCompact: 0,
-  agentMessages: [],
   acpCommandProbes: 0,
   acpPrompts: [],
   acpRenames: [],
@@ -128,31 +121,6 @@ const mock = http.createServer((req, res) => {
 
   if (path === '/api/session') return json({});
   if (path === '/api/v1/state') return json(snapshot);
-  if (path === '/api/v1/agents/a1/sessions/s1/history') return json({ messages: [] });
-  if (path === '/api/v1/agents//root/alpha/effort') return json({ effort: 'medium' });
-  if (path === '/api/v1/agents//root/alpha/model') return json({ spec: 'demo:fast', group: null });
-  if (path === '/api/v1/models') {
-    return json({
-      models: [{ model_name: 'fast', provider_name: 'demo', context_length: 128000, max_output_tokens: 8192, vision_ability: false, supports_function_calling: true, supports_streaming: true, supports_thinking: true, thinking_enabled: true, input_token_price: 0, output_token_price: 0, custom: false }],
-      groups: [],
-    });
-  }
-  if (path === '/api/v1/agents//root/alpha/compact' && req.method === 'POST') {
-    stats.agentCompact += 1;
-    res.writeHead(202);
-    res.end();
-    return;
-  }
-  if (path === '/api/v1/agents//root/alpha/messages' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
-      stats.agentMessages.push(JSON.parse(body));
-      json({ ok: true }, 202);
-    });
-    return;
-  }
-
   if (path === '/api/v1/bib/collections/changes') return json({ revision: 0 });
   if (path === '/api/v1/config/wiki.preferences') return json({ namespace: 'wiki.preferences', restart_required: false, values: {} });
   if (path === '/api/v1/events') {
@@ -170,13 +138,11 @@ const mock = http.createServer((req, res) => {
   }
   if (path === `/api/v1/wiki/entries/${neuralEntry.id}`) return json(neuralEntry);
 
-  if (path === '/api/v1/acp/presets') return json({ presets: [] });
+  if (path === '/api/v1/acp/presets') return json([]);
   if (path === '/api/v1/acp/harnesses') {
-    return json({
-      harnesses: [{ id: 'h1', name: 'Claude Code', preset: 'claude-code', command: 'claude', args: [], env: {}, env_remove: [], permission_mode: 'ask', attach_mcp: false, mcp_access: 'read_only', enabled: true, created_at: 1, updated_at: 1 }],
-    });
+    return json([{ id: 'h1', name: 'Claude Code', preset: 'claude-code', command: 'claude', args: [], env: {}, env_remove: [], permission_mode: 'ask', attach_mcp: false, mcp_access: 'read_only', enabled: true, created_at: 1, updated_at: 1 }]);
   }
-  if (path === '/api/v1/acp/sessions') return json({ sessions: [acpSession] });
+  if (path === '/api/v1/acp/sessions') return json([acpSession]);
   if (path === '/api/v1/acp/sessions/sess-1' && req.method === 'PATCH') {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
@@ -189,6 +155,11 @@ const mock = http.createServer((req, res) => {
     return;
   }
   if (path === '/api/v1/acp/sessions/sess-1') return json(acpSession);
+  if (path === '/api/v1/acp/sessions/sess-1/start' && req.method === 'POST') {
+    acpSession.live = true;
+    acpSession.status = 'idle';
+    return json(acpSession);
+  }
   if (path === '/api/v1/acp/sessions/sess-1/commands') {
     if (url.searchParams.get('probe') === 'true') stats.acpCommandProbes += 1;
     acpSession.available_commands = probedCommands;
@@ -220,7 +191,7 @@ let browser;
 try {
   mock.listen(MOCK_PORT, '127.0.0.1');
   for (let attempt = 0; ; attempt++) {
-    if (server.exitCode !== null || attempt > 100) throw new Error(`Vite failed: ${output}`);
+    if (server.exitCode !== null || attempt > 600) throw new Error(`Vite failed: ${output}`);
     if (output.includes(origin)) break;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -232,48 +203,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
 
   await page.goto(origin);
-  const agentComposer = page.getByPlaceholder('输入消息…');
-  await agentComposer.waitFor({ state: 'visible' });
-  await page.waitForTimeout(200);
-
-  // ── 1. Internal Agent: toolbar `/` trigger, Escape dismiss, `/compact` completes without sending ──
-  await page.getByTestId('composer-slash-trigger').click();
-  const slashMenu = page.getByTestId('composer-slash-menu');
-  await slashMenu.waitFor({ state: 'visible' });
-  await slashMenu.locator('[data-slash-option="/compact"]').waitFor({ state: 'visible' });
-  await slashMenu.locator('[data-slash-option="/model"]').waitFor({ state: 'visible' });
-
-  await page.keyboard.press('Escape');
-  await slashMenu.waitFor({ state: 'detached' });
-  assert.equal(await agentComposer.getAttribute('data-composer-value'), '/', 'Escape keeps typed slash');
-
-  await agentComposer.pressSequentially('com');
-  await slashMenu.waitFor({ state: 'visible' });
-  await page.keyboard.press('Enter');
-  await slashMenu.waitFor({ state: 'detached' });
-  assert.equal(await agentComposer.getAttribute('data-composer-value'), '/compact ', 'Enter completes instead of auto-sending');
-  assert.equal(stats.agentCompact, 0, 'completing /compact must not trigger send yet');
-  await page.keyboard.press('Control+Enter');
-  await page.waitForFunction(() => document.querySelector('[data-composer-input]')?.getAttribute('data-composer-value') === '');
-  assert.equal(stats.agentCompact, 1, '/compact executed locally via Ctrl+Enter');
-  assert.equal(stats.agentMessages.length, 0, '/compact was not sent as raw LLM text');
-
-  // ── 2. Internal Agent: `/model` via Ctrl+Enter opens model picker instead of sending ──
-  await agentComposer.fill('/model');
-  await agentComposer.click();
-  await page.keyboard.press('Control+Enter');
-  await page.locator('[data-composer-popover]').getByText('fast').waitFor({ state: 'visible' });
-  assert.equal(stats.agentMessages.length, 0, '/model opened picker instead of sending prompt');
-  await page.keyboard.press('Escape');
-
-  // ── 3. Paths like `/usr/bin` do not open the slash menu ──
-  await agentComposer.click();
-  await agentComposer.pressSequentially('/usr/bin');
-  await page.waitForTimeout(100);
-  assert.equal(await slashMenu.count(), 0, 'filesystem path must not trigger slash menu');
-  await agentComposer.fill('');
-
-  // ── 4. External ACP session: dormant command discovery, ranking, send & wikilink combo ──
+  // External ACP session: dormant command discovery, ranking, send and Wiki links.
   await page.evaluate(async () => {
     const { openAcpSessionTab } = await import('/src/features/acp/acp-store.ts');
     openAcpSessionTab('sess-1', 'Slash Test Session');
@@ -299,7 +229,9 @@ try {
   await acpMenu.waitFor({ state: 'detached' });
   assert.equal(await acpComposer.getAttribute('data-composer-value'), '/compact ', 'clicking command option completes instead of sending');
   assert.equal(stats.acpPrompts.length, 0, 'clicking command option must not send prompt');
-  await page.keyboard.press('Control+Enter');
+  await acpPane.getByRole('button', { name: /未运行，点击启动/ }).click();
+  await acpPane.getByRole('button', { name: '发送', exact: true }).waitFor();
+  await acpComposer.press('Control+Enter');
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
   );
@@ -320,7 +252,7 @@ try {
   assert.equal(await acpComposer.locator('.cm-composer-slash-hint').count(), 0, 'ghost hint hides once args are typed');
   await acpComposer.locator('[data-wikilink="神经网络"].md-wikilink--resolved').waitFor({ state: 'visible' });
   await acpComposer.locator('.cm-composer-slash-cmd[data-slash-command="review"]').waitFor({ state: 'visible' });
-  await page.keyboard.press('Control+Enter');
+  await acpComposer.press('Control+Enter');
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
   );
@@ -335,7 +267,7 @@ try {
   await page.keyboard.press('Enter');
   await acpMenu.waitFor({ state: 'detached' });
   await acpComposer.pressSequentially('检查公式');
-  await page.keyboard.press('Control+Enter');
+  await acpComposer.press('Control+Enter');
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
   );
@@ -345,7 +277,7 @@ try {
   // `/rename <title>` is a local ACP session command: PATCH the title and do
   // not forward the command text to the external harness as a prompt.
   await acpComposer.fill('/rename Renamed ACP chat');
-  await page.keyboard.press('Control+Enter');
+  await acpComposer.press('Control+Enter');
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
   );

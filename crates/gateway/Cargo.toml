@@ -4,11 +4,10 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Resident backend gateway: one daemon owning the RuntimeHost, many thin frontends over HTTP+SSE."
+description = "Gateway for ACP sessions and research services."
 
 [dependencies]
 agentik-core = { path = "../agentik-core" }
-agentik-sdk = { path = "../agentik-sdk" }
 agentik-types = { path = "../agentik-types", features = ["schema"] }
 autonomics-config = { path = "../config" }
 runtime = { path = "../runtime" }
@@ -46,19 +45,12 @@ tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 
 [features]
-# Test harness (`gateway::testing`) + mock-model support. Pulls
-# agentik-sdk's MockApiClient and test-only deps; never enable in
-# release builds.
-test-util = [
-    "agentik-sdk/test-util",
-    "dep:tracing-subscriber",
-]
+test-util = ["dep:tracing-subscriber"]
 
 [dev-dependencies]
 # Self-reference so `cargo test -p gateway` enables `test-util` for the
 # integration tests too (workspace-wide runs get it via `headless`).
 gateway = { path = ".", features = ["test-util"] }
-agentik-sdk = { path = "../agentik-sdk", features = ["test-util"] }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tower = { version = "0.5", features = ["util"] }

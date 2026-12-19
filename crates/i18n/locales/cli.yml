@@ -107,13 +107,13 @@ cli.bib.uploadedTip:
 cli.bib.uploadedWithCollection:
   en: "✓ Full text uploaded for '%{title}' (%{bytes} bytes, %{chars} chars extracted)\n  Collection '%{cid}' status → fulltext_available"
   zh: "✓ 已上传 '%{title}' 的全文(%{bytes} 字节,提取 %{chars} 字符)\n  采集 '%{cid}' 状态 → fulltext_available"
-cli.diag.modelDisabledSkipped:
+cli.diag.embeddingDisabledSkipped:
   en: "Ollama embedding disabled — BM25 over the corpus serves the hub"
   zh: "Ollama 嵌入已禁用 —— 文献中枢由语料库上的 BM25 提供检索"
-cli.diag.modelEmptyFailed:
+cli.diag.embeddingEmptyFailed:
   en: "Ollama base URL and model must not be empty"
   zh: "Ollama base URL 和模型不能为空"
-cli.diag.modelOk:
+cli.diag.embeddingOk:
   en: "configured — %{model} @ %{url}"
   zh: "已配置 —— %{model} @ %{url}"
 cli.guide.gatewayNotRunning:
@@ -229,8 +229,8 @@ cli.config.secretsWarning:
   en: "# the export holds secrets in plaintext; keep it private"
   zh: "# 导出内容含明文密钥;请妥善保管"
 cli.config.imported:
-  en: "imported %{sections} section(s), %{providers} provider(s); kept %{kept} stored secret(s) that the file redacted"
-  zh: "已导入 %{sections} 个配置段、%{providers} 个 provider;保留了 %{kept} 个被文件脱敏的已存储密钥"
+  en: "imported %{sections} section(s); kept %{kept} stored secret(s) that the file redacted"
+  zh: "已导入 %{sections} 个配置段;保留了 %{kept} 个被文件脱敏的已存储密钥"
 cli.config.bothModes:
   en: "`--replace` and `--merge` cannot be used together"
   zh: "`--replace` 和 `--merge` 不能同时使用"

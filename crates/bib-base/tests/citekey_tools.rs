@@ -2,7 +2,7 @@
 //! references are taken, and surface the assigned key in outputs.
 
 use agentik_core::tools::ToolFunction;
-use agentik_sdk::types::ToolResultContent;
+use agentik_types::ToolResultContent;
 use bib_base::BibBase;
 use bib_base::library_tools::{BibGetArticleInput, BibGetArticleTool};
 use bib_types::{Article, Author};
@@ -80,7 +80,7 @@ async fn bib_get_article_reports_misses_for_unknown_citekeys() {
 
 #[tokio::test]
 async fn bib_resolve_citekeys_reports_metadata_and_misses() {
-    use agentik_sdk::types::ToolResultContent;
+    use agentik_types::ToolResultContent;
     use bib_base::library_tools::{BibResolveCitekeysInput, BibResolveCitekeysTool};
 
     let (db, key) = seeded_db().await;
@@ -111,7 +111,7 @@ async fn bib_resolve_citekeys_reports_metadata_and_misses() {
 
 #[tokio::test]
 async fn literature_import_manual_dedupes_and_assigns_citekey() {
-    use agentik_sdk::types::ToolResultContent;
+    use agentik_types::ToolResultContent;
     use bib_base::library_tools::{LiteratureImportManualInput, LiteratureImportManualTool};
 
     let mut shared = bib_base::BibShared::open_in_memory().await.unwrap();
@@ -121,7 +121,7 @@ async fn literature_import_manual_dedupes_and_assigns_citekey() {
         page: None,
     };
 
-    let json = |out: agentik_sdk::types::ToolResult| match out.content {
+    let json = |out: agentik_types::ToolResult| match out.content {
         ToolResultContent::Json(v) => v,
         other => panic!("expected json, got {other:?}"),
     };
@@ -205,7 +205,7 @@ impl bib_base::library_tools::CurrentPageSource for FakePage {
 
 #[tokio::test]
 async fn manual_import_archives_current_page_html_as_attachment() {
-    use agentik_sdk::types::ToolResultContent;
+    use agentik_types::ToolResultContent;
     use bib_base::library_tools::LiteratureImportManualInput;
 
     let mut shared = bib_base::BibShared::open_in_memory().await.unwrap();
@@ -214,7 +214,7 @@ async fn manual_import_archives_current_page_html_as_attachment() {
         shared: std::sync::Arc::new(shared.clone()),
         page: Some(std::sync::Arc::new(FakePage)),
     };
-    let json = |out: agentik_sdk::types::ToolResult| match out.content {
+    let json = |out: agentik_types::ToolResult| match out.content {
         ToolResultContent::Json(v) => v,
         other => panic!("expected json, got {other:?}"),
     };

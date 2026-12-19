@@ -1,4 +1,4 @@
-//! Live agent session handlers.
+//! Read-only archive context lookup.
 
 use agentik_types::ContextInfo;
 use axum::Json;
@@ -22,7 +22,7 @@ use crate::proto::AgentContextResponse;
 /// close within an agent are no longer HTTP operations; independent work
 /// spawns another agent. Older histories stay readable through the storage
 /// routes (`GET /storage/agents/{id}/sessions`, `GET .../history`).
-#[utoipa::path(get, path = "/api/v1/agents/{name}/context", tag = "context", responses((status = 202, body = Object, description = "Identity and sole context; live context-list refresh requested"), (status = 404, description = "Agent not found"), (status = 500, description = "Context storage query failed")))]
+#[utoipa::path(get, path = "/api/v1/agents/{name}/context", tag = "context", responses((status = 202, body = Object, description = "Archived identity and bound context"), (status = 404, description = "Agent not found"), (status = 500, description = "Context storage query failed")))]
 #[tracing::instrument(skip_all, fields(agent = %name))]
 pub(crate) async fn request_context_list(
     State(state): State<GatewayState>,
@@ -30,50 +30,18 @@ pub(crate) async fn request_context_list(
 ) -> GatewayResult<(StatusCode, Json<AgentContextResponse>)> {
     let started = std::time::Instant::now();
     tracing::info!(agent = %name, "agent context load received");
-    #[cfg(feature = "test-util")]
-    let live_id = if let Some(harness) = &state.legacy {
-        harness
-            .control
-            .get_status()
-            .await
-            .and_then(|status| status.agents.into_iter().find(|agent| agent.path == name))
-            .and_then(|agent| agent.agent_id)
-    } else {
-        None
-    };
-    #[cfg(not(feature = "test-util"))]
-    let live_id = None;
-    tracing::debug!(agent = %name, is_live = live_id.is_some(), elapsed_ms = started.elapsed().as_millis() as u64, "agent context live status resolved");
     let storage = state.infra.storage.as_ref();
-    // A just-registered instance already knows its identity even if its
-    // registry write is still in flight. Dormant views use an exact lookup.
-    let agent_id = match live_id {
-        Some(id) => id,
-        None => {
-            tracing::debug!(agent = %name, "looking up stored agent identity");
-            storage
-                .get_agent_by_name(&name)
-                .await
-                .map_err(|error| {
-                    tracing::error!(%error, elapsed_ms = started.elapsed().as_millis() as u64, "agent context storage load failed");
-                    GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-                })?
-                .ok_or_else(|| {
-                    GatewayError::Status(StatusCode::NOT_FOUND, format!("agent {name} not found"))
-                })?
-                .id
-        }
-    };
-    #[cfg(feature = "test-util")]
-    let cached = state
-        .legacy
-        .as_ref()
-        .and_then(|harness| live_id.and_then(|_| harness.contexts.snapshot().remove(&name)));
-    #[cfg(not(feature = "test-util"))]
-    let cached = None;
-    let context = if cached.is_some() {
-        cached
-    } else {
+    let agent_id = storage
+        .get_agent_by_name(&name)
+        .await
+        .map_err(|error| {
+            GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+        })?
+        .ok_or_else(|| {
+            GatewayError::Status(StatusCode::NOT_FOUND, format!("agent {name} not found"))
+        })?
+        .id;
+    let context = {
         tracing::debug!(agent = %name, %agent_id, "loading stored agent sessions");
         let records = storage
             .list_session_records(agent_id)
@@ -102,10 +70,6 @@ pub(crate) async fn request_context_list(
                 fork_point_message_id: record.fork_point_message_id,
             })
     };
-    #[cfg(feature = "test-util")]
-    if let Some(harness) = state.legacy.as_ref().filter(|_| live_id.is_some()) {
-        harness.control.list_contexts(&name);
-    }
     tracing::info!(agent = %name, %agent_id, has_context = context.is_some(), elapsed_ms = started.elapsed().as_millis() as u64, "agent context load completed");
     Ok((
         StatusCode::ACCEPTED,

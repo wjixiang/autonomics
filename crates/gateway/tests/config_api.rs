@@ -1,7 +1,7 @@
 //! The configuration endpoints over a real daemon: the display-setting
 //! whitelist on `/api/v1/settings`, and the unified `/api/v1/config`.
 
-use gateway::testing::{TEST_TIMEOUT, start_mock_gateway};
+use gateway::testing::{TEST_TIMEOUT, start_test_gateway};
 use serde_json::{Value, json};
 
 async fn call(
@@ -34,7 +34,7 @@ async fn call(
 
 #[tokio::test]
 async fn settings_only_accept_the_display_toggles() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let base = format!("http://{}", daemon.addr);
     let http = reqwest::Client::new();
 
@@ -160,7 +160,7 @@ async fn settings_only_accept_the_display_toggles() {
 
 #[tokio::test]
 async fn config_sections_report_sources_and_apply_what_can_be_applied() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let base = format!("http://{}", daemon.addr);
     let http = reqwest::Client::new();
     let get = |path: &'static str| {
@@ -184,12 +184,9 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
         .collect();
     for wanted in [
         "runtime.http",
-        "runtime.memory",
-        "runtime.agent",
         "runtime.tectonic",
         "runtime.gateway",
         "runtime.display",
-        "runtime.oauth",
         "external.resources",
         "wiki.preferences",
         "runtime.mcp",
@@ -237,7 +234,6 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
     // Values are checked before they are stored.
     for (namespace, body, status) in [
         ("runtime.http", json!({"connect_timeout_secs": "soon"}), 400),
-        ("runtime.agent", json!({"tool_images": "sometimes"}), 400),
         ("runtime.mcp", json!({"access_mode": "root"}), 400),
         ("runtime.mcp", json!({"max_body_mb": 0}), 400),
         ("runtime.http", json!({"not_a_field": 1}), 400),
@@ -262,7 +258,7 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
 
 #[tokio::test]
 async fn secrets_are_redacted_and_a_placeholder_keeps_the_stored_one() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let base = format!("http://{}", daemon.addr);
     let http = reqwest::Client::new();
     let put = |body: Value| {
@@ -271,34 +267,32 @@ async fn secrets_are_redacted_and_a_placeholder_keeps_the_stored_one() {
             &base,
             &daemon.token,
             reqwest::Method::PUT,
-            "/config/runtime.oauth",
+            "/config/external.resources",
             Some(body),
         )
     };
 
-    let (status, result) =
-        put(json!({"gemini_client_secret": "s3cr3t", "gemini_client_id": "id-1"})).await;
+    let (status, result) = put(json!({"pubmed_api_key": "s3cr3t", "pubmed_email": "id-1"})).await;
     assert_eq!(status, 200, "{result}");
-    assert_eq!(result["applied"]["gemini_client_secret"], "<redacted>");
+    assert_eq!(result["applied"]["pubmed_api_key"], "<redacted>");
 
     let (_, section) = call(
         &http,
         &base,
         &daemon.token,
         reqwest::Method::GET,
-        "/config/runtime.oauth",
+        "/config/external.resources",
         None,
     )
     .await;
     let text = section.to_string();
     assert!(!text.contains("s3cr3t"), "{text}");
-    assert_eq!(section["values"]["gemini_client_secret"], "<redacted>");
-    assert_eq!(section["values"]["gemini_client_id"], "id-1");
-    assert_eq!(section["values"]["antigravity_client_secret"], Value::Null);
+    assert_eq!(section["values"]["pubmed_api_key"], "<redacted>");
+    assert_eq!(section["values"]["pubmed_email"], "id-1");
+    assert_eq!(section["values"]["openalex_api_key"], Value::Null);
 
     // Sending the placeholder back must not replace the secret with it.
-    let (status, _) =
-        put(json!({"gemini_client_secret": "<redacted>", "gemini_client_id": "id-2"})).await;
+    let (status, _) = put(json!({"pubmed_api_key": "<redacted>", "pubmed_email": "id-2"})).await;
     assert_eq!(status, 200);
     let (_, overview) = call(
         &http,
@@ -315,31 +309,31 @@ async fn secrets_are_redacted_and_a_placeholder_keeps_the_stored_one() {
         &base,
         &daemon.token,
         reqwest::Method::GET,
-        "/config/runtime.oauth",
+        "/config/external.resources",
         None,
     )
     .await;
-    assert_eq!(section["values"]["gemini_client_secret"], "<redacted>");
-    assert_eq!(section["values"]["gemini_client_id"], "id-2");
+    assert_eq!(section["values"]["pubmed_api_key"], "<redacted>");
+    assert_eq!(section["values"]["pubmed_email"], "id-2");
     // `null` really forgets it.
-    put(json!({"gemini_client_secret": null})).await;
+    put(json!({"pubmed_api_key": null})).await;
     let (_, section) = call(
         &http,
         &base,
         &daemon.token,
         reqwest::Method::GET,
-        "/config/runtime.oauth",
+        "/config/external.resources",
         None,
     )
     .await;
-    assert_eq!(section["values"]["gemini_client_secret"], Value::Null);
+    assert_eq!(section["values"]["pubmed_api_key"], Value::Null);
 
     daemon.stop().await;
 }
 
 #[tokio::test]
 async fn external_resources_reload_live_without_restart() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let base = format!("http://{}", daemon.addr);
     let http = reqwest::Client::new();
 

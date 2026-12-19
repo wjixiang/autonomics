@@ -15,7 +15,6 @@ import { layoutGroups, removeLayoutGroup, resizeLayout, splitLayout, validLayout
 
 export type GroupId = string;
 export type EditorId = string;
-export type PanelTab = "events" | "notices";
 
 export type EditorRef = {
   id: EditorId;
@@ -32,7 +31,7 @@ export type EditorGroup = { editors: EditorRef[]; activeId: EditorId | null };
 export type WorkbenchState = {
   /** Bumped on every mutation so the snapshot identity always changes. */
   revision: number;
-  panel: { visible: boolean; heightPercent: number; tab: PanelTab; unreadNotices: number };
+  panel: { visible: boolean; heightPercent: number };
   groups: { active: GroupId; main: EditorGroup; secondary: EditorGroup | null; extra: Record<GroupId, EditorGroup> };
   editorLayout: EditorLayout;
   /** Last focused wiki editor, retained while its graph tab is active. */
@@ -85,7 +84,7 @@ export function editorKey(params: Record<string, unknown>): string {
 function defaultState(): WorkbenchState {
   return {
     revision: 0,
-    panel: { visible: false, heightPercent: PANEL_HEIGHT_DEFAULT, tab: "events", unreadNotices: 0 },
+    panel: { visible: false, heightPercent: PANEL_HEIGHT_DEFAULT },
     groups: { active: "main", main: { editors: [], activeId: null }, secondary: null, extra: {} },
     editorLayout: { group: "main" },
     lastWikiEditorId: null,
@@ -167,14 +166,11 @@ function reviveState(raw: unknown): WorkbenchState | null {
   };
   if (source.version !== 2) return null;
   const base = defaultState();
-  const tab: PanelTab = source.panel?.tab === "notices" ? "notices" : "events";
   const state: WorkbenchState = {
     ...base,
     panel: {
       visible: source.panel?.tab !== "context" && Boolean(source.panel?.visible),
-      tab,
       heightPercent: clampPercent(source.panel?.heightPercent ?? NaN, 15, 70, PANEL_HEIGHT_DEFAULT),
-      unreadNotices: 0,
     },
     groups: {
       active: typeof source.groups?.active === "string" ? source.groups.active : "main",
@@ -233,7 +229,6 @@ function persist() {
       panel: {
         visible: state.panel.visible,
         heightPercent: state.panel.heightPercent,
-        tab: state.panel.tab,
       },
       groups: state.groups,
       editorLayout: state.editorLayout,
@@ -596,21 +591,8 @@ export function togglePanel(): void {
   setPanelVisible(!state.panel.visible);
 }
 
-export function setPanelTab(tab: PanelTab): void {
-  commit({ ...state, panel: { ...state.panel, tab, visible: true } });
-}
-
 export function setPanelHeight(percent: number): void {
   const heightPercent = clampPercent(percent, 15, 70, PANEL_HEIGHT_DEFAULT);
   if (state.panel.heightPercent === heightPercent) return;
   commit({ ...state, panel: { ...state.panel, heightPercent } });
-}
-
-/** Called by the shell when notices land while the notices tab is not in
- *  front; the panel tab and activity bar surface the badge. */
-export function bumpUnreadNotices(count = 1): void {
-  commit({ ...state, panel: { ...state.panel, unreadNotices: state.panel.unreadNotices + count } });
-}
-export function clearUnreadNotices(): void {
-  if (state.panel.unreadNotices) commit({ ...state, panel: { ...state.panel, unreadNotices: 0 } });
 }

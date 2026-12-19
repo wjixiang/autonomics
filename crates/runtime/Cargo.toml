@@ -4,58 +4,36 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Sync-to-async bridge for running an agentik agent from a sync context"
+description = "Shared research services and configuration"
 [dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+apply-patch = { path = "../apply-patch" }
+chrono.workspace = true
+uuid = { workspace = true, features = ["v4", "serde"] }
 turso.workspace = true
 acp = { path = "../acp" }
 autonomics-config = { path = "../config" }
-chrono = { version = "0.4", features = ["serde"] }
 manuscript-engine = { path = "../manuscript-engine" }
 agentik-core = { path = "../agentik-core" }
-agentik-shell = { path = "../agentik-shell" }
-agentik-sdk = { path = "../agentik-sdk" }
-agentik-network = { path = "../agentik-network" }
-agentik-proc = { path = "../agentik-proc" }
 agentik-types = { path = "../agentik-types" }
+agentik-proc = { path = "../agentik-proc" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 opengwas = { path = "../opengwas" }
-opentargets = { path = "../opentargets" }
-chembl = { path = "../chembl" }
-rcsb = { path = "../rcsb" }
-string-sdk = { path = "../string-sdk" }
-kegg = { path = "../kegg" }
-gwascatalog-sdk = { path = "../gwascatalog-sdk" }
-base64 = "0.22"
-browser-use = { path = "../browser-use" }
-resource-downloader = { path = "../resource-downloader" }
-anyhow = "1"
 libc = "0.2"
 local-fs = { path = "../local-fs" }
 text-embedding = { path = "../text-embedding" }
 bib-base = { path = "../bib-base" }
 manuscript-core = { path = "../manuscript-core" }
-apply-patch = { path = "../apply-patch" }
-globset = "0.4"
-regex = "1"
 sha2.workspace = true
 tokio = { workspace = true }
-tokio-util = "0.7"
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
 thiserror = { workspace = true }
-toml = "0.8"
 tracing = { workspace = true }
 arc-swap.workspace = true
 serde_json = { workspace = true }
-uuid = { version = "1.12", features = ["v4", "serde"] }
-futures = { workspace = true }
 wiki = { path = "../wiki" }
 data-lake = { path = "../data-lake" }
 schemars.workspace = true
 tempfile = "3"
 
 [lints]
-workspace = true
-[dev-dependencies]
-# Enables `MessageStream::from_events` for mock-backed streaming tests.
-agentik-sdk = { path = "../agentik-sdk", features = ["test-util"] }

@@ -1,7 +1,6 @@
 //! Unified configuration for Autonomics.
 //!
-//! One persistent source — `<state_dir>/config.db` — holds the model
-//! providers, the strategy groups and every global runtime setting, each
+//! The configuration database `<state_dir>/config.db` holds global runtime settings, each
 //! setting a typed document under a namespace in `config_sections`.
 //! Secrets (provider API keys, OAuth client secrets) are sealed at rest
 //! with a key kept beside the database.
@@ -44,10 +43,9 @@ pub use export::ImportReport;
 pub use secret::{REDACTED, SecretBox, is_sealed};
 pub use sections::{
     ConfigSource, ExternalResourcesConfig, FieldOrigin, FieldSpec, Kind, Resolved,
-    RuntimeAgentConfig, RuntimeDisplayConfig, RuntimeGatewayConfig, RuntimeHttpConfig,
-    RuntimeMcpConfig, RuntimeMemoryConfig, RuntimeOAuthConfig, RuntimeTectonicConfig, SECTIONS,
-    Section, SectionSpec, WikiPreferencesConfig, resolve, resolve_values, spec, validate,
-    validate_values,
+    RuntimeDisplayConfig, RuntimeGatewayConfig, RuntimeHttpConfig, RuntimeMcpConfig,
+    RuntimeTectonicConfig, SECTIONS, Section, SectionSpec, WikiPreferencesConfig, resolve,
+    resolve_values, spec, validate, validate_values,
 };
 pub use store::{ConfigStore, DISPLAY_KEYS, ENV_CONFIG_KEY_FILE, KEY_FILE, is_redacted, scope};
 
@@ -140,8 +138,6 @@ mod tests {
     #[test]
     fn toml_and_json_round_trip_through_a_document() {
         let document = serde_json::json!({
-            "model_groups": [],
-            "providers": [{"name": "openai", "api_key": "<redacted>"}],
             "sections": {"runtime.http": {"proxy_url": "http://p:1", "connect_timeout_secs": 3}},
         });
         for format in [ExportFormat::Toml, ExportFormat::Json] {

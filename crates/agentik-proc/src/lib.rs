@@ -164,7 +164,7 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
                 None => quote! { ::core::option::Option::None },
             };
             quote! {
-                ::agentik_sdk::types::FieldOverride {
+                ::agentik_types::FieldOverride {
                     name: #name,
                     description: #desc_expr,
                     default: #default_expr,
@@ -174,9 +174,9 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
         .collect();
 
     let impl_block = quote! {
-        impl ::agentik_sdk::types::ToolInput for #struct_name {
-            fn definition() -> ::agentik_sdk::types::ToolDefinition {
-                ::agentik_sdk::types::tool_definition_from_schema::<#struct_name>(
+        impl ::agentik_types::ToolInput for #struct_name {
+            fn definition() -> ::agentik_types::ToolDefinition {
+                ::agentik_types::tool_definition_from_schema::<#struct_name>(
                     #tool_name,
                     #tool_desc,
                     &[#(#overrides),*],

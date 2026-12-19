@@ -92,9 +92,6 @@ try {
     const path = url.pathname.replace("/api/v1", "");
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 0, agents: [], contexts: {} } });
-    if (path === "/model-config") {
-      return route.fulfill({ json: { active_model: null, models: [], providers: [], groups: [] } });
-    }
     if (path === "/embedding-config") {
       return route.fulfill({ json: { enabled: false, base_url: "", model: "", batch_size: 32, timeout_secs: 30 } });
     }

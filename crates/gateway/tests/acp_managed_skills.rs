@@ -2,7 +2,7 @@
 
 #![cfg(unix)]
 
-use gateway::testing::{scripted_text_model_n, start_mock_gateway_with_model};
+use gateway::testing::start_test_gateway;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
@@ -16,7 +16,7 @@ async fn response(request: RequestBuilder, expected: StatusCode) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn adopted_skill_has_one_editable_source_for_all_harnesses() {
-    let gateway = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
+    let gateway = start_test_gateway().await;
     let home = gateway.acp.home_dir();
     let original = home.join(".claude/skills/field-notes");
     let shared = home.join(".agents/skills/field-notes");
@@ -145,7 +145,7 @@ async fn adopted_skill_has_one_editable_source_for_all_harnesses() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bulk_adoption_merges_identical_copies_and_keeps_the_selected_version() {
-    let gateway = start_mock_gateway_with_model(scripted_text_model_n("unused", 0)).await;
+    let gateway = start_test_gateway().await;
     let home = gateway.acp.home_dir();
     let create = |root: &str, name: &str, text: &str| {
         let folder = home.join(root).join(name);

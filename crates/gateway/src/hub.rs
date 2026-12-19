@@ -1,19 +1,12 @@
 //! Event fan-out hub: the single point through which the daemon's event
 //! stream reaches every connected frontend.
 //!
-//! The driver loop is the only publisher of agent/host events (plus
-//! daemon-side notices from the model store); every SSE connection holds
-//! its own broadcast receiver. Hard rule: **publishing never blocks the
-//! driver** — a slow consumer lags, gets a `lag` frame, and re-hydrates;
-//! it never applies back-pressure to the host pump.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use agentik_types::AgentEvent;
 use tokio::sync::broadcast;
 
-use crate::proto::{GatewayNotice, HostEventView, LagFrame};
+use crate::proto::LagFrame;
 
 /// Default ring-buffer capacity (events kept for `Last-Event-ID` replay).
 const RING_CAPACITY: usize = 4096;
@@ -32,13 +25,6 @@ pub struct Envelope {
 /// Payload of an [`Envelope`].
 #[derive(Debug, Clone)]
 pub enum EventKind {
-    /// An `AgentEvent` tagged with the producing agent's full path.
-    Agent {
-        agent: String,
-        event: AgentEvent,
-    },
-    Host(HostEventView),
-    Notice(GatewayNotice),
     /// A committed wiki write (ids only, never content) — the GUI
     /// invalidates and refetches the named entries.
     Wiki(wiki::service::WikiChange),
@@ -50,9 +36,6 @@ impl EventKind {
     /// SSE `event:` name for this payload.
     pub fn event_name(&self) -> &'static str {
         match self {
-            EventKind::Agent { .. } => "agent",
-            EventKind::Host(_) => "host",
-            EventKind::Notice(_) => "notice",
             EventKind::Wiki(_) => "wiki",
             EventKind::Acp(_) => "acp",
         }
@@ -154,12 +137,6 @@ pub fn envelope_to_sse(envelope: &Envelope) -> axum::response::sse::Event {
     use axum::response::sse::Event as SseEvent;
 
     let data = match &envelope.kind {
-        EventKind::Agent { agent, event } => serde_json::json!({
-            "agent": agent,
-            "event": event,
-        }),
-        EventKind::Host(view) => serde_json::to_value(view).unwrap_or_default(),
-        EventKind::Notice(notice) => serde_json::to_value(notice).unwrap_or_default(),
         EventKind::Wiki(change) => serde_json::to_value(change).unwrap_or_default(),
         EventKind::Acp(event) => serde_json::to_value(event).unwrap_or_default(),
     };
@@ -293,73 +270,27 @@ pub fn spawn_acp_event_bridge(hub: EventHub, acp: Arc<acp::AcpManager>) {
     });
 }
 
-/// Bridge the model worker's outbound events onto the hub as
-/// `GatewayNotice` frames — spawn once at daemon start, feeding it the
-/// receiver half of the channel handed to
-/// [`runtime::model_actor::start`].
-pub fn spawn_model_event_bridge(
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<runtime::model_actor::ModelEvent>,
-    hub: EventHub,
-) {
-    tokio::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            let notice = match event {
-                runtime::model_actor::ModelEvent::ModelChanged { spec, reason } => {
-                    GatewayNotice::ModelChanged { spec, reason }
-                }
-                runtime::model_actor::ModelEvent::ChatgptLogin { result } => {
-                    GatewayNotice::ChatgptLogin {
-                        result: result.map(|success| crate::proto::ChatgptLoginInfo {
-                            email: success.email,
-                            plan_type: success.plan_type,
-                        }),
-                    }
-                }
-                runtime::model_actor::ModelEvent::GeminiLogin { result } => {
-                    GatewayNotice::GeminiLogin {
-                        result: result.map(|success| crate::proto::GeminiLoginInfo {
-                            oauth_type: success.oauth_type,
-                            project_id: success.project_id,
-                            tier_id: success.tier_id,
-                            email: success.email,
-                        }),
-                    }
-                }
-                runtime::model_actor::ModelEvent::CatalogFetched { provider, result } => {
-                    GatewayNotice::CatalogFetched { provider, result }
-                }
-            };
-            hub.publish(EventKind::Notice(notice));
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn agent_envelope_text(seq: u64, text: &str) -> Arc<Envelope> {
+    fn acp_envelope_text(seq: u64, text: &str) -> Arc<Envelope> {
         Arc::new(Envelope {
             seq,
             ts_ms: 0,
-            kind: EventKind::Agent {
-                agent: "/root/a".into(),
-                event: AgentEvent::TextDelta(text.into()),
-            },
+            kind: EventKind::Acp(acp::AcpGatewayEvent::MessageChunk {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                text: text.into(),
+            }),
         })
     }
 
     #[test]
     fn seq_is_monotonic_across_publishers() {
         let hub = EventHub::new();
-        let a = hub.publish(EventKind::Notice(GatewayNotice::ModelChanged {
-            spec: None,
-            reason: "t".into(),
-        }));
-        let b = hub.publish(EventKind::Notice(GatewayNotice::ModelChanged {
-            spec: None,
-            reason: "t".into(),
-        }));
+        let a = hub.publish(EventKind::Acp(acp::AcpGatewayEvent::SkillsChanged));
+        let b = hub.publish(EventKind::Acp(acp::AcpGatewayEvent::SkillsChanged));
         assert_eq!((a, b), (1, 2));
         assert_eq!(hub.last_seq(), 2);
     }
@@ -369,14 +300,16 @@ mod tests {
         let hub = EventHub::new();
         let mut rx1 = hub.subscribe();
         let mut rx2 = hub.subscribe();
-        let s1 = hub.publish(EventKind::Agent {
-            agent: "a".into(),
-            event: AgentEvent::TextDelta("1".into()),
-        });
-        let s2 = hub.publish(EventKind::Agent {
-            agent: "a".into(),
-            event: AgentEvent::TextDelta("2".into()),
-        });
+        let s1 = hub.publish(EventKind::Acp(acp::AcpGatewayEvent::MessageChunk {
+            session_id: "session".into(),
+            turn_id: "turn".into(),
+            text: "1".into(),
+        }));
+        let s2 = hub.publish(EventKind::Acp(acp::AcpGatewayEvent::MessageChunk {
+            session_id: "session".into(),
+            turn_id: "turn".into(),
+            text: "2".into(),
+        }));
 
         assert_eq!(rx1.recv().await.unwrap().seq, s1);
         assert_eq!(rx1.recv().await.unwrap().seq, s2);
@@ -396,10 +329,11 @@ mod tests {
     fn replay_reports_incomplete_when_ring_evicted() {
         let hub = EventHub::new();
         for i in 0..(RING_CAPACITY + 8) {
-            hub.publish(EventKind::Agent {
-                agent: "a".into(),
-                event: AgentEvent::TextDelta(format!("m{i}")),
-            });
+            hub.publish(EventKind::Acp(acp::AcpGatewayEvent::MessageChunk {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                text: format!("m{i}"),
+            }));
         }
         // seq 1 was evicted — replaying from 0 must be flagged incomplete.
         let (_, complete) = hub.replay_after(0);
@@ -413,11 +347,11 @@ mod tests {
 
     #[test]
     fn sse_frame_carries_id_event_data() {
-        let envelope = agent_envelope_text(42, "hi");
+        let envelope = acp_envelope_text(42, "hi");
         let sse = envelope_to_sse(&envelope);
         // axum Event Debug-print includes the fields.
         let rendered = format!("{sse:?}");
         assert!(rendered.contains("42"), "{rendered}");
-        assert!(rendered.contains("agent"), "{rendered}");
+        assert!(rendered.contains("acp"), "{rendered}");
     }
 }

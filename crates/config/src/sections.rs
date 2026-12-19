@@ -177,94 +177,6 @@ impl Section for RuntimeHttpConfig {
     }
 }
 
-/// `runtime.memory` — persistent-memory read/injection and generation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuntimeMemoryConfig {
-    pub use_memory: bool,
-    pub generate_memory: bool,
-}
-
-impl Default for RuntimeMemoryConfig {
-    fn default() -> Self {
-        Self {
-            use_memory: true,
-            generate_memory: true,
-        }
-    }
-}
-
-impl Section for RuntimeMemoryConfig {
-    const SPEC: SectionSpec = SectionSpec {
-        namespace: "runtime.memory",
-        // Read when the runtime host opens, not per agent.
-        restart_required: true,
-        fields: &[
-            field("use_memory", Some("AUTONOMICS_USE_MEMORY"), Kind::Bool),
-            field(
-                "generate_memory",
-                Some("AUTONOMICS_GENERATE_MEMORY"),
-                Kind::Bool,
-            ),
-        ],
-    };
-}
-
-/// `runtime.agent` — agent instance lifecycle and tool behaviour.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuntimeAgentConfig {
-    /// Idle seconds before a live agent instance is passivated; `0`
-    /// disables passivation.
-    pub idle_ttl_secs: u64,
-    /// `auto` | `always` | `never`: whether tool-returned images reach the
-    /// model.
-    pub tool_images: String,
-    pub browser_headless: bool,
-    pub browser_no_sandbox: bool,
-    pub browser_download_dir: Option<String>,
-}
-
-impl Default for RuntimeAgentConfig {
-    fn default() -> Self {
-        Self {
-            idle_ttl_secs: 15 * 60,
-            tool_images: "auto".to_string(),
-            browser_headless: true,
-            browser_no_sandbox: false,
-            browser_download_dir: None,
-        }
-    }
-}
-
-impl Section for RuntimeAgentConfig {
-    const SPEC: SectionSpec = SectionSpec {
-        namespace: "runtime.agent",
-        restart_required: true,
-        fields: &[
-            field("idle_ttl_secs", None, Kind::U64),
-            field("tool_images", Some("AGENTIK_TOOL_IMAGES"), Kind::Str),
-            field("browser_headless", None, Kind::Bool),
-            field("browser_no_sandbox", None, Kind::Bool),
-            field(
-                "browser_download_dir",
-                Some("AUTONOMICS_BROWSER_DOWNLOAD_DIR"),
-                Kind::Path,
-            ),
-        ],
-    };
-
-    fn validate(&self) -> Result<()> {
-        if !matches!(self.tool_images.as_str(), "auto" | "always" | "never") {
-            return Err(ConfigError::Invalid(format!(
-                "tool_images must be auto, always or never, found {:?}",
-                self.tool_images
-            )));
-        }
-        Ok(())
-    }
-}
-
 /// `runtime.tectonic` — the embedded manuscript compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -371,68 +283,6 @@ impl Section for RuntimeDisplayConfig {
             field("hide_turn_diffs", None, Kind::Bool),
             field("collapse_turn_diffs", None, Kind::Bool),
             field("chat_only", None, Kind::Bool),
-        ],
-    };
-}
-
-/// `runtime.oauth` — provider sign-in clients. Secrets are sealed at rest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuntimeOAuthConfig {
-    /// Loopback address of the OpenAI sign-in callback listener.
-    pub openai_callback_addr: String,
-    pub gemini_client_id: Option<String>,
-    pub gemini_client_secret: Option<String>,
-    pub gemini_scopes: Option<String>,
-    pub gemini_cli_client_secret: Option<String>,
-    pub antigravity_client_id: Option<String>,
-    pub antigravity_client_secret: Option<String>,
-}
-
-impl Default for RuntimeOAuthConfig {
-    fn default() -> Self {
-        Self {
-            openai_callback_addr: "127.0.0.1".to_string(),
-            gemini_client_id: None,
-            gemini_client_secret: None,
-            gemini_scopes: None,
-            gemini_cli_client_secret: None,
-            antigravity_client_id: None,
-            antigravity_client_secret: None,
-        }
-    }
-}
-
-impl Section for RuntimeOAuthConfig {
-    const SPEC: SectionSpec = SectionSpec {
-        namespace: "runtime.oauth",
-        restart_required: true,
-        fields: &[
-            field(
-                "openai_callback_addr",
-                Some("OPENAI_CALLBACK_ADDR"),
-                Kind::Str,
-            ),
-            field(
-                "gemini_client_id",
-                Some("GEMINI_OAUTH_CLIENT_ID"),
-                Kind::Str,
-            ),
-            secret("gemini_client_secret", Some("GEMINI_OAUTH_CLIENT_SECRET")),
-            field("gemini_scopes", Some("GEMINI_OAUTH_SCOPES"), Kind::Str),
-            secret(
-                "gemini_cli_client_secret",
-                Some("GEMINI_CLI_OAUTH_CLIENT_SECRET"),
-            ),
-            field(
-                "antigravity_client_id",
-                Some("ANTIGRAVITY_OAUTH_CLIENT_ID"),
-                Kind::Str,
-            ),
-            secret(
-                "antigravity_client_secret",
-                Some("ANTIGRAVITY_OAUTH_CLIENT_SECRET"),
-            ),
         ],
     };
 }
@@ -648,12 +498,9 @@ impl Section for RuntimeMcpConfig {
 /// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
-    <RuntimeMemoryConfig as Section>::SPEC,
-    <RuntimeAgentConfig as Section>::SPEC,
     <RuntimeTectonicConfig as Section>::SPEC,
     <RuntimeGatewayConfig as Section>::SPEC,
     <RuntimeDisplayConfig as Section>::SPEC,
-    <RuntimeOAuthConfig as Section>::SPEC,
     <ExternalResourcesConfig as Section>::SPEC,
     <WikiPreferencesConfig as Section>::SPEC,
     <RuntimeMcpConfig as Section>::SPEC,
@@ -808,14 +655,6 @@ macro_rules! per_section {
                 type $t = RuntimeHttpConfig;
                 $body
             }
-            "runtime.memory" => {
-                type $t = RuntimeMemoryConfig;
-                $body
-            }
-            "runtime.agent" => {
-                type $t = RuntimeAgentConfig;
-                $body
-            }
             "runtime.tectonic" => {
                 type $t = RuntimeTectonicConfig;
                 $body
@@ -826,10 +665,6 @@ macro_rules! per_section {
             }
             "runtime.display" => {
                 type $t = RuntimeDisplayConfig;
-                $body
-            }
-            "runtime.oauth" => {
-                type $t = RuntimeOAuthConfig;
                 $body
             }
             "external.resources" => {
@@ -943,30 +778,23 @@ mod tests {
     #[test]
     fn secrets_are_redacted_and_unset_secrets_stay_null() {
         let stored = db(&[
-            ("gemini_client_secret", Value::String("s3cr3t".into())),
-            ("gemini_client_id", Value::String("id".into())),
+            ("pubmed_api_key", Value::String("s3cr3t".into())),
+            ("pubmed_email", Value::String("id".into())),
         ]);
-        let r = resolve::<RuntimeOAuthConfig>(Some(&stored), None);
-        assert_eq!(r.values["gemini_client_secret"], "s3cr3t");
+        let r = resolve::<ExternalResourcesConfig>(Some(&stored), None);
+        assert_eq!(r.values["pubmed_api_key"], "s3cr3t");
         let redacted = r.redacted();
-        assert_eq!(redacted["gemini_client_secret"], crate::REDACTED);
-        assert_eq!(redacted["gemini_client_id"], "id");
-        assert!(redacted["antigravity_client_secret"].is_null());
+        assert_eq!(redacted["pubmed_api_key"], crate::REDACTED);
+        assert_eq!(redacted["pubmed_email"], "id");
+        assert!(redacted["openalex_api_key"].is_null());
     }
 
     #[test]
     fn validation_rejects_bad_enums_and_addresses() {
-        let bad = db(&[("tool_images", Value::String("sometimes".into()))]);
-        assert!(validate::<RuntimeAgentConfig>(&bad).is_err());
         let bad = db(&[("bind_addr", Value::String("everywhere".into()))]);
         assert!(validate::<RuntimeGatewayConfig>(&bad).is_err());
         let bad = db(&[("offline", Value::from(1u64))]);
         assert!(validate::<RuntimeTectonicConfig>(&bad).is_err());
-        let good = db(&[("tool_images", Value::String("never".into()))]);
-        assert_eq!(
-            validate::<RuntimeAgentConfig>(&good).unwrap().tool_images,
-            "never"
-        );
     }
 
     #[test]

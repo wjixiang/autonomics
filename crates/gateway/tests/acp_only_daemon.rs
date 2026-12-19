@@ -19,7 +19,7 @@ async fn daemon_runs_acp_and_serves_the_archive_without_an_internal_runtime() {
         dir.path().join("state"),
     );
     let files = config.state_dir.clone();
-    let knowledge = config.knowledge_db_path.clone();
+    let knowledge = files.join("knowledge.db");
     let id = uuid::Uuid::new_v4();
     let name = "/root/archived-conversation";
     let archive = agentik_core::TursoAgentStorage::open(&config.agent_db)

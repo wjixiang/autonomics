@@ -1,11 +1,9 @@
 // Verifies the Obsidian-style settings organization:
 // 1. Grouped left sidebar navigation (Options / AI & Agents / Execution & Extensions)
 //    with WAI-ARIA tablist/tab roles and clean page switching.
-// 2. Live search filters categories and lists matching settings & providers;
-//    clicking a provider result jumps to Models and expands that provider.
+// 2. Live search opens matching settings in the correct section.
 // 3. Appearance toggles persist via PUT /settings and theme switching updates `html.dark`.
 // 4. General language selector switches locale live; narrow viewport has no horizontal overflow.
-// 5. Right content viewport scrolls cleanly when content overflows.
 // Run with: node tests/settings-organization.mjs
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -47,72 +45,12 @@ try {
   });
 
   const settingWrites = [];
-  const providers = Array.from({ length: 16 }, (_, index) => ({
-    id: index + 1,
-    name: index === 0 ? "anthropic" : index === 1 ? "ollama" : `provider-${index}`,
-    provider_type: index === 1 ? "ollama" : "custom",
-    base_url: index === 1 ? "http://127.0.0.1:11434" : "https://example.invalid",
-    api_key: index === 0 ? "sk-test" : "",
-  }));
-
   await page.route(`${origin}/api/session`, (route) => route.fulfill({ json: {} }));
   await page.route("**/api/v1/**", (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api/v1", "");
     if (path === "/events") return new Promise(() => {});
-    if (path === "/state") {
-      return route.fulfill({
-        json: {
-          last_seq: 1,
-          agents: [{ path: "/root/alpha", agent_id: "a1", status: "Idle" }],
-          contexts: { "/root/alpha": { id: "c1", title: "Demo", created_at: 1, last_active: 1 } },
-          display_settings: {
-            collapse_thinking: false,
-            collapse_tool_calls: false,
-            collapse_tool_results: false,
-          },
-        },
-      });
-    }
-    if (path === "/model-config") {
-      return route.fulfill({
-        json: {
-          active_model: "anthropic:claude-sonnet",
-          providers,
-          models: [
-            {
-              provider_name: "anthropic",
-              model_name: "claude-sonnet",
-              context_length: 200000,
-              max_output_tokens: 8192,
-              custom: false,
-              vision_ability: true,
-              supports_function_calling: true,
-              supports_streaming: true,
-              supports_thinking: true,
-              thinking_enabled: true,
-              input_token_price: 0,
-              output_token_price: 0,
-            },
-            {
-              provider_name: "ollama",
-              model_name: "qwen3:8b",
-              context_length: 32768,
-              max_output_tokens: 8192,
-              custom: true,
-              vision_ability: false,
-              supports_function_calling: true,
-              supports_streaming: true,
-              supports_thinking: true,
-              thinking_enabled: true,
-              input_token_price: 0,
-              output_token_price: 0,
-            },
-          ],
-          groups: [],
-        },
-      });
-    }
+    if (path === "/state") return route.fulfill({ json: { last_seq: 1 } });
     if (path === "/embedding-config") {
       return route.fulfill({
         json: {
@@ -127,14 +65,6 @@ try {
     if (path === "/settings" && req.method() === "PUT") {
       settingWrites.push(req.postDataJSON());
       return route.fulfill({ json: { ok: true } });
-    }
-    if (path.endsWith("/config")) {
-      return route.fulfill({
-        json: {
-          runtime: { use_memory: null, generate_memory: null, reasoning_effort: null },
-          effective: { use_memory: true, generate_memory: false, reasoning_effort: null },
-        },
-      });
     }
     if (path === "/storage/agents") return route.fulfill({ json: [] });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
@@ -162,25 +92,11 @@ try {
   const shell = page.locator("[data-settings-shell]");
   await shell.waitFor();
 
-  // 1. Sidebar groups and default Models page + scroll check.
+  // 1. Sidebar groups and default General page.
   for (const group of ["Options", "AI & Agents", "Execution & Extensions"]) {
     await shell.getByText(group, { exact: true }).waitFor();
   }
-  assert.equal(await shell.getByRole("tab", { name: "Models" }).getAttribute("aria-selected"), "true");
-  await shell.getByRole("heading", { name: "Providers" }).waitFor();
-
-  // Refresh catalog uses the unified Sonner toast instead of an inline banner inside SettingsShell.
-  await shell.getByRole("button", { name: "Refresh catalog" }).click();
-  await page.locator("[data-sonner-toast]").filter({ hasText: "Catalog refreshed" }).waitFor();
-  assert.equal(await shell.getByRole("status").count(), 0);
-
-  const viewport = page.getByLabel("Configuration", { exact: true });
-  const dims = await viewport.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }));
-  assert.ok(dims.scroll > dims.client, "settings right pane should scroll when overflowing");
-  await viewport.hover();
-  await page.mouse.wheel(0, 400);
-  await page.waitForTimeout(150);
-  assert.ok((await viewport.evaluate((el) => el.scrollTop)) > 0, "mouse wheel scrolls settings pane");
+  assert.equal(await shell.getByRole("tab", { name: "General" }).getAttribute("aria-selected"), "true");
 
   // 2. Appearance page: theme switching + display switches.
   await shell.getByRole("tab", { name: "Appearance" }).click();
@@ -195,7 +111,7 @@ try {
   await page.getByRole("option", { name: "Dark", exact: true }).click();
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), true);
 
-  // 3. Search across settings & providers, then click a provider result to jump and expand.
+  // 3. Search for an editor setting and open its page.
   const search = shell.locator("[data-settings-search]");
   await search.fill("Monaco");
   await shell.locator("[data-settings-search-results]").getByRole("button", { name: /Editor settings/ }).click();
@@ -215,16 +131,6 @@ try {
   await shell.getByRole("tab", { name: "Appearance" }).click();
   await monacoTab.click();
   assert.equal(await monacoSettings.getByRole("spinbutton", { name: "Font size" }).inputValue(), "18");
-
-  await search.fill("qwen3:8b");
-  const results = shell.locator("[data-settings-search-results]");
-  await results.getByText("ollama", { exact: true }).waitFor();
-  await results.getByRole("button", { name: /ollama/ }).click();
-
-  // Search clears, Models tab becomes active, and ollama expands revealing qwen3:8b.
-  assert.equal(await search.inputValue(), "");
-  assert.equal(await shell.getByRole("tab", { name: "Models" }).getAttribute("aria-selected"), "true");
-  await shell.getByText("qwen3:8b", { exact: true }).waitFor();
 
   // 4. General page: language switcher updates live.
   await shell.getByRole("tab", { name: "General" }).click();

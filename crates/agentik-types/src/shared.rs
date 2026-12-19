@@ -53,7 +53,3 @@ impl Usage {
             + self.cache_read_input_tokens.unwrap_or(0)
     }
 }
-
-pub trait HasRequestId {
-    fn request_id(&self) -> Option<&RequestId>;
-}

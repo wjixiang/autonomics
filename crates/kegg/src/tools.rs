@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use agentik_core::tools::{ToolError, ToolFunction, ToolRegistration};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult as AgentToolResult;
+use agentik_types::ToolResult as AgentToolResult;
 use async_trait::async_trait;
 
 use crate::client::KeggClient;

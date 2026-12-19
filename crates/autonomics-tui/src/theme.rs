@@ -23,8 +23,8 @@
 //!   (secondary), `success`, `warning`, `error`, `info`.
 //! - **editor** — text-selection and scrollbar colors for the
 //!   textarea's built-in styles.
-//! - **md** — markdown renderer tokens ([`MdTokens`], owned by the chat
-//!   widget's markdown module).
+//! - **md** — markdown renderer tokens ([`MdTokens`], owned by the palette
+//!   definitions).
 //!
 //! Preset switching is process-global (`RwLock`): reads take a cheap
 //! `Copy` snapshot via [`current`], and [`cycle`] / [`set_by_name`]
@@ -36,7 +36,7 @@ use std::sync::{OnceLock, RwLock};
 
 use ratatui::style::Color;
 
-use crate::widgets::chat_widget::md_theme::MdTokens;
+use crate::md_theme::MdTokens;
 
 /// The full palette of semantic color tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

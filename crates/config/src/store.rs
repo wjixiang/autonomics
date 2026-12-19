@@ -16,9 +16,6 @@ use crate::{ConfigError, REDACTED, Result};
 pub const ENV_CONFIG_KEY_FILE: &str = "AUTONOMICS_CONFIG_KEY_FILE";
 /// File name of the sealing key beside the database.
 pub const KEY_FILE: &str = "config.key";
-/// Marker written once every stored provider key has been sealed.
-pub(crate) const PROVIDERS_ENCRYPTED_META: &str = "providers_encrypted_v1";
-
 /// Display keys stored in the `runtime.display` section.
 pub const DISPLAY_KEYS: [&str; 7] = [
     "collapse_thinking",
@@ -214,54 +211,6 @@ impl ConfigStore {
             )
             .await?;
             Ok(row.and_then(|row| row.get::<String>(0).ok()))
-        })
-    }
-
-    async fn set_meta(conn: &Connection, key: &str, value: &str) -> turso::Result<()> {
-        conn.execute(
-            "INSERT OR REPLACE INTO config_meta (key, value) VALUES (?1, ?2)",
-            turso::params![key, value],
-        )
-        .await?;
-        Ok(())
-    }
-
-    /// Seal every provider `api_key` that is still stored as plaintext, in
-    /// one transaction. Idempotent; empty keys stay empty.
-    pub fn migrate_plaintext_provider_keys(&self) -> Result<usize> {
-        let secrets = Arc::clone(&self.secrets);
-        self.with_conn_cfg(move |handle| async move {
-            let mut conn = handle.connect().await?;
-            if !table_exists(&conn, "providers").await? {
-                return Ok(0);
-            }
-            let rows = query_rows(
-                &conn,
-                "SELECT name, api_key FROM providers
-                 WHERE api_key <> '' AND api_key NOT LIKE 'enc:v1:%'",
-                (),
-            )
-            .await?;
-            let mut plaintext = Vec::with_capacity(rows.len());
-            for row in rows {
-                plaintext.push((row.get::<String>(0)?, row.get::<String>(1)?));
-            }
-            if plaintext.is_empty() {
-                Self::set_meta(&conn, PROVIDERS_ENCRYPTED_META, "1").await?;
-                return Ok(0);
-            }
-            let tx = conn.transaction().await?;
-            for (name, key) in &plaintext {
-                let sealed = secrets.protect(&scope("providers", name, "api_key"), key);
-                tx.execute(
-                    "UPDATE providers SET api_key = ?1 WHERE name = ?2",
-                    turso::params![sealed, name.as_str()],
-                )
-                .await?;
-            }
-            Self::set_meta(&tx, PROVIDERS_ENCRYPTED_META, "1").await?;
-            tx.commit().await?;
-            Ok(plaintext.len())
         })
     }
 
@@ -486,31 +435,23 @@ pub(crate) async fn table_exists(conn: &Connection, name: &str) -> turso::Result
 }
 
 async fn has_sealed_values(conn: &Connection) -> Result<bool> {
-    let providers = table_exists(conn, "providers").await?
-        && count_where(
-            conn,
-            "SELECT COUNT(*) FROM providers WHERE api_key LIKE 'enc:v1:%'",
-        )
-        .await?
-            > 0;
-    if providers {
-        return Ok(true);
+    for spec in crate::sections::SECTIONS {
+        let section = read_section(conn, spec.namespace).await?;
+        if spec
+            .fields
+            .iter()
+            .filter(|field| field.secret)
+            .any(|field| {
+                section
+                    .get(field.name)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(is_sealed)
+            })
+        {
+            return Ok(true);
+        }
     }
-    Ok(table_exists(conn, "config_sections").await?
-        && count_where(
-            conn,
-            "SELECT COUNT(*) FROM config_sections WHERE payload_json LIKE '%enc:v1:%'",
-        )
-        .await?
-            > 0)
-}
-
-async fn count_where(conn: &Connection, sql: &str) -> turso::Result<i64> {
-    Ok(query_one(conn, sql, ())
-        .await?
-        .map(|row| row.get::<i64>(0))
-        .transpose()?
-        .unwrap_or(0))
+    Ok(false)
 }
 
 pub(crate) async fn read_section(
@@ -665,15 +606,6 @@ mod tests {
             .unwrap()
     }
 
-    fn provider_table(store: &ConfigStore) {
-        run_sql(
-            store,
-            "CREATE TABLE providers (
-                name TEXT PRIMARY KEY, provider_type TEXT, base_url TEXT,
-                api_key TEXT NOT NULL, auth_method TEXT)",
-        );
-    }
-
     #[test]
     fn set_get_and_unset_a_field() {
         let store = store();
@@ -710,15 +642,11 @@ mod tests {
         ));
         assert!(
             store
-                .set_field(
-                    "runtime.agent",
-                    "tool_images",
-                    Value::String("maybe".into())
-                )
+                .set_field("runtime.http", "connect_timeout_secs", Value::from(0))
                 .is_err()
         );
         // A rejected write leaves the stored section untouched.
-        assert!(store.section("runtime.agent").unwrap().is_empty());
+        assert!(store.section("runtime.http").unwrap().is_empty());
     }
 
     #[test]
@@ -737,75 +665,21 @@ mod tests {
         let store = store();
         store
             .set_field(
-                "runtime.oauth",
-                "gemini_client_secret",
+                "external.resources",
+                "pubmed_api_key",
                 Value::String("s3cr3t".into()),
             )
             .unwrap();
         let on_disk = query_text(
             &store,
-            "SELECT payload_json FROM config_sections WHERE namespace = 'runtime.oauth'",
+            "SELECT payload_json FROM config_sections WHERE namespace = 'external.resources'",
         );
         assert!(on_disk.contains("enc:v1:"), "{on_disk}");
         assert!(!on_disk.contains("s3cr3t"));
         assert_eq!(
-            store.section("runtime.oauth").unwrap()["gemini_client_secret"],
+            store.section("external.resources").unwrap()["pubmed_api_key"],
             "s3cr3t"
         );
-    }
-
-    #[test]
-    fn plaintext_provider_keys_are_sealed_once_and_idempotently() {
-        let store = store();
-        provider_table(&store);
-        run_sql(
-            &store,
-            "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
-             VALUES ('openai', 'openai', 'u', 'sk-plain', 'api_key')",
-        );
-        run_sql(
-            &store,
-            "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
-             VALUES ('ollama', 'ollama', 'u', '', 'none')",
-        );
-        assert_eq!(store.migrate_plaintext_provider_keys().unwrap(), 1);
-        assert_eq!(store.migrate_plaintext_provider_keys().unwrap(), 0);
-        assert_eq!(
-            store.meta(PROVIDERS_ENCRYPTED_META).unwrap().as_deref(),
-            Some("1")
-        );
-        let (sealed, empty) = store
-            .with_conn(|handle| async move {
-                let conn = handle.connect().await?;
-                let row = query_one(
-                    &conn,
-                    "SELECT (SELECT api_key FROM providers WHERE name = 'openai'),
-                              (SELECT api_key FROM providers WHERE name = 'ollama')",
-                    (),
-                )
-                .await?
-                .expect("a row");
-                Ok((row.get::<String>(0)?, row.get::<String>(1)?))
-            })
-            .unwrap();
-        assert!(is_sealed(&sealed));
-        assert_eq!(
-            store
-                .reveal(&scope("providers", "openai", "api_key"), &sealed)
-                .unwrap(),
-            "sk-plain"
-        );
-        assert!(
-            store
-                .reveal(&scope("providers", "gemini", "api_key"), &sealed)
-                .is_err()
-        );
-        assert_eq!(empty, "");
-    }
-
-    #[test]
-    fn missing_table_means_nothing_to_migrate() {
-        assert_eq!(store().migrate_plaintext_provider_keys().unwrap(), 0);
     }
 
     #[test]
@@ -856,8 +730,8 @@ mod tests {
             let store = ConfigStore::open(&db).unwrap();
             store
                 .set_field(
-                    "runtime.oauth",
-                    "gemini_client_secret",
+                    "external.resources",
+                    "pubmed_api_key",
                     Value::String("s".into()),
                 )
                 .unwrap();
@@ -894,58 +768,16 @@ mod tests {
         ConfigStore::open(&db)
             .unwrap()
             .set_field(
-                "runtime.oauth",
-                "gemini_client_secret",
+                "external.resources",
+                "pubmed_api_key",
                 Value::String("s".into()),
             )
             .unwrap();
         let reopened = ConfigStore::open(&db).unwrap();
         assert_eq!(
-            reopened.section("runtime.oauth").unwrap()["gemini_client_secret"],
+            reopened.section("external.resources").unwrap()["pubmed_api_key"],
             "s"
         );
-    }
-
-    #[test]
-    fn a_read_only_open_never_creates_a_key_or_seals_anything() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("config.db");
-        {
-            let writer = ConfigStore::open(&db).unwrap();
-            provider_table(&writer);
-            // A legacy row written by something other than this store.
-            run_sql(
-                &writer,
-                "INSERT INTO providers (name, provider_type, base_url, api_key, auth_method)
-                 VALUES ('openai', 'openai', 'u', 'sk-legacy', 'api_key')",
-            );
-        }
-        std::fs::remove_file(dir.path().join(KEY_FILE)).unwrap();
-        let key_path = dir.path().join(KEY_FILE);
-
-        let reader = ConfigStore::open_existing_readonly(&db).unwrap().unwrap();
-        assert!(!key_path.exists(), "a reader must not create the key");
-        let stored = stored_api_key(&reader, "openai");
-        assert_eq!(stored, "sk-legacy", "a reader must not migrate");
-        // Legacy plaintext still reads.
-        assert_eq!(
-            reader
-                .reveal(&scope("providers", "openai", "api_key"), &stored)
-                .unwrap(),
-            "sk-legacy"
-        );
-        // A missing database is `None`, and nothing is created.
-        assert!(
-            ConfigStore::open_existing_readonly(&dir.path().join("nope.db"))
-                .unwrap()
-                .is_none()
-        );
-        assert!(!dir.path().join("nope.db").exists());
-
-        // The writing owner does migrate and seal.
-        let owner = ConfigStore::open(&db).unwrap();
-        assert!(key_path.exists());
-        assert!(is_sealed(&stored_api_key(&owner, "openai")));
     }
 
     #[test]
@@ -976,22 +808,5 @@ mod tests {
         let typed: crate::ExternalResourcesConfig = store.section_typed().unwrap();
         assert_eq!(typed.pubmed_api_key.as_deref(), Some("ncbi-123"));
         assert_eq!(typed.pubmed_email.as_deref(), Some("user@lab.edu"));
-    }
-
-    fn stored_api_key(store: &ConfigStore, provider: &str) -> String {
-        let provider = provider.to_string();
-        store
-            .with_conn(move |handle| async move {
-                let conn = handle.connect().await?;
-                let row = query_one(
-                    &conn,
-                    "SELECT api_key FROM providers WHERE name = ?1",
-                    (provider,),
-                )
-                .await?
-                .expect("a row");
-                row.get::<String>(0)
-            })
-            .unwrap()
     }
 }

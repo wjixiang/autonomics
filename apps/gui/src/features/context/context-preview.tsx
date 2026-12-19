@@ -189,21 +189,16 @@ export function ContextPreview({ resource, imagePath }: { resource: ContextResou
           )}
         </div>
       ) : trimmedContent ? (
-        codeLike ? (
-          <pre
-            className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11.5px] leading-[1.65] text-foreground/90 select-text"
-            data-draft-context-content=""
-          >
-            {resource.content}
-          </pre>
-        ) : (
-          <div
-            className="whitespace-pre-wrap [overflow-wrap:anywhere] border-l-2 border-primary/35 pl-2.5 font-sans text-xs leading-[1.65] text-foreground/90 select-text"
-            data-draft-context-content=""
-          >
-            {resource.content}
-          </div>
-        )
+        <pre
+          className={
+            codeLike
+              ? "m-0 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11.5px] leading-[1.65] text-foreground/90 select-text"
+              : "m-0 whitespace-pre-wrap [overflow-wrap:anywhere] border-l-2 border-primary/35 pl-2.5 font-sans text-xs leading-[1.65] text-foreground/90 select-text"
+          }
+          data-draft-context-content=""
+        >
+          {resource.content}
+        </pre>
       ) : null}
 
       {resource.description && (

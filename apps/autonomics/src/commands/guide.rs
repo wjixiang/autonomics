@@ -37,7 +37,7 @@ async fn guide() -> Result<()> {
 
     // ── Local readiness (offline checks) ─────────────────────────
     println!("\n{}", t!("cli.guide.localReadiness"));
-    let report = diagnostics::check_readiness(&config).await;
+    let report = diagnostics::check_readiness(&config);
     report.print();
 
     // ── Suggested next steps ─────────────────────────────────────

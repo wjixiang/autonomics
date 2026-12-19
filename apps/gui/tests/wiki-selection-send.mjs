@@ -12,21 +12,16 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
-const TOKEN = 'test-token-123';
-const SESSION = 'session-abc-123';
 const origin = 'http://127.0.0.1:1434';
 
-const state = {
-  last_seq: 0,
-  active_model_spec: null,
-  agents: [{ path: '/root/alpha', agent_id: 'a1', status: 'Idle' }],
-  contexts: { '/root/alpha': { id: 's1', title: 'Alpha main', created_at: 2, last_active: 3 } },
-  display_settings: {
-    collapse_thinking: false,
-    collapse_tool_calls: false,
-    collapse_tool_results: false,
-  },
-  model_catalog: { providers: [], models: [], active_model: null },
+const ACP_ID = 'wiki-selection';
+const acpSession = {
+  id: ACP_ID, harness_id: 'fixture', harness_name: 'ACP fixture', title: 'Wiki research',
+  cwd: '/tmp/research', additional_dirs: [], permission_mode: 'ask',
+  attach_mcp: false, mcp_access: 'read_only', mcp_attached: false,
+  status: 'idle', live: true, pending_permissions_count: 0, created_at: 1, updated_at: 1,
+  config_options: [], available_commands: [], plan: [], pending_permissions: [],
+  queued_prompts: [], stderr: [], events: [],
 };
 
 const ENTRY = {
@@ -105,10 +100,8 @@ try {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==', 'base64');
   let attachmentSeq = 0;
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
-  // Pre-open the agent as a view tab so it has a basket to receive into.
   await context.addInitScript(() => {
     localStorage.setItem('autonomics.lang', 'zh');
-    localStorage.setItem('autonomics.openTabs', JSON.stringify(['/root/alpha']));
   });
   const page = await context.newPage();
   const watch = (target) => target.on('pageerror', (error) => errors.push(error.message));
@@ -125,63 +118,26 @@ try {
   });
   watch(page);
 
-  const sessions = new Set();
-  const hasSession = (request) =>
-    (request.headers().cookie || '').includes(`autonomics_session=${SESSION}`) && sessions.has(SESSION);
-
-  await context.route('**/api/session', async (route) => {
-    const request = route.request();
-    if (request.method() === 'POST') {
-      const body = request.postDataJSON();
-      if (body?.token !== TOKEN) {
-        await route.fulfill({ status: 401, json: { error: 'invalid token' } });
-        return;
-      }
-      sessions.add(SESSION);
-      await route.fulfill({
-        status: 200,
-        json: { authenticated: true, expires_in_secs: 43200 },
-        headers: {
-          'set-cookie': `autonomics_session=${SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200`,
-        },
-      });
-      return;
-    }
-    await route.fulfill(
-      hasSession(request)
-        ? { status: 200, json: { authenticated: true, expires_in_secs: 43200 } }
-        : { status: 401, json: { authenticated: false } },
-    );
-  });
-
   // Catch-all first, wiki specifics after — routes match in reverse
   // registration order, so the wiki handlers win for /api/v1/wiki.
   await context.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (!hasSession(request)) {
-      await route.fulfill({ status: 401, json: { error: 'missing or invalid credentials' } });
-      return;
-    }
     if (path.endsWith('/state')) {
-      await route.fulfill({ json: state });
+      await route.fulfill({ json: { last_seq: 0 } });
       return;
     }
     if (path.endsWith("/acp/usage")) {
       return route.fulfill({ json: { providers: {}, credentials: {}, refreshing: false, preferences: { enabled_providers: {}, pinned_providers: [], status_bar_mode: "off", status_bar_windows: {}, poll_interval_secs: 60 } } });
     }
-    if (path.endsWith('/acp/presets') || path.endsWith('/acp/harnesses') || path.endsWith('/acp/sessions')) {
-      await route.fulfill({ json: [] });
-      return;
+    if (path.endsWith('/acp/sessions')) return route.fulfill({ json: [acpSession] });
+    if (path.endsWith('/acp/presets') || path.endsWith('/acp/harnesses') || path.endsWith('/acp/workspaces')) {
+      return route.fulfill({ json: [] });
     }
-    if (path.endsWith('/messages') && request.method() === 'POST') {
+    if (path.endsWith(`/acp/sessions/${ACP_ID}`)) return route.fulfill({ json: acpSession });
+    if (path.endsWith(`/acp/sessions/${ACP_ID}/prompt`) && request.method() === 'POST') {
       sends.push({ path, ...request.postDataJSON() });
-      await route.fulfill({ json: {} });
-      return;
-    }
-    if (path.endsWith('/history')) {
-      await route.fulfill({ json: { messages: [{ id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'Ready to research' }] }] } });
-      return;
+      return route.fulfill({ json: { turn_id: 'wiki-selection-turn', queued: false } });
     }
     if (path.endsWith('/events')) {
       // Keep the SSE stream pending forever: a finite body closes the
@@ -190,7 +146,7 @@ try {
       await new Promise(() => {});
       return;
     }
-    await route.fulfill({ json: {} });
+    await route.fulfill({ status: 404, json: { error: `Fixture does not serve ${path}` } });
   });
 
   await context.route('**/api/v1/wiki/**', async (route) => {
@@ -337,23 +293,18 @@ try {
     await route.fulfill(path.includes('/articles/') ? { status: 404, json: { error: 'not found' } } : { json: {} });
   });
 
-  const signIn = async (target) => {
-    await target.goto(origin, { timeout: 90_000 });
-    // Pages in the same browser context share the session cookie.
-    const prompt = target.locator('input[type="password"]');
-    const connected = target.getByText("Gateway 已连接");
-    await prompt.or(connected).first().waitFor({ timeout: 60_000 });
-    if (await prompt.isVisible()) {
-      await prompt.fill(TOKEN);
-      await target.locator('button[type="submit"]').click();
-    }
-    // The workbench mounts and remounts while the event stream connects;
-    // the status line only settles once it is up.
-    await connected.waitFor({ timeout: 90_000 });
+  const openWorkbench = async (target) => {
+    await target.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await target.locator('main[data-workbench]').waitFor();
   };
-  await signIn(page);
+  await openWorkbench(page);
 
-  // ── open the wiki workspace (scoped: the agent transcript also renders markdown) ──
+  await page.evaluate(async (sessionId) => {
+    const { openAcpSessionTab } = await import('/src/features/acp/acp-store.ts');
+    openAcpSessionTab(sessionId, 'Wiki research');
+  }, ACP_ID);
+  await page.locator(`[data-acp-session="${ACP_ID}"] [data-composer-input]`).waitFor();
+
   await page.evaluate(async () => {
     const { openWikiEntryEditor } = await import('/src/app/workbench/workbench-store.ts');
     openWikiEntryEditor('entry-1', { title: '番茄栽培', mode: 'read' });
@@ -361,21 +312,23 @@ try {
 
   const body = page.locator('section[aria-label="知识库"] .md.wiki-md');
   const action = page.locator('.wiki-selection-send');
-  const basket = page.getByRole('region', { name: '上下文篮子' });
+  const acpPane = page.locator(`[data-acp-session="${ACP_ID}"]`);
   const wikiTab = () => page.getByRole('tab', { name: '番茄栽培' }).first();
-  const agentTab = () => page.locator('[data-editor-group] [role="tab"][title="/root/alpha"]');
-  const chip = () => basket.getByRole('button', { name: /^知识 番茄栽培 · /});
+  const agentTab = () => page.getByRole('tab', { name: 'Wiki research' });
+  const chip = () => acpPane.getByRole('button', { name: /^番茄栽培 · / });
   const allocate = async () => {
     await page.getByRole('button', { name: /^上下文(?: \(\d+\))?$/ }).click();
     const tray = page.getByTestId('context-tray-popover');
     for (const row of await tray.getByRole('checkbox', { name: /^番茄栽培 · / }).all()) await row.check();
     assert.equal(await tray.getByRole('combobox').count(), 0);
     await tray.locator('[data-context-card]:has(input:checked)').first().dragTo(agentTab());
-  await tray.waitFor({ state: 'hidden' });
+    await tray.waitFor({ state: 'hidden' });
   };
   const attached = () => sends.flatMap(send =>
     JSON.parse(send.text.split('用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n')[1] ?? '[]'));
-  await page.getByRole('heading', { name: '番茄栽培' }).first().waitFor();
+  await body.first().waitFor().catch(async error => {
+    throw new Error(`Wiki article unavailable: ${errors.join('; ')}\n${(await page.locator('body').innerText()).slice(0, 750)}`, { cause: error });
+  });
   await body.locator('.md-citation').first().waitFor({ timeout: 10_000 });
   // Selects from the start of `start` to the end of `end` across block nodes.
   const select = (start, end) => body.evaluate(async (root, [first, last]) => {
@@ -411,7 +364,8 @@ try {
   await action.getByRole('button', { name: '加入中转站' }).click();
   await page.getByText(/已加入中转站/).first().waitFor({ timeout: 5_000 });
   await allocate();
-  await agentTab().waitFor({ timeout: 10_000 });
+  await agentTab().click();
+  await chip().first().waitFor();
   assert.equal(await chip().count(), 1, 'the passage is in the basket');
   assert.equal(await action.isVisible(), false, 'the action closes after sending');
   await page.mouse.click(5, 500);
@@ -450,13 +404,14 @@ try {
 
   // ── the references ride along with the next message ──
   await agentTab().click();
-  const composer = page.locator('[data-agent-workspace="/root/alpha"]').getByPlaceholder('输入消息…');
+  const composer = page.locator(`[data-acp-session="${ACP_ID}"] [data-composer-input]`);
   await composer.fill('结合这两段分析');
-  await page.getByRole('button', { name: '发送', exact: true }).click();
-  await page.waitForFunction(() => true);
-  for (let i = 0; i < 100 && sends.length === 0; i += 1) await page.waitForTimeout(100);
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith(`/acp/sessions/${ACP_ID}/prompt`)),
+    acpPane.getByRole('button', { name: '发送', exact: true }).click(),
+  ]);
   assert.equal(sends.length, 1, 'the message was sent');
-  assert.ok(decodeURIComponent(sends[0].path).includes('/root/alpha/messages'));
+  assert.equal(sends[0].path, `/api/v1/acp/sessions/${ACP_ID}/prompt`);
   const resources = attached();
   assert.equal(resources.length, 2, 'both passages are attached');
   assert.deepEqual(resources.map(resource => resource.kind), ['knowledge', 'knowledge']);
@@ -476,23 +431,24 @@ try {
   assert.deepEqual(JSON.parse(resources[0].id).slice(0, 1), ['entry-1']);
 
   // ── no active agent context: nothing is sent ──
-  state.agents = [];
-  state.contexts = {};
   const lone = await context.newPage();
   watch(lone);
-  await signIn(lone);
+  await openWorkbench(lone);
   await lone.evaluate(async () => {
     const { openWikiEntryEditor } = await import('/src/app/workbench/workbench-store.ts');
     openWikiEntryEditor('entry-1', { title: '番茄栽培', mode: 'read' });
   });
-  await lone.getByRole('heading', { name: '番茄栽培' }).first().waitFor();
+  const loneBody = lone.locator('section[aria-label="知识库"] .md.wiki-md').first();
+  await loneBody.getByText(/第一段结论见/).waitFor();
   const loneAction = lone.locator('.wiki-selection-send');
-  await lone.evaluate(async () => {
-    const root = document.querySelector('section[aria-label="知识库"] .md.wiki-md');
-    const node = document.createTreeWalker(root, NodeFilter.SHOW_TEXT).nextNode();
+  await loneBody.evaluate(async root => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode()) && !node.data.includes('第一段结论见')) {}
     const range = document.createRange();
-    range.setStart(node, 0);
-    range.setEnd(node, 4);
+    const start = node.data.indexOf('第一段结论见');
+    range.setStart(node, start);
+    range.setEnd(node, start + 4);
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);

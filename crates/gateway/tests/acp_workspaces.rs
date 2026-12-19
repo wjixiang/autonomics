@@ -8,7 +8,7 @@ use std::process::Command;
 
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
-use gateway::testing::start_mock_gateway;
+use gateway::testing::start_test_gateway;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -111,7 +111,7 @@ fn init_repo(repo: &Path) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workspaces_are_created_listed_and_changed_over_rest() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{}", daemon.addr),
@@ -221,7 +221,7 @@ async fn workspaces_are_created_listed_and_changed_over_rest() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{}", daemon.addr),
@@ -577,7 +577,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
 /// What the daemon's event stream says about a workspace change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workspace_changes_are_announced_on_the_event_stream() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{}", daemon.addr),
@@ -640,7 +640,7 @@ async fn workspace_changes_are_announced_on_the_event_stream() {
 /// with `git worktree remove`, leaving the repository itself untouched.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_worktree_is_derived_from_a_registered_repository() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{}", daemon.addr),
@@ -777,7 +777,7 @@ async fn a_worktree_is_derived_from_a_registered_repository() {
 /// request, `~` for the home directory, and a typed status for a bad path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn host_directories_are_listed_for_the_folder_browser() {
-    let daemon = start_mock_gateway("unused").await;
+    let daemon = start_test_gateway().await;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{}", daemon.addr),

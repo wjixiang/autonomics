@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::error::ToolError;
-use agentik_sdk::types::{ToolDefinition, ToolInput, ToolResult};
+use agentik_types::{ToolDefinition, ToolInput, ToolResult};
 
 /// One structured progress entry a tool pushes to its task's live-output
 /// channel. Unlike a flat text line, this carries machine-readable fields so
@@ -87,7 +87,7 @@ pub const MAX_PROGRESS_RECORDS: usize = 1000;
 
 /// Append-only, cap-bounded log of [`ProgressRecord`]s. Shared between the
 /// executing tool (writer, via [`ToolContext::emit`]) and the task entry
-/// (reader, via [`TaskEntry::output`](super::task_runtime::TaskEntry::output)).
+/// and the caller reading progress.
 ///
 /// When [`MAX_PROGRESS_RECORDS`] is reached the oldest record is evicted and
 /// `dropped` is incremented, so an observer can tell it is seeing a tail
@@ -190,46 +190,21 @@ impl Default for ProgressLog {
 
 /// Shared, cap-bounded log of [`ProgressRecord`]s backing a task's live output.
 /// Tools push via [`ToolContext::emit`]; observers read a snapshot via
-/// [`TaskEntry::output`](super::task_runtime::TaskEntry::output).
+/// the caller reading progress.
 pub type ProgressBuffer = Arc<Mutex<ProgressLog>>;
 
 /// Mutable, per-task metadata shared by the executing tool and observers.
 pub type TaskMetadata = Arc<Mutex<Value>>;
 
-/// Context-scoped state handed to tools via [`ToolContext::session`].
-///
-/// Wired by the session's `Toolset`; carries the backend session id and the
-/// session's plan handle. The `Arc<ArcSwap>` identity is stable for the
-/// session's lifetime — `Context::set_plan` stores in place — so a handle
-/// captured here always observes the session's current plan.
-#[derive(Clone)]
-pub struct ContextToolCtx {
-    pub session_id: uuid::Uuid,
-    pub plan: std::sync::Arc<arc_swap::ArcSwap<agentik_types::AgentPlan>>,
-}
-
 /// Per-invocation context handed to a tool's [`ToolFunction::execute_with_context`].
 ///
-/// Carries optional handles a tool may use to interact with its surrounding
-/// task infrastructure while it runs. `output` is a shared append-only
-/// [`ProgressBuffer`] mirroring the background-task entry's live-output
-/// channel, so a long-running tool can push structured progress that
-/// `view_task_status` surfaces. `session` carries session-scoped state (the
-/// session id and its plan handle) so session-aware tools like `update_plan`
-/// resolve the right conversation. Tools that don't care simply ignore the
-/// context (the default `execute_with_context` does so and delegates to
-/// [`ToolFunction::execute`]).
+/// Carries shared progress and metadata while a research tool runs.
 #[derive(Clone)]
 pub struct ToolContext {
     /// Live-output buffer. `None` when the toolset did not wire one (e.g. in
     /// tests); the tool must treat it as optional.
     pub output: Option<ProgressBuffer>,
     pub metadata: TaskMetadata,
-    /// Context-scoped state. `None` when the invocation is not bound to a
-    /// session (e.g. direct test calls); the tool must treat it as optional.
-    pub session: Option<ContextToolCtx>,
-    /// Dispatch for nested calls through the same session toolset.
-    pub invoker: Option<super::ToolInvoker>,
 }
 
 impl Default for ToolContext {
@@ -237,8 +212,6 @@ impl Default for ToolContext {
         Self {
             output: None,
             metadata: Arc::new(Mutex::new(Value::Null)),
-            session: None,
-            invoker: None,
         }
     }
 }
@@ -495,7 +468,7 @@ impl<T: ToolFunction + ?Sized> DynToolFunction for T {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentik_sdk::types::tools::ToolResultContent;
+    use agentik_types::tools::ToolResultContent;
     use async_trait::async_trait;
     use serde_json::json;
 

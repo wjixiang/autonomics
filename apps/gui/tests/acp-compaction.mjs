@@ -170,7 +170,6 @@ const mock = http.createServer((req, res) => {
   if (path === '/api/v1/bibliography/collections') return json([]);
   if (path === '/api/v1/providers') return json([]);
   if (path === '/api/v1/models') return json([]);
-  if (path === '/api/v1/model-groups') return json([]);
   if (path === '/api/v1/agents/stored') return json([]);
   if (path === '/api/v1/agents/history') return json([]);
   json({});

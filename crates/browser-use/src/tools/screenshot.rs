@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use agentik_core::tools::{ToolError, ToolFunction};
 use agentik_proc::tool;
-use agentik_sdk::types::{ToolResult, ToolResultBlock, ToolResultContent};
+use agentik_types::{ToolResult, ToolResultBlock, ToolResultContent};
 use async_trait::async_trait;
 
 use crate::browser::BrowserSession;
@@ -43,7 +43,7 @@ impl ToolFunction for ScreenshotTool {
         Ok(ToolResult {
             tool_use_id: String::new(),
             content: ToolResultContent::Blocks(vec![ToolResultBlock::Image {
-                source: agentik_sdk::types::ToolImageSource::Base64 {
+                source: agentik_types::ToolImageSource::Base64 {
                     media_type: "image/png".to_string(),
                     data: encoded,
                 },

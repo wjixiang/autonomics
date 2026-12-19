@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use agentik_core::tools::{ToolError, ToolFunction};
 use agentik_proc::tool;
-use agentik_sdk::types::ToolResult;
+use agentik_types::ToolResult;
 use async_trait::async_trait;
 
 use crate::browser::BrowserSession;

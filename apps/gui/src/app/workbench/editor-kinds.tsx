@@ -262,7 +262,7 @@ function AgentsWorkspaceBody() {
 function AgentEditorBody({ editor }: EditorContext) {
   const { t } = useTranslation("workbench");
   const path = String(editor.params.path ?? "");
-  return <div className="flex min-h-0 flex-1 flex-col">
+  return <div className="flex min-h-0 flex-1 flex-col" data-archive-path={path}>
     <header className="flex items-center gap-2 border-b px-4 py-2 text-sm">
       <span className="truncate" title={path}>{path}</span>
       <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("archive.readOnly")}</span>

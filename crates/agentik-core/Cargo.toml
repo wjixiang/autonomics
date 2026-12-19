@@ -3,7 +3,7 @@ name = "agentik-core"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "Domain-agnostic agent runtime. Plug in any AgentContext to specialize."
+description = "Tool registration and conversation archive storage"
 license.workspace = true
 
 [dependencies]
@@ -15,9 +15,7 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 uuid = { version = "1.12", features = ["v4", "serde"] }
-agentik-sdk = { path = "../agentik-sdk" }
 agentik-types = { path = "../agentik-types" }
-agentik-memory = { path = "../agentik-memory" }
 agentik-proc = { path = "../agentik-proc" }
 async-trait.workspace = true
 futures.workspace = true
@@ -27,15 +25,12 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 turso.workspace = true
 regex = "1"
-tokio-util = { version = "0.7", features = ["rt", "codec"] }
 arc-swap.workspace = true
 chrono = { workspace = true }
 schemars.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-# Enables `MessageStream::from_events` for mock-backed streaming tests.
-agentik-sdk = { path = "../agentik-sdk", features = ["test-util"] }
 
 [lints]
 workspace = true

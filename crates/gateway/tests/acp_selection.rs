@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gateway::testing::start_mock_gateway;
+use gateway::testing::start_test_gateway;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -32,7 +32,7 @@ const HARNESS: &str = r#"
 
 #[tokio::test]
 async fn selection_prompt_stores_history_and_never_queues_or_cancels_another_turn() {
-    let gateway = start_mock_gateway("unused").await;
+    let gateway = start_test_gateway().await;
     let base = format!("http://{}/api/v1/acp", gateway.addr);
     let auth = format!("Bearer {}", gateway.token);
     let http = reqwest::Client::new();
@@ -281,7 +281,7 @@ async fn claude_selection_profile_preserves_tool_allowlist_on_start_and_resume()
         axum::serve(listener, mock).await.unwrap();
     });
     let settings = tempfile::tempdir().unwrap();
-    let gateway = start_mock_gateway("unused").await;
+    let gateway = start_test_gateway().await;
     let base = format!("http://{}/api/v1/acp", gateway.addr);
     let auth = format!("Bearer {}", gateway.token);
     let http = reqwest::Client::new();
@@ -445,7 +445,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 while IFS= read -r line; do :; done
 "#;
 
-    let gateway = start_mock_gateway("unused").await;
+    let gateway = start_test_gateway().await;
     let base = format!("http://{}/api/v1/acp", gateway.addr);
     let http = reqwest::Client::new();
     let harness: Value = http

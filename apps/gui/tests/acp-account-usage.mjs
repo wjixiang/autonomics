@@ -177,12 +177,8 @@ try {
           agents: [],
           contexts: {},
           display_settings: { collapse_thinking: false, collapse_tool_calls: false, collapse_tool_results: false },
-          model_catalog: { providers: [], models: [], groups: [], active_model: null },
         },
       });
-    }
-    if (path === '/model-config') {
-      return route.fulfill({ json: { providers: [], models: [], groups: [], active_model: null } });
     }
     if (path === '/embedding-config') {
       return route.fulfill({
