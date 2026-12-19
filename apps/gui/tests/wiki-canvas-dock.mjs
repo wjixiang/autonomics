@@ -231,8 +231,9 @@ try {
   // 4. Drag an item from the vertical overflow list onto the canvas -> closes menu during drag & creates cell.
   await trigger.click();
   await menu.waitFor();
-  const agentBtn = menu.getByRole('button', { name: '添加Agent', exact: true });
-  const btnBox = await agentBtn.boundingBox();
+  const acpCount = entry.cells.filter(cell => cell.kind === 'acp').length;
+  const acpButton = menu.getByRole('button', { name: '添加ACP', exact: true });
+  const btnBox = await acpButton.boundingBox();
   const wrapBox = await wrapper.boundingBox();
   assert.ok(btnBox && wrapBox, 'expected bounding boxes for drag test');
   await page.mouse.move(btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2);
@@ -242,7 +243,7 @@ try {
   await menu.waitFor({ state: 'detached' });
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll('.wiki-canvas-node').length >= 3);
-  assert.ok(entry.cells.some((c) => c.kind === 'agent'), 'expected Agent cell to be created from vertical list drag');
+  assert.equal(entry.cells.filter(cell => cell.kind === 'acp').length, acpCount + 1);
 
   // 5. Very narrow width (~160px): collapses further (possibly down to 0-1 visible tools), centered menu stays in bounds.
   await setWrapperWidth(160);

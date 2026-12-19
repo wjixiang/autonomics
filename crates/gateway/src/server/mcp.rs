@@ -25,10 +25,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use acp::McpAccessMode;
-use agentik_core::tools::{
-    ProgressBuffer, ProgressLog, ToolContext, ToolRegistration, ToolRegistry,
-};
-use agentik_types::tools::{ToolInputSchema, ToolResult, ToolResultBlock, ToolResultContent};
 use arc_swap::ArcSwap;
 use autonomics_config::RuntimeMcpConfig;
 use axum::Router;
@@ -36,6 +32,10 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
+use research_tools::tools::{
+    ProgressBuffer, ProgressLog, ToolContext, ToolRegistration, ToolRegistry,
+};
+use research_tools::{ToolInputSchema, ToolResult, ToolResultBlock, ToolResultContent};
 use runtime::ResearchServices;
 use serde_json::{Value, json};
 use wiki::artifacts::ArtifactStore;
@@ -924,7 +924,7 @@ fn tool_result_to_mcp(result: ToolResult) -> Value {
             .map(|block| match block {
                 ToolResultBlock::Text { text } => json!({ "type": "text", "text": text }),
                 ToolResultBlock::Image {
-                    source: agentik_types::tools::ImageSource::Base64 { media_type, data },
+                    source: research_tools::ImageSource::Base64 { media_type, data },
                 } => json!({
                     "type": "image",
                     "data": data,

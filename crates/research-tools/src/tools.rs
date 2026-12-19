@@ -13,7 +13,7 @@ pub use function::{
 };
 pub use toolset::{ToolRegistration, ToolRegistry};
 
-pub use agentik_types::{
+pub use research_tools::{
     ToolChoice, ToolDefinition, ToolDefinitionBuilder, ToolResult, ToolResultContent, ToolUse,
     ToolValidationError,
 };

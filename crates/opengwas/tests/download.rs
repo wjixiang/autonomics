@@ -1,5 +1,5 @@
-use agentik_core::tools::ToolFunction;
 use opengwas::tools::download::{DownloadFilesInput, DownloadFilesTool};
+use research_tools::tools::ToolFunction;
 use std::sync::Arc;
 
 use local_fs::LocalStore;

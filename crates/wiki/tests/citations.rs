@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolFunction;
+use research_tools::tools::ToolFunction;
 use serde_json::{Value, json};
 use wiki::service::{WikiHandle, start};
 use wiki::storage::turso_wiki_storage::TursoWikiStorage;
@@ -13,9 +13,9 @@ async fn handle() -> Arc<WikiHandle> {
     Arc::new(start(storage))
 }
 
-fn json_of(result: agentik_types::tools::ToolResult) -> Value {
+fn json_of(result: research_tools::ToolResult) -> Value {
     match result.content {
-        agentik_types::tools::ToolResultContent::Json(v) => v,
+        research_tools::ToolResultContent::Json(v) => v,
         other => panic!("expected Json content, got {other:?}"),
     }
 }

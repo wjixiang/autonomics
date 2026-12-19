@@ -4,10 +4,7 @@
  * wiki search (BM25 full-text + tags) into one Orca-inspired surface:
  * - Inset rounded query bar with leading scope chips (`>`, `#`, `@`) and
  *   trailing `Tab`-triggered Filter popover (scope + wiki tags).
- * - A typed query searches four sources at once: client-side tabs/commands,
- *   server-side BM25 wiki entries, persisted agent identities
- *   (`GET /storage/agents?q=…`, scope chip `&`), and local library records
- *   (`POST /bib/search/v2`, scope chip `/`).
+ * - Search open tabs, commands, Wiki entries, literature, and ACP records.
  * - Custom multi-token matcher with inline highlight spans and `shouldFilter={false}`
  *   so client-side tabs/commands interleave smoothly with server-side BM25 wiki hits.
  * - Dynamic-height animated list with scrollbar-gutter alignment, uppercase micro
@@ -27,8 +24,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { gatewayRequest } from "@/gateway";
-import type { StoredAgent } from "@/types";
 import { getEntry, listEntries, searchEntries } from "@/features/wiki/wiki-api";
 import { createWikiEntry, openWikiCell, searchWikiCells, type WikiCellHit } from "@/features/wiki";
 import {
@@ -74,7 +69,6 @@ import {
 import {
   FooterKey,
   PaletteAcpRow,
-  PaletteAgentRow,
   PaletteCommandRow,
   PaletteCreateEntryRow,
   PaletteLiteratureRow,
@@ -85,7 +79,6 @@ import {
   PaletteTabRow,
   PaletteWikiRow,
   type PaletteAcpItem,
-  type PaletteAgentItem,
   type PaletteCommandItem,
   type PaletteLiteratureItem,
   type PaletteTabItem,
@@ -101,7 +94,6 @@ const CAP_COMMANDS_EMPTY = 5;
 const CAP_COMMANDS_QUERY = 8;
 const CAP_WIKI_EMPTY = 4;
 const CAP_WIKI_QUERY = 8;
-const CAP_AGENTS_QUERY = 4;
 const CAP_LITERATURE_EMPTY = 3;
 const CAP_LITERATURE_QUERY = 4;
 const CAP_ACP_EMPTY = 3;
@@ -118,14 +110,11 @@ function loadLiteratureFulltext(): boolean {
   }
 }
 
-const AGENT_SEARCH_LIMIT = 20;
-const AGENT_DEBOUNCE_MS = 200;
 
 type ExpandedSections = {
   tabs: boolean;
   commands: boolean;
   wiki: boolean;
-  agents: boolean;
   literature: boolean;
   acp: boolean;
 };
@@ -135,18 +124,16 @@ function isMacPlatform(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 }
 
-export function CommandPalette({ onOpenAgent }: { onOpenAgent: (agent: StoredAgent) => void }) {
+export function CommandPalette() {
   const palette = usePaletteState();
   if (!palette.open) return null;
-  return <CommandPaletteContent initialMode={palette.mode} onOpenAgent={onOpenAgent} />;
+  return <CommandPaletteContent initialMode={palette.mode} />;
 }
 
 function CommandPaletteContent({
   initialMode,
-  onOpenAgent,
 }: {
   initialMode: PaletteMode;
-  onOpenAgent: (agent: StoredAgent) => void;
 }) {
   const { t } = useTranslation(["workbench", "acp"]);
   const commands = useAllCommands();
@@ -162,7 +149,6 @@ function CommandPaletteContent({
     tabs: false,
     commands: false,
     wiki: false,
-    agents: false,
     literature: false,
     acp: false,
   });
@@ -178,10 +164,7 @@ function CommandPaletteContent({
   const [cellSearch, setCellSearch] = useState<{ key: string; results: WikiCellHit[]; more: boolean }>();
   const [cellsLoading, setCellsLoading] = useState(false);
 
-  // Agent async state: persisted identities matched server-side by `q`.
-  const [agentResults, setAgentResults] = useState<StoredAgent[] | null>(null);
-  const [agentsLoading, setAgentsLoading] = useState(false);
-  const agentRunIdRef = useRef(0);
+
 
   // Literature async state: local library records matched server-side by
   // `POST /bib/search/v2`. Stale replies are dropped by run id and their
@@ -359,40 +342,7 @@ function CommandPaletteContent({
     return () => window.clearTimeout(timer);
   }, [shouldSearchWiki, hasTextQuery, hasTagFilter, parsedQuery.text, effectiveTags]);
 
-  // Debounced identity search for the Agents section. Only text drives it:
-  // the server `q` is an ordered fuzzy match over the agent path, and wiki
-  // tags mean nothing here. Stale replies are dropped by run id.
-  const shouldSearchAgents = scope === "all" || scope === "agents";
-  useEffect(() => {
-    if (!shouldSearchAgents || !hasTextQuery) {
-      agentRunIdRef.current += 1;
-      setAgentsLoading(false);
-      setAgentResults(null);
-      return;
-    }
 
-    const runId = ++agentRunIdRef.current;
-    setAgentsLoading(true);
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const page: unknown = await gatewayRequest(
-            "GET",
-            `/storage/agents?q=${encodeURIComponent(parsedQuery.text)}&limit=${AGENT_SEARCH_LIMIT}`,
-          );
-          if (runId !== agentRunIdRef.current) return;
-          setAgentResults(Array.isArray(page) ? (page as StoredAgent[]) : []);
-        } catch {
-          if (runId !== agentRunIdRef.current) return;
-          setAgentResults([]);
-        } finally {
-          if (runId === agentRunIdRef.current) setAgentsLoading(false);
-        }
-      })();
-    }, AGENT_DEBOUNCE_MS);
-
-    return () => window.clearTimeout(timer);
-  }, [shouldSearchAgents, hasTextQuery, parsedQuery.text]);
 
   // Debounced local library search. No query lists the newest publications;
   // a typed query ranks by relevance. Wiki tags mean nothing to the library,
@@ -591,17 +541,7 @@ function CommandPaletteContent({
     }));
   }, [scope, hasTagFilter, hasTextQuery, literatureResults, parsedQuery.tokens]);
 
-  // Build Agent rows. In "all" scope a wiki tag filter narrows to entries,
-  // so agents step aside there; the agents scope always shows them.
-  const agentItems = useMemo<PaletteAgentItem[]>(() => {
-    if (!agentResults) return [];
-    if (scope === "all" && hasTagFilter) return [];
-    return agentResults.map((agent) => ({
-      id: `agent:${agent.id}`,
-      agent,
-      titleRanges: findHighlightRanges(agent.name, parsedQuery.tokens),
-    }));
-  }, [scope, hasTagFilter, agentResults, parsedQuery.tokens]);
+
 
   // Build ACP rows: sessions, workspaces, and harnesses from the shared ACP
   // stores. In "all" scope a wiki tag filter narrows to entries, so ACP steps
@@ -815,11 +755,7 @@ function CommandPaletteContent({
   const hiddenCommandsCount = commandItems.length - visibleCommands.length;
   const hiddenWikiCount = wikiItems.length - visibleWiki.length;
 
-  const visibleAgents = useMemo(() => {
-    if (scope === "agents" || expanded.agents) return agentItems;
-    return agentItems.slice(0, CAP_AGENTS_QUERY);
-  }, [scope, expanded.agents, agentItems]);
-  const hiddenAgentsCount = agentItems.length - visibleAgents.length;
+
 
   const visibleLiterature = useMemo(() => {
     if (scope === "literature" || expanded.literature) return literatureItems;
@@ -842,8 +778,6 @@ function CommandPaletteContent({
     if (hiddenTabsCount > 0) ids.push("more:tabs");
     for (const item of visibleCommands) ids.push(item.id);
     if (hiddenCommandsCount > 0) ids.push("more:commands");
-    for (const item of visibleAgents) ids.push(item.id);
-    if (hiddenAgentsCount > 0) ids.push("more:agents");
     for (const item of visibleAcp) ids.push(item.id);
     if (hiddenAcpCount > 0) ids.push("more:acp");
     if (createEntryTitle !== null) ids.push(CREATE_ENTRY_ID);
@@ -859,8 +793,6 @@ function CommandPaletteContent({
     hiddenTabsCount,
     visibleCommands,
     hiddenCommandsCount,
-    visibleAgents,
-    hiddenAgentsCount,
     visibleAcp,
     hiddenAcpCount,
     createEntryTitle,
@@ -910,7 +842,7 @@ function CommandPaletteContent({
   }, [showTabDigitShortcuts, isMac, visibleTabs, runAndClose]);
 
   const handleQueryChange = (next: string) => {
-    // Prefix scope triggers (`>`, `#`, `@`, `&`, `/`) at the start of an empty query in "all" mode.
+    // Prefix scope triggers (`>`, `#`, `@`, `/`) at the start of an empty query in "all" mode.
     if (scope === "all" && query === "" && next.length === 1) {
       if (next === ">") {
         setScope("commands");
@@ -919,11 +851,6 @@ function CommandPaletteContent({
       }
       if (next === "#") {
         setScope("wiki");
-        setQuery("");
-        return;
-      }
-      if (next === "&") {
-        setScope("agents");
         setQuery("");
         return;
       }
@@ -974,13 +901,12 @@ function CommandPaletteContent({
   const totalMatches =
     tabItems.length +
     commandItems.length +
-    agentItems.length +
     acpItems.length +
     wikiItems.length +
     cellResults.length +
     literatureItems.length +
     (createEntryTitle !== null ? 1 : 0);
-  const isSearching = wikiLoading || cellsLoading || agentsLoading || literatureLoading;
+  const isSearching = wikiLoading || cellsLoading || literatureLoading;
   const showWikiSkeleton =
     (((scope === "wiki" || (scope === "all" && hasTagFilter)) &&
       (wikiLoading || (!recentLoaded && isQueryEmpty)) &&
@@ -990,7 +916,6 @@ function CommandPaletteContent({
   const hasAnyRows =
     visibleTabs.length > 0 ||
     visibleCommands.length > 0 ||
-    visibleAgents.length > 0 ||
     visibleAcp.length > 0 ||
     visibleWiki.length > 0 ||
     cellResults.length > 0 ||
@@ -1002,8 +927,6 @@ function CommandPaletteContent({
       ? t("palette.placeholderCommands")
       : scope === "wiki"
         ? t("palette.placeholderWiki")
-        : scope === "agents"
-          ? t("palette.placeholderAgents")
           : scope === "tabs"
           ? t("palette.placeholderTabs")
           : scope === "literature"
@@ -1017,8 +940,6 @@ function CommandPaletteContent({
       ? t("palette.scopes.commands")
       : scope === "wiki"
         ? t("palette.scopes.wiki")
-        : scope === "agents"
-          ? t("palette.scopes.agents")
           : scope === "tabs"
             ? t("palette.scopes.tabs")
             : scope === "literature"
@@ -1125,7 +1046,6 @@ function CommandPaletteContent({
                     setExpanded({
                       tabs: false,
                       commands: false,
-                      agents: false,
                       acp: false,
                       wiki: false,
                       literature: false,
@@ -1161,8 +1081,6 @@ function CommandPaletteContent({
                       ? t("palette.emptyTabs")
                       : scope === "commands"
                         ? t("palette.emptyCommands")
-                        : scope === "agents"
-                          ? t("palette.emptyAgents")
                           : scope === "literature"
                             ? t("palette.emptyLiterature")
                             : scope === "acp"
@@ -1227,32 +1145,6 @@ function CommandPaletteContent({
                         label={t("palette.moreCommands", { count: hiddenCommandsCount })}
                         onSelect={() => {
                           setExpanded((prev) => ({ ...prev, commands: true }));
-                          focusInput();
-                        }}
-                      />
-                    ) : null}
-                  </>
-                ) : null}
-
-                {visibleAgents.length > 0 ? (
-                  <>
-                    <PaletteSectionHeader
-                      label={t("palette.sections.agents")}
-                      count={agentItems.length}
-                    />
-                    {visibleAgents.map((item) => (
-                      <PaletteAgentRow
-                        key={item.id}
-                        item={item}
-                        onSelect={() => runAndClose(() => onOpenAgent(item.agent))}
-                      />
-                    ))}
-                    {hiddenAgentsCount > 0 ? (
-                      <PaletteSeeMoreRow
-                        value="more:agents"
-                        label={t("palette.moreAgents", { count: hiddenAgentsCount })}
-                        onSelect={() => {
-                          setExpanded((prev) => ({ ...prev, agents: true }));
                           focusInput();
                         }}
                       />
@@ -1398,10 +1290,8 @@ function CommandPaletteContent({
             className="hidden md:flex items-center justify-between gap-3 border-t border-border/60 py-2.5 pl-[22px] pr-[calc(22px+var(--palette-scrollbar-gutter,0px))] text-[10px] text-muted-foreground/85"
           >
             <span className="hidden truncate tabular-nums @[460px]/palette:inline">
-              {literatureLoading && !wikiLoading && !agentsLoading
+              {literatureLoading && !wikiLoading
                 ? t("palette.searchingLiterature")
-                : agentsLoading && !wikiLoading
-                ? t("palette.searchingAgents")
                 : wikiLoading
                 ? t("palette.searchingWiki")
                 : t("palette.resultSummary", { count: totalMatches })}
@@ -1438,10 +1328,7 @@ function CommandPaletteContent({
                     <FooterKey>#</FooterKey>
                     <span>{t("palette.footer.wiki")}</span>
                   </span>
-                  <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
-                    <FooterKey>&</FooterKey>
-                    <span>{t("palette.footer.agents")}</span>
-                  </span>
+
                   <span className="hidden items-center gap-[3px] whitespace-nowrap @[520px]/palette:inline-flex">
                     <FooterKey>/</FooterKey>
                     <span>{t("palette.footer.literature")}</span>

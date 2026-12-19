@@ -1,4 +1,4 @@
-# autonomics / agentik
+# Autonomics
 
 [English](README.md) | [中文](README_zh.md)
 
@@ -26,8 +26,6 @@ Headless CLI ──────┴─ REST/SSE ── Gateway ─── ACP ─�
                                      └─ Managed skills, MCP ◄─┘
 ```
 
-Previous built-in conversations are available in the read-only conversation archive, including older Wiki conversation cards.
-
 ## Managed skills
 
 Use Settings → Skills to install bundled skills or take over scanned external skills. Harnesses share the managed copy through symbolic links.
@@ -53,7 +51,7 @@ autonomics/
 │   ├── bib-connector/            Browser connector for the bibliography
 │   └── vscode-bridge/            Editor bridge for ACP clients
 ├── crates/
-│   ├── agentik-*/                Conversation archive, tool types, and proc macros
+│   ├── research-tools/           Research tool schemas and registration
 │   ├── gateway/, headless/       Resident daemon and headless CLI execution
 │   ├── api-server/               Versioned HTTP API
 │   ├── runtime/                  Shared research services and the gateway configuration
@@ -148,7 +146,7 @@ The API also exposes ACP sessions (`/api/v1/acp/sessions`), the SSE event stream
 cargo test --workspace --no-run
 
 # Focused test loops.
-cargo test -p agentik-core
+cargo test -p research-tools
 cargo test -p runtime
 cargo test -p gateway
 cargo test -p api-server

@@ -17,7 +17,6 @@ export type AttachmentBody = { entry_id: string; attachment_id: string; filename
 
 /** An agent cell references an existing agent in `agent.db` (handle only) plus
  *  its server-synced plain-text transcript for wiki search projection. */
-export type AgentBody = { agent_id: string; agent_path: string; transcript?: string };
 
 /** An acp cell references a session of an external ACP harness in `acp.db`
  *  plus its server-synced plain-text transcript for wiki search projection. */
@@ -53,7 +52,7 @@ export const CELL_KINDS: CellKindDef[] = [
   { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "excalidraw", label: "绘图", description: "用 Excalidraw 绘制流程图、架构图与示意图。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "quiz", label: "题目", description: "一道 MedQuiz 格式的题目，可作答并判分。", emptyBody: () => null },
-  { name: "agent", label: "对话归档", description: "引用一段已归档的对话。", insertable: false, emptyBody: () => ({ agent_id: "", agent_path: "" }) },
+  { name: "agent", label: "旧会话", description: "原会话已不可用。", insertable: false, emptyBody: () => ({ agent_id: "", agent_path: "" }) },
   { name: "acp", label: "ACP", description: "引用一个外部 ACP Harness 会话（Claude Code、Codex 等），编辑模式下可直接继续对话。", emptyBody: () => ({ session_id: "", title: "", harness_id: "", harness_name: "" }) },
 ];
 
@@ -111,18 +110,6 @@ export function groupOf(cell: { kind: string; body: unknown }): GroupBody {
   return { label: typeof body.label === "string" ? body.label : "" };
 }
 
-export function agentOf(cell: { kind: string; body: unknown }): AgentBody | null {
-  if (cell.kind !== "agent") return null;
-  const body = (cell.body ?? {}) as Partial<AgentBody>;
-  const agentId = (body.agent_id ?? "").trim();
-  const agentPath = (body.agent_path ?? "").trim();
-  if (!agentId && !agentPath) return null;
-  return {
-    agent_id: agentId,
-    agent_path: agentPath,
-    transcript: typeof body.transcript === "string" ? body.transcript : undefined,
-  };
-}
 
 /** The session handle an acp cell references; `null` while unbound. */
 export function acpOf(cell: { kind: string; body: unknown }): AcpBody | null {

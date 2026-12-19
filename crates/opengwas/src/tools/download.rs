@@ -3,11 +3,11 @@ use std::sync::Arc;
 use super::json_err;
 use crate::format::format_download;
 use crate::{OpengwasClient, types::GwasInfoFilesRequest};
-use agentik_core::tools::{ExecutionMode, ProgressRecord, ToolContext, ToolError, ToolFunction};
-use agentik_proc::tool;
-use agentik_types::ToolResult as AgentToolResult;
 use async_trait::async_trait;
 use local_fs::LocalStore;
+use research_tools::ToolResult as AgentToolResult;
+use research_tools::tool;
+use research_tools::tools::{ExecutionMode, ProgressRecord, ToolContext, ToolError, ToolFunction};
 use serde_json::Value;
 
 #[tool(

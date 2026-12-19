@@ -1124,7 +1124,7 @@ mod tests {
             eprintln!("set BROWSER_USE_E2E=1 to run; skipping");
             return;
         }
-        use agentik_core::tools::ToolFunction;
+        use research_tools::tools::ToolFunction;
         let session = crate::BrowserSession::launch(BrowserOptions::default())
             .await
             .unwrap();
@@ -1234,7 +1234,7 @@ mod tests {
         use std::sync::atomic::AtomicBool;
         use std::time::Duration;
 
-        use agentik_core::tools::ToolFunction;
+        use research_tools::tools::ToolFunction;
 
         if std::env::var("BROWSER_USE_E2E").is_err() {
             eprintln!("set BROWSER_USE_E2E=1 to run; skipping");

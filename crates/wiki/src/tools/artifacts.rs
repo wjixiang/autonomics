@@ -1,7 +1,7 @@
-use agentik_core::tools::{ToolError, ToolFunction, ToolRegistration};
-use agentik_proc::tool;
-use agentik_types::tools::ToolResult;
 use async_trait::async_trait;
+use research_tools::ToolResult;
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction, ToolRegistration};
 use serde_json::json;
 
 use crate::artifacts::{ArtifactStore, NewArtifact};

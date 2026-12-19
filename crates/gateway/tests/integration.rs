@@ -9,91 +9,6 @@ use gateway::client::{EventPump, GatewayClient};
 use gateway::testing::{TEST_TIMEOUT, start_test_gateway};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn context_hydration_uses_bound_session_without_activating_dormant_agent() {
-    use agentik_core::storage::AgentRecord;
-    use agentik_types::AgentMessageExt;
-    use uuid::Uuid;
-
-    let daemon = start_test_gateway().await;
-    let client = daemon.client();
-    let storage = daemon.infra.storage.as_ref();
-    let id = Uuid::new_v4();
-    let path = "/root/parent/methylation_method";
-    storage
-        .upsert_agent(AgentRecord {
-            id,
-            name: path.into(),
-            config_json: serde_json::json!({}),
-            created_at: 1,
-            last_active: 1,
-        })
-        .await
-        .unwrap();
-    let bound = Uuid::new_v4();
-    storage.start_session(id, bound).await.unwrap();
-    storage
-        .append_message(
-            bound,
-            &agentik_types::messages::Message::user("bound conversation"),
-        )
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(2)).await;
-    let newer = Uuid::new_v4();
-    storage.start_session(id, newer).await.unwrap();
-    storage
-        .append_message(
-            newer,
-            &agentik_types::messages::Message::user("unrelated newer conversation"),
-        )
-        .await
-        .unwrap();
-    storage.bind_agent_context(id, bound).await.unwrap();
-
-    // The read-only archive uses the stored context binding.
-    let context = client.list_contexts(path).await.unwrap();
-    assert_eq!(context.agent_id, id);
-    assert_eq!(context.context.unwrap().id, bound);
-    let messages = client.session_history(id, bound).await.unwrap();
-    assert_eq!(messages.len(), 1);
-    assert!(
-        serde_json::to_string(&messages)
-            .unwrap()
-            .contains("bound conversation")
-    );
-    let found = client
-        .search_storage_agents("methylation_method", 100)
-        .await
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].id, id);
-
-    let empty_id = Uuid::new_v4();
-    storage
-        .upsert_agent(AgentRecord {
-            id: empty_id,
-            name: "/root/empty".into(),
-            config_json: serde_json::json!({}),
-            created_at: 2,
-            last_active: 2,
-        })
-        .await
-        .unwrap();
-    let empty = client.list_contexts("/root/empty").await.unwrap();
-    assert_eq!(empty.agent_id, empty_id);
-    assert!(empty.context.is_none());
-    assert_eq!(
-        client
-            .list_contexts("/root/missing")
-            .await
-            .unwrap_err()
-            .status(),
-        Some(404)
-    );
-    daemon.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bearer_token_gates_the_api() {
     let gateway_daemon = start_test_gateway().await;
 
@@ -231,11 +146,6 @@ async fn swagger_docs_expose_the_gateway_api() {
     let expected_paths = [
         "/api/v1/gateway/status",
         "/api/v1/state",
-        "/api/v1/agents/{name}/context",
-        "/api/v1/agents/{agent_id}/sessions/{session_id}/history",
-        "/api/v1/agents/{agent_id}/sessions/{session_id}/plan",
-        "/api/v1/storage/agents",
-        "/api/v1/storage/agents/{id}/sessions",
         "/api/v1/acp/sessions",
         "/api/v1/embedding-config",
         "/api/v1/settings",
@@ -254,6 +164,8 @@ async fn swagger_docs_expose_the_gateway_api() {
             .keys()
             .all(|path| !path.starts_with("/api/v1/skills")
                 && !path.starts_with("/api/v1/model-config")
+                && !path.starts_with("/api/v1/storage/agents")
+                && !path.starts_with("/api/v1/agents/")
                 && !matches!(
                     path.as_str(),
                     "/api/v1/profiles" | "/api/v1/agents" | "/api/v1/selection/rewrite"

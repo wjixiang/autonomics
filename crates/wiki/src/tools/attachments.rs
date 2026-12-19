@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use agentik_core::tools::{ToolError, ToolFunction};
-use agentik_proc::tool;
-use agentik_types::tools::ToolResult;
 use async_trait::async_trait;
 use base64::Engine as _;
+use research_tools::ToolResult;
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction};
 use serde_json::json;
 
 use super::{resolve_entry, tool_err};

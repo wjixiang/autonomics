@@ -30,7 +30,7 @@ use crate::dialect::{
 use crate::error::{AcpError, Result};
 use crate::instructions::{
     InstructionsInput, InstructionsLaunch, antigravity_takes_system_prompt, cursor_opening_rule,
-    deliver_instructions, session_open_meta,
+    deliver_instructions, instructions_delivery_for, session_open_meta,
 };
 use crate::mcp::antigravity::{agy_auth_route, diagnose_before_resume, record_agy_cursor};
 use crate::mcp::credentials::CredentialVault;
@@ -2823,7 +2823,9 @@ impl AcpManager {
 
     async fn prepare_wire_text(live: &LiveSession, text: &str) -> String {
         // Leave standalone commands intact and keep the prefix for the next task.
-        if command_only_prompt(text).is_some() || crate::dialect::is_compact_prompt(text) {
+        if !live.selection_only
+            && (command_only_prompt(text).is_some() || crate::dialect::is_compact_prompt(text))
+        {
             return text.to_owned();
         }
         // Build wire prompt text: consume one-shot standing instructions /
@@ -4995,6 +4997,7 @@ impl AcpManager {
             &[]
         };
         let linked_section = linked_skills_section(&linked_projects, unloaded);
+        let mut prompt_prefix: Option<String> = None;
         let mut combined_instructions = citation_skill.map_or_else(String::new, |skill| {
             format!(
                 "Read and follow the installed Autonomics evidence skill (version {}) at {:?} using your harness file reader.",
@@ -5007,10 +5010,17 @@ impl AcpManager {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if !combined_instructions.is_empty() {
-                combined_instructions.push_str("\n\n");
+            // A persistent workspace file can also be read by existing chats.
+            if standing == DEFAULT_SKILL_INSTRUCTIONS
+                && instructions_delivery_for(preset).is_some_and(|delivery| delivery.in_workspace)
+            {
+                prompt_prefix = Some(standing.to_owned());
+            } else {
+                if !combined_instructions.is_empty() {
+                    combined_instructions.push_str("\n\n");
+                }
+                combined_instructions.push_str(standing);
             }
-            combined_instructions.push_str(standing);
         }
         if let Some(section) = &linked_section {
             if !combined_instructions.is_empty() {
@@ -5021,7 +5031,6 @@ impl AcpManager {
 
         // 0c. Standing instructions delivery (native channel or prompt fallback).
         let mut instructions_launch: Option<InstructionsLaunch> = None;
-        let mut prompt_prefix: Option<String> = None;
         if !combined_instructions.is_empty() {
             let instr_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
             match deliver_instructions(
@@ -9929,7 +9938,7 @@ while IFS= read -r line; do
         *'"method":"session/prompt"'*)
             id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             case "$line" in
-                *'/compact'*)
+                *'"text":"/compact"'*)
                     # Emit stale pre-compaction usage (should be dropped on antigravity)
                     printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-cmp","update":{"sessionUpdate":"usage_update","used":99999,"size":100000}}}\n'
                     # Emit noisy thought + OMP-style token completion reply (absorbed into compaction row)

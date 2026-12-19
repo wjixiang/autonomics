@@ -1,5 +1,7 @@
 //! Gateway for ACP sessions and research services.
 
+mod supervise;
+
 pub mod client;
 pub mod daemon;
 pub mod hub;

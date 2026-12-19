@@ -6,7 +6,7 @@ use utoipa::{Modify, OpenApi};
 use super::{
     acp as acp_routes, acp_git as acp_git_routes, acp_mcp_skills, acp_native, acp_runners,
     acp_usage as acp_usage_routes, acp_versions, acp_workspaces as acp_workspace_routes, config,
-    context, embedding, events, hydration, lifecycle, settings, storage,
+    embedding, events, hydration, lifecycle, settings,
 };
 use crate::proto::*;
 
@@ -21,11 +21,11 @@ use crate::proto::*;
         lifecycle::gateway_status,
         hydration::get_state,
         events::get_events,
-        context::request_context_list,
-        storage::list_storage_agents,
-        storage::list_stored_sessions,
-        storage::get_history,
-        storage::get_plan,
+
+
+
+
+
         embedding::get_embedding_config,
         embedding::put_embedding_config,
         settings::get_settings,
@@ -142,7 +142,7 @@ use crate::proto::*;
     components(schemas(
         GatewayStatus,
         GatewaySnapshot,
-        StoredSession,
+
         EmbeddingConfigView,
         SaveEmbeddingConfigRequest,
         SettingsMap,
@@ -272,8 +272,8 @@ use crate::proto::*;
         (name = "gateway", description = "Daemon lifecycle and health"),
         (name = "acp", description = "Independent external ACP harnesses and interactive sessions"),
         (name = "hydration", description = "Frontend state bootstrap and SSE"),
-        (name = "context", description = "Archived session context"),
-        (name = "storage", description = "Archived conversations and session history"),
+
+
         (name = "embedding", description = "Embedding configuration for research data"),
         (name = "settings", description = "Display settings"),
     ),

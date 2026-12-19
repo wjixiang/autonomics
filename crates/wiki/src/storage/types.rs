@@ -268,25 +268,6 @@ pub trait WikiEntryStorage: Send + Sync {
         let _ = (entry, cells);
         Err(Error::Unknown("this storage has no cells".into()))
     }
-    /// Returns true if any live entry has an `agent` cell referencing the
-    /// given `agent_id` (or an unbound-id cell matching `agent_path`).
-    async fn has_agent_cells(&self, agent_id: &str, agent_path: Option<&str>) -> Result<bool> {
-        let _ = (agent_id, agent_path);
-        Ok(false)
-    }
-    /// Sync the handle path and plain-text transcript of every `agent` cell
-    /// referencing `agent_id` across live entries, re-projecting
-    /// `entries.content` and re-indexing search/links without bumping `mtime`
-    /// or appending version snapshots. Returns updated entry IDs.
-    async fn sync_agent_cells(
-        &self,
-        agent_id: &str,
-        agent_path: Option<&str>,
-        transcript: &str,
-    ) -> Result<Vec<String>> {
-        let _ = (agent_id, agent_path, transcript);
-        Ok(Vec::new())
-    }
     /// Returns true if any live entry has an `acp` cell referencing the
     /// given ACP `session_id`.
     async fn has_acp_cells(&self, session_id: &str) -> Result<bool> {
@@ -294,8 +275,7 @@ pub trait WikiEntryStorage: Send + Sync {
         Ok(false)
     }
     /// Refresh the title, harness and plain-text transcript of every `acp`
-    /// cell referencing `session_id`, with the same projection/search rules
-    /// as [`WikiEntryStorage::sync_agent_cells`].
+    /// cell referencing `session_id` and update entry search and links.
     async fn sync_acp_cells(
         &self,
         session_id: &str,

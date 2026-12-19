@@ -22,7 +22,6 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useContextBasket } from "@/features/context";
-import { leafName } from "@/features/agent";
 import { extractWikiTargets, useWikiMarkdown } from "./markdown";
 import { WikiVisualBlocks } from "./demo-blocks";
 import { useWikiImages } from "./wiki-images";
@@ -33,7 +32,6 @@ import { openContentLink } from "./external-links";
 import { ArtifactList, useArtifacts } from "./artifacts";
 import {
   acpOf,
-  agentOf,
   attachmentOf,
   groupOf,
   planOf,
@@ -99,10 +97,7 @@ export function cellSummary(cell: WikiCell): string {
     const q = quizOf(cell);
     return q ? previewOf(q.question ?? q.mainQuestion ?? q._id, "题目") : "空题目";
   }
-  if (cell.kind === "agent") {
-    const a = agentOf(cell);
-    return a ? `Agent · ${leafName(a.agent_path) || a.agent_path || a.agent_id}` : "空 Agent";
-  }
+  if (cell.kind === "agent") return "旧会话已停用";
   if (cell.kind === "acp") {
     const a = acpOf(cell);
     if (!a) return "空 ACP 会话";

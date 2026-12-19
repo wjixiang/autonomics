@@ -57,7 +57,7 @@ pub use versions::{WikiVersionsInput, WikiVersionsTool};
 
 use std::sync::Arc;
 
-use agentik_core::tools::{ToolError, ToolRegistration};
+use research_tools::tools::{ToolError, ToolRegistration};
 use serde_json::json;
 
 use crate::cells::{CellBody, CellInput, CellLayout, encode_json};

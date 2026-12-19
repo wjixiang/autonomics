@@ -41,8 +41,6 @@
     "test:agent-turn-diff": "node tests/agent-turn-diff.mjs",
     "test:composer-slash": "node tests/composer-slash-commands.mjs",
     "test:acp-compaction": "node tests/acp-compaction.mjs",
-    "test:agent-history-window": "node tests/agent-history-window.mjs",
-    "test:agent-rail": "node tests/agent-transcript-rail.mjs",
     "test:bib-workflow": "node tests/bibliography-workflow.mjs",
     "test:workbench": "node tests/acp-only-workbench.mjs",
     "test:context-draft": "node tests/context-draft.mjs",

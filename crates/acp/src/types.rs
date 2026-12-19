@@ -887,6 +887,8 @@ pub struct CreateSessionRequest {
     pub wiki_entry_id: Option<String>,
     #[serde(default)]
     pub linked_skill_roots: Vec<String>,
+    /// Standard sessions use the default skill guidance when this and the
+    /// workspace's instructions are unset. An empty string suppresses the default.
     #[serde(default)]
     pub standing_instructions: Option<String>,
     /// Open the session in this workspace. Its directory becomes the working

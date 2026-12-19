@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use agentik_core::tools::ToolFunction;
+use research_tools::tools::ToolFunction;
 
 use string_sdk::StringDbClient;
 use string_sdk::tools::{NetworkImageTool, NetworkSummaryTool, ResolveIdentifiersTool};

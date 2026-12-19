@@ -39,9 +39,7 @@ crossref = { path = "../crossref" }
 semantic-scholar = { path = "../semantic-scholar" }
 
 # Agent tools
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-types = { path = "../agentik-types" }
+research-tools = { path = "../research-tools" }
 schemars.workspace = true
 sha2 = "0.10"
 md-5 = "0.11"

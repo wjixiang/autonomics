@@ -16,8 +16,8 @@ pub mod download;
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
 use local_fs::LocalStore;
+use research_tools::tools::ToolRegistration;
 
 pub(crate) use self::helpers::json_err;
 use crate::OpengwasClient;
@@ -27,7 +27,7 @@ use crate::OpengwasClient;
 // ---------------------------------------------------------------------------
 
 mod helpers {
-    use agentik_core::tools::ToolError;
+    use research_tools::tools::ToolError;
 
     use crate::error::OpengwasError;
 
@@ -51,7 +51,7 @@ pub fn opengwas_registrations(
     client: Arc<OpengwasClient>,
     storage: Arc<LocalStore>,
 ) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     vec![R::from(download::DownloadFilesTool::new(client, storage))]
 }
 

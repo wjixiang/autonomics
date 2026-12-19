@@ -1,4 +1,4 @@
-# autonomics / agentik
+# Autonomics
 
 [English](README.md) | [中文](README_zh.md)
 
@@ -21,8 +21,6 @@ Autonomics 是面向生物医学研究的工作台，集成文献检索、文献
                                   ├─ Wiki、文献库           │
                                   └─ 托管技能、MCP ◄────────┘
 ```
-
-以前的内置对话与 Wiki 对话卡片可通过只读归档查看。
 
 ## 托管技能
 
@@ -49,7 +47,7 @@ autonomics/
 │   ├── bib-connector/            文献库的浏览器连接器
 │   └── vscode-bridge/            面向 ACP 客户端的编辑器桥接
 ├── crates/
-│   ├── agentik-*/                对话归档、工具类型和过程宏
+│   ├── research-tools/           科研工具 schema 和注册
 │   ├── gateway/, headless/       常驻守护进程与无头 CLI 执行
 │   ├── api-server/               版本化 HTTP API
 │   ├── runtime/                  共享研究服务和网关配置
@@ -144,7 +142,7 @@ API 还提供ACP 会话（`/api/v1/acp/sessions`）、SSE 事件流（`/api/v1/e
 cargo test --workspace --no-run
 
 # 聚焦测试循环。
-cargo test -p agentik-core
+cargo test -p research-tools
 cargo test -p runtime
 cargo test -p gateway
 cargo test -p api-server

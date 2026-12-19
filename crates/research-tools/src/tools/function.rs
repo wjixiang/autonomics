@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::error::ToolError;
-use agentik_types::{ToolDefinition, ToolInput, ToolResult};
+use research_tools::{ToolDefinition, ToolInput, ToolResult};
 
 /// One structured progress entry a tool pushes to its task's live-output
 /// channel. Unlike a flat text line, this carries machine-readable fields so
@@ -468,11 +468,11 @@ impl<T: ToolFunction + ?Sized> DynToolFunction for T {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentik_types::tools::ToolResultContent;
     use async_trait::async_trait;
+    use research_tools::ToolResultContent;
     use serde_json::json;
 
-    use agentik_proc::tool;
+    use research_tools::tool;
 
     #[tool(name = "echo", description = "Echo test tool")]
     struct EchoInput {

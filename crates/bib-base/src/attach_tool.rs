@@ -2,11 +2,11 @@
 use local_fs::LocalFsError;
 use std::sync::Arc;
 
-use agentik_core::tools::{ToolError, ToolFunction};
-use agentik_proc::tool;
-use agentik_types::ToolResult;
 use async_trait::async_trait;
 use bib_types::{ExtractStatus, FileFormat, FullText, FullTextSource};
+use research_tools::ToolResult;
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction};
 
 use crate::{
     BibShared, Error,

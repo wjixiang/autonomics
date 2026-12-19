@@ -12,8 +12,7 @@ use super::auth::{self, AuthContext, bearer_or_session};
 use super::docs::ApiDoc;
 use super::state::GatewayState;
 use super::{
-    acp, config, context, datalake, embedding, events, gui, hydration, lifecycle, mcp_relay,
-    settings, storage,
+    acp, config, datalake, embedding, events, gui, hydration, lifecycle, mcp_relay, settings,
 };
 
 /// Build the gateway API router. Routes are relative and mounted by the
@@ -32,21 +31,6 @@ pub fn api_router(state: GatewayState) -> Router {
         // ── hydration ──
         .route("/state", get(hydration::get_state))
         .route("/events", get(events::get_events))
-        // ── archive (persisted agents / history / plans) ──
-        .route("/agents/{name}/context", get(context::request_context_list))
-        .route("/storage/agents", get(storage::list_storage_agents))
-        .route(
-            "/storage/agents/{id}/sessions",
-            get(storage::list_stored_sessions),
-        )
-        .route(
-            "/agents/{agent_id}/sessions/{session_id}/history",
-            get(storage::get_history),
-        )
-        .route(
-            "/agents/{agent_id}/sessions/{session_id}/plan",
-            get(storage::get_plan),
-        )
         .route(
             "/embedding-config",
             get(embedding::get_embedding_config).put(embedding::put_embedding_config),

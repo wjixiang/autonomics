@@ -5,8 +5,7 @@
 工具实现 `ToolFunction` 并关联一个强类型的 `Input`。框架在调用 `run` 之前将 LLM 的 JSON 反序列化为 `Input`，因此工具体无需处理 `serde_json::Value` 管道。
 
 ```rust
-#[derive(Deserialize, agentik_proc::ToolInput)]
-#[tool(name = "get_weather", description = "Current weather for a city")]
+#[research_tools::tool(name = "get_weather", description = "Current weather for a city")]
 struct WeatherInput {
     #[desc = "City name"]
     city: String,

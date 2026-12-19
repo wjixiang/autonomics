@@ -34,7 +34,7 @@
 //! // pass `tools` to Agent::builder().with_tools(tools)
 //! ```
 //!
-//! [`ToolFunction`]: agentik_core::tools::ToolFunction
+//! [`ToolFunction`]: research_tools::tools::ToolFunction
 
 pub mod associations;
 pub mod client;

@@ -41,7 +41,6 @@ import "./static-commands";
 import {
   getGroup,
   getWorkbenchState,
-  openAgentEditor,
   openBrowserTab,
   setPanelHeight,
   setPanelVisible,
@@ -195,9 +194,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
           )}
 
           <NewAcpSessionDialog open={spawnOpen} onOpenChange={setSpawnOpen} />
-          <CommandPalette
-            onOpenAgent={(agent) => openAgentEditor(agent.name)}
-          />
+          <CommandPalette />
         </main>
     </WorkbenchRuntimeContext.Provider>
   );

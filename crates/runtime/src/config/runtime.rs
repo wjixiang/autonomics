@@ -37,9 +37,6 @@ pub struct RuntimeConfig {
     /// Path to the application configuration database.
     pub app_db_path: PathBuf,
 
-    /// Path to the conversation archive (Turso/SQLite).
-    pub agent_db: PathBuf,
-
     /// Path to the wiki knowledge database (Turso/SQLite).
     #[serde(default = "default_wiki_db_path")]
     pub wiki_db_path: PathBuf,
@@ -181,10 +178,6 @@ impl RuntimeConfig {
             .typed()
             .unwrap_or_default();
 
-        let agent_db = base
-            .and_then(|b| b.agent_db.clone())
-            .unwrap_or_else(|| state_dir.join(DEFAULT_AGENT_DB));
-
         let wiki_db_path = base
             .and_then(|b| b.wiki_db_path.clone())
             .or_else(|| env_path(ENV_WIKI_DB))
@@ -221,7 +214,6 @@ impl RuntimeConfig {
             state_dir,
             bib_db_path,
             app_db_path,
-            agent_db,
             wiki_db_path,
             acp_db_path,
             opengwas_token,

@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use agentik_core::storage::{AgentRecord, AgentStorage};
 use gateway::{
     DaemonOptions, GatewayClient, RuntimeConfig, run_daemon, testing::isolate_runtime_paths,
 };
@@ -10,7 +9,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn daemon_runs_acp_and_serves_the_archive_without_an_internal_runtime() {
+async fn daemon_runs_acp_without_an_internal_runtime() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = RuntimeConfig::default();
     isolate_runtime_paths(
@@ -20,23 +19,9 @@ async fn daemon_runs_acp_and_serves_the_archive_without_an_internal_runtime() {
     );
     let files = config.state_dir.clone();
     let knowledge = files.join("knowledge.db");
-    let id = uuid::Uuid::new_v4();
-    let name = "/root/archived-conversation";
-    let archive = agentik_core::TursoAgentStorage::open(&config.agent_db)
-        .await
-        .unwrap();
-    archive
-        .upsert_agent(AgentRecord {
-            id,
-            name: name.into(),
-            config_json: json!({ "preferred_model": "legacy:unknown" }),
-            created_at: 1,
-            last_active: 1,
-        })
-        .await
-        .unwrap();
-    drop(archive);
-
+    let retired_archive = files.join("agent.db");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(&retired_archive, b"retired archive fixture").unwrap();
     let settings = autonomics_config::ConfigStore::open(&config.app_db_path).unwrap();
     settings.save_embedding_settings(json!({ "enabled": false, "base_url": "http://127.0.0.1:11434", "model": "retained", "batch_size": 16, "timeout_secs": 8 }).to_string()).unwrap();
     settings
@@ -76,8 +61,7 @@ async fn daemon_runs_acp_and_serves_the_archive_without_an_internal_runtime() {
             .collapse_thinking
     );
     assert_eq!(client.embedding_config().await.unwrap().model, "retained");
-    assert_eq!(client.list_contexts(name).await.unwrap().agent_id, id);
-    assert_eq!(client.list_storage_agents().await.unwrap()[0].id, id);
+
     assert!(!knowledge.exists(), "legacy memory must stay closed");
 
     let http = reqwest::Client::new();
@@ -90,6 +74,7 @@ async fn daemon_runs_acp_and_serves_the_archive_without_an_internal_runtime() {
         (reqwest::Method::GET, "model-config"),
         (reqwest::Method::GET, "config/runtime.oauth"),
         (reqwest::Method::POST, "agents"),
+        (reqwest::Method::GET, "storage/agents"),
         (reqwest::Method::POST, "selection/rewrite"),
     ] {
         assert_eq!(
@@ -168,6 +153,10 @@ async fn daemon_runs_acp_and_serves_the_archive_without_an_internal_runtime() {
                 && event.payload["text"] == "reply via ACP")
     );
 
+    assert_eq!(
+        std::fs::read(&retired_archive).unwrap(),
+        b"retired archive fixture"
+    );
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(15), daemon)
         .await

@@ -4,10 +4,10 @@
  */
 
 import type React from "react";
+import { Bot } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   BookOpen,
-  Bot,
   Clipboard,
   Compass,
   FilePlus2,
@@ -27,7 +27,6 @@ import { CommandItem } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import type { PaletteLiteratureResult } from "@/features/bibliography";
 import type { EntrySummary } from "@/features/wiki/wiki-types";
-import type { StoredAgent } from "@/types";
 import type { WorkbenchCommand } from "../command-registry";
 import type { MatchRange } from "./palette-match";
 
@@ -421,46 +420,6 @@ export function PaletteWikiRow({
             ) : null}
           </div>
         ) : null}
-      </div>
-    </CommandItem>
-  );
-}
-
-export type PaletteAgentItem = {
-  id: string;
-  agent: StoredAgent;
-  titleRanges: MatchRange[];
-};
-
-/** A persisted agent identity (GET /storage/agents). Selecting resumes it
- *  (switch if live) and opens its chat tab. */
-export function PaletteAgentRow({
-  item,
-  onSelect,
-}: {
-  item: PaletteAgentItem;
-  onSelect: () => void;
-}) {
-  const { t } = useTranslation("workbench");
-  return (
-    <CommandItem value={item.id} shape="palette-row" onSelect={onSelect}>
-      <div className="flex h-5 w-4 shrink-0 justify-center text-muted-foreground/85">
-        <Bot className="size-3.5" aria-hidden="true" />
-      </div>
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">
-            <HighlightedText text={item.agent.name} matchRanges={item.titleRanges} />
-          </span>
-          {item.agent.config_json.preferred_model ? (
-            <span className="shrink-0 text-[11px] font-medium text-muted-foreground/70">
-              {item.agent.config_json.preferred_model}
-            </span>
-          ) : null}
-        </div>
-        <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground/70">
-          {t("palette.badges.agent")}
-        </span>
       </div>
     </CommandItem>
   );

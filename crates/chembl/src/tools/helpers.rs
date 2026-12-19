@@ -1,4 +1,4 @@
-use agentik_core::tools::ToolError;
+use research_tools::tools::ToolError;
 
 use crate::error::ChemblError;
 

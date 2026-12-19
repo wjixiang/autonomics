@@ -1,11 +1,11 @@
 //! Tool-layer citation-key tests: tools accept citekeys wherever article
 //! references are taken, and surface the assigned key in outputs.
 
-use agentik_core::tools::ToolFunction;
-use agentik_types::ToolResultContent;
 use bib_base::BibBase;
 use bib_base::library_tools::{BibGetArticleInput, BibGetArticleTool};
 use bib_types::{Article, Author};
+use research_tools::ToolResultContent;
+use research_tools::tools::ToolFunction;
 
 async fn seeded_db() -> (BibBase, String) {
     let db = BibBase::open_in_memory().await.unwrap();
@@ -80,8 +80,8 @@ async fn bib_get_article_reports_misses_for_unknown_citekeys() {
 
 #[tokio::test]
 async fn bib_resolve_citekeys_reports_metadata_and_misses() {
-    use agentik_types::ToolResultContent;
     use bib_base::library_tools::{BibResolveCitekeysInput, BibResolveCitekeysTool};
+    use research_tools::ToolResultContent;
 
     let (db, key) = seeded_db().await;
     let tool = BibResolveCitekeysTool {
@@ -111,8 +111,8 @@ async fn bib_resolve_citekeys_reports_metadata_and_misses() {
 
 #[tokio::test]
 async fn literature_import_manual_dedupes_and_assigns_citekey() {
-    use agentik_types::ToolResultContent;
     use bib_base::library_tools::{LiteratureImportManualInput, LiteratureImportManualTool};
+    use research_tools::ToolResultContent;
 
     let mut shared = bib_base::BibShared::open_in_memory().await.unwrap();
     shared.file_storage = Some(std::sync::Arc::new(bib_base::LiteratureFiles::new_temp()));
@@ -121,7 +121,7 @@ async fn literature_import_manual_dedupes_and_assigns_citekey() {
         page: None,
     };
 
-    let json = |out: agentik_types::ToolResult| match out.content {
+    let json = |out: research_tools::ToolResult| match out.content {
         ToolResultContent::Json(v) => v,
         other => panic!("expected json, got {other:?}"),
     };
@@ -205,8 +205,8 @@ impl bib_base::library_tools::CurrentPageSource for FakePage {
 
 #[tokio::test]
 async fn manual_import_archives_current_page_html_as_attachment() {
-    use agentik_types::ToolResultContent;
     use bib_base::library_tools::LiteratureImportManualInput;
+    use research_tools::ToolResultContent;
 
     let mut shared = bib_base::BibShared::open_in_memory().await.unwrap();
     shared.file_storage = Some(std::sync::Arc::new(bib_base::LiteratureFiles::new_temp()));
@@ -214,7 +214,7 @@ async fn manual_import_archives_current_page_html_as_attachment() {
         shared: std::sync::Arc::new(shared.clone()),
         page: Some(std::sync::Arc::new(FakePage)),
     };
-    let json = |out: agentik_types::ToolResult| match out.content {
+    let json = |out: research_tools::ToolResult| match out.content {
         ToolResultContent::Json(v) => v,
         other => panic!("expected json, got {other:?}"),
     };

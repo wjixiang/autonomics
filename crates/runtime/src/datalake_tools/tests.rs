@@ -1,5 +1,5 @@
 use super::*;
-use agentik_core::tools::ToolRegistration;
+use research_tools::tools::ToolRegistration;
 use serde_json::json;
 
 fn find<'a>(tools: &'a [ToolRegistration], name: &str) -> &'a ToolRegistration {

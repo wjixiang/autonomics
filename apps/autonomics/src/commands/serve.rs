@@ -442,7 +442,6 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
     })?;
     config.bib_db_path = absolute(&config.bib_db_path);
     config.app_db_path = absolute(&config.app_db_path);
-    config.agent_db = absolute(&config.agent_db);
     config.wiki_db_path = absolute(&config.wiki_db_path);
     config.acp_db_path = absolute(&config.acp_db_path);
     config.browser_download_dir = config
@@ -489,10 +488,10 @@ fn init_gateway_logging(state_dir: &std::path::Path) -> color_eyre::Result<()> {
 
     // Targets are `module_path!()` strings, so a hyphenated crate name appears
     // with an underscore (`autonomics_tui`) — match that spelling here,
-    // exactly as agentik_core is spelled below.
+    // exactly as research_tools is spelled below.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "gateway=debug,runtime=debug,agentik_core=debug,\
+            "gateway=debug,runtime=debug,research_tools=debug,\
              autonomics=info,wiki=info",
         )
     });

@@ -16,8 +16,8 @@ pub mod download;
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
 use local_fs::LocalStore;
+use research_tools::tools::ToolRegistration;
 
 pub(crate) use self::helpers::json_err;
 use crate::client::GwasCatalogClient;
@@ -27,7 +27,7 @@ use crate::client::GwasCatalogClient;
 // ---------------------------------------------------------------------------
 
 mod helpers {
-    use agentik_core::tools::ToolError;
+    use research_tools::tools::ToolError;
 
     use crate::error::GwasCatalogError;
 
@@ -51,7 +51,7 @@ pub fn gwascatalog_registrations(
     client: Arc<GwasCatalogClient>,
     storage: Arc<LocalStore>,
 ) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     vec![R::from(download::DownloadSummaryStatsTool {
         client,
         storage,

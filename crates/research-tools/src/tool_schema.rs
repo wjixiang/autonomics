@@ -4,8 +4,7 @@ use serde_json::{Map, Value};
 
 /// A struct that can describe its own tool definition.
 ///
-/// This trait is typically derived via `#[derive(ToolInput)]` (from the
-/// `agentik-proc` crate) paired with `#[tool(name, description)]`.
+/// The `#[research_tools::tool]` attribute generates this implementation.
 ///
 /// Implementations return a [`ToolDefinition`] whose JSON Schema mirrors
 /// the struct's fields: each named field becomes a parameter, field types
@@ -14,8 +13,7 @@ use serde_json::{Map, Value};
 /// # Example
 ///
 /// ```ignore
-/// #[derive(Deserialize, ToolInput)]
-/// #[tool(name = "bash", description = "Run shell command")]
+/// #[research_tools::tool(name = "bash", description = "Run shell command")]
 /// pub struct BashInput {
 ///     #[doc = "Brief explanation"]
 ///     pub reason: String,

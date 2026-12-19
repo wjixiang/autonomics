@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use agentik_core::tools::{ToolError, ToolFunction, ToolResult};
-use agentik_proc::tool;
 use async_trait::async_trait;
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction, ToolResult};
 use serde_json::json;
 use uuid::Uuid;
 

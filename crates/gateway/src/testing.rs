@@ -52,7 +52,6 @@ impl TestGateway {
 pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, state_dir: PathBuf) {
     config.data_dir = data_dir;
     config.state_dir = state_dir.clone();
-    config.agent_db = state_dir.join("agents.db");
     config.wiki_db_path = state_dir.join("wiki.db");
     config.acp_db_path = state_dir.join("acp.db");
     config.bib_db_path = state_dir.join("bib.db");

@@ -18,7 +18,7 @@ pub mod variant;
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
+use research_tools::tools::ToolRegistration;
 
 pub(crate) use self::helpers::json_err;
 use crate::OpenTargetsClient;
@@ -31,7 +31,7 @@ pub(crate) use crate::Pagination;
 // ---------------------------------------------------------------------------
 
 mod helpers {
-    use agentik_core::tools::ToolError;
+    use research_tools::tools::ToolError;
 
     use crate::OpenTargetsError;
 
@@ -51,7 +51,7 @@ mod helpers {
 /// Pass a shared [`OpenTargetsClient`] so every tool reuses the same HTTP
 /// connection pool.
 pub fn opentargets_registrations(client: Arc<OpenTargetsClient>) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     vec![
         R::from(target::TargetTool {
             client: client.clone(),

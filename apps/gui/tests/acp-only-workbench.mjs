@@ -36,15 +36,6 @@ try {
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
-    if (path === "/storage/agents") return route.fulfill({ json: [
-      { id: "archive-id", name: "/root/archived", config_json: { preferred_model: "retired:model" } },
-    ] });
-    if (path === "/agents/%2Froot%2Farchived/context") return route.fulfill({
-      json: { agent_id: "archive-id", context: { id: "session-id" } },
-    });
-    if (path === "/agents/archive-id/sessions/session-id/history") return route.fulfill({ json: [
-      { role: "assistant", content: [{ type: "text", text: "Archived response" }] },
-    ] });
     if (path === "/acp/harnesses") return route.fulfill({ json: [
       { id: "fixture", preset: "codex", name: "External fixture", enabled: true, permission_mode: "ask", attach_mcp: false },
     ] });
@@ -52,22 +43,28 @@ try {
     if (["/acp/presets", "/acp/sessions", "/acp/workspaces"].includes(path)) return route.fulfill({ json: [] });
     return route.fulfill({ status: 404, json: { error: "Unmocked test endpoint" } });
   });
+  await page.addInitScript(() => {
+    localStorage.setItem("autonomics.workbench.v2", JSON.stringify({
+      version: 2,
+      groups: {
+        active: "main",
+        main: {
+          activeId: "retired",
+          editors: [{ id: "retired", kind: "agent", params: { path: "/root/archived" } }],
+        },
+      },
+    }));
+  });
   await page.goto(origin);
+  assert.equal(await page.getByRole("tab", { name: /archived|retired/ }).count(), 0);
   const navigation = page.getByRole("navigation", { name: "Workbench activity bar" });
   await navigation.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.locator("[data-settings-shell]");
   await settings.getByRole("tab", { name: "General", exact: true }).waitFor();
   assert.equal(await settings.getByRole("tab", { name: "Models", exact: true }).count(), 0);
   assert.equal(await settings.getByRole("tab", { name: "Agent runtime", exact: true }).count(), 0);
-  await navigation.getByRole("button", { name: "Conversation archive", exact: true }).click();
-  await page.getByRole("button", { name: "/root/archived", exact: true }).click();
-  await page.getByText("Archived response", { exact: true }).waitFor();
-  await page.getByText("Read only", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("textbox", { name: "Send message" }).count(), 0);
-  const tab = page.getByRole("tab", { name: "archived", exact: true });
-  await tab.getByRole("button", { name: "Close archived" }).click();
-  await tab.waitFor({ state: "detached" });
-
+  assert.equal(await navigation.getByRole("button", { name: "Conversation archive", exact: true }).count(), 0);
+  assert.equal(calls.some(([, path]) => path.startsWith("/storage/agents")), false);
   await page.keyboard.press("Control+Shift+p");
   const palette = page.getByRole("dialog");
   await palette.locator("input").fill("New ACP session");

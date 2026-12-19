@@ -22,7 +22,6 @@ pub struct RuntimeConfigBuilder {
     pub(crate) state_dir: Option<PathBuf>,
     pub(crate) bib_db_path: Option<PathBuf>,
     pub(crate) app_db_path: Option<PathBuf>,
-    pub(crate) agent_db: Option<PathBuf>,
     pub(crate) wiki_db_path: Option<PathBuf>,
     pub(crate) acp_db_path: Option<PathBuf>,
     pub(crate) opengwas_token: Option<String>,
@@ -64,12 +63,6 @@ impl RuntimeConfigBuilder {
     /// Path to the TUI / application SQLite database.
     pub fn app_db_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.app_db_path = Some(path.into());
-        self
-    }
-
-    /// Path to the agent persistence database (Turso/SQLite).
-    pub fn agent_db(mut self, path: impl Into<PathBuf>) -> Self {
-        self.agent_db = Some(path.into());
         self
     }
 

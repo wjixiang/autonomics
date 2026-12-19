@@ -7,9 +7,7 @@ rust-version.workspace = true
 description = "Async Rust SDK for the STRING protein association API."
 
 [dependencies]
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-types = { path = "../agentik-types" }
+research-tools = { path = "../research-tools" }
 async-trait = { workspace = true }
 base64 = "0.22"
 reqwest = { version = "0.13", features = ["form", "json"] }

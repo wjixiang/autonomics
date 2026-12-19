@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import type { StoredCellsBridge } from "./canvas/wiki-canvas";
-import { acpOf, agentOf, attachmentOf, cellKind, markdownOf, planOf, quizOf } from "./cell-kinds";
+import { acpOf, attachmentOf, cellKind, markdownOf, planOf, quizOf } from "./cell-kinds";
 import { cellSummary, ImageCellView, MarkdownBlock } from "./cell-renderers";
 import type { WikiCell } from "./wiki-api";
 import type { WikiEntry } from "./wiki-types";
@@ -33,7 +33,7 @@ function StoredCellPreview({ cell, entry, onOpenEntry, onMissingLink }: PreviewP
     );
   }
 
-  const transcript = agentOf(cell)?.transcript ?? acpOf(cell)?.transcript;
+  const transcript = acpOf(cell)?.transcript;
   if (transcript?.trim()) return <p className="whitespace-pre-wrap text-sm">{transcript}</p>;
 
   const quiz = quizOf(cell);

@@ -1229,126 +1229,6 @@ impl WikiEntryStorage for TursoWikiStorage {
         .await
     }
 
-    async fn has_agent_cells(&self, agent_id: &str, agent_path: Option<&str>) -> Result<bool> {
-        use crate::cells::{AgentCell, CellKind};
-
-        let conn = self.locked().await;
-        let mut rows = conn
-            .query(
-                "SELECT c.content
-                 FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
-                 JOIN entries e ON e.id = p.entry_id
-                 WHERE c.kind = ?1 AND e.deleted_at IS NULL",
-                turso::params![AgentCell::NAME],
-            )
-            .await?;
-        while let Some(row) = rows.next().await? {
-            let content = text_col(&row, 0)?;
-            if let Ok(body) = AgentCell::decode(&content)
-                && agent_cell_matches(&body, agent_id, agent_path)
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    async fn sync_agent_cells(
-        &self,
-        agent_id: &str,
-        agent_path: Option<&str>,
-        transcript: &str,
-    ) -> Result<Vec<String>> {
-        use crate::cells::{AgentBody, AgentCell, CellKind};
-
-        let agent_id = agent_id.trim().to_string();
-        let agent_path = agent_path
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(str::to_string);
-        let transcript = transcript.trim().to_string();
-
-        let conn = self.locked().await;
-        run_in_txn(&conn, |conn| {
-            Box::pin(async move {
-                let mut rows = conn
-                    .query(
-                        "SELECT c.id, p.entry_id, c.content
-                         FROM wiki_cell_records c JOIN wiki_entry_cells p ON p.id = c.id
-                         JOIN entries e ON e.id = p.entry_id
-                         WHERE c.kind = ?1 AND e.deleted_at IS NULL",
-                        turso::params![AgentCell::NAME],
-                    )
-                    .await?;
-                let mut per_entry: HashMap<String, Vec<(String, String)>> = HashMap::new();
-                while let Some(row) = rows.next().await? {
-                    let cell_id = text_col(&row, 0)?;
-                    let entry_id = text_col(&row, 1)?;
-                    let content = text_col(&row, 2)?;
-                    let Ok(body) = AgentCell::decode(&content) else {
-                        continue;
-                    };
-                    if !agent_cell_matches(&body, &agent_id, agent_path.as_deref()) {
-                        continue;
-                    }
-                    let updated = AgentBody {
-                        agent_id: if !agent_id.is_empty() {
-                            agent_id.clone()
-                        } else {
-                            body.agent_id
-                        },
-                        agent_path: agent_path.clone().unwrap_or(body.agent_path),
-                        transcript: transcript.clone(),
-                    };
-                    let encoded = AgentCell::encode(&updated)?;
-                    if encoded == content {
-                        continue;
-                    }
-                    per_entry
-                        .entry(entry_id)
-                        .or_default()
-                        .push((cell_id, encoded));
-                }
-                drop(rows);
-
-                if per_entry.is_empty() {
-                    return Ok(Vec::new());
-                }
-
-                let mut changed = Vec::with_capacity(per_entry.len());
-                for (entry_id, updates) in per_entry {
-                    for (cell_id, encoded) in updates {
-                        conn.execute(
-                            "UPDATE wiki_cell_records SET content = ?2 WHERE id = ?1",
-                            turso::params![cell_id, encoded],
-                        )
-                        .await?;
-                    }
-                    let Ok(uuid) = uuid::Uuid::parse_str(&entry_id) else {
-                        continue;
-                    };
-                    let mut entry = match load_entry(conn, uuid).await {
-                        Ok(entry) => entry,
-                        Err(Error::NotFound(_)) => continue,
-                        Err(error) => return Err(error),
-                    };
-                    let cells = load_cells(conn, &entry.id).await?;
-                    entry.content = crate::cells::project(&cells);
-                    conn.execute(
-                        "UPDATE entries SET content = ?2 WHERE id = ?1 AND deleted_at IS NULL",
-                        turso::params![entry.id.as_str(), entry.content.as_str()],
-                    )
-                    .await?;
-                    reindex_entry(conn, &entry).await?;
-                    rebuild_out_links(conn, &entry).await?;
-                    changed.push(entry.id);
-                }
-                Ok(changed)
-            })
-        })
-        .await
-    }
-
     async fn has_acp_cells(&self, session_id: &str) -> Result<bool> {
         use crate::cells::{AcpCell, CellKind};
 
@@ -2648,23 +2528,6 @@ async fn prune_dangling_edges(
     Ok(())
 }
 
-fn agent_cell_matches(
-    body: &crate::cells::AgentBody,
-    agent_id: &str,
-    agent_path: Option<&str>,
-) -> bool {
-    if !agent_id.is_empty() && !body.agent_id.is_empty() {
-        return body.agent_id == agent_id;
-    }
-    if body.agent_id.is_empty()
-        && let Some(path) = agent_path
-        && !path.is_empty()
-    {
-        return body.agent_path == path;
-    }
-    false
-}
-
 async fn has_artifacts_table(conn: &Connection) -> Result<bool> {
     let mut rows = conn
         .query(
@@ -3471,7 +3334,7 @@ fn text_value(text: &String) -> Value {
 
 // ───────────────────── torn-WAL 恢复(与 kms 相同的私有副本) ─────────────────────
 //
-// wiki 刻意不依赖 kms/agentik-core,~50 行帮助函数按 workspace 惯例复制。
+// Wiki 查询保留独立的行解码和错误处理。
 
 /// 线上观察到的真实错误形状:
 /// "…I/O error: short read on WAL frame at offset 1751032: expected 4096

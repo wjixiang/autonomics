@@ -9,19 +9,19 @@ mod structure;
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
+use research_tools::tools::ToolRegistration;
 
 use crate::RcsbClient;
 
-pub(crate) fn tool_error(error: crate::RcsbError) -> agentik_core::tools::ToolError {
-    agentik_core::tools::ToolError::ExecutionFailed {
+pub(crate) fn tool_error(error: crate::RcsbError) -> research_tools::tools::ToolError {
+    research_tools::tools::ToolError::ExecutionFailed {
         source: Box::new(error),
     }
 }
 
 /// Build registrations for the remaining RCSB tool.
 pub fn rcsb_registrations(client: Arc<RcsbClient>) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as Registration;
+    use research_tools::tools::ToolRegistration as Registration;
     vec![Registration::from(structure::RcsbStructurePreviewTool {
         client,
     })]

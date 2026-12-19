@@ -18,7 +18,6 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BookOpen,
-  Bot,
   Compass,
   Ellipsis,
   FileText,
@@ -80,9 +79,6 @@ function useActiveDestination(): string | null {
     case "wiki-entry":
     case "wiki-graph":
       return "wiki";
-    case "agent":
-    case "agents":
-      return "agents";
     case "acp":
     case "acp-session":
     case "acp-harnesses":
@@ -301,7 +297,6 @@ export function MobileNavBar(props: { onMore: () => void }) {
   const destination = useActiveDestination();
   const pendingAcp = useAcpPendingPermissionCount();
 
-  const openAgents = () => openEditor({ kind: "agents" });
 
   if (keyboardOpen) return null;
   return (
@@ -312,7 +307,6 @@ export function MobileNavBar(props: { onMore: () => void }) {
     >
       <NavItem id="library" label={t("bibViews.library")} icon={Library} active={destination === "library"} onClick={() => openBibliographyEditor("library")} />
       <NavItem id="wiki" label={t("views.wiki")} icon={BookOpen} active={destination === "wiki"} onClick={() => openEditor({ kind: "wiki" })} />
-      <NavItem id="agents" label={t("views.agents")} icon={Bot} active={destination === "agents"} onClick={openAgents} />
       <NavItem id="acp" label={t("mobile.acp")} icon={Terminal} active={destination === "acp"} badge={pendingAcp > 0} onClick={() => openEditor({ kind: "acp" })} />
       <NavItem id="more" label={t("mobile.more")} icon={Ellipsis} active={destination === "more"} onClick={props.onMore} />
     </nav>

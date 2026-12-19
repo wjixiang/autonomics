@@ -58,10 +58,10 @@ fn init_frontend_logging() -> color_eyre::Result<()> {
 
     // Targets are `module_path!()` strings, so a hyphenated crate name appears
     // with an underscore (`autonomics_tui`) — match that spelling here,
-    // exactly as agentik_core is spelled below.
+    // exactly as research_tools is spelled below.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "autonomics=debug,autonomics_tui=debug,agentik_core=debug,\
+            "autonomics=debug,autonomics_tui=debug,research_tools=debug,\
              runtime=debug,wiki=info",
         )
     });

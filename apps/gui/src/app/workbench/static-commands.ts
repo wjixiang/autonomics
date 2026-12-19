@@ -17,7 +17,6 @@ import {
   closeSplit,
   getGroup,
   getWorkbenchState,
-  openAgentEditor,
   openBrowserTab,
   openConfigEditor,
   openEditor,
@@ -48,7 +47,6 @@ function registerShellCommands(): void {
     { id: "workbench.selection-ask", title: i18n.t("context:assistant.modeAsk"), category: "view", keywords: "selection ACP 提问", run: () => openCurrentSelectionAssistant("ask") },
     { id: "workbench.selection-rewrite", title: i18n.t("context:assistant.modeRewrite"), category: "view", keywords: "selection ACP diff 改写", run: () => openCurrentSelectionAssistant("rewrite") },
     { id: "workbench.wiki-search", title: i18n.t("workbench:commands.wikiSearch"), category: "go", keywords: "search find fulltext wiki tags 检索 搜索 全文 知识库", run: () => openPalette("wiki") },
-    { id: "workbench.agent-search", title: i18n.t("workbench:commands.agentSearch"), category: "go", keywords: "search find agent resume chat identity 检索 搜索 智能体 对话", run: () => openPalette("agents") },
     { id: "workbench.literature-search", title: i18n.t("workbench:commands.literatureSearch"), category: "go", keywords: "search find literature library articles papers citekey 检索 搜索 文献 文献库 论文", run: () => openPalette("literature") },
     { id: "workbench.toggle-sidebar", title: i18n.t("workbench:commands.toggleSidebar"), category: "view", keywords: "ctrl b sidebar visibility", shortcut: "Ctrl + B", run: () => { toggleActiveEditorSidebar(); } },
     { id: "workbench.toggle-panel", title: i18n.t("workbench:commands.togglePanel"), category: "view", keywords: "ctrl j output events notices", shortcut: "Ctrl + J", run: togglePanel },
@@ -72,7 +70,6 @@ function registerShellCommands(): void {
     { id: "workbench.open-wiki", title: i18n.t("workbench:commands.openWiki"), category: "go", keywords: "wiki knowledge entries", run: () => { openEditor({ kind: "wiki" }); } },
     { id: "wiki.new-entry", title: i18n.t("workbench:commands.newWikiEntry"), category: "go", keywords: "wiki new entry create note page knowledge 词条 新建 创建 笔记 知识库", run: () => { void createWikiEntry(); } },
     { id: "workbench.open-wiki-graph", title: i18n.t("workbench:commands.openWikiGraph"), category: "go", keywords: "wiki graph 知识图谱 关系", run: () => { openEditor({ kind: "wiki-graph" }); } },
-    { id: "workbench.open-agents", title: i18n.t("workbench:commands.openAgents"), category: "go", keywords: "agents overview chat", run: () => { openEditor({ kind: "agents" }); } },
     { id: "workbench.open-acp", title: i18n.t("workbench:commands.openAcp"), category: "go", keywords: "acp external harness sessions claude codex dsh", run: () => { openEditor({ kind: "acp" }); } },
     { id: "workbench.open-datalake", title: i18n.t("workbench:views.datalake"), category: "go", keywords: "data lake datalake assets replicas hpc ssh rsync 数据湖 数据资产 集群", run: () => { openEditor({ kind: "datalake" }); } },
     { id: "workbench.open-acp-harnesses", title: i18n.t("workbench:commands.openAcpHarnesses"), category: "go", keywords: "acp harness config probe claude-agent-acp codex dsh", run: () => openConfigEditor("acp") },
@@ -108,9 +105,4 @@ export function openBibliographyRecordEditor(articleId: string): void {
   } else {
     openEditor({ kind: "bibliography", params: { workspace: "library", articleId, focusNonce } });
   }
-}
-
-/** Opens (or focuses) the agent's editor tab — the unified chat window. */
-export function openAgentTab(path: string): void {
-  if (path) openAgentEditor(path);
 }

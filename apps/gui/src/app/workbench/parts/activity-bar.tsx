@@ -7,7 +7,6 @@
 import { useTranslation } from "react-i18next";
 import {
   BookOpen,
-  Bot,
   Compass,
   Database,
   FileText,
@@ -92,7 +91,6 @@ export function ActivityBar(props: {
     activeEditor?.kind === "wiki" ||
     activeEditor?.kind === "wiki-entry" ||
     activeEditor?.kind === "wiki-graph";
-  const agentsActive = activeEditor?.kind === "agent" || activeEditor?.kind === "agents";
   const acpActive =
     activeEditor?.kind === "acp" ||
     activeEditor?.kind === "acp-session" ||
@@ -100,7 +98,6 @@ export function ActivityBar(props: {
   const datalakeActive = activeEditor?.kind === "datalake";
   const pendingAcpApprovals = useAcpPendingPermissionCount();
 
-  const openAgents = () => openEditor({ kind: "agents" });
 
   return (
     <nav
@@ -152,14 +149,6 @@ export function ActivityBar(props: {
           icon={BookOpen}
           active={wikiActive}
           onClick={() => openEditor({ kind: "wiki" })}
-        />
-        <RailButton
-          mobile={props.mobile}
-          label={t("views.agents")}
-          title={t("activityBar.agentsTitle")}
-          icon={Bot}
-          active={agentsActive}
-          onClick={openAgents}
         />
         <RailButton
           mobile={props.mobile}

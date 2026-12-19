@@ -1,7 +1,7 @@
 //! Agent-facing resource downloader tools.
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
+use research_tools::tools::ToolRegistration;
 
 use crate::manager::DownloadManager;
 

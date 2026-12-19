@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use agentik_core::tools::{ToolError, ToolFunction};
-use agentik_proc::tool;
-use agentik_types::ToolResult;
 use async_trait::async_trait;
+use research_tools::ToolResult;
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction};
 
 use crate::RcsbClient;
 use crate::StructureFormat;

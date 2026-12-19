@@ -15,9 +15,7 @@ serde = { workspace = true }
 tokio = { workspace = true, features = ["time", "sync"] }
 async-trait.workspace = true
 schemars.workspace = true
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-types = { path = "../agentik-types" }
+research-tools = { path = "../research-tools" }
 base64 = "0.22"
 
 [dev-dependencies]

@@ -132,15 +132,6 @@ export type BackendMessage = {
   }>;
 };
 
-export type StoredAgent = {
-  id: string;
-  name: string;
-  config_json: {
-    preferred_model?: string;
-  };
-  created_at: number;
-  last_active: number;
-};
 
 export type StateSnapshot = {
   last_seq: number;

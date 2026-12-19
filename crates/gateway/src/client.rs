@@ -9,11 +9,9 @@
 
 use std::time::Duration;
 
-use agentik_types::AgentPlan;
 use eventsource_stream::Eventsource;
 use futures::{Stream, StreamExt};
 use serde::Deserialize;
-use uuid::Uuid;
 
 use crate::proto::*;
 
@@ -242,60 +240,6 @@ impl GatewayClient {
 
     pub async fn state(&self) -> Result<GatewaySnapshot> {
         self.get("/state").await
-    }
-
-    // ── agents ──
-
-    pub async fn list_contexts(&self, agent: &str) -> Result<AgentContextResponse> {
-        self.get(&format!("/agents/{}/context", encode_segment(agent)))
-            .await
-    }
-
-    // ── storage ──
-
-    pub async fn list_storage_agents(&self) -> Result<Vec<agentik_core::storage::AgentRecord>> {
-        self.get("/storage/agents").await
-    }
-
-    /// Server-side identity search for the resume picker — one bounded
-    /// page (path substring, newest activity first). Never the full
-    /// table: the record count is unbounded under virtual-actor mode.
-    pub async fn search_storage_agents(
-        &self,
-        query: &str,
-        limit: u32,
-    ) -> Result<Vec<agentik_core::storage::AgentRecord>> {
-        let limit = limit.to_string();
-        let query = query.trim();
-        if query.is_empty() {
-            self.get_with_query("/storage/agents", &[("limit", limit.as_str())])
-                .await
-        } else {
-            self.get_with_query(
-                "/storage/agents",
-                &[("q", query), ("limit", limit.as_str())],
-            )
-            .await
-        }
-    }
-
-    pub async fn list_stored_sessions(&self, agent_id: Uuid) -> Result<Vec<StoredSession>> {
-        self.get(&format!("/storage/agents/{agent_id}/sessions"))
-            .await
-    }
-
-    pub async fn session_history(
-        &self,
-        agent_id: Uuid,
-        session_id: Uuid,
-    ) -> Result<Vec<agentik_types::messages::Message>> {
-        self.get(&format!("/agents/{agent_id}/sessions/{session_id}/history"))
-            .await
-    }
-
-    pub async fn load_plan(&self, agent_id: Uuid, session_id: Uuid) -> Result<Option<AgentPlan>> {
-        self.get(&format!("/agents/{agent_id}/sessions/{session_id}/plan"))
-            .await
     }
 
     // ── model config ──

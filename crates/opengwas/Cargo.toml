@@ -6,9 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-types = { path = "../agentik-types" }
+research-tools = { path = "../research-tools" }
 thiserror.workspace = true
 reqwest = { version = "0.13.4", features = ["json", "multipart", "stream"] }
 turso.workspace = true

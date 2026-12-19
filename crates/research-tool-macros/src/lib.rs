@@ -83,7 +83,7 @@ fn parse_fields_from_struct(input: &ItemStruct) -> syn::Result<Vec<FieldInfo>> {
 /// Automatically injects `#[derive(serde::Serialize, serde::Deserialize)]` and
 /// `#[derive(schemars::JsonSchema)]`, then generates `impl ToolInput`. The tool
 /// definition's JSON Schema is produced by `schemars` (via
-/// [`agentik_types::tool_definition_from_schema`]) rather than a hand-rolled
+/// [`research_tools::tool_definition_from_schema`]) rather than a hand-rolled
 /// type mapping, so nested structs, enums, `Option<T>`, `Vec<T>`, and
 /// `serde_json::Value` are all handled correctly.
 ///
@@ -164,7 +164,7 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
                 None => quote! { ::core::option::Option::None },
             };
             quote! {
-                ::agentik_types::FieldOverride {
+                ::research_tools::FieldOverride {
                     name: #name,
                     description: #desc_expr,
                     default: #default_expr,
@@ -174,9 +174,9 @@ pub fn tool(attr: TokenStream, item: TokenStream) -> TokenStream {
         .collect();
 
     let impl_block = quote! {
-        impl ::agentik_types::ToolInput for #struct_name {
-            fn definition() -> ::agentik_types::ToolDefinition {
-                ::agentik_types::tool_definition_from_schema::<#struct_name>(
+        impl ::research_tools::ToolInput for #struct_name {
+            fn definition() -> ::research_tools::ToolDefinition {
+                ::research_tools::tool_definition_from_schema::<#struct_name>(
                     #tool_name,
                     #tool_desc,
                     &[#(#overrides),*],

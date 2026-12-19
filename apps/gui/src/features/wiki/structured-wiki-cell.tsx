@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AcpCell } from "./acp-cell";
-import { AgentCell } from "./agent-cell";
-import { acpOf, agentOf, attachmentOf, groupOf, quizOf, type Quiz } from "./cell-kinds";
+import { acpOf, attachmentOf, groupOf, quizOf, type Quiz } from "./cell-kinds";
 import { ImageCellEditor, ImageCellView, PlanCellContent } from "./cell-renderers";
 import { DemoAttachment, DemoCellEditor } from "./demo-attachment";
 import { QuizCellEditor, QuizView } from "./quiz-cell";
@@ -50,9 +49,9 @@ export function StructuredWikiCell({
   onOpenEntry: (id: string, newTab: boolean) => void;
   onMissingLink: (target: string) => void;
 }) {
+  const { t } = useTranslation("wiki");
   const owned = attachmentOf(cell);
   const quiz = quizOf(cell);
-  const agent = agentOf(cell);
   const acp = acpOf(cell);
   const demoTitle = owned?.filename.replace(/\.tsx$/i, "") || "交互演示";
 
@@ -75,17 +74,7 @@ export function StructuredWikiCell({
     );
   }
   if (cell.kind === "agent") {
-    return (
-      <AgentCell
-        body={agent}
-        editing={editingHere}
-        saving={saving}
-        fullscreen={isFullscreen}
-        onStartEdit={onStartEdit}
-        onCancelEdit={onCancel}
-        onBind={onSave}
-      />
-    );
+    return <p className="p-4 text-sm text-muted-foreground">{t("agentCell.retired")}</p>;
   }
   if (cell.kind === "acp") {
     return (

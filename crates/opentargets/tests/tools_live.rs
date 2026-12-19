@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
 use opentargets::{OpenTargetsClient, opentargets_registrations};
+use research_tools::tools::ToolRegistration;
 use serde_json::json;
 
 fn registrations() -> Vec<ToolRegistration> {

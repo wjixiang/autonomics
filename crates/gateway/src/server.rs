@@ -1,5 +1,5 @@
 //! The gateway's axum server for ACP sessions, research services,
-//! archived conversations, configuration, and events.
+//! configuration, and events.
 
 mod acp;
 mod acp_git;
@@ -11,7 +11,6 @@ pub(crate) mod acp_versions;
 mod acp_workspaces;
 mod auth;
 mod config;
-mod context;
 mod datalake;
 mod docs;
 mod embedding;
@@ -27,7 +26,6 @@ pub(crate) mod remote_hosts;
 mod router;
 mod settings;
 pub(crate) mod state;
-mod storage;
 
 pub use error::GatewayError;
 pub use router::{api_router, router_with_bib};

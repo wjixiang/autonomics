@@ -31,15 +31,15 @@ use crate::LiteratureFiles;
 use std::sync::Arc;
 
 use crate::shared::BibShared;
-use agentik_core::tools::{ToolError, ToolFunction, ToolRegistration};
-use agentik_proc::tool;
-use agentik_types::{ToolResult as AgentToolResult, ToolResultBlock};
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bib_types::{
     AddedBy, Article, ArticleRole, ArticleSource, CollectionStatus, ExtractStatus, FetchStatus,
     FileFormat, FullText, FullTextSource, IdKind, Identifier, TextFormat,
 };
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction, ToolRegistration};
+use research_tools::{ToolResult as AgentToolResult, ToolResultBlock};
 
 use crate::Error;
 use crate::FullTextFileRef;
@@ -2034,7 +2034,7 @@ pub fn bib_library_registrations(
     bib: Arc<BibBase>,
     file_storage: Arc<LiteratureFiles>,
 ) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     vec![
         R::from(BibCreateCollectionTool { bib: bib.clone() }),
         R::from(BibManageCollectionTool { bib: bib.clone() }),
@@ -2093,7 +2093,7 @@ pub fn bib_library_registrations(
 /// world) but never writes to the library; results become library articles
 /// only through the `curate`-tier `literature_import`.
 pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     let file_storage = shared.file_storage.clone();
     vec![
         R::from(BibListCollectionTool {
@@ -2129,7 +2129,7 @@ pub fn bib_read_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
 /// Note: `bib_manage_collection`'s permanent `erase` action is guarded at the
 /// MCP policy layer so `curate` callers can only `rename`/`move`/`trash`/`restore`.
 pub fn bib_curate_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     let file_storage = shared.file_storage.clone();
     vec![
         R::from(crate::unified_tools::LiteratureImportTool {
@@ -2171,7 +2171,7 @@ pub fn bib_curate_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration>
 /// Irreversible Bibliography cleanup tools (`bib_empty_trash`), gated behind
 /// MCP `full` access mode.
 pub fn bib_destructive_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
-    use agentik_core::tools::ToolRegistration as R;
+    use research_tools::tools::ToolRegistration as R;
     vec![R::from(BibEmptyTrashTool {
         bib: shared.bib.clone(),
     })]
@@ -2187,7 +2187,7 @@ pub fn bib_all_registrations(shared: Arc<BibShared>) -> Vec<ToolRegistration> {
     // (source_literature / source_literature_fetch / citation-graph nodes);
     // this registration covers only the local-library management tools.
     let mut tools = bib_library_registrations(shared.bib.clone(), file_storage);
-    tools.push(agentik_core::tools::ToolRegistration::from(
+    tools.push(research_tools::tools::ToolRegistration::from(
         LiteratureImportManualTool {
             shared: shared.clone(),
             page: None,
@@ -2727,7 +2727,7 @@ fn format_extension(format: bib_types::ExportFormat) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentik_types::ToolResultContent;
+    use research_tools::ToolResultContent;
 
     // ── bib_export ────────────────────────────────────────────────────────
 
@@ -3306,7 +3306,7 @@ mod tests {
         assert!(matches!(&blocks[0], ToolResultBlock::Text { text } if text.contains("aaa.jpg")));
         match &blocks[1] {
             ToolResultBlock::Image {
-                source: agentik_types::ToolImageSource::Base64 { media_type, data },
+                source: research_tools::ImageSource::Base64 { media_type, data },
             } => {
                 assert_eq!(media_type, "image/jpeg");
                 assert_eq!(

@@ -7,9 +7,7 @@ rust-version.workspace = true
 description = "Async Rust SDK for the ChEMBL REST API with agent tools."
 
 [dependencies]
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-types = { path = "../agentik-types" }
+research-tools = { path = "../research-tools" }
 async-trait = { workspace = true }
 reqwest = { version = "0.13", features = ["json"] }
 serde = { workspace = true, features = ["derive"] }

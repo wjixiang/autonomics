@@ -241,7 +241,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
     const onGlobalPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       const inHost = Boolean(target && host.contains(target));
-      pointerInsideContent = inHost && !(editor.kind === "agent" && isEditableTarget(target));
+      pointerInsideContent = inHost;
       if (!pointerInsideContent) {
         setEditorSelectionPreserved(editor.id, true);
       }
@@ -250,7 +250,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) {
         if (pointerInsideContent) clearSelectionAssistant(host);
-        if (pointerInsideContent || (host.contains(document.activeElement) && !(editor.kind === "agent" && isEditableTarget(document.activeElement)))) {
+        if (pointerInsideContent || host.contains(document.activeElement)) {
           clearEditorSelection(editor.id, true);
         } else {
           setEditorSelectionPreserved(editor.id, true);
@@ -260,7 +260,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       const range = sel.getRangeAt(0);
       const inside = host.contains(range.startContainer) && host.contains(range.endContainer);
       if (inside && (isModelSelectionTarget(range.startContainer) || isModelSelectionTarget(range.endContainer))) return;
-      if (!inside || (editor.kind === "agent" && (isEditableTarget(range.startContainer) || isEditableTarget(range.endContainer)))) {
+      if (!inside) {
         if (pointerInsideContent) clearSelectionAssistant(host);
         setEditorSelectionPreserved(editor.id, true);
         return;
@@ -315,7 +315,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
         range: snapshot,
       });
       const hasOwnToolbar = (element: Element | null) => element?.closest("[data-selection-assistant-native]");
-      if (editor.kind !== "agent" && editor.kind !== "acp-session" &&
+      if (editor.kind !== "acp-session" &&
         !isEditableTarget(start) && !isEditableTarget(end) && !hasOwnToolbar(start) && !hasOwnToolbar(end)) {
         publishSelectionAssistant({
           owner: host,

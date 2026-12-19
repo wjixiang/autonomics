@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolFunction;
-use agentik_types::tools::{ToolResult, ToolResultContent};
+use research_tools::tools::ToolFunction;
+use research_tools::{ToolResult, ToolResultContent};
 use serde_json::{Value, json};
 
 use wiki::service::WikiHandle;
@@ -39,10 +39,10 @@ async fn fixture() -> (Arc<WikiHandle>, WikiCreateTool, WikiGetTool) {
 }
 
 fn validation_message(
-    result: Result<agentik_types::tools::ToolResult, agentik_core::tools::ToolError>,
+    result: Result<research_tools::ToolResult, research_tools::tools::ToolError>,
 ) -> String {
     match result {
-        Err(agentik_core::tools::ToolError::ValidationFailed { message }) => message,
+        Err(research_tools::tools::ToolError::ValidationFailed { message }) => message,
         other => panic!("expected ValidationFailed, got {other:?}"),
     }
 }

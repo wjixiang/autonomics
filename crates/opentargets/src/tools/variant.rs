@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use agentik_core::tools::{ToolError, ToolFunction};
-use agentik_proc::tool;
-use agentik_types::ToolResult as AgentToolResult;
 use async_trait::async_trait;
+use research_tools::ToolResult as AgentToolResult;
+use research_tools::tool;
+use research_tools::tools::{ToolError, ToolFunction};
 
 use super::json_err;
 use crate::OpenTargetsClient;

@@ -15,7 +15,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bot,
   BookOpen,
   Check,
   Layers,
@@ -51,7 +50,6 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
   { id: "tabs", labelKey: "palette.scopes.tabs", shortcut: "@", icon: Layers },
   { id: "commands", labelKey: "palette.scopes.commands", shortcut: ">", icon: Terminal },
   { id: "wiki", labelKey: "palette.scopes.wiki", shortcut: "#", icon: BookOpen },
-  { id: "agents", labelKey: "palette.scopes.agents", shortcut: "&", icon: Bot },
   { id: "literature", labelKey: "palette.scopes.literature", shortcut: "/", icon: Library },
   { id: "acp", labelKey: "palette.scopes.acp", shortcut: ":", icon: Plug },
 ];

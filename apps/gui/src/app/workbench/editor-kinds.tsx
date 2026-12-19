@@ -12,7 +12,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Bot,
   Compass,
   Database,
   FilePlus2,
@@ -48,7 +47,6 @@ import { WikiCellTab, registerWikiCellOpener } from "@/features/wiki";
 import { registerWikiOpener, resolveTitleCached } from "@/features/wiki/wiki-state";
 import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
-import { leafName } from "@/features/agent";
 import { ConfigView } from "@/features/system";
 import { Button } from "@/components/ui/button";
 import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
@@ -57,7 +55,6 @@ import { registerEditorKind, editorKind, type EditorContext } from "./editor-reg
 import { registerAcpWorkspaceFileEditorKind } from "./editors/acp-workspace-file-editor";
 import { registerAttachmentViewerEditorKind } from "./editors/attachment-viewer-editor";
 import { registerReaderEditorKind } from "./editors/reader-editor";
-import { AgentArchiveList, AgentArchiveTranscript } from "./parts/agent-archive";
 import { useWorkbenchRuntime } from "./runtime-context";
 import { useEditorSidebarToggle } from "./sidebar-toggle-registry";
 import { openBibliographyRecordEditor } from "./static-commands";
@@ -71,7 +68,6 @@ import {
   getWorkbenchState,
   openBrowserTab,
   openConfigEditor,
-  openAgentEditor,
   openEditor,
   openWikiEntryEditor,
   patchEditorParams,
@@ -250,26 +246,6 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
 // ---------------------------------------------------------------------------
 // Agent workspace & chat tabs
 // ---------------------------------------------------------------------------
-
-function AgentsWorkspaceBody() {
-  const { t } = useTranslation("workbench");
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <h1 className="border-b px-4 py-2 text-sm font-medium">{t("archive.title")}</h1>
-    <AgentArchiveList onSelect={(agent) => openAgentEditor(agent.name)} />
-  </div>;
-}
-
-function AgentEditorBody({ editor }: EditorContext) {
-  const { t } = useTranslation("workbench");
-  const path = String(editor.params.path ?? "");
-  return <div className="flex min-h-0 flex-1 flex-col" data-archive-path={path}>
-    <header className="flex items-center gap-2 border-b px-4 py-2 text-sm">
-      <span className="truncate" title={path}>{path}</span>
-      <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t("archive.readOnly")}</span>
-    </header>
-    <AgentArchiveTranscript key={path} path={path} />
-  </div>;
-}
 
 // ---------------------------------------------------------------------------
 // Wiki workspace & entry editor tabs
@@ -546,25 +522,6 @@ export function registerWorkbenchEditorKinds(): void {
     openWikiEntryEditor(entryId, { title: options.title, mode: options.mode, forceNew: options.forceNew });
   });
 
-  registerEditorKind({
-    kind: "agents",
-    title: () => i18n.t("workbench:views.agents"),
-    name: () => "Agents",
-    icon: () => Bot,
-    body: AgentsWorkspaceBody,
-    mount: "keep-alive",
-  });
-  registerEditorKind({
-    kind: "agent",
-    title: (editor) => leafName(String(editor.params.path ?? "")),
-    // Long name doubles as the tab's title attribute (full path) so tests
-    // and tooltips can target agents by path.
-    name: (editor) => String(editor.params.path ?? ""),
-    icon: () => Bot,
-    body: AgentEditorBody,
-    mount: "keep-alive",
-    hideMode: "visibility",
-  });
   registerEditorKind({
     kind: "wiki",
     title: () => i18n.t("workbench:views.wiki"),

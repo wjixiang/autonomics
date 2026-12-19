@@ -7,8 +7,7 @@ rust-version.workspace = true
 description = "Gateway for ACP sessions and research services."
 
 [dependencies]
-agentik-core = { path = "../agentik-core" }
-agentik-types = { path = "../agentik-types", features = ["schema"] }
+research-tools = { path = "../research-tools" }
 autonomics-config = { path = "../config" }
 runtime = { path = "../runtime" }
 text-embedding = { path = "../text-embedding" }

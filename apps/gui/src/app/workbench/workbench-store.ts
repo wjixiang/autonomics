@@ -183,6 +183,14 @@ function reviveState(raw: unknown): WorkbenchState | null {
     lastContextEditorId: typeof source.lastContextEditorId === "string" ? source.lastContextEditorId : null,
     splitRatio: clampPercent(source.splitRatio ?? NaN, 25, 75, 50),
   };
+  for (const [, group] of allGroups(state.groups)) {
+    const editors = group.editors.filter(editor => editor.kind !== "agent" && editor.kind !== "agents");
+    if (editors.length === group.editors.length) continue;
+    group.editors = editors;
+    if (!group.editors.some(editor => editor.id === group.activeId)) {
+      group.activeId = group.editors.at(-1)?.id ?? null;
+    }
+  }
   const ids = new Set(allGroups(state.groups).map(([id]) => id));
   state.editorLayout = validLayout(source.editorLayout, ids) ? source.editorLayout : [...ids].slice(1).reduce<EditorLayout>((layout, id) => ({ axis: "horizontal", ratio: state.splitRatio, first: layout, second: { group: id } }), { group: "main" });
   if (!getGroup(state.groups, state.groups.active)) state.groups.active = "main";
@@ -347,9 +355,6 @@ export function activateEditorById(id: EditorId): void {
 }
 
 /** Editor id helpers for the kind-keyed tabs the shell syncs. */
-export function agentEditorId(path: string): EditorId {
-  return `agent:${editorKey({ path })}`;
-}
 
 export function wikiEntryEditorId(entryId: string): EditorId {
   return `wiki-entry:${editorKey({ entryId })}`;
@@ -359,9 +364,6 @@ export function findEditor(id: EditorId): EditorRef | undefined {
   return allGroups(state.groups).flatMap(([, group]) => group.editors).find(editor => editor.id === id);
 }
 
-export function openAgentEditor(path: string, activate = true): EditorId {
-  return openEditor({ kind: "agent", params: { path }, activate });
-}
 
 export function openConfigEditor(tab?: string): EditorId {
   const id = openEditor({ kind: "config" });

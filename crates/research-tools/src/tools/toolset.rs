@@ -1,6 +1,6 @@
 use super::DynToolFunction;
 use super::ToolError;
-use agentik_types::ToolDefinition;
+use research_tools::ToolDefinition;
 use std::collections::HashMap;
 
 #[derive(Clone)]

@@ -208,12 +208,6 @@ try {
     const path = url.pathname.replace("/api/v1", "");
     if (path === "/events") return;
     if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
-    if (path.endsWith("/context")) {
-      return route.fulfill({ json: { agent_id: "archive", context: { id: "archived-session" } } });
-    }
-    if (path.endsWith("/history") || path === "/storage/agents") {
-      return route.fulfill({ json: [] });
-    }
     if (path === "/wiki/cells") {
       const term = (url.searchParams.get("q") ?? "").toLowerCase();
       const matches = sharedCell.title.toLowerCase().includes(term) || sharedCell.body.toLowerCase().includes(term);
@@ -417,10 +411,9 @@ try {
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("main[data-workbench]").waitFor();
   await page.evaluate(async () => {
-    const { openAgentEditor } = await import("/src/app/workbench/workbench-store.ts");
-    openAgentEditor("/root/alpha");
+    const { openEditor } = await import("/src/app/workbench/workbench-store.ts");
+    openEditor({ kind: "wiki" });
   });
-  await page.locator('[data-archive-path="/root/alpha"]').waitFor();
 
   // 1. Ctrl+P must NOT open a separate palette (merged into Ctrl+K).
   await page.keyboard.press("Control+p");
@@ -464,33 +457,7 @@ try {
     "non-matching wiki entry should be filtered out",
   );
 
-  // 4b. Search the conversation archive alongside Wiki entries.
-  // Selecting a row opens the stored transcript.
-  const STORED_AGENTS = [
-    { id: "st-1", name: "/root/apeglm-reviewer", config_json: { preferred_model: "sonnet" }, created_at: 1, last_active: 2 },
-    { id: "st-2", name: "/root/unrelated-writer", config_json: {}, created_at: 1, last_active: 1 },
-  ];
-  await page.route(`${origin}/api/v1/storage/agents?*`, (route) => {
-    const q = (new URL(route.request().url()).searchParams.get("q") ?? "").toLowerCase();
-    return route.fulfill({ json: STORED_AGENTS.filter((agent) => agent.name.includes(q)) });
-  });
-  // The query was typed before the route existed, so retype to trigger a search.
-  await input.fill("apegl");
-  await input.fill("apeglm");
-  const agentRow = dialog.getByRole("option", { name: /apeglm-reviewer/ });
-  await agentRow.waitFor();
-  assert.ok(
-    (await dialog.locator('[data-slot="palette-section-header"]').allInnerTexts()).some((h) => h.includes("对话归档")),
-    "expected conversation archive header",
-  );
-  assert.equal(await dialog.getByText("unrelated-writer").count(), 0, "non-matching agent should be filtered out");
-  await agentRow.click();
-  await dialog.waitFor({ state: "detached" });
-  await page.getByRole("tab", { name: /apeglm-reviewer/ }).waitFor();
-  await page.unroute(`${origin}/api/v1/storage/agents?*`);
-  // The selection closed the palette; reopen it for the filter steps.
-  await page.keyboard.press("Control+k");
-  await dialog.waitFor();
+  await input.fill("");
 
   // 4c. The local library is a fifth source (`POST /bib/search/v2`). With no
   // query the section lists the newest publications, capped with "see more".

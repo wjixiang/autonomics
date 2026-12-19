@@ -58,9 +58,9 @@ impl DownloadError {
 }
 
 #[cfg(feature = "agent-tools")]
-impl From<DownloadError> for agentik_core::tools::ToolError {
+impl From<DownloadError> for research_tools::tools::ToolError {
     fn from(error: DownloadError) -> Self {
-        agentik_core::tools::ToolError::ExecutionFailed {
+        research_tools::tools::ToolError::ExecutionFailed {
             source: Box::new(error),
         }
     }

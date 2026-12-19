@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolRegistration;
+use research_tools::tools::ToolRegistration;
 
 use crate::BrowserSession;
 use crate::error::Error;
@@ -34,14 +34,14 @@ pub mod wait_for_selector;
 /// Convert a [`crate::error::Error`] into a [`ToolError::ExecutionFailed`].
 ///
 /// `?` on the `run` body uses this so tool implementations stay flat.
-pub(crate) fn tool_err(err: Error) -> agentik_core::tools::ToolError {
-    agentik_core::tools::ToolError::ExecutionFailed {
+pub(crate) fn tool_err(err: Error) -> research_tools::tools::ToolError {
+    research_tools::tools::ToolError::ExecutionFailed {
         source: Box::new(err),
     }
 }
 
 /// Wrap `Error` so it can flow through `?` from a `run` body.
-impl From<Error> for agentik_core::tools::ToolError {
+impl From<Error> for research_tools::tools::ToolError {
     fn from(err: Error) -> Self {
         tool_err(err)
     }
@@ -73,7 +73,7 @@ pub fn registrations(session: Arc<BrowserSession>) -> Vec<ToolRegistration> {
 
 #[cfg(test)]
 mod tests {
-    use agentik_types::ToolInput;
+    use research_tools::ToolInput;
     use serde_json::Value;
 
     /// Field descriptions must land in the generated JSON Schema — the

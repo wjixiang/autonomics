@@ -12,9 +12,7 @@ default = ["http", "object-store", "agent-tools"]
 http = ["dep:reqwest"]
 object-store = ["opendal/services-s3", "opendal/services-oss"]
 agent-tools = [
-  "dep:agentik-core",
-  "dep:agentik-proc",
-  "dep:agentik-types",
+  "dep:research-tools",
   "dep:schemars",
 ]
 
@@ -32,9 +30,7 @@ toml.workspace = true
 url = "2"
 opendal.workspace = true
 
-agentik-core = { path = "../agentik-core", optional = true }
-agentik-proc = { path = "../agentik-proc", optional = true }
-agentik-types = { path = "../agentik-types", optional = true }
+research-tools = { path = "../research-tools", optional = true }
 schemars = { workspace = true, optional = true }
 local-fs = { path = "../local-fs" }
 

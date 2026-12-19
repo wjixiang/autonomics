@@ -2,10 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use agentik_core::tools::{ExecutionMode, ProgressRecord, ToolContext, ToolError, ToolFunction};
-use agentik_proc::tool;
-use agentik_types::ToolResult;
 use async_trait::async_trait;
+use research_tools::ToolResult;
+use research_tools::tool;
+use research_tools::tools::{ExecutionMode, ProgressRecord, ToolContext, ToolError, ToolFunction};
 use serde_json::Value;
 
 use crate::browser::BrowserSession;

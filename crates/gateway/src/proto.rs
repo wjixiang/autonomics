@@ -1,7 +1,6 @@
 //! Wire protocol types shared by the gateway server and its clients.
 use std::collections::HashMap;
 
-use agentik_types::ContextInfo;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -87,13 +86,6 @@ pub struct WikiSearchHit {
 
 // ── Hydration ─────────────────────────────────────────────────────────
 
-/// Identity and authoritative sole context for live and dormant agent views.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentContextResponse {
-    pub agent_id: Uuid,
-    pub context: Option<ContextInfo>,
-}
-
 /// One frame of a `Lagged` notification: the subscriber fell behind the
 /// broadcast buffer and must re-hydrate from `GET /state`.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -138,24 +130,6 @@ pub struct GatewayStatus {
 }
 
 // ── Requests / responses ──────────────────────────────────────────────
-
-/// `GET /storage/agents/{id}/sessions` — persisted session metadata.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
-pub struct StoredSession {
-    pub id: Uuid,
-    pub title: Option<String>,
-    /// Unix epoch milliseconds.
-    pub created_at: i64,
-    /// Unix epoch milliseconds; equals `created_at` while still active.
-    pub last_active: i64,
-    pub active: bool,
-    #[serde(default)]
-    pub telemetry: agentik_types::ContextTelemetry,
-    #[serde(default)]
-    pub parent_session_id: Option<Uuid>,
-    #[serde(default)]
-    pub fork_point_message_id: Option<String>,
-}
 
 /// Ollama embedding configuration exposed by `/embedding-config`.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

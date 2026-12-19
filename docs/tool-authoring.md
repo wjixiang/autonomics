@@ -5,8 +5,7 @@
 Tools implement `ToolFunction` with an associated strongly-typed `Input`. The framework deserializes the LLM's JSON into `Input` before `run` is called, so tool bodies stay free of `serde_json::Value` plumbing.
 
 ```rust
-#[derive(Deserialize, agentik_proc::ToolInput)]
-#[tool(name = "get_weather", description = "Current weather for a city")]
+#[research_tools::tool(name = "get_weather", description = "Current weather for a city")]
 struct WeatherInput {
     #[desc = "City name"]
     city: String,

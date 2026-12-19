@@ -1,7 +1,5 @@
 use thiserror::Error;
 
-use agentik_core::storage::StorageError;
-
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Errors raised while opening or operating the runtime host.
@@ -10,9 +8,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("OpenGWAS setup failed: {0}")]
     Opengwas(#[from] opengwas::OpengwasError),
-
-    #[error("agent storage error: {0}")]
-    Storage(#[from] StorageError),
 
     #[error("bibliography init failed: {0}")]
     Bib(#[from] bib_base::Error),

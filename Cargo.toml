@@ -1,9 +1,8 @@
 [workspace]
 members = [
   "crates/manuscript-core",
-  "crates/agentik-types",
-  "crates/agentik-core",
-  "crates/agentik-proc",
+  "crates/research-tools",
+  "crates/research-tool-macros",
   "crates/gwascatalog-sdk",
   "apps/autonomics",
   "apps/autonomics-executor",

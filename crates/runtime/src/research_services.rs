@@ -1,7 +1,5 @@
 //! Shared stores and clients used by the gateway and ACP.
 
-use agentik_core::TursoAgentStorage;
-use agentik_core::storage::AgentStorage;
 use local_fs::LocalStore;
 use std::sync::Arc;
 use wiki::service::WikiHandle;
@@ -18,7 +16,6 @@ use crate::storage_dirs::{
 pub struct ResearchServices {
     pub workspace: Arc<LocalStore>,
     pub literature_files: Arc<bib_base::LiteratureFiles>,
-    pub storage: Arc<dyn AgentStorage>,
     pub bib: Arc<bib_base::BibShared>,
     pub wiki: Arc<WikiHandle>,
     pub datalake: Arc<data_lake::DataLake>,
@@ -27,7 +24,7 @@ pub struct ResearchServices {
 }
 
 impl ResearchServices {
-    /// Open the research stores and the archive used for existing Wiki agent cards.
+    /// Open the shared research stores.
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
         ensure_runtime_dirs(config)?;
         let workspace = Arc::new(LocalStore::new(workspace_root(config)));
@@ -35,7 +32,6 @@ impl ResearchServices {
             bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
         );
-        let storage: Arc<dyn AgentStorage> = open_agent_storage(config).await?;
         let opengwas = Arc::new(
             opengwas::OpengwasClient::with_dynamic_auth(
                 config.opengwas_token.as_deref(),
@@ -49,7 +45,7 @@ impl ResearchServices {
         );
         let bib = open_bibliography(config, &workspace, &literature_files).await?;
         bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
-        let wiki = open_wiki(config, storage.clone()).await?;
+        let wiki = open_wiki(config).await?;
         let datalake = Arc::new(
             data_lake::DataLake::open(config.state_dir.join("datalake.db"))
                 .await
@@ -59,7 +55,6 @@ impl ResearchServices {
         Ok(Self {
             workspace,
             literature_files,
-            storage,
             bib,
             wiki,
             datalake,
@@ -88,33 +83,12 @@ impl ResearchServices {
     }
 }
 
-async fn open_agent_storage(config: &RuntimeConfig) -> Result<Arc<TursoAgentStorage>> {
-    let agent_db = config.agent_db.clone();
-    tracing::info!(
-        "ResearchServices::open: opening agent storage at {}",
-        agent_db.display()
-    );
-    let store = match TursoAgentStorage::open(&agent_db).await {
-        Ok(s) => {
-            tracing::info!(path = %agent_db.display(), "agent storage opened");
-            s
-        }
-        Err(e) => {
-            return Err(Error::Storage(e));
-        }
-    };
-    Ok(Arc::new(store))
-}
-
 /// Open the wiki knowledge db + attachment blob backend and start the
 /// wiki worker. Unconditional — the feature has no gate: the db lives at
 /// `config.wiki_db_path`, blobs under the `/wiki-attachments` VFS mount
 /// (rooted at `state_dir/wiki-attachments`, ensured by `vfs_setup`), every
 /// agent gets the read tool group.
-async fn open_wiki(
-    config: &RuntimeConfig,
-    agent_storage: Arc<dyn AgentStorage>,
-) -> Result<Arc<WikiHandle>> {
+async fn open_wiki(config: &RuntimeConfig) -> Result<Arc<WikiHandle>> {
     let wiki_db = config.wiki_db_path.clone();
     tracing::info!(
         path = %wiki_db.display(),
@@ -131,8 +105,7 @@ async fn open_wiki(
         .await
         .map_err(|error| Error::Other(format!("open wiki artifact store: {error}")))?;
     Ok(Arc::new(
-        wiki::service::start_with_agent_storage(Arc::new(storage), agent_storage)
-            .with_artifact_store(artifacts),
+        wiki::service::start(Arc::new(storage)).with_artifact_store(artifacts),
     ))
 }
 

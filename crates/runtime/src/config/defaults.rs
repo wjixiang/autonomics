@@ -19,9 +19,6 @@ pub(crate) const DEFAULT_DATA_DIR: &str = ".autonomics/data";
 /// Defaults to `~/.autonomics` (absolute, independent of CWD).
 pub(crate) const DEFAULT_STATE_DIR: &str = ".autonomics";
 
-/// Default conversation archive filename (relative to `state_dir`).
-pub(crate) const DEFAULT_AGENT_DB: &str = "agent.db";
-
 /// Default file name of the wiki knowledge db under the state dir.
 pub(crate) const DEFAULT_WIKI_DB: &str = "wiki.db";
 

@@ -19,9 +19,7 @@ turso.workspace = true
 jieba-rs = "=0.11.0"
 pulldown-cmark.workspace = true
 percent-encoding = "2"
-agentik-core = { path = "../agentik-core" }
-agentik-proc = { path = "../agentik-proc" }
-agentik-types = { path = "../agentik-types" }
+research-tools = { path = "../research-tools" }
 # patch 编辑引擎(纯计算,与 vfs 的 edit/patch 工具共用同一实现)。
 apply-patch = { path = "../apply-patch" }
 # 附件:内容指纹(sha2)+ 工具层的 base64 编解码。

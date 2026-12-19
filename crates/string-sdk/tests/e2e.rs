@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use agentik_core::tools::ToolFunction;
+use research_tools::tools::ToolFunction;
 
 use string_sdk::StringDbClient;
 use string_sdk::tools::{NetworkImageTool, NetworkSummaryTool, ResolveIdentifiersTool};
@@ -49,12 +49,12 @@ async fn agent_tools_resolve_summarize_and_preview() {
         }))
         .await
         .unwrap();
-    let agentik_types::ToolResultContent::Blocks(blocks) = result.content else {
+    let research_tools::ToolResultContent::Blocks(blocks) = result.content else {
         panic!("network image tool should return image blocks");
     };
     assert!(
         blocks
             .iter()
-            .any(|block| { matches!(block, agentik_types::ToolResultBlock::Image { source: _ }) })
+            .any(|block| { matches!(block, research_tools::ToolResultBlock::Image { source: _ }) })
     );
 }
