@@ -29,6 +29,7 @@ import type {
   McpWorkspaces,
   PermissionDecision,
   ProbeResult,
+  QueuedPrompt,
   NativeCliOffer,
   PackageRunner,
   RunnerOffer,
@@ -45,6 +46,9 @@ import type {
   SkillInstallSource,
   SkillProviderView,
   ForkSessionRequest,
+  RewindCheckpointStatus,
+  RewindSessionRequest,
+  RewindSessionResponse,
   UpdateSessionRequest,
   AccountUsageState,
   SaveUsageCredentialFields,
@@ -221,6 +225,30 @@ export function handoffAcpSession(
   });
 }
 
+/** Check whether a saved workspace file snapshot is available to restore when
+ *  rewinding the session to `seq`. */
+export function checkAcpRewindCheckpoint(
+  id: string,
+  seq: number,
+  signal?: AbortSignal,
+): Promise<RewindCheckpointStatus> {
+  return gatewayRequest(
+    "GET",
+    `/acp/sessions/${encodeURIComponent(id)}/rewind-checkpoint?seq=${encodeURIComponent(String(seq))}`,
+    undefined,
+    { signal },
+  );
+}
+
+/** Rewind a chat to before `req.seq`, discarding that message and everything
+ *  after it and optionally restoring workspace files from the turn snapshot. */
+export function rewindAcpSession(
+  id: string,
+  req: RewindSessionRequest,
+): Promise<RewindSessionResponse> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/rewind`, req);
+}
+
 export function sendAcpPrompt(
   id: string,
   text: string,
@@ -228,6 +256,49 @@ export function sendAcpPrompt(
   selection?: AcpSelectionPrompt,
 ): Promise<AcpPromptReceipt> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, selection });
+}
+
+export function updateAcpQueuedPromptApi(
+  id: string,
+  turnId: string,
+  text: string,
+): Promise<QueuedPrompt[]> {
+  return gatewayRequest(
+    "PATCH",
+    `/acp/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(turnId)}`,
+    { text },
+  );
+}
+
+export function deleteAcpQueuedPromptApi(
+  id: string,
+  turnId: string,
+): Promise<QueuedPrompt[]> {
+  return gatewayRequest(
+    "DELETE",
+    `/acp/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(turnId)}`,
+  );
+}
+
+export function reorderAcpQueuedPromptsApi(
+  id: string,
+  ids: string[],
+): Promise<QueuedPrompt[]> {
+  return gatewayRequest(
+    "PUT",
+    `/acp/sessions/${encodeURIComponent(id)}/queue/reorder`,
+    { ids },
+  );
+}
+
+export function steerAcpQueuedPromptApi(
+  id: string,
+  turnId: string,
+): Promise<QueuedPrompt[]> {
+  return gatewayRequest(
+    "POST",
+    `/acp/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(turnId)}/steer`,
+  );
 }
 
 export function cancelAcpTurn(id: string): Promise<void> {
@@ -468,35 +539,39 @@ export function fetchAcpSystemSkills(signal?: AbortSignal): Promise<AcpSystemSki
   return gatewayRequest("GET", "/acp/skills/system", undefined, { signal });
 }
 
-export function fetchAcpWorkspaceSystemSkills(
-  workspaceId: string,
+function systemSkillInstallationPath(workspaceId: string | null): string {
+  return workspaceId === null ? "/acp/skills/system/global" : `/acp/workspaces/${encodeURIComponent(workspaceId)}/system-skills`;
+}
+
+export function fetchAcpSystemSkillInstallations(
+  workspaceId: string | null,
   signal?: AbortSignal,
 ): Promise<AcpSystemSkillState[]> {
   return gatewayRequest(
     "GET",
-    `/acp/workspaces/${encodeURIComponent(workspaceId)}/system-skills`,
+    systemSkillInstallationPath(workspaceId),
     undefined,
     { signal },
   );
 }
 
 export function previewAcpSystemSkill(
-  workspaceId: string,
+  workspaceId: string | null,
   request: AcpSystemSkillRequest,
 ): Promise<AcpSystemSkillPreview> {
   return gatewayRequest("POST", "/acp/skills/system/preview", {
     ...request,
-    workspace_id: workspaceId,
+    ...(workspaceId === null ? {} : { workspace_id: workspaceId }),
   });
 }
 
 export function applyAcpSystemSkill(
-  workspaceId: string,
+  workspaceId: string | null,
   request: AcpSystemSkillRequest & { revision: string | null },
 ): Promise<AcpSystemSkillState> {
   return gatewayRequest(
     "PUT",
-    `/acp/workspaces/${encodeURIComponent(workspaceId)}/system-skills`,
+    systemSkillInstallationPath(workspaceId),
     request,
   );
 }

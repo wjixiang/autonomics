@@ -58,6 +58,10 @@ pub enum HostEventView {
         spec: String,
         context_length: u64,
     },
+    AgentQueueUpdated {
+        path: String,
+        queued_messages: Vec<runtime::control::QueuedAgentMessage>,
+    },
     /// An identity was renamed in storage. Rebind views from `old_path`
     /// to `new_path`. Preceded by an `agent_unregistered` with cause
     /// `evicted` when a live instance existed.
@@ -146,6 +150,13 @@ impl From<runtime::HostEvent> for HostEventView {
                 path,
                 spec,
                 context_length,
+            },
+            runtime::HostEvent::AgentQueueUpdated {
+                path,
+                queued_messages,
+            } => HostEventView::AgentQueueUpdated {
+                path,
+                queued_messages,
             },
             runtime::HostEvent::IdentityRenamed {
                 agent_id,
@@ -335,6 +346,10 @@ pub struct DisplaySettings {
     pub collapse_tool_results: bool,
     #[serde(default)]
     pub hide_tool_results: bool,
+    #[serde(default)]
+    pub hide_turn_diffs: bool,
+    #[serde(default)]
+    pub collapse_turn_diffs: bool,
     /// Chat-only transcript view: non-dialogue lines dropped entirely.
     pub chat_only: bool,
 }
@@ -346,6 +361,8 @@ impl From<DisplaySettingsData> for DisplaySettings {
             collapse_tool_calls: data.collapse_tool_calls,
             collapse_tool_results: data.collapse_tool_results,
             hide_tool_results: data.hide_tool_results,
+            hide_turn_diffs: data.hide_turn_diffs,
+            collapse_turn_diffs: data.collapse_turn_diffs,
             chat_only: data.chat_only,
         }
     }
@@ -559,6 +576,16 @@ pub struct SpawnAgentResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DeliverMessageRequest {
     pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct UpdateQueuedMessageRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ReorderQueuedMessagesRequest {
+    pub ids: Vec<String>,
 }
 
 /// Branch an agent's conversation at one of its messages.

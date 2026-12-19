@@ -44,6 +44,29 @@
     "runList": "{{head}}、{{last}}",
     "runListSeparator": "、"
   },
+  "turnDiff": {
+    "changedFiles": "{{count}} 个已更改的文件",
+    "toggleCard": "展开或收起文件变更",
+    "partial": "部分差异",
+    "deleted": "已删除",
+    "showDiff": "查看差异：{{path}}",
+    "openFile": "打开文件：{{path}}",
+    "showMoreFiles": "再显示 {{count}} 个文件",
+    "copyDiff": "复制差异",
+    "copiedDiff": "已复制差异",
+    "diffTruncated": "差异已截断",
+    "diffGap": "未显示的行",
+    "noDiffLines": "无可用差异详情",
+    "linesAdded": "新增 {{count}} 行",
+    "linesDeleted": "删除 {{count}} 行",
+    "linesAddedDeleted": "新增 {{added}} 行，删除 {{removed}} 行",
+    "changeKind": {
+      "added": "新增",
+      "edited": "编辑",
+      "deleted": "删除",
+      "renamed": "重命名"
+    }
+  },
   "message": {
     "attachedRefs": "随消息发送的引用（{{count}}）",
     "generating": "生成中…",
@@ -58,6 +81,7 @@
     "branchNoConversation": "这个会话还没有可分支的消息",
     "branchMessageGone": "这条消息不在会话记录里，请重新打开会话后再试",
     "copyMessage": "复制消息",
+    "rewindToHere": "回溯到此处",
     "forkFromResponse": "从此回复创建分支",
     "forkedFrom": "分支来源",
     "forkedFromUnknown": "分支来源：另一个聊天",
@@ -121,7 +145,21 @@
     "toggle": "展开或折叠排队消息",
     "copy": "复制这条消息",
     "copied": "已复制",
-    "copyFailed": "复制失败"
+    "copyFailed": "复制失败",
+    "steer": "Steer",
+    "steerTitle": "立即中断当前回复并发送这条消息 (Steer)",
+    "steerFailed": "插队发送失败",
+    "edit": "编辑这条消息",
+    "editInput": "编辑排队消息内容",
+    "saveEdit": "保存修改",
+    "cancelEdit": "取消编辑",
+    "editFailed": "更新消息失败",
+    "delete": "删除这条消息",
+    "deleteFailed": "删除消息失败",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "dragHandle": "拖拽调整顺序",
+    "reorderFailed": "调整队列顺序失败"
   },
   "workspace": {
     "selectAgent": "从侧栏选择一个 agent，或点击 + 新建"
@@ -168,6 +206,7 @@
     "effortTitle": "推理力度：{{effort}}，点击切换",
     "noThinking": "当前模型不支持思考",
     "compact": "压缩对话",
+    "compacting": "正在压缩",
     "compactTitle": "压缩对话（Compact）",
     "runningDefault": "运行中",
     "inputPlaceholder": "{{prompt}} Ctrl+Enter 发送",
@@ -249,6 +288,8 @@
     "collapseThinking": "折叠思考",
     "collapseToolCalls": "折叠工具调用",
     "collapseToolResults": "折叠工具结果",
+    "showTurnDiffs": "显示文件变更摘要",
+    "collapseTurnDiffs": "默认收起文件变更",
     "actions": "操作",
     "copy": "复制",
     "refresh": "刷新"
@@ -266,6 +307,7 @@
     "title": "上下文",
     "label": "上下文已用 {{used}} / {{window}} tokens,{{percent}}%",
     "percentLabel": "上下文已用 {{percent}}%",
+    "unavailable": "暂无上下文用量数据。",
     "estimated": "按上一次响应估算。",
     "deferredNote": "按需加载,不计入已用总量。",
     "rowInput": "新增输入",

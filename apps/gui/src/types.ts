@@ -42,6 +42,15 @@ export type CompactionView = {
  *  authoring agent's path wrapped in the externally-tagged map form. */
 export type MessageOrigin = "user" | "system" | { agent: { path: string } };
 
+/** Structured file edit carried directly by an ACP tool call (e.g. diff content blocks). */
+export type ChatToolFileEdit = {
+  path: string;
+  oldPath?: string | null;
+  oldText?: string | null;
+  newText?: string | null;
+  changeKind?: "added" | "edited" | "deleted" | "renamed";
+};
+
 export type ChatItem = {
   id: number;
   role: "user" | "assistant" | "thinking" | "tool" | "error" | "status" | "system";
@@ -52,6 +61,10 @@ export type ChatItem = {
   /** Human-readable title for a `tool_call` row; the text's leading `name:`
    *  still drives tool classification and summaries. */
   label?: string;
+  /** Execution status for a `tool_call` row when known (e.g. ACP tool_call status). */
+  toolStatus?: "in_progress" | "completed" | "failed";
+  /** Structured file edits reported directly by an ACP tool call. */
+  fileEdits?: ChatToolFileEdit[];
   /** Provenance kind of a system-side item — absent for user/assistant turns. */
   origin?: "system" | "agent";
   /** Authoring agent path when origin === "agent". */
@@ -86,6 +99,15 @@ export type QueuedMessage = {
   id: number | string;
   text: string;
   status: "sending" | "queued";
+  /** True when backed by a server-assigned ID that supports queue mutations
+   *  (edit, reorder, steer, delete). Optimistic/local-only entries omit or set false. */
+  mutable?: boolean;
+};
+
+export type AgentQueuedMessage = {
+  id: string;
+  text: string;
+  created_at: number;
 };
 
 export type AgentInfo = {
@@ -94,6 +116,7 @@ export type AgentInfo = {
   status: string;
   model?: string | null;
   context_length?: number | null;
+  queued_messages?: AgentQueuedMessage[];
 };
 
 /** `GET /agents/{name}/model`: the model serving requests plus, for an
@@ -245,6 +268,8 @@ export type StateSnapshot = {
     collapse_tool_calls: boolean;
     collapse_tool_results: boolean;
     hide_tool_results?: boolean;
+    hide_turn_diffs?: boolean;
+    collapse_turn_diffs?: boolean;
   };
   model_catalog: {
     providers: ProviderRow[];

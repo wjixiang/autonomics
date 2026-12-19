@@ -9,7 +9,7 @@ import {
   createAcpSession,
   ensureAcpLoaded,
   ensureAcpWorkspacesLoaded,
-  fetchAcpWorkspaceSystemSkills,
+  fetchAcpSystemSkillInstallations,
   openAcpSessionTab,
   submitAcpPrompt,
   useAcpState,
@@ -75,11 +75,16 @@ function VerificationForm({ entry, sending, onStarted }: {
     if (!selectedWorkspaceId) return;
     const controller = new AbortController();
     setBindings(null);
-    void fetchAcpWorkspaceSystemSkills(selectedWorkspaceId, controller.signal).then(
-      skills => {
+    void Promise.all([
+      fetchAcpSystemSkillInstallations(null, controller.signal),
+      fetchAcpSystemSkillInstallations(selectedWorkspaceId, controller.signal),
+    ]).then(
+      installations => {
         if (controller.signal.aborted) return;
-        const evidence = skills.find(skill => skill.skill_id === "autonomics-evidence" && skill.version);
-        setBindings({ workspaceId: selectedWorkspaceId, harnesses: evidence?.harness_ids ?? [] });
+        const harnesses = installations.flatMap(skills =>
+          skills.find(skill => skill.skill_id === "autonomics-evidence" && skill.version)?.harness_ids ?? [],
+        );
+        setBindings({ workspaceId: selectedWorkspaceId, harnesses });
       },
       cause => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));

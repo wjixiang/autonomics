@@ -443,6 +443,8 @@ struct Ledger {
     installs: Vec<ManagedSkillInstall>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     system_skills: BTreeMap<String, BTreeMap<String, super::system::SystemSkillState>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    global_system_skills: BTreeMap<String, super::system::SystemSkillState>,
 }
 
 const LEDGER_VERSION: u8 = 1;
@@ -2115,6 +2117,7 @@ pub fn recover_stale_staging(ledger_dir: &Path) -> Result<Vec<PathBuf>> {
                 .system_skills
                 .values()
                 .flat_map(|skills| skills.values())
+                .chain(ledger.global_system_skills.values())
                 .any(|state| state.revision.as_deref() == Some(journal.id.as_str()));
         if committed {
             removed.extend(finalize_steps(&journal));

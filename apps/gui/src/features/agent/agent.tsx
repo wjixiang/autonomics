@@ -35,6 +35,8 @@ export type DisplaySettings = {
   collapse_tool_calls: boolean;
   collapse_tool_results: boolean;
   hide_tool_results?: boolean;
+  hide_turn_diffs?: boolean;
+  collapse_turn_diffs?: boolean;
 };
 
 export function preview(text: string) {

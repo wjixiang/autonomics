@@ -354,6 +354,8 @@ pub struct RuntimeDisplayConfig {
     pub collapse_tool_calls: bool,
     pub collapse_tool_results: bool,
     pub hide_tool_results: bool,
+    pub hide_turn_diffs: bool,
+    pub collapse_turn_diffs: bool,
     pub chat_only: bool,
 }
 
@@ -366,6 +368,8 @@ impl Section for RuntimeDisplayConfig {
             field("collapse_tool_calls", None, Kind::Bool),
             field("collapse_tool_results", None, Kind::Bool),
             field("hide_tool_results", None, Kind::Bool),
+            field("hide_turn_diffs", None, Kind::Bool),
+            field("collapse_turn_diffs", None, Kind::Bool),
             field("chat_only", None, Kind::Bool),
         ],
     };

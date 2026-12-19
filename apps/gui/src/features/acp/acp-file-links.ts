@@ -1,10 +1,3 @@
-/** Classify Markdown destinations before resolving them against the session cwd. */
-export function isAcpFileLink(href: string): boolean {
-  if (/^(?:file:\/\/|[a-z]:[/\\]|[\w.-]+\.[\w-]+:\d+(?::\d+)?$)/i.test(href)) return true;
-  if (/^[a-z][a-z\d+.-]*:|^\/\/|^[#?]/i.test(href)) return false;
-  return /[/\\]|\.[\w-]+(?:[:#?]|$)|:\d+(?::\d+)?$/.test(href);
-}
-
 function normalizePath(path: string): string {
   const parts: string[] = [];
   for (const part of path.split("/")) {

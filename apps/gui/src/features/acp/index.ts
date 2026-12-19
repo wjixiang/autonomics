@@ -24,7 +24,7 @@ export {
   createAcpSelectionSession,
   createAcpSession,
   deleteAcpSession,
-  fetchAcpWorkspaceSystemSkills,
+  fetchAcpSystemSkillInstallations,
 } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
@@ -38,6 +38,7 @@ export {
   applyAcpEvent,
   bumpAcpRevision,
   cacheAcpSessionDetail,
+  deleteAcpQueuedPrompt,
   ensureAcpAccountUsageLoaded,
   ensureAcpLoaded,
   loadAcpSessionDetail,
@@ -46,7 +47,10 @@ export {
   openAcpWorkspaceTab,
   recordAcpSessionError,
   refreshAcpOverview,
+  reorderAcpQueuedPrompts,
+  steerAcpQueuedPrompt,
   submitAcpPrompt,
+  updateAcpQueuedPrompt,
   registerAcpOpeners,
   useAcpPendingPermissionCount,
   useAcpState,

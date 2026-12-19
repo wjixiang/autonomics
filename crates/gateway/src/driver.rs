@@ -128,6 +128,7 @@ pub async fn run(
                         }
                         runtime::HostEvent::AgentStatusChanged { .. }
                         | runtime::HostEvent::AgentModelChanged { .. }
+                        | runtime::HostEvent::AgentQueueUpdated { .. }
                         | runtime::HostEvent::IdentityRenamed { .. }
                         | runtime::HostEvent::IdentityDeleted { .. } => {}
                     }

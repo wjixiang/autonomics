@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
   combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
@@ -18,6 +18,7 @@ import {
   forkAcpSession,
   restartAcpSession,
   renameAcpSession,
+  rewindAcpSession,
   setAcpConfigOption,
   setAcpModel,
   startAcpSession,
@@ -29,19 +30,25 @@ import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
+import { AcpRewindDialog, type AcpRewindTarget } from "./acp-rewind-dialog";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
   applyAcpEvent,
   cacheAcpSessionDetail,
+  deleteAcpQueuedPrompt,
   discoverAcpSessionCommands,
   ensureAcpLoaded,
   loadAcpSessionDetail,
   openAcpSessionTab,
+  reorderAcpQueuedPrompts,
+  steerAcpQueuedPrompt,
   submitAcpPrompt,
+  updateAcpQueuedPrompt,
   useAcpState,
 } from "./acp-store";
 import { fetchAcpWorkspaceFiles, searchAcpWorkspaceFiles } from "./acp-workspace-api";
-import { isAcpFileLink, resolveAcpFileLink } from "./acp-file-links";
+import { isFileLink } from "@/lib/file-links";
+import { resolveAcpFileLink } from "./acp-file-links";
 import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import type { PermissionMode, SessionDetail } from "./acp-types";
 
@@ -118,6 +125,10 @@ export function AcpSessionBody({
   const [probingCommands, setProbingCommands] = useState(false);
   const [forking, setForking] = useState(false);
   const forkingRef = useRef(false);
+  const [rewindTarget, setRewindTarget] = useState<AcpRewindTarget | null>(null);
+  const [rewinding, setRewinding] = useState(false);
+  const rewindingRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const runFork = useCallback(
     async (through?: { seq?: number; turnId?: string }) => {
@@ -310,6 +321,7 @@ export function AcpSessionBody({
       id: item.id,
       text: item.text,
       status: "queued",
+      mutable: true,
     }));
     const serverIds = new Set(serverQueued.map((item) => String(item.id)));
     const localPending: QueuedMessage[] = (pendingPrompts ?? [])
@@ -318,9 +330,35 @@ export function AcpSessionBody({
         id: item.localId,
         text: item.text,
         status: item.status,
+        mutable: false,
       }));
     return [...serverQueued, ...localPending];
   }, [detail.queued_prompts, pendingPrompts]);
+
+  const handleEditQueued = useCallback(
+    async (turnId: string, text: string) => {
+      await updateAcpQueuedPrompt(detail.id, turnId, text);
+    },
+    [detail.id],
+  );
+  const handleDeleteQueued = useCallback(
+    async (turnId: string) => {
+      await deleteAcpQueuedPrompt(detail.id, turnId);
+    },
+    [detail.id],
+  );
+  const handleReorderQueued = useCallback(
+    async (ids: string[]) => {
+      await reorderAcpQueuedPrompts(detail.id, ids);
+    },
+    [detail.id],
+  );
+  const handleSteerQueued = useCallback(
+    async (turnId: string) => {
+      await steerAcpQueuedPrompt(detail.id, turnId);
+    },
+    [detail.id],
+  );
   const harnessIcon = useMemo(
     () => resolveHarnessIconProps(detail, acpState.harnesses),
     [acpState.harnesses, detail],
@@ -331,6 +369,10 @@ export function AcpSessionBody({
   const basket = useContextBasket()?.forScope(`acp:${detail.id}`, detail.title);
 
   const handleSend = async (textOverride?: string) => {
+    if (rewindingRef.current) {
+      toast.message(t("rewind.pending"));
+      return;
+    }
     const sent = textOverride ?? draft;
     const assigned = (basket?.resources ?? []).filter(item => !inFlightAttachments.current.has(item));
     const parsed = parseContextMessage(sent);
@@ -390,7 +432,7 @@ export function AcpSessionBody({
   }, [detail.cwd, t, workspaceId]);
 
   const describeFileLink = useCallback((href: string): AgentFileLink | undefined => {
-    if (!isAcpFileLink(href)) return undefined;
+    if (!isFileLink(href)) return undefined;
     const target = resolveAcpFileLink(href, detail.cwd);
     if (!workspaceId || !target) return { address: href, hint: t("session.fileLinkOutsideWorkspace") };
 
@@ -411,7 +453,7 @@ export function AcpSessionBody({
   }, [detail.cwd, openMessageFileLink, openNativeFile, t, workspaceId]);
 
   const showFileLinkMenu = useCallback((href: string, anchor: HTMLAnchorElement) => {
-    if (!workspaceId || !isAcpFileLink(href)) return false;
+    if (!workspaceId || !isFileLink(href)) return false;
     const target = resolveAcpFileLink(href, detail.cwd);
     if (!target) return false;
     setFileLinkMenu({ href, path: target.path, anchor });
@@ -459,6 +501,92 @@ export function AcpSessionBody({
   };
 
   const harnessStarting = startingSessionId === detail.id || detail.status === "starting";
+  const rewindDisabledReason = useMemo(() => {
+    if (rewinding) return t("rewind.pending");
+    const busy =
+      harnessStarting ||
+      stoppingSessionId === detail.id ||
+      detail.status === "running" ||
+      detail.status === "starting" ||
+      detail.status === "waiting_permission" ||
+      queuedMessages.length > 0 ||
+      detail.pending_permissions.length > 0 ||
+      Boolean(stream?.text || stream?.thought);
+    return busy ? t("rewind.busy") : null;
+  }, [
+    detail.id,
+    detail.pending_permissions.length,
+    detail.status,
+    harnessStarting,
+    queuedMessages.length,
+    rewinding,
+    stoppingSessionId,
+    stream?.text,
+    stream?.thought,
+    t,
+  ]);
+
+  const handleConfirmRewind = useCallback(
+    async (seq: number, restoreFiles: boolean) => {
+      if (rewindingRef.current) return;
+      rewindingRef.current = true;
+      setRewinding(true);
+      const expectedLastSeq = detail.events.length
+        ? detail.events[detail.events.length - 1].seq
+        : undefined;
+      try {
+        const result = await rewindAcpSession(detail.id, {
+          seq,
+          ...(expectedLastSeq !== undefined ? { expected_last_seq: expectedLastSeq } : {}),
+          restore_files: restoreFiles,
+        });
+        applyAcpEvent({
+          kind: "session_rewound",
+          session_id: detail.id,
+          detail: result.detail,
+        });
+        setRewindTarget(null);
+        const parsed = parseContextMessage(result.rewound_text);
+        if (parsed?.resources?.length && basket) {
+          basket.addMany(parsed.resources);
+        }
+        const returnedText = parsed ? parsed.text : result.rewound_text;
+        if (returnedText) {
+          setDraft(returnedText);
+        }
+        if (restoreFiles && result.files_restored === false) {
+          toast.error(
+            result.files_rollback_incomplete
+              ? t("rewind.filesRestorePartialAfterRewind")
+              : t("rewind.filesRestoreFailedAfterRewind"),
+          );
+        }
+        requestAnimationFrame(() => {
+          const input = rootRef.current?.querySelector<HTMLElement>("textarea, [contenteditable='true']");
+          input?.focus();
+        });
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        rewindingRef.current = false;
+        setRewinding(false);
+      }
+    },
+    [basket, detail.events, detail.id, t],
+  );
+
+  const transcriptRewind = useMemo<TranscriptRewind | undefined>(() => {
+    if (detail.selection_only || !showComposer) return undefined;
+    return {
+      disabledReason: rewindDisabledReason,
+      canRewind: (message) => message.role === "user" && message.sourceSeq !== undefined,
+      onRewind: (message) => {
+        if (message.sourceSeq === undefined) return;
+        setRewindTarget({ seq: message.sourceSeq });
+      },
+    };
+  }, [detail.selection_only, rewindDisabledReason, showComposer]);
+
   const harnessActivation = harnessStarting
     ? { label: t("session.harnessStarting", { name: detail.harness_name }), pending: true as const }
     : !detail.live
@@ -473,6 +601,9 @@ export function AcpSessionBody({
     .filter((request) => request.question)
     .sort((a, b) => a.created_at - b.created_at || a.request_id.localeCompare(b.request_id))
     .map((request) => <AcpQuestionCard key={request.request_id} request={request} />);
+  const queuedCompaction = [...(pendingPrompts ?? []), ...(detail.queued_prompts ?? [])]
+    .some(({ text }) => /^[/$]compact(?:\s|$)/i.test(text.trimStart()));
+  const compacting = queuedCompaction || transcript.messages.some((message) => message.compaction?.running);
   const composer = showComposer ? (
     <AgentComposer
       hasAssignedContext={Boolean(basket?.resources.length)}
@@ -549,8 +680,9 @@ export function AcpSessionBody({
       onCancel={() =>
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
       }
+      compacting={compacting}
       onCompact={() =>
-        void submitAcpPrompt(detail.id, "/compact").catch((cause) =>
+        submitAcpPrompt(detail.id, "/compact").catch((cause) =>
           reportAcpSessionError(detail.id, cause),
         )
       }
@@ -562,6 +694,7 @@ export function AcpSessionBody({
 
   return (
     <div
+      ref={rootRef}
       className={
         autoHeight
           ? "flex min-h-full min-w-0 flex-col"
@@ -648,10 +781,13 @@ export function AcpSessionBody({
         streaming={transcript.streaming}
         status={status}
         onFork={handleForkResponse}
+        rewind={transcriptRewind}
         renderHandOff={detail.selection_only ? undefined : renderHandOff}
         onOpenForkSource={handleOpenForkSource}
         resolveFileLink={describeFileLink}
         onFileLinkContextMenu={showFileLinkMenu}
+        workspaceRoot={detail.cwd}
+        onOpenChangedFile={workspaceId ? openMessageFileLink : undefined}
         workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
         display={runtime.display}
         autoHeight={autoHeight}
@@ -693,15 +829,34 @@ export function AcpSessionBody({
       {composer &&
         (composerClassName ? (
           <div className={composerClassName} data-acp-cell-composer="">
-            <QueuedMessages messages={queuedMessages} />
+            <QueuedMessages
+              messages={queuedMessages}
+              onEdit={handleEditQueued}
+              onDelete={handleDeleteQueued}
+              onReorder={handleReorderQueued}
+              onSteer={handleSteerQueued}
+            />
             {composer}
           </div>
         ) : (
           <>
-            <QueuedMessages messages={queuedMessages} />
+            <QueuedMessages
+              messages={queuedMessages}
+              onEdit={handleEditQueued}
+              onDelete={handleDeleteQueued}
+              onReorder={handleReorderQueued}
+              onSteer={handleSteerQueued}
+            />
             {composer}
           </>
         ))}
+      <AcpRewindDialog
+        sessionId={detail.id}
+        target={rewindTarget}
+        submitting={rewinding}
+        onClose={() => setRewindTarget(null)}
+        onConfirm={(seq, restoreFiles) => void handleConfirmRewind(seq, restoreFiles)}
+      />
     </div>
   );
 }

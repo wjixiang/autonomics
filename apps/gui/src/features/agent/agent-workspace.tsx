@@ -46,6 +46,7 @@ import { AgentComposer } from "./composer";
 import { openAgentDialog } from "./dialogs";
 import type { SlashCommandItem } from "./slash-commands";
 import { isAgentWorkingStatus } from "./work-container";
+import { computeTurnDiffs } from "./turn-diff";
 
 /** The workspace renders through a portal into the active agent editor
  *  tab's slot (or an off-document container while no slot is attached).
@@ -71,6 +72,10 @@ export type AgentWorkspaceProps = {
   statuses: Record<string, string>;
   messages: ChatItem[];
   queuedMessages?: QueuedMessage[];
+  onEditQueued?: (id: string, text: string) => Promise<void>;
+  onDeleteQueued?: (id: string) => Promise<void>;
+  onReorderQueued?: (ids: string[]) => Promise<void>;
+  onSteerQueued?: (id: string) => Promise<void>;
   /** True while the active agent's session history is being fetched;
    *  renders chat-shaped skeleton placeholders instead of the transcript. */
   historyLoading: boolean;
@@ -103,7 +108,7 @@ export type AgentWorkspaceProps = {
   /** 终止当前回复(POST /agents/{id}/cancel)。 */
   onCancel: () => void;
   /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
-  onCompact: () => void;
+  onCompact: () => void | Promise<unknown>;
   /** Start a branch of the conversation at a message the transcript shows. */
   onBranch: (role: "user" | "assistant", text: string) => void;
   /** Open view windows (paths) — mirrored into workbench agent tabs by
@@ -193,6 +198,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const target = dockedSlot ?? detachedRef.current!;
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [expandedWork, setExpandedWork] = useState<Record<number, boolean>>({});
+  const [expandedTurnDiffs, setExpandedTurnDiffs] = useState<Record<string, boolean>>({});
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   // Server-side identity search: keystrokes debounce into one bounded
   // `GET /storage/agents?q=…` page instead of loading the whole table.
@@ -255,6 +261,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
 
   const toggleWork = useCallback((id: number, open: boolean) => {
     setExpandedWork((current) => ({ ...current, [id]: open }));
+  }, []);
+
+  const toggleTurnDiff = useCallback((turnKey: string, open: boolean) => {
+    setExpandedTurnDiffs((current) => ({ ...current, [turnKey]: open }));
   }, []);
 
   // Stable copy callback — MessageItem is memoized and an inline closure
@@ -375,6 +385,10 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   // Trace grouping walks every visible row; without the memo it re-ran per
   // token even though the window (and its rows) had not changed.
   const traceBlocks = useMemo(() => groupTraceSteps(visibleMessages), [visibleMessages]);
+  const turnDiffs = useMemo(
+    () => (display.hide_turn_diffs ? undefined : computeTurnDiffs(messages)),
+    [display.hide_turn_diffs, messages],
+  );
   const rail = useRailItems(messages);
   /** Mounts a message the window left out, with a little context above it. */
   const revealMessage = useCallback((id: number) => {
@@ -411,6 +425,9 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
     setViewport: setTranscriptViewport,
     rail,
     onReveal: revealMessage,
+    turnDiffs,
+    expandedTurnDiffs,
+    onToggleTurnDiff: toggleTurnDiff,
   };
   const frozenTranscriptRef = useRef<TranscriptAreaProps | null>(null);
   if (active) frozenTranscriptRef.current = null;
@@ -560,7 +577,13 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
         <>
           {transcriptElement}
 
-          <QueuedMessages messages={props.queuedMessages ?? []} />
+          <QueuedMessages
+            messages={props.queuedMessages ?? []}
+            onEdit={props.onEditQueued}
+            onDelete={props.onDeleteQueued}
+            onReorder={props.onReorderQueued}
+            onSteer={props.onSteerQueued}
+          />
           <AgentComposer
             hasAssignedContext={hasBasketResources}
               contextUsage={contextUsage}

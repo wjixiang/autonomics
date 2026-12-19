@@ -593,14 +593,30 @@ try {
     { config_id: 'model', value: 'opus' },
   );
 
-  // Composer reasoning-effort pill reuses AgentComposer's built-in effort switcher.
+  // The same model picker exposes the ACP session's advertised reasoning levels.
   assert.equal(await sessionView.getByTestId('composer-effort-label').textContent(), 'Default');
-  await sessionView.getByRole('button', { name: 'Reasoning effort' }).click();
-  await page.locator('[data-effort-option="high"]').click();
+  await sessionView.getByRole('button', { name: 'Switch model' }).click();
+  const effort = page.getByRole('radiogroup', { name: 'Reasoning effort' });
+  assert.equal(await effort.getByRole('radio').count(), 2);
+  assert.ok(await effort.getByRole('radio', { name: 'Default' }).isChecked());
+  await effort.evaluate(node => { node.style.width = '270px'; });
+  const highEffort = effort.locator('[data-effort-option="high"]');
+  const highEffortBounds = await highEffort.boundingBox();
+  await highEffort.click();
   assert.deepEqual(
     calls.find((c) => c.path === '/acp/sessions/sess-1/config' && c.body?.config_id === 'effort')?.body,
     { config_id: 'effort', value: 'high' },
   );
+  // The mock config endpoint does not emit config_options_updated.
+  await page.evaluate(async () => {
+    const { loadAcpSessionDetail } = await import('/src/features/acp/acp-store.ts');
+    await loadAcpSessionDetail('sess-1');
+  });
+  await sessionView.getByTestId('composer-effort-icon')
+    .locator('[data-filled="true"]').nth(1).waitFor({ state: 'visible' });
+  const updatedHighEffortBounds = await highEffort.boundingBox();
+  assert.equal(updatedHighEffortBounds.x, highEffortBounds.x);
+  assert.equal(updatedHighEffortBounds.width, highEffortBounds.width);
 
   // Composer permission pill switches the session's permission policy in place.
   const permissionPill = sessionView.getByRole('button', { name: 'Permissions', exact: true });

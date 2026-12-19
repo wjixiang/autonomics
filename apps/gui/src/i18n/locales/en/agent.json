@@ -56,6 +56,32 @@
     "runList": "{{head}}, and {{last}}",
     "runListSeparator": ", "
   },
+  "turnDiff": {
+    "changedFiles_one": "{{count}} changed file",
+    "changedFiles_other": "{{count}} changed files",
+    "toggleCard": "Toggle changed files",
+    "partial": "Partial diff",
+    "deleted": "Deleted",
+    "showDiff": "Show diff: {{path}}",
+    "openFile": "Open file: {{path}}",
+    "showMoreFiles": "Show {{count}} more",
+    "copyDiff": "Copy diff",
+    "copiedDiff": "Copied diff",
+    "diffTruncated": "Diff truncated",
+    "diffGap": "Lines not shown",
+    "noDiffLines": "Diff details unavailable",
+    "linesAdded_one": "{{count}} line added",
+    "linesAdded_other": "{{count}} lines added",
+    "linesDeleted_one": "{{count}} line deleted",
+    "linesDeleted_other": "{{count}} lines deleted",
+    "linesAddedDeleted": "{{added}} added, {{removed}} deleted",
+    "changeKind": {
+      "added": "Added",
+      "edited": "Edited",
+      "deleted": "Deleted",
+      "renamed": "Renamed"
+    }
+  },
   "message": {
     "attachedRefs": "References sent with the message ({{count}})",
     "generating": "Generating…",
@@ -70,6 +96,7 @@
     "branchNoConversation": "This conversation has nothing to branch from yet",
     "branchMessageGone": "That message is no longer in the stored conversation; reopen the conversation and try again",
     "copyMessage": "Copy message",
+    "rewindToHere": "Rewind to here",
     "forkFromResponse": "Fork from this response",
     "forkedFrom": "Forked from",
     "forkedFromUnknown": "Forked from another chat",
@@ -133,7 +160,21 @@
     "toggle": "Expand or fold queued messages",
     "copy": "Copy this message",
     "copied": "Copied",
-    "copyFailed": "Could not copy"
+    "copyFailed": "Could not copy",
+    "steer": "Steer",
+    "steerTitle": "Interrupt current turn and send this message now",
+    "steerFailed": "Could not steer message",
+    "edit": "Edit message",
+    "editInput": "Edit queued message",
+    "saveEdit": "Save",
+    "cancelEdit": "Cancel",
+    "editFailed": "Could not update message",
+    "delete": "Delete message",
+    "deleteFailed": "Could not delete message",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "dragHandle": "Drag to reorder",
+    "reorderFailed": "Could not reorder queue"
   },
   "workspace": {
     "selectAgent": "Select an agent from the sidebar, or click + to create one"
@@ -180,6 +221,7 @@
     "effortTitle": "Reasoning effort: {{effort}}, click to switch",
     "noThinking": "The current model does not support thinking",
     "compact": "Compact conversation",
+    "compacting": "Compacting…",
     "compactTitle": "Compact conversation (Compact)",
     "runningDefault": "running",
     "inputPlaceholder": "{{prompt}} Ctrl+Enter to send",
@@ -261,6 +303,8 @@
     "collapseThinking": "Collapse thinking",
     "collapseToolCalls": "Collapse tool calls",
     "collapseToolResults": "Collapse tool results",
+    "showTurnDiffs": "Show changed files",
+    "collapseTurnDiffs": "Collapse changed files",
     "actions": "Actions",
     "copy": "Copy",
     "refresh": "Refresh"
@@ -278,6 +322,7 @@
     "title": "Context",
     "label": "Context {{used}} of {{window}} tokens, {{percent}}% used",
     "percentLabel": "Context {{percent}}% used",
+    "unavailable": "Context usage is unavailable.",
     "estimated": "Estimated from the last response.",
     "deferredNote": "Loaded on demand. Not counted in the used total.",
     "rowInput": "New input",

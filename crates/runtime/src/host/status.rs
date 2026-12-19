@@ -187,7 +187,7 @@ pub(super) fn truncate_preview(s: &str, max: usize) -> String {
 /// soft-terminal set plus plain `Idle`. Excludes `Waiting` (a background
 /// watcher is alive and a wake-up injection may still land) and every
 /// active state.
-fn is_passivation_idle_status(status: AgentLifecycleStatus) -> bool {
+pub(super) fn is_passivation_idle_status(status: AgentLifecycleStatus) -> bool {
     matches!(
         status,
         AgentLifecycleStatus::Idle
@@ -259,6 +259,8 @@ impl RuntimeHost {
         }
         entry.idle_since = if is_passivation_idle_status(entry.status)
             && entry.background_pending == 0
+            && !entry.turn_in_flight
+            && entry.queued_messages.is_empty()
             && !entry
                 .inbound_pending
                 .load(std::sync::atomic::Ordering::Acquire)
@@ -297,9 +299,11 @@ impl RuntimeHost {
             .agents
             .iter()
             .filter(|(_, entry)| {
-                !entry
-                    .inbound_pending
-                    .load(std::sync::atomic::Ordering::Acquire)
+                !entry.turn_in_flight
+                    && entry.queued_messages.is_empty()
+                    && !entry
+                        .inbound_pending
+                        .load(std::sync::atomic::Ordering::Acquire)
                     && entry.idle_since.is_some_and(|since| since.elapsed() >= ttl)
             })
             .map(|(name, _)| name.clone())
@@ -660,6 +664,7 @@ mod status_tests {
                 }
                 HostEvent::AgentStatusChanged { path, .. } => path,
                 HostEvent::AgentModelChanged { path, .. } => path,
+                HostEvent::AgentQueueUpdated { path, .. } => path,
             }
         }
     }

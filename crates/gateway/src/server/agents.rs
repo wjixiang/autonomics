@@ -115,6 +115,104 @@ pub(crate) async fn deliver_message(
     }
 }
 
+fn map_queue_error(
+    name: &str,
+    result: Option<Result<Vec<runtime::control::QueuedAgentMessage>, String>>,
+) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
+    match result {
+        Some(Ok(queue)) => Ok(Json(queue)),
+        Some(Err(message))
+            if message.contains("not registered") || message.contains("not found") =>
+        {
+            Err(GatewayError::Status(StatusCode::NOT_FOUND, message))
+        }
+        Some(Err(message)) if message.contains("must not be empty") => {
+            Err(GatewayError::Status(StatusCode::BAD_REQUEST, message))
+        }
+        Some(Err(message)) => Err(GatewayError::Status(StatusCode::CONFLICT, message)),
+        None => Err(GatewayError::Status(
+            StatusCode::GATEWAY_TIMEOUT,
+            format!("host runtime did not respond for agent '{name}'"),
+        )),
+    }
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/agents/{name}/queue/{id}",
+    tag = "agents",
+    request_body = UpdateQueuedMessageRequest,
+    responses(
+        (status = 200, description = "Updated queued messages"),
+        (status = 400, description = "Empty message text"),
+        (status = 404, description = "Agent or queued message not found")
+    )
+)]
+pub(crate) async fn update_queued_message(
+    State(state): State<GatewayState>,
+    Path((name, id)): Path<(String, String)>,
+    Json(req): Json<UpdateQueuedMessageRequest>,
+) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
+    let result = state
+        .control
+        .update_queued_message(&name, &id, req.text)
+        .await;
+    map_queue_error(&name, result)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/agents/{name}/queue/{id}",
+    tag = "agents",
+    responses(
+        (status = 200, description = "Updated queued messages"),
+        (status = 404, description = "Agent or queued message not found")
+    )
+)]
+pub(crate) async fn delete_queued_message(
+    State(state): State<GatewayState>,
+    Path((name, id)): Path<(String, String)>,
+) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
+    let result = state.control.delete_queued_message(&name, &id).await;
+    map_queue_error(&name, result)
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/agents/{name}/queue/reorder",
+    tag = "agents",
+    request_body = ReorderQueuedMessagesRequest,
+    responses(
+        (status = 200, description = "Reordered queued messages"),
+        (status = 404, description = "Agent not found")
+    )
+)]
+pub(crate) async fn reorder_queued_messages(
+    State(state): State<GatewayState>,
+    Path(name): Path<String>,
+    Json(req): Json<ReorderQueuedMessagesRequest>,
+) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
+    let result = state.control.reorder_queued_messages(&name, req.ids).await;
+    map_queue_error(&name, result)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/agents/{name}/queue/{id}/steer",
+    tag = "agents",
+    responses(
+        (status = 200, description = "Steered queued message to front and cancelled active turn"),
+        (status = 404, description = "Agent or queued message not found")
+    )
+)]
+pub(crate) async fn steer_queued_message(
+    State(state): State<GatewayState>,
+    Path((name, id)): Path<(String, String)>,
+) -> GatewayResult<Json<Vec<runtime::control::QueuedAgentMessage>>> {
+    let result = state.control.steer_queued_message(&name, &id).await;
+    map_queue_error(&name, result)
+}
+
 /// Branch the conversation at one of its messages: a new child agent is
 /// spawned whose context is a copy of this agent's, up to and including that
 /// message. The agent's own conversation is not touched.

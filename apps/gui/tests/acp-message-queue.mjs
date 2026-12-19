@@ -74,6 +74,7 @@ let releasePrompt = null;
 let failNextPrompt = false;
 let nextTurnSeq = 2;
 const receivedPrompts = [];
+const queueOps = [];
 
 const mock = http.createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://mock').pathname);
@@ -140,6 +141,75 @@ const mock = http.createServer((req, res) => {
       }
     });
     return;
+  }
+  if (path === '/api/v1/acp/sessions/sess-queue/queue/reorder' && req.method === 'PUT') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const { ids } = JSON.parse(body || '{}');
+      queueOps.push({ op: 'reorder', ids });
+      const byId = new Map(sessionDetail.queued_prompts.map((item) => [item.id, item]));
+      const next = [];
+      for (const id of ids) {
+        if (byId.has(id)) {
+          next.push(byId.get(id));
+          byId.delete(id);
+        }
+      }
+      for (const leftover of byId.values()) next.push(leftover);
+      sessionDetail.queued_prompts = next;
+      sendFrame({
+        event: 'acp',
+        data: { kind: 'queue_updated', session_id: 'sess-queue', queued_prompts: [...next] },
+      });
+      json(next);
+    });
+    return;
+  }
+  const steerMatch = path.match(/^\/api\/v1\/acp\/sessions\/sess-queue\/queue\/([^/]+)\/steer$/);
+  if (steerMatch && req.method === 'POST') {
+    const turnId = steerMatch[1];
+    queueOps.push({ op: 'steer', turnId });
+    const target = sessionDetail.queued_prompts.find((item) => item.id === turnId);
+    if (!target) return json({ error: 'not found' }, 404);
+    sessionDetail.queued_prompts = [
+      target,
+      ...sessionDetail.queued_prompts.filter((item) => item.id !== turnId),
+    ];
+    sendFrame({
+      event: 'acp',
+      data: { kind: 'queue_updated', session_id: 'sess-queue', queued_prompts: [...sessionDetail.queued_prompts] },
+    });
+    return json(sessionDetail.queued_prompts);
+  }
+  const itemMatch = path.match(/^\/api\/v1\/acp\/sessions\/sess-queue\/queue\/([^/]+)$/);
+  if (itemMatch && req.method === 'PATCH') {
+    const turnId = itemMatch[1];
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const { text } = JSON.parse(body || '{}');
+      queueOps.push({ op: 'edit', turnId, text });
+      sessionDetail.queued_prompts = sessionDetail.queued_prompts.map((item) =>
+        item.id === turnId ? { ...item, text } : item,
+      );
+      sendFrame({
+        event: 'acp',
+        data: { kind: 'queue_updated', session_id: 'sess-queue', queued_prompts: [...sessionDetail.queued_prompts] },
+      });
+      json(sessionDetail.queued_prompts);
+    });
+    return;
+  }
+  if (itemMatch && req.method === 'DELETE') {
+    const turnId = itemMatch[1];
+    queueOps.push({ op: 'delete', turnId });
+    sessionDetail.queued_prompts = sessionDetail.queued_prompts.filter((item) => item.id !== turnId);
+    sendFrame({
+      event: 'acp',
+      data: { kind: 'queue_updated', session_id: 'sess-queue', queued_prompts: [...sessionDetail.queued_prompts] },
+    });
+    return json(sessionDetail.queued_prompts);
   }
   if (path === '/api/v1/events') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -233,17 +303,59 @@ try {
   assert.equal(typeof releasePrompt, 'function', 'POST reached mock server');
   releasePrompt();
   releasePrompt = null;
-  await queue.getByText('已排队 · 等待 Agent 接收').waitFor({ state: 'visible' });
+  await queue.locator('[data-queued-message-state="queued"]').getByText('Follow-up one').waitFor({ state: 'visible' });
+  assert.equal(await queue.getByText('发送中…').count(), 0);
 
-  // Queue a second follow-up using Ctrl+Enter while turn 1 is still streaming.
+  // Queue a second and third follow-up using Ctrl+Enter while turn 1 is still streaming.
   await composer.fill('Follow-up two');
   await composer.press('Control+Enter');
+  await composer.fill('Follow-up three');
+  await composer.press('Control+Enter');
   await page.waitForFunction(
-    () => document.querySelectorAll('[data-acp-session="sess-queue"] [aria-label="待处理消息"] ol > li').length === 2,
+    () => document.querySelectorAll('[data-acp-session="sess-queue"] [aria-label="待处理消息"] ol > li[data-queued-message-state="queued"]').length === 3,
   );
   assert.deepEqual(
     receivedPrompts.map((p) => p.text),
-    ['Follow-up one', 'Follow-up two'],
+    ['Follow-up one', 'Follow-up two', 'Follow-up three'],
+  );
+
+  // 1) Edit the first queued message inline.
+  const firstRow = queue.locator('ol > li').nth(0);
+  await firstRow.hover();
+  await firstRow.getByRole('button', { name: '编辑这条消息' }).click();
+  const editInput = firstRow.locator('[data-queued-edit-input]');
+  await editInput.waitFor({ state: 'visible' });
+  await editInput.fill('Follow-up one edited');
+  await editInput.press('Enter');
+  await firstRow.getByText('Follow-up one edited', { exact: true }).waitFor({ state: 'visible' });
+
+  // 2) Delete the third queued message.
+  const thirdRow = queue.locator('ol > li').nth(2);
+  await thirdRow.hover();
+  await thirdRow.getByRole('button', { name: '删除这条消息' }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-acp-session="sess-queue"] [aria-label="待处理消息"] ol > li').length === 2,
+  );
+
+  // 3) Reorder: move the second item ("Follow-up two") up to position 0.
+  const secondRow = queue.locator('ol > li').nth(1);
+  await secondRow.hover();
+  await secondRow.getByRole('button', { name: '上移' }).click();
+  await page.waitForFunction(() => {
+    const items = [...document.querySelectorAll('[data-acp-session="sess-queue"] [aria-label="待处理消息"] ol > li p')];
+    return items.map((el) => el.textContent).join('|') === 'Follow-up two|Follow-up one edited';
+  });
+
+  // 4) Steer: click the visible Steer button on "Follow-up one edited" (index 1) -> moves to front.
+  const steerRow = queue.locator('ol > li').nth(1);
+  await steerRow.getByRole('button', { name: 'Steer' }).click();
+  await page.waitForFunction(() => {
+    const items = [...document.querySelectorAll('[data-acp-session="sess-queue"] [aria-label="待处理消息"] ol > li p')];
+    return items.map((el) => el.textContent).join('|') === 'Follow-up one edited|Follow-up two';
+  });
+  assert.deepEqual(
+    queueOps.map((entry) => entry.op),
+    ['edit', 'delete', 'reorder', 'steer'],
   );
 
   // Turn 1 finishes and Turn 2 is promoted from the queue into the transcript.

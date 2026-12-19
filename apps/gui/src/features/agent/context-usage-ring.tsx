@@ -25,7 +25,9 @@
  * SOFTWARE.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Archive, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
@@ -102,16 +104,26 @@ function ContextUsageRows({ rows, className }: { rows: ContextUsageRowList; clas
 }
 
 /** Composer ring for context-window usage; hover, click, tap, or Enter shows the breakdown. */
-export function ContextUsageRing({ usage }: { usage: ContextUsageSummary }) {
+export function ContextUsageRing({
+  usage,
+  onCompact,
+  compactDisabled,
+  compacting,
+}: {
+  usage?: ContextUsageSummary | null;
+  onCompact?: () => void;
+  compactDisabled?: boolean;
+  compacting?: boolean;
+}) {
   const { t } = useTranslation("agent");
-  const { filled, critical, tokens } = contextUsageRingReadout(usage);
-  const percent = String(Math.round(usage.percentage * 10) / 10);
+  const { filled, critical, tokens } = usage ? contextUsageRingReadout(usage) : { filled: 0 };
+  const percent = usage ? String(Math.round(usage.percentage * 10) / 10) : undefined;
   const label = tokens
     ? t("contextUsage.label", { ...tokens, percent })
-    : t("contextUsage.percentLabel", { percent });
+    : usage ? t("contextUsage.percentLabel", { percent }) : t("contextUsage.title");
   const { open, setOpen, setOpenAfterHover } = useContextCardOpen();
-  const counted = usage.rows.filter((row) => !row.deferred);
-  const deferred = usage.rows.filter((row) => row.deferred);
+  const counted = (usage?.rows ?? []).filter((row) => !row.deferred);
+  const deferred = (usage?.rows ?? []).filter((row) => row.deferred);
 
   return (
     <div
@@ -139,12 +151,12 @@ export function ContextUsageRing({ usage }: { usage: ContextUsageSummary }) {
               aria-label={label}
               aria-expanded={open}
               data-context-usage={percent}
-              data-context-usage-estimated={usage.estimated ? "true" : undefined}
+              data-context-usage-estimated={usage?.estimated ? "true" : undefined}
               className={cn(
                 "flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11",
                 critical && "text-destructive",
               )}
-              // A read-only readout: clicking it must not pull focus out of the composer.
+              // Opening the card with a pointer preserves the composer focus.
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
                 // Open, never toggle: a hover already opened it, and a click must not close it.
@@ -184,6 +196,7 @@ export function ContextUsageRing({ usage }: { usage: ContextUsageSummary }) {
           }
         />
         <PopoverContent
+          data-composer-popover=""
           aria-label={label}
           side="top"
           align="end"
@@ -196,11 +209,17 @@ export function ContextUsageRing({ usage }: { usage: ContextUsageSummary }) {
           <div className="p-4">
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span className="font-medium text-foreground">{t("contextUsage.title")}</span>
-              <span className="tabular-nums text-muted-foreground">
-                {tokens ? `${tokens.used}/${tokens.window} (${percent}%)` : `${percent}%`}
-              </span>
+              {usage && (
+                <span className="tabular-nums text-muted-foreground">
+                  {tokens ? `${tokens.used}/${tokens.window} (${percent}%)` : `${percent}%`}
+                </span>
+              )}
             </div>
-            <Progress value={filled} aria-label={label} className="mt-2 h-1.5" />
+            {usage ? (
+              <Progress value={filled} aria-label={label} className="mt-2 h-1.5" />
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">{t("contextUsage.unavailable")}</p>
+            )}
             {counted.length > 0 ? <ContextUsageRows rows={counted} className="mt-3" /> : null}
             {deferred.length > 0 ? (
               <div className="mt-3 border-t border-border pt-3">
@@ -208,9 +227,27 @@ export function ContextUsageRing({ usage }: { usage: ContextUsageSummary }) {
                 <ContextUsageRows rows={deferred} className="mt-2" />
               </div>
             ) : null}
-            {usage.estimated ? (
+            {usage?.estimated ? (
               <p className="mt-3 text-2xs text-muted-foreground">{t("contextUsage.estimated")}</p>
             ) : null}
+            {onCompact && (
+              <div className="mt-3 flex justify-center border-t border-border pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="hover:bg-transparent dark:hover:bg-transparent"
+                  disabled={compactDisabled || compacting}
+                  title={compacting ? t("composer.compacting") : t("composer.compactTitle")}
+                  onClick={onCompact}
+                >
+                  {compacting
+                    ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    : <Archive className="size-3.5" />}
+                  {t(compacting ? "composer.compacting" : "composer.compact")}
+                </Button>
+              </div>
+            )}
           </div>
         </PopoverContent>
       </Popover>

@@ -1,6 +1,7 @@
 //! Per-agent relay: the registry entry, the command/event bridge task, and
 //! the message-transport + shutdown paths that talk to registered agents.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -79,6 +80,12 @@ pub(super) struct AgentEntry {
     /// the `Done` arm to resolve delegations with the correct terminal
     /// status. `None` when no turn completed since the last `Done`.
     pub(super) turn_outcome: Option<agentik_types::TurnExecutionStatus>,
+    /// True while a turn has been dispatched or is running on this agent.
+    /// User messages arriving while `turn_in_flight` is true are held in
+    /// `queued_messages` so they can be reordered, edited, steered, or deleted.
+    pub(super) turn_in_flight: bool,
+    /// User messages waiting behind an active turn in FIFO order.
+    pub(super) queued_messages: VecDeque<crate::control::QueuedAgentMessage>,
 }
 
 impl RuntimeHost {
@@ -143,6 +150,8 @@ impl RuntimeHost {
                 idle_since: Some(std::time::Instant::now()),
                 background_pending: 0,
                 turn_outcome: None,
+                turn_in_flight: false,
+                queued_messages: VecDeque::new(),
             },
         );
 
@@ -224,9 +233,230 @@ impl RuntimeHost {
     /// from the live slot. `GetStatus` / `GetAgentInfo` serialize through
     /// this so a later hot-swap (per-agent override or the shared daemon
     /// default) is reflected without re-registering.
+    /// Deliver a user message to a live agent, queueing it if a turn is already
+    /// in flight so the user can reorder, edit, steer, or delete it before it runs.
+    pub(super) fn deliver_user_message(
+        &mut self,
+        name: &str,
+        message: String,
+    ) -> std::result::Result<(), String> {
+        let Some(entry) = self.agents.get_mut(name) else {
+            return Err(format!(
+                "Agent '{name}' is not registered. The live registry is empty until \
+                 agents are spawned and resets on daemon restart; re-spawn or recover \
+                 the agent before delivering messages."
+            ));
+        };
+        if entry.turn_in_flight || entry.inbound_pending.load(Ordering::Acquire) {
+            if entry.cmd_tx.is_closed() {
+                return Err(format!(
+                    "Agent '{name}' is not accepting commands (its loop has exited)."
+                ));
+            }
+            entry
+                .queued_messages
+                .push_back(crate::control::QueuedAgentMessage {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    text: message,
+                    created_at: chrono::Utc::now().timestamp_millis(),
+                });
+            entry.idle_since = None;
+            let snapshot: Vec<_> = entry.queued_messages.iter().cloned().collect();
+            self.emit_host_event(HostEvent::AgentQueueUpdated {
+                path: name.to_string(),
+                queued_messages: snapshot,
+            });
+            return Ok(());
+        }
+        if !self.enqueue_agent_message(name, message, None, agentik_types::MessageOrigin::User) {
+            return Err(format!(
+                "Agent '{name}' is not accepting commands (its loop has exited)."
+            ));
+        }
+        if let Some(entry) = self.agents.get_mut(name) {
+            entry.turn_in_flight = true;
+            entry.idle_since = None;
+        }
+        Ok(())
+    }
+
+    /// Pop and dispatch the next queued user message for `name` once a turn settles.
+    pub(super) fn drain_next_queued_message(&mut self, name: &str) {
+        let next = {
+            let Some(entry) = self.agents.get_mut(name) else {
+                return;
+            };
+            let next = entry.queued_messages.pop_front();
+            match next {
+                Some(msg) => {
+                    entry.turn_in_flight = true;
+                    entry.idle_since = None;
+                    let snapshot: Vec<_> = entry.queued_messages.iter().cloned().collect();
+                    Some((msg, snapshot))
+                }
+                None => {
+                    entry.turn_in_flight = false;
+                    if super::status::is_passivation_idle_status(entry.status)
+                        && entry.background_pending == 0
+                        && !entry.inbound_pending.load(Ordering::Acquire)
+                    {
+                        entry.idle_since =
+                            Some(entry.idle_since.unwrap_or_else(std::time::Instant::now));
+                    }
+                    None
+                }
+            }
+        };
+        if let Some((msg, snapshot)) = next {
+            self.emit_host_event(HostEvent::AgentQueueUpdated {
+                path: name.to_string(),
+                queued_messages: snapshot,
+            });
+            if !self.enqueue_agent_message(name, msg.text, None, agentik_types::MessageOrigin::User)
+                && let Some(entry) = self.agents.get_mut(name)
+            {
+                entry.turn_in_flight = false;
+            }
+        }
+    }
+
+    /// Update the text of a queued user message.
+    pub(super) fn update_queued_message(
+        &mut self,
+        name: &str,
+        id: &str,
+        text: String,
+    ) -> std::result::Result<Vec<crate::control::QueuedAgentMessage>, String> {
+        if text.trim().is_empty() {
+            return Err("queued message text must not be empty".into());
+        }
+        let resolved = self.resolve_agent(name).unwrap_or_else(|| name.to_string());
+        let snapshot = {
+            let entry = self
+                .agents
+                .get_mut(&resolved)
+                .ok_or_else(|| format!("Agent '{resolved}' is not registered."))?;
+            let item = entry
+                .queued_messages
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or_else(|| format!("queued message '{id}' not found or already started"))?;
+            item.text = text;
+            entry.queued_messages.iter().cloned().collect::<Vec<_>>()
+        };
+        self.emit_host_event(HostEvent::AgentQueueUpdated {
+            path: resolved,
+            queued_messages: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Remove a queued user message before it starts running.
+    pub(super) fn delete_queued_message(
+        &mut self,
+        name: &str,
+        id: &str,
+    ) -> std::result::Result<Vec<crate::control::QueuedAgentMessage>, String> {
+        let resolved = self.resolve_agent(name).unwrap_or_else(|| name.to_string());
+        let snapshot = {
+            let entry = self
+                .agents
+                .get_mut(&resolved)
+                .ok_or_else(|| format!("Agent '{resolved}' is not registered."))?;
+            let pos = entry
+                .queued_messages
+                .iter()
+                .position(|item| item.id == id)
+                .ok_or_else(|| format!("queued message '{id}' not found or already started"))?;
+            entry.queued_messages.remove(pos);
+            entry.queued_messages.iter().cloned().collect::<Vec<_>>()
+        };
+        self.emit_host_event(HostEvent::AgentQueueUpdated {
+            path: resolved,
+            queued_messages: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Reorder queued user messages according to `ids`.
+    pub(super) fn reorder_queued_messages(
+        &mut self,
+        name: &str,
+        ids: Vec<String>,
+    ) -> std::result::Result<Vec<crate::control::QueuedAgentMessage>, String> {
+        let resolved = self.resolve_agent(name).unwrap_or_else(|| name.to_string());
+        let snapshot = {
+            let entry = self
+                .agents
+                .get_mut(&resolved)
+                .ok_or_else(|| format!("Agent '{resolved}' is not registered."))?;
+            let mut remaining: Vec<_> = entry.queued_messages.drain(..).collect();
+            for id in ids {
+                if let Some(pos) = remaining.iter().position(|item| item.id == id) {
+                    entry.queued_messages.push_back(remaining.remove(pos));
+                }
+            }
+            for item in remaining {
+                entry.queued_messages.push_back(item);
+            }
+            entry.queued_messages.iter().cloned().collect::<Vec<_>>()
+        };
+        self.emit_host_event(HostEvent::AgentQueueUpdated {
+            path: resolved,
+            queued_messages: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Move a queued user message to the front and cancel the active turn so it runs next.
+    pub(super) fn steer_queued_message(
+        &mut self,
+        name: &str,
+        id: &str,
+    ) -> std::result::Result<Vec<crate::control::QueuedAgentMessage>, String> {
+        let resolved = self.resolve_agent(name).unwrap_or_else(|| name.to_string());
+        let (snapshot, was_in_flight) = {
+            let entry = self
+                .agents
+                .get_mut(&resolved)
+                .ok_or_else(|| format!("Agent '{resolved}' is not registered."))?;
+            let pos = entry
+                .queued_messages
+                .iter()
+                .position(|item| item.id == id)
+                .ok_or_else(|| format!("queued message '{id}' not found or already started"))?;
+            let item = entry.queued_messages.remove(pos).expect("position valid");
+            entry.queued_messages.push_front(item);
+            let was_in_flight = entry.turn_in_flight;
+            if was_in_flight {
+                let _ = entry.cmd_tx.send(AgentCommand::Cancel);
+            }
+            (
+                entry.queued_messages.iter().cloned().collect::<Vec<_>>(),
+                was_in_flight,
+            )
+        };
+        if was_in_flight {
+            self.emit_host_event(HostEvent::AgentQueueUpdated {
+                path: resolved,
+                queued_messages: snapshot.clone(),
+            });
+            Ok(snapshot)
+        } else {
+            self.drain_next_queued_message(&resolved);
+            let updated = self
+                .agents
+                .get(&resolved)
+                .map(|entry| entry.queued_messages.iter().cloned().collect())
+                .unwrap_or_default();
+            Ok(updated)
+        }
+    }
+
     pub(super) fn snapshot_info(&self, entry: &AgentEntry) -> crate::control::AgentInfo {
         let mut info = entry.info.clone();
         fill_model_fields(&mut info, &entry.model);
+        info.queued_messages = entry.queued_messages.iter().cloned().collect();
         info
     }
 

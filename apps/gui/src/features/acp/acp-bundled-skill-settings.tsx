@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import {
   applyAcpSystemSkill,
-  fetchAcpWorkspaceSystemSkills,
+  fetchAcpSystemSkillInstallations,
   previewAcpSystemSkill,
 } from "./acp-api";
 import { ensureAcpLoaded, useAcpState } from "./acp-store";
@@ -32,6 +34,7 @@ export function AcpBundledSkillSettings({ providers, skill }: { providers: Skill
     harness.enabled && harness.preset && installProviders.has(harness.preset),
   );
   const workspaceState = useAcpWorkspaces();
+  const [scope, setScope] = useState<"global" | "workspace">("global");
   const [workspaceId, setWorkspaceId] = useState("");
   const workspaces = workspaceState.workspaces?.filter(
     (workspace) => workspace.kind === "managed" && !workspace.archived,
@@ -40,35 +43,54 @@ export function AcpBundledSkillSettings({ providers, skill }: { providers: Skill
 
   useEffect(() => {
     ensureAcpLoaded();
-    void ensureAcpWorkspacesLoaded();
   }, []);
+
+  useEffect(() => {
+    if (scope === "workspace") void ensureAcpWorkspacesLoaded();
+  }, [scope]);
 
   return (
     <section className="space-y-3 text-xs" data-testid="acp-system-skills">
-      {workspaceState.error && (
-        <p role="alert" className="text-destructive">{workspaceState.error}</p>
-      )}
-      {workspaces?.length === 0 && (
-        <p className="text-muted-foreground">{t("skills.system.noWorkspaces")}</p>
-      )}
-      {workspace && (
+      <FieldSet className="gap-1">
+        <FieldLegend variant="label">{t("skills.system.scope")}</FieldLegend>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="xs" variant={scope === "global" ? "secondary" : "outline"}
+            aria-pressed={scope === "global"} onClick={() => setScope("global")}>
+            {t("skills.system.globalScope")}
+          </Button>
+          <Button type="button" size="xs" variant={scope === "workspace" ? "secondary" : "outline"}
+            aria-pressed={scope === "workspace"} onClick={() => setScope("workspace")}>
+            {t("skills.system.workspaceScope")}
+          </Button>
+        </div>
+      </FieldSet>
+      {scope === "global" ? (
+        <SystemSkillInstallation key="global" workspaceId={null} skill={skill}
+          harnesses={eligible} skillsRevision={acp.skillsRevision} />
+      ) : (
         <>
-          <label className="block max-w-sm space-y-1">
-            <span className="text-muted-foreground">{t("skills.system.workspace")}</span>
-            <select className={selectClass} value={workspace.id} onChange={(event) => setWorkspaceId(event.target.value)}>
-              {workspaces?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <WorkspaceSystemSkills key={workspace.id} workspaceId={workspace.id} skill={skill}
-            harnesses={eligible} skillsRevision={acp.skillsRevision} />
+          {workspaceState.error && <p role="alert" className="text-destructive">{workspaceState.error}</p>}
+          {workspaces?.length === 0 && <p className="text-muted-foreground">{t("skills.system.noWorkspaces")}</p>}
+          {workspace && (
+            <>
+              <label className="block max-w-sm space-y-1">
+                <span className="text-muted-foreground">{t("skills.system.workspace")}</span>
+                <select className={selectClass} value={workspace.id} onChange={(event) => setWorkspaceId(event.target.value)}>
+                  {workspaces?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              <SystemSkillInstallation key={`workspace:${workspace.id}`} workspaceId={workspace.id} skill={skill}
+                harnesses={eligible} skillsRevision={acp.skillsRevision} />
+            </>
+          )}
         </>
       )}
     </section>
   );
 }
 
-function WorkspaceSystemSkills({ workspaceId, skill, harnesses, skillsRevision }: {
-  workspaceId: string;
+function SystemSkillInstallation({ workspaceId, skill, harnesses, skillsRevision }: {
+  workspaceId: string | null;
   skill: AcpSystemSkill;
   harnesses: HarnessConfig[];
   skillsRevision: number;
@@ -80,7 +102,7 @@ function WorkspaceSystemSkills({ workspaceId, skill, harnesses, skillsRevision }
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetchAcpWorkspaceSystemSkills(workspaceId, controller.signal).then((states) => {
+    void fetchAcpSystemSkillInstallations(workspaceId, controller.signal).then((states) => {
       if (controller.signal.aborted) return;
       setBindings(states);
       setError(null);
@@ -106,7 +128,7 @@ function WorkspaceSystemSkills({ workspaceId, skill, harnesses, skillsRevision }
 }
 
 function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, onApplied }: {
-  workspaceId: string;
+  workspaceId: string | null;
   skill: AcpSystemSkill;
   harnesses: HarnessConfig[];
   binding?: AcpSystemSkillState;
@@ -114,11 +136,14 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
   onApplied: (state: AcpSystemSkillState) => void;
 }) {
   const { t } = useTranslation("acp");
+  const selectAllId = useId();
   const [selected, setSelected] = useState(binding?.harness_ids ?? []);
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<{ result: AcpSystemSkillPreview; request: AcpSystemSkillRequest } | null>(null);
-  const eligible = harnesses;
-  const inactiveIds = (binding?.harness_ids ?? []).filter((id) => !eligible.some((harness) => harness.id === id));
+  const eligibleIds = new Set(harnesses.map((harness) => harness.id));
+  const selectedEligibleCount = selected.filter((id) => eligibleIds.has(id)).length;
+  const allEligibleSelected = eligibleIds.size > 0 && selectedEligibleCount === eligibleIds.size;
+  const inactiveIds = (binding?.harness_ids ?? []).filter((id) => !eligibleIds.has(id));
   const changed = selected.length !== (binding?.harness_ids.length ?? 0)
     || selected.some((id) => !binding?.harness_ids.includes(id));
   const previewResult = preview?.result;
@@ -130,6 +155,13 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
   function toggleHarness(id: string, checked: boolean) {
     setPreview(null);
     setSelected((previous) => checked ? [...previous, id] : previous.filter((item) => item !== id));
+  }
+
+  function toggleAllEligible(checked: boolean) {
+    setPreview(null);
+    setSelected((previous) => checked
+      ? [...new Set([...previous, ...eligibleIds])]
+      : previous.filter((id) => !eligibleIds.has(id)));
   }
 
   async function previewChange(action: AcpSystemSkillRequest["action"], version?: string) {
@@ -176,25 +208,37 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
         <span>{t("skills.system.installedVersion", { version: binding?.version ?? t("skills.system.notInstalled") })}</span>
         <span>{t("skills.system.bundledVersion", { version: skill.version })}</span>
       </div>
-      <fieldset disabled={pending} className="space-y-1">
-        <legend className="pb-1 font-medium">{t("skills.system.harnesses")}</legend>
-        <p className="pb-1 text-muted-foreground">{t("skills.system.sharedVisibility")}</p>
-        {eligible.length === 0 && <p className="text-muted-foreground">{t("skills.system.noHarnesses")}</p>}
-        {eligible.map((harness) => (
-          <label key={harness.id} className="flex items-center gap-2">
-            <input type="checkbox" checked={selected.includes(harness.id)}
-              onChange={(event) => toggleHarness(harness.id, event.target.checked)} />
-            <span>{harness.name}</span>
-          </label>
-        ))}
-        {inactiveIds.map((id) => (
-          <label key={id} className="flex items-center gap-2 text-muted-foreground">
-            <input type="checkbox" checked={selected.includes(id)} disabled={!selected.includes(id)}
-              onChange={(event) => toggleHarness(id, event.target.checked)} />
-            <span>{t("skills.system.unavailableHarness", { name: harnesses.find((harness) => harness.id === id)?.name ?? id })}</span>
-          </label>
-        ))}
-      </fieldset>
+      <FieldSet disabled={pending} className="gap-1">
+        <FieldLegend variant="label">{t(workspaceId === null ? "skills.system.globalHarnesses" : "skills.system.harnesses")}</FieldLegend>
+        <p className="pb-1 text-muted-foreground">
+          {t(workspaceId === null ? "skills.system.globalVisibility" : "skills.system.sharedVisibility")}
+        </p>
+        {harnesses.length === 0 && <p className="text-muted-foreground">{t("skills.system.noHarnesses")}</p>}
+        <FieldGroup className="gap-1">
+          {harnesses.length > 0 && (
+            <Field orientation="horizontal" className="mb-1">
+              <Checkbox id={selectAllId} disabled={pending} checked={allEligibleSelected}
+                indeterminate={selectedEligibleCount > 0 && !allEligibleSelected}
+                onCheckedChange={toggleAllEligible} />
+              <FieldLabel htmlFor={selectAllId}>{t("skills.system.selectAllHarnesses")}</FieldLabel>
+            </Field>
+          )}
+          {harnesses.map((harness) => (
+            <label key={harness.id} className="flex items-center gap-2">
+              <input type="checkbox" checked={selected.includes(harness.id)}
+                onChange={(event) => toggleHarness(harness.id, event.target.checked)} />
+              <span>{harness.name}</span>
+            </label>
+          ))}
+          {inactiveIds.map((id) => (
+            <label key={id} className="flex items-center gap-2 text-muted-foreground">
+              <input type="checkbox" checked={selected.includes(id)} disabled={!selected.includes(id)}
+                onChange={(event) => toggleHarness(id, event.target.checked)} />
+              <span>{t("skills.system.unavailableHarness", { name: id })}</span>
+            </label>
+          ))}
+        </FieldGroup>
+      </FieldSet>
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="xs" variant="outline" disabled={pending || (!changed && !binding?.version)}
           onClick={() => void previewChange("set")}>{t("skills.system.preview")}</Button>
@@ -212,7 +256,7 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
           <div className="font-medium">
             {previewResult.version
               ? t("skills.system.previewVersion", { version: previewResult.version })
-              : t("skills.system.previewRemoval")}
+              : t(workspaceId === null ? "skills.system.previewGlobalRemoval" : "skills.system.previewRemoval")}
           </div>
           {previewResult.version && skill.required_tools.length > 0 && (
             <p className="flex flex-wrap items-baseline gap-x-2 text-muted-foreground">
@@ -223,7 +267,9 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
           <ul className="space-y-1">
             {previewResult.placements.map((placement) => (
               <li key={`${placement.provider}:${placement.path}`} className="break-all">
-                <span>{t(`skills.system.placement.${placement.action}`)} · {placement.provider === "shared" ? t("skills.system.sharedPlacement") : placement.provider}</span>{" "}
+                <span>{t(`skills.system.placement.${placement.action}`)} · {placement.provider === "shared"
+                  ? t(workspaceId === null ? "skills.system.globalSharedPlacement" : "skills.system.sharedPlacement")
+                  : placement.provider}</span>{" "}
                 <code className="text-muted-foreground">{placement.path}</code>
                 {placement.conflict && <div className="text-destructive">{placement.conflict}</div>}
               </li>

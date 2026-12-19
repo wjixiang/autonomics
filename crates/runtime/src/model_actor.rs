@@ -227,6 +227,8 @@ pub struct DisplaySettings {
     pub collapse_tool_calls: bool,
     pub collapse_tool_results: bool,
     pub hide_tool_results: bool,
+    pub hide_turn_diffs: bool,
+    pub collapse_turn_diffs: bool,
     /// Chat-only transcript view: non-dialogue lines are dropped entirely.
     pub chat_only: bool,
 }
@@ -1179,6 +1181,8 @@ impl ModelWorker {
             collapse_tool_calls: get("collapse_tool_calls").await,
             collapse_tool_results: get("collapse_tool_results").await,
             hide_tool_results: get("hide_tool_results").await,
+            hide_turn_diffs: get("hide_turn_diffs").await,
+            collapse_turn_diffs: get("collapse_turn_diffs").await,
             chat_only: get("chat_only").await,
         }
     }

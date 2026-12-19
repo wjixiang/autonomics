@@ -59,13 +59,16 @@ impl RuntimeHost {
             return;
         };
         for delivery in pending {
-            let sent = self.enqueue_agent_message(
+            let result = if delivery.origin == agentik_types::MessageOrigin::User
+                && delivery.delegation_id.is_none()
+            {
+                self.deliver_user_message(path, delivery.text)
+            } else if self.enqueue_agent_message(
                 path,
                 delivery.text,
                 delivery.delegation_id,
                 delivery.origin,
-            );
-            let result = if sent {
+            ) {
                 Ok(())
             } else {
                 Err(format!(

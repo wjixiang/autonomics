@@ -21,6 +21,7 @@ pub mod presets;
 pub mod protocol;
 mod question;
 pub mod registry;
+pub mod rewind;
 pub mod runners;
 pub mod skills;
 pub mod storage;

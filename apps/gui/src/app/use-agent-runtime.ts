@@ -6,7 +6,7 @@ import { appAlert } from "@/app/app-alert-dialog";
 // Agent runtime store: gateway connection, login, the per-agent event
 // reducer and every agent/context action. The shell (app-view) consumes this
 // hook and renders; no JSX lives here.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   GatewayHttpError,
   gatewayRequest,
@@ -18,12 +18,14 @@ import {
 import type {
   AgentInfo,
   AgentModelInfo,
+  AgentQueuedMessage,
   BackendMessage,
   ChatItem,
   CompactionView,
   GatewayFrame,
   ModelGroup,
   ModelRow,
+  QueuedMessage,
   ContextInfo,
   StateSnapshot,
   StoredAgent,
@@ -218,7 +220,25 @@ export function useAgentRuntime() {
   const [activeAgent, setActiveAgent] = useState("");
   const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<MessageMap>({});
-  const [queuedMessages, setQueuedMessages] = useState<Record<string, import("@/types").QueuedMessage[]>>({});
+  const [serverQueuedMessages, setServerQueuedMessages] = useState<Record<string, AgentQueuedMessage[]>>({});
+  const serverQueuedRef = useRef<Record<string, AgentQueuedMessage[]>>({});
+  serverQueuedRef.current = serverQueuedMessages;
+  const [pendingMessages, setPendingMessages] = useState<Record<string, QueuedMessage[]>>({});
+  const queuedMessages = useMemo<Record<string, QueuedMessage[]>>(() => {
+    const paths = new Set([...Object.keys(serverQueuedMessages), ...Object.keys(pendingMessages)]);
+    const merged: Record<string, QueuedMessage[]> = {};
+    for (const path of paths) {
+      const server: QueuedMessage[] = (serverQueuedMessages[path] ?? []).map((item) => ({
+        id: item.id,
+        text: item.text,
+        status: "queued",
+        mutable: true,
+      }));
+      const pending = pendingMessages[path] ?? [];
+      if (server.length || pending.length) merged[path] = [...server, ...pending];
+    }
+    return merged;
+  }, [serverQueuedMessages, pendingMessages]);
   const [historyLoading, setHistoryLoading] = useState<Record<string, boolean>>({});
   const [streaming, setStreaming] = useState<Record<string, ChatItem | null>>({});
   const [rawMessages, setRawMessages] = useState<RawMessageMap>({});
@@ -644,7 +664,7 @@ export function useAgentRuntime() {
       } else if (event.ToolBackgroundComplete !== undefined) {
         appendMessage(agent, makeItem("tool", `background #${event.ToolBackgroundComplete.seq} ${event.ToolBackgroundComplete.ok ? i18n.t("workbench:runtime.backgroundDone") : i18n.t("workbench:runtime.backgroundFailed")}`));
       } else if (event.UserMessageAcknowledged !== undefined) {
-        setQueuedMessages(current => {
+        setPendingMessages(current => {
           const queue = current[agent] ?? [];
           const index = queue.findIndex(item => matchesAcknowledgedMessage(item.text, event.UserMessageAcknowledged));
           return index < 0 ? current : { ...current, [agent]: queue.filter((_, position) => position !== index) };
@@ -738,6 +758,30 @@ export function useAgentRuntime() {
         // storage on the next message.
         setAgents((current) => current.filter((agent) => agent.path !== event.path));
         setStatuses((current) => ({ ...current, [event.path]: "idle" }));
+        setServerQueuedMessages((current) => {
+          if (!current[event.path]?.length) return current;
+          const next = { ...current };
+          delete next[event.path];
+          return next;
+        });
+      } else if (event.kind === "agent_queue_updated") {
+        const incoming: AgentQueuedMessage[] = Array.isArray(event.queued_messages) ? event.queued_messages : [];
+        const prevIds = new Set((serverQueuedRef.current[event.path] ?? []).map((item) => item.id));
+        const added = incoming.filter((item) => !prevIds.has(item.id));
+        serverQueuedRef.current = { ...serverQueuedRef.current, [event.path]: incoming };
+        setServerQueuedMessages((current) => ({ ...current, [event.path]: incoming }));
+        if (added.length > 0) {
+          setPendingMessages((current) => {
+            const existing = current[event.path];
+            if (!existing?.length) return current;
+            const remaining = [...existing];
+            for (const entry of added) {
+              const index = remaining.findIndex((item) => matchesAcknowledgedMessage(item.text, entry.text));
+              if (index >= 0) remaining.splice(index, 1);
+            }
+            return { ...current, [event.path]: remaining };
+          });
+        }
       } else if (event.kind === "identity_renamed") {
         // Cross-client rename: the storage record moved old_path →
         // new_path. Keep the picker list current; a live instance was
@@ -827,6 +871,12 @@ export function useAgentRuntime() {
         storedIds: stateRef.current.storedIds,
       };
       setAgents(nextAgents);
+      const hydratedQueues: Record<string, AgentQueuedMessage[]> = {};
+      for (const agent of nextAgents) {
+        if (agent.queued_messages?.length) hydratedQueues[agent.path] = agent.queued_messages;
+      }
+      serverQueuedRef.current = hydratedQueues;
+      setServerQueuedMessages(hydratedQueues);
       setOpenTabs(nextTabs);
       setContexts(snapshotContexts);
       setActiveContexts(nextActiveContexts);
@@ -921,20 +971,20 @@ export function useAgentRuntime() {
     if (parseContextMessage(payload)?.resources.some(item => item.kind === "image")) {
       pendingImageMessages.current.set(path, [...(pendingImageMessages.current.get(path) ?? []), payload]);
     }
-    const pending = { id: makeItem("user", text).id, text: payload, status: "sending" as const };
-    setQueuedMessages(current => ({ ...current, [path]: [...(current[path] ?? []), pending] }));
+    const pending: QueuedMessage = { id: makeItem("user", text).id, text: payload, status: "sending", mutable: false };
+    setPendingMessages(current => ({ ...current, [path]: [...(current[path] ?? []), pending] }));
     setSendingPaths(current => ({ ...current, [path]: true }));
     setDraftFor(path, "");
     try {
       await gatewayRequest("POST", `/agents/${path}/messages`, { text: payload });
-      setQueuedMessages(current => ({ ...current, [path]: (current[path] ?? []).map(item => item.id === pending.id ? { ...item, status: "queued" } : item) }));
+      setPendingMessages(current => ({ ...current, [path]: (current[path] ?? []).map(item => item.id === pending.id ? { ...item, status: "queued" } : item) }));
       return true;
     } catch (cause) {
       const images = pendingImageMessages.current.get(path);
       const index = images?.lastIndexOf(payload) ?? -1;
       if (index >= 0) images?.splice(index, 1);
       if (!images?.length) pendingImageMessages.current.delete(path);
-      setQueuedMessages(current => ({ ...current, [path]: (current[path] ?? []).filter(item => item.id !== pending.id) }));
+      setPendingMessages(current => ({ ...current, [path]: (current[path] ?? []).filter(item => item.id !== pending.id) }));
       setDrafts(current => ({ ...current, [path]: restoreFailedContextDraft(current[path] ?? "", text) }));
       appendMessage(path, makeItem("error", String(cause)));
       return false;
@@ -944,6 +994,86 @@ export function useAgentRuntime() {
     }
   };
   const sendMessage = (context = "") => sendMessageTo(activeAgent, context);
+
+  const applyServerQueue = useCallback((path: string, next: AgentQueuedMessage[]) => {
+    serverQueuedRef.current = { ...serverQueuedRef.current, [path]: next };
+    setServerQueuedMessages((current) => ({ ...current, [path]: next }));
+  }, []);
+
+  const updateQueuedMessage = useCallback(async (path: string, id: string, text: string) => {
+    const previous = serverQueuedRef.current[path] ?? [];
+    applyServerQueue(path, previous.map((item) => (item.id === id ? { ...item, text } : item)));
+    try {
+      const next: AgentQueuedMessage[] = await gatewayRequest(
+        "PATCH",
+        `/agents/${path}/queue/${encodeURIComponent(id)}`,
+        { text },
+      );
+      if (Array.isArray(next)) applyServerQueue(path, next);
+    } catch (cause) {
+      applyServerQueue(path, previous);
+      throw cause;
+    }
+  }, [applyServerQueue]);
+
+  const deleteQueuedMessage = useCallback(async (path: string, id: string) => {
+    const previous = serverQueuedRef.current[path] ?? [];
+    applyServerQueue(path, previous.filter((item) => item.id !== id));
+    try {
+      const next: AgentQueuedMessage[] = await gatewayRequest(
+        "DELETE",
+        `/agents/${path}/queue/${encodeURIComponent(id)}`,
+      );
+      if (Array.isArray(next)) applyServerQueue(path, next);
+    } catch (cause) {
+      applyServerQueue(path, previous);
+      throw cause;
+    }
+  }, [applyServerQueue]);
+
+  const reorderQueuedMessages = useCallback(async (path: string, ids: string[]) => {
+    const previous = serverQueuedRef.current[path] ?? [];
+    const byId = new Map(previous.map((item) => [item.id, item]));
+    const reordered: AgentQueuedMessage[] = [];
+    for (const id of ids) {
+      const item = byId.get(id);
+      if (item) {
+        reordered.push(item);
+        byId.delete(id);
+      }
+    }
+    for (const leftover of byId.values()) reordered.push(leftover);
+    applyServerQueue(path, reordered);
+    try {
+      const next: AgentQueuedMessage[] = await gatewayRequest(
+        "PUT",
+        `/agents/${path}/queue/reorder`,
+        { ids },
+      );
+      if (Array.isArray(next)) applyServerQueue(path, next);
+    } catch (cause) {
+      applyServerQueue(path, previous);
+      throw cause;
+    }
+  }, [applyServerQueue]);
+
+  const steerQueuedMessage = useCallback(async (path: string, id: string) => {
+    const previous = serverQueuedRef.current[path] ?? [];
+    const target = previous.find((item) => item.id === id);
+    if (target) {
+      applyServerQueue(path, [target, ...previous.filter((item) => item.id !== id)]);
+    }
+    try {
+      const next: AgentQueuedMessage[] = await gatewayRequest(
+        "POST",
+        `/agents/${path}/queue/${encodeURIComponent(id)}/steer`,
+      );
+      if (Array.isArray(next)) applyServerQueue(path, next);
+    } catch (cause) {
+      applyServerQueue(path, previous);
+      throw cause;
+    }
+  }, [applyServerQueue]);
 
   /** Selecting a tab is a view operation: it both focuses the tab and
    *  opens it (spawn stubs and dormant identities included). */
@@ -1148,6 +1278,10 @@ export function useAgentRuntime() {
     sendMessage,
     sendMessageTo,
     queuedMessages,
+    updateQueuedMessage,
+    deleteQueuedMessage,
+    reorderQueuedMessages,
+    steerQueuedMessage,
     // model switching
     modelCatalog,
     modelGroups,

@@ -1046,7 +1046,13 @@ export function AgentCell({
               }
               data-agent-cell-composer=""
             >
-              <QueuedMessages messages={queued} />
+              <QueuedMessages
+                messages={queued}
+                onEdit={(id, text) => runtime.updateQueuedMessage(agentPath, id, text)}
+                onDelete={(id) => runtime.deleteQueuedMessage(agentPath, id)}
+                onReorder={(ids) => runtime.reorderQueuedMessages(agentPath, ids)}
+                onSteer={(id) => runtime.steerQueuedMessage(agentPath, id)}
+              />
               <AgentComposer
                 hasAssignedContext={Boolean(assigned?.resources.length)}
                 contextControl={binding.control}
@@ -1081,7 +1087,7 @@ export function AgentCell({
                   )
                 }
                 onCompact={() =>
-                  void gatewayRequest("POST", `/agents/${agentPath}/compact`).catch((cause) =>
+                  gatewayRequest("POST", `/agents/${agentPath}/compact`).catch((cause) =>
                     void appAlert({
                       title: t("common:alert.operationFailed", { defaultValue: "操作失败" }),
                       description: String(cause),

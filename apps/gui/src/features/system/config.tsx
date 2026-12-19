@@ -603,6 +603,26 @@ export function ConfigView({
         targetId: "show-tool-results",
       },
       {
+        id: "appearance.showTurnDiffs",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.display"),
+        title: t("config.showTurnDiffs"),
+        description: t("config.showTurnDiffsHint"),
+        keywords: "display show hide turn diff changed files summary transcript 显示 隐藏 文件变更 差异 摘要",
+        targetId: "show-turn-diffs",
+      },
+      {
+        id: "appearance.collapseTurnDiffs",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.display"),
+        title: t("config.collapseTurnDiffs"),
+        description: t("config.collapseTurnDiffsHint"),
+        keywords: "display collapse expand turn diff changed files default transcript 折叠 收起 展开 文件变更 差异 默认",
+        targetId: "collapse-turn-diffs",
+      },
+      {
         id: "monaco.editor",
         tab: "monaco",
         tabLabel: t("monaco.tab"),
@@ -1278,6 +1298,32 @@ export function ConfigView({
                   aria-label={t("config.showToolResults")}
                   checked={!display.hide_tool_results}
                   onCheckedChange={(checked) => void saveDisplay("hide_tool_results", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="show-turn-diffs"
+                highlighted={highlightedId === "show-turn-diffs"}
+                inlineOnMobile
+                title={t("config.showTurnDiffs")}
+                description={t("config.showTurnDiffsHint")}
+              >
+                <Switch
+                  aria-label={t("config.showTurnDiffs")}
+                  checked={!display.hide_turn_diffs}
+                  onCheckedChange={(checked) => void saveDisplay("hide_turn_diffs", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="collapse-turn-diffs"
+                highlighted={highlightedId === "collapse-turn-diffs"}
+                inlineOnMobile
+                title={t("config.collapseTurnDiffs")}
+                description={t("config.collapseTurnDiffsHint")}
+              >
+                <Switch
+                  aria-label={t("config.collapseTurnDiffs")}
+                  checked={Boolean(display.collapse_turn_diffs)}
+                  onCheckedChange={(checked) => void saveDisplay("collapse_turn_diffs", Boolean(checked))}
                 />
               </SettingsRow>
             </SettingsCard>

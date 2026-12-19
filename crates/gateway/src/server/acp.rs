@@ -4,7 +4,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use serde::{Deserialize, Serialize};
 
 use super::error::{GatewayError, GatewayResult};
@@ -34,6 +34,11 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
         .route("/acp/sessions/{id}/handoff", post(handoff_session))
+        .route(
+            "/acp/sessions/{id}/rewind-checkpoint",
+            get(check_rewind_checkpoint),
+        )
+        .route("/acp/sessions/{id}/rewind", post(rewind_session))
         // Prompt bodies carry base64 attachments.
         .route(
             "/acp/sessions/{id}/prompt",
@@ -42,6 +47,18 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route(
             "/acp/sessions/{id}/events/{seq}/images/{index}",
             get(get_prompt_image),
+        )
+        .route(
+            "/acp/sessions/{id}/queue/reorder",
+            put(reorder_queued_prompts),
+        )
+        .route(
+            "/acp/sessions/{id}/queue/{turn_id}",
+            patch(update_queued_prompt).delete(delete_queued_prompt),
+        )
+        .route(
+            "/acp/sessions/{id}/queue/{turn_id}/steer",
+            post(steer_queued_prompt),
         )
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
         .route(
@@ -74,6 +91,11 @@ pub(crate) struct RegistryQuery {
 #[derive(Debug, Deserialize)]
 pub(crate) struct HarnessUpdateQuery {
     revision: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RewindCheckpointQuery {
+    pub seq: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -485,6 +507,51 @@ pub(crate) async fn handoff_session(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions/{id}/rewind-checkpoint",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "ACP Session ID"),
+        ("seq" = i64, Query, description = "Target user_prompt event seq")
+    ),
+    responses((status = 200, body = acp::RewindCheckpointStatus))
+)]
+pub(crate) async fn check_rewind_checkpoint(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<RewindCheckpointQuery>,
+) -> GatewayResult<Json<acp::RewindCheckpointStatus>> {
+    let status = state
+        .acp
+        .check_rewind_checkpoint(&id, query.seq)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(status))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/rewind",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::RewindSessionRequest,
+    responses(
+        (status = 200, body = acp::RewindSessionResponse),
+        (status = 400, description = "Invalid rewind target or unsupported session"),
+        (status = 404, description = "ACP session not found"),
+        (status = 409, description = "Session busy, stale conversation, or checkpoint unavailable")
+    )
+)]
+pub(crate) async fn rewind_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::RewindSessionRequest>,
+) -> GatewayResult<Json<acp::RewindSessionResponse>> {
+    let outcome = state.acp.rewind_session(&id, req).await.map_err(map_err)?;
+    Ok(Json(outcome))
+}
+
+#[utoipa::path(
     post,
     path = "/api/v1/acp/sessions/{id}/prompt",
     tag = "acp",
@@ -579,6 +646,108 @@ pub(crate) async fn cancel_selection_turn(
             "the requested ACP turn is no longer active".into(),
         )))
     }
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/acp/sessions/{id}/queue/{turn_id}",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "ACP Session ID"),
+        ("turn_id" = String, Path, description = "Queued prompt ID")
+    ),
+    request_body = acp::UpdateQueuedPromptRequest,
+    responses(
+        (status = 200, body = Vec<acp::QueuedPrompt>),
+        (status = 400, description = "Invalid prompt text"),
+        (status = 404, description = "Session or queued prompt not found")
+    )
+)]
+pub(crate) async fn update_queued_prompt(
+    State(state): State<GatewayState>,
+    Path((id, turn_id)): Path<(String, String)>,
+    Json(req): Json<acp::UpdateQueuedPromptRequest>,
+) -> GatewayResult<Json<Vec<acp::QueuedPrompt>>> {
+    let queue = state
+        .acp
+        .update_queued_prompt(&id, &turn_id, req.text)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(queue))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/acp/sessions/{id}/queue/{turn_id}",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "ACP Session ID"),
+        ("turn_id" = String, Path, description = "Queued prompt ID")
+    ),
+    responses(
+        (status = 200, body = Vec<acp::QueuedPrompt>),
+        (status = 404, description = "Session or queued prompt not found")
+    )
+)]
+pub(crate) async fn delete_queued_prompt(
+    State(state): State<GatewayState>,
+    Path((id, turn_id)): Path<(String, String)>,
+) -> GatewayResult<Json<Vec<acp::QueuedPrompt>>> {
+    let queue = state
+        .acp
+        .delete_queued_prompt(&id, &turn_id)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(queue))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/sessions/{id}/queue/reorder",
+    tag = "acp",
+    params(("id" = String, Path, description = "ACP Session ID")),
+    request_body = acp::ReorderQueuedPromptsRequest,
+    responses(
+        (status = 200, body = Vec<acp::QueuedPrompt>),
+        (status = 404, description = "Session not found")
+    )
+)]
+pub(crate) async fn reorder_queued_prompts(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<acp::ReorderQueuedPromptsRequest>,
+) -> GatewayResult<Json<Vec<acp::QueuedPrompt>>> {
+    let queue = state
+        .acp
+        .reorder_queued_prompts(&id, req.ids)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(queue))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/queue/{turn_id}/steer",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "ACP Session ID"),
+        ("turn_id" = String, Path, description = "Queued prompt ID")
+    ),
+    responses(
+        (status = 200, body = Vec<acp::QueuedPrompt>),
+        (status = 404, description = "Session or queued prompt not found")
+    )
+)]
+pub(crate) async fn steer_queued_prompt(
+    State(state): State<GatewayState>,
+    Path((id, turn_id)): Path<(String, String)>,
+) -> GatewayResult<Json<Vec<acp::QueuedPrompt>>> {
+    let queue = state
+        .acp
+        .steer_queued_prompt(&id, &turn_id)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(queue))
 }
 
 #[utoipa::path(

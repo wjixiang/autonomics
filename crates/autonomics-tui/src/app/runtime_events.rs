@@ -781,6 +781,7 @@ impl App {
             } => {
                 tracing::debug!(                    agent = %path,                    model = %spec,                    context = context_length,                    "daemon observed agent model change"                );
             }
+            gateway::proto::HostEventView::AgentQueueUpdated { .. } => {}
         }
         // Any registry movement (registration, passivation, status) is
         // visible in an open unified popup — rebuild its rows in place.

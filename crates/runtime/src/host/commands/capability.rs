@@ -63,5 +63,6 @@ pub(in crate::host) fn agent_capability(name: &str, path: &str) -> crate::contro
         last_event: None,
         model: None,
         context_length: None,
+        queued_messages: Vec::new(),
     }
 }

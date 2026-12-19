@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     forked_from_event_seq  INTEGER,
     fork_kind              TEXT,
     fork_context_pending   INTEGER NOT NULL DEFAULT 0,
+    rewind_context_pending INTEGER NOT NULL DEFAULT 0,
     handoff_json         TEXT,
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
@@ -215,6 +216,20 @@ CREATE TABLE IF NOT EXISTS acp_usage_cache (
     snapshot_json TEXT NOT NULL,
     updated_at    INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS acp_rewind_checkpoints (
+    session_id     TEXT NOT NULL,
+    event_seq      INTEGER NOT NULL,
+    checkpoint_ref TEXT NOT NULL,
+    cwd            TEXT NOT NULL,
+    git_common_dir TEXT,
+    status         TEXT NOT NULL,
+    captured_at    INTEGER NOT NULL,
+    PRIMARY KEY (session_id, event_seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_acp_rewind_checkpoints_session
+    ON acp_rewind_checkpoints(session_id, captured_at ASC);
 ";
 
 const MIGRATION_ALTERS: &[&str] = &[
@@ -247,7 +262,21 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN selection_only INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN selection_read_tools INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN citation_verification INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN rewind_context_pending INTEGER NOT NULL DEFAULT 0",
 ];
+
+/// Persisted workspace file snapshot captured right before a user turn ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRewindCheckpoint {
+    pub session_id: String,
+    pub event_seq: i64,
+    pub checkpoint_ref: String,
+    pub cwd: String,
+    pub git_common_dir: Option<String>,
+    /// `"ready"`, `"non_git"`, or `"error"`.
+    pub status: String,
+    pub captured_at: i64,
+}
 
 /// Stored row for `acp_sessions`.
 #[derive(Debug, Clone)]
@@ -296,6 +325,8 @@ pub struct StoredSessionRow {
     pub fork_kind: Option<SessionForkKind>,
     /// A portable fork still owes its harness the inherited history as context.
     pub fork_context_pending: bool,
+    /// A portable rewind still owes a fresh harness session the kept prior turns.
+    pub rewind_context_pending: bool,
     /// Pending state of an in-chat harness switch, if any.
     pub handoff: Option<HarnessHandoff>,
     pub created_at: i64,
@@ -747,7 +778,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -773,7 +804,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -880,6 +911,7 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(row.selection_only)),
             SqlValue::Integer(bool_i64(row.selection_read_tools)),
             SqlValue::Integer(bool_i64(row.citation_verification)),
+            SqlValue::Integer(bool_i64(row.rewind_context_pending)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -893,8 +925,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, selection_only, selection_read_tools, citation_verification
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
+                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)",
             params,
         )
         .await
@@ -980,7 +1012,8 @@ impl AcpStorage {
                  agent_info_json = NULL, capabilities_json = NULL, config_options_json = '[]',
                  modes_json = NULL, models_json = NULL, last_error = NULL,
                  status = 'stopped', handoff_json = ?7, updated_at = ?8,
-                 fork_context_pending = CASE WHEN ?7 IS NULL THEN fork_context_pending ELSE 0 END
+                 fork_context_pending = CASE WHEN ?7 IS NULL THEN fork_context_pending ELSE 0 END,
+                 rewind_context_pending = CASE WHEN ?7 IS NULL THEN rewind_context_pending ELSE 0 END
              WHERE id = ?9",
             (
                 harness.id.as_str(),
@@ -1030,6 +1063,235 @@ impl AcpStorage {
         .await
         .map_err(storage_err)?;
         Ok(())
+    }
+
+    /// Atomically consume a portable rewind's one-time context handoff flag.
+    pub async fn take_rewind_context_pending(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT rewind_context_pending FROM acp_sessions WHERE id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        let pending = match rows.next().await.map_err(storage_err)? {
+            Some(row) => col_i64(&row, 0)? != 0,
+            None => return Ok(false),
+        };
+        drop(rows);
+        if pending {
+            conn.execute(
+                "UPDATE acp_sessions SET rewind_context_pending = 0 WHERE id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        }
+        Ok(pending)
+    }
+
+    pub async fn set_rewind_context_pending(&self, id: &str, pending: bool) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_sessions SET rewind_context_pending = ?1 WHERE id = ?2",
+            (bool_i64(pending), id),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Atomically truncate a session's timeline at `target_seq` (removing
+    /// `seq >= target_seq` and their prompt images), drop the stale
+    /// `external_session_id` so the next prompt starts a fresh native session,
+    /// and arm `rewind_context_pending` when prior conversation turns remain.
+    pub async fn rewind_session_transcript(
+        &self,
+        id: &str,
+        target_seq: i64,
+        handoff: Option<&HarnessHandoff>,
+        rewind_context_pending: bool,
+    ) -> Result<()> {
+        let handoff_json = handoff
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(storage_err)?;
+        let now = now_ms();
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ()).await.map_err(storage_err)?;
+        let result: Result<()> = async {
+            conn.execute(
+                "DELETE FROM acp_prompt_images WHERE session_id = ?1 AND event_seq >= ?2",
+                (id, target_seq),
+            )
+            .await
+            .map_err(storage_err)?;
+            conn.execute(
+                "DELETE FROM acp_events WHERE session_id = ?1 AND seq >= ?2",
+                (id, target_seq),
+            )
+            .await
+            .map_err(storage_err)?;
+            conn.execute(
+                "UPDATE acp_sessions
+                 SET external_session_id = NULL,
+                     status = 'stopped',
+                     last_error = NULL,
+                     fork_context_pending = 0,
+                     rewind_context_pending = ?1,
+                     handoff_json = ?2,
+                     updated_at = ?3
+                 WHERE id = ?4",
+                (
+                    bool_i64(rewind_context_pending),
+                    handoff_json.as_deref(),
+                    now,
+                    id,
+                ),
+            )
+            .await
+            .map_err(storage_err)?;
+            Ok(())
+        }
+        .await;
+        finish_transaction(&conn, result).await
+    }
+
+    // ── Rewind checkpoints ───────────────────────────────────────────
+
+    pub async fn upsert_rewind_checkpoint(&self, row: &StoredRewindCheckpoint) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO acp_rewind_checkpoints
+                (session_id, event_seq, checkpoint_ref, cwd, git_common_dir, status, captured_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(session_id, event_seq) DO UPDATE SET
+                checkpoint_ref = excluded.checkpoint_ref,
+                cwd = excluded.cwd,
+                git_common_dir = excluded.git_common_dir,
+                status = excluded.status,
+                captured_at = excluded.captured_at",
+            (
+                row.session_id.as_str(),
+                row.event_seq,
+                row.checkpoint_ref.as_str(),
+                row.cwd.as_str(),
+                row.git_common_dir.as_deref(),
+                row.status.as_str(),
+                row.captured_at,
+            ),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub async fn get_rewind_checkpoint(
+        &self,
+        session_id: &str,
+        event_seq: i64,
+    ) -> Result<Option<StoredRewindCheckpoint>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT session_id, event_seq, checkpoint_ref, cwd, git_common_dir, status, captured_at
+                 FROM acp_rewind_checkpoints
+                 WHERE session_id = ?1 AND event_seq = ?2",
+                (session_id, event_seq),
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => Ok(Some(decode_rewind_checkpoint(&row)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn list_rewind_checkpoints(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<StoredRewindCheckpoint>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT session_id, event_seq, checkpoint_ref, cwd, git_common_dir, status, captured_at
+                 FROM acp_rewind_checkpoints
+                 WHERE session_id = ?1
+                 ORDER BY event_seq ASC",
+                [session_id],
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            out.push(decode_rewind_checkpoint(&row)?);
+        }
+        Ok(out)
+    }
+
+    /// Delete checkpoint rows at or after `from_seq` (or strictly after when
+    /// `exclude_seq` matches) and return the removed rows so callers can prune
+    /// their Git refs.
+    pub async fn take_rewind_checkpoints_from(
+        &self,
+        session_id: &str,
+        from_seq: i64,
+        keep_target: bool,
+    ) -> Result<Vec<StoredRewindCheckpoint>> {
+        let conn = self.conn.lock().await;
+        let query = if keep_target {
+            "SELECT session_id, event_seq, checkpoint_ref, cwd, git_common_dir, status, captured_at
+             FROM acp_rewind_checkpoints
+             WHERE session_id = ?1 AND event_seq > ?2"
+        } else {
+            "SELECT session_id, event_seq, checkpoint_ref, cwd, git_common_dir, status, captured_at
+             FROM acp_rewind_checkpoints
+             WHERE session_id = ?1 AND event_seq >= ?2"
+        };
+        let mut rows = conn
+            .query(query, (session_id, from_seq))
+            .await
+            .map_err(storage_err)?;
+        let mut removed = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            removed.push(decode_rewind_checkpoint(&row)?);
+        }
+        drop(rows);
+        if !removed.is_empty() {
+            let delete_sql = if keep_target {
+                "DELETE FROM acp_rewind_checkpoints WHERE session_id = ?1 AND event_seq > ?2"
+            } else {
+                "DELETE FROM acp_rewind_checkpoints WHERE session_id = ?1 AND event_seq >= ?2"
+            };
+            conn.execute(delete_sql, (session_id, from_seq))
+                .await
+                .map_err(storage_err)?;
+        }
+        Ok(removed)
+    }
+
+    pub async fn prune_excess_rewind_checkpoints(
+        &self,
+        session_id: &str,
+        max_keep: usize,
+    ) -> Result<Vec<StoredRewindCheckpoint>> {
+        let all = self.list_rewind_checkpoints(session_id).await?;
+        if all.len() <= max_keep {
+            return Ok(Vec::new());
+        }
+        let excess = all.len() - max_keep;
+        let to_remove: Vec<StoredRewindCheckpoint> = all.into_iter().take(excess).collect();
+        let conn = self.conn.lock().await;
+        for row in &to_remove {
+            conn.execute(
+                "DELETE FROM acp_rewind_checkpoints WHERE session_id = ?1 AND event_seq = ?2",
+                (session_id, row.event_seq),
+            )
+            .await
+            .map_err(storage_err)?;
+        }
+        Ok(to_remove)
     }
 
     pub async fn update_session_metadata(
@@ -1206,6 +1468,12 @@ impl AcpStorage {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let res: Result<u64> = async {
+            conn.execute(
+                "DELETE FROM acp_rewind_checkpoints WHERE session_id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_prompt_images WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
@@ -2070,10 +2338,23 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         forked_from_event_seq: col_opt_i64(row, 28)?,
         fork_kind: col_opt_text(row, 29)?.map(|s| SessionForkKind::parse(&s)),
         fork_context_pending: col_i64(row, 30)? != 0,
+        rewind_context_pending: col_i64(row, 35)? != 0,
         handoff: col_opt_text(row, 31)?
             .map(|raw| serde_json::from_str(&raw))
             .transpose()
             .map_err(storage_err)?,
+    })
+}
+
+fn decode_rewind_checkpoint(row: &turso::Row) -> Result<StoredRewindCheckpoint> {
+    Ok(StoredRewindCheckpoint {
+        session_id: col_text(row, 0)?,
+        event_seq: col_i64(row, 1)?,
+        checkpoint_ref: col_text(row, 2)?,
+        cwd: col_text(row, 3)?,
+        git_common_dir: col_opt_text(row, 4)?,
+        status: col_text(row, 5)?,
+        captured_at: col_i64(row, 6)?,
     })
 }
 
@@ -2440,6 +2721,7 @@ mod tests {
             forked_from_event_seq: None,
             fork_kind: None,
             fork_context_pending: false,
+            rewind_context_pending: false,
             handoff: None,
             created_at: now,
             updated_at: now,

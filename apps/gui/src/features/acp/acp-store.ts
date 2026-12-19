@@ -8,13 +8,17 @@
 
 import { useSyncExternalStore } from "react";
 import {
+  deleteAcpQueuedPromptApi,
   fetchAcpAccountUsage,
   fetchAcpHarnesses,
   fetchAcpPresets,
   fetchAcpSession,
   fetchAcpSessionCommands,
   fetchAcpSessions,
+  reorderAcpQueuedPromptsApi,
   sendAcpPrompt,
+  steerAcpQueuedPromptApi,
+  updateAcpQueuedPromptApi,
   updateAcpUsagePreferences,
 } from "./acp-api";
 import { applyAcpWorkspaceEvent, refreshAcpWorkspaces } from "./acp-workspace-store";
@@ -25,6 +29,7 @@ import type {
   HarnessConfig,
   AccountUsageState,
   HarnessPreset,
+  QueuedPrompt,
   SessionDetail,
   SessionStatus,
   SessionSummary,
@@ -265,6 +270,112 @@ export function submitAcpPrompt(
     });
   promptSendChains.set(sessionId, tracked);
   return run;
+}
+
+function setSessionQueuedPrompts(sessionId: string, queued_prompts: QueuedPrompt[]): void {
+  const existing = state.details[sessionId];
+  if (!existing) return;
+  emit({
+    details: {
+      ...state.details,
+      [sessionId]: { ...existing, queued_prompts },
+    },
+  });
+}
+
+export async function updateAcpQueuedPrompt(
+  sessionId: string,
+  turnId: string,
+  text: string,
+): Promise<QueuedPrompt[]> {
+  const previous = state.details[sessionId]?.queued_prompts;
+  if (previous) {
+    setSessionQueuedPrompts(
+      sessionId,
+      previous.map((item) => (item.id === turnId ? { ...item, text } : item)),
+    );
+  }
+  try {
+    const next = await updateAcpQueuedPromptApi(sessionId, turnId, text);
+    setSessionQueuedPrompts(sessionId, next);
+    return next;
+  } catch (cause) {
+    if (previous) setSessionQueuedPrompts(sessionId, previous);
+    throw cause;
+  }
+}
+
+export async function deleteAcpQueuedPrompt(
+  sessionId: string,
+  turnId: string,
+): Promise<QueuedPrompt[]> {
+  const previous = state.details[sessionId]?.queued_prompts;
+  if (previous) {
+    setSessionQueuedPrompts(
+      sessionId,
+      previous.filter((item) => item.id !== turnId),
+    );
+  }
+  try {
+    const next = await deleteAcpQueuedPromptApi(sessionId, turnId);
+    setSessionQueuedPrompts(sessionId, next);
+    return next;
+  } catch (cause) {
+    if (previous) setSessionQueuedPrompts(sessionId, previous);
+    throw cause;
+  }
+}
+
+export async function reorderAcpQueuedPrompts(
+  sessionId: string,
+  ids: string[],
+): Promise<QueuedPrompt[]> {
+  const previous = state.details[sessionId]?.queued_prompts;
+  if (previous) {
+    const byId = new Map(previous.map((item) => [item.id, item]));
+    const reordered: QueuedPrompt[] = [];
+    for (const id of ids) {
+      const found = byId.get(id);
+      if (found) {
+        reordered.push(found);
+        byId.delete(id);
+      }
+    }
+    for (const leftover of byId.values()) reordered.push(leftover);
+    setSessionQueuedPrompts(sessionId, reordered);
+  }
+  try {
+    const next = await reorderAcpQueuedPromptsApi(sessionId, ids);
+    setSessionQueuedPrompts(sessionId, next);
+    return next;
+  } catch (cause) {
+    if (previous) setSessionQueuedPrompts(sessionId, previous);
+    throw cause;
+  }
+}
+
+export async function steerAcpQueuedPrompt(
+  sessionId: string,
+  turnId: string,
+): Promise<QueuedPrompt[]> {
+  const previous = state.details[sessionId]?.queued_prompts;
+  if (previous) {
+    const target = previous.find((item) => item.id === turnId);
+    if (target) {
+      setSessionQueuedPrompts(sessionId, [
+        target,
+        ...previous.filter((item) => item.id !== turnId),
+      ]);
+    }
+  }
+  try {
+    const next = await steerAcpQueuedPromptApi(sessionId, turnId);
+    setSessionQueuedPrompts(sessionId, next);
+    return next;
+  } catch (cause) {
+    if (previous) setSessionQueuedPrompts(sessionId, previous);
+    throw cause;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -670,6 +781,24 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         sessions,
         details: restDetails,
         streaming: restStreaming,
+        localErrors: restLocalErrors,
+        pendingPrompts: restPendingPrompts,
+      });
+      return;
+    }
+    case "session_rewound": {
+      suggestionRevisions.set(event.session_id, state.revision + 1);
+      questionRevisions.set(event.session_id, state.revision + 1);
+      const detail = event.detail;
+      const sessions = upsertSummary(state.sessions, detail);
+      const details = { ...state.details, [event.session_id]: detail };
+      const streaming = withoutStreaming(state.streaming, event.session_id);
+      const { [event.session_id]: _removedErrors, ...restLocalErrors } = state.localErrors;
+      const { [event.session_id]: _removedPending, ...restPendingPrompts } = state.pendingPrompts;
+      emit({
+        sessions,
+        details,
+        streaming,
         localErrors: restLocalErrors,
         pendingPrompts: restPendingPrompts,
       });

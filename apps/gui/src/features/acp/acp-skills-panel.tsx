@@ -112,9 +112,14 @@ export function AcpSkillsPanel() {
   const bundledMatches = catalog.filter(skill =>
     skill.id.toLowerCase().includes(needle) || bundledLabel.toLowerCase().includes(needle),
   );
-  const managedBundled = new Set(installed.flatMap(entry =>
-    entry.source && "system" in entry.source ? [entry.source.system.id] : [],
-  ));
+  const bundledInstalls = new Map<string, Set<"global" | "workspace">>();
+  for (const entry of installed) {
+    if (!entry.source || !("system" in entry.source)) continue;
+    const id = entry.source.system.id;
+    const scopes = bundledInstalls.get(id) ?? new Set<"global" | "workspace">();
+    scopes.add(entry.scope === "global" ? "global" : "workspace");
+    bundledInstalls.set(id, scopes);
+  }
   const managedExternal = installed.filter(entry => !entry.source || !("system" in entry.source));
 
   const rows = [
@@ -123,9 +128,11 @@ export function AcpSkillsPanel() {
       name: skill.id,
       description: undefined,
       source: bundledLabel,
-      scope: t("skills.scopeWorkspace"),
+      scope: t(bundledInstalls.get(skill.id)?.size !== 1
+        ? "skills.system.bothScopes"
+        : bundledInstalls.get(skill.id)?.has("global") ? "skills.scopeGlobal" : "skills.scopeWorkspace"),
       visibleTo: [] as string[],
-      managed: managedBundled.has(skill.id),
+      managed: bundledInstalls.has(skill.id),
       bundled: skill,
     })),
     ...filteredSkills.map(skill => ({

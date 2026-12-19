@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { defaultFilter } from "cmdk";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Cpu, Layers } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Layers } from "lucide-react";
 import type { AgentModelInfo, ModelGroup, ModelRow } from "@/types";
 import {
   Command,
@@ -174,7 +174,6 @@ export function ModelPicker({
       }}
     >
       <div className="flex h-10 items-center gap-1.5 border-b px-2 md:h-9 md:px-1.5">
-        <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1 [&>div]:p-0">
           <CommandInput
             autoFocus={autoFocus}

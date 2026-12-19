@@ -102,6 +102,7 @@ async fn stored_session(
             forked_from_event_seq: None,
             fork_kind: None,
             fork_context_pending: false,
+            rewind_context_pending: false,
             handoff: None,
             created_at: now,
             updated_at: now,

@@ -86,8 +86,9 @@ try {
     version: "1.1.0",
     previous_version: null,
     revision: "skill-revision",
-    harness_ids: ["codex", "claude", "disabled"],
+    harness_ids: ["claude", "disabled"],
   };
+  let globalInstalled = false;
   const session = {
     id: "citation-session",
     title: "Citation verification result",
@@ -145,6 +146,9 @@ try {
     if (path === "/acp/harnesses") return route.fulfill({ json: harnesses });
     if (path === "/acp/workspaces") return route.fulfill({ json: workspaces });
     if (path === `/acp/workspaces/${workspace.id}`) return route.fulfill({ json: workspace });
+    if (path === "/acp/skills/system/global") {
+      return route.fulfill({ json: globalInstalled ? [{ ...skill, harness_ids: ["codex"] }] : [] });
+    }
     if (path === "/acp/workspaces/workspace-empty/system-skills") return route.fulfill({ json: [] });
     if (path === `/acp/workspaces/${workspace.id}/system-skills`) return route.fulfill({ json: [skill] });
     if (path === "/acp/sessions") {
@@ -185,18 +189,24 @@ try {
 
   await page.getByRole("button", { name: "Verify citations", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Verify citations", exact: true });
-  await dialog.getByText("Enable the Autonomics evidence skill for a harness in this workspace.").waitFor();
+  await dialog.getByText("Install the Autonomics evidence skill for a harness globally or in this workspace.").waitFor();
   const start = dialog.getByRole("button", { name: "Start verification", exact: true });
   assert.equal(await start.isDisabled(), true);
   assert.deepEqual(writes, []);
 
   const workspaceChoice = dialog.getByLabel(/^Workspace/);
   assert.equal(await workspaceChoice.locator("option").filter({ hasText: "Archived workspace" }).count(), 0);
+  globalInstalled = true;
   await workspaceChoice.selectOption(workspace.id);
   const harnessChoice = dialog.getByLabel(/^Harness/);
   await harnessChoice.locator("option", { hasText: "Claude fixture" }).waitFor({ state: "attached" });
   assert.deepEqual(await harnessChoice.locator("option").allTextContents(), ["Codex fixture", "Claude fixture"]);
   assert.equal(await harnessChoice.inputValue(), "claude", "the bound default harness is selected");
+  await workspaceChoice.selectOption("workspace-empty");
+  await harnessChoice.locator("option", { hasText: "Codex fixture" }).waitFor({ state: "attached" });
+  assert.deepEqual(await harnessChoice.locator("option").allTextContents(), ["Codex fixture"]);
+  await workspaceChoice.selectOption(workspace.id);
+  await harnessChoice.locator("option", { hasText: "Claude fixture" }).waitFor({ state: "attached" });
 
   await start.click();
   await page.getByText("The installed evidence skill has changed.").first().waitFor();

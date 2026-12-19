@@ -73,6 +73,7 @@ fn agent_info(path: &str) -> crate::control::AgentInfo {
         last_event: None,
         model: None,
         context_length: None,
+        queued_messages: vec![],
     }
 }
 

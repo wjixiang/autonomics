@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -11,6 +11,7 @@ import {
   Copy,
   GitFork,
   GitBranch,
+  History,
   LoaderCircle,
   Terminal,
   XCircle,
@@ -49,6 +50,8 @@ import { CompactionRow } from "./compaction-row";
 import { buildRailItems, useRailItems, MESSAGE_ATTR, type RailItems } from "./rail/rail-items";
 import { TranscriptRail } from "./rail/message-rail";
 import { WorkContainer, getToolCallIcon, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
+import { computeTurnDiffs, type TurnDiffSummary } from "./turn-diff";
+import { TurnDiffCard } from "./turn-diff-card";
 
 /** Sliding-window transcript rendering: only the tail of the message list
  *  stays mounted; earlier messages load on demand (button or scroll-to-top). */
@@ -129,6 +132,15 @@ export function AssistantMarkdown({ text, streaming }: { text: string; streaming
   />;
 }
 
+export type TranscriptRewind = {
+  /** When set, the rewind button is disabled and explains why on hover/aria-description. */
+  disabledReason?: string | null;
+  /** Return true when a user message can be rewound to. */
+  canRewind?: (message: ChatItem) => boolean;
+  /** Start the rewind flow for this user message. */
+  onRewind: (message: ChatItem) => void;
+};
+
 type MessageItemProps = {
   message: ChatItem;
   streamingId: number | null;
@@ -140,6 +152,8 @@ type MessageItemProps = {
   onBranch?: (role: "user" | "assistant", text: string) => void;
   /** Fork a new chat from this assistant response. */
   onFork?: (message: ChatItem) => void;
+  /** Rewind the conversation to just before a user message. */
+  rewind?: TranscriptRewind;
   /** Hand the conversation through a message to another harness. Returns the
    *  row's control (a menu trigger), or nothing where that is not possible. */
   renderHandOff?: (message: ChatItem) => ReactNode;
@@ -147,15 +161,19 @@ type MessageItemProps = {
   onOpenForkSource?: (sessionId: string) => void;
 };
 
-/** The row under a message: copy it, or start a branch/fork of the conversation
+/** The row under a message: copy it, or start a branch/fork/rewind of the conversation
  *  from it. It stays out of sight until the message is hovered. */
-function MessageActions({ copyLabel, onCopy, onBranch, onFork, handOff }: {
+function MessageActions({ copyLabel, onCopy, onBranch, onFork, onRewind, rewindDisabledReason, handOff }: {
   copyLabel: string;
   onCopy: () => void;
   /** Absent while the message is still being written: there is nothing to branch from yet. */
   onBranch?: () => void;
   /** Absent while the response is running, or when the harness cannot fork. */
   onFork?: () => void;
+  /** Rewind to just before this user message. */
+  onRewind?: () => void;
+  /** When set, the rewind button stays visible on hover but disabled with this explanation. */
+  rewindDisabledReason?: string | null;
   /** The harness hand-off control, built by the owner for this message. */
   handOff?: ReactNode;
 }) {
@@ -163,10 +181,28 @@ function MessageActions({ copyLabel, onCopy, onBranch, onFork, handOff }: {
   // Icon-only on every breakpoint: the padding stays so the hit target does not
   // shrink with the glyph, and the row's first button pulls back to the text edge.
   const action = "flex min-h-8 min-w-8 items-center justify-center rounded px-1.5 py-1 text-muted-foreground hover:text-foreground";
+  const rewindLabel = t("message.rewindToHere");
+  const rewindDisabled = Boolean(rewindDisabledReason);
   return <div className="mt-0.5 flex items-center gap-1 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100 md:gap-2">
     <button type="button" className={action} title={copyLabel} aria-label={copyLabel} onClick={onCopy}>
       <Copy className="size-3.5" />
     </button>
+    {onRewind && (
+      <button
+        type="button"
+        data-rewind-action=""
+        className={cn(action, rewindDisabled && "cursor-not-allowed opacity-50 hover:text-muted-foreground")}
+        title={rewindDisabledReason || rewindLabel}
+        aria-label={rewindLabel}
+        aria-description={rewindDisabledReason || undefined}
+        aria-disabled={rewindDisabled}
+        onClick={() => {
+          if (!rewindDisabled) onRewind();
+        }}
+      >
+        <History className="size-3.5" />
+      </button>
+    )}
     {onBranch && <button type="button" className={action} title={t("message.createBranch")} aria-label={t("message.createBranch")} onClick={onBranch}>
       <GitBranch className="size-3.5" />
     </button>}
@@ -235,7 +271,7 @@ function ThinkingTrace({
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
  *  props must keep stable identities across renders for this to hold. */
-export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch, onFork, renderHandOff, onOpenForkSource }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch, onFork, rewind, renderHandOff, onOpenForkSource }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
 
@@ -310,6 +346,8 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
           </details>}
         </div>
         {message.text.trim() && <MessageActions copyLabel={t("message.copyMessage")} onCopy={() => onCopy(attached?.text ?? message.text)}
+          onRewind={rewind && (!rewind.canRewind || rewind.canRewind(message)) ? () => rewind.onRewind(message) : undefined}
+          rewindDisabledReason={rewind?.disabledReason}
           onBranch={isStreaming || !onBranch ? undefined : () => onBranch("user", message.text)}
           handOff={isStreaming ? undefined : renderHandOff?.(message)} />}
       </div>
@@ -489,6 +527,7 @@ export type TranscriptAreaProps = {
   onCopy: (text: string) => void;
   onBranch?: (role: "user" | "assistant", text: string) => void;
   onFork?: (message: ChatItem) => void;
+  rewind?: TranscriptRewind;
   renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
   empty: boolean;
@@ -509,6 +548,16 @@ export type TranscriptAreaProps = {
   /** Extra rows mounted after the last message — decision gates and other
    *  live controls that belong to the tail of the transcript. */
   trailing?: ReactNode;
+  /** Per-turn changed-file summaries keyed by each turn's anchor message ID. */
+  turnDiffs?: ReadonlyMap<number, TurnDiffSummary>;
+  /** Per-card open overrides for TurnDiffCard, keyed by turnKey. */
+  expandedTurnDiffs?: Record<string, boolean>;
+  /** Toggle a specific TurnDiffCard open or collapsed. */
+  onToggleTurnDiff?: (turnKey: string, open: boolean) => void;
+  /** Optional workspace root path used to display changed file paths relatively. */
+  workspaceRoot?: string | null;
+  /** Optional handler to open a changed file when its row is clicked. */
+  onOpenChangedFile?: (path: string) => void;
 };
 
 export function TranscriptArea({
@@ -526,6 +575,7 @@ export function TranscriptArea({
   onCopy,
   onBranch,
   onFork,
+  rewind,
   renderHandOff,
   onOpenForkSource,
   empty,
@@ -542,6 +592,11 @@ export function TranscriptArea({
   contentClassName,
   workingLabel,
   trailing,
+  turnDiffs,
+  expandedTurnDiffs,
+  onToggleTurnDiff,
+  workspaceRoot,
+  onOpenChangedFile,
 }: TranscriptAreaProps) {
   const [railViewport, setRailViewport] = useState<HTMLDivElement | null>(null);
   const setRailViewportRef = useCallback((node: HTMLDivElement | null) => {
@@ -580,6 +635,20 @@ export function TranscriptArea({
         </div>
       )}
       {blocks.map((block, blockIndex) => {
+        const renderTurnDiffCard = (diff: TurnDiffSummary) => {
+          if (display.hide_turn_diffs) return null;
+          const open = expandedTurnDiffs?.[diff.turnKey] ?? !display.collapse_turn_diffs;
+          return (
+            <TurnDiffCard
+              key={diff.turnKey}
+              diff={diff}
+              open={open}
+              onOpenChange={onToggleTurnDiff ? (next) => onToggleTurnDiff(diff.turnKey, next) : undefined}
+              workspaceRoot={workspaceRoot}
+              onOpenFile={onOpenChangedFile}
+            />
+          );
+        };
         const renderItem = (message: ChatItem) => (
           <MessageItem
             key={message.id}
@@ -591,16 +660,39 @@ export function TranscriptArea({
             onCopy={onCopy}
             onBranch={onBranch}
             onFork={onFork}
+            rewind={rewind}
             renderHandOff={renderHandOff}
             onOpenForkSource={onOpenForkSource}
           />
         );
-        if (!("trace" in block)) return renderItem(block.message);
+        if (!("trace" in block)) {
+          const turnDiff = display.hide_turn_diffs ? undefined : turnDiffs?.get(block.message.id);
+          if (!turnDiff) return renderItem(block.message);
+          return (
+            <Fragment key={block.message.id}>
+              {renderItem(block.message)}
+              {renderTurnDiffCard(turnDiff)}
+            </Fragment>
+          );
+        }
         const first = block.trace[0];
+        const traceTurnDiffs =
+          !display.hide_turn_diffs && turnDiffs && turnDiffs.size > 0
+            ? block.trace
+              .map((item) => turnDiffs.get(item.id))
+              .filter((diff): diff is TurnDiffSummary => diff !== undefined)
+            : [];
         const hasTools = block.trace.some((item) => item.role === "tool");
         if (!hasTools) {
           // Pure thinking steps without tool calls stay inline as a Trace.
-          return <Trace key={first.id}>{block.trace.map(renderItem)}</Trace>;
+          const traceEl = <Trace key={first.id}>{block.trace.map(renderItem)}</Trace>;
+          if (traceTurnDiffs.length === 0) return traceEl;
+          return (
+            <Fragment key={first.id}>
+              {traceEl}
+              {traceTurnDiffs.map(renderTurnDiffCard)}
+            </Fragment>
+          );
         }
         const isLast = blockIndex === blocks.length - 1;
         const hasStreaming = streamingId !== null && block.trace.some((item) => item.id === streamingId);
@@ -610,7 +702,7 @@ export function TranscriptArea({
           nextBlock && "message" in nextBlock && nextBlock.message.role === "assistant" && !nextBlock.message.fromHistory
             ? nextBlock.message.time
             : null;
-        return (
+        const workEl = (
           <WorkContainer
             key={first.id}
             items={block.trace}
@@ -621,6 +713,13 @@ export function TranscriptArea({
           >
             <Trace>{block.trace.map(renderItem)}</Trace>
           </WorkContainer>
+        );
+        if (traceTurnDiffs.length === 0) return workEl;
+        return (
+          <Fragment key={first.id}>
+            {workEl}
+            {traceTurnDiffs.map(renderTurnDiffCard)}
+          </Fragment>
         );
       })}
       {empty && !showTailActivity && (
@@ -643,13 +742,13 @@ export function TranscriptArea({
   if (autoHeight) {
     return (
       <div className={cn("min-w-0", className)}>
-        <div className={cn("space-y-3 p-3 sm:p-4", contentClassName)}>{body}</div>
+        <div className={cn("agent-content-width space-y-3 p-3 sm:p-4", contentClassName)}>{body}</div>
       </div>
     );
   }
 
   return <div className={cn("relative flex min-h-0 flex-1", className)}>
-    <ScrollArea viewportRef={setRailViewportRef} className="min-h-0 flex-1" viewportClassName={viewportClassName} contentClassName={cn("space-y-3 p-3 sm:p-4", contentClassName)}>
+    <ScrollArea viewportRef={setRailViewportRef} className="min-h-0 flex-1" viewportClassName={viewportClassName} contentClassName={cn("agent-content-width space-y-3 p-3 sm:p-4", contentClassName)}>
       {body}
     </ScrollArea>
     {!historyLoading && <TranscriptRail rail={rail} viewport={railViewport} mountedKey={blocks} onReveal={onReveal} />}
@@ -679,6 +778,7 @@ export function AgentTranscript({
   display,
   onBranch,
   onFork,
+  rewind,
   renderHandOff,
   onOpenForkSource,
   resolveFileLink,
@@ -690,6 +790,8 @@ export function AgentTranscript({
   contentClassName,
   workingLabel,
   trailing,
+  workspaceRoot,
+  onOpenChangedFile,
 }: {
   messages: ChatItem[];
   historyLoading: boolean;
@@ -698,6 +800,7 @@ export function AgentTranscript({
   display: DisplaySettings;
   onBranch?: (role: "user" | "assistant", text: string) => void;
   onFork?: (message: ChatItem) => void;
+  rewind?: TranscriptRewind;
   renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
   resolveFileLink?: (href: string) => AgentFileLink | undefined;
@@ -709,11 +812,14 @@ export function AgentTranscript({
   contentClassName?: string;
   workingLabel?: string;
   trailing?: ReactNode;
+  workspaceRoot?: string | null;
+  onOpenChangedFile?: (path: string) => void;
 }) {
   const { t } = useTranslation("agent");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [expandedWork, setExpandedWork] = useState<Record<number, boolean>>({});
+  const [expandedTurnDiffs, setExpandedTurnDiffs] = useState<Record<string, boolean>>({});
   const [atBottom, setAtBottom] = useState(true);
   const [messageWindow, setMessageWindow] = useState(() => ({
     length: messages.length,
@@ -745,6 +851,10 @@ export function AgentTranscript({
 
   const toggleWork = useCallback((id: number, open: boolean) => {
     setExpandedWork((current) => ({ ...current, [id]: open }));
+  }, []);
+
+  const toggleTurnDiff = useCallback((turnKey: string, open: boolean) => {
+    setExpandedTurnDiffs((current) => ({ ...current, [turnKey]: open }));
   }, []);
 
   const copyMessage = useCallback((text: string) => {
@@ -850,6 +960,10 @@ export function AgentTranscript({
     [messages, clampedStart],
   );
   const blocks = useMemo(() => groupTraceSteps(visibleMessages), [visibleMessages]);
+  const turnDiffs = useMemo(
+    () => (display.hide_turn_diffs ? undefined : computeTurnDiffs(messages, workspaceRoot)),
+    [display.hide_turn_diffs, messages, workspaceRoot],
+  );
   const rail = useRailItems(messages);
   /** Mounts a message the window left out, with a little context above it. */
   const revealMessage = useCallback((id: number) => {
@@ -878,6 +992,7 @@ export function AgentTranscript({
           onCopy={copyMessage}
           onBranch={onBranch}
           onFork={onFork}
+          rewind={rewind}
           renderHandOff={renderHandOff}
           onOpenForkSource={onOpenForkSource}
           empty={!messages.length && !streaming}
@@ -893,6 +1008,11 @@ export function AgentTranscript({
           contentClassName={contentClassName}
           workingLabel={workingLabel}
           trailing={trailing}
+          turnDiffs={turnDiffs}
+          expandedTurnDiffs={expandedTurnDiffs}
+          onToggleTurnDiff={toggleTurnDiff}
+          workspaceRoot={workspaceRoot}
+          onOpenChangedFile={onOpenChangedFile}
         />
       </AgentFileLinks.Provider>
     </div>

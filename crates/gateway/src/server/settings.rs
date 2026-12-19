@@ -38,6 +38,11 @@ pub(crate) async fn get_settings(State(state): State<GatewayState>) -> Json<Sett
             "hide_tool_results".to_string(),
             flag(display.hide_tool_results),
         ),
+        ("hide_turn_diffs".to_string(), flag(display.hide_turn_diffs)),
+        (
+            "collapse_turn_diffs".to_string(),
+            flag(display.collapse_turn_diffs),
+        ),
         ("chat_only".to_string(), flag(display.chat_only)),
     ]);
     Json(SettingsMap { settings })

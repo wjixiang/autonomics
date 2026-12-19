@@ -110,7 +110,7 @@ impl RuntimeHost {
             } => {
                 let resolved = self.resolve_agent(&name).unwrap_or(name);
                 if self.agents.contains_key(&resolved) {
-                    let result = self.send_to(&resolved, message);
+                    let result = self.deliver_user_message(&resolved, message);
                     if let Err(error) = &result {
                         tracing::warn!(agent = %resolved, %error, "user message dropped");
                     }
@@ -133,6 +133,27 @@ impl RuntimeHost {
                         },
                     );
                 }
+            }
+            HostCommand::UpdateQueuedMessage {
+                name,
+                id,
+                text,
+                reply_tx,
+            } => {
+                let _ = reply_tx.send(self.update_queued_message(&name, &id, text));
+            }
+            HostCommand::DeleteQueuedMessage { name, id, reply_tx } => {
+                let _ = reply_tx.send(self.delete_queued_message(&name, &id));
+            }
+            HostCommand::ReorderQueuedMessages {
+                name,
+                ids,
+                reply_tx,
+            } => {
+                let _ = reply_tx.send(self.reorder_queued_messages(&name, ids));
+            }
+            HostCommand::SteerQueuedMessage { name, id, reply_tx } => {
+                let _ = reply_tx.send(self.steer_queued_message(&name, &id));
             }
             HostCommand::Delegate {
                 to,
@@ -559,5 +580,77 @@ mod deliver_message_tests {
             }
             _ => panic!("expected DeliverMessage variant"),
         }
+    }
+
+    #[tokio::test]
+    async fn queued_messages_support_edit_reorder_delete_and_steer() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = super::test_support::config(&dir);
+        let mut host = crate::host::RuntimeHost::open(&config).await.unwrap();
+        let model = super::test_support::activation_mock_model("test");
+        super::test_support::register_agent_at(&mut host, "/root/alpha", model).await;
+
+        // Mark turn active so subsequent user deliveries enter the queue.
+        host.agents.get_mut("/root/alpha").unwrap().turn_in_flight = true;
+
+        host.deliver_user_message("/root/alpha", "first".into())
+            .unwrap();
+        host.deliver_user_message("/root/alpha", "second".into())
+            .unwrap();
+        host.deliver_user_message("/root/alpha", "third".into())
+            .unwrap();
+
+        let ids: Vec<String> = host.agents["/root/alpha"]
+            .queued_messages
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 3);
+
+        // Edit first item.
+        let after_edit = host
+            .update_queued_message("/root/alpha", &ids[0], "first edited".into())
+            .unwrap();
+        assert_eq!(after_edit[0].text, "first edited");
+
+        // Reject blank edit.
+        assert!(
+            host.update_queued_message("/root/alpha", &ids[0], "   ".into())
+                .is_err()
+        );
+
+        // Delete second item.
+        let after_delete = host.delete_queued_message("/root/alpha", &ids[1]).unwrap();
+        assert_eq!(
+            after_delete
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![ids[0].as_str(), ids[2].as_str()]
+        );
+
+        // Reorder [third, first].
+        let after_reorder = host
+            .reorder_queued_messages("/root/alpha", vec![ids[2].clone(), ids[0].clone()])
+            .unwrap();
+        assert_eq!(
+            after_reorder
+                .iter()
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["third", "first edited"]
+        );
+
+        // Steer first edited to front.
+        let after_steer = host.steer_queued_message("/root/alpha", &ids[0]).unwrap();
+        assert_eq!(
+            after_steer
+                .iter()
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first edited", "third"]
+        );
+
+        host.shutdown_all_agents_and_wait().await;
     }
 }

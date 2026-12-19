@@ -11,6 +11,7 @@ import type { ComarkPlugin } from "comark";
 import { renderHtml } from "@comark/html";
 import DOMPurify from "dompurify";
 import { comarkBasePlugins, comarkBaseComponents } from "@/lib/comark-markdown";
+import { isFileLink } from "@/lib/file-links";
 import { RESOURCE_LINK_URI_REGEXP, SANITIZE } from "@/lib/markdown";
 import { createCitationPlugin, wikilinkPlugin } from "@/features/wiki/markdown";
 
@@ -41,8 +42,8 @@ export async function renderAgentMarkdown(text: string): Promise<string> {
 const agentSanitizer = DOMPurify();
 agentSanitizer.addHook("uponSanitizeAttribute", (node, attribute) => {
   if (node.nodeName !== "A" || attribute.attrName !== "href") return;
-  if (/^(?:file:\/\/|[a-z]:[/\\]|[\w.-]+\.[\w-]+:\d+(?::\d+)?$)/i.test(attribute.attrValue)) {
-    // Route file URLs through the transcript without exposing a browser file navigation.
+  if (isFileLink(attribute.attrValue)) {
+    // Route file paths and URLs through the transcript without exposing a browser file navigation.
     node.setAttribute("data-agent-file-link", attribute.attrValue);
     attribute.attrValue = "#";
   }

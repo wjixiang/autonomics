@@ -8,13 +8,11 @@ import {
   type WikiSuggestEntry,
 } from "@/features/wiki";
 import i18next from "i18next";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Archive,
   ArrowUp,
   BookOpen,
-  Brain,
   Check,
   ChevronDown,
   Cpu,
@@ -162,12 +160,13 @@ export type AgentComposerProps = {
   emptyDraftAction?: { label: string; onActivate: () => void };
   /** 终止当前回复(POST /agents/{id}/cancel)。 */
   onCancel: () => void;
-  /** 压缩对话(POST /agents/{id}/compact)——composer 内的 Archive 图标。 */
-  onCompact?: () => void;
+  /** 压缩对话(POST /agents/{id}/compact)——上下文用量浮卡内的操作。 */
+  onCompact?: () => void | Promise<unknown>;
+  compacting?: boolean;
   /** Group catalog rows under collapsible provider headers. Defaults to true
    *  for internal agents; external sessions with a flat list pass false. */
   groupModelsByProvider?: boolean;
-  /** Show the reasoning-effort pill. Off for backends with no effort ladder. */
+  /** Show reasoning effort in the model picker. Off for backends with no effort ladder. */
   showEffort?: boolean;
   /** Custom effort choices for backends that advertise their own ladder
    *  (e.g. ACP `thought_level` / `effort` config options). Defaults to `EFFORT_OPTIONS`. */
@@ -194,8 +193,6 @@ export type AgentComposerProps = {
 };
 
 /** 回合操作中心:消息输入 + 发送/终止键 + 模型/推理力度切换 + 压缩。
- *  工具条照 Orca:无边框的裸控件——模型 pill 带文字,推理力度和权限
- *  只留图标(名称在 title 和 aria-label 里),上下文用量是环形指示图。
  *  回合进行中发送键变终止键,外圈虚线环旋转,颜色随生命周期状态。 */
 export function AgentComposer(props: AgentComposerProps) {
   const { t } = useTranslation("agent");
@@ -211,10 +208,12 @@ export function AgentComposer(props: AgentComposerProps) {
   latestDraft.current = { draft, activeAgent };
   const [imageError, setImageError] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
+  const [compactRequestPending, setCompactRequestPending] = useState(false);
   const hasContent = Boolean(props.hasAssignedContext || visibleDraft.trim() || attachedDraft?.resources.some(item => item.kind === "image"));
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [effortPickerOpen, setEffortPickerOpen] = useState(false);
+  const effortGroupName = useId();
+  const [effortSaving, setEffortSaving] = useState(false);
   // Set when the catalog fetch fails; the open list shows the error
   // instead of an empty-state that would read as "no models exist".
   const [modelPickerError, setModelPickerError] = useState<string | null>(null);
@@ -244,6 +243,7 @@ export function AgentComposer(props: AgentComposerProps) {
   // a terminal state — busy covers the POST window before the first
   // lifecycle event, streaming covers text deltas between events.
   const lifecycle = (status ?? "idle").toLowerCase();
+  const compacting = compactRequestPending || lifecycle === "compacting" || Boolean(props.compacting);
   const turnActive =
     busy === "send" || streamingActive || !TERMINAL_LIFECYCLE.has(lifecycle);
   const primaryAction = activation ?? (
@@ -255,7 +255,8 @@ export function AgentComposer(props: AgentComposerProps) {
   const currentModelShort = modelPillLabel(props.currentModelSpec ?? null, currentGroup?.name);
   const switchReason = currentGroup ? props.modelInfo?.switch_reason ?? null : null;
   const showPermission = Boolean(props.permission && props.permissionOptions?.length && props.onChangePermission);
-  const showToolbar = showModel || showEffort || showPermission || showCompact || props.contextUsage ||
+  const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
+  const showToolbar = showModelSettings || showPermission || showCompact || props.contextUsage ||
     props.contextControl || props.slashCommands?.length || props.onSlashOpen;
   const effortItems: EffortOption[] = props.effortOptions
     ?? EFFORT_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey), hint: option.hint }));
@@ -264,7 +265,6 @@ export function AgentComposer(props: AgentComposerProps) {
     : effortLabel(props.agentEffort);
 
   const openModelPicker = async () => {
-    setEffortPickerOpen(false);
     setSlashQuery(null);
     setWikiQuery(null);
     setModelPickerError(null);
@@ -284,34 +284,27 @@ export function AgentComposer(props: AgentComposerProps) {
     await openModelPicker();
   };
 
-  const openEffortPicker = () => {
-    setModelPickerOpen(false);
-    setSlashQuery(null);
-    setWikiQuery(null);
-    setEffortPickerOpen(true);
-  };
-
-  const toggleEffortPicker = () => {
-    if (effortPickerOpen) {
-      setEffortPickerOpen(false);
-      return;
+  const compactContext = async () => {
+    if (!activeAgent || compacting || !props.onCompact) return;
+    setCompactRequestPending(true);
+    try {
+      await props.onCompact();
+    } finally {
+      setCompactRequestPending(false);
     }
-    openEffortPicker();
   };
 
   const actionRefs = useRef({
-    onCompact: props.onCompact,
+    onCompact: compactContext,
     onCancel: props.onCancel,
     onSlashOpen: props.onSlashOpen,
     openModelPicker,
-    openEffortPicker,
   });
   actionRefs.current = {
-    onCompact: props.onCompact,
+    onCompact: compactContext,
     onCancel: props.onCancel,
     onSlashOpen: props.onSlashOpen,
     openModelPicker,
-    openEffortPicker,
   };
 
   // Merge caller-supplied backend commands (taking precedence) with built-in
@@ -324,7 +317,7 @@ export function AgentComposer(props: AgentComposerProps) {
         kind: "command",
         description: t("composer.slashCompactDesc"),
         builtin: true,
-        onRun: () => actionRefs.current.onCompact?.(),
+        onRun: () => void actionRefs.current.onCompact(),
       });
     }
     if (showModel) builtins.push({
@@ -340,7 +333,7 @@ export function AgentComposer(props: AgentComposerProps) {
         kind: "command",
         description: t("composer.slashEffortDesc"),
         builtin: true,
-        onRun: () => actionRefs.current.openEffortPicker(),
+        onRun: () => void actionRefs.current.openModelPicker(),
       });
     }
     if (turnActive) {
@@ -465,7 +458,6 @@ export function AgentComposer(props: AgentComposerProps) {
     if (nextWiki || fileToken) {
       setSlashQuery(null);
       setModelPickerOpen(false);
-      setEffortPickerOpen(false);
       return;
     }
     const nextSlash = findActiveSlashCommandQuery(value, selStart, selEnd, {
@@ -489,7 +481,6 @@ export function AgentComposer(props: AgentComposerProps) {
     dismissedSlashRef.current = null;
     setSlashQuery(nextSlash);
     setModelPickerOpen(false);
-    setEffortPickerOpen(false);
   };
 
   const selectSlashCommand = (command: SlashCommandItem) => {
@@ -604,7 +595,7 @@ export function AgentComposer(props: AgentComposerProps) {
 
   const promptSuggestion =
     !turnActive && !draft && !hasContent && !activation && !pasting &&
-    !slashOpen && !wikiOpen && !fileOpen && !modelPickerOpen && !effortPickerOpen &&
+    !slashOpen && !wikiOpen && !fileOpen && !modelPickerOpen &&
     !props.sendDisabled && !props.pendingQuestions
       ? props.promptSuggestion : null;
   const acceptPromptSuggestion = () => {
@@ -732,69 +723,110 @@ export function AgentComposer(props: AgentComposerProps) {
   // Click-outside closes whichever composer popover is open. pointerdown
   // (capture) so the close lands before any click the same gesture
   // triggers elsewhere — e.g. the send button submits while the list is
-  // already folding away. Both pills stay excluded: their own clicks go
-  // through the toggles.
+  // already folding away. The model button handles its own toggle.
   useEffect(() => {
-    if (!modelPickerOpen && !effortPickerOpen && !wikiOpen && !slashOpen && !fileOpen) return;
+    if (!modelPickerOpen && !wikiOpen && !slashOpen && !fileOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest("[data-composer-popover]")) return;
       setModelPickerOpen(false);
-      setEffortPickerOpen(false);
       setWikiQuery(null);
       setSlashQuery(null);
       setFileQuery(null);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [modelPickerOpen, effortPickerOpen, wikiOpen, slashOpen, fileOpen]);
+  }, [modelPickerOpen, wikiOpen, slashOpen, fileOpen]);
+
+  const selectedEffortIndex = effortItems.findIndex((option) => option.value === props.agentEffort);
+  const showEffortControl = showEffort && props.agentEffort !== null && effortItems.length > 0;
+  const showEffortIcon = showEffortControl && selectedEffortIndex >= 0;
+  const effortBars = effortItems.filter((option) => option.value !== "none");
+  const filledEffortBars = effortItems.slice(0, selectedEffortIndex + 1)
+    .filter((option) => option.value !== "none").length;
+  const effortDescription = t("composer.iconTitle", {
+    label: t("composer.effortLabel"),
+    value: currentEffortLabel,
+  });
+  const modelTitle = currentGroup
+    ? t("modelGroup.groupTitle", { group: currentGroup.name, model: props.currentModelSpec ?? "?", reason: switchReason ? t("modelGroup.switched", { reason: switchReason }) : "" })
+    : props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel");
+  const changeEffort = async (value: string) => {
+    if (effortSaving || !props.onChangeEffort) return;
+    setEffortSaving(true);
+    try {
+      await props.onChangeEffort(activeAgent, value);
+    } finally {
+      setEffortSaving(false);
+    }
+  };
 
   const modelPickerBody = (
-    <ModelPicker
-      modelCatalog={props.modelCatalog ?? []}
-      modelGroups={props.modelGroups ?? []}
-      modelInfo={props.modelInfo}
-      currentModelSpec={props.currentModelSpec ?? null}
-      error={modelPickerError}
-      autoFocus={!isMobile}
-      groupByProvider={props.groupModelsByProvider !== false}
-      onSelect={(spec) => void props.onChangeModel?.(activeAgent, spec)}
-      onClose={() => setModelPickerOpen(false)}
-    />
-  );
-
-  const effortPickerBody = props.agentEffort === null ? (
-    <div className="p-3 text-xs text-muted-foreground">{t("composer.noThinking")}</div>
-  ) : (
-    <div className="p-1">
-      {effortItems.map((option) => {
-        const active = props.agentEffort === option.value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => {
-              setEffortPickerOpen(false);
-              if (!active) void props.onChangeEffort?.(activeAgent, option.value);
-            }}
-            data-checked={active ? "true" : undefined}
-            data-effort-option={option.value}
-            className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:bg-accent md:min-h-0 md:px-2 md:py-1.5"
-          >
-            <span>{option.label}</span>
-            {option.hint && option.hint !== option.label && (
-              <span className="text-xs text-muted-foreground">{option.hint}</span>
-            )}
-            {active && <Check className="ml-auto size-3.5 shrink-0" />}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      {showModel && (
+        <ModelPicker
+          modelCatalog={props.modelCatalog ?? []}
+          modelGroups={props.modelGroups ?? []}
+          modelInfo={props.modelInfo}
+          currentModelSpec={props.currentModelSpec ?? null}
+          error={modelPickerError}
+          autoFocus={!isMobile}
+          groupByProvider={props.groupModelsByProvider !== false}
+          onSelect={(spec) => void props.onChangeModel?.(activeAgent, spec)}
+          onClose={() => setModelPickerOpen(false)}
+        />
+      )}
+      {showEffortControl && (
+        <div
+          role="radiogroup"
+          aria-busy={effortSaving}
+          aria-label={t("composer.effortLabel")}
+          className="grid grid-cols-[minmax(0,1fr)_min(12rem,65%)] items-center gap-3 border-t border-border px-3 py-1 text-xs"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setModelPickerOpen(false);
+            }
+          }}
+        >
+          <div className="min-w-0 truncate" title={effortDescription}>
+            <span className="text-muted-foreground">{t("composer.effortLabel")}</span>
+            {selectedEffortIndex >= 0 && <span className="ml-1.5 font-medium">{currentEffortLabel}</span>}
+          </div>
+          <div className="relative isolate flex min-w-0 items-center">
+            <div className="pointer-events-none absolute inset-x-0 h-4 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              {selectedEffortIndex >= 0 && (
+                <div className="h-full bg-foreground/20" style={{ width: `${(selectedEffortIndex + 0.5) / effortItems.length * 100}%` }} />
+              )}
+            </div>
+            {effortItems.map((option) => (
+              <label
+                key={option.value}
+                title={option.hint && option.hint !== option.label ? `${option.label} · ${option.hint}` : option.label}
+                data-effort-option={option.value}
+                className="relative grid h-8 min-w-0 flex-1 cursor-pointer place-items-center pointer-coarse:h-11"
+              >
+                <input
+                  type="radio"
+                  name={effortGroupName}
+                  value={option.value}
+                  aria-label={option.label}
+                  checked={props.agentEffort === option.value}
+                  onChange={() => void changeEffort(option.value)}
+                  className="peer sr-only"
+                />
+                <span aria-hidden="true" className="size-1 rounded-full bg-muted-foreground peer-checked:size-4 peer-checked:border peer-checked:border-foreground/50 peer-checked:bg-background peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-popover" />
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
 
   return (
     <form
-      className="relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
+      className="agent-content-width relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
       onSubmit={(event) => {
         event.preventDefault();
         submitComposer();
@@ -805,7 +837,7 @@ export function AgentComposer(props: AgentComposerProps) {
         <Sheet open={modelPickerOpen} onOpenChange={setModelPickerOpen}>
           <SheetContent side="bottom" data-composer-popover="" className="p-0 pb-safe">
             <SheetHeader className="px-4 pb-2 pt-3">
-              <SheetTitle className="text-sm">{t("composer.switchModel")}</SheetTitle>
+              <SheetTitle className="text-sm">{t(showModel ? "composer.switchModel" : "composer.effortLabel")}</SheetTitle>
             </SheetHeader>
             {modelPickerOpen && modelPickerBody}
           </SheetContent>
@@ -813,27 +845,9 @@ export function AgentComposer(props: AgentComposerProps) {
       ) : modelPickerOpen && (
         <div
           data-composer-popover=""
-          className="absolute inset-x-2 bottom-full z-30 mb-2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:inset-x-3"
+          className="absolute right-2 bottom-full z-30 mb-2 w-96 max-w-[calc(100%_-_1.5rem)] overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:right-3"
         >
           {modelPickerBody}
-        </div>
-      )}
-      {/* Reasoning-effort switcher: bottom sheet on mobile, floating popover on desktop. */}
-      {isMobile ? (
-        <Sheet open={effortPickerOpen} onOpenChange={setEffortPickerOpen}>
-          <SheetContent side="bottom" data-composer-popover="" className="px-2 pb-safe pt-2">
-            <SheetHeader className="px-2 pb-1">
-              <SheetTitle className="text-sm">{t("composer.effortLabel")}</SheetTitle>
-            </SheetHeader>
-            {effortPickerBody}
-          </SheetContent>
-        </Sheet>
-      ) : effortPickerOpen && (
-        <div
-          data-composer-popover=""
-          className="absolute bottom-full left-2 z-30 mb-2 w-48 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:left-3"
-        >
-          {effortPickerBody}
         </div>
       )}
       {props.pendingQuestions}
@@ -845,7 +859,7 @@ export function AgentComposer(props: AgentComposerProps) {
           data-testid="composer-slash-menu"
           role="listbox"
           aria-label={t("composer.slashCommands")}
-          className="absolute inset-x-2 bottom-full z-30 mb-2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:inset-x-3"
+          className="absolute right-2 bottom-full z-30 mb-2 w-96 max-w-[calc(100%_-_1.5rem)] overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg sm:right-3"
         >
           <div className="max-h-56 overflow-y-auto p-1 md:max-h-72">
             {slashMatch.flat.length > 0 ? (() => {
@@ -1016,7 +1030,7 @@ export function AgentComposer(props: AgentComposerProps) {
         <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
           {props.contextAttachments}
         </DraftContextAttachments>
-        <div className={cn("flex items-end gap-2 px-2.5 pt-2", !showToolbar && "pb-2")}>
+        <div className={cn("flex items-end gap-2 px-3 pt-2.5", showToolbar ? "pb-1.5" : "pb-2")}>
           <ComposerEditor
             ref={editorRef}
             value={visibleDraft}
@@ -1044,7 +1058,7 @@ export function AgentComposer(props: AgentComposerProps) {
               {isMobile ? t("composer.acceptSuggestion") : "Tab"}
             </Button>
           )}
-          {primaryAction ? (
+          {!showToolbar && (primaryAction ? (
             <Button
               type="button"
               size="icon"
@@ -1061,8 +1075,6 @@ export function AgentComposer(props: AgentComposerProps) {
                 : activation ? <Power /> : <Square className="size-3.5 fill-current" />}
             </Button>
           ) : turnActive && !(props.replaceCancelWithSend && hasContent) ? (
-            /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);
-             * 用户输入了新内容时同时展示发送键,便于鼠标/移动端直接入队。 */
             <div className="mb-0.5 flex shrink-0 items-center gap-1.5">
               {hasContent && (
                 <Button
@@ -1109,88 +1121,46 @@ export function AgentComposer(props: AgentComposerProps) {
             >
               <ArrowUp />
             </Button>
-          )}
+          ))}
         </div>
-        {Boolean(showToolbar) && <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 pb-2 pt-1 text-xs text-muted-foreground md:flex-nowrap md:text-[11px]">
-          {showModel && <button
-            type="button"
-            data-composer-popover=""
-            onClick={() => void toggleModelPicker()}
-            aria-expanded={modelPickerOpen}
-            aria-label={t("composer.switchModel")}
-            title={currentGroup
-              ? t("modelGroup.groupTitle", { group: currentGroup.name, model: props.currentModelSpec ?? "?", reason: switchReason ? t("modelGroup.switched", { reason: switchReason }) : "" })
-              : props.currentModelSpec ? t("composer.currentModelTitle", { spec: props.currentModelSpec }) : t("composer.chooseModel")}
-            className={cn(
-              "flex min-h-8 max-w-[55%] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-[45%] md:min-h-0 md:px-1.5 md:py-0.5",
-              modelPickerOpen && "bg-accent",
-            )}
-          >
-            <Cpu className="size-3 shrink-0 text-muted-foreground" />
-            <span className="truncate" data-testid="composer-model-label">{currentModelShort ?? t("composer.chooseModel")}</span>
-            <ChevronDown className={cn("size-3 shrink-0 transition-transform", modelPickerOpen && "rotate-180")} />
-          </button>}
-          {/* Why the strategy group changed member this turn — outside the
-              pill, which truncates, so the reason stays readable. */}
-          {switchReason && (
-            <span data-model-switch-reason="" className="min-w-0 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground" title={switchReason}>
-              {t("modelGroup.switched", { reason: switchReason })}
-            </span>
-          )}
-          {showEffort && <button
-            type="button"
-            data-composer-popover=""
-            onClick={toggleEffortPicker}
-            aria-expanded={effortPickerOpen}
-            aria-label={t("composer.effortLabel")}
-            disabled={props.agentEffort === null}
-            title={props.agentEffort === null ? t("composer.noThinking") : t("composer.iconTitle", { label: t("composer.effortLabel"), value: currentEffortLabel })}
-            className={cn(
-              "flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 pointer-coarse:size-11",
-              effortPickerOpen && "bg-accent",
-            )}
-          >
-            <Brain className="size-3.5" />
-            {/* The name lives in the tooltip; kept in the DOM for the accessible label and tests. */}
-            <span className="sr-only" data-testid="composer-effort-label">{currentEffortLabel}</span>
-          </button>}
-          {showPermission && <DropdownMenu>
-            <DropdownMenuTrigger
-              type="button"
-              data-composer-popover=""
-              aria-label={t("composer.permissionLabel")}
-              title={props.permission?.title ?? t("composer.iconTitle", { label: t("composer.permissionLabel"), value: props.permission!.label })}
-              className={cn(
-                "flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent pointer-coarse:size-11",
-              )}
-            >
-              <Shield className="size-3.5" />
-              <span className="sr-only" data-testid="composer-permission-label">{props.permission!.label}</span>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64" data-permission-option-menu="">
-              <DropdownMenuGroup>
-                {props.permissionOptions!.map((option) => (
-                  <DropdownMenuItem
-                    key={option.value}
-                    data-permission-option={option.value}
-                    data-checked={option.value === props.permission!.value ? "true" : undefined}
-                    onClick={() => {
-                      if (option.value !== props.permission!.value) void props.onChangePermission!(activeAgent, option.value);
-                    }}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm">{option.label}</div>
-                      {option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
-                    </div>
-                    {option.value === props.permission!.value && <Check className="size-3.5 shrink-0" />}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
-            {props.contextUsage && <ContextUsageRing usage={props.contextUsage} />}
+        {Boolean(showToolbar) && <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 pt-1 text-xs text-muted-foreground md:text-[11px]">
+          {/* Left utility controls: context attachment, permission policy and slash commands. */}
+          <div className="flex shrink-0 items-center gap-0.5">
             {props.contextControl}
+            {showPermission && <DropdownMenu>
+              <DropdownMenuTrigger
+                type="button"
+                data-composer-popover=""
+                aria-label={t("composer.permissionLabel")}
+                title={props.permission?.title ?? t("composer.iconTitle", { label: t("composer.permissionLabel"), value: props.permission!.label })}
+                className={cn(
+                  "flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent pointer-coarse:size-11",
+                )}
+              >
+                <Shield className="size-3.5" />
+                <span className="sr-only" data-testid="composer-permission-label">{props.permission!.label}</span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64" data-permission-option-menu="">
+                <DropdownMenuGroup>
+                  {props.permissionOptions!.map((option) => (
+                    <DropdownMenuItem
+                      key={option.value}
+                      data-permission-option={option.value}
+                      data-checked={option.value === props.permission!.value ? "true" : undefined}
+                      onClick={() => {
+                        if (option.value !== props.permission!.value) void props.onChangePermission!(activeAgent, option.value);
+                      }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm">{option.label}</div>
+                        {option.description && <div className="text-xs text-muted-foreground">{option.description}</div>}
+                      </div>
+                      {option.value === props.permission!.value && <Check className="size-3.5 shrink-0" />}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>}
             {(allSlashCommands.length > 0 || props.onSlashOpen) && (
               <Button
                 type="button"
@@ -1214,16 +1184,127 @@ export function AgentComposer(props: AgentComposerProps) {
                 <SquareSlash className="size-3.5" />
               </Button>
             )}
-            {showCompact && <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={t("composer.compact")}
-              title={t("composer.compactTitle")}
-              disabled={!activeAgent}
-              onClick={props.onCompact}
+          </div>
+
+          {/* Right controls: model settings, context ring, and primary send/cancel button. */}
+          <div className="ml-auto flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1.5">
+            {switchReason && (
+              <span data-model-switch-reason="" className="hidden min-w-0 truncate rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground sm:inline" title={switchReason}>
+                {t("modelGroup.switched", { reason: switchReason })}
+              </span>
+            )}
+            {showModelSettings && <button
+              type="button"
+              data-composer-popover=""
+              onClick={() => void toggleModelPicker()}
+              aria-expanded={modelPickerOpen}
+              aria-label={t(showModel ? "composer.switchModel" : "composer.effortLabel")}
+              aria-describedby={showEffortIcon ? `${effortGroupName}-label` : undefined}
+              title={showEffortIcon ? `${modelTitle} · ${effortDescription}` : modelTitle}
+              className={cn(
+                "flex min-h-7 min-w-12 max-w-44 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-56 md:min-h-0 md:px-1.5 md:py-1",
+                showEffortIcon && "min-w-14",
+                modelPickerOpen && "bg-accent",
+              )}
             >
-              <Archive className="size-3.5" />
-            </Button>}
+              {showEffortIcon ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    data-testid="composer-effort-icon"
+                    className="flex h-3 shrink-0 items-end gap-px"
+                  >
+                    {effortBars.map((option, index) => (
+                      <span
+                        key={option.value}
+                        data-filled={index < filledEffortBars ? "true" : undefined}
+                        className="w-0.5 rounded-full bg-muted-foreground/30 data-[filled=true]:bg-current"
+                        style={{ height: `${4 + 8 * (index + 1) / effortBars.length}px` }}
+                      />
+                    ))}
+                  </span>
+                  <span id={`${effortGroupName}-label`} className="sr-only">
+                    {t("composer.effortLabel")} <span data-testid="composer-effort-label">{currentEffortLabel}</span>
+                  </span>
+                </>
+              ) : <Cpu className="size-3 shrink-0 text-muted-foreground" />}
+              <span className="truncate" data-testid="composer-model-label">{currentModelShort ?? t(showModel ? "composer.chooseModel" : "composer.effortLabel")}</span>
+              <ChevronDown className={cn("size-3 shrink-0 text-muted-foreground transition-transform", modelPickerOpen && "rotate-180")} />
+            </button>}
+            {(props.contextUsage || showCompact) && (
+              <ContextUsageRing
+                usage={props.contextUsage}
+                onCompact={showCompact ? () => void compactContext() : undefined}
+                compacting={compacting}
+                compactDisabled={!activeAgent}
+              />
+            )}
+            {primaryAction ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="secondary"
+                className="shrink-0 rounded-full"
+                disabled={"pending" in primaryAction}
+                aria-busy={"pending" in primaryAction}
+                aria-label={primaryAction.label}
+                title={primaryAction.label}
+                onClick={"onActivate" in primaryAction ? primaryAction.onActivate : undefined}
+              >
+                {"pending" in primaryAction
+                  ? <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+                  : activation ? <Power /> : <Square className="size-3.5 fill-current" />}
+              </Button>
+            ) : turnActive && !(props.replaceCancelWithSend && hasContent) ? (
+              /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);
+               * 用户输入了新内容时同时展示发送键,便于鼠标/移动端直接入队。 */
+              <div className="flex shrink-0 items-center gap-1.5">
+                {hasContent && (
+                  <Button
+                    type="submit"
+                    size="icon-sm"
+                    className="shrink-0 rounded-full"
+                    disabled={props.sendDisabled || pasting || busy === "send"}
+                    aria-label={t("composer.send")}
+                    title={t("composer.sendTitle")}
+                  >
+                    <ArrowUp />
+                  </Button>
+                )}
+                <span className="relative flex shrink-0">
+                  <span
+                    aria-hidden
+                    data-status-ring=""
+                    className={cn(
+                      "pointer-events-none absolute -inset-1 animate-spin rounded-full border-2 border-dashed motion-reduce:animate-none",
+                      tone.border,
+                    )}
+                  />
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="secondary"
+                    className={cn("rounded-full", tone.text)}
+                    onClick={props.onCancel}
+                    aria-label={t("composer.cancel")}
+                    title={t("composer.cancelTitle", { status: running || t("composer.runningDefault") })}
+                  >
+                    <Square className="size-3.5 fill-current" />
+                  </Button>
+                </span>
+              </div>
+            ) : (
+              <Button
+                type="submit"
+                size="icon-sm"
+                className="shrink-0 rounded-full"
+                disabled={props.sendDisabled || !hasContent || pasting || busy === "send"}
+                aria-label={t("composer.send")}
+                title={t("composer.sendTitle")}
+              >
+                <ArrowUp />
+              </Button>
+            )}
           </div>
         </div>}
       </div>

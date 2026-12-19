@@ -42,7 +42,7 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
     },
 ];
 
-/// Request to change a workspace's enabled harnesses or restore its last version.
+/// Request to change an installation's harness bindings or restore its last version.
 #[derive(serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SystemSkillChange {

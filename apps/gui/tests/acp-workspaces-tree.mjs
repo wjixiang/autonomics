@@ -156,7 +156,7 @@ try {
         capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
         modes: null, models: null, usage: null, pending_permissions: [], stderr: [], events: [
           { seq: 1, session_id: 's1', turn_id: 't1', kind: 'assistant_message', created_at: now, payload: {
-            text: '[Workspace notes](/data/workspaces/QC-report/notes.txt:2:3) · [File URL](file:///data/workspaces/QC-report/notes.txt#L2) · [Relative file](notes.txt:2) · [Outside](file:///data/workspaces/QC-report-other/notes.txt) · [Web reference](https://example.test/reference)',
+            text: '[Workspace notes](/data/workspaces/QC-report/notes.txt:2:3) · [File URL](file:///data/workspaces/QC-report/notes.txt#L2) · [Relative file](notes.txt:2) · [对比方案](docs/biomed-harness-comparison-priority.md) · [Outside](file:///data/workspaces/QC-report-other/notes.txt) · [Web reference](https://example.test/reference)',
           } },
           ...(imagePrompt ? [{
             seq: 2, session_id: 's1', turn_id: 'image-turn', kind: 'user_prompt', created_at: now,
@@ -209,6 +209,9 @@ try {
       if (method === 'GET' && filename === 'analysis.py') {
         return route.fulfill({ contentType: 'text/plain', body: 'def run():\n    return 42\n' });
       }
+      if (method === 'GET' && filename === 'docs/biomed-harness-comparison-priority.md') {
+        return route.fulfill({ contentType: 'text/markdown', body: '# Comparison priorities' });
+      }
       if (method === 'GET' && filename === 'notes.txt') {
         return route.fulfill({ contentType: 'text/plain', body: notes });
       }
@@ -244,6 +247,7 @@ try {
       }
       const dir = url.searchParams.get('path') ?? '';
       calls.push({ method, path, dir });
+      if (dir === 'docs') return route.fulfill({ json: [file('docs/biomed-harness-comparison-priority.md')] });
       if (dir === 'outputs') return route.fulfill({ json: [file('outputs/plot.png', false, true, 2048)] });
       return route.fulfill({ json: rootEntries() });
     }
@@ -352,6 +356,10 @@ try {
     assert.equal(await linkedFileTab.count(), 1, 'links reuse the same editor tab');
     await sessionTab.click();
   }
+  await session.getByRole('link', { name: '对比方案', exact: true }).click();
+  await fileCard.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('tab', { name: 'biomed-harness-comparison-priority.md', exact: true }).waitFor();
+  await sessionTab.click();
   const fileUrl = session.getByRole('link', { name: 'File URL', exact: true });
   await fileUrl.click({ button: 'right' });
   const fileLinkMenu = page.getByRole('menu').filter({ hasText: 'Open with default app' });

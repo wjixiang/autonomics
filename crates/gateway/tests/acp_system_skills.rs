@@ -105,6 +105,24 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     };
 
     let codex_only = set(json!([codex]), Some("1.0.0"));
+    let global_url = format!("{base}/skills/system/global");
+    let global_plan = successful(
+        http.post(format!("{base}/skills/system/preview"))
+            .bearer_auth(&daemon.token)
+            .json(&codex_only),
+    )
+    .await;
+    assert_eq!(global_plan["version"], "1.0.0");
+    let global_shared =
+        acp::skills::canonical_skills_root(daemon.acp.home_dir()).join("autonomics-evidence");
+    assert!(
+        global_plan["placements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|placement| placement["provider"] == "shared"
+                && placement["path"] == json!(global_shared))
+    );
     let plan = successful(preview(&codex_only, workspace_id)).await;
     assert!(plan["current"]["version"].is_null());
     assert_eq!(plan["conflicts"], json!([]));
@@ -170,6 +188,9 @@ async fn bundled_skill_preview_bindings_and_rollback() {
 
     let installed = successful(apply(&codex_only, &plan["current"]["revision"])).await;
     assert_eq!(installed["harness_ids"], json!([codex]));
+    let global_states = successful(http.get(&global_url).bearer_auth(&daemon.token)).await;
+    assert_eq!(global_states[0]["skill_id"], "autonomics-evidence");
+    assert!(global_states[0]["version"].is_null());
     let original_skill = std::fs::read_to_string(&shared).unwrap();
     assert!(!claude_dir.exists());
     has_status(

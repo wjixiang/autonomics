@@ -38,6 +38,18 @@ pub fn api_router(state: GatewayState) -> Router {
             get(agents::list_agents).post(agents::spawn_agent),
         )
         .route("/agents/{name}/messages", post(agents::deliver_message))
+        .route(
+            "/agents/{name}/queue/reorder",
+            put(agents::reorder_queued_messages),
+        )
+        .route(
+            "/agents/{name}/queue/{id}",
+            patch(agents::update_queued_message).delete(agents::delete_queued_message),
+        )
+        .route(
+            "/agents/{name}/queue/{id}/steer",
+            post(agents::steer_queued_message),
+        )
         .route("/agents/{name}/branch", post(agents::branch_agent))
         .route("/agents/{name}/cancel", post(agents::cancel_agent))
         .route("/agents/{name}/compact", post(agents::compact_agent))

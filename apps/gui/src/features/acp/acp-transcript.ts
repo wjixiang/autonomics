@@ -5,7 +5,7 @@
 import i18next from "i18next";
 import { createElement, type ReactNode } from "react";
 import { parseContextMessage, serializeContext, type ContextResource } from "@/features/context";
-import type { ChatItem, CompactionView } from "@/types";
+import type { ChatItem, ChatToolFileEdit, CompactionView } from "@/types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import type {
   HarnessConfig,
@@ -132,6 +132,35 @@ function formatLocations(locations: unknown): string[] | undefined {
   return formatted.length ? formatted : undefined;
 }
 
+/** Extract structured ACP `diff` content blocks for turn-level file-change summaries. */
+function extractStructuredDiffs(blocks: unknown): ChatToolFileEdit[] | undefined {
+  if (!Array.isArray(blocks)) return undefined;
+  const edits: ChatToolFileEdit[] = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") continue;
+    const item = block as Record<string, unknown>;
+    if (item.type !== "diff") continue;
+    const path = typeof item.path === "string" ? item.path.trim() : "";
+    if (!path) continue;
+    const oldText = typeof item.oldText === "string" ? item.oldText : null;
+    const newText = typeof item.newText === "string" ? item.newText : null;
+    edits.push({
+      path,
+      oldText,
+      newText,
+      ...(oldText === null && newText !== null ? { changeKind: "added" as const } : {}),
+    });
+  }
+  return edits.length ? edits : undefined;
+}
+
+function normalizeToolStatus(status: string): "in_progress" | "completed" | "failed" {
+  const lower = status.toLowerCase();
+  if (lower === "in_progress" || lower === "pending" || lower === "running") return "in_progress";
+  if (lower === "failed" || lower === "error" || lower === "cancelled" || lower === "canceled") return "failed";
+  return "completed";
+}
+
 function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
   const call = (ev.payload ?? {}) as Record<string, unknown>;
   const kind = typeof call.kind === "string" ? call.kind : "";
@@ -153,23 +182,30 @@ function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
   } else if (locations) {
     serializedInput = JSON.stringify({ locations }, null, 2);
   }
+  const status = typeof call.status === "string" ? call.status : "in_progress";
+  const toolStatus = normalizeToolStatus(status);
+  const fileEdits = extractStructuredDiffs(call.content);
+  const turnMeta = ev.turn_id ? { turnId: ev.turn_id } : {};
   const items: ChatItem[] = [{
+    ...turnMeta,
     id: ev.seq * 4,
     role: "tool",
     kind: "tool_call",
     text: serializedInput ? `${name}: ${serializedInput}` : name,
     label: title || name,
+    toolStatus,
+    ...(fileEdits ? { fileEdits } : {}),
     time: ev.created_at,
   }];
 
-  const status = typeof call.status === "string" ? call.status : "in_progress";
-  if (status === "in_progress") return items;
+  if (toolStatus === "in_progress") return items;
   const text = contentToText(call.content);
   const rawOutput = call.rawOutput ?? call.raw_output;
-  const failed = status === "failed";
+  const failed = toolStatus === "failed";
   if (!text && rawOutput === undefined && !failed) return items;
   const body = text || (rawOutput === undefined ? "" : typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput, null, 2));
   items.push({
+    ...turnMeta,
     id: ev.seq * 4 + 1,
     role: "tool",
     kind: "tool_result",

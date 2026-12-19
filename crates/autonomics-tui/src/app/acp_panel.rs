@@ -315,6 +315,24 @@ impl App {
                 }
                 self.dirty = true;
             }
+            acp::AcpGatewayEvent::SessionRewound { session_id, detail } => {
+                let summary = detail.summary.clone();
+                if let Some(pos) = panel.sessions.iter().position(|s| s.id == session_id) {
+                    panel.sessions[pos] = summary;
+                } else {
+                    panel.sessions.insert(0, summary);
+                }
+                if panel
+                    .active_detail
+                    .as_ref()
+                    .is_some_and(|d| d.summary.id == session_id)
+                {
+                    panel.active_detail = Some(*detail);
+                    panel.streaming_text.clear();
+                    panel.streaming_thought.clear();
+                }
+                self.dirty = true;
+            }
             acp::AcpGatewayEvent::MessageChunk {
                 session_id, text, ..
             } => {

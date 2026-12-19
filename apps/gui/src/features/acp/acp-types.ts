@@ -338,6 +338,32 @@ export type ForkSessionRequest = {
   title?: string | null;
 };
 
+export type RewindCheckpointReason =
+  | "non_git"
+  | "workspace_busy"
+  | "capture_failed"
+  | "no_checkpoint"
+  | "checkpoint_unavailable"
+  | "git_index_locked";
+
+export type RewindCheckpointStatus = {
+  can_restore_files: boolean;
+  reason?: RewindCheckpointReason | null;
+};
+
+export type RewindSessionRequest = {
+  seq: number;
+  expected_last_seq?: number;
+  restore_files?: boolean;
+};
+
+export type RewindSessionResponse = {
+  detail: SessionDetail;
+  rewound_text: string;
+  files_restored?: boolean | null;
+  files_rollback_incomplete?: boolean;
+};
+
 export type ResearchTask = "verify_citations";
 
 export type SessionSummary = {
@@ -513,6 +539,7 @@ export type AcpGatewayEvent =
   | { kind: "session_created"; session: SessionSummary }
   | { kind: "session_updated"; session: SessionSummary }
   | { kind: "session_deleted"; session_id: string }
+  | { kind: "session_rewound"; session_id: string; detail: SessionDetail }
   | { kind: "workspace_updated"; workspace: AcpWorkspace; files_changed: boolean }
   | { kind: "workspace_deleted"; workspace_id: string }
   | { kind: "session_event"; session_id: string; event: StoredSessionEvent }

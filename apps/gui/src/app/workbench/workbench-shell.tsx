@@ -118,6 +118,10 @@ function AgentWorkspaceHost({
         messages={runtime.messages[path] ?? []}
         historyLoading={runtime.historyLoading[path] ?? false}
         queuedMessages={runtime.queuedMessages[path] ?? []}
+        onEditQueued={(id, text) => runtime.updateQueuedMessage(path, id, text)}
+        onDeleteQueued={(id) => runtime.deleteQueuedMessage(path, id)}
+        onReorderQueued={(ids) => runtime.reorderQueuedMessages(path, ids)}
+        onSteerQueued={(id) => runtime.steerQueuedMessage(path, id)}
         streaming={runtime.streaming[path] ?? null}
         usage={runtime.usage[path] ?? null}
         display={runtime.display}
@@ -157,7 +161,7 @@ function AgentWorkspaceHost({
             )
         }
         onCompact={() =>
-          void gatewayRequest("POST", `/agents/${path}/compact`).catch(
+          gatewayRequest("POST", `/agents/${path}/compact`).catch(
             (cause) =>
               void appAlert({
                 title: i18n.t("common:alert.operationFailed"),

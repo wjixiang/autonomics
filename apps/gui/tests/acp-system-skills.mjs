@@ -41,8 +41,10 @@ try {
     { id: "fixture-codex", preset: "codex", name: "Codex fixture", enabled: true },
     { id: "fixture-claude", preset: "claude-code", name: "Claude fixture", enabled: true },
   ];
-  let current = { skill_id: skillId, version: "1.0.0", previous_version: null, revision: "r1", harness_ids: ["fixture-codex"] };
+  let current = { skill_id: skillId, version: "1.0.0", previous_version: null, revision: "r1", harness_ids: ["fixture-codex", "fixture-unavailable"] };
+  let global = { skill_id: skillId, version: null, previous_version: null, revision: null, harness_ids: [] };
   let conflict = true;
+  const previews = [];
   const writes = [];
   await page.route(`${origin}/api/session`, (route) => route.fulfill({ json: {} }));
   await page.route("**/api/v1/**", (route) => {
@@ -74,8 +76,17 @@ try {
     }
     if (path === "/acp/skills/system/preview") {
       const input = request.postDataJSON();
-      assert.equal(input.workspace_id, workspace.id);
       assert.equal(input.skill_id, skillId);
+      if (input.workspace_id === undefined) {
+        return route.fulfill({ json: {
+          current: global,
+          version: "2.0.0",
+          placements: [{ provider: "shared", path: "/home/fixture/.agents/skills/autonomics-evidence", action: "install" }],
+          conflicts: [],
+        } });
+      }
+      assert.equal(input.workspace_id, workspace.id);
+      previews.push(input);
       const version = input.action === "rollback" ? current.previous_version : input.version ?? current.version;
       return route.fulfill({ json: {
         current,
@@ -88,6 +99,16 @@ try {
         }],
         conflicts: conflict ? ["/workspace/.claude/skills/autonomics-evidence: A user skill occupies this path."] : [],
       } });
+    }
+    if (path === "/acp/skills/system/global") {
+      if (request.method() === "GET") return route.fulfill({ json: [global] });
+      assert.equal(request.method(), "PUT");
+      const input = request.postDataJSON();
+      assert.equal(input.revision, global.revision);
+      assert.equal(input.workspace_id, undefined);
+      assert.deepEqual(input.harness_ids, ["fixture-pi", "fixture-codex", "fixture-claude"]);
+      global = { ...global, version: "2.0.0", revision: "global-1", harness_ids: input.harness_ids };
+      return route.fulfill({ json: global });
     }
     if (path === `/acp/workspaces/${workspace.id}/system-skills`) {
       if (request.method() === "GET") return route.fulfill({ json: [current] });
@@ -140,14 +161,45 @@ try {
   assert.equal(await page.getByText("local-fixture-1", { exact: true }).count(), 0);
   await page.getByRole("button", { name: "Manage installation" }).click();
   const panel = page.getByTestId("acp-system-skills");
+  const globalScope = panel.getByRole("button", { name: "Install globally", exact: true });
+  const workspaceScope = panel.getByRole("button", { name: "Install in a workspace", exact: true });
+  await panel.getByText("Global installation targets").waitFor();
+  assert.equal(await globalScope.getAttribute("aria-pressed"), "true");
+  assert.equal(await panel.getByRole("combobox").count(), 0);
+  await panel.getByRole("checkbox", { name: "Select all available targets" }).click();
+  await panel.getByRole("button", { name: "Preview changes" }).click();
+  await panel.getByText("/home/fixture/.agents/skills/autonomics-evidence", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Apply changes" }).click();
+  await panel.getByText("Installed version 2.0.0").waitFor();
+  await workspaceScope.click();
+  await panel.getByRole("combobox", { name: "Workspace" }).waitFor();
   await panel.getByText("Installation targets for this workspace").waitFor();
   const preview = panel.getByTestId("acp-system-skill-preview");
   const apply = preview.getByRole("button", { name: "Apply changes" });
 
+  const selectAll = panel.getByRole("checkbox", { name: "Select all available targets" });
   const codex = panel.getByRole("checkbox", { name: "Codex fixture" });
   const claude = panel.getByRole("checkbox", { name: "Claude fixture" });
+  const pi = panel.getByRole("checkbox", { name: "Pi fixture" });
+  const unavailable = panel.getByRole("checkbox", { name: "fixture-unavailable (unavailable)" });
   await panel.getByText("Installed version 1.0.0").waitFor();
   assert.equal(await codex.isChecked(), true);
+  assert.equal(await selectAll.getAttribute("aria-checked"), "mixed");
+  await selectAll.press("Space");
+  assert.equal(await selectAll.isChecked(), true);
+  assert.equal(await codex.isChecked(), true);
+  assert.equal(await claude.isChecked(), true);
+  assert.equal(await pi.isChecked(), true);
+  await panel.getByText("Select all available targets", { exact: true }).click();
+  assert.equal(await selectAll.getAttribute("aria-checked"), "false");
+  assert.equal(await codex.isChecked(), false);
+  assert.equal(await claude.isChecked(), false);
+  assert.equal(await pi.isChecked(), false);
+  assert.equal(await unavailable.isChecked(), true);
+  assert.equal(previews.length, 0);
+  assert.equal(writes.length, 0);
+  await unavailable.uncheck();
+  await codex.check();
   await claude.check();
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await preview.getByText("A user skill occupies this path.").waitFor();
@@ -157,9 +209,12 @@ try {
   assert.equal(writes.length, 0);
 
   conflict = false;
-  await panel.getByRole("checkbox", { name: "Pi fixture" }).check();
+  await selectAll.click();
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(await selectAll.isChecked(), true);
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await preview.getByText("/workspace/.claude/skills/autonomics-evidence", { exact: true }).waitFor();
+  assert.deepEqual(previews.at(-1).harness_ids, ["fixture-codex", "fixture-claude", "fixture-pi"]);
   await apply.click();
   await preview.waitFor({ state: "hidden" });
   assert.deepEqual(writes[0].harness_ids, ["fixture-codex", "fixture-claude", "fixture-pi"]);
@@ -176,10 +231,15 @@ try {
   assert.equal(writes[2].action, "rollback");
 
   await claude.uncheck();
+  assert.equal(await selectAll.getAttribute("aria-checked"), "mixed");
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await apply.click();
   await preview.waitFor({ state: "hidden" });
   assert.deepEqual(writes[3].harness_ids, ["fixture-codex", "fixture-pi"]);
+  await globalScope.click();
+  await panel.getByText("Global installation targets").waitFor();
+  assert.equal(await panel.getByRole("checkbox", { name: "Select all available targets" }).isChecked(), true);
+  await panel.getByText("Installed version 2.0.0").waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

@@ -56,7 +56,7 @@ use crate::protocol::{
 use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
-use crate::skills::install::system::{VerifiedSystemSkill, WorkspaceSkills};
+use crate::skills::install::system::{SystemSkillInstall, VerifiedSystemSkill};
 use crate::skills::install::{
     ConflictResolution, InstallSkillRequest, ManagedSkillInstall, SkillInstallOutcome,
     SkillInstallSource, SkillScope as InstallSkillScope, install_skill_resolving, list_installed,
@@ -67,19 +67,24 @@ use crate::skills::linked::{
     LinkedSkillProject, linked_skills_delta, linked_skills_section, scan_linked_skill_project,
     sync_linked_skills_folder,
 };
+use crate::skills::providers::resolve_environment_skill_provider_roots;
 use crate::skills::system::{
     EVIDENCE_SKILL_ID, SystemSkillChange, SystemSkillPreview, SystemSkillState,
 };
 use crate::skills::types::SkillDiscoveryResult;
-use crate::storage::{AcpStorage, StoredSessionRow, validate_harness_input};
+use crate::storage::{
+    AcpStorage, StoredRewindCheckpoint, StoredSessionRow, validate_harness_input,
+};
 use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
     CreateSessionRequest, DiscoverHarnessesResult, ForkSessionRequest, HandoffRequest,
     HarnessConfig, HarnessHandoff, HarnessInput, HarnessPreset, McpAccessMode, PendingPermission,
     PermissionDecision, PermissionMode, PlanEntry, PresetAvailability, ProbeResult,
-    PromptAttachment, QueuedPrompt, RegistryAgentEntry, SessionDetail, SessionForkKind,
-    SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus, SessionSummary,
-    StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
+    PromptAttachment, QueuedPrompt, RegistryAgentEntry, RewindCheckpointReason,
+    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionDetail,
+    SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus,
+    SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
+    UpdateSessionRequest, UsageInfo,
 };
 use crate::types::{CreateSelectionSessionRequest, ResearchTask, SelectionIntent, SelectionPrompt};
 use crate::usage::AccountUsageMonitor;
@@ -419,6 +424,7 @@ pub struct AcpManager {
     versions: VersionCache,
     live: RwLock<HashMap<String, Arc<LiveSession>>>,
     starting: std::sync::Mutex<HashMap<String, watch::Receiver<Option<Result<()>>>>>,
+    rewinding: std::sync::Mutex<HashSet<String>>,
     events: broadcast::Sender<AcpGatewayEvent>,
     /// Account quota of the external harnesses on this machine.
     usage_monitor: Arc<AccountUsageMonitor>,
@@ -510,6 +516,7 @@ impl AcpManager {
             versions: VersionCache::new(),
             live: RwLock::new(HashMap::new()),
             starting: std::sync::Mutex::new(HashMap::new()),
+            rewinding: std::sync::Mutex::new(HashSet::new()),
             events,
             usage_monitor,
             workspaces,
@@ -1548,6 +1555,7 @@ impl AcpManager {
             forked_from_event_seq: None,
             fork_kind: None,
             fork_context_pending: false,
+            rewind_context_pending: false,
             handoff: None,
             created_at: now,
             updated_at: now,
@@ -1762,6 +1770,7 @@ impl AcpManager {
             forked_from_event_seq: Some(boundary.through_seq),
             fork_kind: Some(kind),
             fork_context_pending: kind == SessionForkKind::Portable,
+            rewind_context_pending: false,
             handoff: None,
             created_at: now,
             updated_at: now,
@@ -1975,6 +1984,462 @@ impl AcpManager {
         Ok(())
     }
 
+    async fn ensure_rewind_idle(&self, session_id: &str) -> Result<()> {
+        if self
+            .starting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(session_id)
+        {
+            return Err(AcpError::Busy(
+                "this chat is still starting; wait for it before rewinding".into(),
+            ));
+        }
+        let live = self.live.read().await.get(session_id).cloned();
+        if let Some(live) = live {
+            let st = live.state.lock().await;
+            if st.active_turn.is_some()
+                || !st.queued_turns.is_empty()
+                || !st.pending_permissions.is_empty()
+            {
+                return Err(AcpError::Busy(
+                    "wait for the chat to become idle before rewinding".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    async fn is_workspace_busy_for_rewind(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        workspace_id: Option<&str>,
+    ) -> bool {
+        let mut active_other_ids: HashSet<String> = {
+            let starting = self
+                .starting
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            starting
+                .keys()
+                .filter(|id| id.as_str() != session_id)
+                .cloned()
+                .collect()
+        };
+        let live_entries: Vec<(String, Arc<LiveSession>)> = self
+            .live
+            .read()
+            .await
+            .iter()
+            .filter(|(id, _)| id.as_str() != session_id)
+            .map(|(id, live)| (id.clone(), Arc::clone(live)))
+            .collect();
+        for (other_id, live) in live_entries {
+            let st = live.state.lock().await;
+            if st.active_turn.is_some()
+                || !st.queued_turns.is_empty()
+                || !st.pending_permissions.is_empty()
+                || matches!(
+                    st.status,
+                    SessionStatus::Running
+                        | SessionStatus::Starting
+                        | SessionStatus::WaitingPermission
+                )
+            {
+                active_other_ids.insert(other_id);
+            }
+        }
+        if active_other_ids.is_empty() {
+            return false;
+        }
+        let target_common_dir = crate::rewind::canonical_git_common_dir(Path::new(cwd)).await;
+        for other_id in active_other_ids {
+            let Ok(Some(other_row)) = self.storage.get_session(&other_id).await else {
+                continue;
+            };
+            if workspace_id.is_some() && other_row.workspace_id.as_deref() == workspace_id {
+                return true;
+            }
+            if other_row.cwd == cwd {
+                return true;
+            }
+            if let Some(target_common) = target_common_dir.as_ref()
+                && let Some(other_common) =
+                    crate::rewind::canonical_git_common_dir(Path::new(&other_row.cwd)).await
+                && &other_common == target_common
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn capture_turn_baseline(&self, session_id: &str, cwd: &str, event_seq: i64) {
+        let captured_at = now_ms();
+        let ref_name = crate::rewind::checkpoint_ref(session_id, event_seq);
+        let outcome =
+            crate::rewind::capture_turn_baseline(Path::new(cwd), session_id, event_seq).await;
+        let row = match outcome {
+            crate::rewind::CaptureOutcome::Ready {
+                checkpoint_ref,
+                git_common_dir,
+            } => StoredRewindCheckpoint {
+                session_id: session_id.to_string(),
+                event_seq,
+                checkpoint_ref,
+                cwd: cwd.to_string(),
+                git_common_dir: Some(git_common_dir),
+                status: "ready".into(),
+                captured_at,
+            },
+            crate::rewind::CaptureOutcome::NonGit => StoredRewindCheckpoint {
+                session_id: session_id.to_string(),
+                event_seq,
+                checkpoint_ref: ref_name,
+                cwd: cwd.to_string(),
+                git_common_dir: None,
+                status: "non_git".into(),
+                captured_at,
+            },
+            crate::rewind::CaptureOutcome::Error(err) => {
+                tracing::warn!(
+                    session_id,
+                    event_seq,
+                    cwd,
+                    error = %err,
+                    "failed to capture rewind baseline checkpoint"
+                );
+                StoredRewindCheckpoint {
+                    session_id: session_id.to_string(),
+                    event_seq,
+                    checkpoint_ref: ref_name,
+                    cwd: cwd.to_string(),
+                    git_common_dir: None,
+                    status: "error".into(),
+                    captured_at,
+                }
+            }
+        };
+        if let Err(err) = self.storage.upsert_rewind_checkpoint(&row).await {
+            tracing::warn!(
+                session_id,
+                event_seq,
+                error = %err,
+                "failed to persist rewind checkpoint metadata"
+            );
+            return;
+        }
+        if let Ok(excess) = self
+            .storage
+            .prune_excess_rewind_checkpoints(session_id, crate::rewind::MAX_CHECKPOINTS_PER_SESSION)
+            .await
+            && !excess.is_empty()
+        {
+            let refs: Vec<(String, String)> = excess
+                .into_iter()
+                .filter(|row| row.status == "ready")
+                .map(|row| (row.cwd, row.checkpoint_ref))
+                .collect();
+            if !refs.is_empty() {
+                tokio::spawn(async move {
+                    crate::rewind::delete_checkpoint_refs(&refs).await;
+                });
+            }
+        }
+    }
+
+    /// Inspect whether workspace files can be restored when rewinding to `seq`.
+    pub async fn check_rewind_checkpoint(
+        &self,
+        session_id: &str,
+        seq: i64,
+    ) -> Result<RewindCheckpointStatus> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
+        if row.selection_only {
+            return Ok(RewindCheckpointStatus {
+                can_restore_files: false,
+                reason: Some(RewindCheckpointReason::NoCheckpoint),
+            });
+        }
+        let ckpt = self.storage.get_rewind_checkpoint(session_id, seq).await?;
+        let Some(ckpt) = ckpt else {
+            let is_git = crate::rewind::canonical_git_common_dir(Path::new(&row.cwd))
+                .await
+                .is_some();
+            return Ok(RewindCheckpointStatus {
+                can_restore_files: false,
+                reason: Some(if is_git {
+                    RewindCheckpointReason::NoCheckpoint
+                } else {
+                    RewindCheckpointReason::NonGit
+                }),
+            });
+        };
+        match ckpt.status.as_str() {
+            "non_git" => {
+                return Ok(RewindCheckpointStatus {
+                    can_restore_files: false,
+                    reason: Some(RewindCheckpointReason::NonGit),
+                });
+            }
+            "error" => {
+                return Ok(RewindCheckpointStatus {
+                    can_restore_files: false,
+                    reason: Some(RewindCheckpointReason::CaptureFailed),
+                });
+            }
+            "ready" => {}
+            _ => {
+                return Ok(RewindCheckpointStatus {
+                    can_restore_files: false,
+                    reason: Some(RewindCheckpointReason::CheckpointUnavailable),
+                });
+            }
+        }
+        if self
+            .is_workspace_busy_for_rewind(session_id, &ckpt.cwd, row.workspace_id.as_deref())
+            .await
+        {
+            return Ok(RewindCheckpointStatus {
+                can_restore_files: false,
+                reason: Some(RewindCheckpointReason::WorkspaceBusy),
+            });
+        }
+        match crate::rewind::verify_checkpoint(Path::new(&ckpt.cwd), &ckpt.checkpoint_ref).await {
+            Ok(()) => Ok(RewindCheckpointStatus {
+                can_restore_files: true,
+                reason: None,
+            }),
+            Err(reason) => Ok(RewindCheckpointStatus {
+                can_restore_files: false,
+                reason: Some(reason),
+            }),
+        }
+    }
+
+    /// Rewind a session to just before the user prompt at `req.seq`, discarding
+    /// that prompt and everything after it.
+    ///
+    /// Ported from Orca's portable rewind: the live harness process is stopped
+    /// and its `external_session_id` cleared; on the next user prompt, a fresh
+    /// native session starts and receives the kept prior turns as budgeted
+    /// background context. When `req.restore_files` is set, workspace files are
+    /// restored from the Git checkpoint captured before that turn ran.
+    pub async fn rewind_session(
+        self: &Arc<Self>,
+        session_id: &str,
+        req: RewindSessionRequest,
+    ) -> Result<RewindSessionResponse> {
+        {
+            let mut active = self
+                .rewinding
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !active.insert(session_id.to_string()) {
+                return Err(AcpError::Busy(
+                    "another rewind is already in progress for this session".into(),
+                ));
+            }
+        }
+        struct RewindGuard<'a> {
+            manager: &'a AcpManager,
+            session_id: String,
+        }
+        impl Drop for RewindGuard<'_> {
+            fn drop(&mut self) {
+                self.manager
+                    .rewinding
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&self.session_id);
+            }
+        }
+        let _guard = RewindGuard {
+            manager: self,
+            session_id: session_id.to_string(),
+        };
+
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
+        if row.selection_only {
+            return Err(AcpError::InvalidConfig(
+                "cannot rewind a selection-only session".into(),
+            ));
+        }
+        self.ensure_rewind_idle(session_id).await?;
+
+        let events = self.storage.list_events(session_id).await?;
+        if let Some(expected) = req.expected_last_seq {
+            let current_last = events.last().map(|ev| ev.seq).unwrap_or(0);
+            if current_last != expected {
+                return Err(AcpError::Conflict(
+                    "the conversation changed; review the latest messages and try again".into(),
+                ));
+            }
+        }
+        let target = events.iter().find(|ev| ev.seq == req.seq).ok_or_else(|| {
+            AcpError::InvalidConfig("the target message is no longer in this chat".into())
+        })?;
+        if target.kind != "user_prompt" {
+            return Err(AcpError::InvalidConfig(
+                "can only rewind to a user message".into(),
+            ));
+        }
+        let rewound_text = target
+            .payload
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        let checkpoint_for_restore = if req.restore_files {
+            let status = self.check_rewind_checkpoint(session_id, req.seq).await?;
+            if !status.can_restore_files {
+                let message = match status.reason {
+                    Some(RewindCheckpointReason::WorkspaceBusy) => {
+                        "another chat is active in this workspace; stop it first to rewind files"
+                    }
+                    Some(RewindCheckpointReason::GitIndexLocked) => {
+                        "git is busy in this workspace (.git/index.lock is held)"
+                    }
+                    Some(RewindCheckpointReason::NonGit) => "this folder is not a Git repository",
+                    Some(RewindCheckpointReason::CaptureFailed) => {
+                        "the file snapshot for this message could not be saved"
+                    }
+                    Some(RewindCheckpointReason::NoCheckpoint) => {
+                        "no file snapshot was saved for this message"
+                    }
+                    Some(RewindCheckpointReason::CheckpointUnavailable) | None => {
+                        "the file snapshot for this message is no longer available"
+                    }
+                };
+                return Err(AcpError::Conflict(message.into()));
+            }
+            self.storage
+                .get_rewind_checkpoint(session_id, req.seq)
+                .await?
+        } else {
+            None
+        };
+
+        self.stop_session_internal(session_id, false).await?;
+        // A prompt may have slipped in while the old process shut down.
+        self.ensure_rewind_idle(session_id).await?;
+
+        let has_kept_context = !crate::handoff::build_handoff_context(&events, req.seq)
+            .trim()
+            .is_empty();
+        let next_handoff = row.handoff.as_ref().and_then(|handoff| {
+            if handoff.switch_seq >= req.seq {
+                None
+            } else {
+                let mut kept = handoff.clone();
+                if has_kept_context {
+                    kept.context_pending = false;
+                }
+                Some(kept)
+            }
+        });
+
+        self.storage
+            .rewind_session_transcript(session_id, req.seq, next_handoff.as_ref(), has_kept_context)
+            .await?;
+
+        let (files_restored, files_rollback_incomplete) = if req.restore_files {
+            if let Some(ckpt) = checkpoint_for_restore {
+                if self
+                    .is_workspace_busy_for_rewind(
+                        session_id,
+                        &ckpt.cwd,
+                        row.workspace_id.as_deref(),
+                    )
+                    .await
+                {
+                    (Some(false), false)
+                } else {
+                    let op_id = uuid::Uuid::new_v4().to_string();
+                    match crate::rewind::restore_checkpoint(
+                        Path::new(&ckpt.cwd),
+                        &ckpt.checkpoint_ref,
+                        &op_id,
+                    )
+                    .await
+                    {
+                        crate::rewind::RestoreOutcome::Restored => (Some(true), false),
+                        crate::rewind::RestoreOutcome::Failed {
+                            reason,
+                            message,
+                            rollback_incomplete,
+                        } => {
+                            tracing::warn!(
+                                session_id,
+                                seq = req.seq,
+                                ?reason,
+                                rollback_incomplete,
+                                error = %message,
+                                "workspace file restore failed after chat rewind"
+                            );
+                            (Some(false), rollback_incomplete)
+                        }
+                    }
+                }
+            } else {
+                (Some(false), false)
+            }
+        } else {
+            (None, false)
+        };
+
+        let keep_target_checkpoint = files_restored == Some(false);
+        if let Ok(removed) = self
+            .storage
+            .take_rewind_checkpoints_from(session_id, req.seq, keep_target_checkpoint)
+            .await
+            && !removed.is_empty()
+        {
+            let refs: Vec<(String, String)> = removed
+                .into_iter()
+                .filter(|row| row.status == "ready")
+                .map(|row| (row.cwd, row.checkpoint_ref))
+                .collect();
+            if !refs.is_empty() {
+                tokio::spawn(async move {
+                    crate::rewind::delete_checkpoint_refs(&refs).await;
+                });
+            }
+        }
+
+        let detail = self.get_session(session_id).await?;
+        self.emit(AcpGatewayEvent::SessionRewound {
+            session_id: session_id.to_string(),
+            detail: Box::new(detail.clone()),
+        });
+        if files_restored == Some(true)
+            && let Some(workspace_id) = row.workspace_id.as_deref()
+            && let Ok(Some(workspace)) = self.storage.get_workspace(workspace_id).await
+        {
+            self.emit(AcpGatewayEvent::WorkspaceUpdated {
+                workspace,
+                files_changed: true,
+            });
+        }
+
+        Ok(RewindSessionResponse {
+            detail,
+            rewound_text,
+            files_restored,
+            files_rollback_incomplete,
+        })
+    }
+
     pub async fn update_session(
         &self,
         id: &str,
@@ -2037,9 +2502,23 @@ impl AcpManager {
     pub async fn delete_session(&self, id: &str) -> Result<()> {
         let _ = self.stop_session_internal(id, false).await;
         self.relay.grants.revoke(id).await;
+        let checkpoint_refs: Vec<(String, String)> = self
+            .storage
+            .list_rewind_checkpoints(id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|row| row.status == "ready")
+            .map(|row| (row.cwd, row.checkpoint_ref))
+            .collect();
         let linked_dir = self.state_dir.join("linked-skills").join(id);
         let _ = tokio::fs::remove_dir_all(&linked_dir).await;
         self.storage.delete_session(id).await?;
+        if !checkpoint_refs.is_empty() {
+            tokio::spawn(async move {
+                crate::rewind::delete_checkpoint_refs(&checkpoint_refs).await;
+            });
+        }
         let _ = tokio::fs::remove_dir_all(self.state_dir.join("attachments").join(id)).await;
         self.emit(AcpGatewayEvent::SessionDeleted {
             session_id: id.to_string(),
@@ -2327,6 +2806,17 @@ impl AcpManager {
         outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
         dispatch: PromptDispatch,
     ) -> Result<(String, bool)> {
+        if self
+            .rewinding
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(session_id)
+        {
+            return Err(AcpError::Busy(
+                "wait for the session rewind to finish before sending a message".into(),
+            ));
+        }
+
         let trimmed = text.trim();
         if trimmed.is_empty() && attachments.is_empty() {
             return Err(AcpError::InvalidConfig(
@@ -2577,10 +3067,17 @@ impl AcpManager {
                 return Err(err);
             }
         };
+        let prompt_seq = prompt_event.seq;
         self.emit(AcpGatewayEvent::SessionEvent {
             session_id: session_id.to_string(),
             event: prompt_event,
         });
+        if selection.is_none() && !live.selection_only && !crate::dialect::is_compact_prompt(&text)
+        {
+            let cwd = live.state.lock().await.cwd.clone();
+            self.capture_turn_baseline(session_id, &cwd, prompt_seq)
+                .await;
+        }
         if let Some(compaction_id) = started_compaction_id {
             self.emit_compaction_event(
                 session_id,
@@ -2638,7 +3135,12 @@ impl AcpManager {
         let Some(row) = row else {
             return Ok(None);
         };
-        let pending = if row.fork_context_pending {
+        let pending = if row.rewind_context_pending {
+            if !self.storage.take_rewind_context_pending(session_id).await? {
+                return Ok(None);
+            }
+            PendingContext::Rewind
+        } else if row.fork_context_pending {
             if !self.storage.take_fork_context_pending(session_id).await? {
                 return Ok(None);
             }
@@ -2658,6 +3160,7 @@ impl AcpManager {
         };
         let events = self.storage.list_events(session_id).await?;
         let text = match &pending {
+            PendingContext::Rewind => crate::handoff::rewind_prompt_text(&events),
             PendingContext::Fork => {
                 let through = row.forked_from_event_seq.unwrap_or(i64::MAX);
                 build_portable_fork_context(&events, through)
@@ -2944,10 +3447,18 @@ impl AcpManager {
                     .await
                 {
                     Ok(ev) => {
+                        let next_seq = ev.seq;
                         self.emit(AcpGatewayEvent::SessionEvent {
                             session_id: session_id.clone(),
                             event: ev,
                         });
+                        if !live.selection_only
+                            && !crate::dialect::is_compact_prompt(&next_turn.text)
+                        {
+                            let cwd = live.state.lock().await.cwd.clone();
+                            self.capture_turn_baseline(&session_id, &cwd, next_seq)
+                                .await;
+                        }
                     }
                     Err(err) => {
                         let msg = err.to_string();
@@ -3061,6 +3572,166 @@ impl AcpManager {
             let _ = entry.tx.send(PermissionDecision::Cancelled);
         }
         true
+    }
+
+    /// Edit the text of a queued prompt before it starts running.
+    pub async fn update_queued_prompt(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        text: String,
+    ) -> Result<Vec<QueuedPrompt>> {
+        let live = self
+            .live
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` is not running")))?;
+        let trimmed = text.trim();
+        if let Some(cmd) = command_only_prompt(trimmed)
+            && is_withheld_command(live.harness_preset.as_deref(), cmd)
+        {
+            return Err(AcpError::InvalidConfig(format!(
+                "`/{cmd}` is not supported in Autonomics ACP sessions"
+            )));
+        }
+        let snapshot = {
+            let mut st = live.state.lock().await;
+            let entry = st
+                .queued_turns
+                .iter_mut()
+                .find(|entry| entry.turn_id == turn_id)
+                .ok_or_else(|| {
+                    AcpError::NotFound(format!(
+                        "queued prompt `{turn_id}` not found or already started"
+                    ))
+                })?;
+            if trimmed.is_empty() && entry.blocks.is_empty() && entry.images.is_empty() {
+                return Err(AcpError::InvalidConfig(
+                    "prompt text must not be empty".into(),
+                ));
+            }
+            entry.text = text;
+            st.queued_prompts_snapshot()
+        };
+        self.emit(AcpGatewayEvent::QueueUpdated {
+            session_id: session_id.to_string(),
+            queued_prompts: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Remove a queued prompt before it starts running.
+    pub async fn delete_queued_prompt(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Vec<QueuedPrompt>> {
+        let live = self
+            .live
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` is not running")))?;
+        let snapshot = {
+            let mut st = live.state.lock().await;
+            let pos = st
+                .queued_turns
+                .iter()
+                .position(|entry| entry.turn_id == turn_id)
+                .ok_or_else(|| {
+                    AcpError::NotFound(format!(
+                        "queued prompt `{turn_id}` not found or already started"
+                    ))
+                })?;
+            st.queued_turns.remove(pos);
+            st.queued_prompts_snapshot()
+        };
+        self.emit(AcpGatewayEvent::QueueUpdated {
+            session_id: session_id.to_string(),
+            queued_prompts: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Reorder queued prompts according to `ordered_ids`.
+    /// Entries not mentioned in `ordered_ids` (e.g. concurrently enqueued)
+    /// retain their relative order at the back; already-started IDs are ignored.
+    pub async fn reorder_queued_prompts(
+        &self,
+        session_id: &str,
+        ordered_ids: Vec<String>,
+    ) -> Result<Vec<QueuedPrompt>> {
+        let live = self
+            .live
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` is not running")))?;
+        let snapshot = {
+            let mut st = live.state.lock().await;
+            let mut remaining: Vec<QueuedTurn> = st.queued_turns.drain(..).collect();
+            for id in ordered_ids {
+                if let Some(pos) = remaining.iter().position(|entry| entry.turn_id == id) {
+                    st.queued_turns.push_back(remaining.remove(pos));
+                }
+            }
+            for entry in remaining {
+                st.queued_turns.push_back(entry);
+            }
+            st.queued_prompts_snapshot()
+        };
+        self.emit(AcpGatewayEvent::QueueUpdated {
+            session_id: session_id.to_string(),
+            queued_prompts: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Promote a queued prompt to the front of the queue and interrupt the
+    /// currently running turn so the steered prompt executes next.
+    pub async fn steer_queued_prompt(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Vec<QueuedPrompt>> {
+        let live = self
+            .live
+            .read()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` is not running")))?;
+        let (snapshot, active_turn_id) = {
+            let mut st = live.state.lock().await;
+            let pos = st
+                .queued_turns
+                .iter()
+                .position(|entry| entry.turn_id == turn_id)
+                .ok_or_else(|| {
+                    AcpError::NotFound(format!(
+                        "queued prompt `{turn_id}` not found or already started"
+                    ))
+                })?;
+            let entry = st.queued_turns.remove(pos).expect("position valid");
+            st.queued_turns.push_front(entry);
+            let active_turn_id = st.active_turn.as_ref().map(|turn| {
+                turn.cancel.cancel();
+                turn.turn_id.clone()
+            });
+            (st.queued_prompts_snapshot(), active_turn_id)
+        };
+        self.emit(AcpGatewayEvent::QueueUpdated {
+            session_id: session_id.to_string(),
+            queued_prompts: snapshot.clone(),
+        });
+        if let Some(active_turn_id) = active_turn_id {
+            self.cancel_turn_permissions(&live, &active_turn_id).await;
+        }
+        Ok(snapshot)
     }
 
     pub async fn stop_session(&self, session_id: &str) -> Result<SessionSummary> {
@@ -3796,28 +4467,49 @@ impl AcpManager {
                 ));
             }
         };
-        let skills = self.workspace_system_skills(workspace_id).await?;
+        let skills = self.system_skill_install(Some(workspace_id)).await?;
         if !same_directory(cwd, &skills.root.to_string_lossy()) {
             return Err(AcpError::Conflict(
                 "The session no longer runs in its managed workspace".into(),
             ));
         }
         skills
-            .verify_binding(EVIDENCE_SKILL_ID, harness.id.clone(), provider)
+            .verify_binding(
+                self.global_system_skill_install(),
+                EVIDENCE_SKILL_ID,
+                harness.id.clone(),
+                provider,
+            )
             .await
     }
 
-    async fn workspace_system_skills(&self, workspace_id: &str) -> Result<WorkspaceSkills> {
+    fn global_system_skill_install(&self) -> SystemSkillInstall {
+        SystemSkillInstall {
+            workspace_id: None,
+            root: self.home_dir.clone(),
+            ledger_dir: self.state_dir.join("skills"),
+            provider_roots: resolve_environment_skill_provider_roots(
+                &self.home_dir,
+                &std::env::vars().collect(),
+            ),
+        }
+    }
+
+    async fn system_skill_install(&self, workspace_id: Option<&str>) -> Result<SystemSkillInstall> {
+        let Some(workspace_id) = workspace_id else {
+            return Ok(self.global_system_skill_install());
+        };
         let workspace = self.workspaces.get(workspace_id).await?;
         if workspace.archived || workspace.kind != crate::workspace::WorkspaceKind::Managed {
             return Err(AcpError::InvalidConfig(
                 "Expected an active managed workspace".into(),
             ));
         }
-        Ok(WorkspaceSkills {
-            workspace_id: workspace.id,
+        Ok(SystemSkillInstall {
+            workspace_id: Some(workspace.id),
             root: workspace.root_path.into(),
             ledger_dir: self.state_dir.join("skills"),
+            provider_roots: Default::default(),
         })
     }
 
@@ -3844,30 +4536,30 @@ impl AcpManager {
         Ok(providers)
     }
 
-    pub async fn system_skills(&self, workspace_id: &str) -> Result<Vec<SystemSkillState>> {
-        self.workspace_system_skills(workspace_id).await?.states()
+    pub async fn system_skills(&self, workspace_id: Option<&str>) -> Result<Vec<SystemSkillState>> {
+        self.system_skill_install(workspace_id).await?.states()
     }
 
     pub async fn preview_system_skill(
         &self,
-        workspace_id: &str,
+        workspace_id: Option<&str>,
         change: SystemSkillChange,
     ) -> Result<SystemSkillPreview> {
-        let workspace = self.workspace_system_skills(workspace_id).await?;
+        let installation = self.system_skill_install(workspace_id).await?;
         let providers = self.system_skill_providers(&change.harness_ids).await?;
-        let active = self.has_live_workspace_session(&workspace.root).await?;
-        let mut preview = workspace.preview(change, providers).await?;
-        if active {
-            preview
-                .conflicts
-                .push("Stop running sessions in this workspace before applying changes.".into());
+        let conflict = self
+            .active_system_skill_install_conflict(&installation)
+            .await?;
+        let mut preview = installation.preview(change, providers).await?;
+        if let Some(conflict) = conflict {
+            preview.conflicts.push(conflict.into());
         }
         Ok(preview)
     }
 
     pub async fn apply_system_skill(
         &self,
-        workspace_id: &str,
+        workspace_id: Option<&str>,
         change: SystemSkillChange,
         revision: Option<String>,
     ) -> Result<SystemSkillState> {
@@ -3880,16 +4572,33 @@ impl AcpManager {
                     "Wait for ACP session startup or the current skill change to finish.".into(),
                 )
             })?;
-        let workspace = self.workspace_system_skills(workspace_id).await?;
+        let installation = self.system_skill_install(workspace_id).await?;
         let providers = self.system_skill_providers(&change.harness_ids).await?;
-        if self.has_live_workspace_session(&workspace.root).await? {
-            return Err(AcpError::Conflict(
-                "Stop running sessions in this workspace before applying changes.".into(),
-            ));
+        if let Some(conflict) = self
+            .active_system_skill_install_conflict(&installation)
+            .await?
+        {
+            return Err(AcpError::Conflict(conflict.into()));
         }
-        let state = workspace.apply(change, providers, revision, gate).await?;
+        let state = installation
+            .apply(change, providers, revision, gate)
+            .await?;
         self.emit_skills_changed();
         Ok(state)
+    }
+
+    async fn active_system_skill_install_conflict(
+        &self,
+        installation: &SystemSkillInstall,
+    ) -> Result<Option<&'static str>> {
+        if installation.workspace_id.is_some() {
+            return Ok(self
+                .has_live_workspace_session(&installation.root)
+                .await?
+                .then_some("Stop running sessions in this workspace before applying changes."));
+        }
+        Ok((!self.active_session_ids().await.is_empty())
+            .then_some("Stop running ACP sessions before changing a global skill."))
     }
 
     async fn has_live_workspace_session(&self, root: &Path) -> Result<bool> {
@@ -6542,14 +7251,19 @@ impl Drop for StartingGuard {
 /// Context a chat owes its harness before the first ordinary prompt.
 enum PendingContext {
     /// A portable fork hands over the copied transcript.
+    /// A portable rewind hands over the kept conversation before the rewind point.
+    Rewind,
     Fork,
     /// A harness switch hands over the conversation before the divider.
-    Harness { before_seq: i64 },
+    Harness {
+        before_seq: i64,
+    },
 }
 
 impl PendingContext {
     fn notice(&self) -> &'static str {
         match self {
+            Self::Rewind => "Earlier conversation carried over after rewind.",
             Self::Fork => "Earlier conversation handed over as context.",
             Self::Harness { .. } => {
                 "Earlier conversation handed over from the previous harness as context."
@@ -6561,6 +7275,12 @@ impl PendingContext {
     /// was not stored, so the next one carries it instead.
     async fn restore(&self, manager: &AcpManager, session_id: &str) -> Result<()> {
         match self {
+            Self::Rewind => {
+                manager
+                    .storage
+                    .set_rewind_context_pending(session_id, true)
+                    .await
+            }
             Self::Fork => {
                 manager
                     .storage
@@ -8656,6 +9376,193 @@ done
     }
 
     #[tokio::test]
+    async fn queued_prompts_support_edit_reorder_delete_and_steer() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        // Turn 1 waits on a permission request; steering cancels the permission
+        // and sends session/cancel, after which the harness replies cancelled
+        // and processes the remaining queued turns in their mutated order.
+        let script = r#"
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"queue-ops","title":"Queue Ops","version":"1.0"},"agentCapabilities":{},"authMethods":[]}}'
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-qops"}}'
+            # Turn 1: request permission and wait until cancelled
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"ext-qops","toolCall":{"toolCallId":"tc-1","title":"Gate turn 1","kind":"read"},"options":[{"optionId":"allow-once","name":"Allow","kind":"allow_once"}]}}'
+            read -r perm_resp
+            read -r cancel_notif
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}'
+            # Steered turn
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-qops","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply steered"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+            # Remaining turn
+            read -r line
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-qops","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply remaining"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}'
+            sleep 5
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Queue Ops Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: harness.id,
+                title: Some("Queue ops".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::Ask),
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id;
+        let mut rx = manager.subscribe();
+
+        let (t1, q1) = manager
+            .send_prompt_enqueued(&sid, "initial turn".into())
+            .await
+            .unwrap();
+        assert!(!q1);
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(AcpGatewayEvent::PermissionRequested { session_id, .. }) = rx.recv().await
+                    && session_id == sid
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("turn 1 should pause on permission request");
+
+        let (t2, q2) = manager
+            .send_prompt_enqueued(&sid, "draft A".into())
+            .await
+            .unwrap();
+        let (t3, q3) = manager
+            .send_prompt_enqueued(&sid, "draft B".into())
+            .await
+            .unwrap();
+        let (t4, q4) = manager
+            .send_prompt_enqueued(&sid, "draft C".into())
+            .await
+            .unwrap();
+        assert!(q2 && q3 && q4);
+
+        // Edit t2, delete t3, reorder [t4, t2], then steer t2 ahead of t4.
+        let after_edit = manager
+            .update_queued_prompt(&sid, &t2, "edited A".into())
+            .await
+            .unwrap();
+        assert_eq!(after_edit[0].text, "edited A");
+
+        let after_delete = manager.delete_queued_prompt(&sid, &t3).await.unwrap();
+        assert_eq!(
+            after_delete
+                .iter()
+                .map(|q| q.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![t2.as_str(), t4.as_str()]
+        );
+
+        let after_reorder = manager
+            .reorder_queued_prompts(&sid, vec![t4.clone(), t2.clone()])
+            .await
+            .unwrap();
+        assert_eq!(
+            after_reorder
+                .iter()
+                .map(|q| q.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![t4.as_str(), t2.as_str()]
+        );
+
+        let after_steer = manager.steer_queued_prompt(&sid, &t2).await.unwrap();
+        assert_eq!(
+            after_steer
+                .iter()
+                .map(|q| q.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![t2.as_str(), t4.as_str()]
+        );
+
+        let finished = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut ids = Vec::new();
+            while ids.len() < 3 {
+                if let Ok(AcpGatewayEvent::TurnFinished {
+                    session_id,
+                    turn_id,
+                    error,
+                    ..
+                }) = rx.recv().await
+                    && session_id == sid
+                {
+                    assert!(error.is_none(), "unexpected error: {error:?}");
+                    ids.push(turn_id);
+                }
+            }
+            ids
+        })
+        .await
+        .expect("cancelled turn + 2 remaining turns should complete");
+        assert_eq!(finished, vec![t1, t2, t4]);
+
+        let final_detail = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let d = manager.get_session(&sid).await.unwrap();
+                if d.summary.status == SessionStatus::Idle && d.queued_prompts.is_empty() {
+                    return d;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("session should settle back to idle");
+
+        let prompts: Vec<&str> = final_detail
+            .events
+            .iter()
+            .filter(|ev| ev.kind == "user_prompt")
+            .filter_map(|ev| ev.payload.get("text").and_then(Value::as_str))
+            .collect();
+        assert_eq!(prompts, vec!["initial turn", "edited A", "draft C"]);
+
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn session_load_replay_chunks_do_not_leak_on_resume_or_model_switch() {
         let dir = tempfile::tempdir().unwrap();
         let fh_home = dir.path().join("freehand-home");
@@ -9737,6 +10644,196 @@ done
         assert_eq!(parent_after.events.len(), parent_before.events.len());
 
         manager.stop_session(&child_id).await.unwrap();
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rewind_session_truncates_transcript_restores_files_and_carries_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@local")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@local")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init"]);
+        std::fs::write(repo.join("notes.txt"), "initial\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, repo.clone(), None).await.unwrap();
+        let log_path = dir.path().join("rewind-prompts.log");
+        let script = format!(
+            r#"
+            IFS= read -r init_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"rewind-mock","version":"1.0"}},"agentCapabilities":{{}},"authMethods":[]}}}}'
+            while IFS= read -r req; do
+                printf '%s\n' "$req" >> "{log}"
+                req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                case "$req" in
+                    *'"method":"session/new"'*)
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"ext-rewind"}}}}\n' "$req_id"
+                        ;;
+                    *'"method":"session/prompt"'*)
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-rewind","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Ack"}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                    *)
+                        [ -n "$req_id" ] && printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            log = log_path.display()
+        );
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Rewind Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: harness.id.clone(),
+                title: Some("Rewind test".into()),
+                cwd: Some(repo.display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::Ask),
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id.clone();
+
+        // Turn 1
+        let t1 = manager
+            .send_prompt_tracked(&sid, "first question".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), t1.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        // Simulate work from turn 1 that should remain after rewinding turn 2.
+        std::fs::write(repo.join("notes.txt"), "after turn 1\n").unwrap();
+
+        // Turn 2
+        let t2 = manager
+            .send_prompt_tracked(&sid, "second question".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), t2.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        // Simulate turn 2 editing notes.txt and creating extra.txt.
+        std::fs::write(repo.join("notes.txt"), "after turn 2\n").unwrap();
+        std::fs::write(repo.join("extra.txt"), "turn 2 artifact\n").unwrap();
+
+        let before = manager.get_session(&sid).await.unwrap();
+        let user_prompts: Vec<&StoredSessionEvent> = before
+            .events
+            .iter()
+            .filter(|ev| ev.kind == "user_prompt")
+            .collect();
+        assert_eq!(user_prompts.len(), 2);
+        let turn2_seq = user_prompts[1].seq;
+        let last_seq = before.events.last().unwrap().seq;
+
+        // Checkpoint for turn 2 is ready.
+        let ckpt = manager
+            .check_rewind_checkpoint(&sid, turn2_seq)
+            .await
+            .unwrap();
+        assert!(ckpt.can_restore_files);
+        assert_eq!(ckpt.reason, None);
+
+        // Stale expected_last_seq is refused cleanly.
+        let stale = manager
+            .rewind_session(
+                &sid,
+                RewindSessionRequest {
+                    seq: turn2_seq,
+                    expected_last_seq: Some(last_seq - 1),
+                    restore_files: false,
+                },
+            )
+            .await;
+        assert!(matches!(stale, Err(AcpError::Conflict(_))));
+
+        // Rewind turn 2 with file restoration.
+        let rewound = manager
+            .rewind_session(
+                &sid,
+                RewindSessionRequest {
+                    seq: turn2_seq,
+                    expected_last_seq: Some(last_seq),
+                    restore_files: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(rewound.rewound_text, "second question");
+        assert_eq!(rewound.files_restored, Some(true));
+        assert!(!rewound.files_rollback_incomplete);
+        assert_eq!(rewound.detail.summary.external_session_id, None);
+        assert!(rewound.detail.events.iter().all(|ev| ev.seq < turn2_seq));
+        assert_eq!(
+            std::fs::read_to_string(repo.join("notes.txt")).unwrap(),
+            "after turn 1\n"
+        );
+        assert!(!repo.join("extra.txt").exists());
+
+        // Sending a replacement prompt starts a fresh session carrying turn 1 context.
+        let t3 = manager
+            .send_prompt_tracked(&sid, "revised second question".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), t3.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        let prompt_lines: Vec<&str> = log
+            .lines()
+            .filter(|line| line.contains("\"method\":\"session/prompt\""))
+            .collect();
+        assert_eq!(prompt_lines.len(), 3);
+        assert!(prompt_lines[2].contains(crate::handoff::REWIND_PREAMBLE));
+        assert!(prompt_lines[2].contains("[user] first question"));
+        assert!(!prompt_lines[2].contains("second question\\n"));
+        assert!(prompt_lines[2].contains("revised second question"));
+
         manager.stop_session(&sid).await.unwrap();
     }
 }

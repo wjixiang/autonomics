@@ -30,6 +30,8 @@ let pushFrame = null;
 let flush = null;
 const buffered = [];
 const sentTexts = [];
+const serverQueue = [];
+const queueOps = [];
 const CONTEXT_MARKER = '\n\n---\n用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n';
 // Mirrors crates/runtime/src/host/agent_handle.rs::user_message_content:
 // strips base64 image data URLs into placeholders and serializes compact JSON with sorted keys.
@@ -57,6 +59,63 @@ const mock = http.createServer((req, res) => {
       releaseSend = () => json({});
     });
     return;
+  }
+  if (path.endsWith('/queue/reorder') && req.method === 'PUT') {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const { ids } = JSON.parse(raw || '{}');
+      queueOps.push({ op: 'reorder', ids });
+      const byId = new Map(serverQueue.map((item) => [item.id, item]));
+      const next = [];
+      for (const id of ids) {
+        if (byId.has(id)) {
+          next.push(byId.get(id));
+          byId.delete(id);
+        }
+      }
+      for (const leftover of byId.values()) next.push(leftover);
+      serverQueue.splice(0, serverQueue.length, ...next);
+      sendFrame({ id: 100 + queueOps.length, event: 'host', data: { kind: 'agent_queue_updated', path: '/root/alpha', queued_messages: [...serverQueue] } });
+      json(serverQueue);
+    });
+    return;
+  }
+  const steerMatch = path.match(/\/queue\/([^/]+)\/steer$/);
+  if (steerMatch && req.method === 'POST') {
+    const id = decodeURIComponent(steerMatch[1]);
+    queueOps.push({ op: 'steer', id });
+    const target = serverQueue.find((item) => item.id === id);
+    if (target) {
+      const next = [target, ...serverQueue.filter((item) => item.id !== id)];
+      serverQueue.splice(0, serverQueue.length, ...next);
+    }
+    sendFrame({ id: 100 + queueOps.length, event: 'host', data: { kind: 'agent_queue_updated', path: '/root/alpha', queued_messages: [...serverQueue] } });
+    return json(serverQueue);
+  }
+  const queueItemMatch = path.match(/\/queue\/([^/]+)$/);
+  if (queueItemMatch && req.method === 'PATCH') {
+    const id = decodeURIComponent(queueItemMatch[1]);
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const { text } = JSON.parse(raw || '{}');
+      queueOps.push({ op: 'edit', id, text });
+      for (const item of serverQueue) {
+        if (item.id === id) item.text = text;
+      }
+      sendFrame({ id: 100 + queueOps.length, event: 'host', data: { kind: 'agent_queue_updated', path: '/root/alpha', queued_messages: [...serverQueue] } });
+      json(serverQueue);
+    });
+    return;
+  }
+  if (queueItemMatch && req.method === 'DELETE') {
+    const id = decodeURIComponent(queueItemMatch[1]);
+    queueOps.push({ op: 'delete', id });
+    const next = serverQueue.filter((item) => item.id !== id);
+    serverQueue.splice(0, serverQueue.length, ...next);
+    sendFrame({ id: 100 + queueOps.length, event: 'host', data: { kind: 'agent_queue_updated', path: '/root/alpha', queued_messages: [...serverQueue] } });
+    return json(serverQueue);
   }
   if (path === '/api/session') return json({});
   if (path === '/api/v1/state') return json(snapshot);
@@ -114,7 +173,7 @@ try {
   await queue.getByText('发送中…').waitFor();
   while (!releaseSend) await new Promise(resolve => setTimeout(resolve, 10));
   releaseSend(); releaseSend = null;
-  await queue.getByText('已排队 · 等待 Agent 接收').waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol > li')?.getAttribute('data-queued-message-state') === 'queued');
   // The queue is a low card above the composer: one header row that folds the list,
   // and one single-line row per message (as in Orca).
   const queueToggle = queue.getByRole('button', { name: '展开或折叠排队消息' });
@@ -143,7 +202,7 @@ try {
   sendFrame({ id: 2, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: 'First queued message' } } });
   await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol')?.children.length === 1);
   releaseSend(); releaseSend = null;
-  await queue.getByText('已排队 · 等待 Agent 接收').waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol > li')?.getAttribute('data-queued-message-state') === 'queued');
   sendFrame({ id: 3, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: 'First queued message' } } });
   await queue.waitFor({ state: 'detached' });
   sendFrame({ id: 4, event: 'agent', data: { agent: '/root/alpha', event: { TextDelta: 'Next answer\n\n' } } });
@@ -177,11 +236,13 @@ try {
   await pasteImage('only-image.png');
   await page.getByRole('region', { name: '本次消息附件' }).waitFor();
   await page.getByRole('button', { name: '发送', exact: true }).click();
-  await queue.getByText('发送中… · 附带 1 条引用').waitFor();
+  await queue.getByText('发送中…').waitFor();
+  await queue.getByText('附带 1 条引用').waitFor();
   while (!releaseSend) await new Promise(resolve => setTimeout(resolve, 10));
   const imageOnlySent = sentTexts.at(-1);
   releaseSend(); releaseSend = null;
-  await queue.getByText('已排队 · 等待 Agent 接收 · 附带 1 条引用').waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol > li')?.getAttribute('data-queued-message-state') === 'queued');
+  await queue.getByText('附带 1 条引用').waitFor();
   sendFrame({ id: 7, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: runtimeAcknowledgeText(imageOnlySent) } } });
   await queue.waitFor({ state: 'detached' });
 
@@ -207,6 +268,48 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="待处理消息"] ol')?.children.length === 1);
   sendFrame({ id: 9, event: 'agent', data: { agent: '/root/alpha', event: { UserMessageAcknowledged: runtimeAcknowledgeText(firstImageSent) } } });
   await queue.waitFor({ state: 'detached' });
+
+  // Server-backed internal agent queue supports edit, delete, reorder, and steer.
+  serverQueue.push(
+    { id: 'q-1', text: 'Task A', created_at: 1 },
+    { id: 'q-2', text: 'Task B', created_at: 2 },
+    { id: 'q-3', text: 'Task C', created_at: 3 },
+  );
+  sendFrame({ id: 10, event: 'host', data: { kind: 'agent_queue_updated', path: '/root/alpha', queued_messages: [...serverQueue] } });
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="待处理消息"] ol > li').length === 3);
+
+  // Edit q-1 inline
+  const qFirst = queue.locator('ol > li').nth(0);
+  await qFirst.hover();
+  await qFirst.getByRole('button', { name: '编辑这条消息' }).click();
+  const qEditInput = qFirst.locator('[data-queued-edit-input]');
+  await qEditInput.fill('Task A updated');
+  await qEditInput.press('Enter');
+  await qFirst.getByText('Task A updated', { exact: true }).waitFor({ state: 'visible' });
+
+  // Delete q-2
+  const qSecond = queue.locator('ol > li').nth(1);
+  await qSecond.hover();
+  await qSecond.getByRole('button', { name: '删除这条消息' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="待处理消息"] ol > li').length === 2);
+
+  // Reorder: move Task C above Task A updated
+  const qBottom = queue.locator('ol > li').nth(1);
+  await qBottom.hover();
+  await qBottom.getByRole('button', { name: '上移' }).click();
+  await page.waitForFunction(() => {
+    const texts = [...document.querySelectorAll('[aria-label="待处理消息"] ol > li p')].map((el) => el.textContent);
+    return texts.join('|') === 'Task C|Task A updated';
+  });
+
+  // Steer Task A updated to front
+  const qSteerRow = queue.locator('ol > li').nth(1);
+  await qSteerRow.getByRole('button', { name: 'Steer' }).click();
+  await page.waitForFunction(() => {
+    const texts = [...document.querySelectorAll('[aria-label="待处理消息"] ol > li p')].map((el) => el.textContent);
+    return texts.join('|') === 'Task A updated|Task C';
+  });
+  assert.deepEqual(queueOps.map((op) => op.op), ['edit', 'delete', 'reorder', 'steer']);
 
   assert.deepEqual(errors, []);
   console.log('agent-message-queue: all assertions passed');

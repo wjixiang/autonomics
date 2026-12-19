@@ -3,8 +3,8 @@
 // existing Chromium executable.
 //
 // Covers the composer toolbar over a live mock gateway:
-//   no context ring until the agent reports usage; pill borders are gone
-//   the effort pill is a bare icon whose name lives in its tooltip
+//   the context card shows the compact action before usage is available
+//   the model picker includes the active reasoning-effort choice
 //   the ring fills from the last response and opens the breakdown
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
@@ -81,7 +81,7 @@ try {
   const form = page.locator('form').filter({ has: composer });
   const ring = form.locator('[data-testid="composer-context-ring"] button');
 
-  // ── toolbar pills carry no border; effort is a bare icon named by its tooltip. ──
+  // ── the model button includes a summary of the reasoning effort. ──
   const borderOf = (locator) => locator.evaluate((node) => {
     const style = getComputedStyle(node);
     return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].join();
@@ -91,16 +91,28 @@ try {
   assert.equal(await borderOf(modelPill), '0px,0px,0px,0px', 'the model pill has no border');
   assert.ok((await modelPill.boundingBox()).width > 40, 'the model pill keeps its label');
 
-  const effortPill = form.getByRole('button', { name: '推理力度' });
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-effort-label"]')?.textContent === '高');
-  assert.equal(await borderOf(effortPill), '0px,0px,0px,0px', 'the effort pill has no border');
-  const effortBox = await effortPill.boundingBox();
-  assert.ok(effortBox.width < 32 && effortBox.height < 32, `the effort pill is a bare icon, got ${effortBox.width}x${effortBox.height}`);
-  assert.equal(await effortPill.locator('svg').count(), 1, 'the effort pill shows one icon and no chevron');
-  assert.equal(await effortPill.getAttribute('title'), '推理力度：高', 'the effort pill names its value in the tooltip');
+  const effortIcon = modelPill.getByTestId('composer-effort-icon');
+  assert.equal(await effortIcon.locator('[data-filled="true"]').count(), 4);
+  assert.match(await modelPill.getAttribute('title'), /推理力度：高/);
+  assert.equal(await form.getByRole('button', { name: '推理力度' }).count(), 0);
+  await modelPill.click();
+  const effort = form.getByRole('radiogroup', { name: '推理力度' });
+  await effort.waitFor();
+  assert.ok(await effort.getByRole('radio', { name: '高', exact: true }).isChecked());
+  await effort.getByRole('radio', { name: '高', exact: true }).press('Escape');
+  await effort.waitFor({ state: 'detached' });
 
-  // ── no ring until the agent reports a response. ──
-  assert.equal(await ring.count(), 0, 'no context ring before the first response');
+  // The card keeps the action available without presenting missing usage as zero.
+  assert.equal(await ring.getAttribute('data-context-usage'), null);
+  await ring.hover();
+  const emptyCard = page.getByRole('dialog', { name: '上下文', exact: true });
+  await emptyCard.getByText('暂无上下文用量数据。').waitFor();
+  const compact = emptyCard.getByRole('button', { name: '压缩对话', exact: true });
+  await compact.hover();
+  assert.ok(await compact.isVisible());
+  await page.mouse.move(700, 100);
+  await emptyCard.waitFor({ state: 'hidden' });
 
   // ── a response reports usage: the ring fills at used / context length. ──
   // Event ids must climb: the stream drops frames older than the last one seen.
@@ -149,6 +161,18 @@ try {
   // ── leaving with the mouse closes it; the pointer stays outside. ──
   await page.mouse.move(700, 100);
   await card.waitFor({ state: 'hidden', timeout: 5000 });
+
+  await composer.fill('/effort');
+  await composer.press('Control+Enter');
+  await effort.waitFor();
+  await effort.getByRole('radio', { name: '高', exact: true }).press('Escape');
+  await effort.waitFor({ state: 'detached' });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await modelPill.click();
+  const modelSheet = page.getByRole('dialog', { name: '切换模型' });
+  await modelSheet.getByRole('combobox').waitFor();
+  assert.ok(await modelSheet.getByRole('radio', { name: '高', exact: true }).isChecked());
 
   assert.deepEqual(errors, []);
   console.log('agent-context-ring: all assertions passed');

@@ -6,7 +6,7 @@
 //   idle and cancelled → round send button without a status ring
 //   streaming and compacting → cancel button and ring match the lifecycle color
 //   cancel → POST /agents/{path}/cancel fires and the draft survives
-//   composer icons → compact POSTs /compact and the DAG button is present
+//   context card → compact POSTs /compact even before usage is available
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -54,6 +54,7 @@ const mock = http.createServer((req, res) => {
   }
   if (path === '/api/v1/agents//root/alpha/compact' && req.method === 'POST') {
     posted.compact += 1;
+    sendFrame({ id: 4, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'COMPACTING' } } });
     res.writeHead(202); res.end(); return;
   }
   if (path === '/api/v1/events') {
@@ -148,9 +149,36 @@ try {
   assert.equal(await page.locator('[data-status-ring]').count(), 0, 'ring gone after termination');
   assert.ok(!(await send.isDisabled()), 'send is enabled again with a draft');
 
-  // ── composer action icons: compact POSTs; the DAG graph has no button here. ──
-  await page.getByRole('button', { name: '压缩对话' }).click();
-  await page.waitForTimeout(200);
+  // Compact is reachable by keyboard from the context card before the first usage report.
+  const compact = page.getByRole('button', { name: '压缩对话', exact: true });
+  assert.equal(await compact.count(), 0);
+  const contextTrigger = form.getByTestId('composer-context-ring').getByRole('button');
+  await contextTrigger.press('Enter');
+  const contextCard = page.getByRole('dialog', { name: '上下文', exact: true });
+  await contextCard.getByText('暂无上下文用量数据。').waitFor();
+  await page.keyboard.press('Tab');
+  assert.ok(await compact.evaluate(node => node === document.activeElement));
+  assert.ok(await compact.evaluate(node => {
+    const style = getComputedStyle(node);
+    const button = node.getBoundingClientRect();
+    const row = node.parentElement.getBoundingClientRect();
+    return style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)'
+      && Math.abs(button.x + button.width / 2 - row.x - row.width / 2) < 1;
+  }), 'the compact action is centered and has no border or background');
+  const compactResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && response.url().endsWith('/compact'),
+  );
+  await page.keyboard.press('Enter');
+  await compactResponse;
+  const compacting = contextCard.getByRole('button', { name: '正在压缩', exact: true });
+  await compacting.waitFor();
+  await assertStatusColor('violet-400');
+  assert.ok(await compacting.isDisabled());
+  sendFrame({ id: 5, event: 'agent', data: { agent: '/root/alpha', event: { LifecycleChanged: 'IDLE' } } });
+  await compact.waitFor();
+  assert.ok(await compact.isEnabled());
+  await page.keyboard.press('Escape');
+  await contextCard.waitFor({ state: 'hidden' });
   assert.equal(posted.compact, 1, 'compact POSTed to /agents/{path}/compact');
   assert.equal(await page.getByRole('button', { name: '查看 agent DAG' }).count(), 0, 'the DAG graph button is gone from the composer');
 

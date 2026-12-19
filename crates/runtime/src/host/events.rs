@@ -71,6 +71,11 @@ pub enum HostEvent {
         spec: String,
         context_length: u64,
     },
+    /// An agent's queued user messages changed (enqueue, drain, edit, delete, reorder, steer).
+    AgentQueueUpdated {
+        path: String,
+        queued_messages: Vec<crate::control::QueuedAgentMessage>,
+    },
     /// An identity was renamed in storage (old path → new path). Emitted
     /// by the host pump on the storage handler's behalf so every
     /// connected frontend — not just the one that issued the rename —

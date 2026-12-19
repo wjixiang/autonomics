@@ -257,6 +257,9 @@ impl RuntimeHost {
                 turn_id,
                 delegation_id,
             } => {
+                if let Some(entry) = self.agents.get_mut(&name) {
+                    entry.turn_in_flight = true;
+                }
                 if let Some(delegation_id) = delegation_id
                     && self.ledger.mark_running(delegation_id, *turn_id)
                 {
@@ -315,6 +318,27 @@ impl RuntimeHost {
         // turn (no later event will revert it back to Running unless a
         // fresh message arrives — which itself flips status again).
         self.observe_status(&name, &event);
+
+        // Drain the next queued user message once a turn settles (`Done` or a
+        // `Pause` park, which emits no `Done`). If a pre-turn error refused
+        // execution without opening a turn, release `turn_in_flight` too.
+        match &event {
+            AgentEvent::Done
+            | AgentEvent::TurnCompleted {
+                status: agentik_types::TurnExecutionStatus::Pause,
+                ..
+            } => {
+                self.drain_next_queued_message(&name);
+            }
+            AgentEvent::Error(_)
+                if self.agents.get(&name).is_some_and(|e| {
+                    e.turn_in_flight && e.status == agentik_types::AgentLifecycleStatus::Idle
+                }) =>
+            {
+                self.drain_next_queued_message(&name);
+            }
+            _ => {}
+        }
 
         let (status, last_event) = derive_agent_status(&event);
         // Pure-noise events (text deltas, usage updates) change neither the

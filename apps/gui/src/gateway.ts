@@ -57,7 +57,7 @@ function normalizeApiPath(path: string): string {
   const pathname = queryStart < 0 ? trimmed : trimmed.slice(0, queryStart);
   const query = queryStart < 0 ? "" : trimmed.slice(queryStart);
   const agents = pathname.match(
-    /^\/agents\/(.+)(\/(?:branch|browser|cancel|compact|config|context|dag|flow|messages|model|shutdown)|\/sessions\/.+)$/,
+    /^\/agents\/(.+)(\/(?:branch|browser|cancel|compact|config|context|dag|flow|messages|model|shutdown)|\/queue\/.+|\/sessions\/.+)$/,
   );
   if (!agents) return trimmed;
   const agentPath = agents[1].includes("%")

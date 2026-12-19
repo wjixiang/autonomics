@@ -101,15 +101,21 @@ export function InspectorViewToggles({
       <Card size="sm" className="gap-0 py-0">
         <CardContent className="p-0">
           {([
-            ["collapse_thinking", t("inspector.collapseThinking")],
-            ["collapse_tool_calls", t("inspector.collapseToolCalls")],
-            ["collapse_tool_results", t("inspector.collapseToolResults")],
-          ] as const).map(([key, label], index) => (
+            ["collapse_thinking", t("inspector.collapseThinking"), false],
+            ["collapse_tool_calls", t("inspector.collapseToolCalls"), false],
+            ["collapse_tool_results", t("inspector.collapseToolResults"), false],
+            ["hide_turn_diffs", t("inspector.showTurnDiffs"), true],
+            ["collapse_turn_diffs", t("inspector.collapseTurnDiffs"), false],
+          ] as const).map(([key, label, inverted], index) => (
             <Fragment key={key}>
               {index > 0 && <Separator />}
               <label className="flex w-full cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-sm hover:bg-accent">
                 <span>{label}</span>
-                <Switch size="sm" checked={display[key]} onCheckedChange={() => onToggleDisplay(key)} />
+                <Switch
+                  size="sm"
+                  checked={inverted ? !display[key] : Boolean(display[key])}
+                  onCheckedChange={() => onToggleDisplay(key)}
+                />
               </label>
             </Fragment>
           ))}

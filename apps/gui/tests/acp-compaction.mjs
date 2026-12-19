@@ -234,6 +234,11 @@ try {
     'running compaction row owns tail activity without a duplicate spinner',
   );
 
+  await acpPane.getByTestId('composer-context-ring').getByRole('button').press('Enter');
+  const compacting = page.getByRole('button', { name: '正在压缩', exact: true });
+  await compacting.waitFor();
+  assert.ok(await compacting.isDisabled());
+
   // 2. Settle compaction with token counts + summary -> updates in place (still 1 row).
   emitSessionEvent('compaction', 'turn-1', {
     compaction_id: 'compaction:turn-1',
@@ -253,6 +258,9 @@ try {
   assert.equal(await acpPane.getByRole('region', { name: '上下文压缩' }).count(), 1, 'running row updates in place');
   await completedRow.getByText('上下文已压缩', { exact: false }).waitFor({ state: 'visible' });
   await completedRow.getByText('32.6k → 17.1k tokens', { exact: false }).waitFor({ state: 'visible' });
+  const compact = page.getByRole('button', { name: '压缩对话', exact: true });
+  await compact.waitFor();
+  assert.ok(await compact.isEnabled());
   await completedRow.getByRole('button').click();
   await completedRow.getByText('保留了关键实验结论与待办清单').waitFor({ state: 'visible' });
 

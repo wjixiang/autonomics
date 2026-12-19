@@ -20,11 +20,13 @@ pub const KEY_FILE: &str = "config.key";
 pub(crate) const PROVIDERS_ENCRYPTED_META: &str = "providers_encrypted_v1";
 
 /// Display keys stored in the `runtime.display` section.
-pub const DISPLAY_KEYS: [&str; 5] = [
+pub const DISPLAY_KEYS: [&str; 7] = [
     "collapse_thinking",
     "collapse_tool_calls",
     "collapse_tool_results",
     "hide_tool_results",
+    "hide_turn_diffs",
+    "collapse_turn_diffs",
     "chat_only",
 ];
 

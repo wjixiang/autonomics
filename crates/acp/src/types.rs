@@ -819,6 +819,18 @@ pub struct QueuedPrompt {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct UpdateQueuedPromptRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct ReorderQueuedPromptsRequest {
+    pub ids: Vec<String>,
+}
+
 /// Full hydrated view of an ACP session for its editor tab.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -994,6 +1006,68 @@ pub struct HandoffRequest {
     pub through_turn_id: Option<String>,
 }
 
+/// Why workspace files cannot be restored for a rewind target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum RewindCheckpointReason {
+    /// The session's working directory is not inside a Git repository.
+    NonGit,
+    /// Another session is active in the same workspace repository.
+    WorkspaceBusy,
+    /// Saving the baseline snapshot failed when the turn began.
+    CaptureFailed,
+    /// No baseline snapshot was recorded for this message.
+    NoCheckpoint,
+    /// The recorded snapshot commit or Git ref is no longer available.
+    CheckpointUnavailable,
+    /// Another Git process currently holds `.git/index.lock`.
+    GitIndexLocked,
+}
+
+/// Availability of a saved workspace file snapshot for rewinding to a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct RewindCheckpointStatus {
+    pub can_restore_files: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<RewindCheckpointReason>,
+}
+
+/// Rewind an ACP session to before an earlier user prompt, discarding that
+/// prompt and every event after it so the prompt returns to the composer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct RewindSessionRequest {
+    /// Event `seq` of the `user_prompt` to rewind to (discarded along with everything after it).
+    pub seq: i64,
+    /// Optimistic concurrency guard: the latest `seq` the caller observed.
+    #[serde(default)]
+    pub expected_last_seq: Option<i64>,
+    /// When `true`, also restore workspace files to the Git snapshot captured
+    /// before this prompt ran.
+    #[serde(default)]
+    pub restore_files: bool,
+}
+
+/// Outcome of rewinding an ACP session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct RewindSessionResponse {
+    /// Updated session detail after truncating the transcript.
+    pub detail: SessionDetail,
+    /// Raw text of the rewound user prompt so the UI can return it to the composer.
+    pub rewound_text: String,
+    /// Present when `restore_files` was requested: `true` if workspace files were
+    /// restored cleanly, `false` if chat rewound but file restore failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_restored: Option<bool>,
+    /// `true` if file restore failed and rolling back to the pre-rewind backup
+    /// did not finish cleanly (the safety backup ref remains in Git).
+    #[serde(default)]
+    pub files_rollback_incomplete: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SetConfigOptionRequest {
@@ -1027,6 +1101,10 @@ pub enum AcpGatewayEvent {
     },
     SessionDeleted {
         session_id: String,
+    },
+    SessionRewound {
+        session_id: String,
+        detail: Box<SessionDetail>,
     },
     SessionEvent {
         session_id: String,

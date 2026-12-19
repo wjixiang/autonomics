@@ -19,7 +19,9 @@ export {
   type DisplaySettings,
 } from "./agent";
 export { AgentWorkspace, type AgentWorkspaceMode } from "./agent-workspace";
-export { AgentTranscript, AssistantMarkdown } from "./agent-transcript";
+export { AgentTranscript, AssistantMarkdown, type TranscriptRewind } from "./agent-transcript";
+export { computeTurnDiffs, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff";
+export { TurnDiffCard } from "./turn-diff-card";
 export type { AgentFileLink } from "./agent-link-card";
 export { ToolPayloadView } from "./agent-json";
 export { QueuedMessages } from "./queued-messages";

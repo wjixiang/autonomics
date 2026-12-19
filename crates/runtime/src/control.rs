@@ -127,6 +127,84 @@ impl HostControl {
         .flatten()
     }
 
+    /// Update the text of a queued user message waiting behind an active turn.
+    pub async fn update_queued_message(
+        &self,
+        name: &str,
+        id: &str,
+        text: String,
+    ) -> Option<Result<Vec<QueuedAgentMessage>, String>> {
+        tokio::time::timeout(
+            DELIVERY_CONFIRM_TIMEOUT,
+            self.ask(|reply_tx| HostCommand::UpdateQueuedMessage {
+                name: name.into(),
+                id: id.into(),
+                text,
+                reply_tx,
+            }),
+        )
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// Delete a queued user message before it starts running.
+    pub async fn delete_queued_message(
+        &self,
+        name: &str,
+        id: &str,
+    ) -> Option<Result<Vec<QueuedAgentMessage>, String>> {
+        tokio::time::timeout(
+            DELIVERY_CONFIRM_TIMEOUT,
+            self.ask(|reply_tx| HostCommand::DeleteQueuedMessage {
+                name: name.into(),
+                id: id.into(),
+                reply_tx,
+            }),
+        )
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// Reorder queued user messages according to `ids`.
+    pub async fn reorder_queued_messages(
+        &self,
+        name: &str,
+        ids: Vec<String>,
+    ) -> Option<Result<Vec<QueuedAgentMessage>, String>> {
+        tokio::time::timeout(
+            DELIVERY_CONFIRM_TIMEOUT,
+            self.ask(|reply_tx| HostCommand::ReorderQueuedMessages {
+                name: name.into(),
+                ids,
+                reply_tx,
+            }),
+        )
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// Promote a queued user message to the front and interrupt the current turn.
+    pub async fn steer_queued_message(
+        &self,
+        name: &str,
+        id: &str,
+    ) -> Option<Result<Vec<QueuedAgentMessage>, String>> {
+        tokio::time::timeout(
+            DELIVERY_CONFIRM_TIMEOUT,
+            self.ask(|reply_tx| HostCommand::SteerQueuedMessage {
+                name: name.into(),
+                id: id.into(),
+                reply_tx,
+            }),
+        )
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// Delegate a task to a named agent and wait for its Done response.
     /// Returns the target agent's full response text.
     pub async fn delegate(
@@ -532,6 +610,35 @@ pub enum HostCommand {
         reply_tx: Option<oneshot::Sender<Result<(), String>>>,
     },
 
+    /// Edit a queued user message waiting behind an active turn.
+    UpdateQueuedMessage {
+        name: String,
+        id: String,
+        text: String,
+        reply_tx: oneshot::Sender<Result<Vec<QueuedAgentMessage>, String>>,
+    },
+
+    /// Remove a queued user message before it starts running.
+    DeleteQueuedMessage {
+        name: String,
+        id: String,
+        reply_tx: oneshot::Sender<Result<Vec<QueuedAgentMessage>, String>>,
+    },
+
+    /// Reorder queued user messages waiting behind an active turn.
+    ReorderQueuedMessages {
+        name: String,
+        ids: Vec<String>,
+        reply_tx: oneshot::Sender<Result<Vec<QueuedAgentMessage>, String>>,
+    },
+
+    /// Promote a queued user message to the front and cancel the active turn.
+    SteerQueuedMessage {
+        name: String,
+        id: String,
+        reply_tx: oneshot::Sender<Result<Vec<QueuedAgentMessage>, String>>,
+    },
+
     /// Delegate a task to an agent and wait for its Done response.
     /// Reply: the target agent's response text.
     Delegate {
@@ -706,6 +813,14 @@ pub struct AgentExecutionHistory {
     pub messages: Vec<agentik_sdk::types::messages::Message>,
 }
 
+/// One user message waiting behind an active turn in a live internal agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedAgentMessage {
+    pub id: String,
+    pub text: String,
+    pub created_at: i64,
+}
+
 /// Information about one registered agent, including capability metadata
 /// and live runtime status.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -746,6 +861,9 @@ pub struct AgentInfo {
     /// Context window of the agent's current model (tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
+    /// User messages currently queued behind an active turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_messages: Vec<QueuedAgentMessage>,
 }
 
 /// A routing recommendation returned by [`HostControl::route_task`].

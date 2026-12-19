@@ -13,7 +13,7 @@ impl RuntimeHost {
     /// 2. **Short name** (`researcher`) — matches when unambiguous.
     ///
     /// Returns the HashMap key string, or `None` if no match / ambiguous.
-    pub(super) fn resolve_agent(&self, target: &str) -> Option<String> {
+    pub(in crate::host) fn resolve_agent(&self, target: &str) -> Option<String> {
         // 1. Exact full-path match.
         if target.starts_with("/root") && self.agents.contains_key(target) {
             return Some(target.to_string());
