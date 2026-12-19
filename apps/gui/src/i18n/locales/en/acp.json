@@ -455,6 +455,19 @@
     }
   },
   "skills": {
+    "table": {
+      "label": "Skills",
+      "skill": "Skill",
+      "source": "Source",
+      "scope": "Scope",
+      "linked": "Linked",
+      "visibleTo": "Visible to",
+      "actions": "Actions",
+      "pagination": "Skill pages",
+      "page": "Page {{page}} of {{total}}",
+      "previous": "Previous",
+      "next": "Next"
+    },
     "system": {
       "sharedPlacement": "Shared workspace directory",
       "manageDescription": "Manage the installed version and file placements for a workspace.",

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, Folder, GitBranch, Package, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
+import { Download, Folder, GitBranch, Package, RefreshCw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { GatewayHttpError } from "@/gateway";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,8 @@ import type {
   SkillProviderView,
 } from "./acp-types";
 
+const SKILLS_PER_PAGE = 20;
+
 export function AcpSkillsPanel() {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
@@ -38,6 +41,7 @@ export function AcpSkillsPanel() {
   const [installed, setInstalled] = useState<ManagedSkillInstall[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [showInstall, setShowInstall] = useState(false);
 
   // Install form state
@@ -113,6 +117,32 @@ export function AcpSkillsPanel() {
   ));
   const managedExternal = installed.filter(entry => !entry.source || !("system" in entry.source));
 
+  const rows = [
+    ...bundledMatches.map(skill => ({
+      key: `bundled:${skill.id}`,
+      name: skill.id,
+      description: undefined,
+      source: bundledLabel,
+      scope: t("skills.scopeWorkspace"),
+      visibleTo: [] as string[],
+      managed: managedBundled.has(skill.id),
+      bundled: skill,
+    })),
+    ...filteredSkills.map(skill => ({
+      key: `discovered:${skill.id}`,
+      name: skill.name,
+      description: skill.description,
+      source: skill.source_label,
+      scope: skill.scope === "linked" ? t("skills.table.linked") : t(skill.scope === "global" ? "skills.scopeGlobal" : "skills.scopeWorkspace"),
+      visibleTo: skill.visible_to,
+      managed: managedPaths.has(skill.directory_path),
+      bundled: null,
+    })),
+  ];
+  const pageCount = Math.max(1, Math.ceil(rows.length / SKILLS_PER_PAGE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const visibleRows = rows.slice(currentPage * SKILLS_PER_PAGE, (currentPage + 1) * SKILLS_PER_PAGE);
+
   const toggleProvider = (id: string) => {
     setSelectedProviders((prev) =>
       prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id],
@@ -177,7 +207,10 @@ export function AcpSkillsPanel() {
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(0);
+            }}
             placeholder={t("skills.searchPlaceholder")}
             className="h-8 pl-8 text-xs"
           />
@@ -378,76 +411,77 @@ export function AcpSkillsPanel() {
         </section>
       )}
 
-      {/* Discovered Skills List */}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{t("skills.resultsCount", { count: filteredSkills.length + bundledMatches.length })}</span>
+      <section className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>{t("skills.resultsCount", { count: rows.length })}</span>
           <span>{t("skills.rootsScanned", { count: result?.sources.length ?? 0 })}</span>
         </div>
-        {filteredSkills.length + bundledMatches.length === 0 ? (
-          <div className="rounded-xl border border-dashed p-5 text-center text-xs text-muted-foreground">
-            {t("skills.empty")}
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {bundledMatches.map(skill => (
-              <div key={`bundled:${skill.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-3 text-xs">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Sparkles className="size-3.5 text-primary" />
-                  <span className="font-medium">{skill.id}</span>
-                  <Badge variant="outline" className="text-[10px]">{bundledLabel}</Badge>
-                  {managedBundled.has(skill.id) && <Badge variant="secondary" className="text-[10px]">{t("skills.managedBadge")}</Badge>}
-                </div>
-                <Button size="xs" variant="outline" onClick={() => setSelectedSkill(skill)}>
-                  {t("skills.system.manage")}
-                </Button>
-              </div>
-            ))}
-            {filteredSkills.slice(0, 120).map((skill) => (
-              <div
-                key={skill.id}
-                className="space-y-1.5 rounded-xl border bg-card p-3 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Sparkles className="size-3.5 text-primary" />
-                    <span className="font-medium">{skill.name}</span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {skill.source_label}
-                    </Badge>
-                    {managedPaths.has(skill.directory_path) && (
-                      <Badge variant="secondary" className="text-[10px]">
-                        {t("skills.managedBadge")}
-                      </Badge>
+        <div className="rounded-xl border bg-card">
+          <Table aria-label={t("skills.table.label")}>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">{t("skills.table.skill")}</TableHead>
+                <TableHead scope="col">{t("skills.table.source")}</TableHead>
+                <TableHead scope="col">{t("skills.table.scope")}</TableHead>
+                <TableHead scope="col">{t("skills.table.visibleTo")}</TableHead>
+                <TableHead scope="col" className="text-right">{t("skills.table.actions")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleRows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={5} className="h-20 text-center text-muted-foreground">
+                    {t("skills.empty")}
+                  </TableCell>
+                </TableRow>
+              )}
+              {visibleRows.map(({ key, name, description, source, scope, visibleTo, managed, bundled }) => (
+                <TableRow key={key}>
+                  <TableCell className="min-w-40 whitespace-normal">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="break-all font-medium">{name}</span>
+                      {managed && <Badge variant="secondary">{t("skills.managedBadge")}</Badge>}
+                    </div>
+                    {description && (
+                      <p className="line-clamp-2 max-w-sm text-xs text-muted-foreground" title={description}>{description}</p>
                     )}
-                  </div>
-                  <span className="font-mono text-[10px] text-muted-foreground">{skill.scope}</span>
-                </div>
-                {skill.description && (
-                  <p className="line-clamp-2 text-[11px] text-muted-foreground">
-                    {skill.description}
-                  </p>
-                )}
-                {skill.visible_to.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                    {skill.visible_to.slice(0, 10).map((preset) => (
-                      <span
-                        key={preset}
-                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                      >
-                        {preset}
-                      </span>
-                    ))}
-                    {skill.visible_to.length > 10 && (
-                      <span className="text-[10px] text-muted-foreground">
-                        +{skill.visible_to.length - 10}
-                      </span>
+                  </TableCell>
+                  <TableCell><Badge variant="outline">{source}</Badge></TableCell>
+                  <TableCell>{scope}</TableCell>
+                  <TableCell className="min-w-28 whitespace-normal">
+                    {visibleTo.length ? (
+                      <div className="flex flex-wrap items-center gap-1" title={visibleTo.join(", ")}>
+                        {visibleTo.slice(0, 6).map(preset => (
+                          <Badge key={preset} variant="secondary">{preset}</Badge>
+                        ))}
+                        {visibleTo.length > 6 && <span className="text-xs text-muted-foreground">+{visibleTo.length - 6}</span>}
+                      </div>
+                    ) : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {bundled && (
+                      <Button size="xs" variant="outline" onClick={() => setSelectedSkill(bundled)}>
+                        {t("skills.system.manage")}
+                      </Button>
                     )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+        {pageCount > 1 && (
+          <nav aria-label={t("skills.table.pagination")} className="flex flex-wrap items-center justify-end gap-2">
+            <span aria-live="polite" className="text-xs text-muted-foreground">
+              {t("skills.table.page", { page: currentPage + 1, total: pageCount })}
+            </span>
+            <Button size="xs" variant="outline" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+              {t("skills.table.previous")}
+            </Button>
+            <Button size="xs" variant="outline" disabled={currentPage + 1 === pageCount} onClick={() => setPage(currentPage + 1)}>
+              {t("skills.table.next")}
+            </Button>
+          </nav>
         )}
       </section>
     </div>

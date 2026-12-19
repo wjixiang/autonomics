@@ -455,6 +455,19 @@
     }
   },
   "skills": {
+    "table": {
+      "label": "技能列表",
+      "skill": "技能",
+      "source": "来源",
+      "scope": "范围",
+      "linked": "关联",
+      "visibleTo": "可见于",
+      "actions": "操作",
+      "pagination": "技能分页",
+      "page": "第 {{page}} 页，共 {{total}} 页",
+      "previous": "上一页",
+      "next": "下一页"
+    },
     "system": {
       "sharedPlacement": "工作区共享目录",
       "manageDescription": "选择工作区，管理此技能的安装位置和版本。",
