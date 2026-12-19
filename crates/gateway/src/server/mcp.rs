@@ -314,6 +314,16 @@ impl McpServer {
         );
 
         let caller = "/root/acp_mcp";
+        push_group(
+            vec![
+                super::acp_usage::AcpGetUsageTool {
+                    acp: Arc::clone(&acp),
+                }
+                .into(),
+            ],
+            McpDomain::Acp,
+            McpTier::ReadOnly,
+        );
         // Only register ACP tools needed to discover, dispatch, and control sessions.
         for mut tool in runtime::acp_tools::acp_tools_with_context(
             Some(acp),

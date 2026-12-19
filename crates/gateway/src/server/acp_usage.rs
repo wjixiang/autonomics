@@ -4,20 +4,67 @@
 //! sealed in the vault on the host and never appear in a response.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use acp::usage::{
     AccountUsageState, RefreshUsageRequest, SaveUsageCredentialRequest,
     UpdateUsagePreferencesRequest, UsageProviderId,
 };
+use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use research_tools::tools::{ToolError, ToolFunction};
+use research_tools::{ToolDefinition, ToolInput, ToolInputSchema, ToolResult};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use super::acp::map_err;
 use super::error::{GatewayError, GatewayResult};
 use super::state::GatewayState;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AcpGetUsageInput {}
+
+impl ToolInput for AcpGetUsageInput {
+    fn definition() -> ToolDefinition {
+        ToolDefinition {
+            name: "acp_get_usage".into(),
+            description: concat!(
+                "Read current Autonomics ACP account usage snapshots, including provider status, ",
+                "quota windows, reset times, and refresh status. Reads the existing usage monitor ",
+                "without triggering a refresh."
+            )
+            .into(),
+            input_schema: ToolInputSchema::from_root_schema(json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            })),
+        }
+    }
+}
+
+pub(super) struct AcpGetUsageTool {
+    pub(super) acp: Arc<acp::AcpManager>,
+}
+
+#[async_trait]
+impl ToolFunction for AcpGetUsageTool {
+    type Input = AcpGetUsageInput;
+
+    async fn run(&self, _input: Self::Input) -> Result<ToolResult, ToolError> {
+        let usage = self.acp.account_usage_state();
+        Ok(ToolResult::success_json(json!({
+            "providers": usage.providers,
+            "refreshing": usage.refreshing,
+            "last_full_refresh_at": usage.last_full_refresh_at,
+        })))
+    }
+}
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()

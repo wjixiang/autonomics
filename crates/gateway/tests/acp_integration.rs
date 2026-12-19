@@ -732,6 +732,26 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
     )
     .await;
     let ro_tools = list_ro["result"]["tools"].as_array().unwrap();
+    let usage_tool = ro_tools
+        .iter()
+        .find(|tool| tool["name"] == "acp_get_usage")
+        .expect("account usage tool listed in read-only mode");
+    assert_eq!(usage_tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(usage_tool["annotations"]["openWorldHint"], false);
+
+    let usage_call = json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "acp_get_usage", "arguments": {} }
+    });
+    let usage = mcp_call(mcp_url.clone(), auth.clone(), usage_call.clone()).await;
+    assert_eq!(usage["result"]["isError"], false, "{usage}");
+    let snapshot: Value =
+        serde_json::from_str(usage["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(snapshot["providers"].is_object());
+    assert!(snapshot["refreshing"].is_boolean());
+    assert!(snapshot.get("credentials").is_none());
+    assert!(snapshot.get("preferences").is_none());
+
     for name in ["acp_list_harnesses", "acp_list_sessions", "acp_get_session"] {
         assert!(ro_tools.iter().any(|tool| tool["name"] == name), "{name}");
     }
@@ -1160,6 +1180,8 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
             .iter()
             .all(|tool| { !tool["name"].as_str().unwrap().starts_with("acp_") })
     );
+    let relay_usage = mcp_call(relay_url.clone(), format!("Bearer {tok_ro}"), usage_call).await;
+    assert_eq!(relay_usage["result"]["isError"], true, "{relay_usage}");
 
     // RO session cannot call wiki_create via relay.
     let ro_create = mcp_call(
