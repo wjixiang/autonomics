@@ -12,17 +12,35 @@ pub struct SystemSkill {
     pub(crate) markdown: &'static str,
 }
 
-pub static SYSTEM_SKILLS: &[SystemSkill] = &[SystemSkill {
-    id: "autonomics-evidence",
-    version: "1.1.0",
-    required_tools: &[
-        "wiki_search",
-        "wiki_get",
-        "bib_resolve_citekeys",
-        "bib_get_article",
-    ],
-    markdown: include_str!("../../managed-skills/autonomics-evidence/SKILL.md"),
-}];
+pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
+
+pub static SYSTEM_SKILLS: &[SystemSkill] = &[
+    SystemSkill {
+        id: EVIDENCE_SKILL_ID,
+        version: "1.2.0",
+        required_tools: &[
+            "wiki_search",
+            "wiki_get",
+            "bib_resolve_citekeys",
+            "bib_get_article",
+        ],
+        markdown: include_str!("../../managed-skills/autonomics-evidence/SKILL.md"),
+    },
+    SystemSkill {
+        id: "autonomics-curation",
+        version: "1.1.0",
+        required_tools: &[
+            "wiki_search",
+            "wiki_get",
+            "literature_search",
+            "literature_import",
+            "bib_resolve_citekeys",
+            "bib_get_article",
+            "wiki_edit",
+        ],
+        markdown: include_str!("../../managed-skills/autonomics-curation/SKILL.md"),
+    },
+];
 
 /// Request to change a workspace's enabled harnesses or restore its last version.
 #[derive(serde::Deserialize)]
@@ -89,6 +107,12 @@ pub(crate) fn package_markdown(id: &str, version: &str) -> Option<&'static str> 
         .or(match (id, version) {
             ("autonomics-evidence", "1.0.0") => Some(include_str!(
                 "../../managed-skills/autonomics-evidence/1.0.0.md"
+            )),
+            (EVIDENCE_SKILL_ID, "1.1.0") => Some(include_str!(
+                "../../managed-skills/autonomics-evidence/1.1.0.md"
+            )),
+            ("autonomics-curation", "1.0.0") => Some(include_str!(
+                "../../managed-skills/autonomics-curation/1.0.0.md"
             )),
             _ => None,
         })

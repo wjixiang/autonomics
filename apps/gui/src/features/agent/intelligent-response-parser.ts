@@ -2,7 +2,7 @@ import { createSerializedMarkdownParser, type ComarkPlugin, type Node } from "co
 import { textContent } from "comark/utils";
 import { renderHtmlFromDocument } from "@comark/html";
 import { comarkBaseComponents, comarkBasePlugins } from "@/lib/comark-markdown";
-import { createCitationPlugin } from "@/features/wiki/markdown";
+import { createCitationPlugin, wikilinkPlugin } from "@/features/wiki/markdown";
 import { fileLinkPlugin, sanitizeAgentHtml } from "./agent-markdown";
 
 export type ResponsePart = { kind: "markdown" | "wiki-demo" | "wiki-demo-pending" | "legacy-ui"; content: string };
@@ -27,7 +27,7 @@ const mathFenceProgress: ComarkPlugin<{ mathFence?: { marker: string; closed: bo
 
 export function createResponseParser() {
   // A parser per message keeps reusable nodes from unrelated streams separate.
-  const parse = createSerializedMarkdownParser({ plugins: [...comarkBasePlugins, fileLinkPlugin, createCitationPlugin(), mathFenceProgress] });
+  const parse = createSerializedMarkdownParser({ plugins: [...comarkBasePlugins, fileLinkPlugin, wikilinkPlugin(true), createCitationPlugin(), mathFenceProgress] });
   return async (text: string, streaming: boolean): Promise<ResponsePart[]> => {
     const document = await parse(text, { streaming });
     const parts: ResponsePart[] = [];

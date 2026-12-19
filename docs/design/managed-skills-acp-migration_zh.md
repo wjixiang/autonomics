@@ -76,7 +76,7 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 ### 谁安装、安装在哪里
 
 1. 在现有 [Skills 面板](../../apps/gui/src/features/acp/acp-skills-panel.tsx) 增加「Autonomics 托管」。选择工作区、harness 和技能，预览实际路径、可见范围、冲突与所需工具。用户在应用托管的工作区选择要启用的 harness，可在同一面板显式更新、回退或停用。普通项目、worktree 与全局目录继续使用已有的通用安装方式。
-2. 首批目标为 `codex`、`claude-code`。按当前 [providers](../../crates/acp/src/skills/providers.rs) 和 [profiles](../../crates/acp/src/skills/profiles.rs)，工作区主副本在 `.agents/skills/<id>`，Claude Code 另放 `.claude/skills/<id>` 链接或副本。共用目录的其他 harness 也可能发现该包。安装预览必须展示这一点。禁止以「对某会话停用」暗示共享目录内的文件已经不可见。
+2. 托管安装复用现有 Skill provider 表，面板列出具有对应 provider 的已启用 harness。引用核验任务的实测范围为 `codex` 和 `claude-code`。按当前 [providers](../../crates/acp/src/skills/providers.rs) 和 [profiles](../../crates/acp/src/skills/profiles.rs)，工作区主副本在 `.agents/skills/<id>`，Claude Code 另放 `.claude/skills/<id>` 链接或副本。共用目录的其他 harness 也可能发现该包。安装预览必须展示这一点。禁止以「对某会话停用」暗示共享目录内的文件已经不可见。
 3. 对支持动态根的 preset，可将版本目录作为 `SkillRoot::plugin` 传入 [launch](../../crates/acp/src/skills/launch.rs)，适合不希望改动仓库的用户。当前动态加载表未覆盖 Codex 和 Claude Code。扩展时要验证 [manager](../../crates/acp/src/manager.rs) 实际写入参数、环境及 `plugin_dirs`，按每个根判断是否成功。不能安装时可提供显式的任务指令模式，标明「仅指令」，不计入原生安装成功。
 
 ### 版本、所有权和恢复
@@ -85,6 +85,10 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 - 第一个 PR 在同一份安装账本中保存工作区、技能和 harness ID 集合。实际文件沿用 `destination_identity + name` 作为安装键。变更按选中 harness 的 preset 合并落点，预览后提交账本修订号，过时请求返回 409。文件和账本变更共用恢复日志。
 - 版本以物理目录为单位。工作区有活跃会话时，先停止会话再变更。系统只替换归属明确且摘要匹配的文件。显式更新后可回退到上一个仍随应用发布的版本，回退成功后清除该恢复点。会话启动快照与 MCP 依赖检查在第二个 PR 实现。
 - 预览显示实际路径、操作和冲突。移除某个 harness 后，仍有其他 harness 需要的路径会保留。最后一个绑定撤销时仅移除未修改的托管文件。修复缺失文件可重新预览并提交。通用卸载入口会引导用户在工作区停用系统技能。
+
+### 文献导入与 Wiki 更新
+
+`autonomics-curation` 随应用发布，可在 Skills 面板为托管工作区的 Codex 或 Claude Code 启用。在已有 `curate` 授权且 Wiki 与文献库写入均启用的普通 ACP 会话中，工作流先预览文献导入，再用稳定 citekey 和卡片修订号更新指定卡片。发生冲突或超时时，先核对已提交的步骤。引用核验会话继续使用其只读工具范围。
 
 ## 4. 从安装到实际调用
 
@@ -103,6 +107,25 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 | 预计可见 / 已报告 | 分别来自文件扫描与 harness 原始命令上报。合并后的命令列表不能用来证明原生加载 |
 | 工具可用性 | 区分服务端预检通过、已投递、目标会话真实调用成功。未上报的状态保留未知 |
 | 任务已验证 | 指定版本组合跑过固定样例，调用轨迹与结果断言通过。模型声称「已加载」不能单独作为依据 |
+
+### 引用核验 API
+
+Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已绑定证据技能的 harness。创建成功后打开新的 ACP 会话，并以当前 Wiki 条目 ID 提交核验任务。若 Gateway 拒绝创建，会在原弹窗内显示原因。
+
+通过 `POST /api/v1/acp/sessions` 创建引用核验会话。工作区需要先为该 harness 启用 `autonomics-evidence`。
+
+```json
+{
+  "research_task": "verify_citations",
+  "workspace_id": "<managed workspace id>",
+  "harness_id": "<enabled harness id>",
+  "auto_start": true
+}
+```
+
+请求成功后通过现有会话 prompt 接口提交待核验的条目、卡片或引用。创建时检查任务工具是否由 Gateway 提供，并检查实际 harness 绑定、已安装版本、共享文件摘要和对应 provider 路径。缺失或被修改的放置返回冲突。启动和恢复进程前重新检查文件。切换 harness 前检查目标绑定，已有会话的 MCP 限制在 fork 与 handoff 后继续生效。
+
+启动阶段还会确认实际投递的 MCP 列表含内置 Research MCP。任务提示指向经过预检的 `SKILL.md`，会话响应中的 `research_task` 标记该任务。适配器的原生发现结果和模型执行质量由后续验收验证。
 
 ### 权限边界
 
@@ -152,3 +175,22 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 3. **用户闭环。** 增加面板和 Wiki 操作，使用 Playwright 验证预览、启用、运行、失败提示与停用。用隔离工作区和真实适配器执行固定用例，记录适配器、CLI、模型、Skill 版本以及成功率、耗时和人工干预次数。
 
 首个验收用例在测试 Wiki 卡片中布置一个有效引用和一个缺失引用，另在库中放一篇标题相似但结论不符的文章。要求输出准确定位原卡片和支持证据，标出缺失键，不以相似标题代替证据。检查 relay 调用、模拟检索服务的请求计数与测试库前后快照，确认没有导入、编辑、附加产物或通过研究服务进行外部检索。再禁用 Research MCP 并重复，期望得到可操作的缺失提示，且没有转交内置 agent。只有这一闭环通过，才切换相应任务的默认入口。
+
+### 真实 ACP 验收
+
+使用已登录的 ACP 适配器、Node.js 24 与 Playwright Chromium。先在 `apps/gui` 安装依赖并运行 `npm run build:gateway`，再从仓库根目录执行验收。默认使用本机 `codex-acp`。
+
+```bash
+cargo test --locked -p gateway --test acp_citation_verification_live -- --ignored --nocapture
+AUTONOMICS_LIVE_ACP_COMMAND=claude-agent-acp AUTONOMICS_LIVE_ACP_PRESET=claude-code \
+  cargo test --locked -p gateway --test acp_citation_verification_live -- --ignored --nocapture
+```
+
+测试在临时目录创建研究服务与合成条目，使用真实浏览器操作 Wiki 工具栏。它要求适配器完成 Wiki 读取、引用解析和文献读取，随后准确报告摘要结果及无法解析的引用。测试对比前后的条目、卡片、附件和文献库。外部模型会收到合成证据和核验请求。若需保留界面，给 `AUTONOMICS_WIKI_LIVE_SCREENSHOT` 指定测试环境外的图片路径。
+
+2026-12-19 在隔离 Gateway 上各执行一次。两次均读取了工作区安装的证据技能、核对了有效和缺失引用，报告了摘要中的 68%，且没有修改研究数据。未出现需要人工批准的请求。
+
+| ACP 适配器 | 会话显示的模型 | Skill 版本 | 验收总耗时 |
+| --- | --- | --- | --- |
+| Codex ACP 2.16.1 | `gpt-6.2-sol[low]` | 1.1.0 | 39 秒 |
+| Claude Code ACP 0.115.1 | `glm-5.4 (sonnet)`（本机配置） | 1.1.0 | 71 秒 |

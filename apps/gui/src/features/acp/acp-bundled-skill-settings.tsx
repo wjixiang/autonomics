@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   applyAcpSystemSkill,
-  fetchAcpSystemSkills,
   fetchAcpWorkspaceSystemSkills,
   previewAcpSystemSkill,
 } from "./acp-api";
@@ -15,6 +14,7 @@ import type {
   AcpSystemSkillRequest,
   AcpSystemSkillState,
   HarnessConfig,
+  SkillProviderView,
 } from "./acp-types";
 import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 
@@ -24,12 +24,14 @@ function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-export function AcpSystemSkillsPanel() {
+export function AcpBundledSkillSettings({ providers, skill }: { providers: SkillProviderView[]; skill: AcpSystemSkill }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
+  const installProviders = new Set(providers.map(provider => provider.id));
+  const eligible = acp.harnesses.filter(harness =>
+    harness.enabled && harness.preset && installProviders.has(harness.preset),
+  );
   const workspaceState = useAcpWorkspaces();
-  const [catalog, setCatalog] = useState<AcpSystemSkill[]>([]);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
   const workspaces = workspaceState.workspaces?.filter(
     (workspace) => workspace.kind === "managed" && !workspace.archived,
@@ -39,18 +41,12 @@ export function AcpSystemSkillsPanel() {
   useEffect(() => {
     ensureAcpLoaded();
     void ensureAcpWorkspacesLoaded();
-    const controller = new AbortController();
-    void fetchAcpSystemSkills(controller.signal).then(setCatalog, (cause) => {
-      if (!controller.signal.aborted) setCatalogError(errorText(cause));
-    });
-    return () => controller.abort();
   }, []);
 
   return (
-    <section className="space-y-3 rounded-xl border bg-card p-3.5 text-xs" data-testid="acp-system-skills">
-      <h4 className="font-medium">{t("skills.system.title")}</h4>
-      {(catalogError || workspaceState.error) && (
-        <p role="alert" className="text-destructive">{catalogError ?? workspaceState.error}</p>
+    <section className="space-y-3 text-xs" data-testid="acp-system-skills">
+      {workspaceState.error && (
+        <p role="alert" className="text-destructive">{workspaceState.error}</p>
       )}
       {workspaces?.length === 0 && (
         <p className="text-muted-foreground">{t("skills.system.noWorkspaces")}</p>
@@ -63,28 +59,23 @@ export function AcpSystemSkillsPanel() {
               {workspaces?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          {catalog.length > 0 && (
-            <WorkspaceSystemSkills key={workspace.id} workspaceId={workspace.id} catalog={catalog}
-              harnesses={acp.harnesses} skillsRevision={acp.skillsRevision} />
-          )}
+          <WorkspaceSystemSkills key={workspace.id} workspaceId={workspace.id} skill={skill}
+            harnesses={eligible} skillsRevision={acp.skillsRevision} />
         </>
       )}
     </section>
   );
 }
 
-function WorkspaceSystemSkills({ workspaceId, catalog, harnesses, skillsRevision }: {
+function WorkspaceSystemSkills({ workspaceId, skill, harnesses, skillsRevision }: {
   workspaceId: string;
-  catalog: AcpSystemSkill[];
+  skill: AcpSystemSkill;
   harnesses: HarnessConfig[];
   skillsRevision: number;
 }) {
-  const { t } = useTranslation("acp");
   const [bindings, setBindings] = useState<AcpSystemSkillState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [skillId, setSkillId] = useState("");
-  const skill = catalog.find((item) => item.id === skillId) ?? catalog[0];
   const binding = bindings?.find((item) => item.skill_id === skill.id);
 
   useEffect(() => {
@@ -101,12 +92,6 @@ function WorkspaceSystemSkills({ workspaceId, catalog, harnesses, skillsRevision
 
   return (
     <>
-      <label className="block max-w-sm space-y-1">
-        <span className="text-muted-foreground">{t("skills.system.skill")}</span>
-        <select className={selectClass} value={skill.id} onChange={(event) => setSkillId(event.target.value)}>
-          {catalog.map((item) => <option key={item.id} value={item.id}>{item.id}</option>)}
-        </select>
-      </label>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {bindings && (
         <SystemSkillEditor key={`${skill.id}:${binding?.revision ?? ""}`} workspaceId={workspaceId} skill={skill}
@@ -132,9 +117,7 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
   const [selected, setSelected] = useState(binding?.harness_ids ?? []);
   const [pending, setPending] = useState(false);
   const [preview, setPreview] = useState<{ result: AcpSystemSkillPreview; request: AcpSystemSkillRequest } | null>(null);
-  const eligible = harnesses.filter((harness) =>
-    harness.enabled && (harness.preset === "codex" || harness.preset === "claude-code"),
-  );
+  const eligible = harnesses;
   const inactiveIds = (binding?.harness_ids ?? []).filter((id) => !eligible.some((harness) => harness.id === id));
   const changed = selected.length !== (binding?.harness_ids.length ?? 0)
     || selected.some((id) => !binding?.harness_ids.includes(id));
@@ -195,6 +178,7 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
       </div>
       <fieldset disabled={pending} className="space-y-1">
         <legend className="pb-1 font-medium">{t("skills.system.harnesses")}</legend>
+        <p className="pb-1 text-muted-foreground">{t("skills.system.sharedVisibility")}</p>
         {eligible.length === 0 && <p className="text-muted-foreground">{t("skills.system.noHarnesses")}</p>}
         {eligible.map((harness) => (
           <label key={harness.id} className="flex items-center gap-2">
@@ -211,7 +195,6 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
           </label>
         ))}
       </fieldset>
-      <p className="text-muted-foreground">{t("skills.system.sharedVisibility")}</p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="xs" variant="outline" disabled={pending || (!changed && !binding?.version)}
           onClick={() => void previewChange("set")}>{t("skills.system.preview")}</Button>
@@ -240,7 +223,7 @@ function SystemSkillEditor({ workspaceId, skill, harnesses, binding, refresh, on
           <ul className="space-y-1">
             {previewResult.placements.map((placement) => (
               <li key={`${placement.provider}:${placement.path}`} className="break-all">
-                <span>{t(`skills.system.placement.${placement.action}`)} · {placement.provider}</span>{" "}
+                <span>{t(`skills.system.placement.${placement.action}`)} · {placement.provider === "shared" ? t("skills.system.sharedPlacement") : placement.provider}</span>{" "}
                 <code className="text-muted-foreground">{placement.path}</code>
                 {placement.conflict && <div className="text-destructive">{placement.conflict}</div>}
               </li>
