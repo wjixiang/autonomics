@@ -29,7 +29,9 @@ impl ResearchServices {
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
         ensure_runtime_dirs(config)?;
         let workspace = Arc::new(LocalStore::new(workspace_root(config)));
-        let browser_downloads = Arc::new(LocalStore::new(crate::storage_dirs::browser_download_root(config)));
+        let browser_downloads = Arc::new(LocalStore::new(
+            crate::storage_dirs::browser_download_root(config),
+        ));
         let literature_files = Arc::new(
             bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
