@@ -4,18 +4,22 @@ import { Download, Folder, GitBranch, Package, RefreshCw, Search, Sparkles, Tras
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { GatewayHttpError } from "@/gateway";
 import { cn } from "@/lib/utils";
 import {
   fetchAcpSkillProviders,
+  fetchAcpSystemSkills,
   fetchAcpSkills,
   fetchInstalledAcpSkills,
   installAcpSkill,
   uninstallAcpSkill,
 } from "./acp-api";
 import { useAcpState } from "./acp-store";
-import { AcpSystemSkillsPanel } from "./acp-system-skills-panel";
+import { AcpBundledSkillSettings } from "./acp-bundled-skill-settings";
 import type {
+  AcpSystemSkill,
   InstallSkillScope,
   ManagedSkillInstall,
   SkillDiscoveryResult,
@@ -29,6 +33,8 @@ export function AcpSkillsPanel() {
 
   const [result, setResult] = useState<SkillDiscoveryResult | null>(null);
   const [providers, setProviders] = useState<SkillProviderView[]>([]);
+  const [catalog, setCatalog] = useState<AcpSystemSkill[]>([]);
+  const [selectedSkill, setSelectedSkill] = useState<AcpSystemSkill | null>(null);
   const [installed, setInstalled] = useState<ManagedSkillInstall[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -47,14 +53,21 @@ export function AcpSkillsPanel() {
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
     try {
-      const [scan, provs, managed] = await Promise.all([
+      const [scan, provs, managed, bundled] = await Promise.all([
         fetchAcpSkills({ refresh }),
         fetchAcpSkillProviders(),
         fetchInstalledAcpSkills(),
+        fetchAcpSystemSkills().catch((cause: unknown) => {
+          if (!(cause instanceof GatewayHttpError && cause.status === 404)) {
+            toast.error(cause instanceof Error ? cause.message : String(cause));
+          }
+          return [];
+        }),
       ]);
       setResult(scan);
       setProviders(provs);
       setInstalled(managed);
+      setCatalog(bundled);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -66,13 +79,19 @@ export function AcpSkillsPanel() {
     void load(false);
   }, [load, acp.skillsRevision]);
 
-  const managedNames = useMemo(
-    () => new Set(installed.map((entry) => entry.name)),
+  const managedPaths = useMemo(
+    () => new Set(installed.flatMap(entry => [entry.canonical_path, ...entry.placements.map(place => place.skill_path)])),
     [installed],
   );
 
   const filteredSkills = useMemo(() => {
-    const items = result?.skills ?? [];
+    const bundledIds = new Set(catalog.map(skill => skill.id));
+    const bundledPaths = new Set(installed.flatMap(record =>
+      record.source && "system" in record.source && bundledIds.has(record.source.system.id)
+        ? [record.canonical_path, ...record.placements.map(place => place.skill_path)]
+        : [],
+    ));
+    const items = (result?.skills ?? []).filter(skill => !bundledPaths.has(skill.directory_path));
     const needle = query.trim().toLowerCase();
     if (!needle) return items;
     return items.filter(
@@ -82,7 +101,17 @@ export function AcpSkillsPanel() {
         skill.source_label.toLowerCase().includes(needle) ||
         skill.visible_to.some((p) => p.toLowerCase().includes(needle)),
     );
-  }, [result, query]);
+  }, [result, query, catalog, installed]);
+
+  const bundledLabel = t("skills.system.source");
+  const needle = query.trim().toLowerCase();
+  const bundledMatches = catalog.filter(skill =>
+    skill.id.toLowerCase().includes(needle) || bundledLabel.toLowerCase().includes(needle),
+  );
+  const managedBundled = new Set(installed.flatMap(entry =>
+    entry.source && "system" in entry.source ? [entry.source.system.id] : [],
+  ));
+  const managedExternal = installed.filter(entry => !entry.source || !("system" in entry.source));
 
   const toggleProvider = (id: string) => {
     setSelectedProviders((prev) =>
@@ -295,14 +324,24 @@ export function AcpSkillsPanel() {
         </section>
       )}
 
-      <AcpSystemSkillsPanel providers={providers} />
+      <Dialog open={selectedSkill !== null} onOpenChange={open => { if (!open) setSelectedSkill(null); }}>
+        {selectedSkill && (
+          <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{selectedSkill.id}</DialogTitle>
+              <DialogDescription>{t("skills.system.manageDescription")}</DialogDescription>
+            </DialogHeader>
+            <AcpBundledSkillSettings providers={providers} skill={selectedSkill} />
+          </DialogContent>
+        )}
+      </Dialog>
 
       {/* Managed Installs */}
-      {installed.length > 0 && (
+      {managedExternal.length > 0 && (
         <section className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
-          <h4 className="font-medium">{t("skills.managedTitle", { count: installed.length })}</h4>
+          <h4 className="font-medium">{t("skills.managedTitle", { count: managedExternal.length })}</h4>
           <div className="space-y-1.5">
-            {installed.map((entry) => {
+            {managedExternal.map((entry) => {
               const key = `${entry.name}:${entry.destination_identity}`;
               return (
                 <div
@@ -342,15 +381,28 @@ export function AcpSkillsPanel() {
       {/* Discovered Skills List */}
       <section className="space-y-2">
         <div className="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{t("skills.discoveredCount", { count: filteredSkills.length })}</span>
+          <span>{t("skills.resultsCount", { count: filteredSkills.length + bundledMatches.length })}</span>
           <span>{t("skills.rootsScanned", { count: result?.sources.length ?? 0 })}</span>
         </div>
-        {filteredSkills.length === 0 ? (
+        {filteredSkills.length + bundledMatches.length === 0 ? (
           <div className="rounded-xl border border-dashed p-5 text-center text-xs text-muted-foreground">
             {t("skills.empty")}
           </div>
         ) : (
           <div className="space-y-1.5">
+            {bundledMatches.map(skill => (
+              <div key={`bundled:${skill.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-3 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Sparkles className="size-3.5 text-primary" />
+                  <span className="font-medium">{skill.id}</span>
+                  <Badge variant="outline" className="text-[10px]">{bundledLabel}</Badge>
+                  {managedBundled.has(skill.id) && <Badge variant="secondary" className="text-[10px]">{t("skills.managedBadge")}</Badge>}
+                </div>
+                <Button size="xs" variant="outline" onClick={() => setSelectedSkill(skill)}>
+                  {t("skills.system.manage")}
+                </Button>
+              </div>
+            ))}
             {filteredSkills.slice(0, 120).map((skill) => (
               <div
                 key={skill.id}
@@ -363,7 +415,7 @@ export function AcpSkillsPanel() {
                     <Badge variant="outline" className="text-[10px]">
                       {skill.source_label}
                     </Badge>
-                    {managedNames.has(skill.name) && (
+                    {managedPaths.has(skill.directory_path) && (
                       <Badge variant="secondary" className="text-[10px]">
                         {t("skills.managedBadge")}
                       </Badge>

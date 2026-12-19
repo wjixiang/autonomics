@@ -58,7 +58,10 @@ try {
     if (path === "/acp/skills/providers") return route.fulfill({ json: ["codex", "claude-code", "pi"].map(id => ({ id, display_name: id })) });
     if (path === "/acp/harnesses") return route.fulfill({ json: harnesses });
     if (path === "/acp/workspaces") return route.fulfill({ json: [workspace] });
-    if (path === "/acp/skills") return route.fulfill({ json: { skills: [], sources: [], scanned_at: 0 } });
+    if (path === "/acp/skills") return route.fulfill({ json: { skills: [{
+      id: "local-fixture", name: "local-fixture", description: "A local skill", source_label: "User skills",
+      directory_path: "/skills/local-fixture", scope: "global", visible_to: ["pi"],
+    }], sources: [], scanned_at: 0 } });
     if (["/acp/presets", "/acp/sessions", "/storage/agents", "/acp/skills/providers", "/acp/skills/installed"].includes(path)) {
       return route.fulfill({ json: [] });
     }
@@ -104,7 +107,18 @@ try {
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("nav").first().getByRole("button", { name: "Settings", exact: true }).click();
   await page.locator("[data-settings-shell]").getByRole("tab", { name: "Skills", exact: true }).click();
+  const search = page.getByPlaceholder("Search skills by name, description, or harness…");
+  await page.getByText("2 matching skills").waitFor();
+  await page.getByText("local-fixture", { exact: true }).waitFor();
+  await page.getByText(skillId, { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("acp-system-skills").count(), 0);
+  await search.fill("does-not-match");
+  assert.equal(await page.getByRole("button", { name: "Manage installation" }).count(), 0);
+  await search.fill(skillId);
+  assert.equal(await page.getByText("local-fixture", { exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Manage installation" }).click();
   const panel = page.getByTestId("acp-system-skills");
+  await panel.getByText("Installation targets for this workspace").waitFor();
   const preview = panel.getByTestId("acp-system-skill-preview");
   const apply = preview.getByRole("button", { name: "Apply changes" });
 
