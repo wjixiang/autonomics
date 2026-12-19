@@ -225,7 +225,7 @@ function QuizAnswerSelect({ label, options, value, onChange }: {
   </label>;
 }
 
-function QuizFieldsEditor({ initialQuiz, saving, onCancel, onSave }: QuizEditorProps) {
+export function QuizCellEditor({ initialQuiz, saving, onCancel, onSave, allowImport }: QuizEditorProps) {
   const [quiz, setQuiz] = useState<Quiz>(() => initialQuiz ?? { _id: crypto.randomUUID(), type: "A1" });
   const [error, setError] = useState("");
   const options = quiz.options ?? [];
@@ -316,6 +316,7 @@ function QuizFieldsEditor({ initialQuiz, saving, onCancel, onSave }: QuizEditorP
         </label>
       ))}
     </details>
+    {allowImport && <QuizImport saving={saving} onSave={onSave} />}
     {error && <p role="alert" className="text-destructive">{error}</p>}
     <div className="flex justify-end gap-2 border-t pt-2">
       <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>取消</Button>
@@ -326,17 +327,14 @@ function QuizFieldsEditor({ initialQuiz, saving, onCancel, onSave }: QuizEditorP
 
 type QuizEditorProps = {
   initialQuiz?: Quiz | null;
+  allowImport?: boolean;
   saving?: boolean;
   onCancel: () => void;
   onSave: (quizzes: Quiz[]) => Promise<boolean> | void;
 };
 
-export function QuizCellEditor({ single, ...props }: QuizEditorProps & { single?: boolean }) {
-  return single ? <QuizFieldsEditor {...props} /> : <QuizJsonEditor {...props} />;
-}
-
-function QuizJsonEditor({ initialQuiz, saving, onCancel, onSave }: QuizEditorProps) {
-  const [text, setText] = useState(() => initialQuiz ? JSON.stringify(initialQuiz, null, 2) : "");
+function QuizImport({ saving, onSave }: Pick<QuizEditorProps, "saving" | "onSave">) {
+  const [text, setText] = useState("");
   const [error, setError] = useState("");
   const submit = async () => {
     try {
@@ -346,16 +344,14 @@ function QuizJsonEditor({ initialQuiz, saving, onCancel, onSave }: QuizEditorPro
       setError((cause as Error).message);
     }
   };
-  return <div className="flex flex-col gap-2 text-sm">
+  return <details className="space-y-2">
+    <summary className="cursor-pointer">导入 MedQuiz 题目</summary>
     <p className="m-0 text-xs text-muted-foreground">粘贴 MedQuiz 格式的题目 JSON。可以是一道题，也可以是一组，多道题会自动拆为独立 cell。</p>
-    <textarea aria-label="题目 JSON" autoFocus value={text}
+    <textarea aria-label="题目 JSON" value={text}
       placeholder='{"_id": "...", "type": "A1", "question": "...", "options": [{"oid": "A", "text": "A. ..."}], "answer": "A"}'
       onChange={event => { setText(event.target.value); setError(""); }}
       className="min-h-48 w-full rounded-md border bg-background p-2 font-mono text-xs" spellCheck={false} />
     {error && <p role="alert" className="m-0 text-xs text-destructive">{error}</p>}
-    <div className="flex justify-end gap-2 border-t pt-2">
-      <Button size="sm" variant="ghost" disabled={saving} onClick={onCancel}>取消</Button>
-      <Button size="sm" disabled={saving || !text.trim()} onClick={() => void submit()}>保存 cell</Button>
-    </div>
-  </div>;
+    <Button type="button" size="sm" disabled={saving || !text.trim()} onClick={() => void submit()}>导入题目</Button>
+  </details>;
 }

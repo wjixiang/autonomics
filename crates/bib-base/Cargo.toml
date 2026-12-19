@@ -44,6 +44,10 @@ agentik-proc = { path = "../agentik-proc" }
 agentik-sdk = { path = "../agentik-sdk" }
 schemars.workspace = true
 sha2 = "0.10"
+md-5 = "0.11"
+hex = "0.4"
+pdf_oxide = { version = "=0.3.78", default-features = false, features = ["rendering"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 html-escape = "0.2"
 quick-xml = { version = "0.38", features = ["serialize"] }
 regex = "1"

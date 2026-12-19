@@ -329,14 +329,6 @@
   user-select: none;
 }
 
-.wiki-canvas-content-blocker {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  background: transparent;
-  user-select: none;
-}
-
 .wiki-canvas-node-collapsed {
   display: flex;
   align-items: center;

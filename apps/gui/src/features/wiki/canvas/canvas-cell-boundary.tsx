@@ -32,6 +32,7 @@ export function CanvasCellBoundary({
   isPanning = false,
   className,
   onRequestPan,
+  onUnfocusedPointerDown,
   onRequestEdit,
   children,
 }: {
@@ -42,16 +43,23 @@ export function CanvasCellBoundary({
   isPanning?: boolean;
   className?: string;
   onRequestPan?: (e: ReactPointerEvent) => void;
+  onUnfocusedPointerDown?: (e: ReactPointerEvent) => void;
   onRequestEdit?: () => void;
   children: ReactNode;
 }) {
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!interactive) return;
-
     // Events originating from React Portals mounted outside this boundary (Dialog,
     // Popover, Select, Menu) must never leak to the canvas shell or start panning.
     if (e.target instanceof Node && !e.currentTarget.contains(e.target)) {
       e.stopPropagation();
+      return;
+    }
+
+    if (!interactive) {
+      e.stopPropagation();
+      if (e.button === 0 && !e.shiftKey && !isPanning
+        && e.target instanceof Element && e.target.closest(INTERACTIVE_DOUBLE_CLICK_SELECTOR)) return;
+      onUnfocusedPointerDown?.(e);
       return;
     }
 

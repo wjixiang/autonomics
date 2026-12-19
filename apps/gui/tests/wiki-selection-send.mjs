@@ -516,16 +516,41 @@ try {
   assert.equal(await cellsOf().count(), 1, 'a cell-less entry is one Markdown cell');
   assert.equal(await cellsOf().first().getAttribute('data-cell-kind'), 'md');
 
-  // Clicking a cell selects it; clicking elsewhere, where nothing is focusable, clears the selection.
-  await cellsOf().first().locator('h1').click();
-  await cellsOf().first().waitFor({ state: 'attached' });
-  assert.equal(await cellsOf().first().getAttribute('data-cell-state'), 'command', 'clicking a cell selects it');
-  await lone.locator('.wiki-properties').click({ position: { x: 10, y: 10 } });
-  await cellsOf().first().waitFor({ state: 'attached' });
-  assert.equal(await cellsOf().first().getAttribute('data-cell-state'), 'none', 'clicking outside the notebook clears the selection');
+  // The first click highlights the card. A pointer drag can then select its text.
+  const firstCard = cellsOf().first();
+  await firstCard.locator('h1').click();
+  await firstCard.locator('[data-canvas-interactive="true"]').waitFor();
+  const phrase = await firstCard.locator('.wiki-md p').first().evaluate((paragraph) => {
+    const node = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, 4);
+    const rect = range.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, y: rect.top + rect.height / 2 };
+  });
+  await lone.mouse.move(phrase.left + 1, phrase.y);
+  await lone.mouse.down();
+  await lone.mouse.move(phrase.right + 1, phrase.y, { steps: 8 });
+  await lone.mouse.up();
+  await loneAction.waitFor({ state: 'visible' });
+  assert.match(await lone.evaluate(() => window.getSelection().toString()), /^第/);
+  await loneAction.getByRole('button', { name: '加入中转站' }).click();
+  assert.equal(sends.length, 1, 'canvas selection can be collected without an agent');
+  await lone.locator('.wiki-canvas-wrapper').click({ position: { x: 10, y: 10 } });
+  await firstCard.locator('[data-canvas-interactive="true"]').waitFor({ state: 'detached' });
+
+  lone.setDefaultTimeout(10_000);
+  const addCanvasCard = async (name) => {
+    const button = lone.getByRole('button', { name: `添加${name}`, exact: true });
+    if (await button.isVisible()) await button.click();
+    else {
+      await lone.getByRole('button', { name: '更多画布卡片', exact: true }).click();
+      await button.click();
+    }
+  };
 
   // A plan cell is added directly as an empty cell, edited in place on double-click, and its step files a task on the entry the step links to.
-  await lone.getByRole('button', { name: '计划', exact: true }).click();
+  await addCanvasCard('计划');
   const planCell = lone.locator('[data-cell-kind="plan"]');
   await planCell.waitFor();
   assert.equal(await lone.getByRole('dialog').count(), 0, 'adding a plan cell opens no dialog');
@@ -533,11 +558,11 @@ try {
   assert.equal(doc.cells[0].kind, 'md', 'the existing body became the first Markdown cell');
   assert.equal(doc.cells[1].kind, 'plan');
   const planId = doc.cells[1].id;
-  await planCell.getByText('空计划 cell，双击添加步骤').dblclick();
-  assert.equal(await planCell.getAttribute('data-cell-state'), 'edit', 'double-clicking enters inline plan editing');
+  await planCell.getByText('空计划卡片，双击添加步骤').dblclick();
+  await planCell.and(lone.locator('.is-editing')).waitFor();
   await planCell.getByLabel('新步骤').fill('复核结论 [[番茄栽培]]');
   await planCell.getByRole('button', { name: '添加步骤' }).click();
-  await planCell.getByRole('button', { name: '保存 cell', exact: true }).click();
+  await planCell.getByRole('button', { name: '保存 cell', exact: true }).press('Enter');
   const stepRow = planCell.getByRole('listitem').filter({ hasText: '复核结论' });
   await stepRow.waitFor();
   assert.equal(await stepRow.getByRole('button', { name: '发任务' }).count(), 0, 'a plan step no longer files tasks');
@@ -556,58 +581,40 @@ try {
   await mdCell.locator('button[title="取消编辑"]').click();
   await mdCell.locator('.wiki-md-editor').waitFor({ state: 'detached' });
   // Cancelling closes the editor; the cell stays selected, as in a notebook.
-  assert.equal(await mdCell.getAttribute('data-cell-state'), 'command');
-  await mdCell.getByRole('button', { name: '编辑', exact: true }).click();
+  await mdCell.locator('[data-canvas-interactive="true"]').waitFor();
+  await mdCell.locator('.wiki-canvas-node-label').dblclick();
   await mdCell.locator('.wiki-md-editor').waitFor({ timeout: 20_000 });
   await mdCell.locator('button[title="保存 (Shift+Enter)"]').click();
   await mdCell.locator('.wiki-md-editor').waitFor({ state: 'detached', timeout: 20_000 });
   assert.equal(doc.cells[0].kind, 'md');
   assert.equal(doc.cells[0].body.trim(), ENTRY.content.split('\n\n- [ ] 复核结论')[0], 'the Markdown cell saved its own text');
 
-  // Cells can be reordered.
-  await planCell.getByRole('button', { name: '上移', exact: true }).click();
-  await lone.locator('[data-cell-kind]').first().waitFor({ state: 'attached' });
-  await stepRow.getByText('流程运行', { exact: true }).first().waitFor({ timeout: 10_000 });
-  assert.deepEqual(doc.cells.map(cell => cell.kind), ['plan', 'md']);
   assert.ok(doc.cells.length > firstSave);
   assert.equal(sends.length, 1, 'cell edits did not send an Agent chat message');
 
-  // A cell can be put away: it leaves the flow, is kept with the entry under
-  // 收纳, and comes back into the flow when asked.
-  assert.equal(await lone.locator('details.j-StoredCells').count(), 0, 'nothing is stored at first');
-  await planCell.getByRole('button', { name: '收纳 cell', exact: true }).click();
-  await planCell.waitFor({ state: 'detached' });
-  const storedCells = lone.locator('details.j-StoredCells');
-  await storedCells.getByText('收纳的 cell(1)', { exact: true }).waitFor();
-  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['md', false], ['plan', true]]);
-  await storedCells.locator('summary').click();
-  await storedCells.getByRole('button', { name: '放入正文', exact: true }).click();
-  await planCell.waitFor();
-  await lone.locator('details.j-StoredCells').waitFor({ state: 'detached' });
-  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['md', false], ['plan', false]]);
-
-  // A Markdown cell can be put away the same way; the entry then shows its
-  // remaining cell, and the stored one is listed under its first line.
-  const putAway = lone.locator('[data-cell-kind="md"]').first();
-  await putAway.getByRole('button', { name: '收纳 cell', exact: true }).click();
-  await lone.locator('[data-cell-kind="md"]').waitFor({ state: 'detached' });
-  await storedCells.getByText('收纳的 cell(1)', { exact: true }).waitFor();
-  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['plan', false], ['md', true]]);
-  await storedCells.locator('summary').click();
-  await storedCells.getByRole('listitem').filter({ hasText: 'Markdown' }).getByText('番茄栽培', { exact: true }).waitFor();
-  await storedCells.getByRole('button', { name: '放入正文', exact: true }).click();
-  await lone.locator('[data-cell-kind="md"]').waitFor();
-  assert.deepEqual(doc.cells.map(cell => [cell.kind, Boolean(cell.stored)]), [['plan', false], ['md', false]]);
+  // The canvas menu stores either kind of card, and the drawer restores it.
+  for (const card of [planCell, mdCell]) {
+    const kind = await card.getAttribute('data-cell-kind');
+    await card.locator('.wiki-canvas-node-label').click();
+    await lone.getByRole('button', { name: '移入收纳区', exact: true }).press('Enter');
+    await card.waitFor({ state: 'detached' });
+    assert.equal(doc.cells.find(cell => cell.kind === kind).stored, true);
+    await lone.getByRole('button', { name: '收纳 (1)', exact: true }).click();
+    await lone.getByRole('button', { name: '放入画布', exact: true }).click();
+    await card.waitFor();
+    assert.equal(doc.cells.find(cell => cell.kind === kind).stored, false);
+    await lone.getByRole('button', { name: '关闭侧栏', exact: true }).click();
+  }
 
   // An image cell is created directly as an empty default cell and filled in place on double-click.
-  await lone.getByRole('button', { name: '图片', exact: true }).click();
+  await addCanvasCard('图片');
   const imageCell = lone.locator('[data-cell-kind="image"]');
   await imageCell.waitFor();
   assert.equal(await lone.getByRole('dialog').count(), 0, 'adding an image cell opens no dialog');
   assert.equal(doc.cells.at(-1).kind, 'image');
   assert.equal(doc.cells.at(-1).body.attachment_id, '');
-  await imageCell.getByText('空图片 cell，双击选择、拖拽或粘贴图片').dblclick();
-  assert.equal(await imageCell.getAttribute('data-cell-state'), 'edit', 'double-clicking opens inline image editor');
+  await imageCell.getByText('空图片卡片，双击选择、拖拽或粘贴图片').dblclick();
+  await imageCell.and(lone.locator('.is-editing')).waitFor();
   await imageCell.locator('input[type="file"]').setInputFiles({ name: 'tomato.png', mimeType: 'image/png', buffer: png });
   await imageCell.getByLabel('图片名称').waitFor();
   await imageCell.getByRole('button', { name: '保存 cell', exact: true }).click();
@@ -616,36 +623,40 @@ try {
   assert.ok(doc.cells.find(cell => cell.kind === 'image')?.body.attachment_id, 'image cell saved its attachment');
   // Double-clicking a filled image cell re-opens the inline editor instead of a preview dialog.
   await imageCell.locator('img[alt="tomato.png"]').dblclick();
-  assert.equal(await imageCell.getAttribute('data-cell-state'), 'edit', 'double-clicking a filled image enters edit mode');
+  await imageCell.and(lone.locator('.is-editing')).waitFor();
   assert.equal(await lone.getByRole('dialog').count(), 0, 'no preview dialog intercepts double-click');
   await imageCell.getByRole('button', { name: '取消', exact: true }).click();
-  assert.equal(await imageCell.getAttribute('data-cell-state'), 'command');
+  await imageCell.locator('[data-canvas-interactive="true"]').waitFor();
 
   // A quiz cell is created directly as an empty default cell, then edited in place on double-click.
   const quizzes = [
     { _id: 'q1', type: 'A1', class: '内科', question: '胃溃疡最常见的并发症？', options: [{ oid: 'A', text: 'A. 出血' }, { oid: 'B', text: 'B. 穿孔' }], answer: 'A', analysis: { discuss: '出血占首位' } },
     { _id: 'q2', type: 'X', question: '哪些是感染性疾病？', options: [{ oid: 'A', text: 'A. 结核' }, { oid: 'B', text: 'B. 骨折' }, { oid: 'C', text: 'C. 肝炎' }], answer: ['A', 'C'] },
   ];
-  await lone.getByRole('button', { name: '题目', exact: true }).click();
+  await addCanvasCard('题目');
   const quizCells = lone.locator('[data-cell-kind="quiz"]');
   await quizCells.first().waitFor();
   assert.equal(await lone.getByRole('dialog').count(), 0, 'adding a quiz cell opens no dialog');
-  await quizCells.first().getByText('空题目 cell，双击粘贴或编辑 MedQuiz JSON').dblclick();
-  assert.equal(await quizCells.first().getAttribute('data-cell-state'), 'edit', 'double-clicking opens inline quiz editor');
-  await quizCells.first().getByLabel('题目 JSON').fill('{"type":"A1"}');
-  await quizCells.first().getByRole('button', { name: '保存 cell', exact: true }).click();
-  await quizCells.first().getByRole('alert').waitFor();
-  await quizCells.first().getByLabel('题目 JSON').fill(JSON.stringify(quizzes));
-  await quizCells.first().getByRole('button', { name: '保存 cell', exact: true }).click();
-  await quizCells.nth(1).waitFor();
+  await quizCells.first().getByText('空题目卡片，双击编辑题目').dblclick();
+  await quizCells.first().and(lone.locator('.is-editing')).waitFor();
+  const quizEditor = quizCells.first();
+  await quizEditor.getByText('导入 MedQuiz 题目', { exact: true }).click();
+  await quizEditor.getByLabel('题目 JSON').fill('{"type":"A1"}');
+  await quizEditor.getByRole('button', { name: '导入题目', exact: true }).click();
+  await quizEditor.getByRole('alert').waitFor();
+  await quizEditor.getByLabel('题目 JSON').fill(JSON.stringify(quizzes));
+  await quizEditor.getByRole('button', { name: '导入题目', exact: true }).click();
+  await quizEditor.getByText('胃溃疡最常见的并发症？', { exact: true }).waitFor();
   assert.deepEqual(doc.cells.filter(cell => cell.kind === 'quiz').map(cell => cell.body._id), ['q1', 'q2'], 'one cell per question');
+  await lone.getByTitle('适配全图 (Ctrl+A)', { exact: true }).click();
+  await quizCells.nth(1).waitFor();
   const first = quizCells.first();
   // Double-clicking a filled quiz cell enters inline editing without opening a dialog.
   await first.getByText('胃溃疡最常见的并发症？').dblclick();
-  assert.equal(await first.getAttribute('data-cell-state'), 'edit');
+  await first.and(lone.locator('.is-editing')).waitFor();
   assert.equal(await lone.getByRole('dialog').count(), 0, 'editing a quiz opens no dialog');
   await first.getByRole('button', { name: '取消', exact: true }).click();
-  assert.equal(await first.getAttribute('data-cell-state'), 'command');
+  await first.locator('[data-canvas-interactive="true"]').waitFor();
   assert.equal(await first.getByRole('button', { name: '提交', exact: true }).isDisabled(), true, 'nothing to submit before choosing');
   await first.locator('[data-quiz-option="B"]').click();
   await first.getByRole('button', { name: '提交', exact: true }).click();
@@ -658,7 +669,7 @@ try {
   assert.equal(await first.locator('[data-quiz-result]').getAttribute('data-quiz-result'), 'right');
   const multi = quizCells.nth(1);
   await multi.locator('[data-quiz-option="A"]').click();
-  await multi.getByRole('button', { name: '提交', exact: true }).click();
+  await multi.getByRole('button', { name: '提交', exact: true }).press('Enter');
   assert.equal(await multi.locator('[data-quiz-result]').getAttribute('data-quiz-result'), 'wrong', 'a partial answer to a multiple-answer question is wrong');
 
   // There is no whole-document editor any more: no read/edit switch, and the
@@ -673,6 +684,9 @@ try {
   assert.equal(metaPuts.at(-1).expected_mtime, doc.mtime, 'the save quotes the mtime it read');
 
   // Properties block fields (tags, aliases) are editable inline by clicking the field value.
+  await lone.getByRole('button', { name: '属性、关联与历史', exact: true }).click();
+  const properties = lone.getByRole('button', { name: '展开或折叠词条属性', exact: true });
+  if (await properties.getAttribute('aria-expanded') === 'false') await properties.click();
   const tagsRow = lone.locator('.wiki-properties-row[data-property="tags"]');
   const aliasesRow = lone.locator('.wiki-properties-row[data-property="aliases"]');
   await tagsRow.getByRole('button', { name: '编辑标签', exact: true }).click();

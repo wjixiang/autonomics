@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, WebContentsView, dialog, ipcMain, nativeTheme, session, shell } = require("electron");
 const path = require("node:path");
 const os = require("node:os");
 const net = require("node:net");
@@ -180,10 +180,23 @@ app.whenReady().then(async () => {
   const fromWorkbench = (event) => event.sender === shellContents && event.senderFrame === shellContents.mainFrame
     && URL.parse(event.senderFrame.url)?.origin === workbench.origin;
 
+  let pendingLoad;
+  async function loadPage(address) {
+    const load = { stopped: false };
+    pendingLoad = load;
+    try {
+      await page.loadURL(address);
+    } catch (cause) {
+      if (!load.stopped && cause.code !== "ERR_ABORTED" && cause.errno !== -3) throw cause;
+    } finally {
+      if (pendingLoad === load) pendingLoad = undefined;
+    }
+  }
+
   async function openWorkbenchLink(address) {
     if (!allowedPage(address) || URL.parse(shellContents.getURL())?.origin !== workbench.origin) return;
     shellContents.send("browser:open");
-    await page.loadURL(address);
+    await loadPage(address);
   }
 
   shellContents.setWindowOpenHandler(({ url }) => {
@@ -246,7 +259,7 @@ app.whenReady().then(async () => {
     publish();
   });
   page.on("did-fail-load", (_event, code, description, _url, mainFrame) => {
-    if (!mainFrame || code === -3) return;
+    if (!mainFrame || code === -3 || pendingLoad?.stopped) return;
     error = description;
     publish();
   });
@@ -263,7 +276,7 @@ app.whenReady().then(async () => {
       { role: "copy" },
       { label, click: async () => {
         const selection = await selectedText(params.frame ?? page.mainFrame, { x: params.x, y: params.y, height: 1 });
-        if (selection && !shell.isDestroyed()) shell.send("browser:selection-opened", selection);
+        if (selection && !shellContents.isDestroyed()) shellContents.send("browser:selection-opened", selection);
       } },
     ]).popup({ window });
   });
@@ -271,6 +284,12 @@ app.whenReady().then(async () => {
   ipcMain.handle("browser:selection", (event) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser selection sender");
     return selectedText(page.focusedFrame ?? page.mainFrame);
+  });
+
+  ipcMain.on("browser:theme", (event, mode) => {
+    if (fromWorkbench(event) && ["system", "light", "dark"].includes(mode)) {
+      nativeTheme.themeSource = mode;
+    }
   });
 
   ipcMain.on("browser:bounds", (event, bounds) => {
@@ -299,17 +318,21 @@ app.whenReady().then(async () => {
       if (address !== null && !allowedPage(page.getURL())) throw new Error("Open a page before sharing.");
       await agentBrowser.share(address);
       publish();
-    } else if (action === "go") {
+    } else if (action === "go" || action === "start") {
+      if (action === "start" && (allowedPage(page.getURL()) || page.isLoadingMainFrame())) return state();
       if (typeof address !== "string" || !allowedPage(address)) {
         throw new Error("Enter an HTTP or HTTPS address outside the Autonomics service ports.");
       }
-      await page.loadURL(address);
+      await loadPage(address);
     } else if (action === "back" && page.navigationHistory.canGoBack()) {
       page.navigationHistory.goBack();
     } else if (action === "forward" && page.navigationHistory.canGoForward()) {
       page.navigationHistory.goForward();
     } else if (action === "reload" && page.getURL()) {
       page.reload();
+    } else if (action === "stop" && page.isLoading()) {
+      if (pendingLoad) pendingLoad.stopped = true;
+      page.stop();
     }
     return state();
   });
@@ -399,6 +422,7 @@ app.whenReady().then(async () => {
 
   window.on("closed", () => {
     ipcMain.removeAllListeners("browser:bounds");
+    ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
     ipcMain.removeHandler("desktop:save-file");
     ipcMain.removeHandler("desktop:open-acp-workspace-file");

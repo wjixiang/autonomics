@@ -8,6 +8,7 @@ import {
   Cpu,
   Code2,
   Database,
+  Globe,
   KeyRound,
   Palette,
   RefreshCw,
@@ -50,6 +51,7 @@ import { RemoteHostsPanel } from "./remote-hosts-panel";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { GeminiOAuthPanel } from "./gemini-oauth-panel";
 import { WikiPreferencesPanel } from "./wiki-preferences-panel";
+import { BrowserPreferencesPanel } from "./browser-preferences-panel";
 import { GroupDraft, ModelGroupsEditor } from "./model-groups";
 import { selectedGroup } from "./selection";
 import {
@@ -72,6 +74,7 @@ type SettingsTabId =
   | "external-resources"
   | "remote-hosts"
   | "appearance"
+  | "browser"
   | "monaco"
   | "wiki"
   | "models"
@@ -88,6 +91,7 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "general":
     case "external-resources":
     case "appearance":
+    case "browser":
     case "monaco":
     case "wiki":
     case "models":
@@ -834,6 +838,14 @@ export function ConfigView({
       });
     }
 
+    if (window.autonomicsBrowser) {
+      for (const [id, title, description] of [
+        ["browser-home", t("browser.home"), t("browser.homeHint")],
+        ["browser-search", t("browser.engine"), t("browser.engineHint")],
+      ]) {
+        entries.push({ id, tab: "browser", tabLabel: t("browser.title"), sectionLabel: t("browser.title"), title, description, targetId: id });
+      }
+    }
     return entries;
   }, [catalog, t]);
 
@@ -893,6 +905,12 @@ export function ConfigView({
             icon: <Code2 />,
             keywords: tabKeywords("monaco", "monaco editor options 编辑器 配置"),
           },
+          ...(window.autonomicsBrowser ? [{
+            id: "browser",
+            label: t("browser.title"),
+            icon: <Globe />,
+            keywords: tabKeywords("browser", "browser homepage start page search engine 浏览器 主页 搜索引擎"),
+          }] : []),
           {
             id: "wiki",
             label: t("config.tabs.wiki"),
@@ -1148,6 +1166,10 @@ export function ConfigView({
       )}
 
       {!searching && activeTab === "remote-hosts" && <RemoteHostsPanel />}
+
+      {!searching && activeTab === "browser" && window.autonomicsBrowser && (
+        <BrowserPreferencesPanel highlightedId={highlightedId} />
+      )}
 
       {!loading && !error && !searching && activeTab === "external-resources" && (
         <ExternalResourcesPanel highlightedId={highlightedId} />

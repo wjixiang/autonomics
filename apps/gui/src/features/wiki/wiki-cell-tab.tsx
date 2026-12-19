@@ -187,7 +187,6 @@ export function WikiCellTab({ id, onTitle }: { id: string; onTitle: (title: stri
               editingHere={Boolean(draft)}
               saving={pending}
               attachmentEntryId={attachmentEntryId}
-              singleQuiz
               onSave={saveBody}
               onSaveQuizzes={(quizzes) => saveBody(quizzes[0])}
               onCancel={cancelEdit}

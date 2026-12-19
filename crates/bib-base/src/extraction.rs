@@ -168,6 +168,7 @@ pub async fn run_extraction_parts(
             // below and the recorded `text_content` must be byte-identical
             // to what the GUI readers render, or annotation anchors drift.
             extracted.text = crate::fulltext::normalize_extracted_text(&extracted.text);
+            store_figures(storage, article_id, &mut extracted).await;
             if let Err(message) = crate::zotero_extract::store_structure(
                 storage,
                 article_id,
@@ -180,15 +181,6 @@ pub async fn run_extraction_parts(
                 record_failure(bib, article_id, &message).await;
                 return Err(message);
             }
-            // Persist figure images before recording success: the markdown
-            // is the product, so an image write failure only downgrades to
-            // a warning instead of failing the extraction. Stale figures
-            // from a previous run are NOT cleaned here — every claimable
-            // row has `text_content = NULL` (`restart_extraction` clears
-            // it), so old-vs-new diffing happens at the restart/replace/
-            // delete entry points in api-server instead.
-            store_figures(storage, article_id, &mut extracted).await;
-
             // The extracted text is the primary product: write it to its
             // canonical VFS object (`extracted/fulltext.{md|txt}`) before
             // recording success. Unlike figures this is fail-closed — a
@@ -284,6 +276,7 @@ pub async fn run_attachment_extraction_parts(
             // Same normalization contract as the article-level worker: the
             // extracted object and the recorded text stay byte-identical.
             extracted.text = crate::fulltext::normalize_extracted_text(&extracted.text);
+            store_attachment_figures(storage, article_id, attachment_key, &mut extracted).await;
             if let Err(message) = crate::zotero_extract::store_structure(
                 storage,
                 article_id,
@@ -296,7 +289,6 @@ pub async fn run_attachment_extraction_parts(
                 record_attachment_failure(bib, attachment_key, &message).await;
                 return Err(message);
             }
-            store_attachment_figures(storage, article_id, attachment_key, &mut extracted).await;
             let extracted_path =
                 extracted_attachment_object_path(article_id, attachment_key, extracted.format);
             let extracted_virtual =
@@ -350,22 +342,7 @@ pub(crate) async fn store_figures(
     article_id: &str,
     extracted: &mut ExtractedText,
 ) {
-    for image in &mut extracted.images {
-        let object = figure_object_path(article_id, &image.name);
-        let Some(virtual_path) = literature_address(&object) else {
-            tracing::warn!(article_id, name = %image.name, "figure path is not VFS-addressable");
-            continue;
-        };
-        let data = std::mem::take(&mut image.data);
-        if let Err(error) = storage.write_bytes(&virtual_path, data).await {
-            tracing::warn!(
-                article_id,
-                name = %image.name,
-                error = %error,
-                "failed to store figure image"
-            );
-        }
-    }
+    persist_figures(storage, article_id, None, extracted).await;
 }
 
 pub(crate) async fn store_attachment_figures(
@@ -374,31 +351,37 @@ pub(crate) async fn store_attachment_figures(
     attachment_key: &str,
     extracted: &mut ExtractedText,
 ) {
+    persist_figures(storage, article_id, Some(attachment_key), extracted).await;
+}
+
+async fn persist_figures(
+    storage: &LiteratureFiles,
+    article_id: &str,
+    key: Option<&str>,
+    extracted: &mut ExtractedText,
+) {
+    let mut failed = std::collections::HashSet::new();
     for image in &mut extracted.images {
-        let object = crate::stored_files::attachment_figure_object_path(
-            article_id,
-            attachment_key,
-            &image.name,
-        );
-        let Some(virtual_path) = literature_address(&object) else {
-            tracing::warn!(
-                article_id,
-                attachment_key,
-                name = %image.name,
-                "attachment figure path is not VFS-addressable"
-            );
+        let object = match key {
+            Some(key) => {
+                crate::stored_files::attachment_figure_object_path(article_id, key, &image.name)
+            }
+            None => figure_object_path(article_id, &image.name),
+        };
+        let Some(path) = literature_address(&object) else {
+            failed.insert(image.name.clone());
             continue;
         };
-        let data = std::mem::take(&mut image.data);
-        if let Err(error) = storage.write_bytes(&virtual_path, data).await {
-            tracing::warn!(
-                article_id,
-                attachment_key,
-                name = %image.name,
-                error = %error,
-                "failed to store attachment figure image"
-            );
+        if let Err(error) = storage
+            .write_bytes(&path, std::mem::take(&mut image.data))
+            .await
+        {
+            tracing::warn!(article_id, name = %image.name, %error, "failed to store figure image");
+            failed.insert(image.name.clone());
         }
+    }
+    if !failed.is_empty() {
+        crate::zotero_extract::remove_failed_figures(extracted, &failed);
     }
 }
 

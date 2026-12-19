@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("autonomicsBrowser", {
   setBounds: (bounds) => ipcRenderer.send("browser:bounds", bounds),
+  setTheme: (mode) => ipcRenderer.send("browser:theme", mode),
   command: (action, address) => ipcRenderer.invoke("browser:command", action, address),
   selection: () => ipcRenderer.invoke("browser:selection"),
   onOpen: (listener) => {

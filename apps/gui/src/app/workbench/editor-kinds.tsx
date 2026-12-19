@@ -545,18 +545,6 @@ function DataLakeEditorBody({ editor }: EditorContext) {
 // Registration + bridges
 // ---------------------------------------------------------------------------
 
-function BrowserEditorBody() {
-  const { activeAgent } = useWorkbenchRuntime();
-  const { groups } = useWorkbenchState();
-  const sessions = allGroups(groups).flatMap(([, group]) => group.editors
-    .filter((editor) => editor.kind === "acp-session")
-    .map((editor) => ({
-      id: String(editor.params.sessionId),
-      label: editorKind(editor.kind)?.title(editor) ?? String(editor.params.sessionId),
-    })));
-  return <BrowserPane activeAgent={activeAgent} sessions={sessions} />;
-}
-
 let registered = false;
 
 /** Idempotent registration; imported by the shell for side effects. */
@@ -567,7 +555,7 @@ export function registerWorkbenchEditorKinds(): void {
   registerEditorKind({
     kind: "browser",
     title: () => "Browser",
-    body: BrowserEditorBody,
+    body: BrowserPane,
     mount: "ephemeral",
     onClose: () => {
       void window.autonomicsBrowser?.command("close").catch(console.error);

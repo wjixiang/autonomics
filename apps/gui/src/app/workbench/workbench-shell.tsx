@@ -26,6 +26,7 @@ import { ContextBasketScope, parseContextMessage, serializeContext, useAgentCont
 import { SelectionAssistant } from "@/features/selection-assistant";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { useAgentContextBinding } from "./agent-context-binding";
@@ -198,6 +199,8 @@ function AgentWorkspaceHost({
 
 export function WorkbenchShell({ runtime }: { runtime: AgentRuntime }) {
   const { t, i18n } = useTranslation("workbench");
+  const { mode } = useTheme();
+  useEffect(() => window.autonomicsBrowser?.setTheme?.(mode), [mode]);
   const state = useWorkbenchState();
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;

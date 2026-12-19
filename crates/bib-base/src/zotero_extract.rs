@@ -1,5 +1,5 @@
-//! Process boundary for Zotero's unmodified AGPL document-worker/SDT pipeline.
-//! The JavaScript host and models live in `tools/zotero-extractor`, separately
+//! SDT extraction, quote anchoring, and persistence.
+//! The default JavaScript host and models live in `tools/zotero-extractor`, separately
 //! licensed and pinned to upstream commits. PDF bytes travel over stdin; no
 //! uploaded path or filename is interpreted as a command argument.
 //!
@@ -25,6 +25,8 @@ use crate::stored_files::{
     attachment_figure_object_path, figure_object_path, sanitize_figure_name,
 };
 use crate::{Error, ExtractedText, Result, TextExtractor};
+
+mod native;
 
 const MAX_OUTPUT: u64 = 128 * 1024 * 1024;
 const MAX_DIAGNOSTICS: u64 = 256 * 1024;
@@ -95,6 +97,22 @@ fn decode_output_images(images: Vec<OutputImage>) -> Vec<ExtractedImage> {
 }
 
 impl ZoteroExtractor {
+    /// Extract a PDF through the Rust backend regardless of runtime configuration.
+    pub async fn extract_native(bytes: Vec<u8>) -> Result<ExtractedText> {
+        // The blocking worker keeps its permit even if its caller is dropped.
+        static RUNNERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let permit = RUNNERS
+            .acquire()
+            .await
+            .map_err(|error| Error::Unknown(error.to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            native::extract(bytes)
+        })
+        .await
+        .map_err(|error| Error::Unknown(format!("Rust PDF worker failed: {error}")))?
+    }
+
     fn entrypoint() -> PathBuf {
         if let Some(path) = std::env::var_os("ZOTERO_EXTRACTOR_PATH") {
             return PathBuf::from(path);
@@ -150,6 +168,9 @@ pub(crate) async fn anchor_pdf_quote(
             "PDF source map is stale; re-extract the attachment before retrying".into(),
         ));
     }
+    if native::is_native(&cache.structure) {
+        return native::anchor(&cache.structure, quote);
+    }
     let script = ZoteroExtractor::entrypoint().with_file_name("anchor.mjs");
     let bundled_node = script.with_file_name("node");
     let node = std::env::var_os("ZOTERO_NODE").unwrap_or_else(|| {
@@ -200,12 +221,19 @@ pub(crate) async fn anchor_pdf_quote(
 #[async_trait]
 impl TextExtractor for ZoteroExtractor {
     fn name(&self) -> &'static str {
-        "zotero-sdt"
+        if native::enabled() {
+            native::NAME
+        } else {
+            "zotero-sdt"
+        }
     }
 
     async fn extract(&self, content: &[u8], format: FileFormat) -> Result<ExtractedText> {
         if format != FileFormat::Pdf {
             return Err(Error::Unknown("Zotero SDT extraction expects a PDF".into()));
+        }
+        if native::enabled() {
+            return Self::extract_native(content.to_vec()).await;
         }
         let entrypoint = Self::entrypoint();
         let bundled_node = entrypoint.parent().map(|parent| parent.join("node"));
@@ -299,14 +327,80 @@ impl TextExtractor for ZoteroExtractor {
                 "Zotero returned an invalid SDT document".into(),
             ));
         }
+        let images = decode_output_images(result.images);
+        let mut text = result.text;
+        append_figure_index(&mut text, &result.structure, &images);
         Ok(ExtractedText {
-            text: result.text,
+            text,
             format: TextFormat::Plain,
             extractor: self.name(),
-            images: decode_output_images(result.images),
+            images,
             structure: Some(result.structure),
         })
     }
+}
+
+// Zotero's plain projection omits image blocks. Keep the upstream text intact
+// and append a page-indexed list of the payloads that survived decoding.
+fn append_figure_index(text: &mut String, node: &Value, images: &[ExtractedImage]) {
+    if images.is_empty() {
+        return;
+    }
+    if node["type"] == "image"
+        && let Some(name) = node["imageRef"].as_str()
+        && images.iter().any(|image| image.name == name)
+        && let Some(page) = node["anchor"]["pageRects"][0][0].as_u64()
+        && let Some(number) = page.checked_add(1)
+    {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&format!("![PDF page {number}](images/{name})"));
+    }
+    if let Some(children) = node["content"].as_array() {
+        for child in children {
+            append_figure_index(text, child, images);
+        }
+    }
+}
+
+pub(crate) fn remove_failed_figures(
+    extracted: &mut ExtractedText,
+    failed: &std::collections::HashSet<String>,
+) {
+    fn prune(node: &mut Value, failed: &std::collections::HashSet<String>) {
+        if node["type"] == "image"
+            && node["imageRef"]
+                .as_str()
+                .is_some_and(|name| failed.contains(name))
+            && let Some(map) = node.as_object_mut()
+        {
+            map.remove("imageRef");
+        }
+        if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+            for child in children {
+                prune(child, failed);
+            }
+        }
+    }
+    if let Some(structure) = extracted.structure.as_mut() {
+        prune(structure, failed);
+        extracted.text = extracted
+            .text
+            .split("\n\n")
+            .filter(|paragraph| {
+                !paragraph.starts_with("![PDF page ")
+                    || !paragraph
+                        .split_once("](images/")
+                        .and_then(|(_, tail)| tail.strip_suffix(')'))
+                        .is_some_and(|name| failed.contains(name))
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    extracted
+        .images
+        .retain(|image| !failed.contains(&image.name));
 }
 
 /// Collect the `imageRef` names a Zotero SDT structure carries, deduplicated,
@@ -356,6 +450,12 @@ pub struct StructuredCache {
 
 impl StructuredCache {
     pub fn matches(&self, fulltext: &bib_types::FullText) -> bool {
+        let supported_processor = Some(15)
+            == self
+                .structure
+                .pointer("/metadata/processor/version")
+                .and_then(Value::as_u64)
+            || native::is_native(&self.structure);
         self.file_path == fulltext.file_path
             && self.file_hash == fulltext.file_hash
             && self.structure.get("schemaVersion").and_then(Value::as_str) == Some("1.2.0")
@@ -364,11 +464,7 @@ impl StructuredCache {
                 .structure
                 .pointer("/catalog/pages")
                 .is_some_and(Value::is_array)
-            && self
-                .structure
-                .pointer("/metadata/processor/version")
-                .and_then(Value::as_u64)
-                == Some(15)
+            && supported_processor
             && self
                 .structure
                 .pointer("/metadata/processor/type")
@@ -518,15 +614,6 @@ pub async fn structured_fulltext(
             "PDF changed during extraction; reopen Reading Mode".into(),
         ));
     }
-    store_structure(
-        storage,
-        article_id,
-        key.as_deref(),
-        &fulltext,
-        extracted.structure.as_ref(),
-    )
-    .await
-    .map_err(Error::Unknown)?;
     // The sidecar's imageRef nodes point at VFS figure objects — persist the
     // rendered PNGs next to it (best-effort, same as the pipeline worker).
     match key.as_deref() {
@@ -536,6 +623,15 @@ pub async fn structured_fulltext(
         }
         None => crate::extraction::store_figures(storage, article_id, &mut extracted).await,
     }
+    store_structure(
+        storage,
+        article_id,
+        key.as_deref(),
+        &fulltext,
+        extracted.structure.as_ref(),
+    )
+    .await
+    .map_err(Error::Unknown)?;
     // Upgrade the old flattened fulltext projection without clearing it first.
     // A background extraction already in flight owns its own status transition.
     if current.extract_status != Some(bib_types::ExtractStatus::Running)
@@ -629,6 +725,7 @@ mod tests {
             .collect();
         assert!(!image_blocks.is_empty(), "image blocks carry imageRef");
         for name in &image_blocks {
+            assert!(result.text.contains(&format!("](images/{name})")));
             assert!(name.starts_with("z-"), "host names figures z-<hash>.png");
             assert!(
                 result.images.iter().any(|image| &image.name == name),

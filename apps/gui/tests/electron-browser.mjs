@@ -32,6 +32,7 @@ const gateway = await serve(async (request, response) => {
     }));
     if (pathname === "/api/v1/wiki/entries") return response.end('{"entries":[]}');
     if (pathname === "/api/v1/wiki/tasks") return response.end('{"tasks":[]}');
+    if (pathname === "/api/v1/model-config") return response.end('{"providers":[],"models":[],"groups":[]}');
     if (pathname === "/api/v1/acp/sessions" || pathname === "/api/v1/acp/harnesses" ||
       pathname === "/api/v1/acp/workspaces" || pathname === "/api/v1/acp/presets") return response.end("[]");
     if (pathname === "/api/v1/acp/usage") return response.end(JSON.stringify({
@@ -65,6 +66,7 @@ const gateway = await serve(async (request, response) => {
   }
 });
 const fixture = await serve((request, response) => {
+  if (request.url === "/slow") return;
   response.writeHead(200, { "Content-Type": "text/html" });
   response.end(request.url === "/second"
     ? "<title>Second fixture</title><h1>Second page</h1>"
@@ -76,6 +78,7 @@ try {
   app = await _electron.launch({
     args: [`--user-data-dir=${join(stateDir, "profile")}`, "electron/main.cjs"],
     chromiumSandbox: true,
+    colorScheme: null,
     env: {
       ...process.env,
       AUTONOMICS_STATE_DIR: stateDir,
@@ -88,6 +91,14 @@ try {
   shell.setDefaultTimeout(15000);
   shell.on("pageerror", error => console.error(error));
   await shell.locator("main[data-workbench]").waitFor();
+  await shell.locator("nav").first().getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = shell.locator("[data-settings-shell]");
+  await settings.getByRole("tab", { name: "Browser", exact: true }).click();
+  await settings.getByRole("textbox", { name: "Startup page" }).fill(fixture.origin);
+  await settings.getByRole("combobox", { name: "Search engine" }).click();
+  await shell.getByRole("option", { name: "DuckDuckGo", exact: true }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await shell.getByText("Browser settings saved", { exact: true }).waitFor();
   assert.equal(await shell.locator('link[rel="icon"]').getAttribute("href"), "/icons/autonomics.svg");
   await shell.evaluate(async () => {
     const icon = new Image();
@@ -124,7 +135,37 @@ try {
   await shell.getByRole("link", { name: "Open fixture in same tab" }).click();
   await shell.getByLabel("First fixture").waitFor();
   assert.equal(new URL(shell.url()).origin, gateway.origin);
-  await app.evaluate(async ({ BrowserWindow }) => {
+  const expectBrowserTheme = async (mode) => {
+    await app.evaluate(async ({ BrowserWindow, nativeTheme }, expected) => {
+      const contents = BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents;
+      const deadline = Date.now() + 5000;
+      let dark;
+      while (Date.now() < deadline) {
+        dark = await contents.executeJavaScript('matchMedia("(prefers-color-scheme: dark)").matches');
+        if (nativeTheme.themeSource === expected && dark === nativeTheme.shouldUseDarkColors) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw new Error(`Browser theme did not synchronize to ${expected} (source: ${nativeTheme.themeSource}, native dark: ${nativeTheme.shouldUseDarkColors}, guest dark: ${dark})`);
+    }, mode);
+  };
+  await expectBrowserTheme("dark");
+  await shell.getByRole("button", { name: /Color theme: Dark theme/ }).click();
+  await expectBrowserTheme("system");
+  await shell.getByRole("button", { name: /Color theme: Follow system/ }).click();
+  await expectBrowserTheme("light");
+  const reload = shell.getByRole("button", { name: "Reload", exact: true });
+  const reloadBounds = await reload.boundingBox();
+  const address = shell.getByRole("textbox", { name: "Address" });
+  await address.fill(fixture.origin + "/slow");
+  await address.press("Enter");
+  const stop = shell.getByRole("button", { name: "Stop loading", exact: true });
+  await stop.waitFor();
+  assert.deepEqual(await stop.boundingBox(), reloadBounds);
+  await stop.click();
+  await reload.waitFor();
+  await shell.getByLabel("First fixture").waitFor();
+  assert.deepEqual(await shell.locator('section[aria-label="Browser"] [role="alert"]').allTextContents(), []);
+  await app.evaluate(async ({ BrowserWindow, Menu }) => {
     const contents = BrowserWindow.getAllWindows()[0].contentView.children.at(-1).webContents;
     await contents.executeJavaScript(`(() => {
       const node = document.querySelector("#passage").firstChild;
@@ -134,8 +175,18 @@ try {
       window.getSelection().removeAllRanges();
       window.getSelection().addRange(range);
     })()`);
+    const popup = Menu.prototype.popup;
+    let ask;
+    Menu.prototype.popup = function () {
+      ask = this.items.find(item => /Ask about page selection|询问网页选区/.test(item.label));
+    };
+    try {
+      contents.emit("context-menu", {}, { selectionText: "fixture text", isEditable: false, x: 25, y: 15 });
+    } finally {
+      Menu.prototype.popup = popup;
+    }
+    await ask.click();
   });
-  await shell.getByRole("button", { name: /Ask about page selection|询问网页选区/ }).click();
   const assistant = shell.getByRole("dialog", { name: /Selection assistant|选区助手/ });
   await assistant.getByRole("textbox", { name: /Selection instruction|选区指令/ }).waitFor();
   await assistant.locator("summary").first().click();
@@ -147,8 +198,7 @@ try {
   await shell.locator("[data-selection-preview] img").waitFor();
   await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
   await assistant.waitFor({ state: "hidden" });
-  await shell.getByRole("button", { name: `Share with ${agent}` }).click();
-  await shell.getByText(`Shared with ${agent}`).waitFor();
+  await shell.evaluate(recipient => window.autonomicsBrowser.command("share", recipient), agent);
 
   const descriptor = join(stateDir, "electron-browser.json");
   const { port, token: bridgeToken } = JSON.parse(await readFile(descriptor, "utf8"));
@@ -187,8 +237,7 @@ try {
   assert.equal(await shell.evaluate(() =>
     window.autonomicsDesktop.saveFile("export.txt", new TextEncoder().encode("desktop export"))), destination);
   assert.equal(await readFile(destination, "utf8"), "desktop export");
-  await shell.getByRole("button", { name: "Stop sharing" }).click();
-  await shell.getByText("Agent access off").waitFor();
+  await shell.evaluate(() => window.autonomicsBrowser.command("share", null));
   assert.equal((await action({ action: "read" })).status, 403);
   await assert.rejects(readFile(descriptor), { code: "ENOENT" });
   const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
@@ -201,11 +250,14 @@ try {
   await shell.getByRole("textbox", { name: "Address" }).waitFor({ state: "detached" });
   assert.equal((await action({ action: "read" })).status, 403);
   assert.equal((await action({ action: "read" }, acp)).status, 403);
+  await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
+  await shell.getByLabel("First fixture").waitFor();
   console.log("Electron browser: selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
 } finally {
   await app?.close();
   gateway.server.close();
   gateway.server.closeAllConnections();
   fixture.server.close();
+  fixture.server.closeAllConnections();
   await rm(stateDir, { recursive: true, force: true });
 }

@@ -51,6 +51,17 @@
       "storage": "无法在此浏览器中保存设置。"
     }
   },
+  "browser": {
+    "title": "内置浏览器",
+    "home": "启动页",
+    "homeHint": "浏览器未加载网页时打开此地址。留空则显示空白页。",
+    "engine": "搜索引擎",
+    "engineHint": "在地址栏输入搜索词时使用此搜索引擎。",
+    "invalidHome": "请输入有效的 HTTP 或 HTTPS 地址。",
+    "save": "保存",
+    "saved": "浏览器设置已保存",
+    "saveFailed": "无法保存浏览器设置"
+  },
   "config": {
     "title": "配置",
     "subtitle": "管理模型、外部 ACP Harness、agent 行为与应用偏好。",

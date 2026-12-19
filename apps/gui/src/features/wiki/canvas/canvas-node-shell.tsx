@@ -572,6 +572,7 @@ export function CanvasNodeShell({
                 readonly={readonly}
                 isPanning={maximized ? false : isPanning}
                 onRequestPan={maximized ? undefined : onRequestPan}
+                onUnfocusedPointerDown={(event) => onPointerDownNode(event, cell)}
                 onRequestEdit={() => onRequestEdit(cell)}
                 className={`wiki-canvas-node-content ${fixedHeight ? "is-fixed-height" : ""} ${
                   maximized &&
@@ -588,16 +589,7 @@ export function CanvasNodeShell({
                 {children}
               </CanvasCellBoundary>
             )}
-            {/* Sibling shield intercepts pointer/drag/select until the card is focused */}
-            {!interactive && (
-              <div
-                className="wiki-canvas-content-blocker"
-                onMouseDown={(e) => e.preventDefault()}
-                onDragStart={(e) => e.preventDefault()}
-                onPointerDown={(e) => onPointerDownNode(e, cell)}
-                onDoubleClick={handleShellDoubleClick}
-              />
-            )}
+
           </>
         )}
       </div>

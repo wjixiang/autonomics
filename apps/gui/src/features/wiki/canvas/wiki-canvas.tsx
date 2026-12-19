@@ -2588,6 +2588,7 @@ export function WikiCanvas({
           saving={saving}
           attachmentEntryId={entry.id}
           isFullscreen={isFullscreen}
+          allowQuizImport
           onSave={(body) => updateCellBody(cell.id, body)}
           onSaveQuizzes={(quizzes) => saveQuizzes(cell.id, quizzes)}
           onCancel={closeEdit}

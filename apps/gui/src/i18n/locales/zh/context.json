@@ -54,6 +54,11 @@
     "remove": "移除",
     "selection": "选中文本"
   },
+  "browser": {
+    "addressPlaceholder": "搜索或输入网址",
+    "reload": "刷新",
+    "stopLoading": "停止加载"
+  },
   "assistant": {
     "rewriteBackend": "改写方式",
     "rewriteViaAcp": "受限 ACP",

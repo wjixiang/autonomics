@@ -168,6 +168,10 @@ const structuredCells = [
   { id: "cell-image", title: "Standalone image editor", kind: "image", position: 0, markdown: "",
     body: { entry_id: "", attachment_id: "", filename: "" } },
 ];
+let canvasQuizzes = [{
+  id: "canvas-quiz", kind: "quiz", position: 0, body: null,
+  layout: { x: 40, y: 80, width: 480 },
+}];
 const cellReferences = [];
 
 const bibSearchRequests = [];
@@ -300,6 +304,14 @@ try {
         return matchesText && matchesTags;
       }).map((entry) => ({ entry_id: entry.id, score: 1.0 }));
       return route.fulfill({ json: { results: hits } });
+    }
+    if (path === "/wiki/entries/wiki-1/cells") {
+      const entry = WIKI_ENTRIES[0];
+      if (route.request().method() === "PUT") {
+        canvasQuizzes = route.request().postDataJSON().cells.map((cell, position) => ({ ...cell, position }));
+        entry.mtime += 1;
+      }
+      return route.fulfill({ json: { id: entry.id, mtime: entry.mtime, cells: canvasQuizzes, edges: [] } });
     }
     if (path.startsWith("/wiki/entries/") && path.endsWith("/cells")) {
       const id = path.split("/")[3];
@@ -744,6 +756,27 @@ try {
   await page.getByText("Edited standalone cell.", { exact: true }).waitFor();
   await references.getByRole("button", { name: WIKI_ENTRIES[0].title, exact: true }).click();
   await page.getByRole("tab", { name: new RegExp(WIKI_ENTRIES[0].title) }).waitFor();
+
+  const canvasQuiz = page.locator('[data-cell-id="canvas-quiz"]');
+  await canvasQuiz.locator(".wiki-canvas-node-label").dblclick();
+  await canvasQuiz.getByLabel("题干", { exact: true }).fill("Canvas form question");
+  await canvasQuiz.getByRole("button", { name: "添加选项", exact: true }).click();
+  await canvasQuiz.getByLabel("选项 1 内容").fill("First option");
+  await canvasQuiz.getByLabel("正确答案").selectOption("A");
+  assert.equal(await canvasQuiz.getByLabel("题目 JSON").isVisible(), false);
+  await canvasQuiz.getByRole("button", { name: "保存 cell", exact: true }).press("Enter");
+  await canvasQuiz.getByText("Canvas form question", { exact: true }).waitFor();
+  assert.equal(canvasQuizzes[0].body.answer, "A");
+
+  await canvasQuiz.locator(".wiki-canvas-node-label").dblclick();
+  await canvasQuiz.getByText("导入 MedQuiz 题目", { exact: true }).press("Enter");
+  await canvasQuiz.getByLabel("题目 JSON").fill(JSON.stringify([
+    { ...canvasQuizzes[0].body, question: "Imported first question" },
+    { ...canvasQuizzes[0].body, _id: "imported-second", question: "Imported second question" },
+  ]));
+  await canvasQuiz.getByRole("button", { name: "导入题目", exact: true }).press("Enter");
+  await canvasQuiz.getByText("Imported first question", { exact: true }).waitFor();
+  assert.equal(canvasQuizzes[1].body.question, "Imported second question");
 
   for (const [cell, field, value] of [
     [structuredCells[0], "步骤 1", "Updated first step"],

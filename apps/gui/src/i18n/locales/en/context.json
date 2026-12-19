@@ -54,6 +54,11 @@
     "remove": "Remove",
     "selection": "Selected text"
   },
+  "browser": {
+    "addressPlaceholder": "Search or enter an address",
+    "reload": "Reload",
+    "stopLoading": "Stop loading"
+  },
   "assistant": {
     "rewriteBackend": "Rewrite backend",
     "rewriteViaAcp": "Restricted ACP",

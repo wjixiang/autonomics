@@ -1,0 +1,74 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 4 0 R >> /XObject << /Plot 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /XObject /Subtype /Form /BBox [-2 -2 185 85] /Length 157 >>
+stream
+0 G 0.7 w 0 0 m 180 0 l 0 0 m 0 76 l S
+0.1 0.4 0.8 rg 12 0 28 32 re 52 0 28 52 re 92 0 28 40 re 132 0 28 61 re f
+1 0 0 RG 2 w 12 28 m 70 82 120 15 170 69 c S
+endstream
+endobj
+6 0 obj
+<<  /Length 729 >>
+stream
+BT /F1 10 Tf 48 738 Td (Left column body before the figure.) Tj ET
+BT /F1 10 Tf 320 738 Td (Right column body before the figure.) Tj ET
+q 1 0 0 1 52 554 cm /Plot Do Q
+q 1 0 0 1 342 554 cm /Plot Do Q
+q 1 0 0 1 52 434 cm /Plot Do Q
+q 1 0 0 1 342 434 cm /Plot Do Q
+BT /F1 10 Tf 52 646 Td (\(a\)) Tj ET
+BT /F1 10 Tf 342 646 Td (\(b\)) Tj ET
+BT /F1 10 Tf 52 526 Td (\(c\)) Tj ET
+BT /F1 10 Tf 342 526 Td (\(d\)) Tj ET
+BT /F1 10 Tf 52 405 Td (Figure 1. Combined vector plots span both columns and share one caption across the page.) Tj ET
+BT /F1 10 Tf 52 392 Td (Each panel uses a common scale.) Tj ET
+BT /F1 10 Tf 52 348 Td (Left column body after the figure.) Tj ET
+BT /F1 10 Tf 320 348 Td (Right column body after the figure.) Tj ET
+
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F1 4 0 R >> /XObject << /Plot 5 0 R >> >> >>
+endobj
+8 0 obj
+<<  /Length 412 >>
+stream
+q 1 0 0 1 52 560 cm /Plot Do Q
+q 1 0 0 1 342 560 cm /Plot Do Q
+BT /F1 10 Tf 52 533 Td (Fig. 2: Left experiment) Tj ET
+BT /F1 10 Tf 342 533 Td (Fig. 3: Right experiment) Tj ET
+BT /F1 10 Tf 52 454 Td (Table 1. Numbers with decorative rules) Tj ET
+0 G 52 440 m 238 440 l S 52 414 m 238 414 l S 52 388 m 238 388 l S
+BT /F1 10 Tf 58 426 Td (A               23) Tj ET
+BT /F1 10 Tf 58 400 Td (B               42) Tj ET
+
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000274 00000 n 
+0000000344 00000 n 
+0000000603 00000 n 
+0000001384 00000 n 
+0000001537 00000 n 
+trailer
+<< /Root 1 0 R /Size 9 >>
+startxref
+2001
+%%EOF

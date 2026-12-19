@@ -994,6 +994,8 @@ struct GetArticleResult {
     /// (`fulltext.md` / `fulltext.txt`). Present only when the file exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     extracted_text_path: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    figure_refs: Vec<String>,
     /// The uploaded original (`pdf`/`html`/`txt`) the extraction came
     /// from. Same object as `fulltext_path` when there is no separate
     /// extraction.
@@ -1047,6 +1049,7 @@ impl GetArticleResult {
             fulltext_path: None,
             pdf_path: None,
             extracted_text_path: None,
+            figure_refs: Vec::new(),
             fulltext_original_path: None,
             fulltext_format: None,
             fulltext_hash: None,
@@ -1078,6 +1081,7 @@ impl GetArticleResult {
                   tools — there is no dedicated reader: \
                   • `extracted_text_path` — host path of the ready-to-read \
                   `fulltext.md`/`fulltext.txt`. Prefer this; do not re-extract. \
+                  • `figure_refs` — available images to pass to `bib_read_figure` with the article ID. \
                   • `pdf_path` — host path of the original (PDF, or the \
                   HTML/TXT that was stored). \
                   Both are present only when the file exists on disk. Without \
@@ -1279,6 +1283,10 @@ impl BibGetArticleTool {
             fulltext_path,
             pdf_path,
             extracted_text_path,
+            figure_refs: match (self.storage.as_deref(), fulltext.as_ref()) {
+                (Some(storage), Some(ft)) => available_figure_refs(storage, ft).await,
+                _ => Vec::new(),
+            },
             fulltext_original_path,
             fulltext_format,
             fulltext_hash,
@@ -1832,28 +1840,67 @@ impl ToolFunction for BibExportTool {
 /// object from flooding a request.
 const MAX_TOOL_FIGURE_BYTES: usize = 10 * 1024 * 1024;
 
+fn figure_address(ft: &bib_types::FullText, name: &str) -> Option<String> {
+    let object = match ft.attachment_key.as_deref() {
+        Some(key) => crate::stored_files::attachment_figure_object_path(&ft.article_id, key, name),
+        None => crate::stored_files::figure_object_path(&ft.article_id, name),
+    };
+    crate::stored_files::literature_address(&object)
+}
+
+async fn structured_figure_names(
+    storage: &LiteratureFiles,
+    ft: &bib_types::FullText,
+) -> Vec<String> {
+    if ft.file_format != bib_types::FileFormat::Pdf {
+        return Vec::new();
+    }
+    let object =
+        crate::stored_files::structured_object_path(&ft.article_id, ft.attachment_key.as_deref());
+    let Some(path) = crate::stored_files::literature_address(&object) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = crate::extraction::read_full(storage, &path).await else {
+        return Vec::new();
+    };
+    let Ok(cache) = serde_json::from_slice::<crate::zotero_extract::StructuredCache>(&bytes) else {
+        return Vec::new();
+    };
+    if !cache.matches(ft) {
+        return Vec::new();
+    }
+    crate::zotero_extract::scan_structure_image_refs(&cache.structure)
+}
+
+async fn available_figure_refs(storage: &LiteratureFiles, ft: &bib_types::FullText) -> Vec<String> {
+    let names = if ft.text_format == Some(TextFormat::Markdown) {
+        crate::scan_image_refs(ft.text_content.as_deref().unwrap_or_default())
+    } else {
+        structured_figure_names(storage, ft).await
+    };
+    let mut refs = Vec::new();
+    for name in names.into_iter().take(crate::extract::MAX_EXTRACTED_IMAGES) {
+        if let Some(path) = figure_address(ft, &name)
+            && let Ok(size) = storage.content_length(&path).await
+            && size > 0
+            && size <= MAX_TOOL_FIGURE_BYTES as u64
+        {
+            refs.push(format!("images/{name}"));
+        }
+    }
+    refs
+}
+
 #[tool(
     name = "bib_read_figure",
-    description = "Read one figure image from an article's markdown full text and return it \
-                  as an image block, for use with vision-capable models. \
-                  \
-                  Figure names appear inside the article's markdown full-text \
-                  file (see its `extracted_text_path` from `bib_get_article`, \
-                  read with your own file tools) as `images/<name>.jpg` references — \
-                  pass either the bare name or the `images/`-prefixed \
-                  form copied verbatim from the markdown. \
-                  \
-                  Only markdown extractions (layout-aware) carry figures; \
-                  plain-text extractions have none. \
-                  \
-                  **Examples**: \
-                  • figure=\"images/3a1f02c9.jpg\" — copied from the markdown \
-                  • figure=\"3a1f02c9.jpg\" — bare name, same object"
+    description = "Read one stored PDF or Markdown figure as an image block. Use the article ID \
+                  and a figure_refs entry from bib_get_article, or copy images/<name>.png \
+                  from the extracted text. A bare file name also works."
 )]
 pub struct BibReadFigureInput {
     #[desc = "Article ID whose full text references the figure"]
     pub article_id: String,
-    #[desc = "Figure file name — bare (\"abc.jpg\") or images/-prefixed, as it appears in the markdown"]
+    #[desc = "Figure file name — bare (\"abc.jpg\") or images/-prefixed, as listed in figure_refs"]
     pub figure: String,
 }
 
@@ -1884,13 +1931,6 @@ impl ToolFunction for BibReadFigureTool {
                 )
                 .into(),
             })?;
-        if fulltext.text_format != Some(TextFormat::Markdown) {
-            return Err(ToolError::ExecutionFailed {
-                source: "this article's full text was not extracted as markdown, so it has no \
-                         figures (only layout-aware markdown extractions carry them)"
-                    .into(),
-            });
-        }
         let name =
             crate::stored_files::sanitize_figure_name(input.figure.trim()).ok_or_else(|| {
                 ToolError::ExecutionFailed {
@@ -1919,22 +1959,23 @@ impl ToolFunction for BibReadFigureTool {
             .ok_or_else(|| ToolError::ExecutionFailed {
                 source: "bibliography file storage is not configured in this host".into(),
             })?;
-        let object = match fulltext.attachment_key.as_deref() {
-            Some(key) => {
-                crate::stored_files::attachment_figure_object_path(&fulltext.article_id, key, &name)
-            }
-            None => crate::stored_files::figure_object_path(&fulltext.article_id, &name),
-        };
-        let path = crate::stored_files::literature_address(&object).ok_or_else(|| {
-            ToolError::ExecutionFailed {
-                source: "figure object path is not a stored-file address".into(),
-            }
+        if fulltext.text_format != Some(TextFormat::Markdown)
+            && !structured_figure_names(storage, &fulltext)
+                .await
+                .contains(&name)
+        {
+            return Err(ToolError::ExecutionFailed {
+                source: "figure is absent from the current PDF structure or markdown extraction; check bib_get_article figure_refs".into(),
+            });
+        }
+        let path = figure_address(&fulltext, &name).ok_or_else(|| ToolError::ExecutionFailed {
+            source: "figure object path is not a stored-file address".into(),
         })?;
         let length = storage.content_length(&path).await.map_err(|error| {
             if error.is_not_found() {
                 ToolError::ExecutionFailed {
                     source: format!(
-                        "figure '{name}' not found — copy the exact name from the markdown's \
+                        "figure '{name}' not found — copy the exact name from bib_get_article figure_refs or \
                          images/ references (read the extracted_text_path file with your file tools)"
                     )
                     .into(),
@@ -3286,6 +3327,63 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(result.content, ToolResultContent::Blocks(_)));
+    }
+
+    #[tokio::test]
+    async fn agent_discovers_and_reads_only_stored_figures_from_current_pdf() {
+        let (reader, bib, storage) = figure_tool_with_seeded_storage().await;
+        let id = "doi:10.1/figure-tool";
+        bib.record_extraction_success(
+            id,
+            "Existing plain PDF text",
+            TextFormat::Plain,
+            "zotero-sdt",
+        )
+        .await
+        .unwrap();
+        let ft = bib.get_fulltext(id).await.unwrap().unwrap();
+        let getter = BibGetArticleTool {
+            bib,
+            storage: Some(storage.clone()),
+        };
+        let mut document = serde_json::json!({
+            "schemaVersion": "1.2.0",
+            "metadata": {"processor": {"type": "pdf", "version": 15}},
+            "catalog": {"pages": []},
+            "content": [
+                {"type": "image", "imageRef": "aaa.jpg"},
+                {"type": "image", "imageRef": "missing.png"}
+            ]
+        });
+        for version in [15, 10001, 999] {
+            document["metadata"]["processor"]["version"] = version.into();
+            crate::zotero_extract::store_structure(
+                &storage,
+                id,
+                ft.attachment_key.as_deref(),
+                &ft,
+                Some(&document),
+            )
+            .await
+            .unwrap();
+            let article = getter.get_one(id).await;
+            let result = reader
+                .run(BibReadFigureInput {
+                    article_id: id.into(),
+                    figure: "images/aaa.jpg".into(),
+                })
+                .await;
+            if version == 999 {
+                assert!(article.figure_refs.is_empty());
+                assert!(result.is_err());
+            } else {
+                assert_eq!(article.figure_refs, ["images/aaa.jpg"]);
+                assert!(
+                    matches!(result.unwrap().content, ToolResultContent::Blocks(blocks)
+                    if matches!(blocks.last(), Some(ToolResultBlock::Image { .. })))
+                );
+            }
+        }
     }
 
     #[tokio::test]

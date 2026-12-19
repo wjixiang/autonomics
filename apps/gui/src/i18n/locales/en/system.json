@@ -51,6 +51,17 @@
       "storage": "Could not save settings in this browser."
     }
   },
+  "browser": {
+    "title": "Browser",
+    "home": "Startup page",
+    "homeHint": "Opens when the browser starts without a page. Leave blank to start with an empty tab.",
+    "engine": "Search engine",
+    "engineHint": "Used when you enter search terms in the address bar.",
+    "invalidHome": "Enter a valid HTTP or HTTPS address.",
+    "save": "Save",
+    "saved": "Browser settings saved",
+    "saveFailed": "Could not save browser settings"
+  },
   "config": {
     "title": "Configuration",
     "subtitle": "Manage models, external ACP harnesses, agent behavior, and application preferences.",

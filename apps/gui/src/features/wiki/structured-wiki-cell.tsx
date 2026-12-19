@@ -38,13 +38,13 @@ function GroupLabelEditor({ cell, saving, onSave, onCancel }: EditorActions) {
 }
 
 export function StructuredWikiCell({
-  cell, editingHere, saving, attachmentEntryId, isFullscreen = false, singleQuiz = false,
+  cell, editingHere, saving, attachmentEntryId, isFullscreen = false, allowQuizImport = false,
   onSave, onSaveQuizzes, onCancel, onStartEdit, onOpenEntry, onMissingLink,
 }: EditorActions & {
   editingHere: boolean;
   attachmentEntryId: string;
   isFullscreen?: boolean;
-  singleQuiz?: boolean;
+  allowQuizImport?: boolean;
   onSaveQuizzes: (quizzes: Quiz[]) => Promise<boolean>;
   onStartEdit: () => void;
   onOpenEntry: (id: string, newTab: boolean) => void;
@@ -106,7 +106,7 @@ export function StructuredWikiCell({
         <QuizCellEditor
           key={cell.id}
           initialQuiz={quiz}
-          single={singleQuiz}
+          allowImport={allowQuizImport}
           saving={saving}
           onCancel={onCancel}
           onSave={onSaveQuizzes}
@@ -116,7 +116,7 @@ export function StructuredWikiCell({
     return quiz ? (
       <QuizView key={cell.id} quiz={quiz} />
     ) : (
-      <p className="m-0 text-sm text-muted-foreground">{singleQuiz ? "空题目卡片" : "空题目卡片，双击粘贴或编辑 MedQuiz JSON"}</p>
+      <p className="m-0 text-sm text-muted-foreground">空题目卡片，双击编辑题目</p>
     );
   }
   if (cell.kind === "image") {
