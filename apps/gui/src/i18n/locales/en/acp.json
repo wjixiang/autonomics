@@ -464,7 +464,7 @@
       "bundledVersion": "Bundled version {{version}}",
       "notInstalled": "none",
       "harnesses": "Enabled for harnesses",
-      "noHarnesses": "Add or enable a Codex or Claude Code harness to use this skill.",
+      "noHarnesses": "Add or enable a harness with a supported skill installation provider.",
       "unavailableHarness": "{{name}} (unavailable)",
       "sharedVisibility": "Other harnesses may discover skills in shared workspace directories.",
       "preview": "Preview changes",

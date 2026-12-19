@@ -295,7 +295,7 @@ export function AcpSkillsPanel() {
         </section>
       )}
 
-      <AcpSystemSkillsPanel />
+      <AcpSystemSkillsPanel providers={providers} />
 
       {/* Managed Installs */}
       {installed.length > 0 && (

@@ -76,7 +76,7 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 ### 谁安装、安装在哪里
 
 1. 在现有 [Skills 面板](../../apps/gui/src/features/acp/acp-skills-panel.tsx) 增加「Autonomics 托管」。选择工作区、harness 和技能，预览实际路径、可见范围、冲突与所需工具。用户在应用托管的工作区选择要启用的 harness，可在同一面板显式更新、回退或停用。普通项目、worktree 与全局目录继续使用已有的通用安装方式。
-2. 首批目标为 `codex`、`claude-code`。按当前 [providers](../../crates/acp/src/skills/providers.rs) 和 [profiles](../../crates/acp/src/skills/profiles.rs)，工作区主副本在 `.agents/skills/<id>`，Claude Code 另放 `.claude/skills/<id>` 链接或副本。共用目录的其他 harness 也可能发现该包。安装预览必须展示这一点。禁止以「对某会话停用」暗示共享目录内的文件已经不可见。
+2. 托管安装复用现有 Skill provider 表，面板列出具有对应 provider 的已启用 harness。引用核验任务的实测范围为 `codex` 和 `claude-code`。按当前 [providers](../../crates/acp/src/skills/providers.rs) 和 [profiles](../../crates/acp/src/skills/profiles.rs)，工作区主副本在 `.agents/skills/<id>`，Claude Code 另放 `.claude/skills/<id>` 链接或副本。共用目录的其他 harness 也可能发现该包。安装预览必须展示这一点。禁止以「对某会话停用」暗示共享目录内的文件已经不可见。
 3. 对支持动态根的 preset，可将版本目录作为 `SkillRoot::plugin` 传入 [launch](../../crates/acp/src/skills/launch.rs)，适合不希望改动仓库的用户。当前动态加载表未覆盖 Codex 和 Claude Code。扩展时要验证 [manager](../../crates/acp/src/manager.rs) 实际写入参数、环境及 `plugin_dirs`，按每个根判断是否成功。不能安装时可提供显式的任务指令模式，标明「仅指令」，不计入原生安装成功。
 
 ### 版本、所有权和恢复

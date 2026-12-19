@@ -37,6 +37,7 @@ try {
   const skillId = "autonomics-evidence";
   const workspace = { id: "fixture", kind: "managed", name: "Evidence workspace", root_path: "/workspace", archived: false };
   const harnesses = [
+    { id: "fixture-pi", preset: "pi", name: "Pi fixture", enabled: true },
     { id: "fixture-codex", preset: "codex", name: "Codex fixture", enabled: true },
     { id: "fixture-claude", preset: "claude-code", name: "Claude fixture", enabled: true },
   ];
@@ -54,6 +55,7 @@ try {
       return route.fulfill({ json: { enabled: false, base_url: "", model: "", batch_size: 32, timeout_secs: 30 } });
     }
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
+    if (path === "/acp/skills/providers") return route.fulfill({ json: ["codex", "claude-code", "pi"].map(id => ({ id, display_name: id })) });
     if (path === "/acp/harnesses") return route.fulfill({ json: harnesses });
     if (path === "/acp/workspaces") return route.fulfill({ json: [workspace] });
     if (path === "/acp/skills") return route.fulfill({ json: { skills: [], sources: [], scanned_at: 0 } });
@@ -119,11 +121,12 @@ try {
   assert.equal(writes.length, 0);
 
   conflict = false;
+  await panel.getByRole("checkbox", { name: "Pi fixture" }).check();
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await preview.getByText("/workspace/.claude/skills/autonomics-evidence", { exact: true }).waitFor();
   await apply.click();
   await preview.waitFor({ state: "hidden" });
-  assert.deepEqual(writes[0].harness_ids, ["fixture-codex", "fixture-claude"]);
+  assert.deepEqual(writes[0].harness_ids, ["fixture-codex", "fixture-claude", "fixture-pi"]);
 
   await panel.getByRole("button", { name: "Preview update to 2.0.0" }).click();
   await preview.getByText("Target version 2.0.0").waitFor();
@@ -140,7 +143,7 @@ try {
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await apply.click();
   await preview.waitFor({ state: "hidden" });
-  assert.deepEqual(writes[3].harness_ids, ["fixture-codex"]);
+  assert.deepEqual(writes[3].harness_ids, ["fixture-codex", "fixture-pi"]);
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

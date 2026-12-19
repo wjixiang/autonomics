@@ -3826,7 +3826,9 @@ impl AcpManager {
         for id in harness_ids {
             let harness = self.get_harness(id).await?;
             match harness.preset.as_deref() {
-                Some(preset @ ("codex" | "claude-code")) if harness.enabled => {
+                Some(preset)
+                    if harness.enabled && crate::skills::is_skill_install_provider_id(preset) =>
+                {
                     if !providers.iter().any(|provider| provider == preset) {
                         providers.push(preset.to_owned());
                     }
