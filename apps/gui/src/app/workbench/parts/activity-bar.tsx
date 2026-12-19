@@ -9,7 +9,6 @@ import {
   BookOpen,
   Compass,
   Database,
-  FileText,
   Globe,
   Library,
   LogOut,
@@ -117,14 +116,6 @@ export function ActivityBar(props: {
           icon={Library}
           active={bibActive}
           onClick={() => openBibliographyEditor("library")}
-        />
-        <RailButton
-          mobile={props.mobile}
-          label={t("bibViews.manuscripts")}
-          title={t("bibViews.manuscripts")}
-          icon={FileText}
-          active={activeWorkspace === "manuscripts"}
-          onClick={() => openBibliographyEditor("manuscripts")}
         />
         <RailButton
           mobile={props.mobile}

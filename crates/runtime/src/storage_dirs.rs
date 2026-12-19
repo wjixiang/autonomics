@@ -2,7 +2,7 @@
 //!
 //! Each subsystem owns a dedicated local directory instead of a shared virtual
 //! mount table:
-//! - Workspace (downloads, manuscripts, ACP `workspaces/<name>`): `workspace_root(config)`
+//! - Workspace (downloads and ACP `workspaces/<name>`): `workspace_root(config)`
 //! - Bibliography originals & extracted artifacts: `state_dir/literature`
 //! - Wiki attachment blobs: `state_dir/wiki-attachments`
 //! - Browser downloads: `config.browser_download_dir` or `state_dir/browser-downloads`
@@ -28,7 +28,7 @@ pub(super) fn literature_root(config: &RuntimeConfig) -> PathBuf {
     config.state_dir.join("literature")
 }
 
-/// The agent workspace directory: where downloads, manuscripts, and ACP
+/// The agent workspace directory: where downloads and ACP
 /// `workspaces/<name>` folders live.
 ///
 /// A `storage-layout-v1` marker in `state_dir` selects `state_dir/data`;

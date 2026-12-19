@@ -1,9 +1,8 @@
 // End-to-end verification of independent per-container sidebars:
 // - No global unified workbench sidebar or secondary sidebar.
-// - The library, manuscripts, Wiki and ACP containers manage their own
-//   collapsible sidebar, responding to both its own toggle button and Ctrl+B.
-// - Bottom panel renders global events; manuscript build log
-//   lives inside the Manuscripts container.
+// - The library, Wiki and ACP containers manage their own
+//   collapsible sidebars, responding to their own toggle buttons and Ctrl+B.
+// - Bottom panel renders global events.
 // - Mobile layout avoids horizontal overflow and container sidebars open as
 //   dismissible overlay drawers.
 
@@ -55,34 +54,6 @@ try {
     if (path === "/bib/articles") return route.fulfill({ json: { articles: [], total: 0 } });
     if (path === "/bib/health") return route.fulfill({ json: { article_count: 0 } });
     if (path === "/bib/search/status") return route.fulfill({ json: { engine: "legacy" } });
-    if (path === "/bib/manuscripts") {
-      return route.fulfill({
-        json: [
-          {
-            id: "m1",
-            title: "Cell Atlas Draft",
-            main_file: "main.tex",
-            article_ids: [],
-            created_at: "2026-12-01",
-            updated_at: "2026-12-01",
-          },
-        ],
-      });
-    }
-    if (path === "/bib/manuscripts/m1") {
-      return route.fulfill({
-        json: {
-          project: { id: "m1", title: "Cell Atlas Draft", main_file: "main.tex", article_ids: [], created_at: "2026-12-01", updated_at: "2026-12-01" },
-          files: [{ path: "main.tex", content: "\\section{Intro}\nHello", revision: 1 }],
-          assets: [],
-        },
-      });
-    }
-    if (path === "/bib/manuscripts/m1/builds/latest") {
-      return route.fulfill({
-        json: { id: "b1", main_file: "main.tex", status: "failed", log: "! Undefined control sequence", diagnostics: [], source_revisions: {} },
-      });
-    }
     if (path === "/bib/rss/feeds") {
       return route.fulfill({
         json: {
@@ -149,19 +120,7 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByText("Core Papers", { exact: true }).waitFor();
 
-  // 3. Manuscripts owns its own collapsible sidebar AND internal build log panel.
-  await rail.getByRole("button", { name: "Manuscripts", exact: true }).click();
-  await page.getByRole("button", { name: /Cell Atlas Draft/ }).click();
-  await page.locator(".manuscript-workspace aside[data-container-sidebar]").waitFor({ state: "visible" });
-  await page.keyboard.press("Control+b");
-  await page.locator(".manuscript-workspace aside[data-container-sidebar]").waitFor({ state: "detached" });
-  await page.keyboard.press("Control+b");
-  await page.locator(".manuscript-workspace aside[data-container-sidebar]").waitFor({ state: "visible" });
-  await page.getByRole("button", { name: "Manuscript actions" }).press("Enter");
-  await page.getByRole("menuitem", { name: /Build log/i }).press("Enter");
-  await page.locator(".manuscript-activity").getByText("! Undefined control sequence").waitFor();
-
-  // 4. Wiki workspace has its sidebar open by default; wiki-entry tab toggles its own sidebar on demand.
+  // 3. Wiki workspace has its sidebar open by default; wiki-entry tab toggles its own sidebar on demand.
   await rail.getByRole("button", { name: "Knowledge base", exact: true }).click();
   const wikiSidebar = page.locator("aside[data-container-sidebar]:visible");
   await wikiSidebar.getByText("Spatial Transcriptomics", { exact: true }).waitFor();
@@ -172,7 +131,7 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByText("Spatial Transcriptomics", { exact: true }).waitFor();
 
-  // 5. ACP workspace has its sidebar open; opening a session keeps the sidebar
+  // 4. ACP workspace has its sidebar open; opening a session keeps the sidebar
   //    open, and the session tab still toggles it on demand. Session settings
   //    dock in a right-hand sidebar of their own.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();

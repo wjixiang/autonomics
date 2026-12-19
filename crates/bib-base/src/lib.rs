@@ -43,7 +43,6 @@ pub mod library_tools;
 pub mod literature_files;
 mod local_index;
 pub mod managed_fulltext;
-pub mod manuscript_citations;
 pub mod oa_fetch;
 pub mod pmc_pdf;
 #[cfg(feature = "pubmed_local")]

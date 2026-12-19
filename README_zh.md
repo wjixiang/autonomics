@@ -2,12 +2,12 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-Autonomics 是面向生物医学研究的工作台，集成文献检索、文献库、Wiki、手稿和研究文件。桌面端、网页端和无头 CLI 通过外部 ACP harness 执行任务，Autonomics 管理研究数据、技能、工具访问和会话历史。
+Autonomics 是面向生物医学研究的工作台，集成文献检索、文献库、Wiki 和研究文件。桌面端、网页端和无头 CLI 通过外部 ACP harness 执行任务，Autonomics 管理研究数据、技能、工具访问和会话历史。
 
 ## 系统契约
 
 - **ACP 会话**由外部 harness 管理模型、对话和权限请求。
-- **研究数据**包括文献、文献库、Wiki、手稿和文件。
+- **研究数据**包括文献、文献库、Wiki 和文件。
 - **操作入口**包括桌面端、网页端、无头 CLI 和版本化 HTTP API。
 
 ## 系统架构
@@ -31,7 +31,7 @@ Autonomics 是面向生物医学研究的工作台，集成文献检索、文献
 | 领域 | 主要 crate | 提供什么 |
 | --- | --- | --- |
 | ACP 会话 | `acp`、`gateway`、`headless` | 外部 harness、会话流、权限请求、MCP 和托管技能。 |
-| 知识 | `wiki`、`manuscript-core`、`manuscript-engine` | 带 cell、检索、附件与智能体工具的 wiki；引文从文献库解析的 LaTeX 手稿。 |
+| 知识 | `wiki` | 带 cell、检索、附件与智能体工具的 wiki。 |
 | 文献 | `arxiv`、`openalex`、`crossref`、`semantic-scholar`、`europepmc`、`bib-types`、`bib-base` | 统一文献检索与发现（PubMed、arXiv、bioRxiv、OpenAlex、Crossref、Semantic Scholar、Europe PMC）、文献库、全文存储与抽取，以及 BibTeX/RIS/Markdown/CSL 导出。 |
 | 数据基础设施 | `vfs`、`resource-downloader`、`text-embedding` | 基于 OpenDAL 的 VFS、allowlist 下载与本地文本嵌入。 |
 | 科研数据客户端 | `eutils`、`opengwas`、`gwascatalog-sdk`、`opentargets`、`chembl`、`string-sdk`、`kegg`、`rcsb` | PubMed/Entrez/GEO、OpenGWAS、GWAS Catalog、Open Targets、ChEMBL、STRING、KEGG 与 RCSB PDB 的 SDK 与智能体工具。 |
@@ -53,7 +53,6 @@ autonomics/
 │   ├── runtime/                  共享研究服务和网关配置
 │   ├── vfs/                      基于 OpenDAL 的虚拟文件系统与 vbash 工具
 │   ├── bib-*, wiki/              文献库与 wiki
-│   ├── manuscript-*
 │   ├── text-embedding/           本地嵌入 provider
 │   └── ...                       科研 API SDK 与支撑 crate
 ├── tools/                        Zotero 全文抽取器及其测试 fixture
@@ -82,7 +81,6 @@ curl --fail --location https://raw.githubusercontent.com/auto-nomics/autonomics/
 
 - Rust 1.96，由 `rust-toolchain.toml` 钉定；可复现构建使用已检入的 `Cargo.lock`。
 - 用于原生依赖的 C/C++ 编译器。
-- 可选：用于手稿编译的 XeLaTeX。
 - 桌面/Web GUI 需要 Node.js 24（见 `apps/gui`）。
 
 ```bash
@@ -174,7 +172,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [文献检索路线图](docs/literature-search-roadmap_zh.md)及 P1–P5 设计文档 `docs/literature-search-*`。
 - [Zotero 对齐](docs/zotero-alignment.md)、[标注](docs/zotero-annotations.md)、[集合](docs/zotero-collections.md)、[阅读模式](docs/zotero-reading-mode.md)。
 - [PMC 全文存储](docs/pmc-fulltext-storage.md)。
-- [手稿工作区](docs/engineering/manuscript-workspace.md)。
 
 ### 科研工作流
 

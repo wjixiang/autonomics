@@ -97,7 +97,6 @@ pub async fn run_daemon(
         Err(error) => return Err(error.into()),
     };
     let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
-    runtime::manuscript_tools::install_engine_config(&config);
     let infra = ResearchServices::open(&config).await?;
     let hub = EventHub::new();
 

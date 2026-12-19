@@ -184,7 +184,6 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
         .collect();
     for wanted in [
         "runtime.http",
-        "runtime.tectonic",
         "runtime.gateway",
         "runtime.display",
         "external.resources",

@@ -133,7 +133,6 @@
     "toggleThinking": "切换思考块显示",
     "toggleToolCalls": "切换工具调用显示",
     "toggleToolResults": "切换工具结果显示",
-    "manuscripts": "LaTeX 手稿",
     "library": "文献库",
     "discover": "发现文献",
     "subscriptions": "RSS 订阅",
@@ -152,7 +151,6 @@
   },
   "bibViews": {
     "library": "文献库",
-    "manuscripts": "LaTeX 手稿",
     "discover": "发现",
     "subscriptions": "订阅",
     "workspaceAria": "文献工作区"

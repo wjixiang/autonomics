@@ -1,3 +1,5 @@
+import { lazy } from "react";
+
 // Reader domain public surface: attachment readers opened from the library
 // view. Everything else (annotation inspectors, reading mode, note composer)
 // is internal to this domain.
@@ -9,3 +11,5 @@ export { registerReaderOpener, hasReaderOpener, openReaderEditor, type ReaderEdi
 
 export { classifyAttachment, type ClassifiedAttachment } from "./attachment-kind";
 export { DelimitedFileViewer, LoadedFileViewer } from "./attachment-viewer";
+
+export const PdfPreview = lazy(() => import("./pdf-preview").then(module => ({ default: module.PdfPreview })));

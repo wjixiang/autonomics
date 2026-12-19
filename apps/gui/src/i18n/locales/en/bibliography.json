@@ -724,138 +724,19 @@
   "citationRenderer": {
     "noBibliography": "The citation style did not produce a bibliography"
   },
-  "manuscripts": {
-    "workspace": {
-      "busy": {
-        "saving": "Saving…",
-        "compiling": "Compiling…",
-        "creating": "Creating…",
-        "opening": "Opening…",
-        "uploadingAsset": "Uploading attachment…",
-        "creatingFile": "Creating file…",
-        "deletingAsset": "Deleting attachment…",
-        "exporting": "Exporting source…",
-        "refreshing": "Refreshing…",
-        "restoring": "Restoring revision…",
-        "restoringProject": "Restoring project…"
-      },
-      "recovery": {
-        "backupFailed": "Local draft backup failed: {{message}}. Your edits are still here; save them to the server before closing.",
-        "readFailed": "Could not read local drafts: {{message}}",
-        "restoredBanner": "Local drafts for this project were restored. Saving checks the original revision to avoid overwriting other collaborators' changes.",
-        "conflictTitle": "Version conflict · {{path}}",
-        "conflictBody": "The editor on the left keeps your content; the diff below shows the server version against your local draft. Merge and save again.",
-        "conflictResolve": "Compared; keep the draft and update the baseline",
-        "conflictError": "This file was updated by another collaborator. Your local edits are preserved; compare the versions and merge.",
-        "backDirtyError": "Save your local edits before returning to the project list."
-      },
-      "home": {
-        "titleAria": "Manuscript title",
-        "titlePlaceholder": "New manuscript title",
-        "createButton": "New LaTeX manuscript",
-        "myManuscripts": "My manuscripts",
-        "projectCount": "{{n}} projects",
-        "loading": "Loading manuscripts…",
-        "referenceCount": "{{n}} references",
-        "emptyTitle": "Your first manuscript starts here",
-        "emptyBody": "Each project has its own source files, build log, and version history."
-      },
-      "files": {
-        "heading": "Project files",
-        "uploadAria": "Upload figure",
-        "uploadTitle": "Upload an image or PDF",
-        "newFileAria": "New source file",
-        "newFileTitle": "New file",
-        "createButton": "Create",
-        "filesNavAria": "Project files",
-        "insertAssetTitle": "Insert image path",
-        "deleteAssetAria": "Delete {{path}}",
-        "assetTooLarge": "Attachments must not exceed 16 MiB",
-        "assetExists": "This attachment already exists; rename the file before uploading.",
-        "outline": "Document outline",
-        "outlineEmpty": "Section headings will appear here.",
-        "libraryButton": "Library & citations"
-      },
-      "editorPane": {
-        "backAria": "Back to manuscripts",
-        "dismissErrorAria": "Dismiss error",
-        "menuAria": "Manuscript actions",
-        "downloadAria": "Download source ZIP",
-        "downloadTitle": "Download source ZIP",
-        "downloadItem": "Download source ZIP",
-        "save": "Save",
-        "compile": "Compile",
-        "historyAria": "Version history",
-        "historyTitle": "Version history",
-        "historyItem": "Version history",
-        "logItem": "Build log",
-        "dirtyTitle": "Unsaved changes",
-        "savedTitle": "All changes saved",
-        "selectFile": "Select a source file.",
-        "mobileEditor": "Editor",
-        "mobilePreview": "PDF"
-      },
-      "panels": {
-        "history": "Version history",
-        "library": "Insert citations",
-        "closeAria": "Close panel",
-        "historyIntro": "Save history of {{path}}. Restoring creates a new revision and keeps the full history.",
-        "revisionLabel": "Revision {{revision}}",
-        "viewSource": "View source",
-        "restore": "Restore this revision",
-        "librarySearchAria": "Search citation library",
-        "librarySearchPlaceholder": "Search the library…",
-        "libraryIntro": "Click an article to insert \\\\cite{its citekey}. The bibliography is built from the cited keys when you compile; cite library articles yourself with the citekey from the library.",
-        "citationKeyMissing": "This article has no citation key in the library",
-        "insertCitation": "Insert citation",
-        "projectHistoryIntro": "Project history: every save is a commit of the whole project. Click one to see what it changed.",
-        "projectHistoryEmpty": "No commits yet. The next save starts the history.",
-        "commitFiles": "{{n}} file(s)",
-        "change_added": "added",
-        "change_deleted": "deleted",
-        "change_modified": "modified",
-        "binaryChange": "Binary file; no text preview.",
-        "restoreProject": "Restore the whole project to this commit",
-        "restoreProjectConfirm": "Restore the whole project to this commit? Files that differ are saved as new revisions, so nothing is lost."
-      }
-    },
-    "pdf": {
-      "sectionAria": "Compiled PDF",
-      "heading": "PDF preview",
-      "fitAria": "Fit PDF width",
-      "fitTitle": "Fit width",
-      "zoomOutAria": "Zoom out",
-      "zoomOutTitle": "Zoom out",
-      "zoomInAria": "Zoom in",
-      "zoomInTitle": "Zoom in",
-      "downloadAria": "Download PDF",
-      "downloadTitle": "Download PDF",
-      "pageAria": "PDF page {{page}}",
-      "prevAria": "Previous page",
-      "nextAria": "Next page",
-      "emptyTitle": "From source to paper",
-      "emptyBody": "After compiling the LaTeX, the PDF will appear here.",
-      "liveOffTitle": "Live preview is off. Click to compile the unsaved text as you type.",
-      "liveOnTitle": "Live preview: compiles the unsaved text when you pause typing. Click to turn off.",
-      "liveRunningTitle": "Compiling a live preview…",
-      "liveFailedTitle": "The live preview could not compile the current text; showing the last good result. Open the build log for details."
-    },
-    "source": {
-      "editorAria": "LaTeX source {{path}}",
-      "proposedChanges": "Source comparison",
-      "citeMarker": "\"{{key}}\" is not in the bibliography library or any project .bib file",
-      "citeHoverMissing": "\"{{key}}\" is not in the bibliography library. The compile will fail until it is cited correctly or the article is added.",
-      "citeOpenHint": "Ctrl/Cmd+Click or F12 opens the article in the library"
-    },
-    "log": {
-      "title": "Build log",
-      "empty": "Open a manuscript project to view the build log.",
-      "noBuild": "Click \"Compile\" to generate the PDF and view diagnostics.",
-      "buildLabel": "build {{id}}",
-      "noOutput": "No build output."
-    },
-    "drafts": {
-      "invalidFormat": "Invalid local draft format; server files were not overwritten."
-    }
+  "pdfPreview": {
+    "sectionAria": "PDF preview",
+    "heading": "PDF preview",
+    "fitAria": "Fit PDF width",
+    "fitTitle": "Fit width",
+    "zoomOutAria": "Zoom out",
+    "zoomOutTitle": "Zoom out",
+    "zoomInAria": "Zoom in",
+    "zoomInTitle": "Zoom in",
+    "downloadAria": "Download PDF",
+    "downloadTitle": "Download PDF",
+    "pageAria": "PDF page {{page}}",
+    "prevAria": "Previous page",
+    "nextAria": "Next page"
   }
 }

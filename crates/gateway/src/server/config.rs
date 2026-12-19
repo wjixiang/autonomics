@@ -131,11 +131,6 @@ pub(crate) async fn put_config_section(
 fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_config::ConfigError> {
     match namespace {
         "runtime.display" => {}
-        "runtime.tectonic" => runtime::manuscript_tools::set_engine_config(
-            &state
-                .config
-                .section_typed::<autonomics_config::RuntimeTectonicConfig>()?,
-        ),
         "external.resources" => {
             let ext = state
                 .config

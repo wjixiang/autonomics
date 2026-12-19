@@ -1,5 +1,5 @@
 import { AddToContext, articleContext, useContextBasket } from "@/features/context";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -482,9 +482,8 @@ function AttachmentTypeIcons({ summary }: { summary: AttachmentSummary }) {
   );
 }
 
-const ManuscriptsWorkspace = lazy(() => import("./manuscripts").then(module => ({ default: module.ManuscriptsWorkspace })));
 
-export type BibliographyWorkspace = "library" | "discover" | "subscriptions" | "manuscripts";
+export type BibliographyWorkspace = "library" | "discover" | "subscriptions";
 
 // Each bibliography workspace renders inside its own editor tab and
 // independently manages its own sidebar on demand. Lazy-mount bookkeeping
@@ -495,7 +494,6 @@ export function BibliographyView({ workspace = "library", active = true, focusAr
     setMounted(current => (current.has(workspace) ? current : new Set([...current, workspace])));
   }, [workspace]);
   return <div className="flex min-h-0 flex-1 flex-col">
-    {mounted.has("manuscripts") && <div hidden={workspace !== "manuscripts"} className={workspace === "manuscripts" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Suspense><ManuscriptsWorkspace active={active && workspace === "manuscripts"} /></Suspense></div>}
     {mounted.has("library") && <div hidden={workspace !== "library"} className={workspace === "library" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><LibraryView focusArticleId={workspace === "library" ? focusArticleId ?? null : null} focusNonce={focusNonce} active={active && workspace === "library"} /></div>}
     {mounted.has("discover") && <div hidden={workspace !== "discover"} className={workspace === "discover" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><DiscoveryView /></div>}
     {mounted.has("subscriptions") && <div hidden={workspace !== "subscriptions"} className={workspace === "subscriptions" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><RssSubscriptions active={active && workspace === "subscriptions"} /></div>}

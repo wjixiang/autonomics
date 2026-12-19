@@ -20,7 +20,6 @@ import {
   BookOpen,
   Compass,
   Ellipsis,
-  FileText,
   Languages,
   Library,
   LogOut,
@@ -376,7 +375,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
             <SheetTitle>{t("mobile.workspaces")}</SheetTitle>
           </SheetHeader>
           <div className="grid grid-cols-4 gap-2 px-4">
-            <MoreTile label={t("bibViews.manuscripts")} icon={FileText} active={workspace === "manuscripts"} onClick={() => go(() => openBibliographyEditor("manuscripts"))} />
             <MoreTile label={t("bibViews.discover")} icon={Compass} active={workspace === "discover"} onClick={() => go(() => openBibliographyEditor("discover"))} />
             <MoreTile label={t("bibViews.subscriptions")} icon={Rss} active={workspace === "subscriptions"} onClick={() => go(() => openBibliographyEditor("subscriptions"))} />
             <MoreTile label={t("activityBar.configTitle")} icon={Settings} active={editor?.kind === "config"} onClick={() => go(() => openEditor({ kind: "config" }))} />

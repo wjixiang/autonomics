@@ -128,7 +128,7 @@ try {
   assert.ok(initialResources.includes(`/${manifest["index.html"].file}`));
   for (const source of [
     "src/components/editor/monaco-text-editor.tsx",
-    "src/features/bibliography/manuscripts/index.ts",
+    "src/features/reader/pdf-preview.tsx",
     "src/features/reader/pdf-reader.ts",
     "src/features/wiki/excalidraw-cell.tsx",
   ]) {

@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-Autonomics is a biomedical research workspace for literature, bibliography, Wiki, manuscripts and research files. Its desktop and web interfaces and headless CLI run tasks through external ACP harnesses. Autonomics manages the research data, skills, tool access and session history.
+Autonomics is a biomedical research workspace for literature, bibliography, Wiki and research files. Its desktop and web interfaces and headless CLI run tasks through external ACP harnesses. Autonomics manages the research data, skills, tool access and session history.
 
 The root Cargo workspace is an active research codebase: APIs and configuration paths may still change.
 
@@ -11,7 +11,7 @@ The root Cargo workspace is an active research codebase: APIs and configuration 
 The system spans four planes:
 
 - **ACP sessions** use the external harness for models, conversations and permission requests.
-- **Research data** includes literature, bibliography, the Wiki, manuscripts and tracked files.
+- **Research data** includes literature, bibliography, the Wiki and tracked files.
 - **Interfaces** include the desktop and web GUI, headless CLI and versioned HTTP API.
 
 ## System Architecture
@@ -35,7 +35,7 @@ Use Settings → Skills to install bundled skills or take over scanned external 
 | Area | Main crates | What it provides |
 | --- | --- | --- |
 | ACP sessions | `acp`, `gateway`, `headless` | External harnesses, session events, permission requests, MCP and managed skills. |
-| Knowledge | `wiki`, `manuscript-core`, `manuscript-engine` | Cell-based wiki with search, attachments, and agent tools; LaTeX manuscripts with citations resolved from the literature library. |
+| Knowledge | `wiki` | Cell-based wiki with search, attachments, and agent tools. |
 | Literature | `arxiv`, `openalex`, `crossref`, `semantic-scholar`, `europepmc`, `bib-types`, `bib-base` | Unified literature search and discovery (PubMed, arXiv, bioRxiv, OpenAlex, Crossref, Semantic Scholar, Europe PMC), a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
 | Data infrastructure | `vfs`, `resource-downloader`, `text-embedding` | OpenDAL-backed VFS, allowlisted downloads, and local text embeddings. |
 | Scientific data clients | `eutils`, `opengwas`, `gwascatalog-sdk`, `opentargets`, `chembl`, `string-sdk`, `kegg`, `rcsb` | SDKs and agent tools for PubMed/Entrez/GEO, OpenGWAS, GWAS Catalog, Open Targets, ChEMBL, STRING, KEGG, and RCSB PDB. |
@@ -57,7 +57,6 @@ autonomics/
 │   ├── runtime/                  Shared research services and the gateway configuration
 │   ├── vfs/                      OpenDAL-backed virtual file system and vbash tools
 │   ├── bib-*, wiki/              Literature library and wiki
-│   ├── manuscript-*
 │   ├── text-embedding/           Local embedding providers
 │   └── ...                       Scientific API SDKs and supporting crates
 ├── tools/                        Zotero full-text extractor and its test fixtures
@@ -86,7 +85,6 @@ Requirements:
 
 - Rust 1.96, as pinned by `rust-toolchain.toml`; the checked-in `Cargo.lock` is used for reproducible builds.
 - A C/C++ compiler for native dependencies.
-- Optional: XeLaTeX for manuscript compilation.
 - For the desktop/web GUI: Node.js 24 (see `apps/gui`).
 
 ```bash
@@ -178,7 +176,6 @@ Many topic guides have Chinese editions (`*_zh.md`) alongside the English origin
 - [Literature search roadmap](docs/literature-search-roadmap_zh.md) and the P1–P5 design notes `docs/literature-search-*` (Chinese).
 - [Zotero alignment](docs/zotero-alignment.md), [annotations](docs/zotero-annotations.md), [collections](docs/zotero-collections.md), [reading mode](docs/zotero-reading-mode.md).
 - [PMC full-text storage](docs/pmc-fulltext-storage.md).
-- [Manuscript workspace](docs/engineering/manuscript-workspace.md) (Chinese).
 
 ### Research workflow
 

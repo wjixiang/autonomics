@@ -1,0 +1,76 @@
+.file-pdf-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.file-pdf-pane-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 37px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  gap: 8px;
+}
+.file-pdf-preview > .file-pdf-pane-heading {
+  box-sizing: border-box;
+  height: var(--tab-header-height);
+  flex: none;
+  padding: 0 12px;
+}
+.file-pdf-pane-heading > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--foreground);
+}
+.file-pdf-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.file-pdf-paper-scroll {
+  flex: 1;
+  overflow: auto;
+  background: color-mix(in srgb, var(--muted) 80%, #8a8a8a 20%);
+  padding: 22px;
+  min-height: 0;
+}
+.file-pdf-page {
+  position: relative;
+  margin: 0 auto 16px;
+  box-shadow: 0 2px 9px #0002;
+  background: white;
+}
+.file-pdf-page canvas {
+  display: block;
+}
+.file-pdf-page-pending {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #999;
+  font-size: 12px;
+}
+.file-pdf-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 10px;
+  padding: 3px;
+  border-top: 1px solid var(--border);
+}
+.file-pdf-error {
+  padding: 9px 14px;
+  font-size: 12px;
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 6%, var(--background));
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}

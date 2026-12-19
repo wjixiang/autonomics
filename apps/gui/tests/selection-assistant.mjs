@@ -22,10 +22,6 @@ const readerText = "Summary\nThis reader passage has source offsets.\nEnd.";
 const csvData = Buffer.from("sample,value\r\nbeta,20\r\nalpha,3\r\n");
 const imageBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1/gAAAAASUVORK5CYII=", "base64");
 const wikiEntry = { id: "wiki-test", title: "Selection notes", content: "Wiki baseline", alias: [], tags: [], ctime: 1, mtime: 1 };
-const manuscript = {
-  id: "paper", title: "Selection manuscript", main_file: "main.tex", article_ids: [],
-  created_at: "2026-12-01", updated_at: "2026-12-01",
-};
 const now = Date.now();
 const harness = { id: "claude", name: "Claude Code", preset: "claude-code", enabled: true };
 const workspace = {
@@ -127,9 +123,14 @@ const mock = createServer(async (req, res) => {
   }
   if (path === "/api/v1/acp/workspaces/ws/file") {
     if (req.method === "PUT") { diskWrites++; return json({}); }
-    if (new URL(req.url, "http://localhost").searchParams.get("path") === "plot.png") {
+    const filename = new URL(req.url, "http://localhost").searchParams.get("path");
+    if (filename === "plot.png") {
       res.writeHead(200, { "content-type": "image/png" });
       return res.end(imageBytes);
+    }
+    if (filename === "notes.pdf") {
+      res.writeHead(200, { "content-type": "application/pdf" });
+      return res.end(textPdf());
     }
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     return res.end(original);
@@ -139,19 +140,6 @@ const mock = createServer(async (req, res) => {
     return res.end(readerText);
   }
   if (path === "/api/v1/bib/articles/doc") return json({ article: { id: "doc", title: "Reader document", authors: [] } });
-  if (path === "/api/v1/bib/manuscripts") return json([manuscript]);
-  if (path === "/api/v1/bib/manuscripts/paper") return json({
-    project: manuscript,
-    files: [{
-      path: "main.tex", revision: 1,
-      content: "\\begin{document}\nEvidence and discovery.\n\\end{document}",
-    }],
-    assets: [],
-  });
-  if (path === "/api/v1/bib/manuscripts/paper/files" && req.method === "PUT") {
-    diskWrites++;
-    return json({});
-  }
   if (path.endsWith("/attachments/PDF/raw")) {
     res.writeHead(200, { "content-type": "application/pdf" });
     return res.end(textPdf());
@@ -585,28 +573,12 @@ try {
   await popup.getByText("Image source retained.").waitFor();
   await click("Discard");
 
-  await page.getByRole("button", { name: "Manuscripts", exact: true }).click();
-  await page.getByRole("button", { name: /Selection manuscript/ }).click();
-  const manuscriptLines = page.locator(".manuscript-monaco .view-line");
-  await manuscriptLines.getByText("Evidence and discovery.", { exact: true }).click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
-  await click("Rewrite", toolbar);
-  await instruction.fill("Rewrite the manuscript line.");
-  await click("Send");
-  await popup.getByText("Waiting for ACP", { exact: true }).waitFor();
-  const manuscriptRequest = requests.at(-1);
-  const manuscriptContext = JSON.parse(manuscriptRequest.body.text.split("）：\n")[1])[0];
-  assert.equal(manuscriptContext.location.uri, "manuscript:paper/main.tex");
-  assert.equal(manuscriptContext.location.ranges[0].startLineNumber, 2);
-  assert.equal(manuscriptContext.content, "Evidence and discovery.");
-  finish(manuscriptRequest, JSON.stringify({ replacement: "Evidence and results." }));
-  await click("Apply to selection");
-  await manuscriptLines.getByText("Evidence and results.", { exact: true }).waitFor();
-  await page.keyboard.press("Control+z");
-  await manuscriptLines.getByText("Evidence and discovery.", { exact: true }).waitFor();
-  assert.equal(diskWrites, 0, "inline edits preserve the manuscript's explicit save flow");
-  await click("Discard");
+  await page.evaluate(async () => {
+    const { openEditor } = await import("/src/app/workbench/workbench-store.ts");
+    openEditor({ kind: "acp-workspace-file", params: { workspaceId: "ws", path: "notes.pdf" } });
+  });
+  await page.getByTestId("acp-workspace-file").filter({ visible: true })
+    .locator('canvas[data-rendered="true"]').waitFor({ state: "visible" });
 
   await page.evaluate(async () => {
     const { openEditor } = await import("/src/app/workbench/workbench-store.ts");
@@ -644,7 +616,7 @@ try {
   }
   assert.equal(new Set(requests.map(request => request.sessionId)).size, requests.length);
   assert.deepEqual(errors, []);
-  console.log("PASS: Monaco, LaTeX and Wiki rewrites, streaming, turn isolation, conflict, PDF/TXT, image and sorted table sources, scoped cancellation");
+  console.log("PASS: Monaco and Wiki rewrites, ACP PDF preview, streaming, turn isolation, conflict, PDF/TXT, image and sorted table sources, scoped cancellation");
 } catch (error) {
   if (errors.length) console.error(errors);
   if (page) await page.screenshot({ path: "/tmp/autonomics-selection-failure.png" }).catch(() => {});
