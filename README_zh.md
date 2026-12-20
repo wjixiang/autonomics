@@ -40,7 +40,7 @@ autonomics serve
 
 ### Windows x64
 
-Windows 10 和 11 x64 用户可在 PowerShell 中运行以下命令。Windows 安装包从 v0.1.14 起提供。
+Windows 10 和 11 x64 用户可在 PowerShell 中运行以下命令。Windows 安装包从 v0.1.15 起提供。
 
 ```powershell
 $installer = Join-Path $env:TEMP 'autonomics-install.ps1'
