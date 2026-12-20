@@ -218,8 +218,8 @@ impl RuntimeConfig {
             embedding: base.and_then(|b| b.embedding.clone()).unwrap_or_default(),
             bib_http: resolve_bib_http(base, http.as_ref()),
             gateway: gateway
-                .as_ref()
-                .and_then(|r| r.typed().ok())
+                .unwrap_or_else(|| autonomics_config::resolve::<RuntimeGatewayConfig>(None, None))
+                .typed()
                 .unwrap_or_default(),
             external_resources,
         }
