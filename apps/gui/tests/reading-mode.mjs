@@ -125,7 +125,13 @@ try {
   assert.equal(annotations.length, 1, 'Clicking a highlight must not delete it');
   assert.equal(await inspector.getAttribute('data-slot'), 'hover-card-content');
   await inspector.getByRole('button', { name: 'Send to agent' }).click();
-  assert.deepEqual(await page.evaluate(() => window.references), [{ text: 'The invented sources', page: 1 }]);
+  assert.deepEqual(await page.evaluate(() => window.references), [{
+    text: 'The invented sources',
+    page: 1,
+    annotationId: annotations[0].id,
+    description: undefined,
+    regions: [{ page: 1, rects: annotations[0].rects }],
+  }]);
   await inspector.hover();
   await page.mouse.move(10, 10);
   await page.waitForTimeout(300);

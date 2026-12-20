@@ -95,7 +95,8 @@ try {
   assert.equal(collections.find(c=>c.id==='new').parent_id,null);
   await tree.getByRole('treeitem',{name:'Research',exact:true}).click({button:'right'});
   await page.getByRole('menuitem',{name:'Move collection to trash…',exact:true}).click();
-  await dialog.getByRole('button',{name:'Move to trash',exact:true}).click();
+  await page.getByRole('dialog', { name: 'Move collection to trash?' })
+    .getByRole('button', { name: 'Move collection to trash…', exact: true }).click();
   await page.waitForFunction(()=>!document.querySelector('dialog'));
   assert.ok(collections.find(c=>c.id==='child').deleted);
   await page.getByRole('button',{name:'Toggle collection trash',exact:true}).click();
