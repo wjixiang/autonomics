@@ -206,3 +206,11 @@ P5 独立工作包已开始：在 P4 长任务运行期间实现固定执行快�
 P5 快照产品化及引文导入交接已通过本地资格：20 项存储、7 项快照 API、6 项引文/导入 API，以及浏览器/模拟桥接；末页修正后完整回归 394 项通过。P4 另外发现附件键查询扫描，独立副本 SQL P95 124.6→0.20ms；已加入非唯一键索引，隔离构建/资格在继续，未把局部 SQL 改善当成完整导入性能或既有 500 原因。见 [P5 细化](literature-search-p5-design_zh.md)和[键查询诊断](benchmarks/literature-search-p4-item-key-index-linux.json)。
 
 统一检索工具面增量（2026-10-29，未提交）：新增 agent 工具 `literature_search` / `literature_import`，把本地 V2 检索与 P3 发现会话聚合为一个入口。实现落在 `bib-types::unified`（契约）与 `bib-base` 的 `unified_search` / `unified_tools`（编排与工具）；本地命中以 `local` 源身份进入与发现工作区相同的强 ID 归并器，合并候选回带 `in_library`、本地片段与可导入的会话候选 id/指纹。同步首屏语义：等待至 `deadline_ms` 后取消未完成源并保留已交付批次，取消不冒充失败，全部源真实失败才报错；导入复用 P3 的预览/幂等导入/全文获取链路，会话保留至 TTL 供 `literature_import` 使用。evidence 通道节点与 HTTP/GUI 面不变；v1 无统一游标（首屏 + 收窄查询），`in_library` 语义是"本次查询在库内命中"，不是全库成员检查。DAG 节点注册与系统 prompt 已更新。注意：本轮还发现当前 HEAD 的 `nodes-io/source_semantic_scholar.rs` 落后于 `semantic-scholar` 新增字段（本底编译错误），已按旧行为最小修复（`publication_date_or_year: None`）。
+
+### `literature_import` 调用指标
+
+每次返回工具结果时，`literature_import` 记录一条 `literature_import request` 日志。用 `stage=parse` 统计解析失败，用 `stage=validate` 统计参数组合校验失败。其余请求记录 `preview` 或 `commit`、选中数量、各状态计数和耗时。`literature_import item` 以 `call_id` 关联请求与逐项结果，包含候选 ID、成功后返回的库内条目 ID、状态和错误码。
+
+- 实际入库成功率按提交的候选计数，用 `(imported + already_present) / requested` 计算。预览请求单独统计。
+- 按错误码统计 `FINGERPRINT_MISMATCH` 和 `SESSION_EXPIRED`。后者也包含服务端无法识别的导入引用，因此表示需要重新检索的比例。
+- 在同一搜索候选内按候选 ID 聚合提交事件。首个提交结果可用于计算首次成功率，首个成功前的不同 `call_id` 数量可用于计算成功所需调用次数。解析失败单独计数，因为请求可能没有可识别的候选 ID。重新搜索会生成新的候选 ID，这两项指标按搜索候选计算。

@@ -677,12 +677,25 @@ impl McpServer {
         {
             Ok(Ok(result)) => {
                 let is_err = result.is_error.unwrap_or(false);
-                (tool_result_to_mcp(result), !is_err)
+                (
+                    tool_result_to_mcp(result, name == "literature_import"),
+                    !is_err,
+                )
             }
             Ok(Err(error)) => (
                 mcp_tool_error(format!("tool '{name}' failed: {error}")),
                 false,
             ),
+            Err(_) if name == "literature_import" => {
+                let mut result = ToolResult::success_json(json!({
+                    "error_code": "IMPORT_TIMEOUT",
+                    "error": format!("literature_import timed out after {}s", timeout.as_secs()),
+                    "retryable": false,
+                    "next_action": "check_library_before_retrying",
+                }));
+                result.is_error = Some(true);
+                (tool_result_to_mcp(result, true), false)
+            }
             Err(_) => (
                 mcp_tool_error(format!(
                     "tool '{name}' timed out after {}s",
@@ -995,13 +1008,17 @@ fn mcp_tool_error(message: String) -> Value {
     })
 }
 
-fn tool_result_to_mcp(result: ToolResult) -> Value {
+fn tool_result_to_mcp(result: ToolResult, include_structured_content: bool) -> Value {
+    let mut structured_content = None;
     let blocks: Vec<Value> = match result.content {
         ToolResultContent::Text(text) => vec![json!({ "type": "text", "text": text })],
-        ToolResultContent::Json(val) => vec![json!({
-            "type": "text",
-            "text": serde_json::to_string_pretty(&val).unwrap_or_default(),
-        })],
+        ToolResultContent::Json(val) => {
+            let text = serde_json::to_string_pretty(&val).unwrap_or_default();
+            if include_structured_content {
+                structured_content = Some(val);
+            }
+            vec![json!({"type": "text", "text": text})]
+        }
         ToolResultContent::Blocks(items) => items
             .into_iter()
             .map(|block| match block {
@@ -1016,15 +1033,32 @@ fn tool_result_to_mcp(result: ToolResult) -> Value {
             })
             .collect(),
     };
-    json!({
+    let mut response = json!({
         "content": blocks,
         "isError": result.is_error.unwrap_or(false),
-    })
+    });
+    if let Some(structured_content) = structured_content {
+        response["structuredContent"] = structured_content;
+    }
+    response
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literature_import_mcp_preserves_structured_error_and_text() {
+        let payload = json!({"error_code": "INVALID_ARGUMENTS", "retryable": false});
+        let mut result = ToolResult::success_json(payload.clone());
+        result.is_error = Some(true);
+        let wire = tool_result_to_mcp(result, true);
+        assert_eq!(wire["isError"], true);
+        assert_eq!(wire["structuredContent"], payload);
+        let text: Value =
+            serde_json::from_str(wire["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, payload);
+    }
 
     #[tokio::test]
     async fn citation_verification_limits_tool_listing_and_calls_even_in_full_mode() {

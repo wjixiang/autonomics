@@ -8,7 +8,9 @@
 //! merge → export → save) keep `source_literature` / `evidence_merge` /
 //! `evidence_export` / `bib_save`.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use async_trait::async_trait;
 use research_tools::ToolResult as AgentToolResult;
@@ -16,10 +18,11 @@ use research_tools::tool;
 use research_tools::tools::{ToolError, ToolFunction, ToolRegistration};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
+use bib_types::SearchMode;
 use bib_types::discovery::{DiscoveryFilters, DiscoveryImportSelection, DiscoverySort};
 use bib_types::unified::{UnifiedCandidate, UnifiedSearchRequest};
-use bib_types::{Article, SearchMode};
 
 use crate::discovery_sessions::DiscoverySessionError;
 use crate::shared::BibShared;
@@ -290,6 +293,8 @@ pub struct ImportCandidateRef {
                   `bib_get_article` for full text and `bib_add_to_collection` \
                   to organize. \
                   \
+                  Valid candidates can succeed even when other items fail. Inspect each result \
+                  and retry only failed items marked retryable, with bounded backoff. \
                   **Example**: import_refs=[\"imp_…\"], dry_run=true"
 )]
 pub struct LiteratureImportInput {
@@ -319,39 +324,110 @@ fn valid_selection_count(count: usize) -> bool {
     (1..=100).contains(&count)
 }
 
-fn import_error(error: impl std::fmt::Display) -> ToolError {
-    ToolError::ExecutionFailed {
-        source: error.to_string().into(),
+struct ImportIssue {
+    code: &'static str,
+    message: String,
+}
+
+impl ImportIssue {
+    fn arguments(message: impl Into<String>) -> Self {
+        Self {
+            code: "INVALID_ARGUMENTS",
+            message: message.into(),
+        }
+    }
+
+    fn selection(error: DiscoverySessionError) -> Self {
+        let code = match error {
+            DiscoverySessionError::NotFound | DiscoverySessionError::ImportRefUnavailable => {
+                "SESSION_EXPIRED"
+            }
+            DiscoverySessionError::CandidateNotFound => "CANDIDATE_NOT_FOUND",
+            DiscoverySessionError::Conflict(_) => "FINGERPRINT_MISMATCH",
+            _ => "INVALID_ARGUMENTS",
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn storage(error: crate::Error) -> Self {
+        Self {
+            code: error.discovery_import_code(),
+            message: error.to_string(),
+        }
+    }
+
+    fn fields(&self) -> Value {
+        let (retryable, next_action) = import_recovery(self.code);
+        json!({
+            "error_code": self.code,
+            "error": self.message,
+            "retryable": retryable,
+            "next_action": next_action,
+        })
+    }
+
+    fn result(self, stage: &str, started: Instant) -> AgentToolResult {
+        tracing::info!(
+            stage,
+            error_code = self.code,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "literature_import request"
+        );
+        let mut payload = self.fields();
+        if self.code == "INVALID_ARGUMENTS" {
+            payload["examples"] = json!([
+                {"import_refs": ["<import_ref>"]},
+                {"session_id": "<session_id>", "candidate_ids": ["<import_candidate_id>"]},
+                {"session_id": "<session_id>", "candidates": [{
+                    "candidate_id": "<import_candidate_id>",
+                    "expected_fingerprint": "<import_fingerprint>"
+                }]}
+            ]);
+        }
+        let mut result = AgentToolResult::success_json(payload);
+        result.is_error = Some(true);
+        result
     }
 }
 
-fn import_selection_error(error: DiscoverySessionError) -> ToolError {
-    match error {
-        DiscoverySessionError::Conflict(_) => import_error(format!(
-            "{error}. Run literature_search again and review the new result before importing."
-        )),
-        other => import_error(other),
+fn import_recovery(code: &str) -> (bool, &'static str) {
+    match code {
+        "SESSION_EXPIRED" | "CANDIDATE_NOT_FOUND" => (false, "literature_search"),
+        "FINGERPRINT_MISMATCH" => (false, "search_and_preview_again"),
+        "INVALID_ARGUMENTS" => (false, "correct_arguments"),
+        "INVALID_TARGET" => (false, "check_target_library_and_collection"),
+        "IMPORT_CONFLICT" => (false, "review_library_matches"),
+        "STORAGE_BUSY" => (true, "retry_with_backoff"),
+        _ => (false, "inspect_import_error"),
     }
 }
 
-fn import_arguments_error(error: impl std::fmt::Display) -> ToolError {
-    import_error(format!(
-        "Invalid literature_import arguments: {error}. Use {{\"import_refs\":[\"<import_ref>\"]}} \
-         or {{\"session_id\":\"<session_id>\",\"candidates\":[{{\"candidate_id\":\"<import_candidate_id>\",\"expected_fingerprint\":\"<import_fingerprint>\"}}]}}. \
-         Copy values from literature_search. For candidate_ids, use import_candidate_id values from that session."
-    ))
+fn add_storage_recovery(item: &mut Value, code: Option<&str>) {
+    if let Some(code) = code {
+        let (retryable, next_action) = import_recovery(code);
+        item["error_code"] = json!(code);
+        item["retryable"] = json!(retryable);
+        item["next_action"] = json!(next_action);
+    }
 }
 
 #[async_trait]
 impl ToolFunction for LiteratureImportTool {
     type Input = LiteratureImportInput;
 
-    async fn execute(&self, input: serde_json::Value) -> Result<AgentToolResult, ToolError> {
-        self.run(serde_json::from_value(input).map_err(import_arguments_error)?)
-            .await
+    async fn execute(&self, input: Value) -> Result<AgentToolResult, ToolError> {
+        let started = Instant::now();
+        match serde_json::from_value(input) {
+            Ok(input) => self.run(input).await,
+            Err(error) => Ok(ImportIssue::arguments(error.to_string()).result("parse", started)),
+        }
     }
 
     async fn run(&self, input: Self::Input) -> Result<AgentToolResult, ToolError> {
+        let started = Instant::now();
         let sessions = &self.shared.discovery_sessions;
         let dry_run = input.dry_run.unwrap_or(false);
         let shorthand_preview = dry_run && input.candidate_ids.is_some();
@@ -362,71 +438,79 @@ impl ToolFunction for LiteratureImportTool {
             input.candidate_ids,
         ) {
             (Some(refs), None, None, None) if valid_selection_count(refs.len()) => refs
-                .iter()
-                .map(|reference| sessions.resolve_import_ref(reference))
-                .collect::<Result<_, _>>()
-                .map_err(import_error)?,
+                .into_iter()
+                .map(|reference| {
+                    let selection = sessions.resolve_import_ref(&reference);
+                    (json!({"import_ref": reference}), selection)
+                })
+                .collect(),
             (None, Some(session), Some(candidates), None)
                 if valid_selection_count(candidates.len()) =>
             {
                 candidates
                     .into_iter()
                     .map(|candidate| {
-                        (
-                            session.clone(),
-                            DiscoveryImportSelection {
-                                candidate_id: candidate.candidate_id,
-                                expected_fingerprint: candidate.expected_fingerprint,
-                                record_index: candidate.record_index.unwrap_or(0),
-                            },
-                        )
+                        let key = json!({"candidate_id": candidate.candidate_id});
+                        let selection = DiscoveryImportSelection {
+                            candidate_id: candidate.candidate_id,
+                            expected_fingerprint: candidate.expected_fingerprint,
+                            record_index: candidate.record_index.unwrap_or(0),
+                        };
+                        (key, Ok((session.clone(), selection)))
                     })
                     .collect()
             }
             (None, Some(session), None, Some(ids)) if valid_selection_count(ids.len()) => ids
-                .iter()
-                .map(|id| {
-                    sessions
-                        .published_selection(&session, id, dry_run)
-                        .map(|selection| (session.clone(), selection))
-                })
-                .collect::<Result<_, _>>()
-                .map_err(import_error)?,
-            _ => {
-                return Err(import_arguments_error(
-                    "provide exactly one selection format with 1–100 candidates",
-                ));
-            }
-        };
-        let session = &selections[0].0;
-        let records = if selections.iter().all(|(id, _)| id == session) {
-            let session = session.clone();
-            let selections: Vec<_> = selections
                 .into_iter()
-                .map(|(_, selection)| selection)
-                .collect();
-            sessions
-                .import_records(&session, &selections)
-                .map_err(import_selection_error)?
-        } else {
-            let mut records = Vec::with_capacity(selections.len());
-            let mut seen = std::collections::HashSet::new();
-            for (session, selection) in selections {
-                let resolved = sessions
-                    .import_records(&session, &[selection])
-                    .map_err(import_selection_error)?;
-                for record in resolved {
-                    if !seen.insert((record.session_id.clone(), record.candidate_id.clone())) {
-                        return Err(import_arguments_error(
-                            "candidate is selected more than once",
-                        ));
-                    }
-                    records.push(record);
-                }
+                .map(|id| {
+                    let selection = sessions
+                        .published_selection(&session, &id, dry_run)
+                        .map(|selection| (session.clone(), selection));
+                    (json!({"candidate_id": id}), selection)
+                })
+                .collect(),
+            _ => {
+                return Ok(ImportIssue::arguments(
+                    "provide exactly one selection format with 1–100 candidates",
+                )
+                .result("validate", started));
             }
-            records
         };
-        let titles: std::collections::HashMap<_, _> = if dry_run {
+
+        let mut records = Vec::new();
+        let mut seen = HashSet::new();
+        let mut slots = Vec::with_capacity(selections.len());
+        for (index, (mut item, selection)) in selections.into_iter().enumerate() {
+            item["input_index"] = json!(index);
+            let record = selection
+                .and_then(|(session, selection)| {
+                    item["candidate_id"] = json!(selection.candidate_id);
+                    sessions
+                        .import_records(&session, &[selection])
+                        .map(|mut records| records.remove(0))
+                })
+                .map_err(ImportIssue::selection)
+                .and_then(|record| {
+                    if seen.insert((record.session_id.clone(), record.candidate_id.clone())) {
+                        Ok(record)
+                    } else {
+                        Err(ImportIssue::arguments(
+                            "candidate is selected more than once",
+                        ))
+                    }
+                });
+            let issue = match record {
+                Ok(record) => {
+                    item["candidate_id"] = json!(record.candidate_id);
+                    records.push(record);
+                    None
+                }
+                Err(issue) => Some(issue),
+            };
+            slots.push((item, issue));
+        }
+
+        let titles: HashMap<_, _> = if dry_run {
             records
                 .iter()
                 .map(|record| {
@@ -437,12 +521,12 @@ impl ToolFunction for LiteratureImportTool {
                 })
                 .collect()
         } else {
-            Default::default()
+            HashMap::new()
         };
-        let commit_arguments = shorthand_preview.then(|| {
-            serde_json::json!({
+        let commit_arguments = (shorthand_preview && !records.is_empty()).then(|| {
+            json!({
                 "session_id": records[0].session_id,
-                "candidates": records.iter().map(|record| serde_json::json!({
+                "candidates": records.iter().map(|record| json!({
                     "candidate_id": record.candidate_id,
                     "expected_fingerprint": record.fingerprint,
                 })).collect::<Vec<_>>(),
@@ -451,99 +535,153 @@ impl ToolFunction for LiteratureImportTool {
                 "fetch_fulltext": input.fetch_fulltext,
             })
         });
-        let response = unified_search::import_selected_records(
-            &self.shared,
-            records,
-            input.library_id,
-            input.collection_id,
-            input.fetch_fulltext.unwrap_or(false),
-            dry_run,
-        )
-        .await
-        .map_err(import_error)?;
-        if let Some(preview) = &response.preview {
-            let items: Vec<serde_json::Value> = preview
-                .items
-                .iter()
-                .map(|match_item| {
-                    serde_json::json!({
-                        "candidate_id": match_item.candidate_id,
-                        "title": titles.get(&match_item.candidate_id),
-                        "already_in_library": !match_item.existing.is_empty(),
-                        "existing_article_ids": match_item.existing.iter()
-                            .map(|article| article.id.clone()).collect::<Vec<_>>(),
-                        "related_versions_in_library": match_item.related_existing.len(),
-                        "field_differences": match_item.differences.len(),
-                        "error": match_item.error,
-                    })
-                })
-                .collect();
-            return Ok(AgentToolResult::success_json(serde_json::json!({
-                "dry_run": true,
-                "items": items,
-                "commit_arguments": commit_arguments,
-                "message": format!(
-                    "preview: {} candidate(s), {} already in library",
-                    items.len(),
-                    items.iter().filter(|item| item["already_in_library"].as_bool().unwrap_or(false)).count(),
-                ),
-            })));
-        }
-        // citekeys are assigned inside the storage layer, so re-read them for
-        // the imported articles and surface the short keys in the outcome —
-        // agents should cite and address articles through them from here on.
-        let saved_ids: Vec<String> = response
-            .outcomes
-            .iter()
-            .filter_map(|o| o.article.as_ref().map(|a| a.id.clone()))
-            .collect();
-        let mut citekey_map: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
-        for (id, key) in saved_ids.iter().zip(
-            self.shared
-                .bib
-                .get_citekeys(&saved_ids)
-                .await
-                .unwrap_or_default(),
-        ) {
-            if let Some(k) = key {
-                citekey_map.insert(id.clone(), k);
+
+        let mut storage_issue = None;
+        let mut acquisition = None;
+        let mut acquisition_error = None;
+        let mut editable = None;
+        let mut resolved_items = Vec::new();
+        if !records.is_empty() {
+            match unified_search::import_selected_records(
+                &self.shared,
+                records,
+                input.library_id,
+                input.collection_id,
+                input.fetch_fulltext.unwrap_or(false),
+                dry_run,
+            )
+            .await
+            {
+                Ok(response) => {
+                    if let Some(preview) = response.preview {
+                        editable = Some(preview.editable);
+                        for matched in preview.items {
+                            let mut item = json!({
+                                "status": if matched.error.is_some() { "failed" } else { "previewed" },
+                                "title": titles.get(&matched.candidate_id),
+                                "already_in_library": !matched.existing.is_empty(),
+                                "existing_article_ids": matched.existing.iter().map(|article| &article.id).collect::<Vec<_>>(),
+                                "related_versions_in_library": matched.related_existing.len(),
+                                "field_differences": matched.differences.len(),
+                                "error": matched.error,
+                            });
+                            add_storage_recovery(&mut item, matched.error_code.as_deref());
+                            resolved_items.push(item);
+                        }
+                    } else {
+                        let saved_ids: Vec<_> = response
+                            .outcomes
+                            .iter()
+                            .filter_map(|outcome| {
+                                outcome.article.as_ref().map(|article| article.id.clone())
+                            })
+                            .collect();
+                        let keys = self
+                            .shared
+                            .bib
+                            .get_citekeys(&saved_ids)
+                            .await
+                            .unwrap_or_default();
+                        let citekeys: HashMap<_, _> = saved_ids.iter().zip(keys).collect();
+                        for outcome in response.outcomes {
+                            let article_id = outcome.article.as_ref().map(|article| &article.id);
+                            let mut item = json!({
+                                "status": outcome.status,
+                                "article_id": article_id,
+                                "citekey": article_id.and_then(|id| citekeys.get(id)).and_then(Option::as_ref),
+                                "related_article_ids": outcome.related_article_ids,
+                                "collection_added": outcome.collection_added,
+                                "changed": outcome.changed,
+                                "error": outcome.error,
+                            });
+                            add_storage_recovery(&mut item, outcome.error_code.as_deref());
+                            resolved_items.push(item);
+                        }
+                        acquisition = response
+                            .acquisition
+                            .map(|job| json!({"id": job.id, "items": job.items.len()}));
+                        acquisition_error = response.acquisition_error;
+                    }
+                }
+                Err(error) => storage_issue = Some(ImportIssue::storage(error)),
             }
         }
-        let outcomes: Vec<serde_json::Value> = response
-            .outcomes
-            .iter()
-            .map(|outcome| {
-                serde_json::json!({
-                    "candidate_id": outcome.candidate_id,
-                    "status": outcome.status,
-                    "article_id": outcome.article.as_ref().map(|article: &Article| article.id.clone()),
-                    "citekey": outcome.article.as_ref().and_then(|article| citekey_map.get(&article.id).cloned()),
-                    "related_article_ids": outcome.related_article_ids,
-                    "collection_added": outcome.collection_added,
-                    "changed": outcome.changed,
-                    "error": outcome.error,
-                })
-            })
-            .collect();
-        Ok(AgentToolResult::success_json(serde_json::json!({
-            "dry_run": false,
-            "imported": response.imported,
-            "failed": response.failed,
-            "outcomes": outcomes,
-            "fulltext_acquisition_job": response.acquisition.as_ref().map(|job| serde_json::json!({
-                "id": job.id,
-                "items": job.items.len(),
-            })),
-            "message": format!(
-                "imported {}, already present {}, failed {}",
-                response.imported,
-                outcomes.iter()
-                    .filter(|outcome| outcome["status"] == serde_json::json!("already_present"))
-                    .count(),
-                response.failed,
-            ),
-        })))
+
+        let mut resolved = resolved_items.into_iter();
+        let call_id = uuid::Uuid::new_v4();
+        let mut imported = 0;
+        let mut already_present = 0;
+        let mut failed = 0;
+        let mut previewed = 0;
+        let mut items = Vec::with_capacity(slots.len());
+        for (mut item, issue) in slots {
+            let fields = if let Some(issue) = issue.as_ref().or(storage_issue.as_ref()) {
+                let mut fields = issue.fields();
+                fields["status"] = json!("failed");
+                fields
+            } else {
+                resolved
+                    .next()
+                    .expect("one import result per validated record")
+            };
+            item.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let status = item["status"].as_str().unwrap_or("failed");
+            match status {
+                "imported" => imported += 1,
+                "already_present" => already_present += 1,
+                "previewed" => previewed += 1,
+                _ => failed += 1,
+            }
+            tracing::info!(
+                %call_id, dry_run, input_index = item["input_index"].as_u64().unwrap_or_default(),
+                candidate_id = item["candidate_id"].as_str().filter(|id| uuid::Uuid::try_parse(id).is_ok()).unwrap_or(""),
+                article_id = item["article_id"].as_str().unwrap_or(""),
+                status, error_code = item["error_code"].as_str().unwrap_or(""),
+                "literature_import item"
+            );
+            items.push(item);
+        }
+
+        tracing::info!(%call_id, stage = if dry_run { "preview" } else { "commit" },
+            requested = items.len(), imported, already_present, failed, previewed,
+            elapsed_ms = started.elapsed().as_millis() as u64, "literature_import request");
+        let all_failed = failed == items.len();
+        let mut result = if dry_run {
+            let mut commit_arguments = commit_arguments.filter(|_| editable == Some(true));
+            if let Some(args) = &mut commit_arguments {
+                let previewed_ids: HashSet<_> = items
+                    .iter()
+                    .filter(|item| item["status"] == "previewed")
+                    .filter_map(|item| item["candidate_id"].as_str())
+                    .collect();
+                let candidates = args["candidates"].as_array_mut().unwrap();
+                candidates.retain(|candidate| {
+                    candidate["candidate_id"]
+                        .as_str()
+                        .is_some_and(|id| previewed_ids.contains(id))
+                });
+                if candidates.is_empty() {
+                    commit_arguments = None;
+                }
+            }
+            AgentToolResult::success_json(json!({
+                "dry_run": true, "items": items, "editable": editable,
+                "previewed": previewed, "failed": failed,
+                "commit_arguments": commit_arguments,
+                "message": format!("previewed {previewed}, failed {failed}"),
+            }))
+        } else {
+            AgentToolResult::success_json(json!({
+                "dry_run": false, "imported": imported, "already_present": already_present,
+                "failed": failed, "outcomes": items, "fulltext_acquisition_job": acquisition,
+                "fulltext_acquisition_error": acquisition_error,
+                "message": format!("imported {imported}, already present {already_present}, failed {failed}"),
+            }))
+        };
+        result.is_error = Some(all_failed);
+        Ok(result)
     }
 }
 
@@ -572,6 +710,19 @@ mod tests {
 
     async fn shared() -> Arc<BibShared> {
         Arc::new(BibShared::open_in_memory().await.expect("in-memory bib"))
+    }
+
+    #[test]
+    fn busy_storage_errors_are_retryable() {
+        for error in [
+            turso::Error::Busy("busy".into()),
+            turso::Error::BusySnapshot("busy snapshot".into()),
+        ] {
+            let issue = ImportIssue::storage(crate::Error::Turso(error)).fields();
+            assert_eq!(issue["error_code"], "STORAGE_BUSY");
+            assert_eq!(issue["retryable"], true);
+            assert_eq!(issue["next_action"], "retry_with_backoff");
+        }
     }
 
     #[tokio::test]

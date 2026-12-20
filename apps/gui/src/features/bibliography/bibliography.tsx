@@ -1,5 +1,6 @@
+import { BIB_ATTACHMENT_DRAG_TYPE, type BibAttachmentBody } from "@/lib/bib-attachment-reference";
 import { AddToContext, articleContext, registerContextDragSource, useContextBasket } from "@/features/context";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -398,11 +399,24 @@ function Section({
 }
 
 
-function AttachmentRow({ articleId, entry }: { articleId: string; entry: AttachmentEntry }) {
+function AttachmentRow({ article, entry }: { article: BibArticle; entry: AttachmentEntry }) {
   const { t } = useTranslation("bibliography");
+  const articleId = article.id;
+  const filename = entry.filename || entry.label;
+  const startDrag = (event: DragEvent<HTMLElement>) => {
+    if (!entry.attachmentKey) return;
+    const reference: BibAttachmentBody = {
+      article_id: articleId,
+      article_title: article.title,
+      attachment_key: entry.attachmentKey,
+      filename,
+    };
+    event.dataTransfer.setData(BIB_ATTACHMENT_DRAG_TYPE, JSON.stringify(reference));
+    event.dataTransfer.effectAllowed = "copy";
+    event.stopPropagation();
+  };
   const registerDrag = (element: HTMLElement | null) => {
     if (!element || (!entry.attachmentKey && entry.key !== "fulltext")) return;
-    const filename = entry.filename || entry.label;
     const uri = entry.attachmentKey ? `bib:${articleId}/${entry.attachmentKey}` : `bib:${articleId}`;
     return registerContextDragSource(element, () => ({
       kind: "file",
@@ -436,7 +450,7 @@ function AttachmentRow({ articleId, entry }: { articleId: string; entry: Attachm
 
   if (entry.href) {
     return (
-      <a ref={registerDrag} href={entry.href} target="_blank" rel="noreferrer" className={className}>
+      <a ref={registerDrag} draggable={Boolean(entry.attachmentKey)} onDragStart={startDrag} href={entry.href} target="_blank" rel="noreferrer" className={className}>
         {content}
       </a>
     );
@@ -444,7 +458,7 @@ function AttachmentRow({ articleId, entry }: { articleId: string; entry: Attachm
 
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <button ref={registerDrag} type="button" onClick={entry.onClick} className={cn(className, "min-w-0 flex-1")} disabled={!entry.onClick}>
+      <button ref={registerDrag} draggable={Boolean(entry.attachmentKey)} onDragStart={startDrag} type="button" onClick={entry.onClick} className={cn(className, "min-w-0 flex-1")} disabled={!entry.onClick}>
         {content}
       </button>
       {entry.onPrefer && <Button type="button" size="icon-xs" variant="ghost" className="shrink-0"
@@ -1735,7 +1749,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                       )}
                       {!detailLoading && attachments.map((entry) => (
                         <div key={entry.key} className="pl-7 pr-2">
-                          <AttachmentRow articleId={article.id} entry={withReader(entry)} />
+                          <AttachmentRow article={article} entry={withReader(entry)} />
                         </div>
                       ))}
                     </div>
@@ -1915,7 +1929,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                 {!detailLoading && attachments.length ? (
                   <div className="space-y-0.5">
                     {attachments.map((entry) => (
-                      <AttachmentRow key={entry.key} articleId={selected.id} entry={withReader(entry)} />
+                      <AttachmentRow key={entry.key} article={selected} entry={withReader(entry)} />
                     ))}
                   </div>
                 ) : (

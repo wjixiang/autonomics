@@ -164,4 +164,6 @@ pub struct UnifiedImportResponse {
     /// were imported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acquisition: Option<DiscoveryAcquisitionJob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquisition_error: Option<String>,
 }

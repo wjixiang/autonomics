@@ -416,13 +416,13 @@ impl BibCore {
             let (library,editable)=target(&tx,library,collection.as_deref()).await?;
             let wanted=records.iter().flat_map(|r|identity_keys(&r.selected.article)).collect();let index=load_index(&tx,library,&wanted).await?;let mut items=Vec::new();
             for record in records {
-                let mut item=DiscoveryLibraryMatch{candidate_id:record.candidate_id.clone(),existing:Vec::new(),related_existing:Vec::new(),differences:Vec::new(),error:None};
-                match validate_record(&record).map(|_|()) {Err(error)=>item.error=Some(error.to_string()),Ok(())=>match matches(&tx,&index,&record,library).await {
+                let mut item=DiscoveryLibraryMatch{candidate_id:record.candidate_id.clone(),existing:Vec::new(),related_existing:Vec::new(),differences:Vec::new(),error:None,error_code:None};
+                match validate_record(&record).map(|_|()) {Err(error)=>{item.error_code=Some(error.discovery_import_code().into());item.error=Some(error.to_string());},Ok(())=>match matches(&tx,&index,&record,library).await {
                     Ok((existing,related))=>{
                         if let Some(local)=existing.first(){item.differences=differences(&record,local);}
-                        if existing.len()>1{item.error=Some("multiple existing library records match; review duplicates before importing".into());}
+                        if existing.len()>1{item.error_code=Some("IMPORT_CONFLICT".into());item.error=Some("multiple existing library records match; review duplicates before importing".into());}
                         item.existing=existing;item.related_existing=related;
-                    },Err(error)=>item.error=Some(error.to_string()),}}
+                    },Err(error)=>{item.error_code=Some(error.discovery_import_code().into());item.error=Some(error.to_string());},}}
                 items.push(item);
             }
             Ok(DiscoveryImportPreview{library_id:library,collection_id:collection,editable,items})
@@ -488,7 +488,7 @@ impl BibCore {
                     for related in &related_ids {for (a,b) in [(&article.id,related),(related,&article.id)]{links_added|=tx.execute("INSERT OR IGNORE INTO discoveryItemLinks(articleID,relatedArticleID,relation) VALUES (?1,?2,'possible_version')",turso::params![a.clone(),b.clone()]).await?>0;}}
                     if provenance_added||identities_added||links_added {tx.execute("UPDATE bib_meta SET value=CAST(value AS INTEGER)+1 WHERE key='discovery_identity_revision'",()).await?;tx.execute("UPDATE bib_meta SET value=?1 WHERE key='discovery_identity_token'",turso::params![uuid::Uuid::new_v4().to_string()]).await?;}
                     let next_marker=marker(&tx).await?;
-                    Ok((DiscoveryImportOutcome{candidate_id:candidate_id.clone(),status,article:Some(article),related_article_ids:related_ids,collection_added,changed:status==DiscoveryImportStatus::Imported||collection_added||provenance_added||identities_added||links_added,error:None},keys,next_marker))
+                    Ok((DiscoveryImportOutcome{candidate_id:candidate_id.clone(),status,article:Some(article),related_article_ids:related_ids,collection_added,changed:status==DiscoveryImportStatus::Imported||collection_added||provenance_added||identities_added||links_added,error:None,error_code:None},keys,next_marker))
                 }.await;
                 match result {
                     Ok((outcome,keys,next_marker))=>{tx.commit().await?;let cache=cache.as_mut().unwrap();for key in keys{index_insert(&mut cache.index,key,outcome.article.as_ref().unwrap().id.clone());}cache.marker=next_marker;Ok(outcome)},
@@ -502,6 +502,7 @@ impl BibCore {
                 related_article_ids: Vec::new(),
                 collection_added: false,
                 changed: false,
+                error_code: Some(error.discovery_import_code().into()),
                 error: Some(error.to_string()),
             }));
         }

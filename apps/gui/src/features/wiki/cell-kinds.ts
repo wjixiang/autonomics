@@ -1,3 +1,5 @@
+import type { BibAttachmentBody } from "@/lib/bib-attachment-reference";
+
 /**
  * Client registry of cell kinds. Mirrors `crates/wiki/src/cells.rs`: a kind
  * decides only how a cell's body is edited and shown; order, moving, deletion
@@ -14,6 +16,12 @@ export type CellKindDef = {
 
 /** An image, demo or drawing cell owns one attachment of its entry. */
 export type AttachmentBody = { entry_id: string; attachment_id: string; filename: string };
+
+export function bibAttachmentOf(cell: { kind: string; body: unknown }): BibAttachmentBody | null {
+  if (cell.kind !== "bib-attachment") return null;
+  const body = cell.body as BibAttachmentBody | null;
+  return body?.article_id && body.attachment_key ? body : null;
+}
 
 /** An agent cell references an existing agent in `agent.db` (handle only) plus
  *  its server-synced plain-text transcript for wiki search projection. */
@@ -49,6 +57,7 @@ export const CELL_KINDS: CellKindDef[] = [
   { name: "group", label: "分组", description: "画布区域分组框，移动分组时同步带动内部卡片。", emptyBody: () => ({ label: "未命名分组" }) },
   { name: "plan", label: "计划", description: "带链接的步骤清单，列出每一步 Agent 产出的产物。", emptyBody: () => ({ steps: [], notes: "" }) },
   { name: "image", label: "图片", description: "词条拥有的一张图片。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
+  { name: "bib-attachment", label: "文献附件", description: "引用文献库中的附件。", emptyBody: () => null },
   { name: "demo", label: "演示", description: "词条拥有的一个可运行的演示。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "excalidraw", label: "绘图", description: "用 Excalidraw 绘制流程图、架构图与示意图。", emptyBody: () => ({ entry_id: "", attachment_id: "", filename: "" }) },
   { name: "quiz", label: "题目", description: "一道 MedQuiz 格式的题目，可作答并判分。", emptyBody: () => null },

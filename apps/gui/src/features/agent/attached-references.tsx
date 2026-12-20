@@ -1,45 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  BookMarked,
-  BookOpen,
   Check,
   ChevronRight,
   Copy,
-  FileCode2,
-  FileText,
-  ImageIcon,
   Maximize2,
   Paperclip,
-  ScrollText,
-  TextQuote,
 } from "lucide-react";
 import { toast } from "sonner";
 import i18next from "@/i18n";
-import { ContextPreview, contextKindLabel, type ContextResource } from "@/features/context";
+import { ContextPreview, ContextResourceIcon, contextKindLabel, type ContextResource } from "@/features/context";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { copyText } from "./agent";
-
-function ResourceKindIcon({ kind }: { kind: ContextResource["kind"] }) {
-  const cls = "size-3.5 shrink-0 text-muted-foreground";
-  switch (kind) {
-    case "article":
-      return <BookOpen aria-hidden className={cls} />;
-    case "evidence":
-      return <TextQuote aria-hidden className={cls} />;
-    case "knowledge":
-      return <BookMarked aria-hidden className={cls} />;
-    case "editor":
-      return <FileCode2 aria-hidden className={cls} />;
-    case "image":
-      return <ImageIcon aria-hidden className={cls} />;
-    case "manuscript":
-      return <ScrollText aria-hidden className={cls} />;
-    case "file":
-      return <FileText aria-hidden className={cls} />;
-  }
-}
 
 function formatLocationBadge(resource: ContextResource, formatLines: (count: number) => string): string | null {
   const loc = resource.location;
@@ -145,7 +118,7 @@ function HistoryAttachmentCard({
           aria-hidden
           className="size-3 shrink-0 text-muted-foreground transition-transform duration-150 group-open/ref:rotate-90"
         />
-        <ResourceKindIcon kind={resource.kind} />
+        <ContextResourceIcon resource={resource} className="size-3.5 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={resource.title}>
           {resource.title}
         </span>
@@ -257,7 +230,7 @@ export function AttachedReferences({
             <>
               <DialogHeader className="pr-6">
                 <div className="flex items-center gap-2">
-                  <ResourceKindIcon kind={expanded.resource.kind} />
+                  <ContextResourceIcon resource={expanded.resource} className="size-3.5 text-muted-foreground" />
                   <DialogTitle className="min-w-0 flex-1 break-words text-sm">
                     {expanded.resource.title}
                   </DialogTitle>

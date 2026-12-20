@@ -318,9 +318,11 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         .ok(reqwest::Method::GET, &format!("{base}/files?search=RUN-1"))
         .await;
     let matches = matches.as_array().unwrap();
-    assert_eq!(matches.len(), 1, "{matches:?}");
-    assert_eq!(matches[0]["path"], "outputs/run-1/deep.txt");
-    assert_eq!(matches[0]["is_dir"], false);
+    assert_eq!(matches.len(), 2, "{matches:?}");
+    assert_eq!(matches[0]["path"], "outputs/run-1");
+    assert_eq!(matches[0]["is_dir"], true);
+    assert_eq!(matches[1]["path"], "outputs/run-1/deep.txt");
+    assert_eq!(matches[1]["is_dir"], false);
 
     let inside: Vec<Value> = api
         .ok(reqwest::Method::GET, &files("outputs"))

@@ -524,6 +524,34 @@ try {
     assert.equal(last.include_facets, false);
   }
 
+  const paletteFooter = page.locator('[data-slot="palette-footer"]');
+  const trayTrigger = page.locator('[data-selection-tray-drop]');
+  const beforeDrag = await trayTrigger.getAttribute("aria-label");
+  const startPaletteDrag = async () => {
+    const bounds = await microbiome.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(bounds.x + bounds.width / 2 + 12, bounds.y + bounds.height / 2);
+    await paletteFooter.waitFor({ state: "hidden" });
+    await page.getByTestId("context-drag-preview").getByText(ARTICLES[0].title, { exact: true }).waitFor();
+  };
+
+  await startPaletteDrag();
+  await page.keyboard.press("Escape");
+  await page.mouse.up({ button: "right" });
+  await paletteFooter.waitFor();
+  assert.equal(await input.inputValue(), "gut");
+  assert.equal(await trayTrigger.getAttribute("aria-label"), beforeDrag);
+
+  await startPaletteDrag();
+  const dropZone = page.getByTestId("selection-tray-drop-zone");
+  await dropZone.hover();
+  await dropZone.getByText("松开鼠标右键保存").waitFor();
+  await page.mouse.up({ button: "right" });
+  await paletteFooter.waitFor();
+  assert.equal(await input.inputValue(), "gut");
+  assert.notEqual(await trayTrigger.getAttribute("aria-label"), beforeDrag);
+
   // 4f. Tokens are sent as bare terms, never parsed as query syntax.
   await input.fill('gut (year:2021');
   await dialog.getByText("没有匹配的文献").waitFor();

@@ -15,6 +15,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, Loader2, Search, X } from "lucide-react";
+import { articleContext, registerContextDragSource, type ContextResource } from "@/features/context";
+import { editorDragResource } from "./editor-context-resource";
 import { Button } from "@/components/ui/button";
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import {
@@ -144,6 +146,8 @@ function CommandPaletteContent({
 
   const [scope, setScope] = useState<PaletteMode>(initialMode);
   const [query, setQuery] = useState("");
+  const [dragHidden, setDragHidden] = useState(false);
+  const dragScrollTop = useRef(0);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<ExpandedSections>({
     tabs: false,
@@ -192,17 +196,19 @@ function CommandPaletteContent({
   }, []);
 
   useEffect(() => {
+    if (dragHidden) return;
     focusInput();
     const frame = requestAnimationFrame(focusInput);
     return () => cancelAnimationFrame(frame);
-  }, [focusInput]);
+  }, [dragHidden, focusInput]);
 
   // Synchronize list scrollbar gutter onto input, filter chips, and footer.
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
+    list.scrollTop = dragScrollTop.current;
     return observeCommandPaletteScrollbarGutter(list) ?? undefined;
-  }, []);
+  }, [dragHidden]);
 
   const parsedQuery = useMemo(() => parsePaletteQuery(query), [query]);
 
@@ -948,6 +954,40 @@ function CommandPaletteContent({
                 ? t("palette.scopes.acp")
               : null;
 
+  const paletteDragResource = (target: Element): ContextResource | undefined => {
+    const id = target.closest("[cmdk-item]")?.getAttribute("data-value");
+    if (!id) return;
+    const tab = visibleTabs.find(item => item.id === id);
+    if (tab) return editorDragResource(tab.editorId);
+    const literature = visibleLiterature.find(item => item.id === id)?.result;
+    if (literature) {
+      const { article, hit } = literature;
+      if (article) return articleContext(article);
+      const uri = `bib:${hit.article_id}`;
+      return {
+        kind: "article", id: hit.article_id, title: hit.title, source: uri,
+        scope: t("palette.resultReference"), location: { uri, articleId: hit.article_id },
+        content: JSON.stringify({ articleId: hit.article_id, title: hit.title, snippet: hit.snippet }),
+      };
+    }
+    const wiki = visibleWiki.find(item => item.id === id)?.entry;
+    const cell = cellResults.find(item => `wiki-cell:${item.id}` === id);
+    const acpItem = visibleAcp.find(item => item.id === id);
+    const command = visibleCommands.find(item => item.id === id)?.command;
+    const title = wiki?.title ?? (cell ? cell.title || cell.preview || t("wiki:cellLibrary.untitled") : undefined)
+      ?? acpItem?.title ?? command?.title;
+    if (!title) return;
+    const uri = command ? `workbench:${id}` : id;
+    return {
+      kind: wiki || cell ? "knowledge" : "editor", id, title, source: uri,
+      scope: t("palette.resultReference"),
+      location: { uri, entryId: wiki?.id, cellId: cell?.id },
+      content: JSON.stringify(wiki ?? cell ?? { id, title, kind: acpItem?.kind ?? "command" }),
+    };
+  };
+
+  if (dragHidden) return null;
+
   return (
     <Dialog
       open
@@ -965,6 +1005,10 @@ function CommandPaletteContent({
         </DialogHeader>
 
         <Command
+          ref={element => element ? registerContextDragSource(element, (_x, _y, target) => paletteDragResource(target), hidden => {
+            if (hidden) dragScrollTop.current = listRef.current?.scrollTop ?? 0;
+            setDragHidden(hidden);
+          }) : undefined}
           shouldFilter={false}
           loop
           value={selectedValue}

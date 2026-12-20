@@ -1,7 +1,8 @@
+import { ContextResourceIcon } from "./context-resource-icon";
 import { ContextPreview } from "./context-preview";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Plus, Paperclip } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { combineResources } from "./context-draft";
@@ -125,7 +126,7 @@ export function ContextBasket({ actions }: { actions?: ReactNode }) {
       {basket.resources.map(resource => (
         <DraftAttachmentChip
           key={resourceKey(resource)}
-          icon={<Paperclip className="size-3 shrink-0" aria-hidden="true" />}
+          icon={<ContextResourceIcon resource={resource} />}
           previewLabel={t("basket.itemLabel", { kind: contextKindLabel[resource.kind], title: resource.title })}
           previewTitle={t("basket.previewTitle", { title: resource.title, scope: resource.scope })}
           removeLabel={t("basket.removeReferenceFull", { title: resource.title })}

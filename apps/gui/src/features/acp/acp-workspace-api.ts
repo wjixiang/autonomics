@@ -173,12 +173,11 @@ export function fetchAcpWorkspaceGitHistory(
 export function fetchAcpWorkspaceFiles(id: string, dir = ""): Promise<AcpWorkspaceFile[]> {
   return gatewayRequest("GET", `${base}/${idPart(id)}/files${dir ? `?${fileQuery(dir)}` : ""}`);
 }
-export async function searchAcpWorkspaceFiles(id: string, query: string, signal: AbortSignal): Promise<string[]> {
+export async function searchAcpWorkspaceFiles(id: string, query: string, signal: AbortSignal): Promise<AcpWorkspaceFile[]> {
   const params = new URLSearchParams({ search: query });
-  const entries: AcpWorkspaceFile[] = await gatewayRequest(
+  return gatewayRequest(
     "GET", `${base}/${idPart(id)}/files?${params}`, undefined, { signal },
   );
-  return entries.map((entry) => entry.path);
 }
 
 export function uploadAcpWorkspaceFile(

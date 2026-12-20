@@ -16,7 +16,6 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  File as FileIcon,
   LoaderCircle,
   Power,
   Shield,
@@ -25,6 +24,8 @@ import {
   SquareSlash,
   Terminal,
 } from "lucide-react";
+import { FileEntryIcon } from "@/components/file-manager/file-icon";
+import { FileType, getFileType } from "@/components/reui/file-type";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -36,7 +37,7 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { agentStatusTone, statusLabel } from "./agent";
+import { agentStatusTone, leafName, statusLabel } from "./agent";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { composerIndicatorColor } from "./composer-indicator-color";
 import { ContextUsageRing } from "./context-usage-ring";
@@ -52,6 +53,8 @@ import {
   type ActiveSlashCommandQuery,
   type SlashCommandItem,
 } from "./slash-commands";
+
+type WorkspaceMentionEntry = { path: string; is_dir: boolean };
 
 /** Reasoning-effort ladder; mirrors `ReasoningEffort` in
  *  crates/agentik-types/src/reasoning.rs — every variant must appear.
@@ -162,7 +165,7 @@ export type AgentComposerProps = {
   onChangePermission?: (path: string, value: string) => Promise<void>;
   /** Backend/harness slash commands & skills surfaced when typing `/` (or `$`). */
   slashCommands?: SlashCommandItem[];
-  searchWorkspaceFiles?: (query: string, signal: AbortSignal) => Promise<string[]>;
+  searchWorkspaceFiles?: (query: string, signal: AbortSignal) => Promise<WorkspaceMentionEntry[]>;
   /** True while backend slash commands are being discovered (e.g. dormant ACP probe). */
   slashLoading?: boolean;
   /** Called when the slash menu opens so callers can lazily probe dormant commands. */
@@ -208,13 +211,13 @@ export function AgentComposer(props: AgentComposerProps) {
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
 
   const [fileQuery, setFileQuery] = useState<{ start: number; end: number; query: string } | null>(null);
-  const [fileResults, setFileResults] = useState<{ query: string; paths: string[]; failed?: boolean } | null>(null);
+  const [fileResults, setFileResults] = useState<{ query: string; entries: WorkspaceMentionEntry[]; failed?: boolean } | null>(null);
   const [fileActiveIndex, setFileActiveIndex] = useState(0);
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const { searchWorkspaceFiles } = props;
   const fileOpen = Boolean(fileQuery && searchWorkspaceFiles);
   const currentFileResults = fileResults?.query === fileQuery?.query ? fileResults : null;
-  const filePaths = currentFileResults?.paths ?? [];
+  const fileEntries = currentFileResults?.entries ?? [];
 
   // Composer turn state: a turn is in flight unless the lifecycle rests on
   // a terminal state — busy covers the POST window before the first
@@ -364,11 +367,11 @@ export function AgentComposer(props: AgentComposerProps) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void searchWorkspaceFiles(fileSearch, controller.signal).then(
-        (paths) => {
-          if (!controller.signal.aborted) setFileResults({ query: fileSearch, paths });
+        (entries) => {
+          if (!controller.signal.aborted) setFileResults({ query: fileSearch, entries });
         },
         () => {
-          if (!controller.signal.aborted) setFileResults({ query: fileSearch, paths: [], failed: true });
+          if (!controller.signal.aborted) setFileResults({ query: fileSearch, entries: [], failed: true });
         },
       );
     }, 150);
@@ -588,7 +591,7 @@ export function AgentComposer(props: AgentComposerProps) {
 
   const handleMenuKeyDown = (event: KeyboardEvent): boolean => {
     if (fileOpen) {
-      const count = filePaths.length;
+      const count = fileEntries.length;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -604,7 +607,7 @@ export function AgentComposer(props: AgentComposerProps) {
       if (count > 0 && (event.key === "Enter" || event.key === "Tab") &&
           !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
-        selectWorkspaceFile(filePaths[fileActiveIndex] ?? filePaths[0]);
+        selectWorkspaceFile((fileEntries[fileActiveIndex] ?? fileEntries[0]).path);
         return true;
       }
       return false;
@@ -912,7 +915,7 @@ export function AgentComposer(props: AgentComposerProps) {
           )}
         </div>
       )}
-      {/* Wikilink completion popover triggered by `[[` or `【【`. */}
+      {/* Workspace file completion popover triggered by `@`. */}
       {fileOpen && (
         <div
           ref={fileMenuRef}
@@ -920,9 +923,9 @@ export function AgentComposer(props: AgentComposerProps) {
           data-testid="composer-file-menu"
           className="absolute inset-x-2 bottom-full z-30 mb-2 max-h-48 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg sm:inset-x-3 md:max-h-64"
         >
-          {filePaths.length > 0 ? (
+          {fileEntries.length > 0 ? (
             <div role="listbox" aria-label={t("composer.workspaceFiles")}>
-              {filePaths.map((path, index) => (
+              {fileEntries.map(({ path, is_dir }, index) => (
                 <button
                   key={path}
                   type="button"
@@ -938,7 +941,11 @@ export function AgentComposer(props: AgentComposerProps) {
                     index === fileActiveIndex ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                   )}
                 >
-                  <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  {is_dir ? (
+                    <FileEntryIcon path={path} isDir className="size-4.5" />
+                  ) : (
+                    <FileType type={getFileType(leafName(path))} size="mini" aria-hidden />
+                  )}
                   <span className="min-w-0 truncate">{path}</span>
                 </button>
               ))}

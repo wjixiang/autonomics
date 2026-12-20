@@ -1,4 +1,17 @@
 {
+  "bibAttachment": {
+    "search": "Search by title, author, or citation key",
+    "changeArticle": "Change article",
+    "chooseFile": "Choose an attachment",
+    "previous": "Previous",
+    "next": "Next",
+    "loading": "Loading…",
+    "noFiles": "This article has no attachments.",
+    "noArticles": "No matching articles.",
+    "open": "Open {{filename}}",
+    "unsupportedLink": "This attachment link uses an unsupported protocol.",
+    "empty": "Double-click to choose a literature attachment"
+  },
   "cellLibrary": {
     "body": "Body",
     "editBody": "Edit body",

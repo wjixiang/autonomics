@@ -241,6 +241,9 @@ try {
       }
     }
     if (path === '/acp/workspaces/ws-1/files' && method === 'GET') {
+      if (url.searchParams.get('search') === 'results') {
+        return route.fulfill({ json: [file('analysis/results.csv', true)] });
+      }
       if (url.searchParams.get('search') === 'cohort') {
         return route.fulfill({ json: [
           file('analysis/cohort report.csv', false, true, 32),
@@ -339,6 +342,13 @@ try {
   await composer.press('Tab');
   assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `data/cohort.csv` ');
   await fileMenu.waitFor({ state: 'hidden' });
+  await composer.fill('Please inspect @results');
+  const folderOption = fileMenu.getByRole('option', { name: 'analysis/results.csv' });
+  await folderOption.locator('svg.lucide-folder').waitFor();
+  await folderOption.click();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `analysis/results.csv` ');
+  await fileMenu.waitFor({ state: 'hidden' });
+  await composer.fill('Please inspect `data/cohort.csv` ');
   const sessionTab = page.getByRole('tab', { name: 'Alpha run', exact: true });
   const linkedFileTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
   const fileCard = page.getByRole('dialog', { name: 'File link' });

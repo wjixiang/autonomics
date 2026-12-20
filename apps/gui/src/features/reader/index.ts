@@ -15,3 +15,5 @@ export { DelimitedFileViewer, LoadedFileViewer } from "./attachment-viewer";
 export const EmbeddedPdfReader = lazy(() => import("./embedded-pdf-reader"));
 
 export { readerSelectionReference } from "./reader-reference";
+
+export { AttachmentViewer, openAttachmentViewer, type AttachmentViewerSpec } from "./attachment-viewer";

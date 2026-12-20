@@ -57,6 +57,9 @@ try {
     edges: [],
   };
   let nextCellSeq = 1;
+  const article = { id: 'article-1', title: 'Canvas reference paper', year: 2024 };
+  const attachment = { key: 'file-2', link_mode: 0, original_filename: 'supplement.zip', file_format: 'other' };
+  const primary = { key: 'file-1', link_mode: 0, original_filename: 'main.pdf', file_format: 'pdf' };
 
   await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
   await page.route('**/api/v1/**', async (route) => {
@@ -85,6 +88,18 @@ try {
     if (path === '/settings') return route.fulfill({ json: {} });
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: '', model: '', batch_size: 32, timeout_secs: 30 } });
     if (path === '/auth/chatgpt/status' || path === '/auth/gemini/status') return route.fulfill({ json: { logged_in: false } });
+    if (path === '/bib/articles') {
+      return route.fulfill({ json: { articles: [article], total: 1 } });
+    }
+    if (path === '/bib/articles/article-1') {
+      return route.fulfill({ json: { article, attachments: [primary, attachment], fulltext: null, annotations: [] } });
+    }
+    if (path === '/bib/articles/article-1/attachments') {
+      return route.fulfill({ json: { attachments: [primary, attachment] } });
+    }
+    if (path === '/bib/articles/article-1/attachments/file-2') {
+      return route.fulfill({ json: { attachment } });
+    }
     if (path.startsWith('/bib/')) return route.fulfill({ json: { collections: [], articles: [], sources: [], rules: [], items: [], total: 0 } });
     if (path === '/acp/presets' || path === '/acp/harnesses' || path === '/acp/sessions') return route.fulfill({ json: [] });
     if (path === '/wiki/entries' && method === 'GET') {
@@ -172,9 +187,9 @@ try {
       };
     });
 
-  // 1. Wide viewport: all 9 tools directly visible on one single row, no overflow trigger.
+  // 1. Wide viewport: all 10 tools directly visible on one single row, no overflow trigger.
   const wide = await inspectDock();
-  assert.equal(wide.directCount, 9, `expected all 9 tools on wide viewport, got ${JSON.stringify(wide)}`);
+  assert.equal(wide.directCount, 10, `expected all 10 tools on wide viewport, got ${JSON.stringify(wide)}`);
   assert.equal(wide.hasTrigger, false, 'wide viewport should not show overflow trigger');
   assert.ok(wide.dockHeight < 48, `expected single-line dock height < 48px, got ${wide.dockHeight}`);
   assert.ok(wide.dockLeft >= wide.wrapperLeft && wide.dockRight <= wide.wrapperRight, 'dock must fit inside wrapper');
@@ -192,7 +207,7 @@ try {
   // 2. Medium width (~420px): fewer tools visible + overflow trigger present.
   await setWrapperWidth(420);
   const medium = await inspectDock();
-  assert.ok(medium.directCount > 0 && medium.directCount < 9, `expected partial collapse at 420px, got ${JSON.stringify(medium)}`);
+  assert.ok(medium.directCount > 0 && medium.directCount < 10, `expected partial collapse at 420px, got ${JSON.stringify(medium)}`);
   assert.equal(medium.hasTrigger, true, 'expected overflow trigger at 420px');
   assert.ok(medium.dockHeight < 48, `expected single-line dock at 420px, got ${medium.dockHeight}`);
   assert.ok(medium.dockLeft >= medium.wrapperLeft && medium.dockRight <= medium.wrapperRight, `dock overflowed wrapper at 420px: ${JSON.stringify(medium)}`);
@@ -205,8 +220,8 @@ try {
   assert.equal(mediumOpen.menuFlexDir, 'column');
   assert.equal(
     mediumOpen.directCount + mediumOpen.menuLabels.length,
-    9,
-    `direct + overflow must total 9, got ${JSON.stringify(mediumOpen)}`,
+    10,
+    `direct + overflow must total 10, got ${JSON.stringify(mediumOpen)}`,
   );
   assert.ok(
     mediumOpen.menuRect.left >= mediumOpen.wrapperLeft &&
@@ -254,13 +269,13 @@ try {
   await trigger.click();
   await menu.waitFor();
   const narrowOpen = await inspectDock();
-  assert.equal(narrowOpen.directCount + narrowOpen.menuLabels.length, 9);
+  assert.equal(narrowOpen.directCount + narrowOpen.menuLabels.length, 10);
   assert.ok(
     narrowOpen.menuRect.left >= narrowOpen.wrapperLeft && narrowOpen.menuRect.right <= narrowOpen.wrapperRight,
     `centered overflow menu clipped at 160px: ${JSON.stringify(narrowOpen)}`,
   );
 
-  // 6. Restore wide width -> all 9 tools come back, overflow trigger & menu disappear automatically.
+  // 6. Restore wide width -> all 10 tools come back, overflow trigger & menu disappear automatically.
   await page.evaluate(() => {
     const el = document.querySelector('.wiki-canvas-wrapper');
     el.style.flex = '';
@@ -268,9 +283,46 @@ try {
   });
   await page.waitForTimeout(80);
   const restored = await inspectDock();
-  assert.equal(restored.directCount, 9, `expected all 9 tools restored, got ${JSON.stringify(restored)}`);
+  assert.equal(restored.directCount, 10, `expected all 10 tools restored, got ${JSON.stringify(restored)}`);
   assert.equal(restored.hasTrigger, false);
   assert.equal(restored.menuOpen, false);
+
+  // A bibliography cell stores and opens the selected attachment, including a non-primary file.
+  await dock.getByRole('button', { name: '添加文献附件', exact: true }).click();
+  const reference = page.locator('[data-cell-kind="bib-attachment"]');
+  await reference.getByRole('textbox', { name: '搜索文献标题、作者或引用键' }).fill('reference');
+  await reference.getByRole('button', { name: /Canvas reference paper/ }).click();
+  await reference.getByRole('combobox', { name: '选择附件' }).selectOption('file-2');
+  await reference.getByRole('button', { name: '保存正文', exact: true }).click();
+  const openAttachment = reference.getByRole('button', { name: '打开 supplement.zip' });
+  await openAttachment.waitFor();
+  assert.deepEqual(entry.cells.find(cell => cell.kind === 'bib-attachment').body, {
+    article_id: 'article-1',
+    article_title: 'Canvas reference paper',
+    attachment_key: 'file-2',
+    filename: 'supplement.zip',
+  });
+  await page.evaluate(async () => {
+    const { openEditor, splitEditorAt } = await import('/src/app/workbench/workbench-store.ts');
+    const id = openEditor({ kind: 'bibliography', params: { workspace: 'library' }, group: 'main' });
+    splitEditorAt('main', id, 'main', 'right');
+  });
+  await page.locator('[data-bib-row-primary]').filter({ hasText: article.title }).click();
+  const attachmentRow = page.getByRole('button', { name: /^main\.pdf/ }).last();
+  await attachmentRow.dragTo(wrapper, { targetPosition: { x: 170, y: 110 } });
+  await wrapper.getByRole('button', { name: '打开 main.pdf', exact: true }).waitFor();
+  const dragged = entry.cells.filter(cell => cell.kind === 'bib-attachment' && cell.body.attachment_key === primary.key);
+  assert.equal(dragged.length, 1);
+  assert.deepEqual(dragged[0].body, {
+    article_id: article.id,
+    article_title: article.title,
+    attachment_key: primary.key,
+    filename: primary.original_filename,
+  });
+  assert.ok(Number.isFinite(dragged[0].layout.x) && Number.isFinite(dragged[0].layout.y));
+  assert.equal(await wrapper.getByRole('textbox', { name: '搜索文献标题、作者或引用键' }).count(), 0);
+  await openAttachment.click();
+  await page.getByRole('tab', { name: /supplement\.zip/ }).waitFor();
 
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: wiki-canvas-dock.mjs');

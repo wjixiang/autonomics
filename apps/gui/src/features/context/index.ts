@@ -17,3 +17,5 @@ export {
   type SelectionAssistantSource, type SelectionSourceInfo,
 } from "./selection-assistant-source";
 export { registerContextDragSource, useSelectionTrayDrop } from "./selection-tray-drop";
+
+export { ContextResourceIcon } from "./context-resource-icon";

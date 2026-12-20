@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Image as ImageIcon,
   ListChecks,
+  Paperclip,
   PenTool,
   Play,
   Plug,
@@ -33,6 +34,7 @@ import { ArtifactList, useArtifacts } from "./artifacts";
 import {
   acpOf,
   attachmentOf,
+  bibAttachmentOf,
   groupOf,
   planOf,
   quizOf,
@@ -58,6 +60,8 @@ export function KindIcon({ kind, className }: { kind: string; className?: string
       return <ListChecks className={className} />;
     case "image":
       return <ImageIcon className={className} />;
+    case "bib-attachment":
+      return <Paperclip className={className} />;
     case "demo":
       return <Play className={className} />;
     case "excalidraw":
@@ -89,6 +93,7 @@ export function cellSummary(cell: WikiCell): string {
   if (cell.title) return cell.title;
   const owned = attachmentOf(cell);
   if (owned) return owned.filename;
+  if (cell.kind === "bib-attachment") return bibAttachmentOf(cell)?.filename || "空文献附件";
   if (cell.kind === "image") return "空图片";
   if (cell.kind === "demo") return "空演示";
   if (cell.kind === "excalidraw") return "空绘图";

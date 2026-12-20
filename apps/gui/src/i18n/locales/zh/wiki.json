@@ -1,4 +1,17 @@
 {
+  "bibAttachment": {
+    "search": "搜索文献标题、作者或引用键",
+    "changeArticle": "更换文献",
+    "chooseFile": "选择附件",
+    "previous": "上一页",
+    "next": "下一页",
+    "loading": "正在加载…",
+    "noFiles": "这篇文献没有附件。",
+    "noArticles": "未找到匹配的文献。",
+    "open": "打开 {{filename}}",
+    "unsupportedLink": "此附件链接的协议不受支持。",
+    "empty": "双击选择文献附件"
+  },
   "cellLibrary": {
     "body": "正文",
     "editBody": "编辑正文",

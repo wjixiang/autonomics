@@ -8,14 +8,14 @@ export function editorContextResource(editor: EditorRef, revision: number): Cont
   const kind = editorKind(editor.kind);
   const snapshot = kind?.agentContext?.(editor);
   if (!kind || !snapshot) return null;
-  const { entryId, articleId, attachmentKey } = snapshot;
+  const { entryId, articleId, attachmentKey, filename } = snapshot;
   const uri = typeof entryId === "string" && entryId ? `wiki:${entryId}`
     : typeof articleId === "string" && articleId ? `bib:${articleId}${attachmentKey ? `/${attachmentKey}` : ""}`
     : `workbench:${editor.id}`;
   return {
     kind: "editor", id: editor.id, title: kind.title(editor), source: editor.id,
     scope: typeof snapshot.scope === "string" ? snapshot.scope : "文档当前状态（每次发送时更新）",
-    location: { uri, entryId, articleId, attachmentKey, path: editor.params.path },
+    location: { uri, entryId, articleId, attachmentKey, filename, path: editor.params.path },
     revision: String(revision), content: JSON.stringify(snapshot, null, 2),
   };
 }
@@ -23,6 +23,10 @@ export function editorContextResource(editor: EditorRef, revision: number): Cont
 export function editorTabDragResource(target: Element): ContextResource | undefined {
   const tabId = target.closest<HTMLElement>("[data-context-tab-id]")?.dataset.contextTabId;
   if (!tabId || target.closest("button")) return;
+  return editorDragResource(tabId);
+}
+
+export function editorDragResource(tabId: string): ContextResource | undefined {
   const current = getWorkbenchState();
   const editor = allGroups(current.groups).flatMap(([, group]) => group.editors).find(item => item.id === tabId);
   if (!editor) return;

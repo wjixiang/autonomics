@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, Highlighter, PanelsTopLeft, Paperclip, TextSelect, X } from "lucide-react";
+import { Paperclip, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { FileEntryIcon } from "@/components/file-manager/file-icon";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
-import { ContextTray, useSelectionTrayDrop, useTrayResources } from "@/features/context";
+import { ContextResourceIcon, ContextTray, useSelectionTrayDrop, useTrayResources } from "@/features/context";
 import { acpFileReference } from "@/features/acp";
 import { cn } from "@/lib/utils";
 import { editorTabDragResource } from "../editor-context-resource";
@@ -25,11 +24,8 @@ export function ContextTrayPopover({ mobile = false }: { mobile?: boolean }) {
   const [open, setOpen] = useState(false);
   const count = useTrayResources().length;
   const { targetRef, dropZoneRef, dragState, dragResource, previewRef } = useSelectionTrayDrop(!mobile, workbenchDragResource);
-  const isAnnotation = dragResource?.kind === "evidence" && typeof dragResource.location?.annotationId === "string";
   const previewLabel = dragResource?.kind === "file" ? dragResource.content.split("/").at(-1)
-    : dragResource?.kind === "editor" || dragResource?.kind === "article" ? dragResource.title : undefined;
-  const PreviewIcon = isAnnotation ? Highlighter : dragResource?.kind === "article" ? BookOpen
-    : dragResource?.kind === "editor" ? PanelsTopLeft : TextSelect;
+    : dragResource?.kind === "editor" || dragResource?.kind === "article" || dragResource?.kind === "knowledge" ? dragResource.title : undefined;
   const isDragging = dragState !== "idle";
   const label = count ? `${t("tray.title")} (${count})` : t("tray.title");
 
@@ -70,9 +66,7 @@ export function ContextTrayPopover({ mobile = false }: { mobile?: boolean }) {
             "pointer-events-none fixed left-0 top-0 z-[100] flex h-7 w-max max-w-[min(18rem,calc(100vw-16px))] items-center gap-1.5 rounded-md border bg-popover px-1.5 text-xs text-popover-foreground shadow-md",
             (dragState === "over" || dragState === "agent") && "border-primary bg-primary/10 text-primary",
           )}>
-          {dragResource.kind === "file"
-            ? <FileEntryIcon path={dragResource.content} isDir={dragResource.location?.isDirectory === true} className="size-4" />
-            : <PreviewIcon className="size-4 shrink-0" />}
+          <ContextResourceIcon resource={dragResource} className="size-4" />
           {previewLabel && <span className="truncate">{previewLabel}</span>}
         </div>,
         document.body,

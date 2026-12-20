@@ -64,9 +64,9 @@ pub struct WikiWriteCellInput {
     operation: Operation,
     #[desc = "Target cell ID for update, move, or delete"]
     cell_id: Option<String>,
-    #[desc = "Cell kind for insert (md, note, group, plan, image, demo, excalidraw, quiz, agent, or acp), or md <-> note conversion on update"]
+    #[desc = "Cell kind for insert (md, note, group, plan, image, demo, excalidraw, quiz, agent, acp, or bib-attachment), or md <-> note conversion on update"]
     kind: Option<String>,
-    #[desc = "Cell body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo/excalidraw; MedQuiz JSON for quiz; {agent_id, agent_path} for agent; {session_id, title?, harness_id?, harness_name?} for acp); required for insert, optional on update when only changing layout/stored/kind"]
+    #[desc = "Cell body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo/excalidraw; MedQuiz JSON for quiz; {agent_id, agent_path} for agent; {session_id, title?, harness_id?, harness_name?} for acp; {article_id, attachment_key, article_title, filename} for bib-attachment); required for insert, optional on update when only changing layout/stored/kind"]
     body: Option<Value>,
     #[desc = "Zero-based final logical order position for move or insert. Insert defaults to the end"]
     position: Option<usize>,

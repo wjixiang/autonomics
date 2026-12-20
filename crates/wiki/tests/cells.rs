@@ -115,6 +115,46 @@ async fn empty_cells_keep_their_ids_and_can_be_filled_later() {
 }
 
 #[tokio::test]
+async fn bibliography_attachment_reference_round_trips_and_survives_body_edits() {
+    use wiki::cells::{BibAttachmentCell, CellBody, CellKind, encode_json};
+
+    let storage = TursoWikiStorage::open_in_memory().await.unwrap();
+    let id = uuid::Uuid::new_v4();
+    storage.create_entry(entry(id, "Note", "")).await.unwrap();
+    let body = serde_json::json!({
+        "article_id": "article-1",
+        "attachment_key": "supplement-2",
+        "article_title": "Example paper",
+        "filename": "supplement.pdf"
+    });
+    let kind = BibAttachmentCell::NAME;
+    let content = encode_json(kind, &body).unwrap().unwrap();
+    let current = storage.get_entry(id).await.unwrap();
+    storage
+        .set_cells(current, &[cell(kind, &content)])
+        .await
+        .unwrap();
+
+    let saved = storage.list_cells(id).await.unwrap();
+    assert_eq!(saved[0].kind, kind);
+    assert_eq!(
+        CellBody::parse(kind, &saved[0].content).unwrap().as_json(),
+        body
+    );
+    let projected = storage.get_entry(id).await.unwrap().content;
+    assert!(projected.contains("Example paper"));
+    assert!(!projected.contains("supplement-2"));
+    let rebuilt = rebuild(
+        &saved,
+        &id.to_string(),
+        &format!("Introduction\n\n{projected}"),
+        &[],
+    );
+    assert_eq!(rebuilt[1].id.as_deref(), Some(saved[0].id.as_str()));
+    assert_eq!(rebuilt[1].content, content);
+}
+
+#[tokio::test]
 async fn saving_cells_projects_them_into_the_entry_body() {
     let storage = TursoWikiStorage::open_in_memory().await.unwrap();
     let id = uuid::Uuid::new_v4();

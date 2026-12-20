@@ -1,5 +1,6 @@
 {
   "palette": {
+    "resultReference": "Search result reference",
     "title": "Search & command palette",
     "description": "Ctrl+K to open · search tabs, commands, knowledge base, or literature · Tab to filter · Enter to open.",
     "placeholderAll": "Search tabs, commands, Wiki, literature, or ACP…",

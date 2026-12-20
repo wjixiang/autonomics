@@ -1,7 +1,8 @@
+import { ContextResourceIcon } from "./context-resource-icon";
 import { ContextPreview } from "./context-preview";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ImageIcon, Paperclip, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { contextKindLabel } from "./context-labels";
 import { resourceKey, type ContextResource } from "./context-model";
@@ -46,7 +47,7 @@ export function DraftContextAttachments({ resources, onRemove, children }: {
     {resources.map(resource => (
       <DraftAttachmentChip
         key={resourceKey(resource)}
-        icon={resource.kind === "image" ? <ImageIcon className="size-3 shrink-0" /> : <Paperclip className="size-3 shrink-0" />}
+        icon={<ContextResourceIcon resource={resource} />}
         previewTitle={t("draftAttachments.previewTitle", { title: resource.title })}
         removeLabel={t("draftAttachments.removeAttachment", { title: resource.title })}
         onPreview={() => setPreview(resource)}

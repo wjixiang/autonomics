@@ -379,6 +379,8 @@ pub struct DiscoveryLibraryMatch {
     pub related_existing: Vec<Article>,
     pub differences: Vec<FieldConflict>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DiscoveryImportPreview {
@@ -403,6 +405,8 @@ pub struct DiscoveryImportOutcome {
     pub collection_added: bool,
     pub changed: bool,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

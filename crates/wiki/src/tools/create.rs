@@ -22,9 +22,9 @@ use crate::storage::types::KnowledgeEntryData;
 
 #[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub struct NewCell {
-    /// Cell kind: md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, agent, or acp.
+    /// Cell kind: md, note (annotation card), group ({label}), plan ({steps, notes}), image, demo, quiz, agent, acp, or bib-attachment.
     pub kind: String,
-    /// Body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent; {session_id, title?, harness_id?, harness_name?} for acp).
+    /// Body matching kind (string for md/note; {label} for group; {steps, notes} for plan; {entry_id, attachment_id, filename} for image/demo; MedQuiz JSON for quiz; {agent_id, agent_path} for agent; {session_id, title?, harness_id?, harness_name?} for acp; {article_id, attachment_key, article_title, filename} for bib-attachment).
     pub body: Value,
     /// Optional local reference key (e.g. "overview", "note1") used by `edges` or a group's `wrap_ref_ids` in this call.
     #[serde(default)]

@@ -26,6 +26,10 @@ pub enum DiscoverySessionError {
     Invalid(String),
     #[error("discovery session not found or expired")]
     NotFound,
+    #[error("candidate not found in this discovery session")]
+    CandidateNotFound,
+    #[error("unknown or expired import_ref; run literature_search again")]
+    ImportRefUnavailable,
     #[error("{0}")]
     Conflict(String),
     #[error("{0}")]
@@ -1034,7 +1038,10 @@ impl DiscoverySessions {
         let fingerprint = match state.published_imports.get(candidate_id) {
             Some(published) => published.fingerprint.clone(),
             None if dry_run => state.candidates.candidate(candidate_id)
-                .ok_or(DiscoverySessionError::NotFound)?.fingerprint,
+                .ok_or(DiscoverySessionError::CandidateNotFound)?.fingerprint,
+            None if state.candidates.candidate(candidate_id).is_none() => {
+                return Err(DiscoverySessionError::CandidateNotFound);
+            }
             None => return Err(DiscoverySessionError::Invalid(
                 "candidate has no published import snapshot; use dry_run=true for explicit import arguments or search again".into(),
             )),
@@ -1069,10 +1076,7 @@ impl DiscoverySessions {
                 ));
             }
         }
-        Err(DiscoverySessionError::Invalid(
-            "unknown or expired import_ref; run literature_search again and copy its import_ref"
-                .into(),
-        ))
+        Err(DiscoverySessionError::ImportRefUnavailable)
     }
 
     pub fn import_records(
@@ -1093,7 +1097,7 @@ impl DiscoverySessions {
             let candidate = state
                 .candidates
                 .candidate(&selection.candidate_id)
-                .ok_or(DiscoverySessionError::NotFound)?;
+                .ok_or(DiscoverySessionError::CandidateNotFound)?;
             if candidate.fingerprint != selection.expected_fingerprint {
                 return Err(DiscoverySessionError::Conflict(
                     "candidate metadata changed; refresh the import preview".into(),

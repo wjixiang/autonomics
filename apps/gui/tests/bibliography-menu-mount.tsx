@@ -4,7 +4,7 @@
 import { createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ContextTrayPopover } from "@/app/workbench/parts/context-tray-popover";
-import { ContextBasketProvider, useContextBasket } from "@/features/context";
+import { ContextBasketProvider, DraftContextAttachments, useContextBasket } from "@/features/context";
 import { BibliographyView, type BibliographyWorkspace } from "@/features/bibliography";
 
 const workspaces: Array<[BibliographyWorkspace, string]> = [
@@ -19,7 +19,7 @@ function DragDestinations() {
   const agent = useContextBasket()?.forScope("test-agent", "");
   return createElement("footer", { className: "flex shrink-0 items-center justify-between px-2" },
     createElement("div", { "data-context-drop": "test-agent" },
-      agent?.resources.map(resource => resource.title).join(", ") || "Agent draft"),
+      agent?.resources.length ? createElement(DraftContextAttachments, { resources: agent.resources, onRemove: agent.remove }) : "Agent draft"),
     createElement(ContextTrayPopover),
   );
 }

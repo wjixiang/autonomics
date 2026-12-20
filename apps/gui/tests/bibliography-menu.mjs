@@ -130,8 +130,7 @@ try {
   const trayButton = page.locator('[data-selection-tray-drop]');
   await trayButton.click();
   await tray.getByRole('checkbox', { name: 'Alpha paper', exact: true }).waitFor();
-  await tray.getByText('Article · bib:a1', { exact: true }).waitFor();
-  await tray.getByRole('button', { name: 'Remove', exact: true }).click();
+  await tray.locator('[data-context-card]').filter({ hasText: 'Article · bib:a1' }).locator('.lucide-book-open').waitFor();
   await tray.getByRole('button', { name: 'Close', exact: true }).click();
 
   await startRecordDrag();
@@ -139,7 +138,8 @@ try {
   await agentDraft.hover();
   await dragZone.getByText('Release the right mouse button to add to the draft').waitFor();
   await page.mouse.up({ button: 'right' });
-  await page.waitForFunction(() => document.querySelector('[data-context-drop="test-agent"]')?.textContent === 'Alpha paper');
+  await agentDraft.getByRole('button', { name: 'Alpha paper', exact: true }).locator('.lucide-book-open').waitFor();
+  await agentDraft.getByRole('button', { name: 'Remove this attachment: Alpha paper', exact: true }).click();
 
   // Edit the full record, validate locally, preserve hidden fields, and retry failed saves.
   await page.locator('button[data-bib-row-primary]').first().click();
@@ -203,8 +203,35 @@ try {
   await dragPreview.waitFor({ state: 'hidden' });
   await trayButton.click();
   await tray.getByRole('checkbox', { name: '补充资料.txt', exact: true }).waitFor();
-  await tray.getByText('File · bib:a1/supplement', { exact: true }).waitFor();
-  await tray.getByRole('button', { name: 'Remove', exact: true }).click();
+  await tray.locator('[data-context-card]').filter({ hasText: 'File · bib:a1/supplement' }).locator('.lucide-file-text').waitFor();
+  await tray.getByRole('checkbox', { name: 'Alpha paper', exact: true }).check();
+  await tray.getByRole('checkbox', { name: '补充资料.txt', exact: true }).check();
+  const trayFileTitle = tray.getByText('补充资料.txt', { exact: true }).first();
+  const startTrayDrag = async () => {
+    await trayFileTitle.hover();
+    const bounds = await trayFileTitle.boundingBox();
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(bounds.x + bounds.width / 2 - 12, bounds.y + bounds.height / 2);
+    await tray.locator('[data-context-dragging]').waitFor();
+  };
+  await startTrayDrag();
+  await page.keyboard.press('Escape');
+  await page.mouse.up({ button: 'right' });
+  await tray.getByRole('checkbox', { name: '补充资料.txt', exact: true }).waitFor();
+  assert.equal(await agentDraft.textContent(), 'Agent draft');
+
+  await startTrayDrag();
+  await agentDraft.hover();
+  await page.getByText('· Release to add to draft', { exact: true }).waitFor();
+  await page.mouse.up({ button: 'right' });
+  await tray.waitFor({ state: 'hidden' });
+  await agentDraft.getByRole('button', { name: 'Alpha paper', exact: true }).waitFor();
+  await agentDraft.getByRole('button', { name: '补充资料.txt', exact: true }).locator('.lucide-file-text').waitFor();
+  await agentDraft.getByRole('button', { name: 'Remove this attachment: Alpha paper', exact: true }).click();
+  await agentDraft.getByRole('button', { name: 'Remove this attachment: 补充资料.txt', exact: true }).click();
+  await trayButton.click();
+  assert.equal(await tray.getByRole('checkbox').count(), 2);
+  await tray.getByRole('button', { name: 'Clear tray', exact: true }).click();
   await tray.getByRole('button', { name: 'Close', exact: true }).click();
 
   const downloaded = page.waitForEvent('download');

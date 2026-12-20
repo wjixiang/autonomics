@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { toast } from "sonner";
+import { BIB_ATTACHMENT_DRAG_TYPE, readBibAttachmentDrag } from "@/lib/bib-attachment-reference";
 import { setCellDraft } from "../cell-draft";
 import { cellKind, type Quiz } from "../cell-kinds";
 import { KindIcon, MarkdownBlock } from "../cell-renderers";
@@ -264,7 +265,7 @@ export function WikiCanvas({
   const editingCellIdRef = useRef<string | null>(null);
   editingCellIdRef.current = editingCellId;
   const editSessionKeyRef = useRef(0);
-  const uploadInsertChainRef = useRef<Promise<void>>(Promise.resolve());
+  const fileInsertChainRef = useRef<Promise<void>>(Promise.resolve());
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [maximizedCellId, setMaximizedCellId] = useState<string | null>(null);
   const preMaximizeViewportRef = useRef<ViewportState | null>(null);
@@ -1000,7 +1001,7 @@ export function WikiCanvas({
         setSelectedEdgeId(null);
         if (
           options?.openEditor !== false &&
-          (kind === "md" || kind === "note" || kind === "group" || kind === "excalidraw"
+          (kind === "md" || kind === "note" || kind === "group" || kind === "excalidraw" || kind === "bib-attachment"
             || (kind === "agent" && options?.body === undefined))
         ) {
           if (kind === "md" || kind === "note") {
@@ -1108,8 +1109,8 @@ export function WikiCanvas({
           openEditor: false,
         });
       };
-      const next = uploadInsertChainRef.current.then(run, run);
-      uploadInsertChainRef.current = next.then(() => undefined, () => undefined);
+      const next = fileInsertChainRef.current.then(run, run);
+      fileInsertChainRef.current = next.then(() => undefined, () => undefined);
       return next;
     },
     [createCellAt, entry.id],
@@ -1142,9 +1143,9 @@ export function WikiCanvas({
       };
       const next = images.reduce(
         (chain, _, index) => chain.then(() => run(index)),
-        uploadInsertChainRef.current.catch(() => undefined),
+        fileInsertChainRef.current.catch(() => undefined),
       );
-      uploadInsertChainRef.current = next.then(() => undefined, () => undefined);
+      fileInsertChainRef.current = next.then(() => undefined, () => undefined);
       void next.finally(() => setUploading(false));
       return true;
     },
@@ -2699,6 +2700,29 @@ export function WikiCanvas({
       }}
       onPointerDown={viewMode === "canvas" ? handleCanvasPointerDown : undefined}
       onDoubleClick={viewMode === "canvas" ? handleCanvasDoubleClick : undefined}
+      onDragOverCapture={(e) => {
+        if (!e.dataTransfer.types.includes(BIB_ATTACHMENT_DRAG_TYPE)) return;
+        e.stopPropagation();
+        if (!doc || readonly || maximizedCellId || saving || uploading) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDropCapture={(e) => {
+        if (!e.dataTransfer.types.includes(BIB_ATTACHMENT_DRAG_TYPE)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!doc || readonly || maximizedCellId || saving || uploading) return;
+        const body = readBibAttachmentDrag(e.dataTransfer);
+        if (!body) return;
+        const world = screenToWorld(e.clientX, e.clientY);
+        const { width, height } = defaultNodeDimensions("bib-attachment");
+        const add = () => createCellAt("bib-attachment", {
+          x: world.x - width / 2,
+          y: world.y - height / 2,
+        }, { body, openEditor: false });
+        const next = fileInsertChainRef.current.then(add, add);
+        fileInsertChainRef.current = next.then(() => undefined, () => undefined);
+      }}
       onDragOver={(e) => {
         if (viewMode === "canvas" && !readonly && e.dataTransfer.types.includes("Files")) e.preventDefault();
       }}

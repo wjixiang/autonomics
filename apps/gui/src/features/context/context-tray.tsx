@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { contextKindLabel } from "./context-labels";
 import { ContextPreview } from "./context-preview";
+import { ContextResourceIcon } from "./context-resource-icon";
 import { Button } from "@/components/ui/button";
 import { useContextBasket } from "./context-basket";
 import { useContextDrag } from "./context-drag";
@@ -56,6 +57,7 @@ export function ContextTray({ onLoaded, canDropSelection }: { onLoaded: () => vo
                 <GripVertical aria-hidden className="size-4 shrink-0 touch-none text-muted-foreground" />
                 <input aria-label={item.title} className="cursor-pointer size-3.5 shrink-0 accent-primary" type="checkbox" checked={checked.includes(key)} onChange={event =>
                   setChecked(keys => event.target.checked ? [...keys, key] : keys.filter(value => value !== key))} />
+                <ContextResourceIcon resource={item} className="size-4" />
                 <span className="truncate">{item.title}</span>
               </div>
               {item.kind === "image" ? <img draggable={false} className="size-10 object-contain" src={item.content} alt="" /> : <span className="truncate text-xs">{item.content}</span>}

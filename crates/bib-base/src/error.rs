@@ -52,3 +52,15 @@ impl From<&str> for Error {
         Self::Unknown(value.into())
     }
 }
+
+impl Error {
+    pub(crate) fn discovery_import_code(&self) -> &'static str {
+        match self {
+            Self::Turso(turso::Error::Busy(_) | turso::Error::BusySnapshot(_)) => "STORAGE_BUSY",
+            Self::InvalidCollection(_) | Self::CollectionConflict(_) => "INVALID_TARGET",
+            Self::InvalidSearchQuery(_) => "INVALID_ARGUMENTS",
+            Self::SearchConflict(_) | Self::MetadataConflict(_) => "IMPORT_CONFLICT",
+            _ => "IMPORT_FAILED",
+        }
+    }
+}

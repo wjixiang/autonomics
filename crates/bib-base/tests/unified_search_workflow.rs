@@ -780,15 +780,56 @@ async fn import_tool_accepts_search_fields_shorthand_and_cross_session_refs() {
     let invalid = tool
         .execute(json!({"session_id":session, "candidates":[{}]}))
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(invalid.contains("import_refs") && invalid.contains("expected_fingerprint"));
+        .unwrap();
+    assert_eq!(invalid.is_error, Some(true));
+    let ToolResultContent::Json(invalid) = invalid.content else {
+        panic!("expected JSON")
+    };
+    assert_eq!(invalid["error_code"], "INVALID_ARGUMENTS");
+    assert!(
+        invalid["examples"]
+            .to_string()
+            .contains("expected_fingerprint")
+    );
+
+    let mixed = tool
+        .execute(json!({"session_id": session, "candidates": [
+        {"candidate_id": id, "expected_fingerprint": "outdated"},
+        {"candidate_id": "missing", "expected_fingerprint": fingerprint},
+        {"candidate_id": id, "expected_fingerprint": fingerprint}
+    ], "dry_run": true}))
+        .await
+        .unwrap();
+    assert_eq!(mixed.is_error, Some(false));
+    let ToolResultContent::Json(preview) = mixed.content else {
+        panic!("expected JSON")
+    };
+    assert_eq!(preview["failed"], 2);
+    assert_eq!(preview["items"][0]["error_code"], "FINGERPRINT_MISMATCH");
+    assert_eq!(preview["items"][0]["retryable"], false);
+    assert_eq!(preview["items"][1]["error_code"], "CANDIDATE_NOT_FOUND");
+    assert_eq!(preview["items"][2]["status"], "previewed");
+    assert_eq!(preview["items"][2]["already_in_library"], false);
 
     let refs: Vec<_> = searches
         .iter()
         .map(|search| search.candidates[0].import_ref.as_deref().unwrap())
         .collect();
-    for expected in ["imported", "already_present"] {
+    let result = tool
+        .execute(json!({"import_refs": [refs[0], "imp_missing", refs[1]]}))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false));
+    let ToolResultContent::Json(result) = result.content else {
+        panic!("expected JSON")
+    };
+    assert_eq!(result["imported"], 2);
+    assert_eq!(result["failed"], 1);
+    assert_eq!(result["outcomes"][0]["status"], "imported");
+    assert_eq!(result["outcomes"][1]["status"], "failed");
+    assert_eq!(result["outcomes"][2]["status"], "imported");
+
+    {
         let result = tool.execute(json!({"import_refs": refs})).await.unwrap();
         let ToolResultContent::Json(result) = result.content else {
             panic!("expected JSON")
@@ -801,17 +842,27 @@ async fn import_tool_accepts_search_fields_shorthand_and_cross_session_refs() {
                 outcome["candidate_id"],
                 search.candidates[0].import_candidate_id.as_deref().unwrap()
             );
-            assert_eq!(outcome["status"], expected);
+            assert_eq!(outcome["status"], "already_present");
             assert!(outcome["citekey"].as_str().is_some());
         }
     }
 
     shared.discovery_sessions.delete(session).unwrap();
-    assert!(
-        tool.execute(json!({"import_refs": refs}))
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("expired")
-    );
+    let result = tool.execute(json!({"import_refs": refs})).await.unwrap();
+    assert_eq!(result.is_error, Some(false));
+    let ToolResultContent::Json(result) = result.content else {
+        panic!("expected JSON")
+    };
+    assert_eq!(result["failed"], 1);
+    assert_eq!(result["already_present"], 1);
+    assert_eq!(result["outcomes"][0]["import_ref"], refs[0]);
+    assert_eq!(result["outcomes"][0]["error_code"], "SESSION_EXPIRED");
+    assert_eq!(result["outcomes"][0]["next_action"], "literature_search");
+    assert_eq!(result["outcomes"][1]["status"], "already_present");
+
+    let result = tool
+        .execute(json!({"import_refs": [refs[0]]}))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
 }

@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AcpCell } from "./acp-cell";
-import { acpOf, attachmentOf, groupOf, quizOf, type Quiz } from "./cell-kinds";
+import { BibAttachmentCard, BibAttachmentEditor } from "./bib-attachment-cell";
+import { acpOf, attachmentOf, bibAttachmentOf, groupOf, quizOf, type Quiz } from "./cell-kinds";
 import { ImageCellEditor, ImageCellView, PlanCellContent } from "./cell-renderers";
 import { DemoAttachment, DemoCellEditor } from "./demo-attachment";
 import { QuizCellEditor, QuizView } from "./quiz-cell";
@@ -58,6 +59,15 @@ export function StructuredWikiCell({
   if (cell.kind === "group") {
     return editingHere ? <GroupLabelEditor cell={cell} saving={saving} onCancel={onCancel} onSave={onSave} />
       : <p className="text-sm">{groupOf(cell).label || "未命名分组"}</p>;
+  }
+
+  if (cell.kind === "bib-attachment") {
+    const body = bibAttachmentOf(cell);
+    if (editingHere) {
+      return <BibAttachmentEditor key={cell.id} body={body} saving={saving} onCancel={onCancel} onSave={onSave} />;
+    }
+    return body ? <BibAttachmentCard key={JSON.stringify([body.article_id, body.attachment_key])} body={body} />
+      : <p className="text-sm text-muted-foreground">{t("bibAttachment.empty")}</p>;
   }
 
   if (cell.kind === "plan") {

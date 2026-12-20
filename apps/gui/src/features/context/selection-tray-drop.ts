@@ -8,17 +8,18 @@ import { findDomEditorSelection } from "./editor-selection";
 import { findSelectionCaptureSource, selectionResource, SELECTION_ASSISTANT_MAX_CHARS } from "./selection-assistant-source";
 
 type DragSource = (x: number, y: number, target: Element) => ContextResource | undefined;
-const dragSources = new WeakMap<Element, DragSource>();
+const dragSources = new WeakMap<Element, { resource: DragSource; onDragChange?: (active: boolean) => void }>();
 
-export function registerContextDragSource(element: Element, resource: DragSource) {
-  dragSources.set(element, resource);
+export function registerContextDragSource(element: Element, resource: DragSource, onDragChange?: (active: boolean) => void) {
+  dragSources.set(element, { resource, onDragChange });
   return () => { dragSources.delete(element); };
 }
 
 function registeredDragResource(target: Element, x: number, y: number) {
   for (let element: Element | null = target; element; element = element.parentElement) {
-    const resource = dragSources.get(element)?.(x, y, target);
-    if (resource) return resource;
+    const source = dragSources.get(element);
+    const resource = source?.resource(x, y, target);
+    if (resource) return { resource, onDragChange: source?.onDragChange };
   }
 }
 
@@ -77,7 +78,7 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
     if (!enabled) return;
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
-    let pending: { pointerId: number; x: number; y: number; resource: ContextResource; menuTrigger?: Element } | null = null;
+    let pending: { pointerId: number; x: number; y: number; resource: ContextResource; menuTrigger?: Element; onDragChange?: (active: boolean) => void } | null = null;
     let dragging = false;
     let suppressMenuUntil = 0;
     let highlighted: HTMLElement | null = null;
@@ -91,6 +92,7 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
       delete document.documentElement.dataset.selectionDragCursor;
     };
     const reset = () => {
+      if (dragging) pending?.onDragChange?.(false);
       pending = null;
       dragging = false;
       highlight(null);
@@ -107,12 +109,13 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
       if (pending) reset();
       suppressMenuUntil = 0;
       if (event.button !== 2 || event.pointerType !== "mouse") return;
-      if (!(event.target instanceof Element)) return;
-      const explicitResource = registeredDragResource(event.target, event.clientX, event.clientY) ?? workbenchResource(event.target);
+      if (!(event.target instanceof Element) || event.target.closest("[data-context-card]")) return;
+      const source = registeredDragResource(event.target, event.clientX, event.clientY);
+      const explicitResource = source?.resource ?? workbenchResource(event.target);
       const resource = explicitResource ?? resourceAt(event);
       if (!resource?.content.trim()) return;
       const menuTrigger = explicitResource ? event.target.closest('[data-context-menu="custom"]') ?? undefined : undefined;
-      pending = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, resource, menuTrigger };
+      pending = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, resource, menuTrigger, onDragChange: source?.onDragChange };
       // Preserve the text before editors handle the right press as a caret move.
       event.preventDefault();
       event.stopPropagation();
@@ -128,6 +131,7 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
         if (Math.hypot(clientX - pending.x, clientY - pending.y) < 6) return;
         dragging = true;
         setDragResource(pending.resource);
+        pending.onDragChange?.(true);
       }
       previewPointer.current = { x: clientX, y: clientY };
       if (previewElement.current) positionPreview(previewElement.current, clientX, clientY);
@@ -190,6 +194,7 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
     }, options);
     return () => {
       events.abort();
+      if (dragging) pending?.onDragChange?.(false);
       highlight(null);
       clearDragCursor();
     };

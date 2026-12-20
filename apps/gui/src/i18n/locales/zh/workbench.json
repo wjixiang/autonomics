@@ -1,5 +1,6 @@
 {
   "palette": {
+    "resultReference": "搜索结果引用",
     "title": "搜索与命令面板",
     "description": "Ctrl+K 打开 · 统一搜索标签页、命令、知识库与文献 · Tab 筛选 · Enter 执行。",
     "placeholderAll": "搜索标签页、命令、知识库、文献或 ACP…",

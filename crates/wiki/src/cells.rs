@@ -522,10 +522,61 @@ pub fn agent_markdown(body: &AgentBody) -> String {
     }
 }
 
+/// A reference to a file managed by the bibliography.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct BibAttachmentBody {
+    pub article_id: String,
+    pub attachment_key: String,
+    pub article_title: String,
+    pub filename: String,
+}
+
+pub struct BibAttachmentCell;
+
+impl CellKind for BibAttachmentCell {
+    const NAME: &'static str = "bib-attachment";
+    type Body = BibAttachmentBody;
+
+    fn decode(content: &str) -> Result<Self::Body> {
+        if content.trim().is_empty() {
+            return Ok(BibAttachmentBody::default());
+        }
+        Ok(serde_json::from_str(content)?)
+    }
+
+    fn encode(body: &Self::Body) -> Result<String> {
+        if body.article_id.trim().is_empty() || body.attachment_key.trim().is_empty() {
+            return Err(crate::storage::error::Error::InvalidCellBody(
+                "bibliography attachment requires an article ID and attachment key".into(),
+            ));
+        }
+        Ok(serde_json::to_string(body)?)
+    }
+}
+
 /// What a cell shows in the entry's body: its stored text, except for JSON
 /// cell kinds (`quiz`, `agent`, `acp`, `group`), which project to readable Markdown
 /// (or empty for pure layout containers like `group`).
 pub fn cell_text(kind: &str, content: &str) -> String {
+    if kind == BibAttachmentCell::NAME
+        && let Ok(body) = BibAttachmentCell::decode(content)
+    {
+        if body.article_id.is_empty() {
+            return String::new();
+        }
+        let label = format!("{} — {}", body.article_title, body.filename);
+        let label: String = label
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .flat_map(|ch| {
+                let escape = ch.is_ascii_punctuation().then_some('\\');
+                escape.into_iter().chain(std::iter::once(ch))
+            })
+            .collect();
+        return format!("Bibliography attachment: {label}");
+    }
     if kind == GroupCell::NAME {
         return String::new();
     }
@@ -913,7 +964,11 @@ pub fn rebuild(
     out.extend(
         cells
             .iter()
-            .filter(|cell| !cell.stored && cell.kind == GroupCell::NAME)
+            .filter(|cell| {
+                !cell.stored
+                    && (cell.kind == GroupCell::NAME
+                        || (cell.kind == BibAttachmentCell::NAME && cell.content.trim().is_empty()))
+            })
             .map(|cell| CellInput {
                 id: Some(cell.id.clone()),
                 kind: cell.kind.clone(),
@@ -972,6 +1027,7 @@ pub const CELL_KINDS: &[&str] = &[
     QuizCell::NAME,
     AgentCell::NAME,
     AcpCell::NAME,
+    BibAttachmentCell::NAME,
 ];
 
 /// 已解码的 cell 正文,按类型取用。
@@ -987,6 +1043,7 @@ pub enum CellBody {
     Quiz(Option<crate::quiz::Quiz>),
     Agent(AgentBody),
     Acp(AcpBody),
+    BibAttachment(BibAttachmentBody),
 }
 
 impl CellBody {
@@ -1002,6 +1059,7 @@ impl CellBody {
             QuizCell::NAME => Ok(Self::Quiz(QuizCell::decode(content)?)),
             AgentCell::NAME => Ok(Self::Agent(AgentCell::decode(content)?)),
             AcpCell::NAME => Ok(Self::Acp(AcpCell::decode(content)?)),
+            BibAttachmentCell::NAME => Ok(Self::BibAttachment(BibAttachmentCell::decode(content)?)),
             // 没有已知类型认领的正文都按 Markdown 读。
             _ => Ok(Self::Md(MdCell::decode(content)?)),
         }
@@ -1019,6 +1077,7 @@ impl CellBody {
             Self::Quiz(_) => QuizCell::NAME,
             Self::Agent(_) => AgentCell::NAME,
             Self::Acp(_) => AcpCell::NAME,
+            Self::BibAttachment(_) => BibAttachmentCell::NAME,
         }
     }
 
@@ -1033,6 +1092,7 @@ impl CellBody {
             Self::Quiz(quiz) => serde_json::json!(quiz),
             Self::Agent(agent) => serde_json::json!(agent),
             Self::Acp(session) => serde_json::json!(session),
+            Self::BibAttachment(body) => serde_json::json!(body),
         }
     }
 }
@@ -1084,6 +1144,16 @@ pub fn encode_json(kind: &str, body: &serde_json::Value) -> Option<Result<String
                     .map_err(Into::into)
                     .and_then(|agent| AgentCell::encode(&agent))
             }
+        }
+        BibAttachmentCell::NAME => {
+            serde_json::from_value::<Option<BibAttachmentBody>>(body.clone())
+                .map_err(Into::into)
+                .and_then(|body| match body {
+                    Some(body) if body != BibAttachmentBody::default() => {
+                        BibAttachmentCell::encode(&body)
+                    }
+                    _ => Ok(String::new()),
+                })
         }
         AcpCell::NAME => {
             if body.is_null() {

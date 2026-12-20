@@ -27,7 +27,9 @@ async fn no_cache(
 fn error(error: DiscoverySessionError) -> (StatusCode, Json<Value>) {
     let status = match &error {
         DiscoverySessionError::Invalid(_) => StatusCode::BAD_REQUEST,
-        DiscoverySessionError::NotFound => StatusCode::NOT_FOUND,
+        DiscoverySessionError::NotFound
+        | DiscoverySessionError::CandidateNotFound
+        | DiscoverySessionError::ImportRefUnavailable => StatusCode::NOT_FOUND,
         DiscoverySessionError::Conflict(_) => StatusCode::CONFLICT,
         DiscoverySessionError::Capacity(_) => StatusCode::TOO_MANY_REQUESTS,
     };

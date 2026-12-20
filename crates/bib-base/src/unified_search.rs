@@ -121,6 +121,7 @@ fn session_err(error: DiscoverySessionError) -> Error {
     match error {
         DiscoverySessionError::Invalid(message) => Error::InvalidSearchQuery(message),
         DiscoverySessionError::NotFound => Error::NotFound("discovery session not found".into()),
+        DiscoverySessionError::CandidateNotFound => Error::NotFound(error.to_string()),
         other => Error::Unknown(other.to_string()),
     }
 }
@@ -674,6 +675,7 @@ pub(crate) async fn import_selected_records(
             imported: 0,
             failed: 0,
             acquisition: None,
+            acquisition_error: None,
         });
     }
     let outcomes = shared
@@ -692,18 +694,17 @@ pub(crate) async fn import_selected_records(
         .iter()
         .filter_map(|item| item.article.clone())
         .collect();
-    let acquisition = if fetch_fulltext && !articles.is_empty() {
-        let reservation = shared
+    let (acquisition, acquisition_error) = if fetch_fulltext && !articles.is_empty() {
+        match shared
             .discovery_acquisitions
             .reserve()
-            .map_err(session_err)?;
-        Some(
-            reservation
-                .start(shared.as_ref().clone(), articles)
-                .map_err(session_err)?,
-        )
+            .and_then(|reservation| reservation.start(shared.as_ref().clone(), articles))
+        {
+            Ok(job) => (Some(job), None),
+            Err(error) => (None, Some(error.to_string())),
+        }
     } else {
-        None
+        (None, None)
     };
     Ok(UnifiedImportResponse {
         preview: None,
@@ -711,6 +712,7 @@ pub(crate) async fn import_selected_records(
         imported,
         failed,
         acquisition,
+        acquisition_error,
     })
 }
 

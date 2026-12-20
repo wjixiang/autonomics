@@ -517,7 +517,7 @@ pub(crate) async fn get_git_history(
     params(
         ("id" = String, Path, description = "Workspace ID"),
         ("path" = Option<String>, Query, description = "Directory relative to the workspace root"),
-        ("search" = Option<String>, Query, description = "Case-insensitive substring of a file path, up to 40 recursive matches"),
+        ("search" = Option<String>, Query, description = "Case-insensitive substring of a file or directory path, up to 40 recursive matches"),
     ),
     responses((status = 200, body = Vec<WorkspaceFileEntry>))
 )]
@@ -548,12 +548,13 @@ pub(crate) async fn list_files(
                     continue;
                 }
                 if entry.is_dir {
-                    pending.push_back(entry.path);
-                } else if entry.path.to_lowercase().contains(&search) {
+                    pending.push_back(entry.path.clone());
+                }
+                if entry.path.to_lowercase().contains(&search) {
                     matches.push(WorkspaceFileEntry {
                         writable: files.check_writable(&entry.path).is_ok(),
                         path: entry.path,
-                        is_dir: false,
+                        is_dir: entry.is_dir,
                         len: entry.len,
                         children: None,
                         modified_at: to_millis(entry.modified),

@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import type { StoredCellsBridge } from "./canvas/wiki-canvas";
-import { acpOf, attachmentOf, cellKind, markdownOf, planOf, quizOf } from "./cell-kinds";
+import { acpOf, attachmentOf, bibAttachmentOf, cellKind, markdownOf, planOf, quizOf } from "./cell-kinds";
+import { BibAttachmentCard } from "./bib-attachment-cell";
 import { cellSummary, ImageCellView, MarkdownBlock } from "./cell-renderers";
 import type { WikiCell } from "./wiki-api";
 import type { WikiEntry } from "./wiki-types";
@@ -15,6 +16,9 @@ type PreviewProps = {
 };
 
 function StoredCellPreview({ cell, entry, onOpenEntry, onMissingLink }: PreviewProps & { cell: WikiCell }) {
+  const bibAttachment = bibAttachmentOf(cell);
+  if (bibAttachment) return <BibAttachmentCard body={bibAttachment} />;
+
   const image = cell.kind === "image" ? attachmentOf(cell) : null;
   if (image) return <div className="h-36"><ImageCellView body={image} /></div>;
 
