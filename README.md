@@ -1,40 +1,120 @@
 <h1 align="center">
-  <img src="apps/gui/public/icons/autonomics.svg" width="104" height="104" alt="Autonomics logo"><br>
-  Autonomics
+  <img src="apps/gui/public/icons/autonomics.svg" width="70" height="70" alt="" valign="middle"> Autonomics ARE
 </h1>
 
 <p align="center">
-  A local workspace for biomedical research.<br>
-  Search papers, annotate PDFs, discuss passages with an agent and cite sources in your wiki.
+  <a href="https://github.com/wjixiang/autonomics/releases"><img src="https://img.shields.io/github/v/release/wjixiang/autonomics?include_prereleases&amp;color=1675be" alt="GitHub release"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/license-MIT-1778b5" alt="MIT"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-1675be" alt="macOS, Windows, Linux"></a>
 </p>
+
+<p align="center"><sub><a href="README_zh.md">简体中文</a> · Agentic Research Environment</sub></p>
+
+<h2 align="center">A multi-agent workspace for research</h2>
+
 <p align="center">
-  <a href="README_zh.md">简体中文</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#demo">Demo</a> ·
-  <a href="#agents">Agents</a>
+  Bring your own agents to write code, analyze data and check each other’s work.<br>Review the raw data, code changes, interactive figures and papers side by side.
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/demos/workbench-en-dark.png">
-    <img src="docs/demos/workbench-en-light.png" width="1152" alt="A highlighted passage in the PDF reader beside an agent session comparing weekday and weekend activity peaks. The message includes the passage from page 1.">
-  </picture>
-  <br>
-  <a href="docs/demos/walkthrough-en.gif">Watch the 22-second demo</a> ·
-  <em>Recorded on <code>main</code> with simulated data and a scripted reply.</em>
+  <img src="docs/harnesses/codex.svg" alt="" width="21" height="21" align="absmiddle">&nbsp;Codex&emsp;
+  <img src="docs/harnesses/claude-code.svg" alt="" width="21" height="21" align="absmiddle">&nbsp;Claude&nbsp;Code&emsp;
+  <img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="22" height="22" align="absmiddle">&nbsp;Gemini&nbsp;CLI&emsp;
+  <img src="docs/harnesses/opencode.svg" alt="" width="29" height="29" align="absmiddle">&nbsp;OpenCode&emsp;
+  <img src="docs/harnesses/copilot.svg" alt="" width="22" height="22" align="absmiddle">&nbsp;GitHub&nbsp;Copilot&emsp;
+  <img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="21" height="21" align="absmiddle">&nbsp;Cursor
 </p>
+
+<h3 align="center">
+  <a href="https://github.com/wjixiang/autonomics/releases">Download Autonomics ARE</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#agents">Connect agents</a>
+</h3>
+
+<p align="center">
+  <img src="docs/demos/research-en.png" width="1160" alt="Leukemia remission study with a session list, Kaplan–Meier curves in Claude Code, a script review and results table in Codex, and the Git diff.">
+</p>
+
+## Studying leukemia remission
+
+Who counts as being at risk when a remission ends and another participant’s follow-up stops in the same week? These recordings show Claude Code and Codex working with the 42 historical trial records in [MASS::gehan](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html). Waiting times are shortened.
+
+<table>
+<tr>
+<td width="43%" valign="middle">
+
+### Ask a question about the raw data
+
+Choose Codex or Claude Code from the **+** menu in a workspace. One session can check the records while another reviews the analysis script.
+
+In week 6, the 6-MP arm had three events and one right-censored observation. All four belong in the risk set at the start of that week.
+
+</td>
+<td width="57%" valign="middle">
+  <a href="docs/demos/harness-en.gif"><img src="docs/demos/harness-en.gif" width="680" alt="Selecting Codex in a workspace and asking it to count events and censorings in gehan.csv at week 6."></a>
+</td>
+</tr>
+<tr>
+<td width="43%" valign="middle">
+
+### Inspect the curves week by week
+
+Move across the Kaplan–Meier curves in the Claude Code session to see the estimated probability of remaining in remission and the number at risk. Click to pin a week or toggle the censor marks.
+
+At week 12 the estimates are 75.3% for 6-MP and 19.0% for control.
+
+</td>
+<td width="57%" valign="middle">
+  <a href="docs/demos/remission-en.gif"><img src="docs/demos/remission-en.gif" width="680" alt="Selecting weeks and toggling censor marks on the two remission curves."></a>
+</td>
+</tr>
+<tr>
+<td width="43%" valign="middle">
+
+### Check the code behind the result
+
+Open **Git changes** next to the Codex session and expand `km.py`. Two lines show how the script changed its event coding and which observations it counted at risk.
+
+The corrected medians are 23 weeks for 6-MP and 8 weeks for control.
+
+</td>
+<td width="57%" valign="middle">
+  <a href="docs/demos/review-en.gif"><img src="docs/demos/review-en.gif" width="680" alt="Opening the Git diff for the Python analysis and checking both changes against the results table."></a>
+</td>
+</tr>
+</table>
+
+<details>
+<summary>Reproduce the analysis</summary>
+
+1. Save [gehan.csv](https://vincentarelbundock.github.io/Rdatasets/csv/MASS/gehan.csv) and the [corrected km.py](docs/demos/km.py) in one directory. Choose it in **External ACP → Workspaces → Open local folder**.
+2. [Connect an agent](#agents) and click **+** next to the workspace to start two sessions. Ask one to count events and censorings by arm and the other to run `python3 km.py` to verify the medians. You can also run the script directly in a terminal.
+3. The [interactive figure](docs/demos/remission.tsx) embeds weekly event and censor counts. Paste its source into a wiki TSX cell, save and run it to explore the curves.
+
+In the source data, `time` measures weeks in remission. A value of `cens = 1` means remission ended and `cens = 0` means right censoring. At week `t` the risk set includes all records with `time >= t`. These are descriptive estimates for each arm of [a matched-pair trial](https://pubmed.ncbi.nlm.nih.gov/21730077/). No between-group test is performed.
+
+</details>
+
+## More research workflows
+
+- **Compare methods.** Open an existing project or create a research workspace with `inputs/`, `work/` and `outputs/`. Use separate Git worktrees when two implementations need to change the same code.
+- **Split a view or hand off work.** Drag a session tab to the right edge. Use `/fork` to explore an alternative or **Hand off from here** to pass context to another agent.
+- **Track data and compute.** Inspect versions, replicas and lineage in **Data Lake**. With SSH and a [remote executor](apps/autonomics-executor/) configured, grant a session access to a remote workspace to submit jobs, read logs or cancel a run.
+- **Check the evidence.** Search PubMed, OpenAlex or arXiv in **Discover**. Share a [desktop browser tab](apps/gui/README.md#use-the-browser-with-an-agent) or right-drag a PDF highlight into a session with its page number. Type `[@` in a wiki entry to cite a source alongside your findings.
 
 ## Quick start
 
-Install the prebuilt workbench on Ubuntu 24.04 or a compatible Linux x86_64 system, or on an Apple Silicon Mac.
+Install a [release](https://github.com/wjixiang/autonomics/releases) or build from source below. Once the gateway starts, open [the workbench](http://127.0.0.1:8765/), sign in with the token from `~/.autonomics/gateway.token` and [connect an agent](#agents).
+
+### Linux and macOS
+
+Prebuilt binaries support Ubuntu 24.04 or a compatible Linux x86_64 system and Apple Silicon Macs.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash
 export PATH="$HOME/.local/bin:$PATH"
 autonomics serve
 ```
-
-Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/.autonomics/gateway.token`. You can import papers, annotate PDFs and write wiki entries without an agent.
 
 The gateway runs in the background. Use `autonomics serve status` to check its address and `autonomics serve stop` to shut it down. The [installer](scripts/install.sh) checks the release archive against `SHA256SUMS` and defaults to `~/.local/bin`. Set `AUTONOMICS_INSTALL_DIR` to use another directory.
 
@@ -73,7 +153,8 @@ Run `npm --prefix apps/gui run desktop` to open the same workspace in the [Elect
 
 </details>
 
-## Update a prebuilt installation
+<details>
+<summary>Update a prebuilt installation on Linux or macOS</summary>
 
 Run the installer with `--update` to install the latest published release over the existing binary. Use the same `AUTONOMICS_INSTALL_DIR` you used at installation. On Linux, use Ubuntu 24.04 or a compatible distribution.
 
@@ -83,48 +164,27 @@ curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/in
 
 Set `AUTONOMICS_VERSION` on the `bash` side of the pipe to install a specific release tag. After updating a running workbench, finish active tasks and run `autonomics serve restart` on versions that support the gateway. The installer only writes to the installation directory.
 
-## Demo
-
-**Does a later peak mean more activity over the whole day?** Try it with *Daily activity rhythms*, a fictional paper included in [docs/demos](docs/demos/).
-
-<details>
-<summary>Watch how to share a highlight and follow a wiki citation back to the PDF (22 seconds)</summary>
-
-![A right-button drag adds the highlighted sentences to a draft. The user opens the reference to check the quoted passage, then follows a numbered citation from the wiki to the paper.](docs/demos/walkthrough-en.gif)
-
 </details>
-
-1. **Import the record.** Open **Bibliography → … → Import file** and select [daily-activity.bib](docs/demos/daily-activity.bib). Click **Preview import**, then **Import 1 selected**.
-2. **Mark the evidence.** Select *Daily activity rhythms*, use **Upload attachment** to add [daily-activity.pdf](docs/demos/daily-activity.pdf), then click **Read PDF**. Choose **Highlight text** and drag across the two sentences above Figure 1.
-3. **Ask an agent (optional).** Open an [ACP session](#agents) beside the PDF. Hold the **right mouse button** and drag the highlight into the conversation. Ask the question above. Expand the reference under your message to check the quoted passage and page number.
-4. **Cite the paper.** Create an entry in **Knowledge base**. Write your conclusion in a Markdown cell, type `[@daily` and choose the paper. Press **Shift+Enter** to save. Hover over the citation number to preview the source or click it to reopen the library record.
-
-**Check your reading.** Both peaks reach 90 units, at 09:00 on weekdays and 11:00 on weekends. The excerpt alone cannot establish the daily totals. In *How the data were made*, the authors explain that they shifted the same 24 hourly values by two hours, so the totals match.
-
-## Working with your own papers
-
-| Task | Where to start |
-| --- | --- |
-| Find papers | Search PubMed, OpenAlex, arXiv, Crossref and Semantic Scholar in **Discover**. Review candidate records before importing them. |
-| Bring in a library | Import by DOI, PMID or arXiv ID, load BibTeX, RIS or Zotero JSON, or capture a page with the [browser connector](apps/bib-connector/). |
-| Review evidence | Organize collections, save searches, and search attachment text and annotations. Use **Ctrl+K** to find papers, wiki entries and open tabs. |
-| Write and share | Connect wiki entries with `[[links]]`, revisit earlier versions, and use **Export and cite** to copy formatted citations or export BibTeX, RIS, Markdown or CSL JSON. |
 
 ## Agents
 
-Autonomics connects to external agents through the Agent Client Protocol (ACP). The agent handles model access. Autonomics saves session history and displays permission requests.
+Autonomics ARE connects to your own agents through the Agent Client Protocol (ACP). Each agent manages model sign-in and usage.
 
-1. Install and sign in to a [supported agent](crates/acp/src/presets.rs), then enable its adapter in **Settings → ACP Harnesses**.
-2. Open **External ACP → New ACP session** and choose the adapter. Drag the session tab to the right edge of the PDF reader to split the view.
-3. If the agent needs to search the library or wiki, enable **Attach local ARE MCP** for a compatible adapter and choose **Knowledge MCP access**. Start with **Read-only** for queries.
+1. Install and sign in to an agent from the [ACP presets](crates/acp/src/presets.rs). In **Settings → ACP Harnesses**, follow the setup instructions for its adapter and enable it.
+2. Go to **External ACP → Workspaces**. Choose **New research workspace** or **Open local folder**. Click **+** next to the workspace, select an adapter and send a task. Start with the [remission study](#studying-leukemia-remission).
+3. To search the library and wiki, enable **Attach local ARE MCP** on a compatible adapter and set **Knowledge MCP access** to **Read-only**. Manage additional tools in **Settings → Skills** and **Settings → MCP Servers**.
 
-Manage skills in **Settings → Skills** and additional Model Context Protocol (MCP) servers in **Settings → MCP Servers**. Check which passages and files you share with the agent, especially when it uses a remote model.
+Check which files, data and passages a session can access before using a remote model. Knowledge permissions apply only to those MCP tools. Agents may have other ways to access files.
 
-For a single command-line task, replace `Codex` with the name or ID of an enabled adapter. The prompt supplies the data directly. With `--json`, each output line contains one event.
+### Run one analysis from the CLI
+
+Run this in the folder containing `gehan.csv`. Replace `Codex` with the name or ID of an enabled adapter. The command streams one JSON event per line, writes run metadata to `run.json` and saves the final reply in `check.md`.
 
 ```bash
-autonomics run --harness "Codex" --json \
-  "Activity peaks at 90 units at 09:00 on weekdays and 11:00 on weekends. Compare the peaks."
+autonomics run --harness "Codex" --name "Review censoring" --json \
+  --manifest run.json -o check.md \
+  "Tabulate events (cens=1) and right-censored observations (cens=0) by treatment arm (treat)." \
+  < gehan.csv
 ```
 
 ## Local gateway and API
@@ -148,12 +208,12 @@ The state directory also holds `wiki.db`, `acp.db` and `config.db`. Run `autonom
 
 If port 8765 is busy, run `autonomics config set runtime.gateway.bind_addr 127.0.0.1:8877` before starting the gateway. Use the new port in the browser and API requests.
 
-With the default settings, check gateway health and find the demo article.
+With the default settings, check gateway health and search your library for leukemia papers.
 
 ```bash
 curl -fsS http://127.0.0.1:8765/api/health
 curl -fsS -H "Authorization: Bearer $(cat "$HOME/.autonomics/gateway.token")" \
-  'http://127.0.0.1:8765/api/v1/bib/articles?query=activity&limit=5'
+  'http://127.0.0.1:8765/api/v1/bib/articles?query=leukemia&limit=5'
 ```
 
 </details>
@@ -172,7 +232,7 @@ Replace `bib-base` with the crate you changed. Run bibliography browser tests fr
 
 | Area | Source and guides |
 | --- | --- |
-| Interfaces | [CLI](apps/autonomics/) · [React and Electron](apps/gui/) · [Headless runs](crates/headless/) |
+| Interfaces | [CLI](apps/autonomics/) · [React and Electron](apps/gui/) · [Headless runs](crates/headless/) · [Interactive figures](apps/agent-demo/) |
 | Sessions and tools | [ACP](crates/acp/) · [Gateway](crates/gateway/) · [HTTP API](crates/api-server/) · [Tool authoring](docs/tool-authoring.md) |
 | Research tools | [Runtime](crates/runtime/) · [Tool definitions](crates/research-tools/) · [Bibliography](crates/bib-base/) · [PDF extraction](tools/zotero-extractor/) · [Wiki](crates/wiki/) |
 | Data clients | [OpenGWAS](crates/opengwas/) · [ChEMBL](crates/chembl/) · [STRING](crates/string-sdk/) · [KEGG](crates/kegg/) · [RCSB PDB](crates/rcsb/) |
@@ -181,3 +241,5 @@ Replace `bib-base` with the crate you changed. Run bibliography browser tests fr
 ## License and research use
 
 The [workspace manifest](Cargo.toml) declares MIT for packages that inherit its license. Third-party code, datasets, model weights and external services such as KEGG have their own terms.
+
+The [workbench icons](apps/gui/src/features/acp/acp-agent-icon.tsx) for external agents come from [Orca](https://github.com/stablyai/orca). See the [included license](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE). Trademarks belong to their respective owners.

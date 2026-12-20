@@ -103,12 +103,8 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
 
 /// Render the running gateway as a multi-line key/value block.
 ///
-/// Two pieces of information the daemon already knows aren't surfaced on
-/// the bare `GatewayStatus`: the bib web frontend is mounted at the same
-/// root as the API, so its URL is `http://<addr>/` (a host:port string
-/// is otherwise ambiguous in the terminal — `127.0.0.1:8765` is an
-/// address, not a clickable link). The uptime is also raw seconds, which
-/// is the second thing everyone reformats by hand.
+/// Show the workbench at the gateway root as a clickable URL and
+/// convert the uptime from seconds to a human-readable duration.
 pub(crate) fn print_serve_status(status: &GatewayStatus) {
     let base_url = web_base_url(&status.addr);
     let uptime = format_uptime(status.uptime_secs);
@@ -122,14 +118,13 @@ pub(crate) fn print_serve_status(status: &GatewayStatus) {
             uptime = uptime
         )
     );
-    println!("  addr        {}", status.addr);
-    println!("  bib web     {}/", base_url);
+    println!("  addr         {}", status.addr);
+    println!("  workbench    {}/", base_url);
     println!("  ACP sessions {}", status.acp_session_count);
-    println!("  last seq    {}", status.last_seq);
+    println!("  last seq     {}", status.last_seq);
 }
 
-/// Build the URL a human (or browser) opens to reach the bib web
-/// frontend. The daemon's bind string is bare `host:port` — `probe`
+/// Build the workbench URL. The daemon's bind string is bare `host:port` — `probe`
 /// reads the same env var the daemon bound to, so this can't drift.
 /// Falls back to `127.0.0.1` for the loopback case where the daemon
 /// bound to `0.0.0.0`, which is bind-only and not a valid URL host.

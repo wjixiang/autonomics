@@ -1,7 +1,8 @@
-# Autonomics GUI
+# Autonomics ARE GUI
 
-Electron desktop app and gateway-hosted React client for the resident Autonomics
-gateway. Agents continue running when the desktop window closes.
+Autonomics ARE (Agentic Research Environment) brings agent sessions, project
+files, papers and research notes into one workbench. The web client and Electron
+desktop app share a gateway that keeps agents running when you close the window.
 
 ## Run
 

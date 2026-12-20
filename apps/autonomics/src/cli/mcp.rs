@@ -10,7 +10,7 @@ pub struct McpArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum McpAction {
-    /// Bridge a host-managed MCP server from the running Autonomics daemon to
+    /// Bridge a host-managed MCP server from the running Autonomics ARE daemon to
     /// stdio (used by file-synced CLI harnesses: Grok, Cursor, Droid, Antigravity).
     Connect(McpConnectArgs),
 

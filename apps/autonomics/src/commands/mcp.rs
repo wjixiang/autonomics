@@ -142,7 +142,7 @@ async fn run_connect(args: McpConnectArgs) -> i32 {
             return 1;
         }
         Err(err) => {
-            eprintln!("autonomics mcp connect: Autonomics daemon is not reachable: {err}");
+            eprintln!("autonomics mcp connect: Autonomics ARE daemon is not reachable: {err}");
             return 1;
         }
     };

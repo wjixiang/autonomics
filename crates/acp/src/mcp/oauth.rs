@@ -937,7 +937,7 @@ fn client_metadata(server: &AuthServer, redirect_uri: &str) -> Value {
         None
     };
     let mut metadata = json!({
-        "client_name": "Autonomics",
+        "client_name": "Autonomics ARE",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"]
@@ -2091,7 +2091,7 @@ pub async fn serve_callback(
         None => (
             "404 Not Found",
             "No sign-in is waiting for this",
-            "The link does not match a sign-in started from Autonomics.".to_string(),
+            "The link does not match a sign-in started from Autonomics ARE.".to_string(),
         ),
         Some(attempt) => {
             let host = url::Url::parse(&attempt.issuer)
@@ -2102,14 +2102,14 @@ pub async fn serve_callback(
                 (
                     "409 Conflict",
                     "Sign-in cancelled",
-                    "This sign-in was cancelled or replaced. Start it again from Autonomics."
+                    "This sign-in was cancelled or replaced. Start it again from Autonomics ARE."
                         .to_string(),
                 )
             } else if attempt.is_expired() {
                 (
                     "410 Gone",
                     "Sign-in expired",
-                    "The sign-in expired. Start it again from Autonomics.".to_string(),
+                    "The sign-in expired. Start it again from Autonomics ARE.".to_string(),
                 )
             } else {
                 match oauth
@@ -2119,7 +2119,7 @@ pub async fn serve_callback(
                     Ok(()) => (
                         "200 OK",
                         "Signed in",
-                        format!("Autonomics is now signed in to {host}."),
+                        format!("Autonomics ARE is now signed in to {host}."),
                     ),
                     Err(error) => (
                         "400 Bad Request",

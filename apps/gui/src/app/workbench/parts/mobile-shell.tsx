@@ -142,7 +142,7 @@ export function MobileAppBar(props: { onOpenTabs: () => void }) {
           className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left active:bg-accent"
         >
           {info?.iconNode ?? (Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />)}
-          <span className="min-w-0 truncate text-[15px] font-semibold">{info?.title ?? "Autonomics"}</span>
+          <span className="min-w-0 truncate text-[15px] font-semibold">{info?.title ?? "Autonomics ARE"}</span>
         </button>
         <button
           type="button"

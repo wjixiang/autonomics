@@ -167,7 +167,7 @@ async fn handle_oauth_callback(
                 Html(oauth_html(
                     "Signed in",
                     &format!(
-                        "Autonomics is now signed in to {}. You may close this browser tab.",
+                        "Autonomics ARE is now signed in to {}. You may close this browser tab.",
                         escape_html(&view.name)
                     ),
                 )),

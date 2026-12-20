@@ -73,7 +73,7 @@ function webApiPath(path: string): string {
 export function openAcpWorkspaceFileOnDesktop(workspaceId: string, path: string, action: AcpFileOpenAction): Promise<void> {
   const desktop = window.autonomicsDesktop;
   if (!desktop?.openAcpWorkspaceFile) {
-    return Promise.reject(new Error("System file actions require the Autonomics desktop app."));
+    return Promise.reject(new Error("System file actions require the Autonomics ARE desktop app."));
   }
   return desktop.openAcpWorkspaceFile(workspaceId, path, action);
 }
