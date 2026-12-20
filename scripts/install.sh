@@ -3,28 +3,32 @@ set -euo pipefail
 
 repo=${AUTONOMICS_REPO:-wjixiang/autonomics}
 version=${AUTONOMICS_VERSION:-latest}
-install_dir=${AUTONOMICS_INSTALL_DIR:-"$HOME/.local/bin"}
 
 die() {
   printf 'error: %s\n' "$*" >&2
   exit 1
 }
 
-case "${1:-}" in
-  --help|-h)
-    printf 'Usage: install.sh [--update]\n'
-    printf 'Installs the latest GitHub release, or the tag set in AUTONOMICS_VERSION.\n'
-    printf 'Use --update to require an existing installation at AUTONOMICS_INSTALL_DIR.\n'
-    exit 0
-    ;;
-  --update)
-    [[ -x "$install_dir/autonomics" && -f "$install_dir/autonomics" ]] ||
-      die "no installation found at $install_dir/autonomics"
-    ;;
-  '') ;;
-  *) die "unknown argument: $1" ;;
-esac
-[[ $# -le 1 ]] || die "expected at most one argument"
+mode=
+update=false
+for option in "$@"; do
+  case "$option" in
+    --help|-h)
+      printf 'Usage: install.sh [--server | --desktop] [--update]\n'
+      printf 'Server mode installs the command-line gateway and is the default.\n'
+      printf 'Desktop mode installs the app with a bundled gateway.\n'
+      printf 'Set AUTONOMICS_VERSION to choose a release tag. Use --update for an existing installation.\n'
+      exit 0
+      ;;
+    --server|--desktop)
+      [[ -z "$mode" ]] || die "choose one of --server or --desktop"
+      mode=${option#--}
+      ;;
+    --update) update=true ;;
+    *) die "unknown argument: $option" ;;
+  esac
+done
+mode=${mode:-server}
 
 repo_pattern='[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*'
 [[ "$repo" =~ ^$repo_pattern$ ]] || die "invalid AUTONOMICS_REPO: $repo"
@@ -50,12 +54,31 @@ case "$machine" in
 esac
 
 target="$machine-$os"
-asset="autonomics-$target.tar.gz"
 
 case "$target" in
   x86_64-unknown-linux-gnu | aarch64-apple-darwin) ;;
   *) die "no prebuilt binary for $target; see the README for a source build" ;;
 esac
+
+if [[ "$mode" == desktop ]]; then
+  asset="autonomics-desktop-$target.tar.gz"
+  if [[ "$os" == apple-darwin ]]; then
+    install_dir=${AUTONOMICS_INSTALL_DIR:-"$HOME/Applications"}
+    launcher_name='Autonomics ARE.app'
+  else
+    install_dir=${AUTONOMICS_INSTALL_DIR:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/autonomics/desktop"}
+    launcher_name=launch
+  fi
+  if $update && [[ ! -e "$install_dir/$launcher_name" ]]; then
+    die "no desktop installation found at $install_dir/$launcher_name"
+  fi
+else
+  asset="autonomics-$target.tar.gz"
+  install_dir=${AUTONOMICS_INSTALL_DIR:-"$HOME/.local/bin"}
+  if $update && [[ ! -x "$install_dir/autonomics" || ! -f "$install_dir/autonomics" ]]; then
+    die "no server installation found at $install_dir/autonomics"
+  fi
+fi
 
 for command in curl tar install cmp; do
   command -v "$command" >/dev/null 2>&1 || die "$command is required"
@@ -85,10 +108,18 @@ release_base="https://github.com/$release_repo/releases/download/$version"
 
 temporary_dir=$(mktemp -d "${TMPDIR:-/tmp}/autonomics-install.XXXXXX")
 staging_dir=
+entry_staging_dir=
+desktop_lock=
 cleanup() {
   rm -rf "$temporary_dir"
   if [[ -n "$staging_dir" ]]; then
     rm -rf "$staging_dir"
+  fi
+  if [[ -n "$entry_staging_dir" ]]; then
+    rm -rf "$entry_staging_dir"
+  fi
+  if [[ -n "$desktop_lock" ]]; then
+    rmdir "$desktop_lock"
   fi
 }
 trap cleanup EXIT
@@ -101,6 +132,74 @@ actual_checksum=$("${checksum_command[@]}" "$temporary_dir/$asset" | awk '{print
 
 [[ "$expected_checksum" =~ ^[[:xdigit:]]{64}$ ]] || die "checksum entry not found for $asset"
 [[ "$actual_checksum" == "$expected_checksum" ]] || die "checksum mismatch for $asset"
+
+install_desktop() {
+  mkdir -p "$install_dir"
+  install_dir=$(cd "$install_dir" && pwd -P)
+  local lock_path="$install_dir/.autonomics-desktop-lock"
+  mkdir "$lock_path" 2>/dev/null || die "another desktop installation is using $install_dir"
+  desktop_lock=$lock_path
+  local launcher="$install_dir/$launcher_name"
+  if [[ -e "$launcher" && ! -L "$launcher" ]]; then
+    die "desktop launcher already exists at $launcher"
+  fi
+
+  local releases="$install_dir/.autonomics-desktop-releases"
+  local release_dir="$releases/$version-$actual_checksum"
+  if [[ "$os" == apple-darwin ]]; then
+    release_dir+=.app
+  fi
+  mkdir -p "$releases"
+  staging_dir=$(mktemp -d "$install_dir/.autonomics-install.XXXXXX")
+  if [[ ! -d "$release_dir" ]]; then
+    mkdir "$staging_dir/bundle"
+    tar -xzf "$temporary_dir/$asset" -C "$staging_dir/bundle"
+    shopt -s nullglob
+    local candidates
+    if [[ "$os" == apple-darwin ]]; then
+      candidates=("$staging_dir"/bundle/*-darwin-arm64/*.app)
+      [[ ${#candidates[@]} == 1 && -x "${candidates[0]}/Contents/Resources/autonomics" ]] ||
+        die "archive does not contain an app with a bundled gateway"
+      mv "${candidates[0]}" "$release_dir"
+    else
+      candidates=("$staging_dir"/bundle/*-linux-x64)
+      [[ ${#candidates[@]} == 1 && -x "${candidates[0]}/resources/autonomics" ]] ||
+        die "archive does not contain a desktop bundle with a gateway"
+      local name=${candidates[0]##*/}
+      local executable=${name%-linux-x64}
+      [[ -x "${candidates[0]}/$executable" ]] || die "archive does not contain the desktop executable"
+      ln -s "$executable" "${candidates[0]}/.autonomics-launch"
+      mv "${candidates[0]}" "$release_dir"
+    fi
+  fi
+
+  if [[ "$os" == apple-darwin ]]; then
+    ln -s "$release_dir" "$staging_dir/launcher"
+    mv -fh "$staging_dir/launcher" "$launcher"
+  else
+    local applications="${XDG_DATA_HOME:-"$HOME/.local/share"}/applications"
+    mkdir -p "$applications"
+    entry_staging_dir=$(mktemp -d "$applications/.autonomics-entry.XXXXXX")
+    local command_path=$launcher
+    command_path=${command_path//\\/\\\\}
+    command_path=${command_path//\"/\\\"}
+    command_path=${command_path//\$/\\\$}
+    command_path=${command_path//\`/\\\`}
+    command_path=${command_path//%/%%}
+    command_path=${command_path//\\/\\\\}
+    printf '[Desktop Entry]\nType=Application\nName=Autonomics ARE\nExec="%s"\nTerminal=false\nCategories=Science;\n' \
+      "$command_path" > "$entry_staging_dir/autonomics-are.desktop"
+    ln -s "$release_dir/.autonomics-launch" "$staging_dir/launcher"
+    mv -fT "$staging_dir/launcher" "$launcher"
+    mv -fT "$entry_staging_dir/autonomics-are.desktop" "$applications/autonomics-are.desktop"
+  fi
+  printf 'Installed Autonomics ARE desktop %s at %s\n' "$version" "$launcher"
+}
+
+if [[ "$mode" == desktop ]]; then
+  install_desktop
+  exit 0
+fi
 
 tar -xzf "$temporary_dir/$asset" -C "$temporary_dir"
 [[ -f "$temporary_dir/autonomics" ]] || die "archive does not contain autonomics"

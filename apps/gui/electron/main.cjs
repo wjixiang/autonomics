@@ -64,11 +64,24 @@ function runBackend(executable, args, timeoutMs) {
       clearTimeout(timer);
       reject(error);
     });
-    child.on("close", (code, signal) => {
+    const finish = (code, signal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve({ code, signal, stdout, stderr });
+    };
+    child.on("close", finish);
+    child.on("exit", (code, signal) => {
+      if (settled) return;
+      clearTimeout(timer);
+      // A detached gateway can inherit a pipe handle on Windows.
+      // Give diagnostics time to drain without waiting for that gateway to exit.
+      const drain = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code, signal);
+      }, 100);
+      child.once("close", () => clearTimeout(drain));
     });
   });
 }

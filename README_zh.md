@@ -335,35 +335,50 @@ Autonomics ARE 通过 Agent Client Protocol（ACP）接入智能体，内置 [37
 
 ## 快速开始
 
-安装[发布版](https://github.com/wjixiang/autonomics/releases)或按下方说明从源码构建。启动网关后，打开[本地工作台](http://127.0.0.1:8765/)，用 `~/.autonomics/gateway.token` 中的令牌登录，然后[接入智能体](#接入智能体)。
+在服务器上安装网关后，可用浏览器访问工作台。在有图形界面的电脑上，可安装桌面版，打开应用时会启动内置网关。预编译版支持 Ubuntu 24.04 或兼容的 Linux x86_64 发行版、搭载 Apple 芯片的 Mac 和 Windows x64。 [发布包下载](https://github.com/wjixiang/autonomics/releases)
 
-### Linux 与 macOS
+### 服务器安装
 
-预编译工作台支持 Ubuntu 24.04 或兼容的 Linux x86_64 发行版，以及搭载 Apple 芯片的 Mac。
+在 Linux 或 macOS 上运行：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --server
 export PATH="$HOME/.local/bin:$PATH"
 autonomics serve
 ```
 
-网关在后台运行。执行 `autonomics serve status` 查看地址，执行 `autonomics serve stop` 停止网关。[安装脚本](scripts/install.sh) 使用 `SHA256SUMS` 校验归档，默认安装到 `~/.local/bin`。可通过 `AUTONOMICS_INSTALL_DIR` 指定其他目录。
+打开[本地工作台](http://127.0.0.1:8765/)，使用 `~/.autonomics/gateway.token` 中的令牌登录。执行 `autonomics serve status` 可查看网关地址，执行 `autonomics serve stop` 可停止网关。
+
+### 桌面端安装
+
+在 Linux 或 macOS 上运行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --desktop
+```
+
+在 Linux 应用菜单或 macOS 的 `~/Applications` 中打开 **Autonomics ARE**。Linux 图形会话也可运行 `"${XDG_DATA_HOME:-$HOME/.local/share}/autonomics/desktop/launch"` 打开应用。桌面应用会自动启动网关，已有本地网关时会直接连接。关闭窗口后，网关会继续运行当前的智能体任务。
 
 ### Windows x64
 
-Windows 10 和 11 x64 用户可在 PowerShell 中运行以下命令。Windows 安装包从 v0.1.19 起提供。 如果系统缺少 Microsoft Visual C++ v14 运行库，请先安装 x64 版本。 [Microsoft 下载](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist#latest-supported-redistributable-version)
+如果系统缺少 Microsoft Visual C++ v14 运行库，请先安装 x64 版本。 [Microsoft 下载](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist#latest-supported-redistributable-version)
+
+在 PowerShell 中下载安装器，再选择一种安装模式：
 
 ```powershell
 $installer = Join-Path $env:TEMP 'autonomics-install.ps1'
 curl.exe -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.ps1 -o $installer
 if ($LASTEXITCODE -ne 0) { throw '安装脚本下载失败。' }
-powershell -NoProfile -ExecutionPolicy Bypass -File $installer
+
+# 桌面版。装好后从开始菜单打开 Autonomics ARE。
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Desktop
+
+# 服务器版。装好后启动网关，再用浏览器访问工作台。
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Server
 & "$env:LOCALAPPDATA\Autonomics\bin\autonomics.exe" serve
 ```
 
-更新时重新运行脚本并加上 `-Update`。如果网关正在运行，安装器会在替换程序后重新启动网关。默认安装目录为 `%LOCALAPPDATA%\Autonomics\bin`。
-
-网关运行时可在工作台中修改设置和访问文献库。运行 `autonomics config`、`autonomics bib` 等直接访问数据库的命令前，请先停止网关。
+Windows 网关运行时可在工作台中修改设置和访问文献库。运行 `autonomics config`、`autonomics bib` 等直接访问数据库的命令前，请先停止网关。
 
 <details>
 <summary>从源码构建</summary>
@@ -385,15 +400,11 @@ autonomics serve
 </details>
 
 <details>
-<summary>更新 Linux 或 macOS 预编译版</summary>
+<summary>更新已安装的版本</summary>
 
-已安装预编译版的用户可以用 `--update` 安装最新发布版。若首次安装时指定了 `AUTONOMICS_INSTALL_DIR`，更新时请使用同一个目录。Linux 用户请使用 Ubuntu 24.04 或兼容发行版。
+保留安装时的模式和自定义 `AUTONOMICS_INSTALL_DIR`，重新运行命令。Linux 和 macOS 加 `--update`，Windows 加 `-Update`。安装器使用 `SHA256SUMS` 校验发布包。通过 `AUTONOMICS_VERSION` 可指定发布标签。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --update
-```
-
-如需安装指定发布标签，在管道的 `bash` 一侧设置 `AUTONOMICS_VERSION`。如果工作台正在运行，请等当前任务结束，再在支持网关的版本上执行 `autonomics serve restart`。安装器只写入安装目录。
+Linux 和 macOS 的服务器版更新后，请等当前任务结束，再执行 `autonomics serve restart`。Windows 服务器版的安装器会重启运行中的网关。桌面版更新后，下次打开会使用新应用，正在运行的网关会继续服务。该网关停止后，再次打开桌面应用会启动新包内的网关。
 
 </details>
 

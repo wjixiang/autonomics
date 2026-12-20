@@ -6,7 +6,12 @@ desktop app share a gateway that keeps agents running when you close the window.
 
 ## Run
 
-Start the resident gateway with `autonomics serve`. From this directory, run
+For an installed desktop release, open **Autonomics ARE** from your application
+menu. The packaged app starts its bundled gateway or reconnects to a local
+gateway that is already running. [Installation commands](../../README.md#desktop-install)
+
+When running from source, start the resident gateway with `autonomics serve`.
+From this directory, run
 `npm ci` with Node.js 24, then run `npm run desktop` to open the UI served by
 the gateway. The desktop uses `AUTONOMICS_HTTP_API_ADDR` and
 `AUTONOMICS_HTTP_API_TOKEN` when set. Otherwise it reads `gateway.addr` and

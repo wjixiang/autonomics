@@ -335,35 +335,50 @@ In **Settings → ACP Harnesses**, add more agents from the [ACP Registry](https
 
 ## Quick start
 
-Install a [release](https://github.com/wjixiang/autonomics/releases) or build from source below. Once the gateway starts, open [the workbench](http://127.0.0.1:8765/), sign in with the token from `~/.autonomics/gateway.token` and [connect an agent](#agents).
+Choose the server install for a browser workbench, or the desktop install for an application that starts its bundled gateway when opened. Releases support Linux x86_64 on Ubuntu 24.04 or compatible distributions, Apple Silicon Macs, and Windows x64. [Release downloads](https://github.com/wjixiang/autonomics/releases)
 
-### Linux and macOS
+### Server install
 
-Prebuilt binaries support Ubuntu 24.04 or a compatible Linux x86_64 system and Apple Silicon Macs.
+On Linux or macOS, run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --server
 export PATH="$HOME/.local/bin:$PATH"
 autonomics serve
 ```
 
-The gateway runs in the background. Use `autonomics serve status` to check its address and `autonomics serve stop` to shut it down. The [installer](scripts/install.sh) checks the release archive against `SHA256SUMS` and defaults to `~/.local/bin`. Set `AUTONOMICS_INSTALL_DIR` to use another directory.
+Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/.autonomics/gateway.token`. Use `autonomics serve status` to see the running gateway and `autonomics serve stop` to stop it.
+
+### Desktop install
+
+On Linux or macOS, run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --desktop
+```
+
+Open **Autonomics ARE** from the Linux applications menu or from `~/Applications` on macOS. On a graphical Linux session you can also run `"${XDG_DATA_HOME:-$HOME/.local/share}/autonomics/desktop/launch"`. The app starts a local gateway on first launch and reuses it on later launches. You can close the window while agent tasks continue in the gateway.
 
 ### Windows x64
 
-In PowerShell, run the following for the first Windows release, v0.1.19, or any later release. Windows 10 and 11 x64 are supported. If the Microsoft Visual C++ v14 runtime is missing, install the x64 redistributable first. [Microsoft download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/#latest-supported-redistributable-version)
+If the Microsoft Visual C++ v14 runtime is missing, install the x64 redistributable first. [Microsoft download](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/#latest-supported-redistributable-version)
+
+Download the installer in PowerShell, then choose a mode:
 
 ```powershell
 $installer = Join-Path $env:TEMP 'autonomics-install.ps1'
 curl.exe -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.ps1 -o $installer
 if ($LASTEXITCODE -ne 0) { throw 'Installer download failed.' }
-powershell -NoProfile -ExecutionPolicy Bypass -File $installer
+
+# Desktop. Open Autonomics ARE from the Start menu after installation.
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Desktop
+
+# Server. Start the gateway and open the workbench in your browser.
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Server
 & "$env:LOCALAPPDATA\Autonomics\bin\autonomics.exe" serve
 ```
 
-To update, run the script again with `-Update`. It restarts a running gateway after replacing the executable. The default install directory is `%LOCALAPPDATA%\Autonomics\bin`.
-
-Use the workbench for configuration and library access while the gateway is running. Stop the gateway before running CLI commands that open its databases, such as `autonomics config` and `autonomics bib`.
+On Windows, use the workbench for configuration and library access while the gateway is running. Stop the gateway first for CLI commands that open its databases, such as `autonomics config` and `autonomics bib`.
 
 <details>
 <summary>Build from source</summary>
@@ -385,15 +400,11 @@ Run `npm --prefix apps/gui run desktop` to open the same workspace in the [Elect
 </details>
 
 <details>
-<summary>Update a prebuilt installation on Linux or macOS</summary>
+<summary>Update an installation</summary>
 
-Run the installer with `--update` to install the latest published release over the existing binary. Use the same `AUTONOMICS_INSTALL_DIR` you used at installation. On Linux, use Ubuntu 24.04 or a compatible distribution.
+Repeat the same installer command with `--update` on Linux and macOS, or `-Update` on Windows. Keep the same mode and any custom `AUTONOMICS_INSTALL_DIR`. The installers verify each release archive against `SHA256SUMS`. Set `AUTONOMICS_VERSION` to install a specific release tag.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --update
-```
-
-Set `AUTONOMICS_VERSION` on the `bash` side of the pipe to install a specific release tag. After updating a running workbench, finish active tasks and run `autonomics serve restart` on versions that support the gateway. The installer only writes to the installation directory.
+For a server update on Linux or macOS, run `autonomics serve restart` after active work finishes. The Windows server installer restarts a running gateway. A desktop update registers the new app for the next launch and leaves any active gateway running. Once that gateway stops, the desktop app starts the replacement from the new bundle.
 
 </details>
 

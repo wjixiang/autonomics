@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([switch]$Update)
+param(
+    [ValidateSet('Server', 'Desktop')][string]$Mode = 'Server',
+    [switch]$Update
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -15,16 +18,22 @@ if ($repo -cnotmatch "^$repoPattern$") { throw "Invalid release repository '$rep
 
 $version = $env:AUTONOMICS_VERSION
 if (-not $version) { $version = 'latest' }
+$desktop = $Mode -eq 'Desktop'
 $installDir = $env:AUTONOMICS_INSTALL_DIR
-if (-not $installDir) { $installDir = Join-Path $env:LOCALAPPDATA 'Autonomics\bin' }
+if (-not $installDir) {
+    $subdir = if ($desktop) { 'Autonomics\desktop' } else { 'Autonomics\bin' }
+    $installDir = Join-Path $env:LOCALAPPDATA $subdir
+}
 $installDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($installDir)
 $binary = Join-Path $installDir 'autonomics.exe'
-$alreadyInstalled = Test-Path -LiteralPath $binary -PathType Leaf
-if ($Update -and -not $alreadyInstalled) { throw "No installation found at '$binary'." }
+$installedPath = if ($desktop) { Join-Path $installDir 'desktop-release.txt' } else { $binary }
+$alreadyInstalled = Test-Path -LiteralPath $installedPath -PathType Leaf
+if ($Update -and -not $alreadyInstalled) { throw "No $Mode installation found in '$installDir'." }
 
+$transferTimeout = if ($desktop) { '900' } else { '180' }
 $curlOptions = @('--proto', '=https', '--proto-redir', '=https', '--fail', '--location',
-    '--connect-timeout', '15', '--max-time', '180', '--retry', '3', '--retry-delay', '2',
-    '--retry-max-time', '190', '--silent', '--show-error')
+    '--connect-timeout', '15', '--max-time', $transferTimeout, '--retry', '3', '--retry-delay', '2',
+    '--retry-max-time', $transferTimeout, '--silent', '--show-error')
 if ($version -ceq 'latest') {
     Write-Verbose 'Resolving the latest release.'
     $releaseUrl = & curl.exe @curlOptions --output NUL --write-out '%{url_effective}' "https://github.com/$repo/releases/latest"
@@ -39,7 +48,7 @@ if ($version -cnotmatch '^[A-Za-z0-9._-]+$' -or $version -in '.', '..') {
 }
 
 $releaseBase = "https://github.com/$repo/releases/download/$version"
-$asset = 'autonomics-x86_64-pc-windows-msvc.zip'
+$asset = if ($desktop) { 'autonomics-desktop-x86_64-pc-windows-msvc.zip' } else { 'autonomics-x86_64-pc-windows-msvc.zip' }
 $staging = Join-Path $installDir ".autonomics-install-$([Guid]::NewGuid())"
 [void][IO.Directory]::CreateDirectory($staging)
 try {
@@ -52,11 +61,55 @@ try {
     $checksumLine = @(Get-Content -LiteralPath (Join-Path $staging 'SHA256SUMS') |
         Where-Object { $_ -cmatch "^[a-fA-F0-9]{64}\s+\*?$([regex]::Escape($asset))$" })
     if ($checksumLine.Count -ne 1) { throw "Checksum entry missing or duplicated for '$asset'." }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $checksumLine[0].Substring(0, 64)) {
+    $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    if ($checksum -ne $checksumLine[0].Substring(0, 64)) {
         throw "Checksum mismatch for '$asset'."
     }
 
     Write-Verbose 'Extracting the verified archive.'
+    if ($desktop) {
+        $releaseDir = Join-Path $installDir "$version-$checksum"
+        if (-not (Test-Path -LiteralPath $releaseDir -PathType Container)) {
+            Expand-Archive -LiteralPath $archive -DestinationPath $staging
+            $bundles = @(Get-ChildItem -LiteralPath $staging -Directory -Filter '*-win32-x64')
+            if ($bundles.Count -ne 1) { throw 'Archive does not contain a Windows desktop bundle.' }
+            $appName = ($bundles[0].Name -replace '-win32-x64$', '') + '.exe'
+            if (-not (Test-Path -LiteralPath (Join-Path $bundles[0].FullName $appName) -PathType Leaf)) {
+                throw 'Archive is missing the desktop executable.'
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $bundles[0].FullName 'resources\autonomics.exe') -PathType Leaf)) {
+                throw 'Archive is missing the bundled gateway.'
+            }
+            try {
+                [IO.Directory]::Move($bundles[0].FullName, $releaseDir)
+            } catch [IO.IOException] {
+                if (-not (Test-Path -LiteralPath $releaseDir -PathType Container)) { throw }
+            }
+        }
+        $apps = @(Get-ChildItem -LiteralPath $releaseDir -File -Filter 'Autonomics*.exe')
+        if ($apps.Count -ne 1) { throw "Could not locate the desktop executable in '$releaseDir'." }
+        $programs = [Environment]::GetFolderPath('Programs', 'DoNotVerify')
+        $shortcut = Join-Path $programs 'Autonomics ARE.lnk'
+        $temporaryShortcut = Join-Path $programs ".autonomics-$([Guid]::NewGuid()).lnk"
+        [void][IO.Directory]::CreateDirectory($programs)
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $link = $shell.CreateShortcut($temporaryShortcut)
+            $link.TargetPath = $apps[0].FullName
+            $link.WorkingDirectory = $releaseDir
+            $link.Save()
+            if (Test-Path -LiteralPath $shortcut) {
+                [IO.File]::Replace($temporaryShortcut, $shortcut, [NullString]::Value)
+            } else {
+                [IO.File]::Move($temporaryShortcut, $shortcut)
+            }
+        } finally {
+            if (Test-Path -LiteralPath $temporaryShortcut) { Remove-Item -LiteralPath $temporaryShortcut }
+        }
+        Set-Content -LiteralPath $installedPath -Value $releaseDir
+        Write-Output "Installed Autonomics ARE desktop $version. Open Autonomics ARE from the Start menu."
+        return
+    }
     Expand-Archive -LiteralPath $archive -DestinationPath $staging
     $candidate = Join-Path $staging 'autonomics.exe'
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Archive is missing autonomics.exe.' }
