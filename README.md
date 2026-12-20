@@ -40,7 +40,7 @@ The gateway runs in the background. Use `autonomics serve status` to check its a
 
 ### Windows x64
 
-In PowerShell, run the following for the first Windows release, v0.1.18, or any later release. Windows 10 and 11 x64 are supported.
+In PowerShell, run the following for the first Windows release, v0.1.19, or any later release. Windows 10 and 11 x64 are supported.
 
 ```powershell
 $installer = Join-Path $env:TEMP 'autonomics-install.ps1'

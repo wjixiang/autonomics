@@ -58,23 +58,27 @@ pub struct DaemonOptions {
 /// Resolve the bind address and token policy from the environment
 /// (shared by the daemon and the manager so they always agree).
 pub fn env_addr() -> String {
-    // The Windows database is held exclusively by the running gateway.
     #[cfg(windows)]
-    if let Ok(address) = std::fs::read_to_string(autonomics_config::state_dir().join(ADDRESS_FILE))
-        && let Ok(mut address) = address.trim().parse::<std::net::SocketAddr>()
-    {
-        if address.ip().is_unspecified() {
-            address.set_ip(if address.is_ipv4() {
-                std::net::Ipv4Addr::LOCALHOST.into()
-            } else {
-                std::net::Ipv6Addr::LOCALHOST.into()
-            });
-        }
-        return address.to_string();
+    if let Some(address) = published_addr() {
+        return address;
     }
-    // `AUTONOMICS_HTTP_API_ADDR`, else the stored `runtime.gateway.bind_addr`,
-    // else the default — the same resolution the daemon binds with.
     RuntimeConfig::default().gateway.bind_addr
+}
+
+/// Read the live address without opening the database owned by the daemon.
+#[cfg(windows)]
+pub(crate) fn published_addr() -> Option<String> {
+    let path = autonomics_config::state_dir().join(ADDRESS_FILE);
+    let address = std::fs::read_to_string(path).ok()?;
+    let mut address = address.trim().parse::<std::net::SocketAddr>().ok()?;
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        } else {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    Some(address.to_string())
 }
 
 pub fn env_token() -> Option<String> {

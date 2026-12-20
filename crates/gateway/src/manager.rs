@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::client::GatewayClient;
-use crate::daemon::{PID_FILE, TOKEN_FILE, env_addr, env_token};
+use crate::daemon::{PID_FILE, TOKEN_FILE, env_token};
 use crate::proto::GatewayStatus;
 
 /// Outcome of [`stop_if_running`].
@@ -20,7 +20,12 @@ pub enum StopOutcome {
 
 /// Probe the daemon without spawning anything. `Ok(None)` = not running.
 pub async fn probe() -> Result<Option<GatewayStatus>, String> {
-    let addr = env_addr();
+    #[cfg(unix)]
+    let addr = crate::daemon::env_addr();
+    #[cfg(windows)]
+    let Some(addr) = crate::daemon::published_addr() else {
+        return Ok(None);
+    };
     let token = read_token();
     let client = GatewayClient::new(&addr, token.as_deref()).map_err(|e| e.to_string())?;
     client.gateway_status_opt().await.map_err(|e| e.to_string())

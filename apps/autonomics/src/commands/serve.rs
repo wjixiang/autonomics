@@ -224,7 +224,7 @@ async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
 
     // The appender rotates daily (`autonomics-gateway.YYYY-MM-DD`), so
     // point at the directory rather than a dated filename.
-    let log_hint = || gateway::RuntimeConfig::default().state_dir.join("logs");
+    let log_hint = || autonomics_config::state_dir().join("logs");
 
     let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
     loop {
