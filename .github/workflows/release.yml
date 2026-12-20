@@ -217,42 +217,6 @@ jobs:
     needs: release
     permissions:
       contents: read
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Install the public Windows release and verify replacement and restart
-        shell: pwsh
-        env:
-          AUTONOMICS_REPO: ${{ github.repository }}
-          AUTONOMICS_STATE_DIR: ${{ runner.temp }}/autonomics-state
-          AUTONOMICS_DATA_DIR: ${{ runner.temp }}/autonomics-data
-          AUTONOMICS_INSTALL_DIR: ${{ runner.temp }}/Autonomics install
-          AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
-        run: |
-          scripts/install.ps1
-          $binary = Join-Path $env:AUTONOMICS_INSTALL_DIR 'autonomics.exe'
-          $hash = (Get-FileHash -LiteralPath $binary).Hash
-          $stream = [IO.File]::Open($binary, [IO.FileMode]::Append)
-          try { $stream.WriteByte(0) } finally { $stream.Dispose() }
-          try {
-            & $binary config set runtime.http.connect_timeout_secs 17
-            if ($LASTEXITCODE -ne 0) { throw 'Could not seed a configuration setting.' }
-            & $binary serve
-            if ($LASTEXITCODE -ne 0) { throw 'The gateway did not start.' }
-            scripts/install.ps1 -Update
-            if ((Get-FileHash -LiteralPath $binary).Hash -ne $hash) { throw 'Update did not restore the release binary.' }
-            $status = & $binary serve status
-            if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch [regex]::Escape($env:GITHUB_REF_NAME)) {
-              throw 'The updated gateway is not running the expected release.'
-            }
-            $origin = "http://$env:AUTONOMICS_HTTP_API_ADDR"
-            $token = (Get-Content -Raw (Join-Path $env:AUTONOMICS_STATE_DIR 'gateway.token')).Trim()
-            $config = Invoke-RestMethod "$origin/api/v1/config/runtime.http" -Headers @{ Authorization = "Bearer $token" }
-            if ($config.values.connect_timeout_secs -ne 17) { throw 'The setting did not survive the update.' }
-            if ((Invoke-RestMethod "$origin/api/health").status -ne 'ok') { throw 'Gateway health check failed.' }
-            if ((Invoke-WebRequest "$origin/").Content -notmatch '<script type="module"') {
-              throw 'The gateway did not serve the workbench.'
-            }
-          } finally {
-            & $binary serve stop
-          }
+    uses: ./.github/workflows/verify-windows-install.yml
+    with:
+      tag: ${{ github.ref_name }}

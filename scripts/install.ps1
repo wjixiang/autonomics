@@ -23,8 +23,10 @@ $alreadyInstalled = Test-Path -LiteralPath $binary -PathType Leaf
 if ($Update -and -not $alreadyInstalled) { throw "No installation found at '$binary'." }
 
 $curlOptions = @('--proto', '=https', '--proto-redir', '=https', '--fail', '--location',
-    '--retry', '3', '--retry-delay', '2', '--silent', '--show-error')
+    '--connect-timeout', '15', '--max-time', '180', '--retry', '3', '--retry-delay', '2',
+    '--retry-max-time', '190', '--silent', '--show-error')
 if ($version -ceq 'latest') {
+    Write-Verbose 'Resolving the latest release.'
     $releaseUrl = & curl.exe @curlOptions --output NUL --write-out '%{url_effective}' "https://github.com/$repo/releases/latest"
     if ($LASTEXITCODE -ne 0 -or $releaseUrl -cnotmatch "^https://github[.]com/($repoPattern)/releases/tag/([A-Za-z0-9._-]+)$") {
         throw 'Could not resolve the latest release.'
@@ -42,6 +44,7 @@ $staging = Join-Path $installDir ".autonomics-install-$([Guid]::NewGuid())"
 [void][IO.Directory]::CreateDirectory($staging)
 try {
     foreach ($file in @('SHA256SUMS', $asset)) {
+        Write-Verbose "Downloading '$file' for $version."
         & curl.exe @curlOptions "$releaseBase/$file" --output (Join-Path $staging $file)
         if ($LASTEXITCODE -ne 0) { throw "Could not download '$file' for $version." }
     }
@@ -53,6 +56,7 @@ try {
         throw "Checksum mismatch for '$asset'."
     }
 
+    Write-Verbose 'Extracting the verified archive.'
     Expand-Archive -LiteralPath $archive -DestinationPath $staging
     $candidate = Join-Path $staging 'autonomics.exe'
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Archive is missing autonomics.exe.' }
@@ -66,7 +70,8 @@ try {
         if ($alreadyInstalled) {
             & $binary serve status | Out-Null
             if ($LASTEXITCODE -eq 0) {
-                & $binary serve stop | Out-Host
+                Write-Verbose 'Stopping the gateway before replacing the binary.'
+                & $binary serve stop
                 if ($LASTEXITCODE -ne 0) { throw 'Could not stop the running gateway.' }
                 $restart = $true
             }
@@ -88,7 +93,8 @@ try {
             }
         } finally {
             if ($restart) {
-                & $binary serve | Out-Host
+                Write-Verbose 'Starting the gateway after the replacement attempt.'
+                & $binary serve
                 if ($LASTEXITCODE -ne 0) { throw 'Could not restart the gateway. Run autonomics serve to see the startup error.' }
             }
         }
