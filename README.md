@@ -1,199 +1,102 @@
 # Autonomics
 
-[English](README.md) | [中文](README_zh.md)
+[English](README.md) · [简体中文](README_zh.md)
 
-Autonomics is a biomedical research workspace for literature, bibliography, Wiki and research files. Its desktop and web interfaces and headless CLI run tasks through external ACP harnesses. Autonomics manages the research data, skills, tool access and session history.
+Autonomics is a biomedical research workspace for finding papers, managing a reference library, organizing notes in a wiki, and working with agents. Use it in your browser or through the Electron desktop app, or run individual agent tasks from the command line.
 
-The root Cargo workspace is an active research codebase: APIs and configuration paths may still change.
+## What you can do
 
-## System Contract
+- **Discover literature.** Search sources such as PubMed, Europe PMC, arXiv, bioRxiv, OpenAlex, Crossref, and Semantic Scholar, then save papers to your bibliography.
+- **Read and organize papers.** Import records by DOI, PMID, or arXiv ID. Organize them into collections, read and annotate PDFs, and export citations in BibTeX, RIS, Markdown, or CSL JSON.
+- **Build a research wiki.** Keep notes and attachments in searchable entries with version history. Add a paper, a passage from the reader, or a knowledge entry as context for an agent session.
+- **Run research tasks with agents.** Connect an external harness through the Agent Client Protocol (ACP). Autonomics provides session history, permission prompts, managed skills, and research tools through the Model Context Protocol (MCP). Available tools include clients for resources such as OpenGWAS, ChEMBL, STRING, KEGG, and RCSB PDB.
 
-The system spans four planes:
+## Quick start
 
-- **ACP sessions** use the external harness for models, conversations and permission requests.
-- **Research data** includes literature, bibliography, the Wiki and tracked files.
-- **Interfaces** include the desktop and web GUI, headless CLI and versioned HTTP API.
+The current [release](https://github.com/wjixiang/autonomics/releases/latest) provides a CLI and gateway binary for Linux x86_64 and Apple Silicon macOS. The installer checks the archive against `SHA256SUMS` and installs the binary to `~/.local/bin` by default.
 
-## System Architecture
-
-The resident gateway keeps ACP sessions available when a frontend disconnects. It serves REST and SSE with replay, holds the state directory lock, and exposes research tools to ACP sessions through MCP. Start it with `autonomics serve` and configure an external harness in Settings.
-
-```text
-Desktop / web GUI ─┐
-Headless CLI ──────┴─ REST/SSE ── Gateway ─── ACP ── External harness and model
-                                     │                       │
-                                     ├─ Wiki, bibliography   │
-                                     └─ Managed skills, MCP ◄─┘
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh \
+  | AUTONOMICS_REPO=wjixiang/autonomics bash
+export PATH="$HOME/.local/bin:$PATH"
+autonomics serve
 ```
 
-## Managed skills
+Open [the local workbench](http://127.0.0.1:8765/). For the default local setup, sign in with the token stored in `~/.autonomics/gateway.token`. Use `autonomics serve status` to check the gateway.
 
-Use Settings → Skills to install bundled skills or take over scanned external skills. Harnesses share the managed copy through symbolic links.
+To use an agent, install and authenticate an ACP-compatible harness, then add or enable it in **Settings → ACP Harnesses**. Open a session in the workbench, or use the configured harness name or ID from the CLI:
 
-## Capability Map
+```bash
+autonomics run --harness "Codex" "Summarize a paper from my research library." --json
+```
 
-| Area | Main crates | What it provides |
+Replace `Codex` with your configured harness name if it differs. The harness handles model access and authentication. The `--json` flag emits one event per line for scripts. See `autonomics run --help` for model selection, timeouts, and output options.
+
+Set `AUTONOMICS_VERSION` to a release tag to pin the installer, or `AUTONOMICS_INSTALL_DIR` to choose another destination. See the [GUI guide](apps/gui/README.md) to run or package the desktop app.
+
+## Gateway and local state
+
+The resident gateway serves the web app and the versioned HTTP API. Desktop and web clients use HTTP and replayable server-sent events (SSE). Agent runs can continue when a frontend disconnects while the gateway remains running. The gateway connects to external harnesses over ACP and exposes research tools to their sessions over MCP.
+
+| Setting | Default | Environment override |
 | --- | --- | --- |
-| ACP sessions | `acp`, `gateway`, `headless` | External harnesses, session events, permission requests, MCP and managed skills. |
-| Knowledge | `wiki` | Cell-based wiki with search, attachments, and agent tools. |
-| Literature | `arxiv`, `openalex`, `crossref`, `semantic-scholar`, `europepmc`, `bib-types`, `bib-base` | Unified literature search and discovery (PubMed, arXiv, bioRxiv, OpenAlex, Crossref, Semantic Scholar, Europe PMC), a bibliography library, full-text storage and extraction, and BibTeX/RIS/Markdown/CSL export. |
-| Data infrastructure | `vfs`, `resource-downloader`, `text-embedding` | OpenDAL-backed VFS, allowlisted downloads, and local text embeddings. |
-| Scientific data clients | `eutils`, `opengwas`, `gwascatalog-sdk`, `opentargets`, `chembl`, `string-sdk`, `kegg`, `rcsb` | SDKs and agent tools for PubMed/Entrez/GEO, OpenGWAS, GWAS Catalog, Open Targets, ChEMBL, STRING, KEGG, and RCSB PDB. |
-| Interfaces | `apps/autonomics`, `gateway`, `api-server`, `headless`, `apps/gui`, `acp` | Resident gateway daemon, bibliography TUI, headless ACP execution, the `/api/v1` HTTP API, the desktop/web GUI, and an ACP endpoint for external editors. |
+| Gateway address | `127.0.0.1:8765` | `AUTONOMICS_HTTP_API_ADDR` |
+| State directory | `~/.autonomics` | `AUTONOMICS_STATE_DIR` |
+| Downloaded research data | `~/.autonomics/data` | `AUTONOMICS_DATA_DIR` |
+| Bibliography database | `bib.db` in the state directory | `AUTONOMICS_BIB_DB` |
+| Gateway authentication token | `gateway.token` in the state directory | `AUTONOMICS_HTTP_API_TOKEN` |
 
-## Workspace Layout
+The state directory also holds the ACP, wiki, and configuration databases and the optional VFS mount file `vfs.toml`. Set credentials for the scientific services you use in the gateway process environment using [`.env.example`](.env.example) as a reference. Manage installed harness skills in **Settings → Skills**.
 
-```text
-autonomics/
-├── apps/
-│   ├── autonomics/               Terminal application and CLI subcommands
-│   ├── gui/                      Desktop shell and web interface
-│   ├── bib-connector/            Browser connector for the bibliography
-│   └── vscode-bridge/            Editor bridge for ACP clients
-├── crates/
-│   ├── research-tools/           Research tool schemas and registration
-│   ├── gateway/, headless/       Resident daemon and headless CLI execution
-│   ├── api-server/               Versioned HTTP API
-│   ├── runtime/                  Shared research services and the gateway configuration
-│   ├── vfs/                      OpenDAL-backed virtual file system and vbash tools
-│   ├── bib-*, wiki/              Literature library and wiki
-│   ├── text-embedding/           Local embedding providers
-│   └── ...                       Scientific API SDKs and supporting crates
-├── tools/                        Zotero full-text extractor and its test fixtures
-├── docs/                         Design documents and topic guides
-├── infra/                        Local object-storage test environment (Garage)
-└── scripts/                      Install and bibliography benchmark scripts
-```
-
-Per-user state lives under `~/.autonomics`: the SQLite/Turso databases for agents, bibliography, and wiki, the gateway token, and `vfs.toml`.
-
-## Getting Started
-
-### Install a prebuilt binary
-
-Install the platform binary without rebuilding:
+The health endpoint is available at `/api/health`. Requests under `/api/v1` use a bearer token or an authenticated browser session. For example, with the default token file:
 
 ```bash
-curl --fail --location https://raw.githubusercontent.com/auto-nomics/autonomics/main/scripts/install.sh | bash
+curl --fail --silent --show-error http://127.0.0.1:8765/api/health
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $(cat "$HOME/.autonomics/gateway.token")" \
+  'http://127.0.0.1:8765/api/v1/bib/articles?query=gwas&limit=10'
 ```
 
-The script downloads the matching Linux or macOS binary, verifies `SHA256SUMS`, and installs it to `~/.local/bin`. Override the destination with `AUTONOMICS_INSTALL_DIR`, pin a release with `AUTONOMICS_VERSION=v0.1.0`, or use `AUTONOMICS_REPO=owner/repo` for a fork.
+See [Swagger UI](http://127.0.0.1:8765/swagger-ui/) and the [HTTP API guide](docs/api-server_zh.md) for session, event, bibliography, wiki, and VFS routes.
 
-### Build and run
+## Build from source
 
-Requirements:
-
-- Rust 1.96, as pinned by `rust-toolchain.toml`; the checked-in `Cargo.lock` is used for reproducible builds.
-- A C/C++ compiler for native dependencies.
-- For the desktop/web GUI: Node.js 24 (see `apps/gui`).
+Install Rust via rustup using the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml), Node.js 24 with npm, and a C/C++ toolchain. From a fresh checkout:
 
 ```bash
-git clone --recurse-submodules <repository-url>
+git clone https://github.com/wjixiang/autonomics.git
 cd autonomics
-cargo run -p autonomics
+npm ci --prefix apps/gui
+npm --prefix apps/gui run build:gateway
+cargo build --locked -p autonomics
+cargo run --locked -p autonomics -- serve
 ```
 
-The first full workspace build is large. If the default target directory is unsuitable, set `CARGO_TARGET_DIR=/path/to/target`.
+Run `build:gateway` before building the gateway on a clean checkout or after frontend changes. It type-checks the GUI and writes the web bundle to `crates/gateway/gui-dist/`, which the Rust build embeds. For frontend development, run `npm --prefix apps/gui run dev` to start Vite on port 1420.
 
-The binary is `autonomics`; with no subcommand it prints a getting-started guide:
-
-```bash
-autonomics                         # probe + readiness guide (no side effects)
-autonomics serve          # start the detached gateway daemon
-autonomics serve status | stop | restart  # inspect / stop / restart the daemon
-autonomics run --harness "Codex" "..." --json
-autonomics bib list
-```
-
-With Cargo, pass the subcommand after `--`; for example:
+Run repository checks from the root:
 
 ```bash
-cargo run -p autonomics -- run --harness "Codex" "Summarize recent GWAS meta-analyses of BMI." --json
-```
-
-### Configure the runtime
-
-Configure and authenticate models through the external harness. When a harness advertises multiple models, choose one in the ACP session or use its model ID with `autonomics run --model`. The embedding provider for research search has its own Settings page.
-
-Scientific API credentials must be present in the process environment. Export the variables in your shell or service definition. Use [`.env.example`](.env.example) as the template, and provide only the credentials for services you use. Common examples include:
-
-- `OPENGWAS_TOKEN`
-- `OPENALEX_API_KEY`
-- `EUTILS_API_KEY`
-- `PROTOCOLS_IO_ACCESS_TOKEN`
-- `EMBASE_API_KEY`, `EMBASE_INSTTOKEN`, and related Embase tokens
-- `UMLS_API_KEY`
-
-By default, state is stored under `~/.autonomics`, downloaded files under `~/.autonomics/data`, and VFS mounts are read from `$AUTONOMICS_STATE_DIR/vfs.toml`. Use `AUTONOMICS_STATE_DIR`, `AUTONOMICS_DATA_DIR`, and `AUTONOMICS_BIB_DB` to relocate state.
-
-### Use the local HTTP API
-
-The gateway daemon serves the GUI, a Swagger UI, and the `/api/v1` API on `127.0.0.1:8765` by default. Override the address with `AUTONOMICS_HTTP_API_ADDR`. The `/api/v1` routes require a credential: either the bearer token (read from `~/.autonomics/gateway.token`, or `AUTONOMICS_HTTP_API_TOKEN` when set) or a browser session cookie. A browser gets the cookie by posting the token once to `/api/session` — the token itself is never embedded in the page, in a JS global, or in the console. If the server is exposed beyond loopback, set `AUTONOMICS_HTTP_API_TOKEN` to a fixed value so the token survives daemon restarts.
-
-```bash
-curl http://127.0.0.1:8765/api/health
-curl 'http://127.0.0.1:8765/api/v1/bib/articles?query=gwas&limit=10'
-```
-
-The API also exposes ACP sessions (`/api/v1/acp/sessions`), the SSE event stream (`/api/v1/events`), the wiki (`/api/v1/wiki…`), and the VFS (`/api/v1/vfs…`). The frontend development workflow is documented in [docs/api-server_zh.md](docs/api-server_zh.md).
-
-## Development
-
-```bash
-# Compile all test targets without running tests.
-cargo test --workspace --no-run
-
-# Focused test loops.
-cargo test -p research-tools
-cargo test -p runtime
-cargo test -p gateway
-cargo test -p api-server
-cargo test -p bib-base
-cargo test -p wiki
-cargo test -p vfs
-
-# Formatting and lint.
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --locked -- -D warnings
+cargo test --locked -p bib-base
 ```
 
-Some tests call live public APIs or require credentials. External-resource tests are marked `#[ignore]`; run them explicitly with `cargo test -- --ignored` only when the dependency is available.
+Replace `bib-base` with the crate you changed. Some ignored tests need external services, data, or credentials. For bibliography browser tests, run `npx playwright install chromium` and `npm run test:bib-search` from `apps/gui/`.
 
-## Documentation
+## Repository guide
 
-Many topic guides have Chinese editions (`*_zh.md`) alongside the English originals.
+| Path | Contents |
+| --- | --- |
+| [`apps/autonomics/`](apps/autonomics/) | CLI for the gateway, headless ACP runs, bibliography, and configuration |
+| [`apps/gui/`](apps/gui/) | React web app and Electron desktop shell |
+| [`crates/gateway/`](crates/gateway/) · [`crates/api-server/`](crates/api-server/) | Resident daemon, HTTP API, and event streaming |
+| [`crates/runtime/`](crates/runtime/) · [`crates/research-tools/`](crates/research-tools/) | Shared research services and agent tool definitions |
+| [`crates/bib-base/`](crates/bib-base/) · [`crates/wiki/`](crates/wiki/) | Bibliography, full text, and wiki storage |
+| [`apps/bib-connector/`](apps/bib-connector/) · [`tools/zotero-extractor/`](tools/zotero-extractor/) | Browser capture and full-text extraction |
 
-### Platform and infrastructure
+Read the [gateway architecture](docs/design/gateway-architecture.md), [headless run design](docs/headless-run-design.md), [tool authoring guide](docs/tool-authoring.md), and [literature search roadmap](docs/literature-search-roadmap_zh.md) for implementation details.
 
-- [Tool authoring](docs/tool-authoring.md): typed `ToolFunction` inputs and generated schemas.
-- [Gateway architecture](docs/design/gateway-architecture.md): the resident daemon, wire protocol, and multi-frontend design (Chinese).
-- [Headless run design](docs/headless-run-design.md): `autonomics run`, the `RunEvent` contract, and exit codes (Chinese).
-- [Knowledge-centric entries](docs/design/knowledge-centric-entries_zh.md) and [wiki as information index](docs/design/wiki-information-index_zh.md) (Chinese).
-- [Local infrastructure](infra/README.md): the Garage object-storage test stack.
+## License and research use
 
-### Literature, bibliography, and knowledge
-
-- [Literature search roadmap](docs/literature-search-roadmap_zh.md) and the P1–P5 design notes `docs/literature-search-*` (Chinese).
-- [Zotero alignment](docs/zotero-alignment.md), [annotations](docs/zotero-annotations.md), [collections](docs/zotero-collections.md), [reading mode](docs/zotero-reading-mode.md).
-- [PMC full-text storage](docs/pmc-fulltext-storage.md).
-
-### Research workflow
-
-- [TUI guide](docs/tui.md)
-- [API Server (HTTP API)](docs/api-server_zh.md) (Chinese)
-
-## Scope and Boundaries
-
-- External API behavior, rate limits, credentials, dataset availability, and service terms remain the responsibility of the caller.
-- Agents act through the tools the runtime exposes and never hold git, registry, or host-filesystem credentials.
-- KEGG is available for academic use; nonacademic use requires an appropriate KEGG license.
-- Dataset and model checkpoints carry their own terms; review them before use in production or commercial work.
-- This system is research software and is not a certified clinical or regulatory decision system.
-
-## License
-
-The workspace metadata declares the MIT license for Autonomics packages that inherit it; no standalone top-level license file is currently checked in. Vendored third-party software retains its upstream license. Dataset and model checkpoints carry their own terms.
-
-## Central resource downloads
-
-Agents can download allowlisted HTTP(S) files with the `resource_download` tool. The shared downloader is configured by `state_dir/resource-downloader.toml`; when that file is absent it is deny-by-default. The policy supports host/subdomain and path-prefix rules, destination confinement, byte limits, redirect revalidation, SHA-256 verification, and background progress. Host-managed S3/OSS profiles can also be declared in the same manifest and referenced without exposing credentials to agents.
+Autonomics packages that inherit the workspace metadata declare MIT in [`Cargo.toml`](Cargo.toml). Vendored code, datasets, model checkpoints, and external services are subject to their own terms. Check service-specific licensing and usage limits, including KEGG's terms, for your intended use. Autonomics is research software.
