@@ -1,6 +1,6 @@
 [package]
 name = "gateway"
-version = "0.1.13"
+version = "0.1.19"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -42,6 +42,9 @@ percent-encoding = "2"
 # Used by the `test-util` in-process harness (non-test code behind the feature).
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [features]
 test-util = ["dep:tracing-subscriber"]

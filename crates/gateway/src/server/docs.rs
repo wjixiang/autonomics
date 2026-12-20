@@ -13,9 +13,9 @@ use crate::proto::*;
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Autonomics Gateway API",
+        title = "Autonomics ARE Gateway API",
         version = env!("CARGO_PKG_VERSION"),
-        description = "Control-plane API for the resident Autonomics daemon.",
+        description = "API for the Autonomics ARE gateway and research workspaces.",
     ),
     paths(
         lifecycle::gateway_status,

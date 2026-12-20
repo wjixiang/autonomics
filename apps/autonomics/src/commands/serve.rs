@@ -103,12 +103,8 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
 
 /// Render the running gateway as a multi-line key/value block.
 ///
-/// Two pieces of information the daemon already knows aren't surfaced on
-/// the bare `GatewayStatus`: the bib web frontend is mounted at the same
-/// root as the API, so its URL is `http://<addr>/` (a host:port string
-/// is otherwise ambiguous in the terminal — `127.0.0.1:8765` is an
-/// address, not a clickable link). The uptime is also raw seconds, which
-/// is the second thing everyone reformats by hand.
+/// Show the workbench at the gateway root as a clickable URL and
+/// convert the uptime from seconds to a human-readable duration.
 pub(crate) fn print_serve_status(status: &GatewayStatus) {
     let base_url = web_base_url(&status.addr);
     let uptime = format_uptime(status.uptime_secs);
@@ -122,14 +118,13 @@ pub(crate) fn print_serve_status(status: &GatewayStatus) {
             uptime = uptime
         )
     );
-    println!("  addr        {}", status.addr);
-    println!("  bib web     {}/", base_url);
+    println!("  addr         {}", status.addr);
+    println!("  workbench    {}/", base_url);
     println!("  ACP sessions {}", status.acp_session_count);
-    println!("  last seq    {}", status.last_seq);
+    println!("  last seq     {}", status.last_seq);
 }
 
-/// Build the URL a human (or browser) opens to reach the bib web
-/// frontend. The daemon's bind string is bare `host:port` — `probe`
+/// Build the workbench URL. The daemon's bind string is bare `host:port` — `probe`
 /// reads the same env var the daemon bound to, so this can't drift.
 /// Falls back to `127.0.0.1` for the loopback case where the daemon
 /// bound to `0.0.0.0`, which is bind-only and not a valid URL host.
@@ -198,7 +193,10 @@ fn spawn_detached_and_wait() -> color_eyre::Result<()> {
 }
 
 async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
     let exe = std::env::current_exe()
@@ -206,11 +204,14 @@ async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
 
     let mut command = Command::new(exe);
     command.arg("serve").env(DAEMON_CHILD_ENV, "1");
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    command.creation_flags(0x00000008); // DETACHED_PROCESS
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .process_group(0)
         .spawn()
         .map_err(|e| color_eyre::eyre::eyre!("cannot spawn daemon child: {e}"))?;
     let child_pid = child.id();
@@ -218,7 +219,7 @@ async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
 
     // The appender rotates daily (`autonomics-gateway.YYYY-MM-DD`), so
     // point at the directory rather than a dated filename.
-    let log_hint = || gateway::RuntimeConfig::default().state_dir.join("logs");
+    let log_hint = || autonomics_config::state_dir().join("logs");
 
     let deadline = tokio::time::Instant::now() + DAEMON_READY_TIMEOUT;
     loop {
@@ -453,7 +454,11 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
         .as_ref()
         .map(|path| absolute(path));
 
-    std::env::set_current_dir("/").map_err(|error| {
+    #[cfg(unix)]
+    let stable_dir = std::path::Path::new("/");
+    #[cfg(windows)]
+    let stable_dir = &config.state_dir;
+    std::env::set_current_dir(stable_dir).map_err(|error| {
         color_eyre::eyre::eyre!("cannot move gateway daemon to stable working directory: {error}")
     })
 }

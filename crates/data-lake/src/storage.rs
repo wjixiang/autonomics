@@ -317,7 +317,7 @@ impl DataLakeStorage {
         }
         let mut builder = turso::Builder::new_local(&path_str);
         if path_str != ":memory:" {
-            builder = builder.experimental_multiprocess_wal(true);
+            builder = builder.experimental_multiprocess_wal(cfg!(unix));
         }
         let db = builder.build().await?;
         {

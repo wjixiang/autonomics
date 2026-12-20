@@ -32,6 +32,13 @@ jobs:
             # ring relies on the Apple Silicon target's default CPU features;
             # target-cpu=generic drops them and trips its const assertions.
             rustflags: ""
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            rustflags: ""
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - uses: actions/checkout@v7.0.1
@@ -65,26 +72,66 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          cp "target/$TARGET/release/autonomics" dist/autonomics
-          dist/autonomics --help >/dev/null
-          tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp "target/$TARGET/release/autonomics.exe" dist/autonomics.exe
+            dist/autonomics.exe --help >/dev/null
+            # shellcheck disable=SC2016
+            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/autonomics.exe -DestinationPath "dist/autonomics-$env:TARGET.zip"'
+          else
+            cp "target/$TARGET/release/autonomics" dist/autonomics
+            dist/autonomics --help >/dev/null
+            tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics
+          fi
         env:
           TARGET: ${{ matrix.target }}
       - name: Package Electron desktop
         run: |
           set -euo pipefail
-          npm --prefix apps/gui run desktop:package -- "$PWD/desktop-bundles"
-          tar -C desktop-bundles -czf "dist/autonomics-desktop-$TARGET.tar.gz" .
+          desktop_root=$(node -p 'require("node:path").resolve("desktop-bundles")')
+          npm --prefix apps/gui run desktop:package -- "$desktop_root"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # shellcheck disable=SC2016
+            pwsh -NoProfile -Command 'Compress-Archive -Path desktop-bundles/* -DestinationPath "dist/autonomics-desktop-$env:TARGET.zip"'
+          else
+            tar -C desktop-bundles -czf "dist/autonomics-desktop-$TARGET.tar.gz" .
+          fi
         env:
           TARGET: ${{ matrix.target }}
-          AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/release/autonomics
+          AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/release/autonomics${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: autonomics-${{ matrix.target }}
           path: |
-            dist/autonomics-${{ matrix.target }}.tar.gz
-            dist/autonomics-desktop-${{ matrix.target }}.tar.gz
+            dist/autonomics-${{ matrix.target }}.*
+            dist/autonomics-desktop-${{ matrix.target }}.*
           if-no-files-found: error
+      - name: Smoke-test the Windows gateway
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AUTONOMICS_STATE_DIR: ${{ runner.temp }}/windows-smoke-state
+          AUTONOMICS_DATA_DIR: ${{ runner.temp }}/windows-smoke-data
+          AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
+        run: |
+          $binary = 'dist/autonomics.exe'
+          $address = $env:AUTONOMICS_HTTP_API_ADDR
+          Remove-Item Env:AUTONOMICS_HTTP_API_ADDR
+          & $binary config set runtime.gateway.bind_addr $address
+          if ($LASTEXITCODE -ne 0) { throw 'Could not set the Windows gateway address.' }
+          $passed = $false
+          try {
+            & $binary serve
+            if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not start.' }
+            if ((Invoke-RestMethod "http://$address/api/health").status -ne 'ok') {
+              throw 'Gateway health check failed.'
+            }
+            & $binary serve restart
+            if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not restart.' }
+            $passed = $true
+          } finally {
+            & $binary serve stop
+            if ($passed -and $LASTEXITCODE -ne 0) { throw 'The Windows gateway did not stop.' }
+          }
 
   executor:
     name: Linux remote executor
@@ -112,17 +159,17 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum autonomics-*.tar.gz > SHA256SUMS
+          sha256sum autonomics-*.tar.gz autonomics-*.zip > SHA256SUMS
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/autonomics-*.tar.gz dist/SHA256SUMS \
+            gh release upload "$GITHUB_REF_NAME" dist/autonomics-*.tar.gz dist/autonomics-*.zip dist/SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/autonomics-*.tar.gz dist/SHA256SUMS \
+            gh release create "$GITHUB_REF_NAME" dist/autonomics-*.tar.gz dist/autonomics-*.zip dist/SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" \
               --title "$GITHUB_REF_NAME" \
               --latest \
@@ -165,3 +212,11 @@ jobs:
           curl --fail --silent --show-error "http://$AUTONOMICS_HTTP_API_ADDR/api/health"
           curl --fail --silent --show-error "http://$AUTONOMICS_HTTP_API_ADDR/" -o "$RUNNER_TEMP/workbench.html"
           grep -q '<script type="module"' "$RUNNER_TEMP/workbench.html"
+
+  verify-windows:
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify-windows-install.yml
+    with:
+      tag: ${{ github.ref_name }}

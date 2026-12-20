@@ -34,7 +34,7 @@ impl ToolInput for AcpGetUsageInput {
         ToolDefinition {
             name: "acp_get_usage".into(),
             description: concat!(
-                "Read current Autonomics ACP account usage snapshots, including provider status, ",
+                "Read ACP account usage snapshots in Autonomics ARE, including provider status, ",
                 "quota windows, reset times, and refresh status. Reads the existing usage monitor ",
                 "without triggering a refresh."
             )

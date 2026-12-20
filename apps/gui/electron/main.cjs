@@ -78,7 +78,7 @@ async function ensureBundledBackend() {
   const executable = bundledBackendPath();
   if (!executable) return;
   if (!existsSync(executable)) {
-    if (app.isPackaged) throw new Error(`Bundled Autonomics backend not found at ${executable}.`);
+    if (app.isPackaged) throw new Error(`Bundled Autonomics ARE backend not found at ${executable}.`);
     return;
   }
   // Reuse a resident daemon started by an earlier launch.
@@ -89,7 +89,7 @@ async function ensureBundledBackend() {
   if (started.code !== 0) {
     const detail = (started.stderr || started.stdout || "").trim().split("\n").slice(-15).join("\n");
     const reason = started.code === null ? `signal ${started.signal}` : `exit ${started.code}`;
-    throw new Error(`Autonomics backend failed to start (${reason}).${detail ? `\n${detail}` : ""}`);
+    throw new Error(`Autonomics ARE backend failed to start (${reason}).${detail ? `\n${detail}` : ""}`);
   }
 }
 
@@ -155,7 +155,7 @@ app.whenReady().then(async () => {
   }
   const window = new BrowserWindow({
     icon,
-    title: "Autonomics",
+    title: "Autonomics ARE",
     width: 1280,
     height: 850,
     webPreferences: { session: shellSession, preload: path.join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true },
@@ -822,7 +822,7 @@ app.whenReady().then(async () => {
         return tabState(tab);
       }
       if (typeof address !== "string" || !allowedPage(address)) {
-        throw new Error("Enter an HTTP or HTTPS address outside the Autonomics service ports.");
+        throw new Error("Enter an HTTP or HTTPS address outside the Autonomics ARE service ports.");
       }
       await loadPage(tab, address, action === "go");
     } else if (action === "back" && page.navigationHistory.canGoBack()) {
@@ -943,8 +943,8 @@ app.whenReady().then(async () => {
   });
   await window.loadURL(workbench.href);
 }).catch((error) => {
-  console.error("Unable to start the Autonomics desktop.", error);
-  if (app.isPackaged) dialog.showErrorBox("Unable to start Autonomics", error.message);
+  console.error("Unable to start the Autonomics ARE desktop app.", error);
+  if (app.isPackaged) dialog.showErrorBox("Unable to start Autonomics ARE", error.message);
   app.exit(1);
 });
 

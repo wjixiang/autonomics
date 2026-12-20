@@ -125,7 +125,7 @@ async fn swagger_docs_expose_the_gateway_api() {
         .json()
         .await
         .unwrap();
-    assert_eq!(openapi["info"]["title"], "Autonomics Gateway API");
+    assert_eq!(openapi["info"]["title"], "Autonomics ARE Gateway API");
     assert!(openapi["paths"].as_object().unwrap().len() > 52);
     for (path, method) in [
         ("/api/v1/bib/articles", "get"),

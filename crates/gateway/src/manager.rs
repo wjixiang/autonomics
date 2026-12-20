@@ -6,13 +6,13 @@
 use std::path::Path;
 
 use crate::client::GatewayClient;
-use crate::daemon::{env_addr, env_token, token_path};
+use crate::daemon::{PID_FILE, TOKEN_FILE, env_token};
 use crate::proto::GatewayStatus;
 
 /// Outcome of [`stop_if_running`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopOutcome {
-    /// A running daemon was signaled with SIGTERM and exited cleanly.
+    /// The daemon received a shutdown request and released its state.
     Stopped,
     /// No running daemon was found.
     NotRunning,
@@ -20,7 +20,12 @@ pub enum StopOutcome {
 
 /// Probe the daemon without spawning anything. `Ok(None)` = not running.
 pub async fn probe() -> Result<Option<GatewayStatus>, String> {
-    let addr = env_addr();
+    #[cfg(unix)]
+    let addr = crate::daemon::env_addr();
+    #[cfg(windows)]
+    let Some(addr) = crate::daemon::published_addr() else {
+        return Ok(None);
+    };
     let token = read_token();
     let client = GatewayClient::new(&addr, token.as_deref()).map_err(|e| e.to_string())?;
     client.gateway_status_opt().await.map_err(|e| e.to_string())
@@ -32,7 +37,7 @@ pub fn read_token() -> Option<String> {
     if let Some(token) = env_token() {
         return Some(token);
     }
-    let path = token_path(&runtime::RuntimeConfig::default());
+    let path = autonomics_config::state_dir().join(TOKEN_FILE);
     std::fs::read_to_string(path)
         .ok()
         .map(|t| t.trim().to_string())
@@ -42,24 +47,28 @@ pub fn read_token() -> Option<String> {
 /// Stop the running daemon if one is active; returns [`StopOutcome::NotRunning`]
 /// when no daemon is running instead of failing.
 ///
-/// The daemon's SIGTERM handler cancels its shutdown token and runs the
-/// graceful path (HTTP server drain, 30s agent grace, pid-file removal).
-/// This function returns [`StopOutcome::Stopped`] only once the process is
-/// gone, so `serve restart` (or `serve stop && serve`) cannot race the
-/// instance lock. Any real failure (pid mismatch, unreachable status with
-/// no pid file, signal error, or exit timeout) returns `Err`.
+/// Request shutdown through the host platform and wait for the daemon to
+/// release its instance lock before returning.
 pub async fn stop_if_running() -> Result<StopOutcome, String> {
     let Some(pid) = resolve_daemon_pid().await? else {
         return Ok(StopOutcome::NotRunning);
     };
-    if !signal_daemon_if_alive(pid)? {
+    #[cfg(unix)]
+    {
+        let pid = i32::try_from(pid).map_err(|_| format!("invalid gateway pid {pid}"))?;
+        if !signal_daemon_if_alive(pid)? {
+            return Ok(StopOutcome::NotRunning);
+        }
+        wait_for_exit(pid).await?;
+    }
+    #[cfg(windows)]
+    if !stop_windows_daemon(pid).await? {
         return Ok(StopOutcome::NotRunning);
     }
-    wait_for_exit(pid).await?;
     Ok(StopOutcome::Stopped)
 }
 
-/// Stop the running daemon: SIGTERM, then a synchronous wait for exit.
+/// Stop the running daemon and wait for graceful shutdown.
 ///
 /// Fails with `"gateway not running"` if no daemon is active. See
 /// [`stop_if_running`] for the lifecycle and identity-verification details.
@@ -70,21 +79,19 @@ pub async fn stop() -> Result<(), String> {
     }
 }
 
-/// How long `stop` waits for the daemon to exit after SIGTERM: the
+/// How long `stop` waits for the daemon to exit: the
 /// daemon's own agent grace is 30s, this leaves margin for the server
 /// drain and runtime teardown.
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 fn pid_file_path() -> std::path::PathBuf {
-    runtime::RuntimeConfig::default()
-        .state_dir
-        .join(crate::daemon::PID_FILE)
+    autonomics_config::state_dir().join(PID_FILE)
 }
 
 /// Decide which pid to signal, cross-checking the live status response
 /// against the recorded pid file. Returns `Ok(None)` when no daemon is
 /// running.
-async fn resolve_daemon_pid() -> Result<Option<i32>, String> {
+async fn resolve_daemon_pid() -> Result<Option<u32>, String> {
     let pid_file = pid_file_path();
     let recorded = std::fs::read_to_string(&pid_file)
         .ok()
@@ -97,10 +104,10 @@ fn resolve_pid_decision(
     probe_result: Result<Option<GatewayStatus>, String>,
     recorded: Option<&str>,
     pid_file: &Path,
-) -> Result<Option<i32>, String> {
+) -> Result<Option<u32>, String> {
     match probe_result {
         Ok(Some(status)) => {
-            let live = status.pid as i32;
+            let live = status.pid;
             if let Some(recorded) = recorded.filter(|recorded| *recorded != live.to_string()) {
                 return Err(format!(
                     "pid mismatch: status reports {live} but {} records {recorded} \
@@ -115,7 +122,8 @@ fn resolve_pid_decision(
         // HTTP unreachable: fall back to the pid file so a daemon that
         // can't serve status (hung, half-started) is still stoppable.
         Err(probe_error) => recorded
-            .and_then(|recorded| recorded.parse::<i32>().ok())
+            .and_then(|recorded| recorded.parse::<u32>().ok())
+            .filter(|pid| *pid != 0)
             .map(Some)
             .ok_or_else(|| {
                 format!(
@@ -128,6 +136,7 @@ fn resolve_pid_decision(
 
 /// Send SIGTERM to `pid`. Returns `Ok(false)` if the process already exited
 /// (`ESRCH`) between the probe and the signal.
+#[cfg(unix)]
 fn signal_daemon_if_alive(pid: i32) -> Result<bool, String> {
     let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
     if rc != 0 {
@@ -144,6 +153,7 @@ fn signal_daemon_if_alive(pid: i32) -> Result<bool, String> {
 /// removal — is the criterion: the file is deleted slightly before the
 /// instance lock releases, and returning on it could let an immediate
 /// `serve` / `serve restart` lose the lock race.
+#[cfg(unix)]
 async fn wait_for_exit(pid: i32) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
@@ -158,6 +168,52 @@ async fn wait_for_exit(pid: i32) -> Result<(), String> {
             return Err(format!(
                 "gateway pid {pid} did not exit within {}s — it may be stuck mid-shutdown; \
                  inspect logs and kill it manually if needed",
+                STOP_TIMEOUT.as_secs()
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+#[cfg(windows)]
+async fn stop_windows_daemon(pid: u32) -> Result<bool, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    // SAFETY: request only the right to wait, and do not inherit the handle.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(false);
+        }
+        return Err(format!("open gateway process {pid}: {error}"));
+    }
+    // SAFETY: OpenProcess returned an owned, valid process handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let request = crate::daemon::shutdown_request_path(&autonomics_config::state_dir(), pid);
+    std::fs::File::create(request).map_err(|error| format!("request gateway shutdown: {error}"))?;
+
+    let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
+    loop {
+        // SAFETY: the handle is live and the zero timeout does not block.
+        match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => return Ok(true),
+            WAIT_TIMEOUT => {}
+            _ => {
+                return Err(format!(
+                    "wait for gateway pid {pid}: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!(
+                "gateway pid {pid} did not shut down within {}s",
                 STOP_TIMEOUT.as_secs()
             ));
         }

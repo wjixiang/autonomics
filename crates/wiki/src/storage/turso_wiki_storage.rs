@@ -376,7 +376,7 @@ impl TursoWikiStorage {
     async fn try_open(path: &str) -> Result<Self> {
         let mut builder = turso::Builder::new_local(path);
         if path != ":memory:" {
-            builder = builder.experimental_multiprocess_wal(true);
+            builder = builder.experimental_multiprocess_wal(cfg!(unix));
         }
         let db = builder.build().await?;
         // schema 初始化在一次性连接上跑:初始化里的 pragma 探测是读语

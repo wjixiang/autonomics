@@ -103,7 +103,7 @@ try {
   const bundles = await packager({
     dir: appStaging,
     icon,
-    name: "Autonomics",
+    name: "Autonomics ARE",
     electronVersion: manifest.devDependencies.electron,
     asar: true,
     extraResource: [stagedBackend],

@@ -34,12 +34,8 @@ pub fn config_db_path() -> PathBuf {
 
 /// The state directory: `AUTONOMICS_STATE_DIR`, else `~/.autonomics`.
 pub fn state_dir() -> PathBuf {
-    env_path(ENV_STATE_DIR).unwrap_or_else(|| {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join(".autonomics")
-    })
+    env_path(ENV_STATE_DIR)
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".autonomics"))
 }
 
 /// Open the default configuration database, creating it if needed.

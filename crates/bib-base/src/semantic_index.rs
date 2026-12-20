@@ -380,7 +380,7 @@ impl SemanticIndex {
         let signature = profile.signature_for(&provider_signature)?;
         let mut builder = turso::Builder::new_local(path);
         if path != ":memory:" {
-            builder = builder.experimental_multiprocess_wal(true);
+            builder = builder.experimental_multiprocess_wal(cfg!(unix));
         }
         let db = builder.build().await?;
         let store = db.connect()?;

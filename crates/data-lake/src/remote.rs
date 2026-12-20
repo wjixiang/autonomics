@@ -594,9 +594,8 @@ pub async fn protect_managed_target(
 }
 
 pub fn protect_local_tree(path: &Path, entry_kind: &str) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     if entry_kind == "file" || path.is_file() {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444))?;
+        protect_local_file(path)?;
         return Ok(());
     }
     let mut stack = vec![path.to_path_buf()];
@@ -607,11 +606,26 @@ pub fn protect_local_tree(path: &Path, entry_kind: &str) -> Result<()> {
             if ft.is_dir() {
                 stack.push(p);
             } else if ft.is_file() {
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444))?;
+                protect_local_file(&p)?;
             }
         }
     }
     Ok(())
+}
+
+fn protect_local_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::Permissions::from_mode(0o444)
+    };
+    #[cfg(windows)]
+    let permissions = {
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_readonly(true);
+        permissions
+    };
+    std::fs::set_permissions(path, permissions)
 }
 
 /// Snapshot a local source into a managed destination: hardlinks on the same
@@ -625,7 +639,6 @@ pub async fn snapshot_local_managed(
     let destination = destination.to_path_buf();
     let entry_kind = entry_kind.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         if destination.exists() {
             return Err(Error::Conflict(format!(
                 "managed destination already exists: {}",
@@ -636,10 +649,8 @@ pub async fn snapshot_local_managed(
             if let Some(parent) = destination.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            if std::fs::hard_link(&source, &destination).is_err() {
-                std::fs::copy(&source, &destination)?;
-            }
-            std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o444))?;
+            snapshot_local_file(&source, &destination)?;
+            protect_local_file(&destination)?;
             return Ok(());
         }
         std::fs::create_dir_all(&destination)?;
@@ -649,6 +660,16 @@ pub async fn snapshot_local_managed(
     })
     .await
     .map_err(|e| Error::Remote(format!("snapshot task: {e}")))?
+}
+
+fn snapshot_local_file(source: &Path, destination: &Path) -> std::io::Result<()> {
+    // A Windows hardlink shares its read-only attribute with the source.
+    #[cfg(unix)]
+    if std::fs::hard_link(source, destination).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(source, destination)?;
+    Ok(())
 }
 
 fn copy_tree(src_root: &Path, dst_root: &Path) -> Result<()> {
@@ -661,15 +682,24 @@ fn copy_tree(src_root: &Path, dst_root: &Path) -> Result<()> {
             let ft = entry.file_type()?;
             if ft.is_dir() {
                 stack.push((src_path, dst_path));
-            } else if (ft.is_file() || ft.is_symlink())
-                && std::fs::hard_link(&src_path, &dst_path).is_err()
-            {
-                if ft.is_symlink() {
+            } else if ft.is_file() {
+                snapshot_local_file(&src_path, &dst_path)?;
+            } else if ft.is_symlink() {
+                #[cfg(unix)]
+                if std::fs::hard_link(&src_path, &dst_path).is_err() {
                     if let Ok(target) = std::fs::read_link(&src_path) {
                         let _ = std::os::unix::fs::symlink(target, &dst_path);
                     }
-                } else {
-                    std::fs::copy(&src_path, &dst_path)?;
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
+                    let target = std::fs::read_link(&src_path)?;
+                    if ft.is_symlink_dir() {
+                        symlink_dir(target, &dst_path)?;
+                    } else {
+                        symlink_file(target, &dst_path)?;
+                    }
                 }
             }
         }

@@ -35,6 +35,7 @@ dependencies = [
  "utoipa",
  "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip 9.9.0",
 ]
@@ -635,7 +636,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "autonomics"
-version = "0.1.13"
+version = "0.1.19"
 dependencies = [
  "acp",
  "autonomics-config",
@@ -2492,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "0.1.13"
+version = "0.1.19"
 dependencies = [
  "acp",
  "api-server",
@@ -2529,6 +2530,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "uuid",
  "wiki",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5744,7 +5746,7 @@ dependencies = [
  "bib-base",
  "chrono",
  "data-lake",
- "libc",
+ "fs4",
  "local-fs",
  "opengwas",
  "reqwest",

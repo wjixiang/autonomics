@@ -94,22 +94,14 @@ impl Default for RuntimeConfig {
 }
 
 fn default_wiki_db_path() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|h| {
-            PathBuf::from(h)
-                .join(DEFAULT_STATE_DIR)
-                .join(DEFAULT_WIKI_DB)
-        })
+    std::env::home_dir()
+        .map(|home| home.join(DEFAULT_STATE_DIR).join(DEFAULT_WIKI_DB))
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WIKI_DB))
 }
 
 fn default_acp_db_path() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|h| {
-            PathBuf::from(h)
-                .join(DEFAULT_STATE_DIR)
-                .join(DEFAULT_ACP_DB)
-        })
+    std::env::home_dir()
+        .map(|home| home.join(DEFAULT_STATE_DIR).join(DEFAULT_ACP_DB))
         .unwrap_or_else(|| PathBuf::from(DEFAULT_ACP_DB))
 }
 
@@ -129,8 +121,8 @@ impl RuntimeConfig {
             .or_else(|| env_path(ENV_DATA_DIR))
             .unwrap_or_else(|| {
                 // Default: $HOME/.autonomics/data (absolute, independent of CWD).
-                std::env::var_os("HOME")
-                    .map(|h| PathBuf::from(h).join(DEFAULT_DATA_DIR))
+                std::env::home_dir()
+                    .map(|home| home.join(DEFAULT_DATA_DIR))
                     .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR))
             });
 
@@ -139,8 +131,8 @@ impl RuntimeConfig {
             .or_else(|| env_path(ENV_STATE_DIR))
             .unwrap_or_else(|| {
                 // Default: ~/.autonomics (absolute, independent of CWD).
-                std::env::var_os("HOME")
-                    .map(|h| PathBuf::from(h).join(DEFAULT_STATE_DIR))
+                std::env::home_dir()
+                    .map(|home| home.join(DEFAULT_STATE_DIR))
                     .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_DIR))
             });
 

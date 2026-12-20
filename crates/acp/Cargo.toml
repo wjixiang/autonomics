@@ -44,6 +44,9 @@ zip.workspace = true
 local-fs = { path = "../local-fs" }
 data-lake = { path = "../data-lake" }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [features]
 default = []
 schema = ["dep:utoipa"]

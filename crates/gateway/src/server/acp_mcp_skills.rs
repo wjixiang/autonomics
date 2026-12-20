@@ -750,7 +750,7 @@ pub(crate) async fn apply_bulk_skill_adoption(
     get,
     path = "/api/v1/acp/skills/system",
     tag = "acp",
-    responses((status = 200, description = "Skills shipped with Autonomics", body = [SystemSkill]))
+    responses((status = 200, description = "Skills shipped with Autonomics ARE", body = [SystemSkill]))
 )]
 pub(crate) async fn list_system_skills() -> Json<&'static [SystemSkill]> {
     Json(SYSTEM_SKILLS)

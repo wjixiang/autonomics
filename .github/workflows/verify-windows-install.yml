@@ -1,0 +1,65 @@
+name: Verify Windows installation
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to test
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install-and-update:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install the public Windows release and verify replacement and restart
+        shell: pwsh
+        env:
+          EXPECTED_RELEASE: ${{ inputs.tag }}
+          AUTONOMICS_REPO: ${{ github.repository }}
+          AUTONOMICS_STATE_DIR: ${{ runner.temp }}/autonomics-state
+          AUTONOMICS_DATA_DIR: ${{ runner.temp }}/autonomics-data
+          AUTONOMICS_INSTALL_DIR: ${{ runner.temp }}/Autonomics install
+          AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
+        run: |
+          Write-Host "Installing public release $env:EXPECTED_RELEASE"
+          $env:AUTONOMICS_VERSION = $env:EXPECTED_RELEASE
+          scripts/install.ps1 -Verbose
+          Remove-Item Env:AUTONOMICS_VERSION
+          $binary = Join-Path $env:AUTONOMICS_INSTALL_DIR 'autonomics.exe'
+          $hash = (Get-FileHash -LiteralPath $binary).Hash
+          $stream = [IO.File]::Open($binary, [IO.FileMode]::Append)
+          try { $stream.WriteByte(0) } finally { $stream.Dispose() }
+          try {
+            & $binary config set runtime.http.connect_timeout_secs 17
+            if ($LASTEXITCODE -ne 0) { throw 'Could not seed a configuration setting.' }
+            & $binary serve
+            if ($LASTEXITCODE -ne 0) { throw 'The gateway did not start.' }
+            Write-Host 'Applying the update to the running gateway'
+            scripts/install.ps1 -Update -Verbose
+            if ((Get-FileHash -LiteralPath $binary).Hash -ne $hash) { throw 'Update did not restore the release binary.' }
+            $status = & $binary serve status
+            if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch [regex]::Escape($env:EXPECTED_RELEASE)) {
+              throw 'The updated gateway is not running the expected release.'
+            }
+            $origin = "http://$env:AUTONOMICS_HTTP_API_ADDR"
+            $token = (Get-Content -Raw (Join-Path $env:AUTONOMICS_STATE_DIR 'gateway.token')).Trim()
+            $config = Invoke-RestMethod "$origin/api/v1/config/runtime.http" -Headers @{ Authorization = "Bearer $token" }
+            if ($config.values.connect_timeout_secs -ne 17) { throw 'The setting did not survive the update.' }
+            if ((Invoke-RestMethod "$origin/api/health").status -ne 'ok') { throw 'Gateway health check failed.' }
+            if ((Invoke-WebRequest "$origin/").Content -notmatch '<script type="module"') {
+              throw 'The gateway did not serve the workbench.'
+            }
+          } finally {
+            & $binary serve stop
+          }

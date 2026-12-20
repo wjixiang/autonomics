@@ -197,9 +197,33 @@ fn restore_held_at(held: &Path, target: &Path) -> Result<()> {
     }
 }
 
+#[cfg(unix)]
 fn process_alive(pid: u32) -> bool {
     // SAFETY: signal 0 only probes for the process's existence.
     unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    // SAFETY: request only the right to wait, and do not inherit the handle.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        // Missing PIDs return INVALID_PARAMETER. If access is denied or the
+        // status is otherwise uncertain, leave the other process's file alone.
+        return std::io::Error::last_os_error().raw_os_error()
+            != Some(ERROR_INVALID_PARAMETER as i32);
+    }
+    // SAFETY: OpenProcess returned an owned, valid process handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    // SAFETY: the handle is live and waiting with timeout 0 does not block.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) != WAIT_OBJECT_0 }
 }
 
 /// Put back what a stopped edit or removal of `target` left held, from this

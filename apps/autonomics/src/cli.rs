@@ -28,6 +28,7 @@ pub use run::RunArgs;
 pub use serve::{ServeAction, ServeArgs};
 
 #[derive(Debug, Parser)]
+#[command(about = "Autonomics ARE — Agentic Research Environment")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,

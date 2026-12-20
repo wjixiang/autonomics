@@ -19,7 +19,7 @@ async fn guide() -> Result<()> {
     let config = gateway::RuntimeConfig::default();
 
     // ── Gateway state ─────────────────────────────────────────────
-    println!("gateway");
+    println!("Autonomics ARE\n\ngateway");
     let daemon_running = match gateway::manager::probe().await {
         Ok(Some(status)) => {
             crate::commands::serve::print_serve_status(&status);

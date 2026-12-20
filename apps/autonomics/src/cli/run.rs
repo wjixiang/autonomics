@@ -21,7 +21,7 @@ pub struct RunArgs {
     #[arg(long, short = 'o', value_name = "FILE")]
     pub output_last_message: Option<PathBuf>,
 
-    /// Enabled ACP harness name or ID, as configured in Autonomics.
+    /// Enabled ACP harness name or ID, as configured in Autonomics ARE.
     #[arg(long, value_name = "HARNESS")]
     pub harness: String,
 
