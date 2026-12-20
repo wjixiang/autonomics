@@ -251,34 +251,10 @@ fn storage_err(context: &str, error: impl std::fmt::Display) -> AcpError {
     AcpError::Storage(format!("{context}: {error}"))
 }
 
-/// Random bytes from the operating system (`getrandom(2)`).
+/// Random bytes from the operating system.
 pub(crate) fn random_bytes<const N: usize>(what: &str) -> Result<Zeroizing<[u8; N]>> {
     let mut out = Zeroizing::new([0u8; N]);
-    #[cfg(unix)]
-    {
-        let mut filled = 0;
-        while filled < N {
-            let count = unsafe {
-                libc::getrandom(
-                    out.as_mut_ptr().add(filled) as *mut core::ffi::c_void,
-                    N - filled,
-                    0,
-                )
-            };
-            if count < 0 {
-                return Err(storage_err(what, std::io::Error::last_os_error()));
-            }
-            filled += count as usize;
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = what;
-        return Err(AcpError::Storage(
-            "the MCP credential vault requires unix getrandom".into(),
-        ));
-    }
-    #[allow(unreachable_code)]
+    getrandom::fill(out.as_mut()).map_err(|error| storage_err(what, error))?;
     Ok(out)
 }
 

@@ -25,6 +25,7 @@ utoipa = { version = "5", optional = true }
 # grant tokens, and the loopback relay's upstream calls.
 aes-gcm.workspace = true
 base64 = "0.22"
+getrandom = "0.3"
 hmac = "0.12"
 async-trait.workspace = true
 sha2.workspace = true
