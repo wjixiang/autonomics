@@ -1,4 +1,20 @@
-function readPageSelection() {
+function elementSelector(element) {
+  const path = [];
+  for (let current = element; current; current = current.parentElement) {
+    if (current.id && document.getElementById(current.id) === current) {
+      path.unshift("#" + CSS.escape(current.id));
+      break;
+    }
+    let index = 1;
+    for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      if (sibling.localName === current.localName) index++;
+    }
+    path.unshift(CSS.escape(current.localName) + ":nth-of-type(" + index + ")");
+  }
+  return path.join(" > ");
+}
+
+function readPageSelection(elementSelector) {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
@@ -12,27 +28,15 @@ function readPageSelection() {
   function readPoint(node, offset) {
     const element = node instanceof Element ? node : node.parentElement;
     if (!element || element.closest("input, textarea, [contenteditable]") || !document.body?.contains(element)) return null;
-    const path = [];
-    for (let current = element; current; current = current.parentElement) {
-      if (current.id && document.getElementById(current.id) === current) {
-        path.unshift("#" + CSS.escape(current.id));
-        break;
-      }
-      let index = 1;
-      for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-        if (sibling.localName === current.localName) index++;
-      }
-      path.unshift(CSS.escape(current.localName) + ":nth-of-type(" + index + ")");
-    }
     return {
-      selector: path.join(" > "),
+      selector: elementSelector(element),
       childNodeIndex: node === element ? null : Array.prototype.indexOf.call(element.childNodes, node),
       offset,
     };
   }
 }
 
-const SELECTION_SCRIPT = "(" + readPageSelection.toString() + ")()";
+const SELECTION_SCRIPT = `(${readPageSelection})(${elementSelector})`;
 
 async function captureBrowserSelection(contents, frame, point) {
   const pageUrl = contents.getURL();
@@ -58,4 +62,4 @@ async function captureBrowserSelection(contents, frame, point) {
   };
 }
 
-module.exports = { captureBrowserSelection };
+module.exports = { captureBrowserSelection, elementSelector };

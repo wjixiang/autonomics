@@ -72,6 +72,10 @@
     "zoomOut": "缩小",
     "resetZoom": "重置缩放（{{zoom}}%）",
     "zoomIn": "放大",
+    "pickElement": "拾取网页元素",
+    "cancelElementPick": "取消元素拾取",
+    "elementPickHint": "点击网页元素以打开选区助手。按 Esc 取消。",
+    "selectedElement": "已拾取的网页元素",
     "stopLoading": "停止加载",
     "newTab": "新建浏览器标签页"
   },

@@ -72,6 +72,10 @@
     "zoomOut": "Zoom out",
     "resetZoom": "Reset zoom ({{zoom}}%)",
     "zoomIn": "Zoom in",
+    "pickElement": "Pick page element",
+    "cancelElementPick": "Cancel element picking",
+    "elementPickHint": "Click an element to open it in Selection Assistant. Press Esc to cancel.",
+    "selectedElement": "Selected page element",
     "stopLoading": "Stop loading",
     "newTab": "New browser tab"
   },

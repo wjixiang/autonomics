@@ -8,6 +8,7 @@ const { existsSync, readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
 const { startAgentBrowser } = require("./agent-browser.cjs");
 const { captureBrowserSelection } = require("./browser-selection.cjs");
+const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
 function publishedAddress() {
@@ -172,6 +173,7 @@ app.whenReady().then(async () => {
   }
   const shellContents = window.webContents;
   const tabs = new Map();
+  let pickerSequence = 0;
   const emptyBrowserState = () => ({
     url: "",
     title: "",
@@ -183,6 +185,7 @@ app.whenReady().then(async () => {
     sharedAgent: null,
     findResult: null,
     zoom: 100,
+    pickingElement: false,
   });
   const validTabId = (tabId) => typeof tabId === "string" && tabId.length > 0 && tabId.length <= 256;
   const MAX_FAVICON_BYTES = 128 * 1024;
@@ -248,6 +251,7 @@ app.whenReady().then(async () => {
       sharedAgent: agentBrowser?.tabId === tab.id ? agentBrowser.agent : null,
       findResult: tab.findResult,
       zoom: Math.round(tab.page.getZoomFactor() * 100),
+      pickingElement: tab.picker !== null,
     };
   }
 
@@ -283,6 +287,46 @@ app.whenReady().then(async () => {
     tab.page.stopFindInPage("clearSelection");
   }
 
+  function cancelElementPick(tab) {
+    const picker = tab.picker;
+    if (picker === null) return;
+    tab.picker = null;
+    if (tab.page.isDestroyed()) return;
+    void stopElementPicker(tab.page, picker).catch(() => {});
+    publish(tab);
+  }
+
+  async function pickBrowserElement(tab) {
+    const { page } = tab;
+    const pageUrl = page.getURL();
+    if (tab.picker !== null || !tab.view.getVisible() || !allowedPage(pageUrl) || page.isLoadingMainFrame()) return;
+    const picker = ++pickerSequence;
+    tab.picker = picker;
+    publish(tab);
+    const current = () => tab.picker === picker && !page.isDestroyed() && tab.view.getVisible()
+      && page.getURL() === pageUrl && !shellContents.isDestroyed();
+    try {
+      const element = await startElementPicker(page, picker);
+      if (!element || !current()) return;
+      const zoom = page.getZoomFactor();
+      const screenshot = await page.capturePage().catch(() => null);
+      if (!current()) return;
+      const { point, ...details } = element;
+      shellContents.focus();
+      shellContents.send("browser:selection-opened", tab.id, {
+        kind: "element",
+        title: page.getTitle(),
+        pageUrl,
+        frameUrl: pageUrl,
+        element: details,
+        anchor: { x: point.x * zoom, y: point.y * zoom, height: 1 },
+        preview: screenshot && !screenshot.isEmpty() ? screenshot.toDataURL() : null,
+      });
+    } finally {
+      if (tab.picker === picker) cancelElementPick(tab);
+    }
+  }
+
   function ensureTab(tabId) {
     const existing = tabs.get(tabId);
     if (existing && !existing.destroyed && !existing.page.isDestroyed()) return existing;
@@ -295,7 +339,7 @@ app.whenReady().then(async () => {
     page.setZoomMode("isolated");
     const tab = {
       id: tabId, view, page, favicon: "", faviconSeq: 0, error: "",
-      pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null,
+      pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null, picker: null,
     };
     tabs.set(tabId, tab);
 
@@ -322,7 +366,9 @@ app.whenReady().then(async () => {
       publish(tab);
     });
     page.on("did-start-navigation", ({ isSameDocument, isMainFrame }) => {
-      if (!isMainFrame || isSameDocument) return;
+      if (!isMainFrame) return;
+      cancelElementPick(tab);
+      if (isSameDocument) return;
       if (tab.findRequestId !== null) {
         stopFind(tab);
         publish(tab);
@@ -353,6 +399,11 @@ app.whenReady().then(async () => {
       publish(tab);
     });
     page.on("before-input-event", (event, input) => {
+      if (tab.picker !== null && input.type === "keyDown" && input.key === "Escape") {
+        event.preventDefault();
+        cancelElementPick(tab);
+        return;
+      }
       if (input.type !== "keyDown" || input.alt) return;
       const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
       if (!mod) return;
@@ -414,6 +465,7 @@ app.whenReady().then(async () => {
     if (!tab) return;
     tabs.delete(tabId);
     tab.destroyed = true;
+    cancelElementPick(tab);
     if (tab.pendingLoad) tab.pendingLoad.stopped = true;
     tab.view.setVisible(false);
     if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
@@ -466,6 +518,7 @@ app.whenReady().then(async () => {
     if (event.isMainFrame && !event.isSameDocument) {
       for (const tab of tabs.values()) {
         tab.view.setVisible(false);
+        cancelElementPick(tab);
         if (!tab.page.isDestroyed()) stopFind(tab);
       }
       if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
@@ -491,6 +544,7 @@ app.whenReady().then(async () => {
     if (!tab || tab.destroyed || tab.page.isDestroyed()) return;
     if (bounds === null) {
       tab.view.setVisible(false);
+      cancelElementPick(tab);
       return;
     }
     const { x, y, width, height } = bounds;
@@ -511,6 +565,17 @@ app.whenReady().then(async () => {
     if (action === "find-stop") {
       const tab = tabs.get(tabId);
       if (tab && !tab.page.isDestroyed()) stopFind(tab);
+      return tabState(tab);
+    }
+    if (action === "pick-element" || action === "cancel-element-pick") {
+      const tab = tabs.get(tabId);
+      if (tab && !tab.page.isDestroyed()) {
+        if (action === "pick-element") {
+          void pickBrowserElement(tab).catch(console.error);
+        } else {
+          cancelElementPick(tab);
+        }
+      }
       return tabState(tab);
     }
     const tab = ensureTab(tabId);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, RotateCw, Search, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, LoaderCircle, Minus, MousePointer2, Plus, RotateCw, Search, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
 import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
@@ -17,6 +17,7 @@ export type BrowserState = {
   sharedAgent: string | null;
   findResult: { matches: number; activeMatch: number } | null;
   zoom: number;
+  pickingElement: boolean;
 };
 
 export type BrowserOpenRequest = {
@@ -29,18 +30,30 @@ export type BrowserOpenRequest = {
 type Bounds = { x: number; y: number; width: number; height: number };
 type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" | "share" | "close"
   | "hard-reload" | "find" | "find-next" | "find-previous" | "find-stop"
-  | "zoom-in" | "zoom-out" | "zoom-reset";
+  | "zoom-in" | "zoom-out" | "zoom-reset" | "pick-element" | "cancel-element-pick";
 type PagePoint = { selector: string; childNodeIndex: number | null; offset: number };
 type PageSelection = {
-  text: string;
   title: string;
   pageUrl: string;
   frameUrl: string;
-  start: PagePoint;
-  end: PagePoint;
   anchor: { x: number; y: number; height: number } | null;
   preview: string | null;
-};
+} & ({
+  kind?: undefined;
+  text: string;
+  start: PagePoint;
+  end: PagePoint;
+} | {
+  kind: "element";
+  element: {
+    selector: string;
+    tag: string;
+    text: string;
+    html: string;
+    styles: Record<string, string>;
+    bounds: Bounds;
+  };
+});
 
 declare global {
   interface Window {
@@ -88,20 +101,29 @@ export function BrowserPane({
     const owner = viewport.current;
     if (!owner?.getClientRects().length) return;
     setSelectionPreview(selection.preview ? { url: selection.pageUrl, src: selection.preview } : null);
+    const element = selection.kind === "element" ? selection.element : null;
+    const location = {
+      uri: selection.frameUrl,
+      pageUrl: selection.pageUrl,
+      ...(selection.kind === "element"
+        ? { selector: selection.element.selector, bounds: selection.element.bounds }
+        : { start: selection.start, end: selection.end }),
+    };
+    const resource = selectionResource({
+      title: selection.title || selection.pageUrl,
+      source: selection.frameUrl,
+      location,
+    }, selection.kind === "element" ? JSON.stringify(selection.element, null, 2) : selection.text);
     openSelectionAssistant({
       owner,
-      resource: selectionResource({
-        title: selection.title || selection.pageUrl,
-        source: selection.frameUrl,
-        location: { uri: selection.frameUrl, pageUrl: selection.pageUrl, start: selection.start, end: selection.end },
-      }, selection.text),
+      resource: element ? { ...resource, scope: t("browser.selectedElement") } : resource,
       anchor: () => {
         const rect = owner.getBoundingClientRect();
         const point = selection.anchor;
         return new DOMRect(rect.left + (point?.x ?? 10), rect.top + (point?.y ?? 10), 1, point?.height ?? 1);
       },
     });
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     const owner = viewport.current;
@@ -216,6 +238,12 @@ export function BrowserPane({
       aria-label="Browser"
       data-browser-tab-id={tabId}
       onKeyDown={(event) => {
+        if (state?.pickingElement && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          run("cancel-element-pick");
+          return;
+        }
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -262,6 +290,13 @@ export function BrowserPane({
         </button>
         <input aria-label="Address" autoFocus value={address} onChange={(event) => setAddress(event.target.value)}
           placeholder={t("browser.addressPlaceholder")} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm" />
+        <button type="button" aria-label={t(state?.pickingElement ? "browser.cancelElementPick" : "browser.pickElement")}
+          title={t(state?.pickingElement ? "browser.cancelElementPick" : "browser.pickElement")}
+          aria-pressed={state?.pickingElement ?? false} disabled={!url || loading}
+          onClick={() => run(state?.pickingElement ? "cancel-element-pick" : "pick-element")}
+          className="rounded p-1 aria-pressed:bg-accent disabled:opacity-40">
+          <MousePointer2 aria-hidden size={16} />
+        </button>
         <button type="button" ref={findButton} aria-label={t("browser.find")} title={t("browser.find")}
           aria-expanded={findOpen} disabled={!url} onClick={findOpen ? closeFind : openFind} className="p-1 disabled:opacity-40">
           <Search aria-hidden size={16} />
@@ -290,6 +325,9 @@ export function BrowserPane({
           </button>
         )}
       </form>
+      {state?.pickingElement && (
+        <p role="status" className="border-b px-3 py-1 text-xs text-muted-foreground">{t("browser.elementPickHint")}</p>
+      )}
       {findOpen && (
         <div role="search" aria-label={t("browser.find")} className="flex items-center gap-2 border-b px-2 py-1">
           <input ref={findInput} type="search" autoFocus aria-label={t("browser.find")} placeholder={t("browser.find")}

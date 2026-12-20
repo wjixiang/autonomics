@@ -86,7 +86,7 @@ const fixture = await serve((request, response) => {
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
   };
   response.end(pages[request.url]
-    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p>');
+    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><input id="secret" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p>');
 });
 
 let app;
@@ -400,6 +400,86 @@ try {
   await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
   await assistant.waitFor({ state: "hidden" });
 
+  const pickElement = browserRegion.getByRole("button", { name: "Pick page element", exact: true });
+  const cancelPick = browserRegion.getByRole("button", { name: "Cancel element picking", exact: true });
+  async function interactWithPicker(action) {
+    return app.evaluate(async ({ BrowserWindow }, action) => {
+      const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+      const deadline = Date.now() + 5000;
+      while (!(await page.executeJavaScript("Boolean(document.querySelector(':popover-open'))"))) {
+        if (Date.now() >= deadline) throw new Error("Element picker overlay did not open");
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      if (action === "cancel") {
+        page.focus();
+        page.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+        return;
+      }
+      const selector = action === "protected" ? "#secret" : "#next";
+      const point = await page.executeJavaScript(`(() => {
+        const { x, y, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`);
+      const zoom = page.getZoomFactor();
+      const coordinates = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) };
+      const before = action === "pick" ? (await page.capturePage()).toPNG() : null;
+      page.sendInputEvent({ type: "mouseMove", ...coordinates });
+      if (before) {
+        while (before.equals((await page.capturePage()).toPNG())) {
+          if (Date.now() >= deadline) throw new Error("Element hover did not change the page preview");
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+      }
+      page.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...coordinates });
+      page.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...coordinates });
+    }, action);
+  }
+
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await interactWithPicker("cancel");
+  await pickElement.waitFor();
+  await assistant.waitFor({ state: "hidden" });
+
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await secondTab.click();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  await firstTab.click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await pickElement.waitFor();
+
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await address.fill(fixture.origin + "/third");
+  await address.press("Enter");
+  await browserRegion.getByLabel("Third fixture").waitFor();
+  await pickElement.waitFor();
+  await assistant.waitFor({ state: "hidden" });
+  await browserRegion.getByRole("button", { name: "Back", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+
+  await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await interactWithPicker("protected");
+  await interactWithPicker("pick");
+  await assistant.getByRole("textbox", { name: /Selection instruction|选区指令/ }).waitFor();
+  await assistant.locator("summary").first().click();
+  const elementLocation = JSON.parse(await assistant.locator("pre").first().textContent());
+  assert.equal(elementLocation.uri, fixture.origin + "/");
+  assert.equal(elementLocation.selector, "#next");
+  assert.ok(elementLocation.bounds.width > 0);
+  const elementContext = await assistant.innerText();
+  assert.ok(elementContext.includes(JSON.stringify('<a id="next">Next</a>')));
+  assert.match(elementContext, /"display": "inline"/);
+  assert.doesNotMatch(elementContext, /fixture-credential|fixture-private-attribute/);
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
+  await assistant.waitFor({ state: "hidden" });
+
+  await browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true }).click();
+
   const sharedTabId = await activeTabId();
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, agent]);
 
@@ -464,7 +544,7 @@ try {
   await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
-  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
+  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads and actions, agent isolation, revocation");
 } finally {
   await app?.close();
   gateway.server.close();
