@@ -731,6 +731,10 @@ try {
   await app.close();
   app = await launchDesktop(1000);
   const restored = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
+  });
+  await restored.setViewportSize({ width: 1280, height: 800 });
   restored.setDefaultTimeout(15000);
   const restoredBrowser = restored.locator(`section[data-browser-tab-id="${persistedTabId}"]`);
   await restoredBrowser.getByLabel("First fixture").waitFor();
@@ -781,8 +785,11 @@ try {
   await viewportControls.getByText("360 × 900 px").waitFor();
 
   const memoryGuest = await visibleGuest('document.cookie = "memory=kept"; localStorage.setItem("memory", "kept"); true');
-  const memoryTab = restored.getByRole("tab", { name: "Memory fixture", exact: true });
-  const foreground = restored.getByRole("tab", { name: "Memory foreground", exact: true });
+  const editorTab = tabId => {
+    const editorId = `browser:${JSON.stringify({ tabId })}`;
+    return restored.locator(`[role="tab"][data-context-tab-id=${JSON.stringify(editorId)}]`);
+  };
+  const memoryTab = editorTab(persistedTabId);
   await restored.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [persistedTabId, agent]);
   const memoryEndpoint = JSON.parse(await readFile(descriptor, "utf8"));
   const snapshotDuringEmulation = await fetch(`http://127.0.0.1:${memoryEndpoint.port}/current-page`, {
@@ -796,10 +803,13 @@ try {
   await restoredBrowser.waitFor({ state: "detached" });
   const foregroundBrowser = restored.locator('section[aria-label="Browser"]');
   await foregroundBrowser.getByLabel("First fixture").waitFor();
-  const foregroundAddress = foregroundBrowser.getByRole("textbox", { name: "Address" });
-  await foregroundAddress.fill(fixture.origin + "/memory-other");
-  await foregroundAddress.press("Enter");
-  await foreground.waitFor();
+  await foregroundBrowser.getByRole("button", { name: "Reload", exact: true }).waitFor();
+  const foregroundId = await foregroundBrowser.getAttribute("data-browser-tab-id");
+  const foregroundState = await restored.evaluate(([id, url]) =>
+    window.autonomicsBrowser.command(id, "go", url), [foregroundId, fixture.origin + "/memory-other"]);
+  assert.equal(foregroundState.title, "Memory foreground", JSON.stringify(foregroundState));
+  await foregroundBrowser.getByLabel("Memory foreground").waitFor();
+  const foreground = editorTab(foregroundId);
   const awaitDiscard = (id, timeout) => app.evaluate(async ({ webContents }, { id, timeout }) => {
     const end = Date.now() + timeout;
     while (Date.now() < end) {
