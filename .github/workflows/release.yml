@@ -107,17 +107,23 @@ jobs:
           AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
         run: |
           $binary = 'dist/autonomics.exe'
+          $address = $env:AUTONOMICS_HTTP_API_ADDR
+          Remove-Item Env:AUTONOMICS_HTTP_API_ADDR
+          & $binary config set runtime.gateway.bind_addr $address
+          if ($LASTEXITCODE -ne 0) { throw 'Could not set the Windows gateway address.' }
           try {
             & $binary serve
             if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not start.' }
-            if ((Invoke-RestMethod "http://$env:AUTONOMICS_HTTP_API_ADDR/api/health").status -ne 'ok') {
+            if ((Invoke-RestMethod "http://$address/api/health").status -ne 'ok') {
               throw 'Gateway health check failed.'
             }
             & $binary serve restart
             if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not restart.' }
-          } finally {
             & $binary serve stop
             if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not stop.' }
+          } finally {
+            & $binary serve status | Out-Null
+            if ($LASTEXITCODE -eq 0) { & $binary serve stop }
           }
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -239,9 +245,10 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch [regex]::Escape($env:GITHUB_REF_NAME)) {
               throw 'The updated gateway is not running the expected release.'
             }
-            $setting = & $binary config get runtime.http.connect_timeout_secs
-            if ($LASTEXITCODE -ne 0 -or $setting -notcontains '17') { throw 'The setting did not survive the update.' }
             $origin = "http://$env:AUTONOMICS_HTTP_API_ADDR"
+            $token = (Get-Content -Raw (Join-Path $env:AUTONOMICS_STATE_DIR 'gateway.token')).Trim()
+            $config = Invoke-RestMethod "$origin/api/v1/config/runtime.http" -Headers @{ Authorization = "Bearer $token" }
+            if ($config.values.connect_timeout_secs -ne 17) { throw 'The setting did not survive the update.' }
             if ((Invoke-RestMethod "$origin/api/health").status -ne 'ok') { throw 'Gateway health check failed.' }
             if ((Invoke-WebRequest "$origin/").Content -notmatch '<script type="module"') {
               throw 'The gateway did not serve the workbench.'

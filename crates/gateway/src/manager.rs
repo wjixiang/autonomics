@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::client::GatewayClient;
-use crate::daemon::{env_addr, env_token, token_path};
+use crate::daemon::{PID_FILE, TOKEN_FILE, env_addr, env_token};
 use crate::proto::GatewayStatus;
 
 /// Outcome of [`stop_if_running`].
@@ -32,7 +32,7 @@ pub fn read_token() -> Option<String> {
     if let Some(token) = env_token() {
         return Some(token);
     }
-    let path = token_path(&runtime::RuntimeConfig::default());
+    let path = autonomics_config::state_dir().join(TOKEN_FILE);
     std::fs::read_to_string(path)
         .ok()
         .map(|t| t.trim().to_string())
@@ -57,7 +57,9 @@ pub async fn stop_if_running() -> Result<StopOutcome, String> {
         wait_for_exit(pid).await?;
     }
     #[cfg(windows)]
-    stop_windows_daemon(pid).await?;
+    if !stop_windows_daemon(pid).await? {
+        return Ok(StopOutcome::NotRunning);
+    }
     Ok(StopOutcome::Stopped)
 }
 
@@ -78,9 +80,7 @@ pub async fn stop() -> Result<(), String> {
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 fn pid_file_path() -> std::path::PathBuf {
-    runtime::RuntimeConfig::default()
-        .state_dir
-        .join(crate::daemon::PID_FILE)
+    autonomics_config::state_dir().join(PID_FILE)
 }
 
 /// Decide which pid to signal, cross-checking the live status response
@@ -171,17 +171,40 @@ async fn wait_for_exit(pid: i32) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-async fn stop_windows_daemon(pid: u32) -> Result<(), String> {
-    let state = runtime::RuntimeConfig::default().state_dir;
-    let request = crate::daemon::shutdown_request_path(&state, pid);
+async fn stop_windows_daemon(pid: u32) -> Result<bool, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    // SAFETY: request only the right to wait, and do not inherit the handle.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(false);
+        }
+        return Err(format!("open gateway process {pid}: {error}"));
+    }
+    // SAFETY: OpenProcess returned an owned, valid process handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let request = crate::daemon::shutdown_request_path(&autonomics_config::state_dir(), pid);
     std::fs::File::create(request).map_err(|error| format!("request gateway shutdown: {error}"))?;
 
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     loop {
-        match runtime::instance_lock::acquire(&state) {
-            Ok(_) => return Ok(()),
-            Err(runtime::Error::InstanceLockHeld { .. }) => {}
-            Err(error) => return Err(error.to_string()),
+        // SAFETY: the handle is live and the zero timeout does not block.
+        match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => return Ok(true),
+            WAIT_TIMEOUT => {}
+            _ => {
+                return Err(format!(
+                    "wait for gateway pid {pid}: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(format!(

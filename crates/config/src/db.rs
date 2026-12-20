@@ -228,7 +228,7 @@ async fn open(path: &Path) -> turso::Result<DbHandle> {
     let mut builder = turso::Builder::new_local(&path.to_string_lossy());
     let memory = path == Path::new(":memory:");
     if !memory {
-        builder = builder.experimental_multiprocess_wal(true);
+        builder = builder.experimental_multiprocess_wal(cfg!(unix));
     }
     let database = Arc::new(builder.build().await?);
     if memory {

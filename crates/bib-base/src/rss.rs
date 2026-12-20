@@ -138,7 +138,7 @@ impl RssStore {
     pub async fn open(path: &str) -> Result<Self> {
         let mut builder = turso::Builder::new_local(path);
         if path != ":memory:" {
-            builder = builder.experimental_multiprocess_wal(true);
+            builder = builder.experimental_multiprocess_wal(cfg!(unix));
         }
         let db = builder.build().await.map_err(RssError::Store)?;
         let conn = db.connect()?;

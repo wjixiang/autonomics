@@ -40,7 +40,7 @@ The gateway runs in the background. Use `autonomics serve status` to check its a
 
 ### Windows x64
 
-In PowerShell, run the following for the first Windows release, v0.1.16, or any later release. Windows 10 and 11 x64 are supported.
+In PowerShell, run the following for the first Windows release, v0.1.17, or any later release. Windows 10 and 11 x64 are supported.
 
 ```powershell
 $installer = Join-Path $env:TEMP 'autonomics-install.ps1'
@@ -51,6 +51,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $installer
 ```
 
 To update, run the script again with `-Update`. It restarts a running gateway after replacing the executable. The default install directory is `%LOCALAPPDATA%\Autonomics\bin`.
+
+Use the workbench for configuration and library access while the gateway is running. Stop the gateway before running CLI commands that open its databases, such as `autonomics config` and `autonomics bib`.
 
 <details>
 <summary>Build from source</summary>

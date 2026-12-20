@@ -274,7 +274,7 @@ impl OpengwasClient {
         std::fs::create_dir_all(self.cache_dir())?;
         let path = self.cache_file_path();
         let db = turso::Builder::new_local(&path.to_string_lossy())
-            .experimental_multiprocess_wal(true)
+            .experimental_multiprocess_wal(cfg!(unix))
             .build()
             .await?;
         let conn = db.connect()?;
@@ -1147,7 +1147,7 @@ mod tests {
         assert!(path.exists(), "cache file must be created on disk");
         // Open with a fresh connection to verify schema persistence.
         let verify_db = turso::Builder::new_local(&path.to_string_lossy())
-            .experimental_multiprocess_wal(true)
+            .experimental_multiprocess_wal(cfg!(unix))
             .build()
             .await
             .expect("reopen cache");

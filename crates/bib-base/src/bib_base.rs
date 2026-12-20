@@ -225,7 +225,7 @@ impl BibCore {
         let path = path.as_ref();
         let mut builder = Builder::new_local(path);
         if path != ":memory:" {
-            builder = builder.experimental_multiprocess_wal(true);
+            builder = builder.experimental_multiprocess_wal(cfg!(unix));
         }
         let db = builder.build().await?;
         let conn = db.connect()?;

@@ -40,7 +40,7 @@ autonomics serve
 
 ### Windows x64
 
-Windows 10 和 11 x64 用户可在 PowerShell 中运行以下命令。Windows 安装包从 v0.1.16 起提供。
+Windows 10 和 11 x64 用户可在 PowerShell 中运行以下命令。Windows 安装包从 v0.1.17 起提供。
 
 ```powershell
 $installer = Join-Path $env:TEMP 'autonomics-install.ps1'
@@ -51,6 +51,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $installer
 ```
 
 更新时重新运行脚本并加上 `-Update`。如果网关正在运行，安装器会在替换程序后重新启动网关。默认安装目录为 `%LOCALAPPDATA%\Autonomics\bin`。
+
+网关运行时可在工作台中修改设置和访问文献库。运行 `autonomics config`、`autonomics bib` 等直接访问数据库的命令前，请先停止网关。
 
 <details>
 <summary>从源码构建</summary>
