@@ -6,6 +6,7 @@ function createBrowserDownloads({ allowedPage, canDownload, notify, showInFolder
   const list = () => [...downloads.values()].reverse().map(entry => entry.status);
   return {
     list,
+    hasActiveFor: contents => [...downloads.values()].some(entry => entry.item && entry.contentsId === contents.id),
     receive(event, item, contents, profileId) {
       if (!canDownload(contents, profileId, item) || !item.getURLChain().every(allowedPage)
           || !allowedPage(item.getURL()) || [...downloads.values()].filter(entry => entry.item).length >= 4) {
@@ -21,7 +22,7 @@ function createBrowserDownloads({ allowedPage, canDownload, notify, showInFolder
         properties: ["showOverwriteConfirmation"],
       });
       const entry = {
-        item, filePath: null,
+        item, contentsId: contents.id, filePath: null,
         status: { id, filename, profileId, state: "progressing", received: 0, total: item.getTotalBytes() },
       };
       downloads.set(id, entry);

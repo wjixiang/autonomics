@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, LoaderCircle, Minus, MousePointer2, Plus, RotateCw, Search, UserRound, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, Minus, MousePointer2, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
 import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
@@ -20,6 +20,8 @@ export type BrowserState = {
   zoom: number;
   pickingElement: boolean;
   profileId: string;
+  viewport: { width: number; height: number } | null;
+  discarded: boolean;
 };
 
 export type BrowserOpenRequest = {
@@ -33,7 +35,7 @@ export type BrowserOpenRequest = {
 type Bounds = { x: number; y: number; width: number; height: number };
 type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" | "share" | "close"
   | "hard-reload" | "find" | "find-next" | "find-previous" | "find-stop"
-  | "zoom-in" | "zoom-out" | "zoom-reset" | "pick-element" | "cancel-element-pick" | "switch-profile";
+  | "zoom-in" | "zoom-out" | "zoom-reset" | "pick-element" | "cancel-element-pick" | "switch-profile" | "viewport";
 type PagePoint = { selector: string; childNodeIndex: number | null; offset: number };
 type PageSelection = {
   title: string;
@@ -61,6 +63,7 @@ type PageSelection = {
 declare global {
   interface Window {
     autonomicsBrowser?: {
+      setActive(tabId: string, active: boolean): void;
       setBounds(tabId: string, bounds: Bounds | null): void;
       setTheme?(mode: ThemeMode): void;
       command(tabId: string, action: Action, address?: string | null, initialProfileId?: string): Promise<BrowserState>;
@@ -96,8 +99,12 @@ export function BrowserPane({
   const [address, setAddress] = useState(initialUrl);
   const [commandError, setCommandError] = useState("");
   const [selectionPreview, setSelectionPreview] = useState<{ url: string; src: string } | null>(null);
-  const [profilesOpen, setProfilesOpen] = useState(false);
-  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsButton = useRef<HTMLButtonElement>(null);
+  const [toolPanel, setToolPanel] = useState<"viewport" | "profiles" | "downloads" | null>(null);
+  const viewportOpen = toolPanel === "viewport";
+  const profilesOpen = toolPanel === "profiles";
+  const downloadsOpen = toolPanel === "downloads";
   const [downloadEntries, setDownloadEntries] = useState<BrowserDownload[]>([]);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -162,8 +169,10 @@ export function BrowserPane({
     void bridge.command(tabId, targetUrl ? "start" : "state", targetUrl, initialTab.current.profileId).then(update, (error: Error) => {
       if (active) setCommandError(error.message);
     });
+    bridge.setActive(tabId, true);
     return () => {
       active = false;
+      bridge.setActive(tabId, false);
       unsubscribe();
     };
   }, [bridge, tabId]);
@@ -244,11 +253,16 @@ export function BrowserPane({
     void bridge?.command(tabId, "find-stop").catch(() => {});
   }, [bridge, tabId]);
 
+  function closeTools() {
+    setToolsOpen(false);
+    setToolPanel(null);
+  }
+
   function closeFind() {
     setFindOpen(false);
     setQuery("");
     run("find-stop");
-    findButton.current?.focus();
+    (findButton.current ?? toolsButton.current)?.focus();
   }
 
   if (!bridge) return <p className="p-4 text-sm">The browser preview is available in the Electron desktop shell.</p>;
@@ -256,6 +270,8 @@ export function BrowserPane({
   const error = state?.error || commandError;
   const loadButtonLabel = t(loading ? "browser.stopLoading" : "browser.reload");
   const findResult = state?.findResult;
+  const hasActiveDownload = downloadEntries.some(entry => entry.state === "progressing" || entry.state === "interrupted");
+  const toolClass = "inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent disabled:opacity-40";
   return (
     <section
       className="flex h-full min-h-0 flex-col bg-background"
@@ -272,6 +288,13 @@ export function BrowserPane({
           event.preventDefault();
           event.stopPropagation();
           closeFind();
+          return;
+        }
+        if (toolsOpen && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeTools();
+          toolsButton.current?.focus();
           return;
         }
         if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -308,46 +331,8 @@ export function BrowserPane({
             </>
           ) : <RotateCw aria-hidden size={16} />}
         </button>
-        <button type="button" aria-label={t("browser.hardReload")} title={t("browser.hardReload")}
-          disabled={!url || loading} onClick={() => run("hard-reload")} className="p-1 disabled:opacity-40">
-          <Zap aria-hidden size={15} />
-        </button>
         <input aria-label="Address" autoFocus value={address} onChange={(event) => setAddress(event.target.value)}
           placeholder={t("browser.addressPlaceholder")} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm" />
-        <button type="button" aria-label={t(state?.pickingElement ? "browser.cancelElementPick" : "browser.pickElement")}
-          title={t(state?.pickingElement ? "browser.cancelElementPick" : "browser.pickElement")}
-          aria-pressed={state?.pickingElement ?? false} disabled={!url || loading}
-          onClick={() => run(state?.pickingElement ? "cancel-element-pick" : "pick-element")}
-          className="rounded p-1 aria-pressed:bg-accent disabled:opacity-40">
-          <MousePointer2 aria-hidden size={16} />
-        </button>
-        <button type="button" ref={findButton} aria-label={t("browser.find")} title={t("browser.find")}
-          aria-expanded={findOpen} disabled={!url} onClick={findOpen ? closeFind : openFind} className="p-1 disabled:opacity-40">
-          <Search aria-hidden size={16} />
-        </button>
-        <button type="button" aria-label={t("browser.zoomOut")} title={t("browser.zoomOut")}
-          disabled={!url || zoom <= 25} onClick={() => run("zoom-out")} className="p-1 disabled:opacity-40">
-          <Minus aria-hidden size={14} />
-        </button>
-        <button type="button" aria-label={t("browser.resetZoom", { zoom })} title={t("browser.resetZoom", { zoom })}
-          disabled={!url} onClick={() => run("zoom-reset")} className="shrink-0 text-xs tabular-nums disabled:opacity-40">
-          {zoom}%
-        </button>
-        <button type="button" aria-label={t("browser.zoomIn")} title={t("browser.zoomIn")}
-          disabled={!url || zoom >= 500} onClick={() => run("zoom-in")} className="p-1 disabled:opacity-40">
-          <Plus aria-hidden size={14} />
-        </button>
-        <button type="button" aria-label={t("browser.profiles")} title={t("browser.profiles")}
-          aria-expanded={profilesOpen} onClick={() => setProfilesOpen(open => !open)} className="p-1">
-          <UserRound aria-hidden size={16} />
-        </button>
-        <button type="button" aria-label={t("browser.downloads")} title={t("browser.downloads")}
-          aria-expanded={downloadsOpen} onClick={() => setDownloadsOpen(open => !open)}
-          className="relative p-1">
-          <Download aria-hidden size={16} />
-          {downloadEntries.some(entry => entry.state === "progressing" || entry.state === "interrupted") &&
-            <span aria-hidden className="absolute right-0 top-0 size-1.5 rounded-full bg-primary" />}
-        </button>
         {onNewTab && (
           <button
             type="button"
@@ -359,7 +344,60 @@ export function BrowserPane({
             <Plus aria-hidden size={16} />
           </button>
         )}
+        <button type="button" ref={toolsButton} aria-label={t("browser.tools")} title={t("browser.tools")}
+          aria-expanded={toolsOpen} aria-controls={toolsOpen ? `browser-tools-${tabId}` : undefined}
+          className="relative grid size-7 shrink-0 place-items-center rounded hover:bg-accent aria-expanded:bg-accent"
+          onClick={toolsOpen ? closeTools : () => setToolsOpen(true)}>
+          <Ellipsis aria-hidden size={18} />
+          {hasActiveDownload && <span aria-hidden className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary" />}
+        </button>
       </form>
+      {toolsOpen && (
+        <div id={`browser-tools-${tabId}`} role="group" aria-label={t("browser.tools")}
+          className="flex flex-wrap items-center gap-1 border-b bg-muted/35 px-2 py-1">
+          <button type="button" className={toolClass} disabled={!url || loading} onClick={() => run("hard-reload")}>
+            <Zap aria-hidden size={14} />{t("browser.hardReload")}
+          </button>
+          <button type="button" ref={findButton} className={toolClass} aria-expanded={findOpen}
+            disabled={!url} onClick={findOpen ? closeFind : openFind}>
+            <Search aria-hidden size={14} />{t("browser.find")}
+          </button>
+          <button type="button" className={toolClass} aria-pressed={state?.pickingElement ?? false}
+            disabled={!url || loading} onClick={() => run(state?.pickingElement ? "cancel-element-pick" : "pick-element")}>
+            <MousePointer2 aria-hidden size={14} />
+            {t(state?.pickingElement ? "browser.cancelElementPick" : "browser.pickElement")}
+          </button>
+          <div className="inline-flex shrink-0 items-center rounded border bg-background">
+            <button type="button" aria-label={t("browser.zoomOut")} title={t("browser.zoomOut")}
+              disabled={!url || zoom <= 25} onClick={() => run("zoom-out")} className={toolClass}>
+              <Minus aria-hidden size={14} />
+            </button>
+            <button type="button" aria-label={t("browser.resetZoom", { zoom })} title={t("browser.resetZoom", { zoom })}
+              disabled={!url} onClick={() => run("zoom-reset")} className={`${toolClass} min-w-12 justify-center tabular-nums`}>
+              {zoom}%
+            </button>
+            <button type="button" aria-label={t("browser.zoomIn")} title={t("browser.zoomIn")}
+              disabled={!url || zoom >= 500} onClick={() => run("zoom-in")} className={toolClass}>
+              <Plus aria-hidden size={14} />
+            </button>
+          </div>
+          <button type="button" className={toolClass} aria-expanded={viewportOpen} disabled={!url}
+            onClick={() => setToolPanel(viewportOpen ? null : "viewport")}>
+            <TabletSmartphone aria-hidden size={14} />{t("browser.viewport")}
+            {state?.viewport && <span aria-hidden className="size-1.5 rounded-full bg-primary" />}
+          </button>
+          <button type="button" className={toolClass} aria-expanded={profilesOpen} onClick={() => setToolPanel(profilesOpen ? null : "profiles")}>
+            <UserRound aria-hidden size={14} />{t("browser.profiles")}
+          </button>
+          <button type="button" className={toolClass} aria-expanded={downloadsOpen} onClick={() => setToolPanel(downloadsOpen ? null : "downloads")}>
+            <Download aria-hidden size={14} />{t("browser.downloads")}
+            {hasActiveDownload && <span aria-hidden className="size-1.5 rounded-full bg-primary" />}
+          </button>
+        </div>
+      )}
+      {viewportOpen && (
+        <ViewportControls dimensions={state?.viewport ?? null} onApply={value => run("viewport", value)} />
+      )}
       {profilesOpen && (
         <BrowserProfiles profileId={state?.profileId ?? initialProfileId ?? "temporary"} onSwitch={profileId => {
           if (viewport.current) clearSelectionAssistant(viewport.current);
@@ -407,5 +445,36 @@ export function BrowserPane({
           className="pointer-events-none absolute inset-0 hidden size-full select-none object-fill group-data-[selection-preview]:block" />}
       </div>
     </section>
+  );
+}
+
+
+function ViewportControls({ dimensions, onApply }: {
+  dimensions: BrowserState["viewport"];
+  onApply: (dimensions: string | null) => void;
+}) {
+  const { t } = useTranslation("context");
+  const [width, setWidth] = useState(String(dimensions?.width ?? 390));
+  const [height, setHeight] = useState(String(dimensions?.height ?? 844));
+  const inputClass = "w-20 rounded border bg-muted px-2 py-1";
+  return (
+    <form aria-label={t("browser.viewport")} className="flex flex-wrap items-center gap-2 border-b px-2 py-2 text-xs"
+      onSubmit={event => {
+        event.preventDefault();
+        onApply(`${Number(width)}x${Number(height)}`);
+      }}>
+      <label className="flex items-center gap-1">
+        {t("browser.viewportWidth")}
+        <input type="number" min={200} max={2560} required value={width} onChange={event => setWidth(event.target.value)} className={inputClass} />
+      </label>
+      <label className="flex items-center gap-1">
+        {t("browser.viewportHeight")}
+        <input type="number" min={200} max={2560} required value={height} onChange={event => setHeight(event.target.value)} className={inputClass} />
+      </label>
+      <button type="submit" className="rounded border px-2 py-1 hover:bg-accent">{t("browser.applyViewport")}</button>
+      <button type="button" onClick={() => onApply(null)} disabled={!dimensions}
+        className="rounded border px-2 py-1 hover:bg-accent disabled:opacity-40">{t("browser.resetViewport")}</button>
+      {dimensions && <output>{dimensions.width} × {dimensions.height} px</output>}
+    </form>
   );
 }

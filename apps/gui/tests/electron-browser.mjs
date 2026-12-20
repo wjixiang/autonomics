@@ -95,13 +95,15 @@ const fixture = await serve((request, response) => {
     "/third": "<title>Third fixture</title><h1>Third page</h1>",
     "/fourth": "<title>Fourth fixture</title><h1>Fourth page</h1>",
     "/fifth": "<title>Fifth fixture</title><h1>Fifth page</h1>",
+    "/memory": '<title>Memory fixture</title><input id="draft"><h1>Memory page</h1>',
+    "/memory-other": "<title>Memory foreground</title><h1>Foreground page</h1>",
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
   };
   response.end(pages[request.url]
     ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note" aria-label="Shared note"><input id="secret" aria-label="Password" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p><button id="ax-action" aria-label="Semantic action" onclick="this.dataset.clicked = &quot;yes&quot;">Press</button>');
 });
 
-function launchDesktop() {
+function launchDesktop(idleMs = 0) {
   return _electron.launch({
     args: [`--user-data-dir=${join(stateDir, "profile")}`, "electron/main.cjs"],
     chromiumSandbox: true,
@@ -109,6 +111,7 @@ function launchDesktop() {
     env: {
       ...process.env,
       AUTONOMICS_STATE_DIR: stateDir,
+      AUTONOMICS_BROWSER_IDLE_MS: String(idleMs),
       AUTONOMICS_HTTP_API_ADDR: new URL(gateway.origin).host,
       AUTONOMICS_HTTP_API_TOKEN: token,
     },
@@ -167,6 +170,11 @@ try {
   }, fixture.origin);
   const browserRegion = shell.locator('section[aria-label="Browser"]');
   const activeTabId = () => browserRegion.getAttribute("data-browser-tab-id");
+  async function openBrowserTools(pane = browserRegion) {
+    const toggle = pane.getByRole("button", { name: "Browser tools", exact: true });
+    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await pane.getByRole("group", { name: "Browser tools", exact: true }).waitFor();
+  }
 
   await shell.getByRole("link", { name: "Open fixture in new tab" }).click();
   await browserRegion.getByLabel("Second fixture").waitFor();
@@ -318,6 +326,8 @@ try {
       type: "keyDown", keyCode: "F", modifiers: [process.platform === "darwin" ? "meta" : "control"],
     });
   });
+  assert.equal(await browserRegion.getByRole("group", { name: "Browser tools", exact: true }).count(), 0);
+  assert.equal(await browserRegion.getByRole("button", { name: "Hard reload", exact: true }).count(), 0);
   const find = browserRegion.getByRole("searchbox", { name: "Find in page" });
   await find.fill("needle");
   await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
@@ -329,11 +339,13 @@ try {
   await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
   await find.press("Escape");
   await find.waitFor({ state: "detached" });
+  await openBrowserTools();
   await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
   await find.fill("needle");
   await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
   await secondTab.click();
   await browserRegion.getByLabel("Second fixture").waitFor();
+  await openBrowserTools();
   await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
   await find.fill("needle");
   await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
@@ -341,6 +353,7 @@ try {
   await browserRegion.getByLabel("First fixture").waitFor();
   await find.waitFor({ state: "detached" });
 
+  await openBrowserTools();
   await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
   const resetZoom = browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true });
   await resetZoom.waitFor();
@@ -348,8 +361,10 @@ try {
     BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents.getZoomFactor());
   assert.equal(await guestZoom(), 1.1);
   await secondTab.click();
+  await openBrowserTools();
   await browserRegion.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
   await firstTab.click();
+  await openBrowserTools();
   await resetZoom.click();
   await browserRegion.getByRole("button", { name: "Zoom out", exact: true }).click();
   await browserRegion.getByRole("button", { name: "Reset zoom (90%)", exact: true }).click();
@@ -454,6 +469,7 @@ try {
   await pickElement.click();
   await cancelPick.waitFor();
   await interactWithPicker("cancel");
+  await openBrowserTools();
   await pickElement.waitFor();
   await assistant.waitFor({ state: "hidden" });
 
@@ -463,6 +479,7 @@ try {
   await browserRegion.getByLabel("Second fixture").waitFor();
   await firstTab.click();
   await browserRegion.getByLabel("First fixture").waitFor();
+  await openBrowserTools();
   await pickElement.waitFor();
 
   await pickElement.click();
@@ -470,11 +487,13 @@ try {
   await address.fill(fixture.origin + "/third");
   await address.press("Enter");
   await browserRegion.getByLabel("Third fixture").waitFor();
+  await openBrowserTools();
   await pickElement.waitFor();
   await assistant.waitFor({ state: "hidden" });
   await browserRegion.getByRole("button", { name: "Back", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
 
+  await openBrowserTools();
   await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
   await pickElement.click();
   await cancelPick.waitFor();
@@ -616,6 +635,7 @@ try {
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
   const profileButton = browserRegion.getByRole("button", { name: "Browser profiles", exact: true });
+  await openBrowserTools();
   await profileButton.click();
   const profilePanel = browserRegion.getByRole("region", { name: "Browser profiles" });
   const selectProfile = profilePanel.getByRole("combobox", { name: "Current profile" });
@@ -709,19 +729,98 @@ try {
   assert.equal(await readFile(join(stateDir, "report-2.txt"), "utf8"), "/download/second");
 
   await app.close();
-  app = await launchDesktop();
+  app = await launchDesktop(1000);
   const restored = await app.firstWindow();
   restored.setDefaultTimeout(15000);
   const restoredBrowser = restored.locator(`section[data-browser-tab-id="${persistedTabId}"]`);
   await restoredBrowser.getByLabel("First fixture").waitFor();
   assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "profile=work", marker: "work" });
+  await openBrowserTools(restoredBrowser);
   await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
   const restoredProfile = restoredBrowser.getByRole("combobox", { name: "Current profile" });
   await restored.waitForFunction(expected => document.querySelector('select[aria-label="Current profile"]')?.value === expected, workProfile);
   await restoredProfile.selectOption("temporary");
   await restored.waitForFunction(() => document.querySelector('select[aria-label="Current profile"]')?.value === "temporary");
   assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
-  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation");
+  const restoredAddress = restoredBrowser.getByRole("textbox", { name: "Address" });
+  await restoredAddress.fill(fixture.origin + "/memory");
+  await restoredAddress.press("Enter");
+  await restoredBrowser.getByLabel("Memory fixture").waitFor();
+  await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
+
+  const visibleGuest = expression => app.evaluate(async ({ BrowserWindow }, script) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const page = win.contentView.children.find(view => view.getVisible())?.webContents;
+      if (page && !page.isLoadingMainFrame() && page.getURL()) {
+        return { id: page.id, value: await page.executeJavaScript(script) };
+      }
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error("No visible loaded browser view");
+  }, expression);
+  const getMetrics = () => visibleGuest('({ width: innerWidth, height: innerHeight, narrow: matchMedia("(max-width: 400px)").matches })');
+  await restoredBrowser.getByRole("button", { name: "Viewport simulation", exact: true }).click();
+  const viewportControls = restoredBrowser.getByRole("form", { name: "Viewport simulation" });
+  await viewportControls.getByRole("spinbutton", { name: "Width" }).fill("360");
+  await viewportControls.getByRole("spinbutton", { name: "Height" }).fill("900");
+  await viewportControls.getByRole("button", { name: "Apply viewport" }).click();
+  await viewportControls.getByText("360 × 900 px").waitFor();
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  await restoredBrowser.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const zoomed = restoredBrowser.getByRole("button", { name: "Reset zoom (110%)", exact: true });
+  await zoomed.waitFor();
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  await zoomed.click();
+  await restoredBrowser.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
+  await viewportControls.getByRole("button", { name: "Reset viewport" }).click();
+  await viewportControls.getByText("360 × 900 px").waitFor({ state: "hidden" });
+  assert.ok((await getMetrics()).value.width > 400);
+  await viewportControls.getByRole("button", { name: "Apply viewport" }).click();
+  await viewportControls.getByText("360 × 900 px").waitFor();
+
+  const memoryGuest = await visibleGuest('document.cookie = "memory=kept"; localStorage.setItem("memory", "kept"); true');
+  const memoryTab = restored.getByRole("tab", { name: "Memory fixture", exact: true });
+  const foreground = restored.getByRole("tab", { name: "Memory foreground", exact: true });
+  await restored.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [persistedTabId, agent]);
+  const memoryEndpoint = JSON.parse(await readFile(descriptor, "utf8"));
+  const snapshotDuringEmulation = await fetch(`http://127.0.0.1:${memoryEndpoint.port}/current-page`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${memoryEndpoint.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ agent, input: { action: "snapshot" } }),
+  });
+  assert.equal(snapshotDuringEmulation.status, 200, await snapshotDuringEmulation.text());
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  await visibleGuest('window.open("/memory-other", "_blank"); true');
+  await foreground.waitFor();
+  const awaitDiscard = (id, timeout) => app.evaluate(async ({ webContents }, { id, timeout }) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      if (!webContents.fromId(id)) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return !webContents.fromId(id);
+  }, { id, timeout });
+  assert.equal(await awaitDiscard(memoryGuest.id, 1400), false, "shared tab stays alive");
+  await restored.evaluate(id => window.autonomicsBrowser.command(id, "share", null), persistedTabId);
+  assert.equal(await awaitDiscard(memoryGuest.id, 6000), true, "idle tab releases its native web contents");
+
+  await memoryTab.click();
+  await restoredBrowser.getByLabel("Memory fixture").waitFor();
+  await restoredBrowser.getByRole("button", { name: "Reload", exact: true }).waitFor();
+  assert.notEqual((await getMetrics()).id, memoryGuest.id);
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  const retained = await visibleGuest('({ cookie: document.cookie, marker: localStorage.getItem("memory") })');
+  assert.deepEqual(retained.value, { cookie: "memory=kept", marker: "kept" });
+  assert.equal(await restoredBrowser.getByRole("button", { name: "Back", exact: true }).isEnabled(), true);
+  await visibleGuest('document.querySelector("#draft").value = "unsaved"; true');
+  await foreground.click();
+  assert.equal(await awaitDiscard(retained.id, 1400), false, "dirty form stays alive");
+  await memoryTab.click();
+  await restoredBrowser.getByLabel("Memory fixture").waitFor();
+  assert.equal((await visibleGuest('document.querySelector("#draft").value')).value, "unsaved");
+  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation, viewport simulation and idle recovery");
 } finally {
   await app?.close();
   gateway.server.close();

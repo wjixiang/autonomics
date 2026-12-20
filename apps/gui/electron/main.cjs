@@ -6,6 +6,8 @@ const net = require("node:net");
 const fs = require("node:fs/promises");
 const { existsSync, readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
+const { applyBrowserViewport, viewportDimensions } = require("./browser-viewport.cjs");
+const { canDiscardBrowserDocument } = require("./browser-memory-saver.cjs");
 const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
 const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { startAgentBrowser } = require("./agent-browser.cjs");
@@ -163,6 +165,9 @@ app.whenReady().then(async () => {
   }
   const shellContents = window.webContents;
   const tabs = new Map();
+  const sleepingTabs = new Map();
+  const configuredIdle = Number(process.env.AUTONOMICS_BROWSER_IDLE_MS ?? 4 * 60 * 60 * 1000);
+  const idleMs = Number.isFinite(configuredIdle) && configuredIdle >= 0 ? configuredIdle : 4 * 60 * 60 * 1000;
   const downloads = createBrowserDownloads({
     allowedPage,
     canDownload: (contents, profileId, item) => contents && [...tabs.values()].some(tab =>
@@ -194,6 +199,8 @@ app.whenReady().then(async () => {
     zoom: 100,
     pickingElement: false,
     profileId: TEMPORARY_PROFILE,
+    viewport: null,
+    discarded: false,
   });
   const validTabId = (tabId) => typeof tabId === "string" && tabId.length > 0 && tabId.length <= 256;
   const MAX_FAVICON_BYTES = 128 * 1024;
@@ -252,7 +259,7 @@ app.whenReady().then(async () => {
       url: allowedPage(tab.page.getURL()) ? tab.page.getURL() : "",
       title: tab.page.getTitle(),
       favicon: tab.favicon,
-      loading: tab.page.isLoading(),
+      loading: Boolean(tab.restoring) || tab.page.isLoading(),
       canGoBack: tab.page.navigationHistory.canGoBack(),
       canGoForward: tab.page.navigationHistory.canGoForward(),
       error: tab.error,
@@ -261,6 +268,8 @@ app.whenReady().then(async () => {
       zoom: Math.round(tab.page.getZoomFactor() * 100),
       pickingElement: tab.picker !== null,
       profileId: tab.profileId,
+      viewport: tab.viewport,
+      discarded: false,
     };
   }
 
@@ -286,7 +295,7 @@ app.whenReady().then(async () => {
   async function selectedText(tab, frame, point) {
     if (!tab || tab.destroyed || tab.page.isDestroyed() || !tab.view.getVisible()
       || !frame || !allowedPage(tab.page.getURL()) || !allowedPage(frame.url)) return null;
-    return captureBrowserSelection(tab.page, frame, point).catch(() => null);
+    return captureBrowserSelection(tab.page, frame, point, tab.viewportScale).catch(() => null);
   }
 
   function stopFind(tab) {
@@ -317,7 +326,7 @@ app.whenReady().then(async () => {
     try {
       const element = await startElementPicker(page, picker);
       if (!element || !current()) return;
-      const zoom = page.getZoomFactor();
+      const zoom = page.getZoomFactor() * tab.viewportScale;
       const screenshot = await page.capturePage().catch(() => null);
       if (!current()) return;
       const { point, ...details } = element;
@@ -349,6 +358,8 @@ app.whenReady().then(async () => {
     page.setZoomMode("isolated");
     const tab = {
       id: tabId, profileId, view, page, favicon: "", faviconSeq: 0, error: "",
+      active: false, hiddenSince: Date.now(), bounds: null, checking: false, navigationSequence: 0,
+      viewport: null, viewportScale: 1, viewportWork: Promise.resolve(),
       pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null, picker: null,
     };
     tabs.set(tabId, tab);
@@ -377,6 +388,7 @@ app.whenReady().then(async () => {
     });
     page.on("did-start-navigation", ({ isSameDocument, isMainFrame }) => {
       if (!isMainFrame) return;
+      tab.navigationSequence++;
       cancelElementPick(tab);
       if (isSameDocument) return;
       if (tab.findRequestId !== null) {
@@ -470,7 +482,114 @@ app.whenReady().then(async () => {
     return tab;
   }
 
+  function applyTabViewport(tab, requested) {
+    const work = tab.viewportWork.catch(() => {}).then(async () => {
+      if (tab.page.isDestroyed()) return;
+      const dimensions = requested === undefined ? tab.viewport : requested;
+      const bounds = tab.bounds ?? tab.view.getBounds();
+      const zoom = tab.page.getZoomFactor();
+      // CDP dimensions are in DIPs, so compensate for the page zoom to preserve its CSS viewport.
+      const metrics = dimensions && {
+        width: Math.round(dimensions.width * zoom),
+        height: Math.round(dimensions.height * zoom),
+      };
+      const scale = metrics && bounds.width && bounds.height
+        ? Math.min(1, bounds.width / metrics.width, bounds.height / metrics.height) : 1;
+      await applyBrowserViewport(tab.page, metrics, scale);
+      tab.viewport = dimensions;
+      tab.viewportScale = scale;
+    });
+    tab.viewportWork = work;
+    return work;
+  }
+
+  function restoreTab(tabId) {
+    const saved = sleepingTabs.get(tabId);
+    if (!saved) return tabs.get(tabId);
+    sleepingTabs.delete(tabId);
+    const tab = ensureTab(tabId, saved.state.profileId);
+    tab.viewport = saved.state.viewport;
+    tab.favicon = saved.state.favicon;
+    tab.page.setZoomFactor(saved.state.zoom / 100);
+    tab.restoring = (async () => {
+      try {
+        try {
+          await tab.page.navigationHistory.restore(saved.history);
+        } catch {
+          if (!tab.page.isDestroyed()) await loadPage(tab, saved.state.url);
+        }
+        if (tab.viewport) await applyTabViewport(tab);
+      } catch (error) {
+        if (!tab.page.isDestroyed()) tab.error = error.message;
+      } finally {
+        tab.restoring = null;
+        publish(tab);
+      }
+    })();
+    return tab;
+  }
+
+  function discardEligible(tab) {
+    const { page } = tab;
+    return !tab.active && !tab.destroyed && !page.isDestroyed() && !tab.view.getVisible()
+      && Date.now() - tab.hiddenSince >= idleMs && !tab.pendingLoad && !tab.restoring
+      && allowedPage(page.getURL()) && !page.isLoading() && !page.isCurrentlyAudible()
+      // CDP viewport emulation keeps an internal capture active while attached.
+      && (!page.isBeingCaptured() || tab.viewport !== null) && !page.isDevToolsOpened() && !tab.picker
+      && agentBrowser?.tabId !== tab.id && !downloads.hasActiveFor(page);
+  }
+
+  async function checkIdleTab(tab) {
+    if (tab.checking || tab.discarding || !discardEligible(tab)) return;
+    tab.checking = true;
+    const { page } = tab;
+    const navigation = tab.navigationSequence;
+    try {
+      if (!(await canDiscardBrowserDocument(page)) || !discardEligible(tab) || tab.navigationSequence !== navigation) return;
+      const history = page.navigationHistory;
+      const saved = {
+        state: { ...tabState(tab), discarded: true, findResult: null },
+        history: { entries: history.getAllEntries(), index: history.getActiveIndex() },
+      };
+      if (!saved.history.entries.length || saved.history.entries.some(entry => !allowedPage(entry.url))) return;
+      tab.discarding = true;
+      const blocked = () => {
+        tab.discarding = false;
+        tab.hiddenSince = Date.now();
+        page.off("destroyed", discarded);
+      };
+      const discarded = () => {
+        if (tabs.get(tab.id) !== tab) return;
+        tabs.delete(tab.id);
+        if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
+        sleepingTabs.set(tab.id, saved);
+        if (tab.active) {
+          const restored = restoreTab(tab.id);
+          restored.active = true;
+          if (tab.bounds) {
+            restored.bounds = tab.bounds;
+            restored.view.setBounds(tab.bounds);
+            restored.view.setVisible(true);
+          }
+        } else if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+          shellContents.send("browser:state", tab.id, saved.state);
+        }
+      };
+      page.once("will-prevent-unload", blocked);
+      page.once("destroyed", discarded);
+      page.close({ waitForBeforeUnload: true });
+    } finally {
+      tab.checking = false;
+    }
+  }
+
+  const memoryTimer = idleMs > 0 ? setInterval(() => {
+    for (const tab of tabs.values()) void checkIdleTab(tab).catch(() => {});
+  }, Math.max(100, Math.min(60_000, idleMs / 2))) : null;
+  memoryTimer?.unref();
+
   async function closeTab(tabId) {
+    sleepingTabs.delete(tabId);
     const tab = tabs.get(tabId);
     if (!tab) return;
     tabs.delete(tabId);
@@ -528,6 +647,8 @@ app.whenReady().then(async () => {
     if (event.isMainFrame && !event.isSameDocument) {
       for (const tab of tabs.values()) {
         tab.view.setVisible(false);
+        tab.active = false;
+        tab.hiddenSince = Date.now();
         cancelElementPick(tab);
         if (!tab.page.isDestroyed()) stopFind(tab);
       }
@@ -548,9 +669,18 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.on("browser:activity", (event, tabId, active) => {
+    if (!fromWorkbench(event) || !validTabId(tabId) || typeof active !== "boolean") return;
+    const tab = active ? restoreTab(tabId) : tabs.get(tabId);
+    if (tab && tab.active !== active) {
+      tab.active = active;
+      tab.hiddenSince = Date.now();
+    }
+  });
+
   ipcMain.on("browser:bounds", (event, tabId, bounds) => {
     if (!fromWorkbench(event) || !validTabId(tabId)) return;
-    const tab = tabs.get(tabId);
+    const tab = bounds === null ? tabs.get(tabId) : restoreTab(tabId);
     if (!tab || tab.destroyed || tab.page.isDestroyed()) return;
     if (bounds === null) {
       tab.view.setVisible(false);
@@ -561,8 +691,10 @@ app.whenReady().then(async () => {
     if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1) return;
     const [clientWidth, clientHeight] = window.getContentSize();
     if (x >= clientWidth || y >= clientHeight) return;
-    tab.view.setBounds({ x, y, width: Math.min(width, clientWidth - x), height: Math.min(height, clientHeight - y) });
+    tab.bounds = { x, y, width: Math.min(width, clientWidth - x), height: Math.min(height, clientHeight - y) };
+    tab.view.setBounds(tab.bounds);
     tab.view.setVisible(true);
+    if (tab.viewport && !tab.restoring) void applyTabViewport(tab).catch(() => {});
   });
 
   ipcMain.handle("browser:profiles", async (event, action, value) => {
@@ -635,22 +767,31 @@ app.whenReady().then(async () => {
     }
     if (action === "switch-profile") {
       if (!profiles.has(address)) throw new Error("Unknown browser profile.");
-      const previous = tabs.get(tabId);
+      const previous = restoreTab(tabId);
       if (!previous || previous.page.isDestroyed() || previous.profileId === address) return tabState(previous);
       const url = previous.pendingLoad?.address ?? previous.page.getURL();
       const visible = previous.view.getVisible();
       const bounds = previous.view.getBounds();
       const closing = closeTab(tabId);
       const replacement = ensureTab(tabId, address);
+      replacement.active = previous.active;
+      replacement.bounds = previous.bounds;
+      replacement.viewport = previous.viewport;
+      if (replacement.viewport) void applyTabViewport(replacement).catch(console.error);
       replacement.view.setBounds(bounds);
       replacement.view.setVisible(visible);
       publish(replacement);
       await Promise.all([closing, allowedPage(url) ? loadPage(replacement, url) : undefined]);
       return tabState(tabs.get(tabId));
     }
-    const tab = ensureTab(tabId, profiles.has(initialProfileId) ? initialProfileId : TEMPORARY_PROFILE);
+    const tab = restoreTab(tabId) ?? ensureTab(tabId, profiles.has(initialProfileId) ? initialProfileId : TEMPORARY_PROFILE);
+    if (tab.restoring) await tab.restoring;
+    if (tabs.get(tabId) !== tab || tab.page.isDestroyed()) return tabState(tabs.get(tabId));
     const page = tab.page;
-    if (action === "find" || action === "find-next" || action === "find-previous") {
+    if (action === "viewport") {
+      await applyTabViewport(tab, viewportDimensions(address));
+      publish(tab);
+    } else if (action === "find" || action === "find-next" || action === "find-previous") {
       if (typeof address !== "string" || address.length === 0 || address.length > 512) {
         throw new Error("Invalid browser search text");
       }
@@ -665,6 +806,7 @@ app.whenReady().then(async () => {
         const zoom = Math.round(page.getZoomFactor() * 100);
         const next = action === "zoom-reset" ? 100 : zoom + (action === "zoom-in" ? 10 : -10);
         page.setZoomFactor(Math.max(25, Math.min(500, next)) / 100);
+        if (tab.viewport) await applyTabViewport(tab);
         publish(tab);
       }
     } else if (action === "hard-reload" && allowedPage(page.getURL())) {
@@ -780,6 +922,9 @@ app.whenReady().then(async () => {
   });
 
   window.on("closed", () => {
+    clearInterval(memoryTimer);
+    sleepingTabs.clear();
+    ipcMain.removeAllListeners("browser:activity");
     ipcMain.removeAllListeners("browser:bounds");
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");

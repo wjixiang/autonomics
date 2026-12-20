@@ -1,3 +1,5 @@
+const { withBrowserDebugger: withPageDebugger } = require("./browser-viewport.cjs");
+
 const MAX_NODES = 300;
 const REFERENCE_ROLES = new Set([
   "button", "link", "textbox", "searchbox", "checkbox", "radio", "switch",
@@ -5,17 +7,6 @@ const REFERENCE_ROLES = new Set([
   "tab", "treeitem", "slider", "spinbutton", "DisclosureTriangle",
 ]);
 const AX_PROPERTIES = new Set(["disabled", "checked", "expanded", "selected", "level", "required"]);
-
-async function withPageDebugger(page, operation) {
-  const debuggerSession = page.debugger;
-  if (debuggerSession.isAttached()) throw new Error("The shared page debugger is already in use.");
-  debuggerSession.attach("1.3");
-  try {
-    return await operation((method, params) => debuggerSession.sendCommand(method, params));
-  } finally {
-    if (!page.isDestroyed() && debuggerSession.isAttached()) debuggerSession.detach();
-  }
-}
 
 async function accessibilitySnapshot(send, nextReference) {
   const { nodes } = await send("Accessibility.getFullAXTree");

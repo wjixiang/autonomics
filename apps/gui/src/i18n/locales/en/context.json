@@ -94,6 +94,12 @@
       "cancelled": "Cancelled",
       "failed": "Failed"
     },
+    "tools": "Browser tools",
+    "viewport": "Viewport simulation",
+    "viewportWidth": "Width",
+    "viewportHeight": "Height",
+    "applyViewport": "Apply viewport",
+    "resetViewport": "Reset viewport",
     "stopLoading": "Stop loading",
     "newTab": "New browser tab"
   },

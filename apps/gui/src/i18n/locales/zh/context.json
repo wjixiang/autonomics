@@ -94,6 +94,12 @@
       "cancelled": "已取消",
       "failed": "失败"
     },
+    "tools": "浏览器工具",
+    "viewport": "视口模拟",
+    "viewportWidth": "宽度",
+    "viewportHeight": "高度",
+    "applyViewport": "应用视口尺寸",
+    "resetViewport": "重置视口",
     "stopLoading": "停止加载",
     "newTab": "新建浏览器标签页"
   },

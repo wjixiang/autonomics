@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("autonomicsBrowser", {
+  setActive: (tabId, active) => ipcRenderer.send("browser:activity", tabId, active),
   setBounds: (tabId, bounds) => ipcRenderer.send("browser:bounds", tabId, bounds),
   setTheme: (mode) => ipcRenderer.send("browser:theme", mode),
   command: (tabId, action, address, initialProfileId) =>

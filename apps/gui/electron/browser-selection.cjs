@@ -38,7 +38,7 @@ function readPageSelection(elementSelector) {
 
 const SELECTION_SCRIPT = `(${readPageSelection})(${elementSelector})`;
 
-async function captureBrowserSelection(contents, frame, point) {
+async function captureBrowserSelection(contents, frame, point, viewportScale = 1) {
   const pageUrl = contents.getURL();
   const frameUrl = frame.url;
   const inMainFrame = frame === contents.mainFrame;
@@ -48,7 +48,7 @@ async function captureBrowserSelection(contents, frame, point) {
   if (!selection || contents.isDestroyed() || contents.getURL() !== pageUrl || frame.url !== frameUrl) return null;
   const screenshot = await contents.capturePage().catch(() => null);
   if (contents.isDestroyed() || contents.getURL() !== pageUrl || frame.url !== frameUrl) return null;
-  const zoom = contents.getZoomFactor();
+  const zoom = contents.getZoomFactor() * viewportScale;
   const rect = selection.rect;
   return {
     pageUrl,
