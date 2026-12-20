@@ -22,9 +22,7 @@ import {
   openEditor,
   openOrFocusBrowserTab,
   patchEditorParams,
-  setPanelVisible,
   splitEditor,
-  togglePanel,
 } from "./workbench-store";
 
 function registerShellCommands(): void {
@@ -49,8 +47,6 @@ function registerShellCommands(): void {
     { id: "workbench.wiki-search", title: i18n.t("workbench:commands.wikiSearch"), category: "go", keywords: "search find fulltext wiki tags 检索 搜索 全文 知识库", run: () => openPalette("wiki") },
     { id: "workbench.literature-search", title: i18n.t("workbench:commands.literatureSearch"), category: "go", keywords: "search find literature library articles papers citekey 检索 搜索 文献 文献库 论文", run: () => openPalette("literature") },
     { id: "workbench.toggle-sidebar", title: i18n.t("workbench:commands.toggleSidebar"), category: "view", keywords: "ctrl b sidebar visibility", shortcut: "Ctrl + B", run: () => { toggleActiveEditorSidebar(); } },
-    { id: "workbench.toggle-panel", title: i18n.t("workbench:commands.togglePanel"), category: "view", keywords: "ctrl j output events notices", shortcut: "Ctrl + J", run: togglePanel },
-    { id: "workbench.panel-events", title: i18n.t("workbench:commands.panelEvents"), category: "view", keywords: "events log frames", run: () => { setPanelVisible(true); } },
     { id: "workbench.split-editor", title: i18n.t("workbench:commands.splitEditor"), category: "view", keywords: "split right group", run: () => splitEditor() },
     { id: "workbench.close-split", title: i18n.t("workbench:commands.closeSplit"), category: "view", keywords: "close split group", run: () => closeSplit() },
     // Every close path goes through the store's leave guard.

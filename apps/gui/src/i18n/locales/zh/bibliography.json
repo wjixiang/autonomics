@@ -723,20 +723,5 @@
   },
   "citationRenderer": {
     "noBibliography": "引用样式未生成参考文献表"
-  },
-  "pdfPreview": {
-    "sectionAria": "PDF 预览",
-    "heading": "PDF 预览",
-    "fitAria": "适应宽度",
-    "fitTitle": "适应宽度",
-    "zoomOutAria": "缩小",
-    "zoomOutTitle": "缩小",
-    "zoomInAria": "放大",
-    "zoomInTitle": "放大",
-    "downloadAria": "下载 PDF",
-    "downloadTitle": "下载 PDF",
-    "pageAria": "PDF 第 {{page}} 页",
-    "prevAria": "上一页",
-    "nextAria": "下一页"
   }
 }

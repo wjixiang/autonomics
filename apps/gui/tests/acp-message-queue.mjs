@@ -71,6 +71,7 @@ const sendFrame = (frame) => {
 };
 
 let releasePrompt = null;
+let releaseSteer = null;
 let failNextPrompt = false;
 let nextTurnSeq = 2;
 const receivedPrompts = [];
@@ -180,7 +181,9 @@ const mock = http.createServer((req, res) => {
       event: 'acp',
       data: { kind: 'queue_updated', session_id: 'sess-queue', queued_prompts: [...sessionDetail.queued_prompts] },
     });
-    return json(sessionDetail.queued_prompts);
+    const promotedQueue = sessionDetail.queued_prompts;
+    releaseSteer = () => json(promotedQueue);
+    return;
   }
   const itemMatch = path.match(/^\/api\/v1\/acp\/sessions\/sess-queue\/queue\/([^/]+)$/);
   if (itemMatch && req.method === 'PATCH') {
@@ -381,7 +384,7 @@ try {
     data: {
       kind: 'session_event',
       session_id: 'sess-queue',
-      event: { seq: 3, session_id: 'sess-queue', turn_id: 't2', kind: 'user_prompt', payload: { text: 'Follow-up one' }, created_at: 1700000003 },
+      event: { seq: 3, session_id: 'sess-queue', turn_id: 't2', kind: 'user_prompt', payload: { text: 'Follow-up one edited' }, created_at: 1700000003 },
     },
   });
 
@@ -389,6 +392,18 @@ try {
     () => document.querySelectorAll('[data-acp-session="sess-queue"] [aria-label="待处理消息"] ol > li').length === 1,
   );
   await sessionPane.locator('[data-queued-message-state="queued"]').getByText('Follow-up two').waitFor({ state: 'visible' });
+  await sessionPane.getByText('Follow-up one edited', { exact: true }).waitFor({ state: 'visible' });
+
+  // The HTTP response may still carry the promoted queue from before handoff.
+  releaseSteer();
+  await page.waitForFunction(async () => {
+    const { getAcpState } = await import('/src/features/acp/acp-store.ts');
+    return getAcpState().details['sess-queue']?.queued_prompts.some((item) => item.id === 't2');
+  });
+  // Wait for React to paint the queue after the store receives the response.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await queue.getByText('Follow-up one edited', { exact: true }).count(), 0);
+  assert.equal(await queue.getByText('Follow-up two', { exact: true }).count(), 1);
 
   // Turn 2 finishes and Turn 3 is promoted -> queue drains completely.
   sessionDetail.queued_prompts = [];

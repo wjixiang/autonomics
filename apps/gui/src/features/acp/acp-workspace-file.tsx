@@ -1,12 +1,12 @@
 import { acpFileLocation, acpFileReference } from "./acp-file-context";
 import type { SourceRange } from "@/features/context";
 import { AddToContext } from "@/features/context";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Download, Loader2, Pencil, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { DelimitedFileViewer, LoadedFileViewer, PdfPreview, classifyAttachment } from "@/features/reader";
+import { DelimitedFileViewer, LoadedFileViewer, EmbeddedPdfReader, classifyAttachment, type PdfReaderHandle } from "@/features/reader";
 import { GatewayHttpError } from "@/gateway";
 import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText } from "./acp-workspace-api";
 
@@ -33,7 +33,9 @@ function editableText(bytes: Uint8Array) {
   }
 }
 
-export function AcpWorkspaceFile({ workspaceId, path, writable, position, onCloseStateChange, onSelectionChange }: AcpWorkspaceFileSpec & {
+export function AcpWorkspaceFile({ workspaceId, path, writable, position, onCloseStateChange, onSelectionChange, pdfReaderRef, onPdfClose }: AcpWorkspaceFileSpec & {
+  pdfReaderRef: RefObject<PdfReaderHandle | null>;
+  onPdfClose: () => void;
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
   onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[]) => void;
 }) {
@@ -201,7 +203,8 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
   } else if (classified.kind === "pdf") {
     body = (
       <Suspense fallback={loading}>
-        <PdfPreview bytes={loaded.bytes} title={(path.split("/").pop() ?? path).replace(/\.pdf$/i, "")} />
+        <EmbeddedPdfReader bytes={loaded.bytes} title={path.split("/").at(-1) ?? path}
+          readerRef={pdfReaderRef} onClose={onPdfClose} />
       </Suspense>
     );
   } else {

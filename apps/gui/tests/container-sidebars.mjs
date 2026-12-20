@@ -144,15 +144,11 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible [data-acp-sidebar-tab="list"]').waitFor();
 
-  // 6. Bottom panel shows the gateway event stream.
+  assert.equal(await rail.getByRole("button", { name: "Toggle bottom panel", exact: true }).count(), 0);
   await page.keyboard.press("Control+j");
-  const bottomPanel = page.locator("section[data-bottom-panel]");
-  await bottomPanel.getByRole("heading", { name: "Events", exact: true }).waitFor();
-  assert.equal(await bottomPanel.getByRole("tab").count(), 0);
-  await page.keyboard.press("Control+j");
-  await bottomPanel.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("section[data-bottom-panel]").count(), 0);
 
-  // 7. Split-pane narrow container on a wide desktop viewport switches to drawer mode
+  // 5. Split-pane narrow container on a wide desktop viewport switches to drawer mode
   //    based on container width (not viewport width), without squishing main content.
   await page.evaluate(async () => {
     const store = await import("/src/app/workbench/workbench-store.ts");
@@ -208,6 +204,13 @@ try {
     position: { x: isRight ? 8 : backdropBounds.width - 8, y: backdropBounds.height / 2 },
   });
   await page.locator("aside[data-container-sidebar]:visible").waitFor({ state: "hidden" });
+
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  const moreSheet = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "Workspaces", exact: true }),
+  });
+  await moreSheet.waitFor();
+  assert.equal(await moreSheet.getByRole("button", { name: "Events & notices" }).count(), 0);
 
   assert.deepEqual(errors, []);
   console.log("PASS: container-sidebars.mjs (all per-container push/drawer sidebar checks passed)");

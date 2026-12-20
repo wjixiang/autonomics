@@ -12,4 +12,4 @@ export { registerReaderOpener, hasReaderOpener, openReaderEditor, type ReaderEdi
 export { classifyAttachment, type ClassifiedAttachment } from "./attachment-kind";
 export { DelimitedFileViewer, LoadedFileViewer } from "./attachment-viewer";
 
-export const PdfPreview = lazy(() => import("./pdf-preview").then(module => ({ default: module.PdfPreview })));
+export const EmbeddedPdfReader = lazy(() => import("./embedded-pdf-reader"));

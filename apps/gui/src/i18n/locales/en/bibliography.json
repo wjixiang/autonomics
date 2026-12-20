@@ -723,20 +723,5 @@
   },
   "citationRenderer": {
     "noBibliography": "The citation style did not produce a bibliography"
-  },
-  "pdfPreview": {
-    "sectionAria": "PDF preview",
-    "heading": "PDF preview",
-    "fitAria": "Fit PDF width",
-    "fitTitle": "Fit width",
-    "zoomOutAria": "Zoom out",
-    "zoomOutTitle": "Zoom out",
-    "zoomInAria": "Zoom in",
-    "zoomInTitle": "Zoom in",
-    "downloadAria": "Download PDF",
-    "downloadTitle": "Download PDF",
-    "pageAria": "PDF page {{page}}",
-    "prevAria": "Previous page",
-    "nextAria": "Next page"
   }
 }

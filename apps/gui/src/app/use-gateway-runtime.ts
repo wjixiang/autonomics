@@ -3,22 +3,9 @@ import { applyWikiChange, bumpWikiRevision } from "@/features/wiki/wiki-state";
 import { applyAcpEvent, bumpAcpRevision, refreshAcpOverview } from "@/features/acp";
 import type { DisplaySettings } from "@/features/agent";
 import { GatewayHttpError, gatewayRequest, loginGateway, logoutGateway, probeGateway, startGatewayEvents } from "@/gateway";
-import type { GatewayFrame, StateSnapshot } from "@/types";
+import type { StateSnapshot } from "@/types";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
-
-export type FrameLogEntry = { seq: number; kind: string; summary: string; time: number };
-
-const FRAME_LOG_LIMIT = 200;
-
-function isDeltaOnlyFrame(frame: GatewayFrame): boolean {
-  const kind = frame.data?.kind;
-  return frame.kind === "acp" && (kind === "message_chunk" || kind === "thought_chunk");
-}
-
-function frameSummary(frame: GatewayFrame): string {
-  return frame.kind === "lag" ? "events lag — resuming" : `${frame.kind} ${frame.data?.kind ?? ""}`;
-}
 
 const defaultDisplay: DisplaySettings = {
   collapse_thinking: false,
@@ -35,7 +22,6 @@ export function useGatewayRuntime() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const [display, setDisplay] = useState<DisplaySettings>(defaultDisplay);
-  const [frameLog, setFrameLog] = useState<FrameLogEntry[]>([]);
 
   const hydrate = useCallback(async () => {
     try {
@@ -49,12 +35,6 @@ export function useGatewayRuntime() {
       void refreshAcpOverview({ silent: true });
       await startGatewayEvents(snapshot.last_seq, {
         onFrame: (frame) => {
-          if (!isDeltaOnlyFrame(frame)) {
-            const time = Date.now();
-            const entry = { seq: frame.seq, kind: frame.kind, summary: frameSummary(frame), time };
-            setFrameLog(current => [...current.slice(-(FRAME_LOG_LIMIT - 1)), entry]);
-
-          }
           if (frame.kind === "wiki") applyWikiChange(frame.data);
           if (frame.kind === "acp") applyAcpEvent(frame.data);
           if (frame.kind === "lag") {
@@ -120,6 +100,5 @@ export function useGatewayRuntime() {
   return {
     booting, connected, connectionError, needsLogin, loginToken, setLoginToken, loginError, loginBusy, submitLogin, logout,
     display, saveDisplay, toggleDisplay: (key: keyof DisplaySettings) => saveDisplay(key, !display[key]),
-    frameLog,
   };
 }

@@ -301,15 +301,24 @@ export function AcpSessionBody({
   const currentModelName =
     models?.choices.find((choice) => choice.value === models.current)?.name ?? models?.current ?? null;
   const queuedMessages = useMemo<QueuedMessage[]>(() => {
-    const serverQueued: QueuedMessage[] = (detail.queued_prompts ?? []).map((item) => ({
-      id: item.id,
-      text: item.text,
-      status: "queued",
-      mutable: true,
-    }));
+    if (!detail.queued_prompts?.length && !pendingPrompts?.length) return [];
+    // The transcript confirms handoff even if a stale queue snapshot arrives later.
+    const startedTurnIds = new Set(
+      detail.events.filter((event) => event.kind === "user_prompt").map((event) => event.turn_id),
+    );
+    const serverQueued: QueuedMessage[] = (detail.queued_prompts ?? [])
+      .filter((item) => !startedTurnIds.has(item.id))
+      .map((item) => ({
+        id: item.id,
+        text: item.text,
+        status: "queued",
+        mutable: true,
+      }));
     const serverIds = new Set(serverQueued.map((item) => String(item.id)));
     const localPending: QueuedMessage[] = (pendingPrompts ?? [])
-      .filter((item) => !item.turnId || !serverIds.has(item.turnId))
+      .filter(
+        (item) => !item.turnId || (!startedTurnIds.has(item.turnId) && !serverIds.has(item.turnId)),
+      )
       .map((item) => ({
         id: item.localId,
         text: item.text,
@@ -317,7 +326,7 @@ export function AcpSessionBody({
         mutable: false,
       }));
     return [...serverQueued, ...localPending];
-  }, [detail.queued_prompts, pendingPrompts]);
+  }, [detail.events, detail.queued_prompts, pendingPrompts]);
 
   const handleEditQueued = useCallback(
     async (turnId: string, text: string) => {

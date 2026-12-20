@@ -7,13 +7,12 @@ import { useEffect } from "react";
 import { handleSelectionShortcut } from "@/features/selection-assistant";
 import { openPalette, togglePalette } from "./command-registry";
 import { toggleActiveEditorSidebar } from "./sidebar-toggle-registry";
-import { togglePanel } from "./workbench-store";
 
 /** Cycle workbench regions independently of each region's internal Tab order. */
 function cycleWorkbenchFocus(backward: boolean) {
   const regions = Array.from(
     document.querySelectorAll<HTMLElement>(
-      '[data-container-sidebar], [data-editor-group], section[data-bottom-panel]',
+      '[data-container-sidebar], [data-editor-group]',
     ),
   ).filter(
     (element) =>
@@ -60,9 +59,6 @@ export function useWorkbenchKeybindings(): void {
         // Forward Ctrl+B to whichever container/editor tab is currently focused.
         event.preventDefault();
         toggleActiveEditorSidebar();
-      } else if (key === "j" && !event.shiftKey && !event.altKey) {
-        event.preventDefault();
-        togglePanel();
       }
     };
     const onSelectionShortcut = (event: KeyboardEvent) => {

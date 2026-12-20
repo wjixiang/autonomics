@@ -188,6 +188,7 @@ try {
     if (url.endsWith('/state')) return route.fulfill({ json: {
       last_seq: 0, agents: [], contexts: {}, display_settings: {},
     } });
+    if (url.endsWith('/acp/workspaces')) return route.fulfill({ json: [] });
     if (url.endsWith('/acp/usage')) return route.fulfill({ json: {
       providers: {}, credentials: {}, refreshing: false,
       preferences: { pinned_providers: [], enabled_providers: [], status_bar_windows: {}, status_bar_mode: 'selected' },

@@ -1,5 +1,5 @@
 /**
- * Workbench layout store: editor groups/tabs and the bottom panel. Every
+ * Workbench layout store: editor groups and tabs. Every
  * workspace (agent chat, wiki, bibliography, ACP, config) is an editor
  * tab and independently manages its own sidebar on demand.
  *
@@ -31,7 +31,6 @@ export type EditorGroup = { editors: EditorRef[]; activeId: EditorId | null };
 export type WorkbenchState = {
   /** Bumped on every mutation so the snapshot identity always changes. */
   revision: number;
-  panel: { visible: boolean; heightPercent: number };
   groups: { active: GroupId; main: EditorGroup; secondary: EditorGroup | null; extra: Record<GroupId, EditorGroup> };
   editorLayout: EditorLayout;
   /** Last focused wiki editor, retained while its graph tab is active. */
@@ -46,8 +45,6 @@ const STORAGE_KEY = "autonomics.workbench.v2";
 
 /** Pre-M2 wiki tab persistence; migrated into editor tabs, then removed. */
 const WIKI_TABS_KEY = "wiki.tabs.v1";
-
-const PANEL_HEIGHT_DEFAULT = 30;
 
 function clampPercent(value: number, min: number, max: number, fallback: number) {
   return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
@@ -84,7 +81,6 @@ export function editorKey(params: Record<string, unknown>): string {
 function defaultState(): WorkbenchState {
   return {
     revision: 0,
-    panel: { visible: false, heightPercent: PANEL_HEIGHT_DEFAULT },
     groups: { active: "main", main: { editors: [], activeId: null }, secondary: null, extra: {} },
     editorLayout: { group: "main" },
     lastWikiEditorId: null,
@@ -160,18 +156,11 @@ function isEditorGroup(value: unknown): value is EditorGroup {
 
 function reviveState(raw: unknown): WorkbenchState | null {
   if (!raw || typeof raw !== "object") return null;
-  const source = raw as Partial<Omit<WorkbenchState, "panel">> & {
-    version?: number;
-    panel?: Partial<Omit<WorkbenchState["panel"], "tab">> & { tab?: string };
-  };
+  const source = raw as Partial<WorkbenchState> & { version?: number };
   if (source.version !== 2) return null;
   const base = defaultState();
   const state: WorkbenchState = {
     ...base,
-    panel: {
-      visible: source.panel?.tab !== "context" && Boolean(source.panel?.visible),
-      heightPercent: clampPercent(source.panel?.heightPercent ?? NaN, 15, 70, PANEL_HEIGHT_DEFAULT),
-    },
     groups: {
       active: typeof source.groups?.active === "string" ? source.groups.active : "main",
       main: isEditorGroup(source.groups?.main) ? source.groups.main : base.groups.main,
@@ -234,10 +223,6 @@ function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       version: 2,
-      panel: {
-        visible: state.panel.visible,
-        heightPercent: state.panel.heightPercent,
-      },
       groups: state.groups,
       editorLayout: state.editorLayout,
       lastWikiEditorId: state.lastWikiEditorId,
@@ -579,22 +564,3 @@ export function setEditorLayoutRatio(path: string, ratio: number): void {
   commit({ ...state, editorLayout: resizeLayout(state.editorLayout, path, ratio), splitRatio: path === "" ? ratio : state.splitRatio });
 }
 export function setEditorSplitRatio(percentMain: number): void { setEditorLayoutRatio("", percentMain); }
-
-// ---------------------------------------------------------------------------
-// Bottom panel
-// ---------------------------------------------------------------------------
-
-export function setPanelVisible(visible: boolean): void {
-  if (state.panel.visible === visible) return;
-  commit({ ...state, panel: { ...state.panel, visible } });
-}
-
-export function togglePanel(): void {
-  setPanelVisible(!state.panel.visible);
-}
-
-export function setPanelHeight(percent: number): void {
-  const heightPercent = clampPercent(percent, 15, 70, PANEL_HEIGHT_DEFAULT);
-  if (state.panel.heightPercent === heightPercent) return;
-  commit({ ...state, panel: { ...state.panel, heightPercent } });
-}

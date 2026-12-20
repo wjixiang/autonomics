@@ -110,9 +110,6 @@
     "toggleSecondarySidebar": "Toggle secondary side bar",
     "resetViewLocations": "Reset view locations",
     "toggleSidebar": "Toggle side bar",
-    "togglePanel": "Toggle bottom panel",
-    "panelEvents": "Show event stream panel",
-    "panelNotices": "Show notices panel",
     "splitEditor": "Split editor",
     "closeSplit": "Close editor split",
     "closeEditor": "Close editor",
@@ -144,7 +141,6 @@
     "wiki": "Knowledge base",
     "acp": "External ACP",
     "datalake": "Data Lake",
-    "events": "Events",
     "notices": "Notices",
     "view": "view",
     "wikiGraph": "Knowledge graph"
@@ -163,10 +159,6 @@
     "acpHarnesses": "ACP Harnesses",
     "acpSession": "ACP Session"
   },
-  "panel": {
-    "eventsEmpty": "No events yet — gateway frames appear here once you interact with an agent",
-    "noticesEmpty": "No notices yet — gateway notices such as model switches and login results appear here"
-  },
   "activityBar": {
     "navAria": "Workbench activity bar",
     "wikiTitle": "Knowledge base (entries open as editor tabs, Ctrl+K to search)",
@@ -176,8 +168,6 @@
     "collapseSidebar": "Collapse side bar",
     "expandSidebarTitle": "Expand side bar (Ctrl+B)",
     "collapseSidebarTitle": "Collapse side bar (Ctrl+B)",
-    "togglePanel": "Toggle bottom panel",
-    "panelTitle": "Bottom panel (Ctrl+J)",
     "configTitle": "Settings",
     "themeLabel": "Color theme: {{mode}}, click to switch",
     "themeTitle": "Color theme: {{mode}} (click to switch)",
@@ -213,13 +203,7 @@
     "resizeSplitHeight": "Resize split height"
   },
   "shell": {
-    "resizeSidebar": "Resize side bar width",
-    "resizePanel": "Resize panel height"
-  },
-  "bottomPanel": {
-    "aria": "Bottom panel",
-    "tabsAria": "Panel tabs",
-    "collapse": "Collapse panel"
+    "resizeSidebar": "Resize side bar width"
   },
   "secondarySidebar": {
     "aria": "Secondary side bar",
@@ -233,8 +217,7 @@
     "menuTitle": "Move view (drag works too)",
     "moveTo": "Move {{name}} to",
     "primarySidebar": "Primary side bar",
-    "secondarySidebar": "Secondary side bar",
-    "panel": "Bottom panel"
+    "secondarySidebar": "Secondary side bar"
   },
   "agentSidebar": {
     "groupAria": "Agent workspace",
@@ -330,7 +313,6 @@
     "acp": "ACP",
     "more": "More",
     "workspaces": "Workspaces",
-    "panel": "Events & notices",
     "theme": "Theme"
   }
 }

@@ -14,7 +14,6 @@ import {
   LogOut,
   Monitor,
   Moon,
-  PanelBottom,
   Rss,
   Search,
   Settings,
@@ -30,7 +29,7 @@ import { useAcpPendingPermissionCount } from "@/features/acp";
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
 import { openBibliographyEditor } from "../static-commands";
-import { openBrowserTab, openEditor, useWorkbenchState } from "../workbench-store";
+import { openBrowserTab, openEditor } from "../workbench-store";
 
 function RailButton(props: {
   label: string;
@@ -38,7 +37,6 @@ function RailButton(props: {
   icon: LucideIcon;
   mobile?: boolean;
   active?: boolean;
-  pressed?: boolean;
   badge?: boolean;
   onClick: () => void;
 }) {
@@ -55,7 +53,6 @@ function RailButton(props: {
       )}
       aria-label={props.label}
       aria-current={props.active ? "page" : undefined}
-      aria-pressed={props.pressed}
       title={props.title}
       onClick={props.onClick}
     >
@@ -69,11 +66,9 @@ function RailButton(props: {
 
 export function ActivityBar(props: {
   mobile: boolean;
-  onTogglePanel: () => void;
   onLogout: () => void;
 }) {
   const { t } = useTranslation("workbench");
-  const state = useWorkbenchState();
   const { mode } = useTheme();
   const theme =
     mode === "light"
@@ -179,15 +174,6 @@ export function ActivityBar(props: {
           title={t("activityBar.searchTitle")}
           icon={Search}
           onClick={() => openPalette("all")}
-        />
-        <RailButton
-          mobile={props.mobile}
-          label={t("activityBar.togglePanel")}
-          title={t("activityBar.panelTitle")}
-          icon={PanelBottom}
-          pressed={state.panel.visible}
-          active={state.panel.visible}
-          onClick={props.onTogglePanel}
         />
         <RailButton
           mobile={props.mobile}

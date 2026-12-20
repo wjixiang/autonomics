@@ -813,12 +813,25 @@ try {
     timeStyle: 'short',
   }).format(timestamp), now);
   assert.equal(await reportRow.locator('[data-file-modified]').textContent(), expectedModified);
+  const bibliographyRequests = [];
+  const observeBibliography = (request) => {
+    if (new URL(request.url()).pathname.includes('/bib/articles/')) bibliographyRequests.push(request.url());
+  };
+  page.on('request', observeBibliography);
   await reportRow.click();
   await fullModal.waitFor({ state: 'detached' });
   const pdfTab = page.getByRole('tab', { name: 'report.pdf', exact: true });
   await pdfTab.waitFor();
-  await document.filter({ visible: true }).locator('canvas').first().waitFor();
-  await pdfTab.getByRole('button', { name: /Close/ }).click();
+  const pdfReader = page.getByRole('region', { name: 'report.pdf', exact: true });
+  await pdfReader.locator('.reader-page-wrapper canvas').waitFor();
+  await pdfReader.locator('[data-output="page-count"]').filter({ hasText: '/ 1' }).waitFor();
+  await pdfReader.locator('[data-action="open-search"]').click();
+  await pdfReader.locator('[data-pane="search"] input').waitFor();
+  assert.equal(await pdfReader.locator('[data-action="tool-highlight"]').count(), 0);
+  await pdfReader.locator('[data-action="close"]').click();
+  await pdfTab.waitFor({ state: 'detached' });
+  page.off('request', observeBibliography);
+  assert.deepEqual(bibliographyRequests, []);
   await workspaceTab.click();
 
   // 6. The session's inspector carries the same workspace. It opens from the

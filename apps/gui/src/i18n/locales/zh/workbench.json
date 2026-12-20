@@ -110,9 +110,6 @@
     "toggleSecondarySidebar": "切换辅助侧边栏",
     "resetViewLocations": "重置视图位置",
     "toggleSidebar": "切换侧边栏",
-    "togglePanel": "切换底部面板",
-    "panelEvents": "显示事件流面板",
-    "panelNotices": "显示通知面板",
     "splitEditor": "拆分编辑器",
     "closeSplit": "关闭编辑器拆分",
     "closeEditor": "关闭编辑器",
@@ -144,7 +141,6 @@
     "wiki": "知识库",
     "acp": "外部 ACP",
     "datalake": "数据湖",
-    "events": "事件流",
     "notices": "通知",
     "view": "视图",
     "wikiGraph": "知识图谱"
@@ -163,10 +159,6 @@
     "acpHarnesses": "ACP Harness 管理",
     "acpSession": "ACP 会话"
   },
-  "panel": {
-    "eventsEmpty": "暂无事件 — 与 agent 交互后这里显示网关帧流",
-    "noticesEmpty": "暂无通知 — 模型切换、登录结果等网关通知会显示在这里"
-  },
   "activityBar": {
     "navAria": "工作台活动栏",
     "wikiTitle": "知识库(条目即编辑器标签,Ctrl+K 检索)",
@@ -176,8 +168,6 @@
     "collapseSidebar": "折叠侧栏",
     "expandSidebarTitle": "展开侧栏 (Ctrl+B)",
     "collapseSidebarTitle": "折叠侧栏 (Ctrl+B)",
-    "togglePanel": "切换底部面板",
-    "panelTitle": "底部面板(Ctrl+J)",
     "configTitle": "设置",
     "themeLabel": "色彩主题:{{mode}},点击切换",
     "themeTitle": "色彩主题:{{mode}}(点击切换)",
@@ -213,13 +203,7 @@
     "resizeSplitHeight": "调整分屏高度"
   },
   "shell": {
-    "resizeSidebar": "调整侧栏宽度",
-    "resizePanel": "调整面板高度"
-  },
-  "bottomPanel": {
-    "aria": "底部面板",
-    "tabsAria": "面板标签",
-    "collapse": "收起面板"
+    "resizeSidebar": "调整侧栏宽度"
   },
   "secondarySidebar": {
     "aria": "辅助侧边栏",
@@ -233,8 +217,7 @@
     "menuTitle": "移动视图（也可拖动）",
     "moveTo": "移动{{name}}到",
     "primarySidebar": "主侧边栏",
-    "secondarySidebar": "辅助侧边栏",
-    "panel": "底部面板"
+    "secondarySidebar": "辅助侧边栏"
   },
   "agentSidebar": {
     "groupAria": "Agent 工作区",
@@ -329,7 +312,6 @@
     "acp": "ACP",
     "more": "更多",
     "workspaces": "工作区",
-    "panel": "事件与通知",
     "theme": "主题"
   }
 }

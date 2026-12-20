@@ -6,7 +6,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, PageViewport, RenderTask
 import { TextLayer } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { bundledPdfAssets } from "@/components/pdf-assets";
-import { type fetchBibFulltextRaw, gatewayRequest } from "@/gateway";
+import { gatewayRequest } from "@/gateway";
 import { escapeHtml } from "@/lib/markdown";
 import { ANNOTATION_COLOR_NAMES, annotationColor, defaultAnnotationColor, type AnnotationColorName } from "@/lib/annotation-colors";
 import type { BibArticle } from "@/types";
@@ -139,7 +139,7 @@ export { openPdfReader, type PdfReaderHandle } from "./open-pdf-reader";
 
 export async function openPdfDocument(
   options: PdfReaderOptions,
-  raw: Awaited<ReturnType<typeof fetchBibFulltextRaw>>,
+  raw: { bytes: Uint8Array },
   token: number,
 ): Promise<PdfReaderHandle> {
   const reader = await ZoteroStylePdfReader.open(
@@ -149,11 +149,28 @@ export async function openPdfDocument(
     raw,
     options.attachmentKey ?? undefined, options.search, token, options,
   );
-  const handle: PdfReaderHandle = {
+  return readerHandle(reader);
+}
+
+export async function openStandalonePdf(
+  bytes: Uint8Array,
+  title: string,
+  workspace: ReaderWorkspaceOptions,
+  signal: AbortSignal,
+): Promise<PdfReaderHandle> {
+  signal.throwIfAborted();
+  const token = beginReaderSession({ supersede: false });
+  const reader = await ZoteroStylePdfReader.open(
+    null, title, null, { bytes: bytes.slice() }, undefined, undefined, token, workspace, signal,
+  );
+  return readerHandle(reader);
+}
+
+function readerHandle(reader: ZoteroStylePdfReader): PdfReaderHandle {
+  return {
     close: () => reader.destroy(),
     toggleSidebar: () => reader.toggleSidebar(),
   };
-  return handle;
 }
 
 class ZoteroStylePdfReader {
@@ -228,7 +245,7 @@ class ZoteroStylePdfReader {
   private returnFocus: Element | null = null;
 
   private constructor(
-    private readonly articleId: string,
+    private readonly articleId: string | null,
     private readonly title: string,
     private readonly article: BibArticle | null,
     private readonly sessionToken: number,
@@ -236,6 +253,10 @@ class ZoteroStylePdfReader {
     private readonly initialSearch?: ReaderSearchTarget,
     private readonly workspace: ReaderWorkspaceOptions = {},
   ) {
+    const bibliography = articleId !== null;
+    const panes: ReaderPane[] = bibliography
+      ? ["thumbnails", "outline", "annotations", "info", "tags", "search"]
+      : ["thumbnails", "outline", "search"];
     this.pdfTheme = this.readTheme();
     this.root = document.createElement("div");
     this.root.className = "zotero-pdf-reader";
@@ -249,7 +270,7 @@ class ZoteroStylePdfReader {
         <div class="reader-sidebar">
           <div class="reader-sidebar-header">
             <nav class="reader-rail" aria-label="${i18next.t("reader:toolbar.pdfSidebarAria")}">
-              ${(["thumbnails", "outline", "annotations", "info", "tags", "search"] as ReaderPane[]).map((pane) => `
+              ${panes.map((pane) => `
                 <button
                   type="button"
                   class="reader-rail-button${pane === this.activePane ? " active" : ""}"
@@ -313,15 +334,15 @@ class ZoteroStylePdfReader {
             ${toolbarButton("fit-page", i18next.t("reader:toolbar.fitPage"), "page", i18next.t("reader:toolbar.pageLabel"), 'aria-pressed="false"')}
           </div>
           <div class="reader-tool-group reader-tool-center" role="group" aria-label="${i18next.t("reader:toolbar.annotationToolsAria")}">
-            ${toolbarButton("tool-highlight", i18next.t("reader:toolbar.highlightText"), "highlight", "", 'class="reader-highlight-tool" aria-pressed="false"')}
-            ${toolbarButton("tool-note", i18next.t("reader:toolbar.addNote"), "note", "", 'aria-pressed="false"')}
+            ${bibliography ? toolbarButton("tool-highlight", i18next.t("reader:toolbar.highlightText"), "highlight", "", 'class="reader-highlight-tool" aria-pressed="false"') : ""}
+            ${bibliography ? toolbarButton("tool-note", i18next.t("reader:toolbar.addNote"), "note", "", 'aria-pressed="false"') : ""}
             ${toolbarButton("copy-selection-toolbar", i18next.t("reader:toolbar.copySelection"), "copy")}
             ${this.workspace.onReference ? toolbarButton("add-context", i18next.t("reader:context.add"), "note") : ""}
             ${toolbarButton("tool-clear", i18next.t("reader:toolbar.clearSelection"), "clear")}
           </div>
           <div class="reader-tool-right" role="group" aria-label="${i18next.t("reader:toolbar.readingOptionsAria")}">
-            ${toolbarButton("reading-mode", i18next.t("reader:toolbar.readingMode"), "book", i18next.t("reader:toolbar.read"), 'aria-pressed="false"')}
-            ${toolbarButton("text-options", i18next.t("reader:toolbar.textOptions"), "appearance")}
+            ${bibliography ? toolbarButton("reading-mode", i18next.t("reader:toolbar.readingMode"), "book", i18next.t("reader:toolbar.read"), 'aria-pressed="false"') : ""}
+            ${bibliography ? toolbarButton("text-options", i18next.t("reader:toolbar.textOptions"), "appearance") : ""}
             ${toolbarButton("open-search", i18next.t("reader:toolbar.searchPdf"), "search")}
             <button type="button" data-action="toggle-theme" title="${i18next.t("reader:toolbar.toggleDark")}" aria-label="${i18next.t("reader:toolbar.toggleDark")}">
               ${this.pdfTheme === "dark" ? THEME_DARK_ICON : THEME_LIGHT_ICON}
@@ -333,7 +354,7 @@ class ZoteroStylePdfReader {
         <div class="reader-page-area">
           <div class="reader-pages"></div>
         <div class="reader-selection-popup" data-output="selection-popup" hidden role="toolbar" aria-label="${i18next.t("reader:selection.actionsAria")}">
-          <button type="button" class="reader-swatch" data-color="yellow" title="${i18next.t("reader:colors.yellow")}" aria-label="${i18next.t("reader:colors.yellowHighlight")}"></button>
+          ${bibliography ? `<button type="button" class="reader-swatch" data-color="yellow" title="${i18next.t("reader:colors.yellow")}" aria-label="${i18next.t("reader:colors.yellowHighlight")}"></button>
           <button type="button" class="reader-swatch" data-color="red" title="${i18next.t("reader:colors.red")}" aria-label="${i18next.t("reader:colors.redHighlight")}"></button>
           <button type="button" class="reader-swatch" data-color="green" title="${i18next.t("reader:colors.green")}" aria-label="${i18next.t("reader:colors.greenHighlight")}"></button>
           <button type="button" class="reader-swatch" data-color="blue" title="${i18next.t("reader:colors.blue")}" aria-label="${i18next.t("reader:colors.blueHighlight")}"></button>
@@ -342,7 +363,7 @@ class ZoteroStylePdfReader {
           <button type="button" class="reader-swatch" data-color="orange" title="${i18next.t("reader:colors.orange")}" aria-label="${i18next.t("reader:colors.orangeHighlight")}"></button>
           <button type="button" class="reader-swatch" data-color="gray" title="${i18next.t("reader:colors.gray")}" aria-label="${i18next.t("reader:colors.grayHighlight")}"></button>
           <span class="reader-popup-divider" aria-hidden="true"></span>
-          <button type="button" class="reader-popup-action" data-action="add-note" title="${i18next.t("reader:toolbar.addNote")}" aria-label="${i18next.t("reader:toolbar.addNote")}">${NOTE_ICON}</button>
+          <button type="button" class="reader-popup-action" data-action="add-note" title="${i18next.t("reader:toolbar.addNote")}" aria-label="${i18next.t("reader:toolbar.addNote")}">${NOTE_ICON}</button>` : ""}
           <button type="button" class="reader-popup-action" data-action="copy-selection" title="${i18next.t("reader:selection.copy")}" aria-label="${i18next.t("reader:selection.copy")}">${COPY_ICON}</button>
           ${this.workspace.onSelectionAssist ? `<button type="button" class="reader-popup-action" data-action="ask-selection" data-selection-assistant-trigger title="${escapeHtml(i18next.t("context:assistant.ask"))}" aria-label="${escapeHtml(i18next.t("context:assistant.ask"))}">${ASK_ICON}</button>` : ""}
           ${this.workspace.onReference ? `<button type="button" class="reader-popup-action" data-action="add-selection-context" title="${i18next.t("reader:context.add")}" aria-label="${i18next.t("reader:context.add")}">${CONTEXT_ICON}</button>` : ""}
@@ -362,8 +383,8 @@ class ZoteroStylePdfReader {
           ${mobileActionButton("m-zoom-out", i18next.t("reader:mobile.zoomOut"), "minus")}
           ${mobileActionButton("m-zoom-in", i18next.t("reader:mobile.zoomIn"), "plus")}
           ${mobileActionButton("m-fit-width", i18next.t("reader:mobile.fitWidth"), "width")}
-          ${mobileActionButton("m-highlight", i18next.t("reader:mobile.highlight"), "highlight")}
-          ${mobileActionButton("m-note", i18next.t("reader:mobile.note"), "note")}
+          ${bibliography ? mobileActionButton("m-highlight", i18next.t("reader:mobile.highlight"), "highlight") : ""}
+          ${bibliography ? mobileActionButton("m-note", i18next.t("reader:mobile.note"), "note") : ""}
           ${mobileActionButton("m-search", i18next.t("reader:mobile.search"), "search")}
           ${mobileActionButton("m-theme", i18next.t("reader:mobile.theme"), "appearance")}
         </div>
@@ -452,14 +473,17 @@ class ZoteroStylePdfReader {
   }
 
   static async open(
-    articleId: string,
+    articleId: string | null,
     title: string,
     article: BibArticle | null = null,
-    fulltext: { bytes: Uint8Array; contentType: string },
+    fulltext: { bytes: Uint8Array },
     attachmentKey?: string, initialSearch?: ReaderSearchTarget, sessionToken = beginReaderSession(), workspace: ReaderWorkspaceOptions = {},
+    signal?: AbortSignal,
   ): Promise<ZoteroStylePdfReader> {
     const reader = new ZoteroStylePdfReader(articleId, title, article, sessionToken, attachmentKey, initialSearch, workspace);
     if (!registerReaderSession(sessionToken, () => reader.destroy())) {reader.destroy();throw new DOMException("Reader opening superseded", "AbortError");}
+    const abort = () => reader.destroy(false);
+    signal?.addEventListener("abort", abort, { once: true });
     try {
       if (reader.destroyed) return reader;
       await reader.load(fulltext.bytes);
@@ -468,8 +492,10 @@ class ZoteroStylePdfReader {
       if (initialSearch) await reader.revealSearch(initialSearch);
       return reader;
     } catch (error) {
-      reader.destroy();
+      reader.destroy(false);
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", abort);
     }
   }
 
@@ -575,7 +601,7 @@ class ZoteroStylePdfReader {
   }
 
   private async setReadingMode(enabled: boolean) {
-    if (this.destroyed || !this.document || this.readingLoading) return;
+    if (this.articleId === null || this.destroyed || !this.document || this.readingLoading) return;
     const button = this.root.querySelector<HTMLButtonElement>('[data-action="reading-mode"]')!;
     this.hideSelectionPopup();
     this.annotationInspector.close();
@@ -723,7 +749,7 @@ class ZoteroStylePdfReader {
   }
 
   private saveReadingLocation() {
-    if (!this.readingStructure) return;
+    if (this.articleId === null || !this.readingStructure) return;
     try {
       localStorage.setItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`, JSON.stringify({
         enabled: this.readingEnabled, page: this.currentPage,
@@ -1001,7 +1027,7 @@ class ZoteroStylePdfReader {
       if (target.closest(".reader-reflow") && !target.closest(".reader-selection-popup")) this.hideSelectionPopup();
     });
     this.root.addEventListener("keydown", event => {
-      if (event.altKey && event.key.toLowerCase() === "r") {
+      if (this.articleId !== null && event.altKey && event.key.toLowerCase() === "r") {
         event.preventDefault(); void this.toggleReadingMode();
       }
       if (event.key === "Escape") {
@@ -1186,6 +1212,7 @@ class ZoteroStylePdfReader {
     this.createPageViews();
     await Promise.all([this.loadThumbnails(), this.loadOutline(), this.loadAnnotations()]);
     await this.refit();
+    if (this.articleId === null) return;
     try {
       const saved = JSON.parse(localStorage.getItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
       if (!this.initialSearch && saved?.enabled && !this.destroyed) {
@@ -1293,6 +1320,7 @@ class ZoteroStylePdfReader {
   }
 
   private async loadAnnotations() {
+    if (this.articleId === null) return;
     try {
       const response = await gatewayRequest(
         "GET",
@@ -1660,6 +1688,7 @@ class ZoteroStylePdfReader {
   }
 
   private async saveAnnotation(input: { content: string; kind: "highlight" | "comment"; page: number; rects: PdfAnnotationRect[]; color?: string }): Promise<ReaderAnnotation | null> {
+    if (this.articleId === null) return null;
     try {
       const response = await gatewayRequest("POST", annotationPath(this.articleId, this.attachmentKey), input);
       if (this.destroyed) return null;
@@ -2120,13 +2149,13 @@ class ZoteroStylePdfReader {
     };
   }
 
-  destroy() {
+  destroy(notify = true) {
     this.assistantAction?.clear();
     if (this.destroyed) return;
     this.saveReadingLocation();
     this.destroyed = true;
     releaseReaderSession(this.sessionToken);
-    this.workspace.onClosed?.();
+    if (notify) this.workspace.onClosed?.();
     this.toolbarRevealCleanup?.();
     this.alertDialog.destroy();
     this.noteComposer.destroy();

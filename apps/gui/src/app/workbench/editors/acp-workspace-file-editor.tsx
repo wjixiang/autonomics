@@ -1,17 +1,23 @@
-import { useCallback, useLayoutEffect } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { File } from "lucide-react";
 import i18next from "i18next";
 import { acpFileLocation, AcpWorkspaceFile, registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "@/features/acp";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
 import { setEditorSelection, sourceRange } from "@/features/context";
 import { resolveEditorTitle } from "../editor-tab-api";
-import { openEditor, patchEditorParams } from "../workbench-store";
+import { classifyAttachment, type PdfReaderHandle } from "@/features/reader";
+import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
+import { closeEditor, openEditor, patchEditorParams } from "../workbench-store";
 
 const KIND = "acp-workspace-file";
 const closeStates = new Map<string, { dirty: boolean; saving: boolean }>();
 
 function WorkspaceFileBody({ editor }: EditorContext) {
   const { workspaceId, path, writable, position } = editor.params as AcpWorkspaceFileSpec;
+  const pdfReaderRef = useRef<PdfReaderHandle | null>(null);
+  const isPdf = classifyAttachment({ filename: path }).kind === "pdf";
+  useEditorSidebarToggle(isPdf ? editor.id : undefined, () => pdfReaderRef.current?.toggleSidebar());
+  const onPdfClose = useCallback(() => { closeEditor(editor.id); }, [editor.id]);
   const onCloseStateChange = useCallback((dirty: boolean, saving: boolean) => {
     if (dirty || saving) closeStates.set(editor.id, { dirty, saving });
     else closeStates.delete(editor.id);
@@ -23,6 +29,8 @@ function WorkspaceFileBody({ editor }: EditorContext) {
       path={path}
       writable={writable}
       position={position}
+      pdfReaderRef={pdfReaderRef}
+      onPdfClose={onPdfClose}
       onCloseStateChange={onCloseStateChange}
       onSelectionChange={(text, lines, ranges) => setEditorSelection({
         editorId: editor.id,
@@ -45,6 +53,7 @@ export function registerAcpWorkspaceFileEditorKind(): void {
     icon: () => File,
     body: WorkspaceFileBody,
     mount: "keep-alive",
+    hideMode: "visibility",
     confirmLeave: ({ id }) => {
       const state = closeStates.get(id);
       return Boolean(state?.saving || (state?.dirty && !window.confirm(i18next.t("acp:workspace.fileDiscardPrompt"))));

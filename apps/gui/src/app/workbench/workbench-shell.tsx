@@ -1,22 +1,17 @@
 /**
- * Workbench shell: activity bar / editor area / bottom panel / status bar.
+ * Workbench shell: activity bar / editor area / status bar.
  *
  * Every workspace (bibliography, reader, wiki, VFS, agent chat,
  * ACP, config) lives in the editor area as tabs and independently maintains
  * its own sidebar on demand — there is no global workbench sidebar or
  * container-binding mechanism.
  *
- * Panel-count stability: the center ResizablePanelGroup always mounts its
- * two panels; hiding the bottom panel collapses it to 0% (collapse →
- * expand, never unmount), so editor bodies never churn.
- *
  * Agent tab sync: the runtime's openTabs/activeAgent (persisted view
  * windows) mirror the workbench agent tabs — opening/selecting in one
  * place converges in the other.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PanelImperativeHandle } from "react-resizable-panels";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NewAcpSessionDialog } from "@/features/acp";
 import { setBrowserTabFavicon } from "@/features/browser";
@@ -25,27 +20,21 @@ import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/lib/utils";
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { CommandPalette } from "./command-palette";
 import { openPalette, registerCommands } from "./command-registry";
 import { registerWorkbenchEditorKinds } from "./editor-kinds";
 import { useWorkbenchKeybindings } from "./keybindings";
 import { ActivityBar } from "./parts/activity-bar";
-import { BottomPanel } from "./parts/bottom-panel";
 import { EditorArea } from "./parts/editor-area";
-import { MobileAppBar, MobileMoreSheet, MobileNavBar, MobilePanelSheet, MobileTabSwitcher, useMobileSheets } from "./parts/mobile-shell";
+import { MobileAppBar, MobileMoreSheet, MobileNavBar, MobileTabSwitcher, useMobileSheets } from "./parts/mobile-shell";
 import { StatusBar } from "./parts/status-bar";
 import { WorkbenchRuntimeContext, type GatewayRuntime } from "./runtime-context";
 import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
   getGroup,
-  getWorkbenchState,
   openBrowserTab,
-  setPanelHeight,
-  setPanelVisible,
   syncBrowserEditorState,
-  togglePanel,
   useWorkbenchState,
 } from "./workbench-store";
 
@@ -92,30 +81,10 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
       unsubscribeState();
     };
   }, []);
-  // Entering the phone layout starts with the content: a panel left open on
-  // desktop must not greet a phone user as a modal sheet.
-  useEffect(() => {
-    if (mobile && getWorkbenchState().panel.visible) setPanelVisible(false);
-  }, [mobile]);
   useWorkbenchKeybindings();
 
   const [spawnOpen, setSpawnOpen] = useState(false);
   const openSpawnDialog = useCallback(() => setSpawnOpen(true), []);
-
-  // Mirror the bottom-panel visibility onto its collapsible panel
-  // (collapse → 0%, expand — never unmount, so editor bodies keep their
-  // DOM and state). On phones the panel is a bottom sheet instead, so the
-  // split stays collapsed.
-  const bottomPanelRef = useRef<PanelImperativeHandle | null>(null);
-  useEffect(() => {
-    const panel = bottomPanelRef.current;
-    if (!panel) return;
-    if (state.panel.visible && !mobile) {
-      if (panel.isCollapsed()) panel.expand();
-    } else if (!panel.isCollapsed()) {
-      panel.collapse();
-    }
-  }, [state.panel.visible, mobile]);
 
   // Runtime-dependent commands (owner "shell-runtime").
   useEffect(
@@ -134,14 +103,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
 
   const logout = useCallback(() => void runtime.logout(), [runtime]);
 
-  const handleCenterLayout = useCallback(
-    (layout: Record<string, number>) => {
-      const size = layout["workbench-panel"];
-      if (state.panel.visible && size >= 15 && size <= 70) setPanelHeight(size);
-    },
-    [state.panel.visible],
-  );
-
   return (
     <WorkbenchRuntimeContext.Provider value={runtime}>
         <main
@@ -154,33 +115,9 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
             {mobile ? (
               <MobileAppBar onOpenTabs={() => sheets.setTabsOpen(true)} />
             ) : (
-              <ActivityBar mobile={false} onTogglePanel={togglePanel} onLogout={logout} />
+              <ActivityBar mobile={false} onLogout={logout} />
             )}
-            <ResizablePanelGroup
-              orientation="vertical"
-              onLayoutChanged={handleCenterLayout}
-              className="min-h-0 min-w-0 flex-1"
-            >
-              <ResizablePanel id="workbench-editors" minSize="30%" className="flex min-w-0">
-                <EditorArea />
-              </ResizablePanel>
-              <ResizableHandle
-                aria-label={t("shell.resizePanel")}
-                className={cn((!state.panel.visible || mobile) && "pointer-events-none w-0 opacity-0")}
-              />
-              <ResizablePanel
-                id="workbench-panel"
-                panelRef={bottomPanelRef}
-                defaultSize={`${state.panel.heightPercent}%`}
-                minSize="80px"
-                maxSize="70%"
-                collapsible
-                collapsedSize="0%"
-                className="flex min-h-0 min-w-0 flex-col"
-              >
-                {!mobile && <BottomPanel />}
-              </ResizablePanel>
-            </ResizablePanelGroup>
+            <EditorArea />
           </div>
 
           {mobile ? <MobileNavBar onMore={() => sheets.setMoreOpen(true)} /> : <StatusBar runtime={runtime} />}
@@ -188,7 +125,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
             <>
               <MobileTabSwitcher open={sheets.tabsOpen} onOpenChange={sheets.setTabsOpen} />
               <MobileMoreSheet open={sheets.moreOpen} onOpenChange={sheets.setMoreOpen} onLogout={logout} />
-              <MobilePanelSheet />
             </>
           )}
 

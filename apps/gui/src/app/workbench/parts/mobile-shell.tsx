@@ -1,6 +1,6 @@
 /**
  * Mobile workbench chrome (< 768px), replacing the desktop activity rail,
- * editor tab strip, status bar and resizable bottom panel:
+ * editor tab strip and status bar:
  *
  * - MobileAppBar: top app bar — sidebar toggle for the active tab, the
  *   active tab's title (opens the tab switcher), a tab-count button and
@@ -9,9 +9,8 @@
  * - MobileNavBar: bottom navigation with the primary destinations plus
  *   "More" (Material 3 navigation bar / iOS tab bar: 3–5 labelled items),
  *   hidden while the on-screen keyboard is up.
- * - MobileTabSwitcher / MobileMoreSheet / MobilePanelSheet: modal bottom
- *   sheets for open tabs, secondary destinations & account actions, and the
- *   events/notices panel.
+ * - MobileTabSwitcher / MobileMoreSheet: modal bottom sheets for open tabs,
+ *   secondary destinations and account actions.
  */
 
 import { useState, type ReactNode } from "react";
@@ -25,7 +24,6 @@ import {
   LogOut,
   Monitor,
   Moon,
-  PanelBottom,
   PanelLeft,
   Rss,
   Search,
@@ -55,13 +53,11 @@ import {
   allGroups,
   closeEditor,
   openEditor,
-  setPanelVisible,
   useWorkbenchState,
   type EditorRef,
   type GroupId,
 } from "../workbench-store";
 import { ContextTrayPopover } from "./context-tray-popover";
-import { BottomPanel } from "./bottom-panel";
 
 /** Which bottom-nav destination the active editor belongs to. */
 function useActiveDestination(): string | null {
@@ -381,11 +377,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
           </div>
 
           <div className="mt-4 border-y">
-            <MoreRow
-              icon={PanelBottom}
-              label={t("mobile.panel")}
-              onClick={() => go(() => setPanelVisible(true))}
-            />
             <MoreRow icon={theme.icon} label={t("mobile.theme")} detail={<span className="text-xs text-muted-foreground">{theme.label}</span>} onClick={cycleThemeMode} />
             <div className="flex min-h-12 items-center gap-3 px-4 text-sm">
               <Languages className="size-5 shrink-0 text-muted-foreground" aria-hidden />
@@ -415,24 +406,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
               <dd>{runtime.connected ? tc("workbench.statusbar.connected") : tc("workbench.statusbar.disconnected")}</dd>
             </div>
           </dl>
-        </div>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Events / notices panel as a bottom sheet
-// ---------------------------------------------------------------------------
-
-export function MobilePanelSheet() {
-  const { t } = useTranslation("workbench");
-  const state = useWorkbenchState();
-  return (
-    <Sheet open={state.panel.visible} onOpenChange={(open) => setPanelVisible(open)}>
-      <SheetContent side="bottom" showCloseButton={false} className="h-[70dvh] gap-0 p-0 pt-2" aria-label={t("bottomPanel.aria")}>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <BottomPanel />
         </div>
       </SheetContent>
     </Sheet>

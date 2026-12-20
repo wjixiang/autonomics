@@ -611,15 +611,17 @@ try {
   await dialog.waitFor({ state: "detached" });
   await page.getByRole("tab", { name: /CRISPR Off-Target Kinetics/ }).waitFor();
 
-  // 7. Ctrl+Shift+P opens directly in Commands scope; run a command ("切换底部面板").
+  // 7. Ctrl+Shift+P opens directly in Commands scope; run the settings command.
   await page.keyboard.press("Control+Shift+P");
   await dialog.waitFor();
   await dialog.getByRole("button", { name: /命令.*显示全部/ }).waitFor();
   await dialog.locator('[data-slot="command-input"]').fill("切换底部面板");
-  await dialog.getByText("切换底部面板").first().waitFor();
+  assert.equal(await dialog.getByRole("option", { name: /切换底部面板/ }).count(), 0);
+  await dialog.locator('[data-slot="command-input"]').fill("打开设置");
+  await dialog.getByRole("option", { name: /打开设置/ }).waitFor();
   await page.keyboard.press("Enter");
   await dialog.waitFor({ state: "detached" });
-  await page.locator('section[data-bottom-panel]').waitFor();
+  await page.getByRole("tab", { name: "设置", exact: true }).waitFor();
 
   // 7b. Wiki scope: a typed name that matches nothing offers "新建词条「…」",
   // which creates the entry (POST) and opens it as a tab.
