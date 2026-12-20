@@ -6,6 +6,8 @@ const net = require("node:net");
 const fs = require("node:fs/promises");
 const { existsSync, readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
+const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
+const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { startAgentBrowser } = require("./agent-browser.cjs");
 const { captureBrowserSelection } = require("./browser-selection.cjs");
 const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
@@ -135,18 +137,6 @@ app.whenReady().then(async () => {
     ? new URL(`http://127.0.0.1:${process.env.AUTONOMICS_ELECTRON_DEV_PORT ?? "1420"}`)
     : gateway;
 
-  const guest = session.fromPartition("autonomics-browser");
-  guest.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  guest.setPermissionCheckHandler(() => false);
-  guest.on("will-download", (event) => event.preventDefault());
-  guest.webRequest.onBeforeRequest((details, callback) => {
-    const url = URL.parse(details.url);
-    const network = url && ["http:", "https:", "ws:", "wss:"].includes(url.protocol);
-    if (url?.protocol === "ws:") url.protocol = "http:";
-    if (url?.protocol === "wss:") url.protocol = "https:";
-    callback({ cancel: url?.protocol === "file:" || Boolean(network && !allowedPage(url.href)) });
-  });
-
   const shellSession = session.fromPartition("persist:autonomics-workbench");
   if (!useVite) {
     shellSession.webRequest.onBeforeSendHeaders({ urls: [`${gateway.origin}/api/v1/*`] },
@@ -173,6 +163,23 @@ app.whenReady().then(async () => {
   }
   const shellContents = window.webContents;
   const tabs = new Map();
+  const downloads = createBrowserDownloads({
+    allowedPage,
+    canDownload: (contents, profileId, item) => contents && [...tabs.values()].some(tab =>
+      tab.page === contents && tab.profileId === profileId && !tab.destroyed && tab.view.getVisible() &&
+      (item.hasUserGesture() || (tab.pendingLoad?.userInitiated && !tab.pendingLoad.stopped &&
+        tab.pendingLoad.address === item.getURLChain()[0]))),
+    notify: entries => {
+      if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+        shellContents.send("browser:downloads-updated", entries);
+      }
+    },
+    showInFolder: file => shell.showItemInFolder(file),
+    downloadsDirectory: app.getPath("downloads"),
+  });
+  const profiles = await loadBrowserProfiles(path.join(app.getPath("userData"), "browser-profiles.json"), {
+    session, allowedPage, onDownload: downloads.receive,
+  });
   let pickerSequence = 0;
   const emptyBrowserState = () => ({
     url: "",
@@ -186,6 +193,7 @@ app.whenReady().then(async () => {
     findResult: null,
     zoom: 100,
     pickingElement: false,
+    profileId: TEMPORARY_PROFILE,
   });
   const validTabId = (tabId) => typeof tabId === "string" && tabId.length > 0 && tabId.length <= 256;
   const MAX_FAVICON_BYTES = 128 * 1024;
@@ -202,7 +210,7 @@ app.whenReady().then(async () => {
     ".avif": "image/avif",
   };
 
-  async function resolveFavicon(favicons) {
+  async function resolveFavicon(guest, favicons) {
     if (!Array.isArray(favicons)) return "";
     for (const candidate of favicons.slice(0, 4)) {
       if (typeof candidate !== "string" || !candidate) continue;
@@ -252,6 +260,7 @@ app.whenReady().then(async () => {
       findResult: tab.findResult,
       zoom: Math.round(tab.page.getZoomFactor() * 100),
       pickingElement: tab.picker !== null,
+      profileId: tab.profileId,
     };
   }
 
@@ -260,8 +269,8 @@ app.whenReady().then(async () => {
     shellContents.send("browser:state", tab.id, tabState(tab));
   }
 
-  async function loadPage(tab, address) {
-    const load = { stopped: false };
+  async function loadPage(tab, address, userInitiated = false) {
+    const load = { stopped: false, address, userInitiated };
     tab.pendingLoad = load;
     try {
       await tab.page.loadURL(address);
@@ -327,9 +336,10 @@ app.whenReady().then(async () => {
     }
   }
 
-  function ensureTab(tabId) {
+  function ensureTab(tabId, profileId = TEMPORARY_PROFILE) {
     const existing = tabs.get(tabId);
     if (existing && !existing.destroyed && !existing.page.isDestroyed()) return existing;
+    const guest = profiles.sessionFor(profileId);
     const view = new WebContentsView({
       webPreferences: { session: guest, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
@@ -338,7 +348,7 @@ app.whenReady().then(async () => {
     const page = view.webContents;
     page.setZoomMode("isolated");
     const tab = {
-      id: tabId, view, page, favicon: "", faviconSeq: 0, error: "",
+      id: tabId, profileId, view, page, favicon: "", faviconSeq: 0, error: "",
       pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null, picker: null,
     };
     tabs.set(tabId, tab);
@@ -381,7 +391,7 @@ app.whenReady().then(async () => {
     });
     page.on("page-favicon-updated", (_event, favicons) => {
       const seq = ++tab.faviconSeq;
-      void resolveFavicon(favicons).then((resolved) => {
+      void resolveFavicon(guest, favicons).then((resolved) => {
         if (tab.destroyed || tab.page.isDestroyed() || tab.faviconSeq !== seq) return;
         if (resolved !== tab.favicon) {
           tab.favicon = resolved;
@@ -420,7 +430,7 @@ app.whenReady().then(async () => {
       } else if (!input.shift && key === "t") {
         event.preventDefault();
         if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
-          shellContents.send("browser:open", { tabId: randomUUID(), activate: true, sourceTabId: tab.id });
+          shellContents.send("browser:open", { tabId: randomUUID(), activate: true, sourceTabId: tab.id, profileId: tab.profileId });
         }
       }
     });
@@ -479,10 +489,10 @@ app.whenReady().then(async () => {
       return null;
     }
     const tabId = randomUUID();
-    const tab = ensureTab(tabId);
+    const tab = ensureTab(tabId, tabs.get(sourceTabId)?.profileId);
     const loading = loadPage(tab, address);
     if (!shellContents.isDestroyed()) {
-      shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId });
+      shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId, profileId: tab.profileId });
     }
     await loading;
     return tabId;
@@ -555,7 +565,52 @@ app.whenReady().then(async () => {
     tab.view.setVisible(true);
   });
 
-  ipcMain.handle("browser:command", async (event, tabId, action, address) => {
+  ipcMain.handle("browser:profiles", async (event, action, value) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser profiles sender");
+    if (action === "list") return profiles.list();
+    if (action === "create") {
+      await profiles.create(value);
+      return profiles.list();
+    }
+    if (action !== "clear" || !profiles.has(value)) throw new Error("Invalid browser profile action.");
+    const isZh = app.getLocale().startsWith("zh");
+    const confirmation = await dialog.showMessageBox(window, {
+      type: "warning",
+      message: isZh ? "清除此浏览器 Profile 的站点数据？" : "Clear site data for this browser profile?",
+      detail: isZh ? "这会清除 Cookie、缓存和本地存储，并重新加载该 Profile 的标签页。"
+        : "This clears cookies, cache, and local storage and reloads tabs using this profile.",
+      buttons: isZh ? ["取消", "清除"] : ["Cancel", "Clear"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (confirmation.response === 1) {
+      if (tabs.get(agentBrowser?.tabId)?.profileId === value) {
+        const shared = tabs.get(agentBrowser.tabId);
+        await agentBrowser.share(null);
+        publish(shared);
+      }
+      await profiles.sessionFor(value).clearData({
+        dataTypes: ["backgroundFetch", "cache", "cookies", "fileSystems", "indexedDB", "localStorage", "serviceWorkers", "webSQL"],
+      });
+      for (const tab of tabs.values()) {
+        if (tab.profileId === value && !tab.page.isDestroyed() && allowedPage(tab.page.getURL())) {
+          tab.page.reloadIgnoringCache();
+        }
+      }
+    }
+    return profiles.list();
+  });
+
+  ipcMain.handle("browser:downloads", (event, action, id) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser downloads sender");
+    if (action === "list") return downloads.list();
+    if (typeof id !== "string" || !["cancel", "dismiss", "reveal"].includes(action)) {
+      throw new Error("Invalid browser download action.");
+    }
+    return downloads.command(action, id);
+  });
+
+  ipcMain.handle("browser:command", async (event, tabId, action, address, initialProfileId) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser command sender");
     if (!validTabId(tabId)) throw new Error("Invalid browser tab identifier");
     if (action === "close") {
@@ -578,7 +633,22 @@ app.whenReady().then(async () => {
       }
       return tabState(tab);
     }
-    const tab = ensureTab(tabId);
+    if (action === "switch-profile") {
+      if (!profiles.has(address)) throw new Error("Unknown browser profile.");
+      const previous = tabs.get(tabId);
+      if (!previous || previous.page.isDestroyed() || previous.profileId === address) return tabState(previous);
+      const url = previous.pendingLoad?.address ?? previous.page.getURL();
+      const visible = previous.view.getVisible();
+      const bounds = previous.view.getBounds();
+      const closing = closeTab(tabId);
+      const replacement = ensureTab(tabId, address);
+      replacement.view.setBounds(bounds);
+      replacement.view.setVisible(visible);
+      publish(replacement);
+      await Promise.all([closing, allowedPage(url) ? loadPage(replacement, url) : undefined]);
+      return tabState(tabs.get(tabId));
+    }
+    const tab = ensureTab(tabId, profiles.has(initialProfileId) ? initialProfileId : TEMPORARY_PROFILE);
     const page = tab.page;
     if (action === "find" || action === "find-next" || action === "find-previous") {
       if (typeof address !== "string" || address.length === 0 || address.length > 512) {
@@ -612,7 +682,7 @@ app.whenReady().then(async () => {
       if (typeof address !== "string" || !allowedPage(address)) {
         throw new Error("Enter an HTTP or HTTPS address outside the Autonomics service ports.");
       }
-      await loadPage(tab, address);
+      await loadPage(tab, address, action === "go");
     } else if (action === "back" && page.navigationHistory.canGoBack()) {
       page.navigationHistory.goBack();
     } else if (action === "forward" && page.navigationHistory.canGoForward()) {
@@ -714,6 +784,8 @@ app.whenReady().then(async () => {
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
     ipcMain.removeHandler("browser:selection");
+    ipcMain.removeHandler("browser:profiles");
+    ipcMain.removeHandler("browser:downloads");
     ipcMain.removeHandler("desktop:open-external-link");
     ipcMain.removeHandler("desktop:save-file");
     ipcMain.removeHandler("desktop:open-acp-workspace-file");

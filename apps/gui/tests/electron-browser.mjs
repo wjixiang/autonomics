@@ -69,6 +69,18 @@ let hardReloadRequests = 0;
 const fixture = await serve((request, response) => {
   if (request.url === "/" && request.headers["cache-control"] === "no-cache") hardReloadRequests++;
   if (request.url === "/slow") return;
+  if (request.url.startsWith("/download/")) {
+    const slow = request.url === "/download/slow";
+    response.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": 'attachment; filename="report.txt"',
+      "X-Content-Type-Options": "nosniff",
+      "Content-Length": slow ? 1000000 : Buffer.byteLength(request.url),
+    });
+    if (slow) response.write(Buffer.alloc(4096, 65));
+    else response.end(request.url);
+    return;
+  }
   if (request.url === "/favicon.svg") {
     response.writeHead(200, { "Content-Type": "image/svg+xml" });
     return response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#3b82f6"/></svg>');
@@ -86,12 +98,11 @@ const fixture = await serve((request, response) => {
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
   };
   response.end(pages[request.url]
-    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><input id="secret" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p>');
+    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note" aria-label="Shared note"><input id="secret" aria-label="Password" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p><button id="ax-action" aria-label="Semantic action" onclick="this.dataset.clicked = &quot;yes&quot;">Press</button>');
 });
 
-let app;
-try {
-  app = await _electron.launch({
+function launchDesktop() {
+  return _electron.launch({
     args: [`--user-data-dir=${join(stateDir, "profile")}`, "electron/main.cjs"],
     chromiumSandbox: true,
     colorScheme: null,
@@ -102,6 +113,11 @@ try {
       AUTONOMICS_HTTP_API_TOKEN: token,
     },
   });
+}
+
+let app;
+try {
+  app = await launchDesktop();
   const shell = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
@@ -492,6 +508,59 @@ try {
   });
   assert.equal((await action({ action: "read" }, "/root/other")).status, 403);
   assert.equal((await action({ action: "read" }, agent, "incorrect")).status, 403);
+  const snapshot = async () => {
+    const response = await action({ action: "snapshot" });
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    return data;
+  };
+  assert.equal((await action({ action: "snapshot" }, "/root/other")).status, 403);
+  const firstSnapshot = await snapshot();
+  assert.equal(firstSnapshot.url, fixture.origin + "/");
+  assert.equal(firstSnapshot.title, "First fixture");
+  assert.ok(firstSnapshot.nodes.some(node => node.role === "StaticText" && node.name.includes("Visible fixture text")));
+  assert.doesNotMatch(JSON.stringify(firstSnapshot), /fixture-credential|••/);
+  const findReference = (tree, role, name) => {
+    const match = tree.nodes.find(node => node.role === role && node.name === name);
+    assert.ok(match?.ref, JSON.stringify(tree.nodes));
+    return match.ref;
+  };
+  const firstRef = findReference(firstSnapshot, "button", "Semantic action");
+  const current = await snapshot();
+  const buttonRef = findReference(current, "button", "Semantic action");
+  const noteRef = findReference(current, "textbox", "Shared note");
+  const locate = ref => action({ action: "locate", url: current.url, ref });
+  assert.equal((await locate(firstRef)).status, 409);
+  const located = await locate(buttonRef);
+  const location = await located.json();
+  assert.equal(located.status, 200, JSON.stringify(location));
+  assert.equal(location.tag, "button");
+  assert.ok(location.bounds.width > 0 && location.bounds.height > 0);
+  assert.equal((await action({ action: "click", url: current.url, ref: buttonRef })).status, 200);
+  assert.equal((await action({ action: "type", url: current.url, ref: noteRef, text: "Typed through AX" })).status, 200);
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const verified = await page.executeJavaScript(`(() => {
+      const button = document.querySelector("#ax-action");
+      const verified = button.dataset.clicked === "yes" && document.querySelector("#note").value === "Typed through AX";
+      button.replaceWith(button.cloneNode(true));
+      return verified;
+    })()`);
+    if (!verified) throw new Error("Element reference did not operate on the expected DOM node");
+    if (page.debugger.isAttached()) throw new Error("Snapshot debugger remained attached");
+  });
+  assert.equal((await locate(buttonRef)).status, 409);
+  const latest = await snapshot();
+  assert.doesNotMatch(JSON.stringify(latest), /Typed through AX/);
+  const latestRef = findReference(latest, "button", "Semantic action");
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const loaded = new Promise(resolve => contents.once("did-finish-load", resolve));
+    contents.reload();
+    await loaded;
+  });
+  assert.equal((await locate(latestRef)).status, 409);
+  const refAfterReload = findReference(await snapshot(), "link", "Next");
   const read = await (await action({ action: "read" })).json();
   assert.match(read.text, /Visible fixture text/);
   assert.equal(read.elements.find(element => element.tag === "input")?.selector, "#note");
@@ -516,6 +585,7 @@ try {
 
   assert.equal((await action({ action: "click", url: read.url, selector: "#next" })).status, 200);
   await browserRegion.getByLabel("Second fixture").waitFor();
+  assert.equal((await locate(refAfterReload)).status, 409);
   assert.equal((await action({ action: "scroll", url: read.url, delta: 200 })).status, 400);
   const destination = join(stateDir, "export.txt");
   await app.evaluate(({ dialog }, filePath) => {
@@ -526,6 +596,7 @@ try {
   assert.equal(await readFile(destination, "utf8"), "desktop export");
   await shell.evaluate((id) => window.autonomicsBrowser.command(id, "share", null), sharedTabId);
   assert.equal((await action({ action: "read" })).status, 403);
+  assert.equal((await action({ action: "snapshot" })).status, 403);
   await assert.rejects(readFile(descriptor), { code: "ENOENT" });
   const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, acp]);
@@ -544,7 +615,113 @@ try {
   await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
-  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads and actions, agent isolation, revocation");
+  const profileButton = browserRegion.getByRole("button", { name: "Browser profiles", exact: true });
+  await profileButton.click();
+  const profilePanel = browserRegion.getByRole("region", { name: "Browser profiles" });
+  const selectProfile = profilePanel.getByRole("combobox", { name: "Current profile" });
+  const createProfile = async name => {
+    await profilePanel.getByRole("textbox", { name: "New profile name" }).fill(name);
+    await profilePanel.getByRole("button", { name: "Create profile", exact: true }).click();
+    const option = selectProfile.locator("option").filter({ hasText: name });
+    await option.waitFor({ state: "attached" });
+    return option.getAttribute("value");
+  };
+  const workProfile = await createProfile("Work account");
+  const otherProfile = await createProfile("Other account");
+  async function guestEvaluate(expression, userGesture = false) {
+    return app.evaluate(async ({ BrowserWindow }, { expression, userGesture }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const page = win.contentView.children.find(view => view.getVisible())?.webContents;
+        if (page?.getTitle() === "First fixture" && !page.isLoadingMainFrame()) return page.executeJavaScript(expression, userGesture);
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error("No visible, loaded profile fixture");
+    }, { expression, userGesture });
+  }
+  async function switchProfile(id) {
+    await selectProfile.selectOption(id);
+    await shell.waitForFunction(expected => document.querySelector('select[aria-label="Current profile"]')?.value === expected, id);
+    await browserRegion.getByLabel("First fixture").waitFor();
+  }
+  const guestStorage = '({ cookie: document.cookie, marker: localStorage.getItem("profile-marker") })';
+  await guestEvaluate('localStorage.setItem("profile-marker", "temporary")');
+  await switchProfile(workProfile);
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  await guestEvaluate('document.cookie = "profile=work; Max-Age=86400"; localStorage.setItem("profile-marker", "work")');
+  const workTabId = await activeTabId();
+  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [workTabId, agent]);
+  await readFile(descriptor);
+  await switchProfile(otherProfile);
+  await assert.rejects(readFile(descriptor), { code: "ENOENT" });
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  await guestEvaluate('document.cookie = "profile=other; Max-Age=86400"; localStorage.setItem("profile-marker", "other")');
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  await profilePanel.getByRole("button", { name: "Clear site data", exact: true }).click();
+  await profilePanel.getByRole("button", { name: "Clear site data", exact: true }).waitFor();
+  await shell.waitForFunction(() => !document.querySelector('select[aria-label="Current profile"]')?.disabled);
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  await switchProfile("temporary");
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: "temporary" });
+  await switchProfile(workProfile);
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "profile=work", marker: "work" });
+  const persistedTabId = await activeTabId();
+
+  // Keep the real Chromium transfer and substitute the destination choice for the OS dialog.
+  await app.evaluate(({ BrowserWindow }, directory) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    let count = 0;
+    page.session.prependListener("will-download", (_event, item) => {
+      const pickSaveLocation = item.setSaveDialogOptions.bind(item);
+      item.setSaveDialogOptions = options => {
+        if (!options.defaultPath.endsWith("report.txt")) throw new Error("Missing suggested filename");
+        pickSaveLocation(options);
+        count++;
+        item.setSavePath(directory + "/" + (count === 1 ? "report.txt" : `report-${count}.txt`));
+      };
+    });
+  }, stateDir);
+  await browserRegion.getByRole("button", { name: "Downloads", exact: true }).click();
+  const downloadPanel = browserRegion.getByRole("region", { name: "Downloads" });
+  const startDownload = suffix => guestEvaluate(`(() => {
+    const link = document.createElement("a");
+    link.href = "/download/" + ${JSON.stringify(suffix)};
+    link.download = "";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  })()`, true);
+  for (const [suffix, filename] of [["first", "report.txt"], ["second", "report-2.txt"]]) {
+    await startDownload(suffix);
+    const row = downloadPanel.getByRole("listitem").filter({ hasText: filename });
+    await row.getByText("Completed", { exact: true }).waitFor();
+    assert.equal(await readFile(join(stateDir, filename), "utf8"), `/download/${suffix}`);
+  }
+  await startDownload("slow");
+  await downloadPanel.getByRole("button", { name: "Cancel download", exact: true }).click();
+  await downloadPanel.getByText("Cancelled", { exact: true }).waitFor();
+  const completed = downloadPanel.getByRole("listitem").filter({ hasText: "report-2.txt" });
+  await completed.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await completed.waitFor({ state: "detached" });
+  assert.equal(await readFile(join(stateDir, "report-2.txt"), "utf8"), "/download/second");
+
+  await app.close();
+  app = await launchDesktop();
+  const restored = await app.firstWindow();
+  restored.setDefaultTimeout(15000);
+  const restoredBrowser = restored.locator(`section[data-browser-tab-id="${persistedTabId}"]`);
+  await restoredBrowser.getByLabel("First fixture").waitFor();
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "profile=work", marker: "work" });
+  await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
+  const restoredProfile = restoredBrowser.getByRole("combobox", { name: "Current profile" });
+  await restored.waitForFunction(expected => document.querySelector('select[aria-label="Current profile"]')?.value === expected, workProfile);
+  await restoredProfile.selectOption("temporary");
+  await restored.waitForFunction(() => document.querySelector('select[aria-label="Current profile"]')?.value === "temporary");
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation");
 } finally {
   await app?.close();
   gateway.server.close();

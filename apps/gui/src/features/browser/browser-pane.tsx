@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, LoaderCircle, Minus, MousePointer2, Plus, RotateCw, Search, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, LoaderCircle, Minus, MousePointer2, Plus, RotateCw, Search, UserRound, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
 import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
 import { readBrowserPreferences, resolveBrowserInput } from "./browser-preferences";
+import { BrowserDownloads, BrowserProfiles, type BrowserDownload, type BrowserProfile } from "./browser-session-controls";
 import { setBrowserTabFavicon } from "./browser-tab-icon";
 
 export type BrowserState = {
@@ -18,6 +19,7 @@ export type BrowserState = {
   findResult: { matches: number; activeMatch: number } | null;
   zoom: number;
   pickingElement: boolean;
+  profileId: string;
 };
 
 export type BrowserOpenRequest = {
@@ -25,12 +27,13 @@ export type BrowserOpenRequest = {
   url?: string;
   activate?: boolean;
   sourceTabId?: string | null;
+  profileId?: string;
 };
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" | "share" | "close"
   | "hard-reload" | "find" | "find-next" | "find-previous" | "find-stop"
-  | "zoom-in" | "zoom-out" | "zoom-reset" | "pick-element" | "cancel-element-pick";
+  | "zoom-in" | "zoom-out" | "zoom-reset" | "pick-element" | "cancel-element-pick" | "switch-profile";
 type PagePoint = { selector: string; childNodeIndex: number | null; offset: number };
 type PageSelection = {
   title: string;
@@ -60,7 +63,10 @@ declare global {
     autonomicsBrowser?: {
       setBounds(tabId: string, bounds: Bounds | null): void;
       setTheme?(mode: ThemeMode): void;
-      command(tabId: string, action: Action, address?: string | null): Promise<BrowserState>;
+      command(tabId: string, action: Action, address?: string | null, initialProfileId?: string): Promise<BrowserState>;
+      profiles(action: "list" | "create" | "clear", value?: string): Promise<BrowserProfile[]>;
+      downloads(action: "list" | "cancel" | "dismiss" | "reveal", id?: string): Promise<BrowserDownload[]>;
+      onDownloadsUpdated(listener: (downloads: BrowserDownload[]) => void): () => void;
       subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
       selection(tabId: string): Promise<PageSelection | null>;
       onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
@@ -73,21 +79,26 @@ declare global {
 export function BrowserPane({
   tabId,
   initialUrl = "",
+  initialProfileId,
   onNewTab,
 }: {
   tabId: string;
   initialUrl?: string;
+  initialProfileId?: string;
   onNewTab?: () => void;
 }) {
   const { t } = useTranslation("context");
   const bridge = window.autonomicsBrowser;
   const viewport = useRef<HTMLDivElement>(null);
-  const initialUrlRef = useRef(initialUrl);
-  initialUrlRef.current = initialUrl;
+  const initialTab = useRef({ url: initialUrl, profileId: initialProfileId });
+  initialTab.current = { url: initialUrl, profileId: initialProfileId };
   const [state, setState] = useState<BrowserState>();
   const [address, setAddress] = useState(initialUrl);
   const [commandError, setCommandError] = useState("");
   const [selectionPreview, setSelectionPreview] = useState<{ url: string; src: string } | null>(null);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [downloadEntries, setDownloadEntries] = useState<BrowserDownload[]>([]);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const findInput = useRef<HTMLInputElement>(null);
@@ -147,8 +158,8 @@ export function BrowserPane({
     const unsubscribe = bridge.subscribe((incomingTabId, next) => {
       if (incomingTabId === tabId) update(next);
     });
-    const targetUrl = initialUrlRef.current || readBrowserPreferences().homePage;
-    void (targetUrl ? bridge.command(tabId, "start", targetUrl) : bridge.command(tabId, "state")).then(update, (error: Error) => {
+    const targetUrl = initialTab.current.url || readBrowserPreferences().homePage;
+    void bridge.command(tabId, targetUrl ? "start" : "state", targetUrl, initialTab.current.profileId).then(update, (error: Error) => {
       if (active) setCommandError(error.message);
     });
     return () => {
@@ -202,6 +213,19 @@ export function BrowserPane({
     setCommandError("");
     void bridge?.command(tabId, action, target).then(setState, (error: Error) => setCommandError(error.message));
   }, [bridge, tabId]);
+
+  useEffect(() => {
+    if (!bridge) return;
+    let active = true;
+    const unsubscribe = bridge.onDownloadsUpdated(setDownloadEntries);
+    void bridge.downloads("list").then(entries => {
+      if (active) setDownloadEntries(entries);
+    }, () => {});
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [bridge]);
 
   const openFind = useCallback(() => {
     setFindOpen(true);
@@ -313,6 +337,17 @@ export function BrowserPane({
           disabled={!url || zoom >= 500} onClick={() => run("zoom-in")} className="p-1 disabled:opacity-40">
           <Plus aria-hidden size={14} />
         </button>
+        <button type="button" aria-label={t("browser.profiles")} title={t("browser.profiles")}
+          aria-expanded={profilesOpen} onClick={() => setProfilesOpen(open => !open)} className="p-1">
+          <UserRound aria-hidden size={16} />
+        </button>
+        <button type="button" aria-label={t("browser.downloads")} title={t("browser.downloads")}
+          aria-expanded={downloadsOpen} onClick={() => setDownloadsOpen(open => !open)}
+          className="relative p-1">
+          <Download aria-hidden size={16} />
+          {downloadEntries.some(entry => entry.state === "progressing" || entry.state === "interrupted") &&
+            <span aria-hidden className="absolute right-0 top-0 size-1.5 rounded-full bg-primary" />}
+        </button>
         {onNewTab && (
           <button
             type="button"
@@ -325,6 +360,14 @@ export function BrowserPane({
           </button>
         )}
       </form>
+      {profilesOpen && (
+        <BrowserProfiles profileId={state?.profileId ?? initialProfileId ?? "temporary"} onSwitch={profileId => {
+          if (viewport.current) clearSelectionAssistant(viewport.current);
+          setSelectionPreview(null);
+          run("switch-profile", profileId);
+        }} />
+      )}
+      {downloadsOpen && <BrowserDownloads entries={downloadEntries} />}
       {state?.pickingElement && (
         <p role="status" className="border-b px-3 py-1 text-xs text-muted-foreground">{t("browser.elementPickHint")}</p>
       )}

@@ -464,12 +464,13 @@ function DataLakeEditorBody({ editor }: EditorContext) {
 
 function BrowserEditorBody({ editor }: EditorContext) {
   const tabId = browserTabId(editor);
-  const savedUrl = (editor.state as BrowserEditorState | null)?.url ?? "";
+  const saved = editor.state as BrowserEditorState | null;
   return (
     <BrowserPane
       key={tabId}
       tabId={tabId}
-      initialUrl={savedUrl}
+      initialUrl={saved?.url}
+      initialProfileId={saved?.profileId}
       onNewTab={() => openBrowserTab({ sourceTabId: tabId })}
     />
   );

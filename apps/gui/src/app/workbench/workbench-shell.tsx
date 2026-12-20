@@ -57,6 +57,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
       openBrowserTab({
         tabId: request?.tabId,
         url: request?.url,
+        profileId: request?.profileId,
         activate: request?.activate ?? true,
         sourceTabId: request?.sourceTabId ?? null,
       });

@@ -3,7 +3,15 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("autonomicsBrowser", {
   setBounds: (tabId, bounds) => ipcRenderer.send("browser:bounds", tabId, bounds),
   setTheme: (mode) => ipcRenderer.send("browser:theme", mode),
-  command: (tabId, action, address) => ipcRenderer.invoke("browser:command", tabId, action, address),
+  command: (tabId, action, address, initialProfileId) =>
+    ipcRenderer.invoke("browser:command", tabId, action, address, initialProfileId),
+  profiles: (action, value) => ipcRenderer.invoke("browser:profiles", action, value),
+  downloads: (action, id) => ipcRenderer.invoke("browser:downloads", action, id),
+  onDownloadsUpdated: (listener) => {
+    const receive = (_event, entries) => listener(entries);
+    ipcRenderer.on("browser:downloads-updated", receive);
+    return () => ipcRenderer.removeListener("browser:downloads-updated", receive);
+  },
   onOpenFind: (listener) => {
     const receive = (_event, tabId) => listener(tabId);
     ipcRenderer.on("browser:open-find", receive);
