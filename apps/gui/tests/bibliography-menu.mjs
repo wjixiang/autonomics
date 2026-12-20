@@ -19,7 +19,7 @@ const metadataUpdates = [];
 const manualCreates = [];
 
 const origin = 'http://127.0.0.1:1423';
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1423', '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1423', '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let output = '';
 server.stdout.on('data', chunk => { output += chunk; });
 server.stderr.on('data', chunk => { output += chunk; });
@@ -107,9 +107,39 @@ try {
     window.$RefreshSig$ = () => type => type;
     window.__vite_plugin_react_preamble_installed__ = true;
     const { mountBibliography } = await import('/tests/bibliography-menu-mount.tsx');
-    mountBibliography(document.body);
+    mountBibliography(document.body, { contextDrag: true });
   });
   await page.waitForFunction(() => document.querySelectorAll('button[data-bib-row-primary]').length === 2);
+
+  const record = page.getByRole('button', { name: /Alpha paper/ }).first();
+  const dragZone = page.getByTestId('selection-tray-drop-zone');
+  const dragPreview = page.getByTestId('context-drag-preview');
+  const startRecordDrag = async () => {
+    await record.hover();
+    const bounds = await record.boundingBox();
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(bounds.x + bounds.width / 2 + 10, bounds.y + bounds.height / 2);
+    await dragPreview.getByText('Alpha paper', { exact: true }).waitFor();
+  };
+  await startRecordDrag();
+  await dragZone.hover();
+  await dragZone.getByText('Release the right mouse button to save').waitFor();
+  await page.mouse.up({ button: 'right' });
+  await dragPreview.waitFor({ state: 'hidden' });
+  const tray = page.getByTestId('context-tray-popover');
+  const trayButton = page.locator('[data-selection-tray-drop]');
+  await trayButton.click();
+  await tray.getByRole('checkbox', { name: 'Alpha paper', exact: true }).waitFor();
+  await tray.getByText('Article · bib:a1', { exact: true }).waitFor();
+  await tray.getByRole('button', { name: 'Remove', exact: true }).click();
+  await tray.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await startRecordDrag();
+  const agentDraft = page.locator('[data-context-drop="test-agent"]');
+  await agentDraft.hover();
+  await dragZone.getByText('Release the right mouse button to add to the draft').waitFor();
+  await page.mouse.up({ button: 'right' });
+  await page.waitForFunction(() => document.querySelector('[data-context-drop="test-agent"]')?.textContent === 'Alpha paper');
 
   // Edit the full record, validate locally, preserve hidden fields, and retry failed saves.
   await page.locator('button[data-bib-row-primary]').first().click();
@@ -161,6 +191,22 @@ try {
   const downloadButtons = page.getByRole('button', { name: 'Download Supplementary data', exact: true });
   await downloadButtons.first().waitFor();
   assert.equal(await downloadButtons.count(), 2);
+  const attachmentRow = page.locator('[data-article-id="a1"]').getByRole('button', { name: /Supplementary data/ }).first();
+  await attachmentRow.hover();
+  const attachmentBounds = await attachmentRow.boundingBox();
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(attachmentBounds.x + attachmentBounds.width / 2 + 12, attachmentBounds.y + attachmentBounds.height / 2);
+  await dragPreview.getByText('补充资料.txt', { exact: true }).waitFor();
+  await dragZone.hover();
+  await dragZone.getByText('Release the right mouse button to save').waitFor();
+  await page.mouse.up({ button: 'right' });
+  await dragPreview.waitFor({ state: 'hidden' });
+  await trayButton.click();
+  await tray.getByRole('checkbox', { name: '补充资料.txt', exact: true }).waitFor();
+  await tray.getByText('File · bib:a1/supplement', { exact: true }).waitFor();
+  await tray.getByRole('button', { name: 'Remove', exact: true }).click();
+  await tray.getByRole('button', { name: 'Close', exact: true }).click();
+
   const downloaded = page.waitForEvent('download');
   await downloadButtons.last().click();
   const file = await downloaded;

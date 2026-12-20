@@ -54,8 +54,8 @@ import { WorkContainer, getToolCallIcon, isAgentWorkingStatus, parseToolCall, pa
 import { computeTurnDiffs, type TurnDiffSummary } from "./turn-diff";
 import { TurnDiffCard } from "./turn-diff-card";
 
-/** Sliding-window transcript rendering: only the tail of the message list
- *  stays mounted; earlier messages load on demand (button or scroll-to-top). */
+/** Sliding-window transcript rendering: paginate rendered blocks so a work
+ *  group uses one slot and stays intact across page boundaries. */
 export const DEFAULT_WINDOW = 60;
 export const LOAD_CHUNK = 80;
 export const MAX_WINDOW = 500;
@@ -379,9 +379,10 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
       const { name, input, inputJson } = parseToolCall(message.text);
       const title = message.label ?? name;
       const Icon = getToolCallIcon(name);
+      const status = message.toolStatus === "failed" ? "error" : isStreaming ? "running" : undefined;
       if (!input) {
         return (
-          <TraceLine status={isStreaming ? "running" : undefined}>
+          <TraceLine status={status}>
             <TraceIcon>
               <Icon className="size-3.5" />
             </TraceIcon>
@@ -393,7 +394,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
       return (
         <TraceCollapsible open={open} onOpenChange={(next) => onToggle(message.id, next)}>
           <TraceCollapsibleTrigger>
-            <TraceLine status={isStreaming ? "running" : undefined}>
+            <TraceLine status={status}>
               <TraceIcon>
                 <Icon className="size-3.5" />
               </TraceIcon>
@@ -813,9 +814,12 @@ export function AgentTranscript({
   const [expandedWork, setExpandedWork] = useState<Record<number, boolean>>({});
   const [expandedTurnDiffs, setExpandedTurnDiffs] = useState<Record<string, boolean>>({});
   const [atBottom, setAtBottom] = useState(true);
-  const [messageWindow, setMessageWindow] = useState(() => ({
-    length: messages.length,
-    start: Math.max(0, messages.length - DEFAULT_WINDOW),
+  const transcriptBlocks = useMemo(() => groupTraceSteps(messages), [messages]);
+  const blockCount = transcriptBlocks.length;
+  const defaultStart = Math.max(0, blockCount - DEFAULT_WINDOW);
+  const [blockWindow, setBlockWindow] = useState(() => ({
+    length: blockCount,
+    start: defaultStart,
   }));
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const [transcriptNode, setTranscriptNode] = useState<HTMLDivElement | null>(null);
@@ -827,13 +831,13 @@ export function AgentTranscript({
   const windowStartRef = useRef(0);
   const pendingAnchorRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
 
-  const windowStart = messageWindow.length === messages.length
-    ? messageWindow.start
+  const windowStart = blockWindow.length === blockCount
+    ? blockWindow.start
     : atBottomRef.current
-      ? Math.max(0, messages.length - DEFAULT_WINDOW)
-      : Math.min(messageWindow.start, Math.max(0, messages.length - 1));
-  if (messageWindow.length !== messages.length) {
-    setMessageWindow({ length: messages.length, start: windowStart });
+      ? defaultStart
+      : Math.min(blockWindow.start, Math.max(0, blockCount - 1));
+  if (blockWindow.length !== blockCount) {
+    setBlockWindow({ length: blockCount, start: windowStart });
   }
   windowStartRef.current = windowStart;
 
@@ -859,8 +863,8 @@ export function AgentTranscript({
 
   const applyWindowStart = useCallback((next: number) => {
     windowStartRef.current = next;
-    setMessageWindow({ length: messages.length, start: next });
-  }, [messages.length]);
+    setBlockWindow({ length: blockCount, start: next });
+  }, [blockCount]);
 
   const loadEarlier = useCallback(() => {
     const viewport = transcriptRef.current;
@@ -872,11 +876,11 @@ export function AgentTranscript({
   }, [applyWindowStart]);
 
   const scrollToBottom = useCallback(() => {
-    applyWindowStart(Math.max(0, messages.length - DEFAULT_WINDOW));
+    applyWindowStart(defaultStart);
     requestAnimationFrame(() => {
       transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
     });
-  }, [applyWindowStart, messages.length]);
+  }, [applyWindowStart, defaultStart]);
 
   useLayoutEffect(() => {
     const anchor = pendingAnchorRef.current;
@@ -946,12 +950,10 @@ export function AgentTranscript({
     };
   }, [onFileLinkContextMenu, t]);
 
-  const clampedStart = Math.min(windowStart, Math.max(0, messages.length - 1));
-  const visibleMessages = useMemo(
-    () => messages.slice(clampedStart, clampedStart + MAX_WINDOW),
-    [messages, clampedStart],
+  const blocks = useMemo(
+    () => transcriptBlocks.slice(windowStart, windowStart + MAX_WINDOW),
+    [transcriptBlocks, windowStart],
   );
-  const blocks = useMemo(() => groupTraceSteps(visibleMessages), [visibleMessages]);
   const turnDiffs = useMemo(
     () => (display.hide_turn_diffs ? undefined : computeTurnDiffs(messages, workspaceRoot)),
     [display.hide_turn_diffs, messages, workspaceRoot],
@@ -959,11 +961,13 @@ export function AgentTranscript({
   const rail = useRailItems(messages);
   /** Mounts a message the window left out, with a little context above it. */
   const revealMessage = useCallback((id: number) => {
-    const index = messages.findIndex((message) => message.id === id);
+    const index = transcriptBlocks.findIndex((block) =>
+      "message" in block && block.message.id === id,
+    );
     if (index < 0) return;
     if (index >= windowStartRef.current && index < windowStartRef.current + MAX_WINDOW) return;
     applyWindowStart(Math.max(0, index - 10));
-  }, [applyWindowStart, messages]);
+  }, [applyWindowStart, transcriptBlocks]);
   const running = statusLabel(status);
 
   return (
@@ -971,7 +975,7 @@ export function AgentTranscript({
       <AgentFileLinks.Provider value={resolveFileLink}>
         <TranscriptArea
           historyLoading={historyLoading}
-          hiddenCount={clampedStart}
+          hiddenCount={windowStart}
           blocks={blocks}
           streamingId={streaming?.id ?? null}
           agentWorking={isAgentWorkingStatus(running)}

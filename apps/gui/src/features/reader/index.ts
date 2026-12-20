@@ -13,3 +13,5 @@ export { classifyAttachment, type ClassifiedAttachment } from "./attachment-kind
 export { DelimitedFileViewer, LoadedFileViewer } from "./attachment-viewer";
 
 export const EmbeddedPdfReader = lazy(() => import("./embedded-pdf-reader"));
+
+export { readerSelectionReference } from "./reader-reference";

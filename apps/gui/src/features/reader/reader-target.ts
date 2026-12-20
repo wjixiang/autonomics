@@ -10,6 +10,7 @@ export type ReaderSelection = {
 
 export type ReaderWorkspaceOptions = {
   host?: HTMLElement;
+  expectedHash?: string | null;
   onReference?: (selection: ReaderSelection) => void;
   onSelectionAssist?: (owner: HTMLElement, anchor: () => DOMRect | null, selection: ReaderSelection) => {
     open: () => void;

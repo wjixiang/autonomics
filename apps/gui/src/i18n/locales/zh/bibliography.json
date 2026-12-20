@@ -154,6 +154,7 @@
     "setPreferredAria": "将 {{label}} 设为首选",
     "preferredAttachment": "首选附件",
     "setPreferredAttachment": "设为首选附件",
+    "attachmentReference": "文献附件引用",
     "downloadAria": "下载 {{label}}",
     "downloading": "下载中…",
     "downloadTitle": "下载 {{name}}",

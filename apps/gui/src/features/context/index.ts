@@ -16,4 +16,4 @@ export {
   takeSelectionAssistantRequest, useSelectionAssistantSource,
   type SelectionAssistantSource, type SelectionSourceInfo,
 } from "./selection-assistant-source";
-export { useSelectionTrayDrop } from "./selection-tray-drop";
+export { registerContextDragSource, useSelectionTrayDrop } from "./selection-tray-drop";

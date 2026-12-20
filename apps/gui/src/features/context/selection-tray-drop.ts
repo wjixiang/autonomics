@@ -7,6 +7,21 @@ import type { ContextResource } from "./context-model";
 import { findDomEditorSelection } from "./editor-selection";
 import { findSelectionCaptureSource, selectionResource, SELECTION_ASSISTANT_MAX_CHARS } from "./selection-assistant-source";
 
+type DragSource = (x: number, y: number, target: Element) => ContextResource | undefined;
+const dragSources = new WeakMap<Element, DragSource>();
+
+export function registerContextDragSource(element: Element, resource: DragSource) {
+  dragSources.set(element, resource);
+  return () => { dragSources.delete(element); };
+}
+
+function registeredDragResource(target: Element, x: number, y: number) {
+  for (let element: Element | null = target; element; element = element.parentElement) {
+    const resource = dragSources.get(element)?.(x, y, target);
+    if (resource) return resource;
+  }
+}
+
 function resourceAt(event: PointerEvent): ContextResource | undefined {
   const { clientX: x, clientY: y, target } = event;
   if (!(target instanceof Element)) return;
@@ -92,10 +107,11 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
       if (pending) reset();
       suppressMenuUntil = 0;
       if (event.button !== 2 || event.pointerType !== "mouse") return;
-      const resource = event.target instanceof Element ? workbenchResource(event.target) ?? resourceAt(event) : undefined;
+      if (!(event.target instanceof Element)) return;
+      const explicitResource = registeredDragResource(event.target, event.clientX, event.clientY) ?? workbenchResource(event.target);
+      const resource = explicitResource ?? resourceAt(event);
       if (!resource?.content.trim()) return;
-      const menuTrigger = resource.kind === "file" && event.target instanceof Element
-        ? event.target.closest('[data-context-menu="custom"]') ?? undefined : undefined;
+      const menuTrigger = explicitResource ? event.target.closest('[data-context-menu="custom"]') ?? undefined : undefined;
       pending = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, resource, menuTrigger };
       // Preserve the text before editors handle the right press as a caret move.
       event.preventDefault();
@@ -144,7 +160,7 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
         return;
       }
       const content = resource.content;
-      const snapshot = resource.kind !== "editor" && content.length > SELECTION_ASSISTANT_MAX_CHARS
+      const snapshot = resource.kind !== "editor" && resource.kind !== "article" && content.length > SELECTION_ASSISTANT_MAX_CHARS
         ? { ...resource, content: `${content.slice(0, SELECTION_ASSISTANT_MAX_CHARS)}…` }
         : resource;
       if (agentTarget && agentScope) {

@@ -1,3 +1,5 @@
+import { registerContextDragSource } from "@/features/context";
+import { readerSelectionReference } from "./reader-reference";
 import { readerSelectionAnchor } from "./reader-selection-anchor";
 import { annotationPath, structurePath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
 import { i18next } from "./i18n";
@@ -438,6 +440,19 @@ class ZoteroStylePdfReader {
         description: annotation.comment,
         regions: [{ page: annotation.page, rects: annotation.rects }],
       }) : undefined);
+    if (articleId !== null) {
+      registerContextDragSource(this.root, (x, y, target) => {
+        const item = target.closest<HTMLElement>(".reader-annotation-list-item");
+        const id = item?.dataset.annotationId ?? (target.closest(".reader-page-wrapper, .reader-reflow")
+          ? this.annotationInspector.annotationIdAt(x, y) : null);
+        const annotation = this.annotations.find(item => item.id === id);
+        if (annotation?.kind !== "highlight" || !annotation.content.trim()) return;
+        return readerSelectionReference({ articleId, title, attachmentKey, expectedHash: workspace.expectedHash }, {
+          text: annotation.content, page: annotation.page, annotationId: annotation.id,
+          description: annotation.comment, regions: [{ page: annotation.page, rects: annotation.rects }],
+        });
+      });
+    }
     this.restoreReadingAppearance();
     this.renderAppearancePopup();
 

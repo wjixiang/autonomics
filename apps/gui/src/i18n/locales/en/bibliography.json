@@ -154,6 +154,7 @@
     "setPreferredAria": "Set {{label}} as preferred",
     "preferredAttachment": "Preferred attachment",
     "setPreferredAttachment": "Set as preferred attachment",
+    "attachmentReference": "Bibliography attachment reference",
     "downloadAria": "Download {{label}}",
     "downloading": "Downloading…",
     "downloadTitle": "Download {{name}}",

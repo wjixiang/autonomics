@@ -3,6 +3,8 @@
 // recreate that tab strip here so workflow tests can switch workspaces.
 import { createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ContextTrayPopover } from "@/app/workbench/parts/context-tray-popover";
+import { ContextBasketProvider, useContextBasket } from "@/features/context";
 import { BibliographyView, type BibliographyWorkspace } from "@/features/bibliography";
 
 const workspaces: Array<[BibliographyWorkspace, string]> = [
@@ -13,7 +15,16 @@ const workspaces: Array<[BibliographyWorkspace, string]> = [
 
 // `focusArticleId` replays an internal `bib://` link jump, the way the
 // workbench hands a deep-linked record to the library view.
-export function mountBibliography(target: HTMLElement, options: { focusArticleId?: string; focusNonce?: number } = {}) {
+function DragDestinations() {
+  const agent = useContextBasket()?.forScope("test-agent", "");
+  return createElement("footer", { className: "flex shrink-0 items-center justify-between px-2" },
+    createElement("div", { "data-context-drop": "test-agent" },
+      agent?.resources.map(resource => resource.title).join(", ") || "Agent draft"),
+    createElement(ContextTrayPopover),
+  );
+}
+
+export function mountBibliography(target: HTMLElement, options: { focusArticleId?: string; focusNonce?: number; contextDrag?: boolean } = {}) {
   target.style.height = "100vh"; target.style.display = "flex"; target.style.flexDirection = "column";
   function Harness() {
     const [workspace, setWorkspace] = useState<BibliographyWorkspace>("library");
@@ -22,7 +33,11 @@ export function mountBibliography(target: HTMLElement, options: { focusArticleId
         workspaces.map(([id, label]) => createElement("button", { key: id, type: "button", "aria-current": workspace === id ? "page" : undefined, onClick: () => setWorkspace(id) }, label)),
       ),
       createElement(BibliographyView, { workspace, focusArticleId: options.focusArticleId, focusNonce: options.focusNonce }),
+      options.contextDrag && createElement(DragDestinations),
     );
   }
-  createRoot(target).render(createElement(Harness));
+  const view = createElement(Harness);
+  createRoot(target).render(options.contextDrag
+    ? createElement(ContextBasketProvider, { scope: "tray", contextLabel: "Context", children: view })
+    : view);
 }

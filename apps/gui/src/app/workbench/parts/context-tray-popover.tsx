@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { PanelsTopLeft, Paperclip, TextSelect, X } from "lucide-react";
+import { BookOpen, Highlighter, PanelsTopLeft, Paperclip, TextSelect, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileEntryIcon } from "@/components/file-manager/file-icon";
 import { Button } from "@/components/ui/button";
@@ -25,8 +25,11 @@ export function ContextTrayPopover({ mobile = false }: { mobile?: boolean }) {
   const [open, setOpen] = useState(false);
   const count = useTrayResources().length;
   const { targetRef, dropZoneRef, dragState, dragResource, previewRef } = useSelectionTrayDrop(!mobile, workbenchDragResource);
+  const isAnnotation = dragResource?.kind === "evidence" && typeof dragResource.location?.annotationId === "string";
   const previewLabel = dragResource?.kind === "file" ? dragResource.content.split("/").at(-1)
-    : dragResource?.kind === "editor" ? dragResource.title : undefined;
+    : dragResource?.kind === "editor" || dragResource?.kind === "article" ? dragResource.title : undefined;
+  const PreviewIcon = isAnnotation ? Highlighter : dragResource?.kind === "article" ? BookOpen
+    : dragResource?.kind === "editor" ? PanelsTopLeft : TextSelect;
   const isDragging = dragState !== "idle";
   const label = count ? `${t("tray.title")} (${count})` : t("tray.title");
 
@@ -69,7 +72,7 @@ export function ContextTrayPopover({ mobile = false }: { mobile?: boolean }) {
           )}>
           {dragResource.kind === "file"
             ? <FileEntryIcon path={dragResource.content} isDir={dragResource.location?.isDirectory === true} className="size-4" />
-            : dragResource.kind === "editor" ? <PanelsTopLeft className="size-4 shrink-0" /> : <TextSelect className="size-4 shrink-0" />}
+            : <PreviewIcon className="size-4 shrink-0" />}
           {previewLabel && <span className="truncate">{previewLabel}</span>}
         </div>,
         document.body,

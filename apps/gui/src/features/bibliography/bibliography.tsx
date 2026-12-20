@@ -1,4 +1,4 @@
-import { AddToContext, articleContext, useContextBasket } from "@/features/context";
+import { AddToContext, articleContext, registerContextDragSource, useContextBasket } from "@/features/context";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -239,7 +239,7 @@ function attachmentEntries(article: BibArticle, detail: BibDetail | null, t: TFu
   if (detail?.attachments?.length) {
     for (const attachment of detail.attachments) {
       if (attachment.link_mode === 3 && attachment.source_url) {
-        entries.push({key:attachment.key,kind:"link",label:attachment.title || t("main.linkedFile"),caption:attachment.source_url,href:attachment.source_url});
+        entries.push({key:attachment.key,attachmentKey:attachment.key,kind:"link",label:attachment.title || t("main.linkedFile"),caption:attachment.source_url,href:attachment.source_url});
         continue;
       }
       // Viewers follow the content type / extension, not only the stored
@@ -398,8 +398,22 @@ function Section({
 }
 
 
-function AttachmentRow({ entry }: { entry: AttachmentEntry }) {
+function AttachmentRow({ articleId, entry }: { articleId: string; entry: AttachmentEntry }) {
   const { t } = useTranslation("bibliography");
+  const registerDrag = (element: HTMLElement | null) => {
+    if (!element || (!entry.attachmentKey && entry.key !== "fulltext")) return;
+    const filename = entry.filename || entry.label;
+    const uri = entry.attachmentKey ? `bib:${articleId}/${entry.attachmentKey}` : `bib:${articleId}`;
+    return registerContextDragSource(element, () => ({
+      kind: "file",
+      id: JSON.stringify(["bib", articleId, entry.attachmentKey ?? null]),
+      title: filename,
+      scope: t("main.attachmentReference"),
+      source: uri,
+      content: filename,
+      location: { uri, articleId, attachmentKey: entry.attachmentKey, contentHash: entry.expectedHash, url: entry.href },
+    }));
+  };
   const Icon =
     entry.kind === "pdf" ? FileText
     : entry.kind === "text" ? File
@@ -422,7 +436,7 @@ function AttachmentRow({ entry }: { entry: AttachmentEntry }) {
 
   if (entry.href) {
     return (
-      <a href={entry.href} target="_blank" rel="noreferrer" className={className}>
+      <a ref={registerDrag} href={entry.href} target="_blank" rel="noreferrer" className={className}>
         {content}
       </a>
     );
@@ -430,7 +444,7 @@ function AttachmentRow({ entry }: { entry: AttachmentEntry }) {
 
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <button type="button" onClick={entry.onClick} className={cn(className, "min-w-0 flex-1")} disabled={!entry.onClick}>
+      <button ref={registerDrag} type="button" onClick={entry.onClick} className={cn(className, "min-w-0 flex-1")} disabled={!entry.onClick}>
         {content}
       </button>
       {entry.onPrefer && <Button type="button" size="icon-xs" variant="ghost" className="shrink-0"
@@ -1637,6 +1651,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                       <button
                         type="button"
                         data-bib-row-primary
+                        ref={element => element ? registerContextDragSource(element, () => articleContext(article)) : undefined}
                         tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
                         onClick={() => {
                           if (selectMode) {
@@ -1679,6 +1694,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                       <button
                         type="button"
                         data-bib-row-primary
+                        ref={element => element ? registerContextDragSource(element, () => articleContext(article)) : undefined}
                         tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
                         draggable
                         onDragStart={event => { event.dataTransfer.setData("application/x-autonomics-article", article.id); event.dataTransfer.effectAllowed = "copy"; }}
@@ -1719,7 +1735,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                       )}
                       {!detailLoading && attachments.map((entry) => (
                         <div key={entry.key} className="pl-7 pr-2">
-                          <AttachmentRow entry={withReader(entry)} />
+                          <AttachmentRow articleId={article.id} entry={withReader(entry)} />
                         </div>
                       ))}
                     </div>
@@ -1899,7 +1915,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                 {!detailLoading && attachments.length ? (
                   <div className="space-y-0.5">
                     {attachments.map((entry) => (
-                      <AttachmentRow key={entry.key} entry={withReader(entry)} />
+                      <AttachmentRow key={entry.key} articleId={selected.id} entry={withReader(entry)} />
                     ))}
                   </div>
                 ) : (

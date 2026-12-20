@@ -28,7 +28,7 @@ function fixture(rotation) {
 }
 
 const origin = 'http://127.0.0.1:1425';
-const server = await createServer({ configFile: false, plugins: [react()], resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } }, optimizeDeps: { entries: [] }, server: { host: '127.0.0.1', port: 1425, strictPort: true } });
+const server = await createServer({ configFile: false, plugins: [react()], resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } }, optimizeDeps: { entries: ['src/features/reader/pdf-reader.ts', 'tests/pdf-tools-mount.tsx'] }, server: { host: '127.0.0.1', port: 1425, strictPort: true } });
 await server.listen();
 let browser;
 try {
@@ -86,6 +86,23 @@ try {
   assert.equal(annotations.length, 1); assert.equal(annotations[0].kind, 'highlight');
   assert.equal(annotations[0].color, '#ffd400'); assert.match(annotations[0].content, /Line 1/);
   assert.equal(annotations[0].rects[0].space, 'pdf');
+  // The painted highlight is pointer-transparent. Drag from its geometry
+  // and check the draft contains the saved annotation, including its regions.
+  await page.evaluate(async () => {
+    const { mountHighlightDropTarget } = await import('/tests/pdf-tools-mount.tsx');
+    mountHighlightDropTarget(resources => { window.highlightDraft = resources; });
+  });
+  const markBounds = await page.locator('.reader-annotation').first().boundingBox();
+  await page.mouse.move(markBounds.x + markBounds.width / 2, markBounds.y + markBounds.height / 2);
+  await page.mouse.down({ button: 'right' });
+  await page.locator('[data-context-drop="test-agent"]').hover();
+  await page.mouse.up({ button: 'right' });
+  await page.waitForFunction(() => window.highlightDraft?.length === 1);
+  const [reference] = await page.evaluate(() => window.highlightDraft);
+  assert.equal(reference.content, annotations[0].content);
+  assert.equal(reference.location.annotationId, annotations[0].id);
+  assert.equal(reference.location.page, annotations[0].page);
+  assert.deepEqual(reference.location.regions, [{ page: annotations[0].page, rects: annotations[0].rects }]);
   assert.equal(await highlight.getAttribute('aria-pressed'), 'true', 'Highlighter stays active for repeated use');
   await highlight.click(); await selectLine(); assert.equal(annotations.length, 1, 'Pointer mode only selects');
   await highlight.click(); await page.waitForFunction(() => document.querySelectorAll('.reader-annotation').length === 2);
@@ -103,7 +120,7 @@ try {
   await note.click(); await page.mouse.click(point.x, point.y);
   await page.getByRole('textbox', { name: 'Note text', exact: true }).fill('A note placed on the page <safe>');
   fail = true; await page.getByRole('button', { name: 'Save note', exact: true }).click();
-  await page.waitForSelector('.app-toast[data-kind=error]');
+  await page.waitForSelector('[data-sonner-toast][data-type="error"]');
   assert.equal(await page.getByRole('textbox', { name: 'Note text', exact: true }).inputValue(), 'A note placed on the page <safe>');
   assert.equal(annotations.length, 2, 'Failed note retains draft without creating a mark');
   fail = false; await page.getByRole('button', { name: 'Save note', exact: true }).click();
@@ -115,7 +132,7 @@ try {
   assert.equal(await page.locator('.reader-note-content').textContent(), annotations[2].content);
   // Failure feedback also preserves text for a successful highlighter retry.
   await clear(); fail = true; await highlight.click(); await selectLine();
-  await page.waitForSelector('.app-toast[data-kind=error]');
+  await page.waitForSelector('[data-sonner-toast][data-type="error"]');
   assert.equal(annotations.length, 3); assert.equal(await page.locator('.reader-selection-popup').isVisible(), true);
   fail = false; await page.locator('[data-color=yellow]').click();
   await page.waitForFunction(() => document.querySelectorAll('.reader-annotation').length === 4);

@@ -52,13 +52,13 @@ export class AnnotationInspector {
       if (root.dataset.annotationTool && root.dataset.annotationTool !== 'pointer') {
         this.down = null; this.close(); return;
       }
-      this.down = { x: event.clientX, y: event.clientY, id: this.hit(event.clientX, event.clientY) };
+      this.down = { x: event.clientX, y: event.clientY, id: this.annotationIdAt(event.clientX, event.clientY) };
       this.close();
     }, { signal, capture: true });
     root.addEventListener('pointerup', event => {
       const down = this.down; this.down = null;
       if (!down?.id || event.button !== 0 || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
-      if (!window.getSelection()?.isCollapsed || this.hit(event.clientX, event.clientY) !== down.id) return;
+      if (!window.getSelection()?.isCollapsed || this.annotationIdAt(event.clientX, event.clientY) !== down.id) return;
       this.select(down.id, { x: event.clientX, y: event.clientY });
     }, { signal });
     root.addEventListener('pointercancel', () => { this.down = null; }, { signal });
@@ -87,7 +87,7 @@ export class AnnotationInspector {
       .filter(mark => (!id || mark.dataset.annotationId === id) && mark.getBoundingClientRect().width > 0);
   }
 
-  private hit(x: number, y: number): string | null {
+  annotationIdAt(x: number, y: number): string | null {
     const candidates = this.marks().filter(mark => {
       const rect = mark.getBoundingClientRect();
       const area = mark.closest('.reader-page-area,.reader-reflow')?.getBoundingClientRect();
