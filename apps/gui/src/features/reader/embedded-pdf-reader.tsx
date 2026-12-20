@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { openStandalonePdf } from "./pdf-reader";
 import type { PdfReaderHandle } from "./open-pdf-reader";
 
-export default function EmbeddedPdfReader({ bytes, title, readerRef, onClose }: {
+export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRef, onClose }: {
   bytes: Uint8Array;
   title: string;
+  markupSource?: string;
   readerRef: RefObject<PdfReaderHandle | null>;
   onClose: () => void;
 }) {
@@ -21,7 +22,7 @@ export default function EmbeddedPdfReader({ bytes, title, readerRef, onClose }: 
     let handle: PdfReaderHandle | null = null;
     setError(null);
     void openStandalonePdf(bytes, title, {
-      host,
+      host, markupSource,
       onClosed: () => {
         if (!signal.aborted) onClose();
       },
@@ -41,7 +42,7 @@ export default function EmbeddedPdfReader({ bytes, title, readerRef, onClose }: 
       if (readerRef.current === handle) readerRef.current = null;
       handle?.close();
     };
-  }, [bytes, title, readerRef, onClose]);
+  }, [bytes, title, markupSource, readerRef, onClose]);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" ref={hostRef}>

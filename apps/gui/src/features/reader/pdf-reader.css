@@ -1174,3 +1174,19 @@
     max-height: 28px;
   }
 }
+
+.reader-page-wrapper .reader-page-markup {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+  filter: none;
+}
+
+.reader-page-wrapper .reader-page-markup[hidden] {
+  display: none;
+}
+
+.zotero-pdf-reader[data-reading-mode="true"] :is([data-action="page-markup"], [data-action="m-page-markup"]) {
+  display: none;
+}

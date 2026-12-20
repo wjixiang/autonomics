@@ -175,6 +175,59 @@ try {
         const reference = await page.evaluate(() => window.readerReference);
         assert.equal(reference.page, 1); assert.equal(reference.text, 'Alignment regression test');
       }
+      if (dpr === 1 && rotation === 90) {
+        await page.evaluate(async () => {
+          const { i18next } = await import('/src/features/reader/i18n.ts');
+          await i18next.changeLanguage('en');
+        });
+        const openMarkup = () => page.locator('[data-action="page-markup"]').evaluate(button => button.click());
+        const editor = page.getByTestId('pdf-page-markup');
+        const overlay = page.locator('.reader-page-markup');
+        await openMarkup();
+        await editor.getByRole('button', { name: 'Draw', exact: true }).click();
+        const drawing = await editor.getByTestId('image-markup-canvas').boundingBox();
+        await page.mouse.move(drawing.x + drawing.width * 0.25, drawing.y + drawing.height * 0.25);
+        await page.mouse.down();
+        await page.mouse.move(drawing.x + drawing.width * 0.55, drawing.y + drawing.height * 0.45, { steps: 5 });
+        await page.mouse.up();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await overlay.waitFor();
+        assert.ok(await overlay.evaluate(canvas => {
+          const { width, height } = canvas;
+          const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+          return pixels.some((value, index) => index % 4 === 3 && value > 0);
+        }));
+        await page.locator('[data-action=zoom-in]').evaluate(button => button.click());
+        await ready();
+        await overlay.waitFor();
+        await openMarkup();
+        await editor.getByRole('button', { name: 'Undo', exact: true }).click();
+        await overlay.waitFor({ state: 'detached' });
+        await editor.getByRole('button', { name: 'Redo', exact: true }).click();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await overlay.waitFor();
+        const reopenPdf = async (articleId = 'regression') => {
+          await page.locator('[data-action="close"]').evaluate(button => button.click());
+          await page.locator('.zotero-pdf-reader').waitFor({ state: 'detached' });
+          await page.evaluate(async articleId => {
+            const { openPdfReader } = await import('/src/features/reader/pdf-reader.ts');
+            await openPdfReader({ articleId, title: 'Alignment regression' });
+          }, articleId);
+          await ready();
+        };
+        const savedPixels = await overlay.evaluate(canvas => canvas.toDataURL());
+        await reopenPdf('another-article');
+        assert.equal(await overlay.count(), 0);
+        await reopenPdf();
+        await overlay.waitFor();
+        assert.equal(await overlay.evaluate(canvas => canvas.toDataURL()), savedPixels);
+        await openMarkup();
+        await editor.getByRole('button', { name: 'Clear markup', exact: true }).click();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await reopenPdf();
+        assert.equal(await overlay.count(), 0);
+        console.log('PASS image markup persists after closing, is scoped to the document, and stays deleted after reopening');
+      }
       assert.deepEqual(errors, []);
       await page.close();
       console.log(`PASS DPR=${dpr}, rotation=${rotation}: 100%, zoom, glyph bounds, highlights, rapid zoom`);

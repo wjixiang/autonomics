@@ -46,7 +46,7 @@ export function useContextDrag(onLoaded: () => void) {
   useEffect(() => {
     const events = new AbortController();
     const options = { capture: true, signal: events.signal };
-    window.addEventListener("blur", cancel, options);
+    window.addEventListener("blur", cancel, { signal: events.signal });
     document.addEventListener("contextmenu", event => {
       if (event.button === 2 && (start.current?.right || performance.now() < suppressMenuUntil.current)) {
         event.preventDefault();

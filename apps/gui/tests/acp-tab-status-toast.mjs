@@ -1,6 +1,6 @@
-// End-to-end Playwright test verifying ACP Agent tab working spinner and task completion toasts:
+// End-to-end Playwright test verifying ACP Agent tab indicators and task completion toasts:
 //   1. Tab icon shows a spinning animation while session is starting or running,
-//      and stops when idle or waiting_permission.
+//      and shows approval or question indicators while waiting for the user.
 //   2. Finishing a task shows a success toast (without redundant View button when active).
 //   3. Finishing a task in a background tab shows a success toast with a View button
 //      that activates the ACP tab when clicked.
@@ -158,6 +158,8 @@ try {
   const tab = page.locator('[role="tab"]').filter({ hasText: 'Analysis Run' });
   const tabIcon = tab.locator('[data-acp-tab-icon="sess-tab-status"]');
   const spinner = tabIcon.locator('[data-acp-tab-spinner]');
+  const approval = tab.locator('[data-acp-tab-attention="approval"]');
+  const question = tab.locator('[data-acp-tab-attention="question"]');
 
   await tabIcon.waitFor({ state: 'visible' });
   await page.waitForTimeout(200);
@@ -182,12 +184,15 @@ try {
 
   // 4. Waiting permission -> stops spinning until approved.
   sendAcp({ kind: 'session_updated', session: { ...sessionSummary, status: 'waiting_permission', pending_permissions_count: 1, updated_at: 1700000012 } });
+  await approval.waitFor({ state: 'visible' });
   await spinner.waitFor({ state: 'detached' });
+  assert.equal(await approval.getAttribute('title'), 'Needs approval');
   assert.equal(await tabIcon.getAttribute('data-acp-working'), 'false');
 
   // 5. Resumed running -> spins again.
   sendAcp({ kind: 'session_updated', session: { ...sessionSummary, status: 'running', pending_permissions_count: 0, updated_at: 1700000013 } });
   await spinner.waitFor({ state: 'visible' });
+  assert.equal(await approval.count(), 0);
 
   // 6. Active tab completes -> spinner stops + success toast appears (no redundant View button).
   sendAcp({ kind: 'turn_finished', session_id: 'sess-tab-status', turn_id: 't1', stop_reason: 'end_turn', error: null });
@@ -205,6 +210,28 @@ try {
 
   // 7. Background tab runs and completes -> tab spins in background, toast has View action that focuses tab.
   sendAcp({ kind: 'session_updated', session: { ...sessionSummary, status: 'running', updated_at: 1700000020 } });
+  await spinner.waitFor({ state: 'visible' });
+  sendAcp({
+    kind: 'permission_requested',
+    session_id: sessionSummary.id,
+    permission: {
+      request_id: 'ask-t2',
+      session_id: sessionSummary.id,
+      turn_id: 't2',
+      title: 'Continue?',
+      locations: [],
+      options: [],
+      kind: 'question',
+      created_at: 1700000020,
+      question: { fields: [{ key: 'answer', label: 'Continue?', kind: 'string', choices: [], required: true }] },
+    },
+  });
+  await question.waitFor({ state: 'visible' });
+  assert.equal(await question.getAttribute('title'), 'Waiting for your answer');
+  assert.equal(await spinner.count(), 0);
+  assert.equal(await tab.getAttribute('aria-selected'), 'false');
+  sendAcp({ kind: 'question_resolved', session_id: sessionSummary.id, request_id: 'ask-t2' });
+  await question.waitFor({ state: 'detached' });
   await spinner.waitFor({ state: 'visible' });
   sendAcp({ kind: 'turn_finished', session_id: 'sess-tab-status', turn_id: 't2', stop_reason: 'end_turn', error: null });
   sendAcp({ kind: 'session_updated', session: { ...sessionSummary, status: 'idle', updated_at: 1700000021 } });

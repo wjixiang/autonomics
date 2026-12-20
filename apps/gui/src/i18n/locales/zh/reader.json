@@ -1,4 +1,12 @@
 {
+  "pageMarkup": {
+    "open": "图像批注",
+    "title": "图像批注 · 第 {{page}} 页",
+    "storage": "图像批注自动保存在此设备上。",
+    "loadFailed": "无法加载已保存的图像批注。",
+    "saveFailed": "无法在此设备上保存图像批注。",
+    "done": "完成"
+  },
   "rail": {
     "pages": "页面",
     "outline": "大纲",

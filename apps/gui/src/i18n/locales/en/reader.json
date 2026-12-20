@@ -1,4 +1,12 @@
 {
+  "pageMarkup": {
+    "open": "Image markup",
+    "title": "Image markup · Page {{page}}",
+    "storage": "Image markup is saved on this device.",
+    "loadFailed": "Could not load saved image markup.",
+    "saveFailed": "Could not save image markup on this device.",
+    "done": "Done"
+  },
   "rail": {
     "pages": "Pages",
     "outline": "Outline",

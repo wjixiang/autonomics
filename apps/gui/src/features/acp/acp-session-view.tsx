@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork } from "lucide-react";
+import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
@@ -897,20 +897,32 @@ export function AcpSessionView(props: {
   );
 }
 
-/** Reactive harness icon for an `acp-session` workbench editor tab.
- *  Wraps the brand icon in a spinning ring while the session is actively working. */
+/** Reactive harness icon and status indicator for an ACP workbench tab. */
 export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
+  const { t } = useTranslation("acp");
   const acp = useAcpState();
   useEffect(() => {
     ensureAcpLoaded();
   }, []);
-  const session =
-    acp.details[sessionId] ?? acp.sessions.find((item) => item.id === sessionId);
+  const detail = acp.details[sessionId];
+  const session = detail ?? acp.sessions.find((item) => item.id === sessionId);
+  const pending = session?.pending_permissions_count ?? 0;
+  const requests = detail?.pending_permissions ?? [];
+  // A session summary reports the count before request details are available.
+  const attention = pending === 0
+    ? null
+    : requests.length === pending && requests.every((request) => request.question)
+      ? "question"
+      : "approval";
+  const attentionLabel = attention === "question" ? t("question.waiting")
+    : attention === "approval" ? t("status.waiting_permission")
+    : undefined;
+  const AttentionIcon = attention === "question" ? MessageCircleQuestion : ShieldAlert;
   const streaming = Boolean(acp.streaming[sessionId]);
   const sending = Boolean(
     acp.pendingPrompts[sessionId]?.some((item) => item.status === "sending"),
   );
-  const working = isAcpSessionWorking(session?.status, { streaming, sending });
+  const working = !attention && isAcpSessionWorking(session?.status, { streaming, sending });
   const glyphSize = working ? 10 : 14;
   const iconNode = session ? (
     <AcpAgentIcon
@@ -924,10 +936,11 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
 
   return (
     <span
-      aria-hidden="true"
       data-acp-tab-icon={sessionId}
       data-acp-working={working ? "true" : "false"}
-      className="relative inline-flex size-[18px] shrink-0 items-center justify-center"
+      data-acp-tab-attention={attention ?? undefined}
+      title={attentionLabel}
+      className="relative inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center gap-0.5"
     >
       {working && (
         <svg
@@ -956,6 +969,8 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
         </svg>
       )}
       {iconNode}
+      {attention && <AttentionIcon className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
+      <span role="status" className="sr-only">{attentionLabel}</span>
     </span>
   );
 }

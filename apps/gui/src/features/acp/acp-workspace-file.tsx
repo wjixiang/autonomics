@@ -204,7 +204,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
     body = (
       <Suspense fallback={loading}>
         <EmbeddedPdfReader bytes={loaded.bytes} title={path.split("/").at(-1) ?? path}
-          readerRef={pdfReaderRef} onClose={onPdfClose} />
+          markupSource={acpFileLocation(workspaceId, path).uri} readerRef={pdfReaderRef} onClose={onPdfClose} />
       </Suspense>
     );
   } else {

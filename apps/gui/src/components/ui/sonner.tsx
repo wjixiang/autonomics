@@ -1,25 +1,13 @@
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
 import { useTheme } from "@/hooks/use-theme";
+import { cn } from "@/lib/utils";
+import "./sonner.css";
 
-/** Global toast host (shadcn/sonner). Follows the app color theme. */
-const Toaster = ({ ...props }: ToasterProps) => {
+/** Global toast host that follows the resolved app theme. */
+const Toaster = ({ className, ...props }: ToasterProps) => {
   const { resolved } = useTheme();
-  return (
-    <Sonner
-      className="toaster group"
-      theme={resolved}
-      toastOptions={{
-        classNames: {
-          toast: "group toast group-[.toaster]:bg-card group-[.toaster]:text-foreground group-[.toaster]:border group-[.toaster]:shadow-lg",
-          description: "group-[.toast]:text-muted-foreground",
-          actionButton: "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",
-          cancelButton: "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
-        },
-      }}
-      {...props}
-    />
-  );
+  return <Sonner {...props} className={cn("app-toaster", className)} theme={resolved} />;
 };
 
 export { Toaster };

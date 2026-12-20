@@ -10,6 +10,7 @@ import {
 import i18next from "i18next";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import {
   ArrowUp,
   BookOpen,
@@ -186,7 +187,6 @@ export function AgentComposer(props: AgentComposerProps) {
 
   const latestDraft = useRef({ draft, activeAgent });
   latestDraft.current = { draft, activeAgent };
-  const [imageError, setImageError] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
   const [compactRequestPending, setCompactRequestPending] = useState(false);
   const hasContent = Boolean(props.hasAssignedContext || visibleDraft.trim() || attachedDraft?.resources.some(item => item.kind === "image"));
@@ -541,7 +541,6 @@ export function AgentComposer(props: AgentComposerProps) {
     if (!files.length || !imagePaste || pasting) return;
     const agent = activeAgent;
     setPasting(true);
-    setImageError(null);
     try {
       const images = await Promise.all(
         files.map(async (file) => {
@@ -572,7 +571,9 @@ export function AgentComposer(props: AgentComposerProps) {
         props.onDraftChange(next);
       }
     } catch (cause) {
-      setImageError(cause instanceof Error ? cause.message : String(cause));
+      if (latestDraft.current.activeAgent === agent) {
+        toast.error(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       setPasting(false);
     }
@@ -1010,7 +1011,6 @@ export function AgentComposer(props: AgentComposerProps) {
           editorRef.current?.focus();
         }}
       >
-        {imageError && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{imageError}</p>}
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
         <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
           {props.contextAttachments}

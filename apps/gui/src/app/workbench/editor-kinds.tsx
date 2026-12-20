@@ -183,9 +183,8 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
 function AcpSessionEditorBody({ editor, tab }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
   const sessionId = String(editor.params.sessionId ?? "");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  // Session settings dock on the right; the left sidebar stays navigation.
-  const [settingsOpen, setSettingsOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {

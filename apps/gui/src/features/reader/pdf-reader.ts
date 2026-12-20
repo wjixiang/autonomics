@@ -1,3 +1,6 @@
+import { drawMarks, type ImageSize, type Mark } from "@/components/image-markup/drawing";
+import type { MarkupHistory } from "@/components/image-markup/image-markup-view";
+import { openPdfPageMarkupDialog } from "./pdf-page-markup-dialog";
 import { registerContextDragSource } from "@/features/context";
 import { readerSelectionReference } from "./reader-reference";
 import { readerSelectionAnchor } from "./reader-selection-anchor";
@@ -47,6 +50,7 @@ type PageView = {
   canvas: HTMLCanvasElement;
   text: HTMLDivElement;
   viewport: PageViewport | null;
+  markup?: HTMLCanvasElement;
   task: RenderTask | null;
   textTask: TextLayer | null;
   rendered: boolean;
@@ -114,6 +118,7 @@ const TOOLBAR_ICONS: Record<string, string> = {
   width: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m8 10-2 2 2 2m8-4 2 2-2 2M6 12h12"/>',
   page: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 17h6"/>',
   highlight: '<path d="m9 13 6-9 5 4-7 8-4-3ZM9 13l-4 5 3 2 5-4M3 21h8"/>',
+  markup: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m7 16 3-1 6-6-2-2-6 6-1 3Z"/>',
   note: '<path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M12 12l8-8M16 3l5 5"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   clear: '<path d="m16 3 5 5-11 11H5l-3-3L16 3ZM8 10l6 6M10 21h11"/>',
@@ -225,6 +230,10 @@ class ZoteroStylePdfReader {
   private lastPointerType = "mouse";
   private selectionChangeTimer: number | null = null;
   private annotations: any[] = [];
+  private pageMarkupPrefix = "";
+  private pageMarkup = new Map<number, { history: MarkupHistory; size: ImageSize }>();
+  private closePageMarkup: (() => void) | null = null;
+  private openingPageMarkup = false;
   private anchor: SelectionAnchor | null = null;
   private textCache = new Map<number, string>();
   private searchResults: Array<{ page: number; count: number }> = [];
@@ -338,6 +347,7 @@ class ZoteroStylePdfReader {
           <div class="reader-tool-group reader-tool-center" role="group" aria-label="${i18next.t("reader:toolbar.annotationToolsAria")}">
             ${bibliography ? toolbarButton("tool-highlight", i18next.t("reader:toolbar.highlightText"), "highlight", "", 'class="reader-highlight-tool" aria-pressed="false"') : ""}
             ${bibliography ? toolbarButton("tool-note", i18next.t("reader:toolbar.addNote"), "note", "", 'aria-pressed="false"') : ""}
+            ${toolbarButton("page-markup", i18next.t("reader:pageMarkup.open"), "markup")}
             ${toolbarButton("copy-selection-toolbar", i18next.t("reader:toolbar.copySelection"), "copy")}
             ${this.workspace.onReference ? toolbarButton("add-context", i18next.t("reader:context.add"), "note") : ""}
             ${toolbarButton("tool-clear", i18next.t("reader:toolbar.clearSelection"), "clear")}
@@ -387,6 +397,7 @@ class ZoteroStylePdfReader {
           ${mobileActionButton("m-fit-width", i18next.t("reader:mobile.fitWidth"), "width")}
           ${bibliography ? mobileActionButton("m-highlight", i18next.t("reader:mobile.highlight"), "highlight") : ""}
           ${bibliography ? mobileActionButton("m-note", i18next.t("reader:mobile.note"), "note") : ""}
+          ${mobileActionButton("m-page-markup", i18next.t("reader:pageMarkup.open"), "markup")}
           ${mobileActionButton("m-search", i18next.t("reader:mobile.search"), "search")}
           ${mobileActionButton("m-theme", i18next.t("reader:mobile.theme"), "appearance")}
         </div>
@@ -843,6 +854,8 @@ class ZoteroStylePdfReader {
       this.setAnnotationTool(this.annotationTool === "note" ? "pointer" : "note");
       if (this.annotationTool === "note" && selected) this.addNote(selected);
     });
+    action("page-markup", () => void this.editPageMarkup());
+    action("m-page-markup", () => void this.editPageMarkup());
     action("copy-selection-toolbar", () => void this.copySelection());
     const addReference = () => {
       if (!this.anchor?.text) { toast.info(i18next.t("reader:toasts.selectTextToReference")); return; }
@@ -1201,6 +1214,11 @@ class ZoteroStylePdfReader {
     if (this.destroyed) return;
 
     this.pageCount = this.document.numPages;
+    const source = this.articleId === null
+      ? ["file", this.workspace.markupSource]
+      : ["article", this.articleId, this.attachmentKey];
+    this.pageMarkupPrefix = `autonomics.pdf.pageMarkup.${JSON.stringify([source, this.document.fingerprints])}:`;
+    this.loadPageMarkup();
     this.pageCountElement.textContent = `/ ${this.pageCount.toLocaleString()}`;
     this.pageNumberInput.max = String(this.pageCount);
     this.pageSlider.max = String(this.pageCount);
@@ -2036,6 +2054,7 @@ class ZoteroStylePdfReader {
       view.text.style.height = `${height}px`;
       this.cancelRender(view);
       view.viewport = null;
+      if (view.markup) view.markup.hidden = true;
       view.wrapper.querySelectorAll(".reader-annotation,.reader-highlight-note-indicator").forEach((node) => node.remove());
       view.text.replaceChildren();
       view.canvas.width = 0;
@@ -2064,6 +2083,124 @@ class ZoteroStylePdfReader {
     view.rendered = false;
     view.task = null;
     view.rendering = false;
+  }
+
+  private loadPageMarkup() {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(this.pageMarkupPrefix)) continue;
+        const page = Number(key.slice(this.pageMarkupPrefix.length));
+        if (!Number.isInteger(page) || page < 1 || page > this.pageCount) continue;
+        try {
+          const saved = JSON.parse(localStorage.getItem(key) ?? "null") as { size: ImageSize; marks: Mark[] } | null;
+          if (!saved || !Array.isArray(saved.marks) || !saved.marks.length ||
+            ![saved.size?.width, saved.size?.height].every(value => Number.isInteger(value) && value > 0 && value <= 1600)) continue;
+          this.pageMarkup.set(page, { size: saved.size, history: { before: [], marks: saved.marks, after: [] } });
+        } catch {
+          // A damaged page record should not block the remaining pages.
+        }
+      }
+    } catch {
+      toast.error(i18next.t("reader:pageMarkup.loadFailed"));
+    }
+  }
+
+  private savePageMarkup(page: number, size: ImageSize, marks: Mark[]) {
+    const key = this.pageMarkupPrefix + page;
+    try {
+      if (marks.length) localStorage.setItem(key, JSON.stringify({ size, marks }));
+      else localStorage.removeItem(key);
+    } catch {
+      toast.error(i18next.t("reader:pageMarkup.saveFailed"));
+    }
+  }
+
+  private async editPageMarkup() {
+    if (!this.document || this.destroyed || this.readingEnabled || this.readingLoading
+      || this.openingPageMarkup || this.closePageMarkup) return;
+    const page = this.currentPage;
+    const returnFocus = this.root.ownerDocument.activeElement;
+    this.openingPageMarkup = true;
+    try {
+      const proxy = await this.document.getPage(page);
+      if (this.destroyed) return;
+      // Use the PDF's native orientation so reopening the editor keeps the
+      // same drawing coordinates at any reader zoom or rotation.
+      const base = proxy.getViewport({ scale: 1 });
+      const viewport = proxy.getViewport({ scale: 1600 / Math.max(base.width, base.height) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const size = { width: canvas.width, height: canvas.height };
+      await proxy.render({
+        canvas, viewport,
+        transform: [size.width / viewport.width, 0, 0, size.height / viewport.height, 0, 0],
+      }).promise;
+      if (this.destroyed) return;
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png");
+      });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (this.destroyed || this.readingEnabled || this.readingLoading) return;
+
+      const initialHistory = this.pageMarkup.get(page)?.history;
+      const dispose = openPdfPageMarkupDialog({
+        bytes, page, history: initialHistory,
+        onChange: history => {
+          if (history === initialHistory || (!initialHistory && !history.marks.length
+            && !history.before.length && !history.after.length)) return;
+          if (history.marks.length || history.before.length || history.after.length) {
+            this.pageMarkup.set(page, { history, size });
+          } else {
+            this.pageMarkup.delete(page);
+          }
+          this.savePageMarkup(page, size, history.marks);
+          this.renderPageMarkup(page);
+        },
+        onClose: () => {
+          this.closePageMarkup?.();
+          if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
+        },
+      });
+      this.closePageMarkup = () => {
+        this.closePageMarkup = null;
+        dispose();
+      };
+    } catch (error) {
+      if (!this.destroyed) toast.error(i18next.t("reader:status.renderFailed", { error: String(error) }));
+    } finally {
+      this.openingPageMarkup = false;
+    }
+  }
+
+  private renderPageMarkup(page: number) {
+    const view = this.pageViews.get(page);
+    if (!view?.viewport) return;
+    const markup = this.pageMarkup.get(page);
+    if (!markup?.history.marks.length) {
+      view.markup?.remove();
+      view.markup = undefined;
+      return;
+    }
+    const { size, history } = markup;
+    if (!view.markup) {
+      view.markup = document.createElement("canvas");
+      view.markup.className = "reader-page-markup";
+      view.markup.setAttribute("aria-hidden", "true");
+      view.markup.width = size.width;
+      view.markup.height = size.height;
+      view.wrapper.append(view.markup);
+    }
+    const { viewport } = view;
+    const sideways = this.rotation % 180 !== 0;
+    view.markup.style.width = `${sideways ? viewport.height : viewport.width}px`;
+    view.markup.style.height = `${sideways ? viewport.width : viewport.height}px`;
+    view.markup.style.transform = `translate(-50%, -50%) rotate(${this.rotation}deg)`;
+    const ctx = view.markup.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, size.width, size.height);
+    drawMarks(ctx, history.marks, size);
+    view.markup.hidden = false;
   }
 
   private async renderPage(page: number) {
@@ -2112,6 +2249,7 @@ class ZoteroStylePdfReader {
       this.textSelection.register(view.text);
       view.rendered = true;
       this.renderPageAnnotations(page, view);
+      this.renderPageMarkup(page);
       view.wrapper.classList.remove("rendering");
       if (page === this.currentPage) {
         this.setStatus(i18next.t("reader:status.pageOf", { page: page.toLocaleString(), total: this.pageCount.toLocaleString() }));
@@ -2172,6 +2310,7 @@ class ZoteroStylePdfReader {
     releaseReaderSession(this.sessionToken);
     if (notify) this.workspace.onClosed?.();
     this.toolbarRevealCleanup?.();
+    this.closePageMarkup?.();
     this.alertDialog.destroy();
     this.noteComposer.destroy();
     if (this.readingSaveTimer !== null) clearTimeout(this.readingSaveTimer);

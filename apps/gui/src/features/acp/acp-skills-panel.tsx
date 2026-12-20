@@ -231,39 +231,6 @@ export function AcpSkillsPanel() {
 
   return (
     <div className="flex flex-col gap-5" data-testid="acp-skills-panel">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="relative min-w-0 w-full flex-1 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(0);
-            }}
-            placeholder={t("skills.searchPlaceholder")}
-            className="h-8 pl-8 text-xs"
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={loading || !hasAdoptableSkills}
-            onClick={() => setBulkAdoptionOpen(true)}>
-            <FolderInput className="size-3.5" />
-            {t("skills.adoption.bulk.action")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={loading}
-            onClick={() => void load(true)}
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            {t("harnesses.refresh")}
-          </Button>
-        </div>
-      </div>
-
       {/* Transactional Install Form */}
       <section className="space-y-3 rounded-xl border bg-card p-4 text-xs">
         <Tabs
@@ -397,58 +364,38 @@ export function AcpSkillsPanel() {
           }} />
       )}
 
-      {/* Managed Installs */}
-      {managedExternal.length > 0 && (
-        <section className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
-          <h4 className="font-medium">{t("skills.managedTitle", { count: managedExternal.length })}</h4>
-          <div className="space-y-1.5">
-            {managedExternal.map((entry) => {
-              const key = `${entry.name}:${entry.destination_identity}`;
-              return (
-                <div
-                  key={key}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{entry.name}</div>
-                    <div className="truncate font-mono text-[10px] text-muted-foreground">
-                      {entry.canonical_path}
-                    </div>
-                  </div>
-                  {entry.source && "adopted" in entry.source ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setManagedSelection({
-                        name: entry.name,
-                        target: { kind: "managed", name: entry.name },
-                        installedProviders: entry.placements.map(placement => placement.provider),
-                      })}
-                    >
-                      <Link2 className="size-3" />
-                      {t("skills.adoption.manageLinks")}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={removingKey === key}
-                      onClick={() => void handleUninstall(entry)}
-                    >
-                      <Trash2 className="size-3 text-destructive" />
-                      {t("skills.uninstall")}
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       <section className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="relative min-w-0 flex-1 basis-48 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(0);
+              }}
+              placeholder={t("skills.searchPlaceholder")}
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={loading || !hasAdoptableSkills}
+              onClick={() => setBulkAdoptionOpen(true)}>
+              <FolderInput className="size-3.5" />
+              {t("skills.adoption.bulk.action")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void load(true)}
+            >
+              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+              {t("harnesses.refresh")}
+            </Button>
+          </div>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{t("skills.resultsCount", { count: rows.length })}</span>
           <span>{t("skills.rootsScanned", { count: result?.sources.length ?? 0 })}</span>
@@ -549,6 +496,57 @@ export function AcpSkillsPanel() {
           </nav>
         )}
       </section>
+
+      {/* Managed Installs */}
+      {managedExternal.length > 0 && (
+        <section className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
+          <h4 className="font-medium">{t("skills.managedTitle", { count: managedExternal.length })}</h4>
+          <div className="space-y-1.5">
+            {managedExternal.map((entry) => {
+              const key = `${entry.name}:${entry.destination_identity}`;
+              return (
+                <div
+                  key={key}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{entry.name}</div>
+                    <div className="truncate font-mono text-[10px] text-muted-foreground">
+                      {entry.canonical_path}
+                    </div>
+                  </div>
+                  {entry.source && "adopted" in entry.source ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setManagedSelection({
+                        name: entry.name,
+                        target: { kind: "managed", name: entry.name },
+                        installedProviders: entry.placements.map(placement => placement.provider),
+                      })}
+                    >
+                      <Link2 className="size-3" />
+                      {t("skills.adoption.manageLinks")}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={removingKey === key}
+                      onClick={() => void handleUninstall(entry)}
+                    >
+                      <Trash2 className="size-3 text-destructive" />
+                      {t("skills.uninstall")}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

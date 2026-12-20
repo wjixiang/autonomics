@@ -49,6 +49,16 @@ try {
    const data=new DataTransfer();data.items.add(new File([bytes],'截图.png',{type:'image/png'}));
    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
  },png);
+ await input.evaluate(el => {
+   const data = new DataTransfer();
+   data.items.add(new File([new Uint8Array(1300001)], 'large.png', { type: 'image/png' }));
+   el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+ });
+ const tooLarge = '图片过大，请缩小图片后重试';
+ const errorToast = page.locator('[data-sonner-toast][data-type="error"]').filter({ hasText: tooLarge });
+ await errorToast.waitFor();
+ assert.equal(await page.locator('.agent-composer-card').getByText(tooLarge).count(), 0);
+ await errorToast.waitFor({ state: 'detached', timeout: 10000 });
  await paste();
  const chip = page.getByRole('button', { name: '截图.png', exact: true });
  const send = () => page.getByRole('button', { name: '发送', exact: true }).click();
