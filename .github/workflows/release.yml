@@ -27,7 +27,7 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             rustflags: -C target-cpu=generic -C linker-features=-lld
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             # ring relies on the Apple Silicon target's default CPU features;
             # target-cpu=generic drops them and trips its const assertions.
@@ -136,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
