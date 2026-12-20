@@ -63,6 +63,15 @@
   "browser": {
     "addressPlaceholder": "搜索或输入网址",
     "reload": "刷新",
+    "hardReload": "强制刷新",
+    "find": "在网页中查找",
+    "findCount": "第 {{active}} 项，共 {{count}} 项",
+    "previousMatch": "上一项",
+    "nextMatch": "下一项",
+    "closeFind": "关闭查找",
+    "zoomOut": "缩小",
+    "resetZoom": "重置缩放（{{zoom}}%）",
+    "zoomIn": "放大",
     "stopLoading": "停止加载",
     "newTab": "新建浏览器标签页"
   },

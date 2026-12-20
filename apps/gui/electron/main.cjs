@@ -181,6 +181,8 @@ app.whenReady().then(async () => {
     canGoForward: false,
     error: "",
     sharedAgent: null,
+    findResult: null,
+    zoom: 100,
   });
   const validTabId = (tabId) => typeof tabId === "string" && tabId.length > 0 && tabId.length <= 256;
   const MAX_FAVICON_BYTES = 128 * 1024;
@@ -244,6 +246,8 @@ app.whenReady().then(async () => {
       canGoForward: tab.page.navigationHistory.canGoForward(),
       error: tab.error,
       sharedAgent: agentBrowser?.tabId === tab.id ? agentBrowser.agent : null,
+      findResult: tab.findResult,
+      zoom: Math.round(tab.page.getZoomFactor() * 100),
     };
   }
 
@@ -272,6 +276,13 @@ app.whenReady().then(async () => {
     return captureBrowserSelection(tab.page, frame, point).catch(() => null);
   }
 
+  function stopFind(tab) {
+    if (tab.findRequestId === null) return;
+    tab.findRequestId = null;
+    tab.findResult = null;
+    tab.page.stopFindInPage("clearSelection");
+  }
+
   function ensureTab(tabId) {
     const existing = tabs.get(tabId);
     if (existing && !existing.destroyed && !existing.page.isDestroyed()) return existing;
@@ -281,7 +292,11 @@ app.whenReady().then(async () => {
     view.setVisible(false);
     window.contentView.addChildView(view);
     const page = view.webContents;
-    const tab = { id: tabId, view, page, favicon: "", faviconSeq: 0, error: "", pendingLoad: undefined, destroyed: false };
+    page.setZoomMode("isolated");
+    const tab = {
+      id: tabId, view, page, favicon: "", faviconSeq: 0, error: "",
+      pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null,
+    };
     tabs.set(tabId, tab);
 
     page.setWindowOpenHandler(({ url, disposition }) => {
@@ -301,8 +316,17 @@ app.whenReady().then(async () => {
     for (const name of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"]) {
       page.on(name, () => publish(tab));
     }
-    page.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
-      if (!isMainFrame || isInPlace) return;
+    page.on("found-in-page", (_event, result) => {
+      if (result.requestId !== tab.findRequestId || !result.finalUpdate) return;
+      tab.findResult = { matches: result.matches, activeMatch: result.activeMatchOrdinal };
+      publish(tab);
+    });
+    page.on("did-start-navigation", ({ isSameDocument, isMainFrame }) => {
+      if (!isMainFrame || isSameDocument) return;
+      if (tab.findRequestId !== null) {
+        stopFind(tab);
+        publish(tab);
+      }
       tab.faviconSeq += 1;
       if (tab.favicon) {
         tab.favicon = "";
@@ -329,9 +353,20 @@ app.whenReady().then(async () => {
       publish(tab);
     });
     page.on("before-input-event", (event, input) => {
-      if (input.type !== "keyDown" || input.alt || input.shift) return;
+      if (input.type !== "keyDown" || input.alt) return;
       const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
-      if (mod && input.key.toLowerCase() === "t") {
+      if (!mod) return;
+      const key = input.key.toLowerCase();
+      if (!input.shift && key === "f" && tab.view.getVisible()) {
+        event.preventDefault();
+        if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+          shellContents.focus();
+          shellContents.send("browser:open-find", tab.id);
+        }
+      } else if (input.shift && key === "r" && allowedPage(page.getURL())) {
+        event.preventDefault();
+        page.reloadIgnoringCache();
+      } else if (!input.shift && key === "t") {
         event.preventDefault();
         if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
           shellContents.send("browser:open", { tabId: randomUUID(), activate: true, sourceTabId: tab.id });
@@ -429,7 +464,10 @@ app.whenReady().then(async () => {
   }
   shellContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
-      for (const tab of tabs.values()) tab.view.setVisible(false);
+      for (const tab of tabs.values()) {
+        tab.view.setVisible(false);
+        if (!tab.page.isDestroyed()) stopFind(tab);
+      }
       if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
     }
   });
@@ -470,9 +508,33 @@ app.whenReady().then(async () => {
       await closeTab(tabId);
       return emptyBrowserState();
     }
+    if (action === "find-stop") {
+      const tab = tabs.get(tabId);
+      if (tab && !tab.page.isDestroyed()) stopFind(tab);
+      return tabState(tab);
+    }
     const tab = ensureTab(tabId);
     const page = tab.page;
-    if (action === "share") {
+    if (action === "find" || action === "find-next" || action === "find-previous") {
+      if (typeof address !== "string" || address.length === 0 || address.length > 512) {
+        throw new Error("Invalid browser search text");
+      }
+      if (allowedPage(page.getURL()) && !page.isLoadingMainFrame()) {
+        // Electron uses findNext: true to start a search session.
+        const start = action === "find" || tab.findRequestId === null;
+        if (start) tab.findResult = null;
+        tab.findRequestId = page.findInPage(address, { findNext: start, forward: action !== "find-previous" });
+      }
+    } else if (action === "zoom-in" || action === "zoom-out" || action === "zoom-reset") {
+      if (allowedPage(page.getURL())) {
+        const zoom = Math.round(page.getZoomFactor() * 100);
+        const next = action === "zoom-reset" ? 100 : zoom + (action === "zoom-in" ? 10 : -10);
+        page.setZoomFactor(Math.max(25, Math.min(500, next)) / 100);
+        publish(tab);
+      }
+    } else if (action === "hard-reload" && allowedPage(page.getURL())) {
+      page.reloadIgnoringCache();
+    } else if (action === "share") {
       if (address !== null && !allowedPage(page.getURL())) throw new Error("Open a page before sharing.");
       const previousTabId = agentBrowser?.tabId ?? null;
       await agentBrowser.share(address, address === null ? null : tabId);

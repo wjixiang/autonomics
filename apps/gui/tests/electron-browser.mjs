@@ -65,7 +65,9 @@ const gateway = await serve(async (request, response) => {
   }
 });
 const inlineIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2322c55e'/%3E%3C/svg%3E";
+let hardReloadRequests = 0;
 const fixture = await serve((request, response) => {
+  if (request.url === "/" && request.headers["cache-control"] === "no-cache") hardReloadRequests++;
   if (request.url === "/slow") return;
   if (request.url === "/favicon.svg") {
     response.writeHead(200, { "Content-Type": "image/svg+xml" });
@@ -84,7 +86,7 @@ const fixture = await serve((request, response) => {
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
   };
   response.end(pages[request.url]
-    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a>');
+    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p>');
 });
 
 let app;
@@ -128,7 +130,7 @@ try {
   assert.ok(initialResources.includes(`/${manifest["index.html"].file}`));
   for (const source of [
     "src/components/editor/monaco-text-editor.tsx",
-    "src/features/reader/pdf-preview.tsx",
+    "src/features/reader/embedded-pdf-reader.tsx",
     "src/features/reader/pdf-reader.ts",
     "src/features/wiki/excalidraw-cell.tsx",
   ]) {
@@ -293,7 +295,56 @@ try {
   await shell.getByRole("tab", { name: "First fixture", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
 
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    contents.focus();
+    contents.sendInputEvent({
+      type: "keyDown", keyCode: "F", modifiers: [process.platform === "darwin" ? "meta" : "control"],
+    });
+  });
+  const find = browserRegion.getByRole("searchbox", { name: "Find in page" });
+  await find.fill("needle");
+  await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
+  await find.press("Enter");
+  await browserRegion.getByText("2 of 2", { exact: true }).waitFor();
+  await browserRegion.getByRole("button", { name: "Previous match" }).click();
+  await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
+  await find.fill("absent from this page");
+  await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
+  await find.press("Escape");
+  await find.waitFor({ state: "detached" });
+  await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
+  await find.fill("needle");
+  await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
+  await secondTab.click();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
+  await find.fill("needle");
+  await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
+  await firstTab.click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await find.waitFor({ state: "detached" });
+
+  await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const resetZoom = browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true });
+  await resetZoom.waitFor();
+  const guestZoom = () => app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents.getZoomFactor());
+  assert.equal(await guestZoom(), 1.1);
+  await secondTab.click();
+  await browserRegion.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
+  await firstTab.click();
+  await resetZoom.click();
+  await browserRegion.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await browserRegion.getByRole("button", { name: "Reset zoom (90%)", exact: true }).click();
+  assert.equal(await guestZoom(), 1);
+
   const reload = shell.getByRole("button", { name: "Reload", exact: true });
+  const previousHardReloads = hardReloadRequests;
+  await browserRegion.getByRole("button", { name: "Hard reload", exact: true }).click();
+  await shell.waitForFunction(() => document.querySelector('button[aria-label="Reload"]')?.disabled === false);
+  assert.equal(hardReloadRequests, previousHardReloads + 1);
+
   const reloadBounds = await reload.boundingBox();
   const address = shell.getByRole("textbox", { name: "Address" });
   await address.fill(fixture.origin + "/slow");
@@ -413,7 +464,7 @@ try {
   await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
-  console.log("Electron browser: multi-tab opening, selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
+  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
 } finally {
   await app?.close();
   gateway.server.close();

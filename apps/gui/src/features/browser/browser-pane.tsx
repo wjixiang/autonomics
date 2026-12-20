@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, LoaderCircle, Plus, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, RotateCw, Search, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
 import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
@@ -15,6 +15,8 @@ export type BrowserState = {
   canGoForward: boolean;
   error: string;
   sharedAgent: string | null;
+  findResult: { matches: number; activeMatch: number } | null;
+  zoom: number;
 };
 
 export type BrowserOpenRequest = {
@@ -25,7 +27,9 @@ export type BrowserOpenRequest = {
 };
 
 type Bounds = { x: number; y: number; width: number; height: number };
-type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" | "share" | "close";
+type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" | "share" | "close"
+  | "hard-reload" | "find" | "find-next" | "find-previous" | "find-stop"
+  | "zoom-in" | "zoom-out" | "zoom-reset";
 type PagePoint = { selector: string; childNodeIndex: number | null; offset: number };
 type PageSelection = {
   text: string;
@@ -47,6 +51,7 @@ declare global {
       subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
       selection(tabId: string): Promise<PageSelection | null>;
       onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
+      onOpenFind(listener: (tabId: string) => void): () => void;
       onSelectionOpened(listener: (tabId: string, selection: PageSelection) => void): () => void;
     };
   }
@@ -70,7 +75,14 @@ export function BrowserPane({
   const [address, setAddress] = useState(initialUrl);
   const [commandError, setCommandError] = useState("");
   const [selectionPreview, setSelectionPreview] = useState<{ url: string; src: string } | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const findInput = useRef<HTMLInputElement>(null);
+  const findButton = useRef<HTMLButtonElement>(null);
   const url = state?.url;
+  const loading = state?.loading ?? false;
+  const findReady = Boolean(url) && !loading;
+  const zoom = state?.zoom ?? 100;
 
   const openPageSelection = useCallback((selection: PageSelection) => {
     const owner = viewport.current;
@@ -164,25 +176,63 @@ export function BrowserPane({
     };
   }, [bridge, tabId, url]);
 
-  function run(action: Action, target?: string | null) {
+  const run = useCallback((action: Action, target?: string | null) => {
     setCommandError("");
     void bridge?.command(tabId, action, target).then(setState, (error: Error) => setCommandError(error.message));
+  }, [bridge, tabId]);
+
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+    findInput.current?.select();
+  }, []);
+
+  useEffect(() => bridge?.onOpenFind(incomingTabId => {
+    if (incomingTabId === tabId) openFind();
+  }), [bridge, openFind, tabId]);
+
+  useEffect(() => {
+    if (findOpen && findReady && query) run("find", query);
+  }, [findOpen, findReady, query, run, url]);
+
+  useEffect(() => () => {
+    void bridge?.command(tabId, "find-stop").catch(() => {});
+  }, [bridge, tabId]);
+
+  function closeFind() {
+    setFindOpen(false);
+    setQuery("");
+    run("find-stop");
+    findButton.current?.focus();
   }
 
   if (!bridge) return <p className="p-4 text-sm">The browser preview is available in the Electron desktop shell.</p>;
 
   const error = state?.error || commandError;
-  const loading = state?.loading ?? false;
   const loadButtonLabel = t(loading ? "browser.stopLoading" : "browser.reload");
+  const findResult = state?.findResult;
   return (
     <section
       className="flex h-full min-h-0 flex-col bg-background"
       aria-label="Browser"
       data-browser-tab-id={tabId}
       onKeyDown={(event) => {
-        if (onNewTab && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "t") {
+        if (findOpen && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeFind();
+          return;
+        }
+        if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+        const key = event.key.toLowerCase();
+        if (!event.shiftKey && key === "t" && onNewTab) {
           event.preventDefault();
           onNewTab();
+        } else if (!event.shiftKey && key === "f" && url) {
+          event.preventDefault();
+          openFind();
+        } else if (event.shiftKey && key === "r" && url) {
+          event.preventDefault();
+          run("hard-reload");
         }
       }}
     >
@@ -206,8 +256,28 @@ export function BrowserPane({
             </>
           ) : <RotateCw aria-hidden size={16} />}
         </button>
+        <button type="button" aria-label={t("browser.hardReload")} title={t("browser.hardReload")}
+          disabled={!url || loading} onClick={() => run("hard-reload")} className="p-1 disabled:opacity-40">
+          <Zap aria-hidden size={15} />
+        </button>
         <input aria-label="Address" autoFocus value={address} onChange={(event) => setAddress(event.target.value)}
           placeholder={t("browser.addressPlaceholder")} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm" />
+        <button type="button" ref={findButton} aria-label={t("browser.find")} title={t("browser.find")}
+          aria-expanded={findOpen} disabled={!url} onClick={findOpen ? closeFind : openFind} className="p-1 disabled:opacity-40">
+          <Search aria-hidden size={16} />
+        </button>
+        <button type="button" aria-label={t("browser.zoomOut")} title={t("browser.zoomOut")}
+          disabled={!url || zoom <= 25} onClick={() => run("zoom-out")} className="p-1 disabled:opacity-40">
+          <Minus aria-hidden size={14} />
+        </button>
+        <button type="button" aria-label={t("browser.resetZoom", { zoom })} title={t("browser.resetZoom", { zoom })}
+          disabled={!url} onClick={() => run("zoom-reset")} className="shrink-0 text-xs tabular-nums disabled:opacity-40">
+          {zoom}%
+        </button>
+        <button type="button" aria-label={t("browser.zoomIn")} title={t("browser.zoomIn")}
+          disabled={!url || zoom >= 500} onClick={() => run("zoom-in")} className="p-1 disabled:opacity-40">
+          <Plus aria-hidden size={14} />
+        </button>
         {onNewTab && (
           <button
             type="button"
@@ -220,6 +290,35 @@ export function BrowserPane({
           </button>
         )}
       </form>
+      {findOpen && (
+        <div role="search" aria-label={t("browser.find")} className="flex items-center gap-2 border-b px-2 py-1">
+          <input ref={findInput} type="search" autoFocus aria-label={t("browser.find")} placeholder={t("browser.find")}
+            maxLength={512} value={query} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              if (!event.target.value) run("find-stop");
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (findReady && query) run(event.shiftKey ? "find-previous" : "find-next", query);
+            }} />
+          <output aria-live="polite" className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            {query && findReady && findResult && t("browser.findCount", { active: Math.max(0, findResult.activeMatch), count: findResult.matches })}
+          </output>
+          <button type="button" aria-label={t("browser.previousMatch")} title={t("browser.previousMatch")}
+            disabled={!findReady || !findResult?.matches} onClick={() => run("find-previous", query)} className="p-1 disabled:opacity-40">
+            <ChevronUp aria-hidden size={16} />
+          </button>
+          <button type="button" aria-label={t("browser.nextMatch")} title={t("browser.nextMatch")}
+            disabled={!findReady || !findResult?.matches} onClick={() => run("find-next", query)} className="p-1 disabled:opacity-40">
+            <ChevronDown aria-hidden size={16} />
+          </button>
+          <button type="button" aria-label={t("browser.closeFind")} title={t("browser.closeFind")} onClick={closeFind} className="p-1">
+            <X aria-hidden size={16} />
+          </button>
+        </div>
+      )}
       {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{error}</p>}
       <div ref={viewport} className="group relative min-h-0 flex-1 overflow-hidden" aria-label={state?.title || "Web page"}>
         {selectionPreview?.url === url && selectionPreview && <img

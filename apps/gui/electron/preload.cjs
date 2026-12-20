@@ -4,6 +4,11 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
   setBounds: (tabId, bounds) => ipcRenderer.send("browser:bounds", tabId, bounds),
   setTheme: (mode) => ipcRenderer.send("browser:theme", mode),
   command: (tabId, action, address) => ipcRenderer.invoke("browser:command", tabId, action, address),
+  onOpenFind: (listener) => {
+    const receive = (_event, tabId) => listener(tabId);
+    ipcRenderer.on("browser:open-find", receive);
+    return () => ipcRenderer.removeListener("browser:open-find", receive);
+  },
   selection: (tabId) => ipcRenderer.invoke("browser:selection", tabId),
   onOpen: (listener) => {
     const receive = (_event, request) => listener(request);

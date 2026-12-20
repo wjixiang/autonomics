@@ -63,6 +63,15 @@
   "browser": {
     "addressPlaceholder": "Search or enter an address",
     "reload": "Reload",
+    "hardReload": "Hard reload",
+    "find": "Find in page",
+    "findCount": "{{active}} of {{count}}",
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "closeFind": "Close find",
+    "zoomOut": "Zoom out",
+    "resetZoom": "Reset zoom ({{zoom}}%)",
+    "zoomIn": "Zoom in",
     "stopLoading": "Stop loading",
     "newTab": "New browser tab"
   },
