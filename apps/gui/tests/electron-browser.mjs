@@ -792,7 +792,13 @@ try {
   });
   assert.equal(snapshotDuringEmulation.status, 200, await snapshotDuringEmulation.text());
   assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
-  await visibleGuest('window.open("/memory-other", "_blank"); true');
+  await restoredBrowser.getByRole("button", { name: "New browser tab", exact: true }).click();
+  await restoredBrowser.waitFor({ state: "detached" });
+  const foregroundBrowser = restored.locator('section[aria-label="Browser"]');
+  await foregroundBrowser.getByLabel("First fixture").waitFor();
+  const foregroundAddress = foregroundBrowser.getByRole("textbox", { name: "Address" });
+  await foregroundAddress.fill(fixture.origin + "/memory-other");
+  await foregroundAddress.press("Enter");
   await foreground.waitFor();
   const awaitDiscard = (id, timeout) => app.evaluate(async ({ webContents }, { id, timeout }) => {
     const end = Date.now() + timeout;

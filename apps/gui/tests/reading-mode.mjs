@@ -232,15 +232,23 @@ try {
   await page.locator('[data-action=reading-mode]').click();
   await reading();
   assert.equal(structureRequests, 1);
-  await page.locator('[data-input=page]').fill('2');
-  await page.locator('[data-input=page]').dispatchEvent('change');
-  await page.waitForTimeout(350);
-  assert.equal(await page.locator('[data-input=page]').inputValue(), '2');
+  // Leave enough vertical scroll range to place the second source page near
+  // the center even when the runner resolves different fallback fonts.
+  await page.setViewportSize({ width: 1400, height: 540 });
+  await page.locator('[data-input=page]').evaluate(input => {
+    input.value = '2';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(() => {
+    const saved = JSON.parse(localStorage.getItem('autonomics.pdf.readingLocation.reading-test') ?? 'null');
+    return document.querySelector('[data-input=page]').value === '2' && saved?.page === 2 && saved.anchor;
+  });
   await page.evaluate(() => window.reader.close());
   await open();
   await reading();
-  assert.equal(await page.locator('[data-input=page]').inputValue(), '2');
+  await page.waitForFunction(() => document.querySelector('[data-input=page]').value === '2');
   assert.equal(await page.locator('.reader-reflow-article').evaluate(element => getComputedStyle(element).fontSize), '18px');
+  await page.setViewportSize({ width: 1400, height: 1000 });
   // A failed conversion leaves the original PDF usable, and a later retry works.
   await page.evaluate(() => { window.reader.close(); localStorage.removeItem('autonomics.pdf.readingLocation.reading-test'); });
   fail = true;
@@ -272,6 +280,7 @@ try {
   await page.locator('[data-action=tool-note]').click();
   const notePoint = await page.evaluate(() => {
     const span = document.querySelector('.reader-reflow-article [data-ref-path="1"] [data-text-index="0"]');
+    span.scrollIntoView({ block: 'center' });
     const range = document.createRange(); range.setStart(span.firstChild, 8); range.setEnd(span.firstChild, 9);
     const rect = range.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   });
