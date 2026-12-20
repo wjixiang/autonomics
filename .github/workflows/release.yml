@@ -98,6 +98,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/release/autonomics${{ runner.os == 'Windows' && '.exe' || '' }}
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: autonomics-${{ matrix.target }}
+          path: |
+            dist/autonomics-${{ matrix.target }}.*
+            dist/autonomics-desktop-${{ matrix.target }}.*
+          if-no-files-found: error
       - name: Smoke-test the Windows gateway
         if: runner.os == 'Windows'
         shell: pwsh
@@ -111,6 +118,7 @@ jobs:
           Remove-Item Env:AUTONOMICS_HTTP_API_ADDR
           & $binary config set runtime.gateway.bind_addr $address
           if ($LASTEXITCODE -ne 0) { throw 'Could not set the Windows gateway address.' }
+          $passed = $false
           try {
             & $binary serve
             if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not start.' }
@@ -119,19 +127,11 @@ jobs:
             }
             & $binary serve restart
             if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not restart.' }
-            & $binary serve stop
-            if ($LASTEXITCODE -ne 0) { throw 'The Windows gateway did not stop.' }
+            $passed = $true
           } finally {
-            & $binary serve status | Out-Null
-            if ($LASTEXITCODE -eq 0) { & $binary serve stop }
+            & $binary serve stop
+            if ($passed -and $LASTEXITCODE -ne 0) { throw 'The Windows gateway did not stop.' }
           }
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: autonomics-${{ matrix.target }}
-          path: |
-            dist/autonomics-${{ matrix.target }}.*
-            dist/autonomics-desktop-${{ matrix.target }}.*
-          if-no-files-found: error
 
   executor:
     name: Linux remote executor
