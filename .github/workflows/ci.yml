@@ -131,4 +131,13 @@ jobs:
       - run: npm --prefix apps/gui run test:bib-workflow
       - run: npm --prefix apps/gui run test:bib-discovery
       - run: npm --prefix apps/gui run build:gateway
-      - run: xvfb-run -a npm --prefix apps/gui run test:electron
+      - name: Configure the Electron sandbox on Ubuntu
+        run: |
+          node apps/gui/node_modules/electron/install.js
+          sandbox=apps/gui/node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+      - name: Run Electron browser regression
+        env:
+          DEBUG: 'pw:browser*'
+        run: xvfb-run -a npm --prefix apps/gui run test:electron
