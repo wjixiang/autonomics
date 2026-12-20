@@ -26,7 +26,22 @@
 
 ## Quick start
 
-To run the workbench shown above, build `main` from source. Install Git, rustup, a C/C++ toolchain and Node.js 24 with npm. The repository pins [Rust 1.96.0](rust-toolchain.toml).
+Install the prebuilt workbench on Ubuntu 24.04 or a compatible Linux x86_64 system, or on an Apple Silicon Mac.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+autonomics serve
+```
+
+Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/.autonomics/gateway.token`. You can import papers, annotate PDFs and write wiki entries without an agent.
+
+The gateway runs in the background. Use `autonomics serve status` to check its address and `autonomics serve stop` to shut it down. The [installer](scripts/install.sh) checks the release archive against `SHA256SUMS` and defaults to `~/.local/bin`. Set `AUTONOMICS_INSTALL_DIR` to use another directory.
+
+<details>
+<summary>Build from source</summary>
+
+Install Git, rustup, a C/C++ toolchain and Node.js 24 with npm. The repository pins [Rust 1.96.0](rust-toolchain.toml).
 
 ```bash
 git clone https://github.com/wjixiang/autonomics.git
@@ -38,25 +53,19 @@ export PATH="$PWD/target/debug:$PATH"
 autonomics serve
 ```
 
-Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/.autonomics/gateway.token`. You can import papers, annotate PDFs and write wiki entries without an agent.
-
-The gateway runs in the background. Use `autonomics serve status` to check its address and `autonomics serve stop` to shut it down. Run `npm --prefix apps/gui run desktop` to open the same workspace in the [Electron app](apps/gui/README.md).
-
-<details>
-<summary>Prebuilt alpha for Linux x86_64 and Apple Silicon Macs</summary>
-
-The [published alpha](https://github.com/wjixiang/autonomics/releases/tag/v0.0.1-alpha.1) predates the ACP workflow shown here. It uses `autonomics run --name`. Follow the [alpha guide](https://github.com/wjixiang/autonomics/blob/v0.0.1-alpha.1/README.md) for setup and commands.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh \
-  | AUTONOMICS_REPO=wjixiang/autonomics AUTONOMICS_VERSION=v0.0.1-alpha.1 bash
-export PATH="$HOME/.local/bin:$PATH"
-autonomics --help
-```
-
-The [installer](scripts/install.sh) verifies the archive against `SHA256SUMS` and writes to `~/.local/bin`. Set `AUTONOMICS_INSTALL_DIR` to choose another directory.
+Run `npm --prefix apps/gui run desktop` to open the same workspace in the [Electron app](apps/gui/README.md).
 
 </details>
+
+## Update a prebuilt installation
+
+Run the installer with `--update` to install the latest published release over the existing binary. Use the same `AUTONOMICS_INSTALL_DIR` you used at installation. On Linux, use Ubuntu 24.04 or a compatible distribution.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --update
+```
+
+Set `AUTONOMICS_VERSION` on the `bash` side of the pipe to install a specific release tag. After updating a running workbench, finish active tasks and run `autonomics serve restart` on versions that support the gateway. The installer only writes to the installation directory.
 
 ## Demo
 

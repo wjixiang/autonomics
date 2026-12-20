@@ -26,7 +26,22 @@
 
 ## 快速开始
 
-从 `main` 分支构建即可使用上图中的工作台。请先安装 Git、rustup、C/C++ 编译工具链，以及带 npm 的 Node.js 24。仓库指定了 [Rust 1.96.0](rust-toolchain.toml)。
+预编译工作台支持 Ubuntu 24.04 或兼容的 Linux x86_64 发行版，以及搭载 Apple 芯片的 Mac。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+autonomics serve
+```
+
+打开[本地工作台](http://127.0.0.1:8765/)，使用 `~/.autonomics/gateway.token` 中的令牌登录。导入文献、标注 PDF 和编写 Wiki 词条都不需要接入智能体。
+
+网关在后台运行。执行 `autonomics serve status` 查看地址，执行 `autonomics serve stop` 停止网关。[安装脚本](scripts/install.sh) 使用 `SHA256SUMS` 校验归档，默认安装到 `~/.local/bin`。可通过 `AUTONOMICS_INSTALL_DIR` 指定其他目录。
+
+<details>
+<summary>从源码构建</summary>
+
+请先安装 Git、rustup、C/C++ 编译工具链，以及带 npm 的 Node.js 24。仓库指定了 [Rust 1.96.0](rust-toolchain.toml)。
 
 ```bash
 git clone https://github.com/wjixiang/autonomics.git
@@ -38,25 +53,19 @@ export PATH="$PWD/target/debug:$PATH"
 autonomics serve
 ```
 
-打开[本地工作台](http://127.0.0.1:8765/)，使用 `~/.autonomics/gateway.token` 中的令牌登录。导入文献、标注 PDF 和编写 Wiki 词条都不需要接入智能体。
-
-网关在后台运行。执行 `autonomics serve status` 查看地址，执行 `autonomics serve stop` 停止网关。运行 `npm --prefix apps/gui run desktop` 即可在 [Electron 桌面端](apps/gui/README.md)打开同一个工作台。
-
-<details>
-<summary>安装预编译 Alpha 版（Linux x86_64 或搭载 Apple 芯片的 Mac）</summary>
-
-[已发布的 Alpha 版](https://github.com/wjixiang/autonomics/releases/tag/v0.0.1-alpha.1) 早于本文演示的 ACP 工作流，使用 `autonomics run --name`。初始化步骤和命令见 [Alpha 版说明](https://github.com/wjixiang/autonomics/blob/v0.0.1-alpha.1/README_zh.md)。
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh \
-  | AUTONOMICS_REPO=wjixiang/autonomics AUTONOMICS_VERSION=v0.0.1-alpha.1 bash
-export PATH="$HOME/.local/bin:$PATH"
-autonomics --help
-```
-
-[安装脚本](scripts/install.sh) 使用 `SHA256SUMS` 校验归档，默认安装到 `~/.local/bin`。可通过 `AUTONOMICS_INSTALL_DIR` 指定其他目录。
+运行 `npm --prefix apps/gui run desktop` 即可在 [Electron 桌面端](apps/gui/README.md)打开同一个工作台。
 
 </details>
+
+## 更新预编译版
+
+已安装预编译版的用户可以用 `--update` 安装最新发布版。若首次安装时指定了 `AUTONOMICS_INSTALL_DIR`，更新时请使用同一个目录。Linux 用户请使用 Ubuntu 24.04 或兼容发行版。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --update
+```
+
+如需安装指定发布标签，在管道的 `bash` 一侧设置 `AUTONOMICS_VERSION`。如果工作台正在运行，请等当前任务结束，再在支持网关的版本上执行 `autonomics serve restart`。安装器只写入安装目录。
 
 ## Demo
 
