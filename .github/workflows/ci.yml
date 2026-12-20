@@ -105,6 +105,9 @@ jobs:
   reader:
     name: Zotero structured extraction and PDF reader
     runs-on: ubuntu-latest
+    env:
+      # Browser test harnesses look for the Vite origin in its startup output.
+      NO_COLOR: '1'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0

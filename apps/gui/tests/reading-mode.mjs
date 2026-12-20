@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { stripVTControlCharacters } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { extractPDF } from '../../../tools/zotero-extractor/extract.mjs';
 import { PDFPositionMapper } from '../src/vendor/zotero-sdt.generated.js';
@@ -18,7 +19,7 @@ let browser;
 try {
   for (let attempt = 0; ; attempt++) {
     if (server.exitCode !== null || attempt > 100) throw new Error(`Vite failed: ${output}`);
-    const address = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    const address = stripVTControlCharacters(output).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     if (address) { origin = address; break; }
     await new Promise(resolve => setTimeout(resolve, 50));
   }

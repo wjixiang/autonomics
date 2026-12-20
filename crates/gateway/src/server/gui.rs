@@ -9,12 +9,15 @@ use axum::{
 const GUI_INDEX: &str = include_str!("../../gui-dist/index.html");
 const GUI_MANIFEST: &str = include_str!("../../gui-dist/manifest.webmanifest");
 
-// Generated next to the copied bundle by `npm run build:gateway`.
-#[path = "../../gui-dist/gui-assets.rs"]
-mod assets;
+// The bundle build generates these tables. Inline modules let rustfmt inspect
+// this source on a clean checkout before the bundle exists.
+mod assets {
+    include!("../../gui-dist/gui-assets.rs");
+}
 
-#[path = "../../gui-dist/gui-fonts.rs"]
-mod fonts;
+mod fonts {
+    include!("../../gui-dist/gui-fonts.rs");
+}
 
 /// The browser frontend.
 ///
