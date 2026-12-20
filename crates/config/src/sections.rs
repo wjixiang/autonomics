@@ -390,8 +390,8 @@ impl Section for WikiPreferencesConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeMcpConfig {
-    /// Access tier for direct `/mcp` callers: `"read_only"` (default),
-    /// `"curate"` (reversible/versioned writes + soft delete), or `"full"`
+    /// Access tier for direct `/mcp` callers: `"read_only"`,
+    /// `"curate"` (default, reversible/versioned writes + soft delete), or `"full"`
     /// (includes permanent purge / erase).
     pub access_mode: String,
     /// Allow Wiki curation/maintenance write tools when the caller's access
@@ -408,7 +408,7 @@ pub struct RuntimeMcpConfig {
 impl Default for RuntimeMcpConfig {
     fn default() -> Self {
         Self {
-            access_mode: "read_only".to_string(),
+            access_mode: "curate".to_string(),
             enable_wiki_write: true,
             enable_bib_write: true,
             max_body_mb: 64,
@@ -861,6 +861,7 @@ mod tests {
     fn runtime_mcp_defaults_and_validation() {
         let _guard = env_lock();
         let r = resolve::<RuntimeMcpConfig>(None, None);
+        assert_eq!(r.typed::<RuntimeMcpConfig>().unwrap().access_mode, "curate");
         assert_eq!(
             r.typed::<RuntimeMcpConfig>().unwrap(),
             RuntimeMcpConfig::default()

@@ -144,6 +144,7 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .json()
         .await
         .unwrap();
+    assert_eq!(harness["mcp_access"], "curate");
     let harness_id = harness["id"].as_str().unwrap().to_string();
 
     let workdir = tempfile::tempdir().unwrap();
@@ -165,6 +166,7 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .json()
         .await
         .unwrap();
+    assert_eq!(session["mcp_access"], "curate");
     let session_id = session["id"].as_str().unwrap().to_string();
 
     // 5. Connect to gateway SSE stream and verify `event: acp` frames arrive.
@@ -445,7 +447,7 @@ async fn acp_independent_rest_and_sse_lifecycle() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
+async fn research_info_mcp_endpoint_defaults_to_curate() {
     let daemon = start_test_gateway().await;
     let base = format!("http://{}/api/v1", daemon.addr);
     let mcp_url = format!("http://{}/mcp", daemon.addr);
@@ -508,7 +510,7 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
         .unwrap();
     assert_eq!(notif.status(), reqwest::StatusCode::ACCEPTED);
 
-    // 4. tools/list exposes curated read-only Wiki/Bib + wiki_attach_artifact,
+    // 4. The default curate tier exposes Wiki and Bibliography curation,
     //    and strictly excludes destructive / orchestration tools.
     let tools_body: Value = http
         .post(&mcp_url)
@@ -534,6 +536,9 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
         "wiki_get",
         "wiki_list",
         "wiki_attach_artifact",
+        "wiki_create",
+        "wiki_edit",
+        "literature_import",
         "bib_search_library",
         "bib_get_article",
         "bib_resolve_citekeys",
@@ -543,14 +548,13 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
             "MCP missing expected info-layer tool `{expected}`: {tool_names:?}"
         );
     }
-    // External database search is read-only: listed by default, with only
-    // its import counterparts held back for the write tier.
+    // External database search keeps its read-only annotation in curate mode.
     let literature_search_tool = tools_body["result"]["tools"]
         .as_array()
         .unwrap()
         .iter()
         .find(|t| t["name"] == "literature_search")
-        .expect("literature_search listed in read-only mode");
+        .expect("literature_search listed in curate mode");
     assert_eq!(
         literature_search_tool["annotations"]["readOnlyHint"], true,
         "literature_search must not look like a write tool"
@@ -560,12 +564,8 @@ async fn research_info_mcp_endpoint_serves_wiki_bib_and_blocks_writes() {
         "literature_search reaches external databases"
     );
     for forbidden in [
-        "literature_import",
-        "literature_import_manual",
-        "wiki_create",
-        "wiki_delete",
-        "wiki_edit",
-        "bib_delete",
+        "wiki_purge",
+        "bib_empty_trash",
         "acp_dispatch",
         "spawn_agent",
     ] {
@@ -723,8 +723,15 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         }
     };
 
-    // 1. Default read_only mode: tools/list includes MCP ToolAnnotations and
-    //    direct tools/call rejects write tools even when invoked by name.
+    // 1. Explicit read_only mode preserves annotations and rejects writes.
+    let put_read_only = http
+        .put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "read_only" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_read_only.status(), reqwest::StatusCode::OK);
     let list_ro = mcp_call(
         mcp_url.clone(),
         auth.clone(),

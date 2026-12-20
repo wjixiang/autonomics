@@ -25,8 +25,8 @@ use sha2::{Digest, Sha256};
 use bib_types::Article;
 use bib_types::discovery::DiscoveryImportStatus;
 use bib_types::discovery::{
-    DiscoveryCandidate, DiscoveryEventPayload, DiscoveryImportSelection, DiscoveryRecord,
-    DiscoveryRequest, DiscoveryResultOrder, DiscoverySessionPhase, DiscoverySort,
+    DiscoveryCandidate, DiscoveryEventPayload, DiscoveryImportRecord, DiscoveryImportSelection,
+    DiscoveryRecord, DiscoveryRequest, DiscoveryResultOrder, DiscoverySessionPhase, DiscoverySort,
     DiscoverySourcePhase, SourceFailure, SourceFailureKind,
 };
 use bib_types::search::{SearchFilters, SearchRequestV2, SearchSort};
@@ -526,47 +526,54 @@ pub async fn unified_search(
     };
     let total = store.len();
 
-    let candidates: Vec<UnifiedCandidate> = ordered
-        .into_iter()
-        .map(|candidate| {
-            let local_records: Vec<&DiscoveryRecord> = candidate
-                .records
-                .iter()
-                .filter(|record| record.source == LOCAL_SOURCE)
-                .collect();
-            let in_library = !local_records.is_empty();
-            let library_article_id = local_records
-                .first()
-                .map(|record| record.article.id.clone());
-            let snippets = local_records
-                .iter()
-                .filter_map(|record| local_snippets.get(&record.article.id).cloned())
-                .collect();
-            // Import addressing: the first non-local record's session
-            // candidate. All non-local records of one merged candidate come
-            // from the same session candidate (the session already merged
-            // external duplicates before we did).
-            let import = candidate
-                .records
-                .iter()
-                .find(|record| record.source != LOCAL_SOURCE)
-                .and_then(|record| {
-                    session_lookup.get(&(record.source.clone(), record.article.id.clone()))
-                });
-            let (import_candidate_id, import_fingerprint) = match import {
-                Some((id, fingerprint)) => (Some(id.clone()), Some(fingerprint.clone())),
-                None => (None, None),
-            };
-            UnifiedCandidate {
-                candidate,
-                in_library,
-                library_article_id,
-                snippets,
-                import_candidate_id,
-                import_fingerprint,
-            }
-        })
-        .collect();
+    let candidates: Vec<UnifiedCandidate> =
+        ordered
+            .into_iter()
+            .map(|candidate| {
+                let local_records: Vec<&DiscoveryRecord> = candidate
+                    .records
+                    .iter()
+                    .filter(|record| record.source == LOCAL_SOURCE)
+                    .collect();
+                let in_library = !local_records.is_empty();
+                let library_article_id = local_records
+                    .first()
+                    .map(|record| record.article.id.clone());
+                let snippets = local_records
+                    .iter()
+                    .filter_map(|record| local_snippets.get(&record.article.id).cloned())
+                    .collect();
+                // Import addressing: the first non-local record's session
+                // candidate. All non-local records of one merged candidate come
+                // from the same session candidate (the session already merged
+                // external duplicates before we did).
+                let import = candidate
+                    .records
+                    .iter()
+                    .find(|record| record.source != LOCAL_SOURCE)
+                    .and_then(|record| {
+                        session_lookup.get(&(record.source.clone(), record.article.id.clone()))
+                    });
+                let (import_candidate_id, import_fingerprint) = match import {
+                    Some((id, fingerprint)) => (Some(id.clone()), Some(fingerprint.clone())),
+                    None => (None, None),
+                };
+                let import_ref = session_id.as_deref().zip(import).and_then(
+                    |(session_id, (id, fingerprint))| {
+                        sessions.publish_import(session_id, id, fingerprint).ok()
+                    },
+                );
+                UnifiedCandidate {
+                    candidate,
+                    in_library,
+                    library_article_id,
+                    snippets,
+                    import_candidate_id,
+                    import_fingerprint,
+                    import_ref,
+                }
+            })
+            .collect();
 
     // Every requested source failed with a non-cancellation reason: that is
     // an error, never a silent zero. Sources our own budget cancelled are
@@ -619,11 +626,6 @@ pub async fn unified_import(
             "select at least one candidate to import".into(),
         ));
     }
-    if request.fetch_fulltext && shared.file_storage.is_none() {
-        return Err(Error::Unknown(
-            "full-text acquisition requires configured file storage".into(),
-        ));
-    }
     let selections: Vec<DiscoveryImportSelection> = request
         .selections
         .iter()
@@ -637,10 +639,34 @@ pub async fn unified_import(
         .discovery_sessions
         .import_records(&request.session_id, &selections)
         .map_err(session_err)?;
-    if request.dry_run {
+    import_selected_records(
+        shared,
+        records,
+        request.library_id,
+        request.collection_id,
+        request.fetch_fulltext,
+        request.dry_run,
+    )
+    .await
+}
+
+pub(crate) async fn import_selected_records(
+    shared: &Arc<BibShared>,
+    records: Vec<DiscoveryImportRecord>,
+    library_id: Option<i64>,
+    collection_id: Option<String>,
+    fetch_fulltext: bool,
+    dry_run: bool,
+) -> Result<UnifiedImportResponse> {
+    if fetch_fulltext && shared.file_storage.is_none() {
+        return Err(Error::Unknown(
+            "full-text acquisition requires configured file storage".into(),
+        ));
+    }
+    if dry_run {
         let preview = shared
             .bib
-            .preview_discovery_import(records, request.library_id, request.collection_id.clone())
+            .preview_discovery_import(records, library_id, collection_id)
             .await?;
         return Ok(UnifiedImportResponse {
             preview: Some(preview),
@@ -652,7 +678,7 @@ pub async fn unified_import(
     }
     let outcomes = shared
         .bib
-        .import_discovery(records, request.library_id, request.collection_id.clone())
+        .import_discovery(records, library_id, collection_id)
         .await?;
     let imported = outcomes
         .iter()
@@ -666,7 +692,7 @@ pub async fn unified_import(
         .iter()
         .filter_map(|item| item.article.clone())
         .collect();
-    let acquisition = if request.fetch_fulltext && !articles.is_empty() {
+    let acquisition = if fetch_fulltext && !articles.is_empty() {
         let reservation = shared
             .discovery_acquisitions
             .reserve()

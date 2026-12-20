@@ -222,7 +222,13 @@ struct SourceSlot {
     epoch: u64,
     cancel: Option<watch::Sender<bool>>,
 }
+struct PublishedImport {
+    reference: String,
+    fingerprint: String,
+}
+
 struct State {
+    published_imports: HashMap<String, PublishedImport>,
     sources: Vec<SourceSlot>,
     candidates: CandidateStore,
     events: VecDeque<DiscoveryEvent>,
@@ -645,6 +651,7 @@ impl DiscoverySessions {
             created_at: now.to_rfc3339(),
             expires_at: (now + ttl).to_rfc3339(),
             state: Mutex::new(State {
+                published_imports: HashMap::new(),
                 sources: slots,
                 candidates: Default::default(),
                 events: VecDeque::new(),
@@ -997,6 +1004,77 @@ impl DiscoverySessions {
             .candidate(candidate)
             .ok_or(DiscoverySessionError::NotFound)
     }
+    /// Keep the fingerprint actually shown to the caller for the lifetime of the session.
+    pub(crate) fn publish_import(
+        &self,
+        session_id: &str,
+        candidate_id: &str,
+        fingerprint: &str,
+    ) -> Result<String> {
+        let session = self.get(session_id)?;
+        let mut state = session.state.lock().unwrap();
+        let published = state
+            .published_imports
+            .entry(candidate_id.to_owned())
+            .or_insert_with(|| PublishedImport {
+                reference: format!("imp_{}", uuid::Uuid::new_v4().simple()),
+                fingerprint: fingerprint.to_owned(),
+            });
+        Ok(published.reference.clone())
+    }
+
+    pub(crate) fn published_selection(
+        &self,
+        session_id: &str,
+        candidate_id: &str,
+        dry_run: bool,
+    ) -> Result<DiscoveryImportSelection> {
+        let session = self.get(session_id)?;
+        let state = session.state.lock().unwrap();
+        let fingerprint = match state.published_imports.get(candidate_id) {
+            Some(published) => published.fingerprint.clone(),
+            None if dry_run => state.candidates.candidate(candidate_id)
+                .ok_or(DiscoverySessionError::NotFound)?.fingerprint,
+            None => return Err(DiscoverySessionError::Invalid(
+                "candidate has no published import snapshot; use dry_run=true for explicit import arguments or search again".into(),
+            )),
+        };
+        Ok(DiscoveryImportSelection {
+            candidate_id: candidate_id.into(),
+            expected_fingerprint: fingerprint,
+            record_index: 0,
+        })
+    }
+
+    pub(crate) fn resolve_import_ref(
+        &self,
+        reference: &str,
+    ) -> Result<(String, DiscoveryImportSelection)> {
+        self.cleanup();
+        let sessions = self.inner.sessions.lock().unwrap();
+        for session in sessions.values() {
+            let state = session.state.lock().unwrap();
+            if let Some((candidate_id, published)) = state
+                .published_imports
+                .iter()
+                .find(|(_, published)| published.reference == reference)
+            {
+                return Ok((
+                    session.id.clone(),
+                    DiscoveryImportSelection {
+                        candidate_id: candidate_id.clone(),
+                        expected_fingerprint: published.fingerprint.clone(),
+                        record_index: 0,
+                    },
+                ));
+            }
+        }
+        Err(DiscoverySessionError::Invalid(
+            "unknown or expired import_ref; run literature_search again and copy its import_ref"
+                .into(),
+        ))
+    }
+
     pub fn import_records(
         &self,
         id: &str,
@@ -1441,6 +1519,67 @@ mod tests {
         wait_until(|| manager.snapshot(id).unwrap().phase != DiscoverySessionPhase::Running).await;
         manager.snapshot(id).unwrap()
     }
+    #[tokio::test]
+    async fn import_refs_and_shorthand_keep_the_published_fingerprint() {
+        let mut updated = page("fixture", &["paper"], None);
+        updated.articles[0].title = "Updated title".into();
+        let source = MockSource::new(
+            "fixture",
+            vec![
+                Step::Page(page("fixture", &["paper"], Some("next"))),
+                Step::Page(updated),
+            ],
+        );
+        let manager = DiscoverySessions::default();
+        let session = manager
+            .create(gateway(vec![source]), request(&["fixture"]))
+            .unwrap();
+        idle(&manager, &session.id).await;
+        let results = manager
+            .results(
+                &session.id,
+                None,
+                DiscoveryResultOrder::FirstSeen,
+                0,
+                1,
+                None,
+            )
+            .unwrap();
+        let candidate = &results.candidates[0];
+
+        assert!(
+            manager
+                .published_selection(&session.id, &candidate.id, false)
+                .is_err()
+        );
+        let preview = manager
+            .published_selection(&session.id, &candidate.id, true)
+            .unwrap();
+        assert_eq!(preview.expected_fingerprint, candidate.fingerprint);
+        assert!(
+            manager
+                .published_selection(&session.id, &candidate.id, false)
+                .is_err()
+        );
+
+        let reference = manager
+            .publish_import(&session.id, &candidate.id, &candidate.fingerprint)
+            .unwrap();
+        manager.next_page(&session.id, "fixture").unwrap();
+        idle(&manager, &session.id).await;
+        let (_, reference_selection) = manager.resolve_import_ref(&reference).unwrap();
+        let shorthand = manager
+            .published_selection(&session.id, &candidate.id, false)
+            .unwrap();
+        for selection in [reference_selection, shorthand] {
+            assert_eq!(selection.expected_fingerprint, candidate.fingerprint);
+            assert!(matches!(
+                manager.import_records(&session.id, &[selection]),
+                Err(DiscoverySessionError::Conflict(_))
+            ));
+        }
+    }
+
     #[tokio::test]
     async fn arxiv_sessions_share_one_slot_and_cancel_queued_work_without_starting_it() {
         let gate = Arc::new(Notify::new());

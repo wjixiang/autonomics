@@ -6,10 +6,10 @@
 //! `ToolAnnotations` so external clients and ACP harnesses can apply their own
 //! read vs. write/destructive permission prompts:
 //!
-//! - **`read_only` (default)**: Read-only Wiki & Bibliography queries plus
+//! - **`read_only`**: Read-only Wiki & Bibliography queries plus
 //!   append-only `wiki_attach_artifact`. `literature_search` also sits here:
 //!   it reaches external databases but never writes to the library.
-//! - **`curate`**: Adds reversible/versioned Wiki curation (`wiki_create`,
+//! - **`curate` (default)**: Adds reversible/versioned Wiki curation (`wiki_create`,
 //!   `wiki_update`, `wiki_edit`, `wiki_patch`, `wiki_delete`/`wiki_restore`,
 //!   `wiki_restore_version`, 2D canvas cell/edge/layout tools, image/demo/
 //!   excalidraw attachments) and Bibliography curation

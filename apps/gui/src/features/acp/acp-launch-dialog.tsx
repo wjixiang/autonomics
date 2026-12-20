@@ -108,7 +108,7 @@ export function NewAcpSessionDialog(props: {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
-  const [mcpChoice, setMcpChoice] = useState<McpChoice>("read_only");
+  const [mcpChoice, setMcpChoice] = useState<McpChoice>("curate");
   const [panel, setPanel] = useState<Panel>(null);
   const [railQuery, setRailQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -127,7 +127,7 @@ export function NewAcpSessionDialog(props: {
     setHarnessId(target.id);
     setCwd(target.default_cwd ?? "");
     setPermissionMode(target.permission_mode);
-    setMcpChoice(target.attach_mcp ? target.mcp_access ?? "read_only" : "off");
+    setMcpChoice(target.attach_mcp ? target.mcp_access ?? "curate" : "off");
   };
 
   // Fields reset per open, not per store change: a slow harness load must not
@@ -190,7 +190,7 @@ export function NewAcpSessionDialog(props: {
         additional_dirs,
         permission_mode: permissionMode,
         attach_mcp: mcpChoice !== "off",
-        mcp_access: mcpChoice === "off" ? "read_only" : mcpChoice,
+        mcp_access: mcpChoice === "off" ? "curate" : mcpChoice,
         auto_start: true,
       });
       cacheAcpSessionDetail(detail);

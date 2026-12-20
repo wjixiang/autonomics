@@ -96,6 +96,9 @@ pub struct UnifiedCandidate {
     /// Fingerprint matching [`UnifiedCandidate::import_candidate_id`].
     #[serde(default)]
     pub import_fingerprint: Option<String>,
+    /// Opaque reference to the candidate snapshot, valid for the search session lifetime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

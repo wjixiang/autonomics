@@ -41,7 +41,7 @@ export async function launchHarnessSession(
       workspace_id: workspace?.id,
       permission_mode: harness.permission_mode,
       attach_mcp: harness.attach_mcp,
-      mcp_access: harness.mcp_access ?? "read_only",
+      mcp_access: harness.mcp_access ?? "curate",
       auto_start: true,
     });
     cacheAcpSessionDetail(detail);

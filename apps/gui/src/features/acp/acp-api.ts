@@ -388,7 +388,7 @@ export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {
   const section = (await gatewayRequest("GET", "/config/runtime.mcp")) as {
     values: Record<string, unknown>;
   };
-  const rawMode = section.values.access_mode;
+  const rawMode = section.values.access_mode ?? "curate";
   const access_mode: McpAccessMode =
     rawMode === "curate" || rawMode === "full" ? rawMode : "read_only";
   return {

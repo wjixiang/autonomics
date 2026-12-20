@@ -769,6 +769,8 @@ export function AcpSessionBody({
         messages={transcript.messages}
         historyLoading={false}
         streaming={transcript.streaming}
+        backgroundWaitLabel={transcript.waitingForSchedule && !detail.pending_permissions.length
+          ? t("session.waitingForSchedule") : undefined}
         status={status}
         onFork={handleForkResponse}
         rewind={transcriptRewind}

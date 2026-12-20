@@ -295,6 +295,38 @@ try {
   await acpPane.locator('[data-compaction-state="skipped"]').getByText('Nothing to compact').waitFor({ state: 'visible' });
   await acpPane.locator('[data-compaction-state="failed"]').getByText('压缩失败：context limit exceeded').waitFor({ state: 'visible' });
 
+  emitSessionEvent('user_prompt', 'turn-schedule', { text: 'Start a timer' });
+  setSessionStatus('running');
+  const schedule = {
+    toolCallId: 'timer-1',
+    title: 'Run schedule',
+    kind: 'other',
+    background_task: 'scheduled',
+  };
+  emitSessionEvent('tool_call', 'turn-schedule', { ...schedule, status: 'in_progress' });
+  sendAcpFrame({ kind: 'message_chunk', session_id: session.id, turn_id: 'turn-schedule', text: 'Timer set.' });
+  const scheduledWait = activityLine.getByText('等待定时任务触发…');
+  await scheduledWait.waitFor({ state: 'visible' });
+  await acpPane.getByText('Timer set.').waitFor({ state: 'visible' });
+  assert.equal(await acpPane.getByText('生成中…', { exact: true }).count(), 0);
+
+  const foreground = { toolCallId: 'foreground-1', title: 'Read notes', kind: 'read' };
+  emitSessionEvent('tool_call', 'turn-schedule', { ...foreground, status: 'in_progress' });
+  await scheduledWait.waitFor({ state: 'hidden' });
+  emitSessionEvent('tool_call', 'turn-schedule', { ...foreground, status: 'completed' });
+  await scheduledWait.waitFor({ state: 'visible' });
+  emitSessionEvent('tool_call', 'turn-schedule', { ...schedule, status: 'completed' });
+  sendAcpFrame({ kind: 'message_chunk', session_id: session.id, turn_id: 'turn-schedule', text: ' Timer fired.' });
+  await scheduledWait.waitFor({ state: 'hidden' });
+  await acpPane.getByText('生成中…', { exact: true }).waitFor({ state: 'visible' });
+  await acpPane.getByText('Timer set. Timer fired.').waitFor({ state: 'visible' });
+
+  emitSessionEvent('tool_call', 'turn-schedule', { ...schedule, toolCallId: 'timer-2', status: 'in_progress' });
+  await scheduledWait.waitFor({ state: 'visible' });
+  emitSessionEvent('turn_end', 'turn-schedule', { stop_reason: 'cancelled' });
+  await scheduledWait.waitFor({ state: 'hidden' });
+  setSessionStatus('idle');
+
   assert.deepEqual(errors, []);
   console.log('acp-compaction: all assertions passed');
 } finally {

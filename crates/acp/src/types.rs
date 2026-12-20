@@ -67,11 +67,11 @@ impl PermissionMode {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum McpAccessMode {
     /// Read-only Wiki & Bibliography queries plus append-only `wiki_attach_artifact`.
-    #[default]
     ReadOnly,
     /// Reversible/versioned Wiki & Bibliography curation and maintenance
     /// (create, edit, patch, soft-delete/restore, literature search/import,
     /// collection management without `erase`, inline citation export).
+    #[default]
     Curate,
     /// Full knowledge-base maintenance including irreversible cleanup
     /// (`wiki_purge`, `wiki_detach`, `bib_empty_trash`, `bib_manage_collection(erase)`).

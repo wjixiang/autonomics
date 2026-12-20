@@ -375,7 +375,7 @@ export function AcpInspector(props: {
               {detail.attach_mcp && (
                 <SelectSetting
                   label={t("mcpAccess.label")}
-                  value={detail.mcp_access ?? "read_only"}
+                  value={detail.mcp_access ?? "curate"}
                   disabled={busy}
                   onChange={(value) =>
                     void run(() =>

@@ -120,7 +120,7 @@ function emptyDraft(): HarnessDraft {
     authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
-    mcpAccess: "read_only",
+    mcpAccess: "curate",
     enabled: true,
   };
 }
@@ -142,7 +142,7 @@ function draftFromPreset(preset: HarnessPreset, useFallback: boolean): HarnessDr
     authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
-    mcpAccess: "read_only",
+    mcpAccess: "curate",
     enabled: true,
   };
 }
@@ -160,7 +160,7 @@ function draftFromRegistry(entry: RegistryAgentEntry): HarnessDraft {
     authMethod: "",
     permissionMode: "ask",
     attachMcp: true,
-    mcpAccess: "read_only",
+    mcpAccess: "curate",
     enabled: true,
   };
 }
@@ -179,7 +179,7 @@ function draftFromHarness(h: HarnessConfig): HarnessDraft {
     authMethod: h.auth_method ?? "",
     permissionMode: h.permission_mode,
     attachMcp: h.attach_mcp,
-    mcpAccess: h.mcp_access ?? "read_only",
+    mcpAccess: h.mcp_access ?? "curate",
     enabled: h.enabled,
   };
 }
@@ -230,7 +230,7 @@ function harnessToInput(h: HarnessConfig, enabled: boolean): HarnessInput {
     auth_method: h.auth_method ?? null,
     permission_mode: h.permission_mode,
     attach_mcp: h.attach_mcp,
-    mcp_access: h.mcp_access ?? "read_only",
+    mcp_access: h.mcp_access ?? "curate",
     enabled,
   };
 }

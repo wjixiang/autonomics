@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   Brain,
+  Clock,
   CheckCircle2,
   ChevronRight,
   Copy,
@@ -136,6 +137,7 @@ export type TranscriptRewind = {
 type MessageItemProps = {
   message: ChatItem;
   streamingId: number | null;
+  backgroundWaitLabel?: string;
   display: DisplaySettings;
   expanded: Record<number, boolean>;
   onToggle: (id: number, open: boolean) => void;
@@ -263,7 +265,7 @@ function ThinkingTrace({
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
  *  props must keep stable identities across renders for this to hold. */
-export const MessageItem = memo(function MessageItem({ message, streamingId, display, expanded, onToggle, onCopy, onBranch, onFork, rewind, renderHandOff, onOpenForkSource }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, streamingId, backgroundWaitLabel, display, expanded, onToggle, onCopy, onBranch, onFork, rewind, renderHandOff, onOpenForkSource }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
 
@@ -347,18 +349,19 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
   }
 
   if (message.role === "assistant") {
+    const generating = isStreaming && !backgroundWaitLabel;
     const replacement = message.selectionIntent === "rewrite" && !isStreaming
       ? parseSelectionReplacement(message.text) : null;
     return (
       <div {...{ [MESSAGE_ATTR]: message.id }} className="group min-w-0">
         <div className="mb-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-          <span className="font-medium">{isStreaming ? t("message.generating") : t("message.assistant")}</span>
-          {isStreaming && <span className="size-1.5 animate-pulse rounded-full bg-sky-400" />}
+          <span className="font-medium">{generating ? t("message.generating") : t("message.assistant")}</span>
+          {generating && <span className="size-1.5 animate-pulse rounded-full bg-sky-400" />}
           <span>{formatTime(message.time)}</span>
           {message.usage && <span className="truncate">{message.usage}</span>}
         </div>
         {replacement === null
-          ? <IntelligentResponse text={message.text} streaming={isStreaming} fallback={<AssistantMarkdown text={message.text} streaming={isStreaming} />} />
+          ? <IntelligentResponse text={message.text} streaming={generating} fallback={<AssistantMarkdown text={message.text} streaming={generating} />} />
           : <pre className="whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 text-xs">
             {replacement || t("context:assistant.delete")}
           </pre>}
@@ -371,7 +374,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, dis
   }
 
   if (message.role === "thinking") {
-    return <ThinkingTrace message={message} streaming={isStreaming} expanded={expanded} display={display} onToggle={onToggle} />;
+    return <ThinkingTrace message={message} streaming={isStreaming && !backgroundWaitLabel} expanded={expanded} display={display} onToggle={onToggle} />;
   }
 
   if (message.role === "tool") {
@@ -509,6 +512,7 @@ export type TranscriptAreaProps = {
   hiddenCount: number;
   blocks: TranscriptBlock[];
   streamingId: number | null;
+  backgroundWaitLabel?: string;
   agentWorking: boolean;
   /** True when paused for human approval/input; suppresses the generic working tail line. */
   awaitingInput?: boolean;
@@ -558,6 +562,7 @@ export function TranscriptArea({
   hiddenCount,
   blocks,
   streamingId,
+  backgroundWaitLabel,
   agentWorking,
   awaitingInput = false,
   display,
@@ -614,7 +619,8 @@ export function TranscriptArea({
     const hasStreaming = streamingId !== null && lastBlock.trace.some((item) => item.id === streamingId);
     return hasStreaming || (agentWorking && !first.fromHistory);
   })();
-  const showTailActivity = agentWorking && !awaitingInput && streamingId === null && !tailOwnsActivity;
+  const showTailActivity = Boolean(backgroundWaitLabel) ||
+    (agentWorking && !awaitingInput && streamingId === null && !tailOwnsActivity);
   const body = historyLoading ? (
     <TranscriptSkeleton />
   ) : (
@@ -647,6 +653,7 @@ export function TranscriptArea({
             key={message.id}
             message={message}
             streamingId={streamingId}
+            backgroundWaitLabel={message.id === streamingId ? backgroundWaitLabel : undefined}
             display={display}
             expanded={expanded}
             onToggle={onToggle}
@@ -689,7 +696,7 @@ export function TranscriptArea({
         }
         const isLast = blockIndex === blocks.length - 1;
         const hasStreaming = streamingId !== null && block.trace.some((item) => item.id === streamingId);
-        const active = isLast && (hasStreaming || (agentWorking && !first.fromHistory));
+        const active = isLast && !backgroundWaitLabel && (hasStreaming || (agentWorking && !first.fromHistory));
         const nextBlock = blocks[blockIndex + 1];
         const settledAt =
           nextBlock && "message" in nextBlock && nextBlock.message.role === "assistant" && !nextBlock.message.fromHistory
@@ -724,8 +731,12 @@ export function TranscriptArea({
           aria-live="polite"
           className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
         >
-          <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
-          <span className="shimmer">{workingLabel || t("work.working")}</span>
+          {backgroundWaitLabel ? (
+            <><Clock aria-hidden className="size-3.5 shrink-0" /><span>{backgroundWaitLabel}</span></>
+          ) : (
+            <><LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
+              <span className="shimmer">{workingLabel || t("work.working")}</span></>
+          )}
         </div>
       )}
       {trailing}
@@ -767,6 +778,7 @@ export function AgentTranscript({
   messages,
   historyLoading,
   streaming,
+  backgroundWaitLabel,
   status,
   display,
   onBranch,
@@ -789,6 +801,7 @@ export function AgentTranscript({
   messages: ChatItem[];
   historyLoading: boolean;
   streaming: ChatItem | null;
+  backgroundWaitLabel?: string;
   status?: string;
   display: DisplaySettings;
   onBranch?: (role: "user" | "assistant", text: string) => void;
@@ -978,7 +991,8 @@ export function AgentTranscript({
           hiddenCount={windowStart}
           blocks={blocks}
           streamingId={streaming?.id ?? null}
-          agentWorking={isAgentWorkingStatus(running)}
+          backgroundWaitLabel={backgroundWaitLabel}
+          agentWorking={!backgroundWaitLabel && isAgentWorkingStatus(running)}
           awaitingInput={running.includes("waiting")}
           display={display}
           expanded={expanded}

@@ -728,3 +728,90 @@ async fn stale_fingerprint_rejects_import() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn import_tool_accepts_search_fields_shorthand_and_cross_session_refs() {
+    use bib_base::unified_tools::LiteratureImportTool;
+    use research_tools::{ToolResultContent, tools::ToolFunction};
+    use serde_json::json;
+
+    let shared = shared().await;
+    let mut searches = Vec::new();
+    for id in ["first", "second"] {
+        let source = FixtureSource::with_articles(
+            "fakeext",
+            vec![article(id, id, Some(&format!("10.9999/{id}")), Some(2026))],
+        );
+        searches.push(
+            unified_search(
+                &shared.bib,
+                &shared.discovery_sessions,
+                &gateway(vec![source]),
+                request(id, &["fakeext"]),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    let tool = LiteratureImportTool {
+        shared: shared.clone(),
+    };
+    let session = searches[0].session_id.as_deref().unwrap();
+    let candidate = &searches[0].candidates[0];
+    let id = candidate.import_candidate_id.as_deref().unwrap();
+    let fingerprint = candidate.import_fingerprint.as_deref().unwrap();
+    for arguments in [
+        json!({"session_id": session, "candidate_ids": [id], "dry_run": true}),
+        json!({"session_id": session, "candidates": [
+            {"import_candidate_id": id, "import_fingerprint": fingerprint}
+        ], "dry_run": true}),
+        json!({"session_id": session, "candidates": [
+            {"candidate_id": id, "import_fingerprint": fingerprint}
+        ], "dry_run": true}),
+    ] {
+        let result = tool.execute(arguments).await.unwrap();
+        let ToolResultContent::Json(result) = result.content else {
+            panic!("expected JSON")
+        };
+        assert_eq!(result["dry_run"], true);
+        assert_eq!(result["items"][0]["candidate_id"], id);
+        assert_eq!(result["items"][0]["already_in_library"], false);
+    }
+    let invalid = tool
+        .execute(json!({"session_id":session, "candidates":[{}]}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(invalid.contains("import_refs") && invalid.contains("expected_fingerprint"));
+
+    let refs: Vec<_> = searches
+        .iter()
+        .map(|search| search.candidates[0].import_ref.as_deref().unwrap())
+        .collect();
+    for expected in ["imported", "already_present"] {
+        let result = tool.execute(json!({"import_refs": refs})).await.unwrap();
+        let ToolResultContent::Json(result) = result.content else {
+            panic!("expected JSON")
+        };
+        assert_eq!(result["failed"], 0);
+        let outcomes = result["outcomes"].as_array().unwrap();
+        assert_eq!(outcomes.len(), 2);
+        for (outcome, search) in outcomes.iter().zip(&searches) {
+            assert_eq!(
+                outcome["candidate_id"],
+                search.candidates[0].import_candidate_id.as_deref().unwrap()
+            );
+            assert_eq!(outcome["status"], expected);
+            assert!(outcome["citekey"].as_str().is_some());
+        }
+    }
+
+    shared.discovery_sessions.delete(session).unwrap();
+    assert!(
+        tool.execute(json!({"import_refs": refs}))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("expired")
+    );
+}

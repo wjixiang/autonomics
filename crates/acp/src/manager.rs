@@ -949,7 +949,7 @@ impl AcpManager {
                 description: Some(entry.description.clone()),
                 tags: Vec::new(),
                 attach_mcp: true,
-                mcp_access: McpAccessMode::ReadOnly,
+                mcp_access: McpAccessMode::default(),
                 enabled: true,
             });
         let replacing_native = installed.as_ref().is_some_and(|old| {
@@ -6170,7 +6170,18 @@ impl AcpManager {
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
                 let (merged, progress_tx) = {
                     let mut st = live.state.lock().await;
-                    let merged = merge_tool_call(&mut st.tool_calls, raw);
+                    let mut merged = merge_tool_call(&mut st.tool_calls, raw);
+                    // agy keeps session/prompt open until the in-turn timer fires.
+                    if live.harness_preset.as_deref() == Some("antigravity")
+                        && merged["name"] == "schedule"
+                        && merged["kind"] == "other"
+                        && merged
+                            .pointer("/rawInput/DurationSeconds")
+                            .is_some_and(Value::is_number)
+                        && let Some(payload) = merged.as_object_mut()
+                    {
+                        payload.insert("background_task".into(), json!("scheduled"));
+                    }
                     if live.selection_only
                         && (!live.selection_read_tools
                             || matches!(

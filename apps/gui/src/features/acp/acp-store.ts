@@ -1276,7 +1276,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     permission_mode: detail.permission_mode,
     selection_only: detail.selection_only,
     attach_mcp: detail.attach_mcp,
-    mcp_access: detail.mcp_access ?? "read_only",
+    mcp_access: detail.mcp_access ?? "curate",
     mcp_attached: detail.mcp_attached,
     status: detail.status,
     live: detail.live,

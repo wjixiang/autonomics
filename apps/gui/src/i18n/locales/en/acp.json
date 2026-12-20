@@ -374,6 +374,7 @@
     "deleted": "Harness deleted"
   },
   "session": {
+    "waitingForSchedule": "Waiting for scheduled task…",
     "harnessStart": "{{name}} is inactive. Click to start",
     "harnessStarting": "Starting {{name}}…",
     "harnessStopping": "Stopping {{name}}…",

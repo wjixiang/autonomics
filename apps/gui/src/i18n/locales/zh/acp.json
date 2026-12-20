@@ -374,6 +374,7 @@
     "deleted": "已删除 Harness"
   },
   "session": {
+    "waitingForSchedule": "等待定时任务触发…",
     "harnessStart": "{{name}} 未运行，点击启动",
     "harnessStarting": "正在启动 {{name}}…",
     "harnessStopping": "正在终止 {{name}}…",

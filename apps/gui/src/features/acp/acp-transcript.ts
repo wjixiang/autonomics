@@ -290,7 +290,7 @@ function compactionViewFromEvent(
 
 export function acpMessages(
   events: StoredSessionEvent[],
-  stream: { text: string; thought: string; startedAt?: number } | undefined,
+  stream: { text: string; thought: string; startedAt?: number; turnId?: string } | undefined,
   options?: {
     sessionStatus?: SessionDetail["status"];
     lastError?: string | null;
@@ -299,7 +299,7 @@ export function acpMessages(
     /** Configured harnesses, for the brand glyphs on harness-switch dividers. */
     harnesses?: readonly HarnessConfig[];
   },
-): { messages: ChatItem[]; streaming: ChatItem | null } {
+): { messages: ChatItem[]; streaming: ChatItem | null; waitingForSchedule: boolean } {
   const messages: ChatItem[] = [];
   const localErrors = options?.localErrors ?? [];
   const forkedFrom = options?.forkedFrom;
@@ -319,7 +319,9 @@ export function acpMessages(
   const settledTurns = new Set<string>();
   const selectionIntents = new Map<string, "ask" | "rewrite">();
   const lastAssistantSeqByTurn = new Map<string, number>();
+  let latestPromptTurn: string | null | undefined;
   for (const ev of events) {
+    if (ev.kind === "user_prompt") latestPromptTurn = ev.turn_id;
     const intent = ev.kind === "user_prompt" ? ev.payload?.selection?.intent : undefined;
     if (ev.turn_id && (intent === "ask" || intent === "rewrite")) selectionIntents.set(ev.turn_id, intent);
     if ((ev.kind === "turn_end" || ev.kind === "error") && ev.turn_id) {
@@ -369,6 +371,9 @@ export function acpMessages(
     localIdx += 1;
   }
 
+  const activeTurn = stream?.turnId || latestPromptTurn;
+  let scheduled = false;
+  let foreground = false;
   for (const ev of compactTimeline(events)) {
     if (forkedFrom && forkedFrom.through_seq > 0 && ev.seq > forkedFrom.through_seq) {
       pushForkedFrom();
@@ -431,9 +436,15 @@ export function acpMessages(
       case "thought":
         messages.push({ ...base, id: ev.seq * 4, role: "thinking", text: String(payload.text ?? "") });
         break;
-      case "tool_call":
-        messages.push(...toolCallItems(ev));
+      case "tool_call": {
+        const items = toolCallItems(ev);
+        if (activeTurn && ev.turn_id === activeTurn && items[0].toolStatus === "in_progress") {
+          if (payload.background_task === "scheduled") scheduled = true;
+          else foreground = true;
+        }
+        messages.push(...items);
         break;
+      }
       case "compaction":
         messages.push({
           ...base,
@@ -539,5 +550,7 @@ export function acpMessages(
   // arrives, `streaming` switches to `textItem` so reasoning renders completed.
   if (thoughtItem) messages.push(thoughtItem);
   if (textItem) messages.push(textItem);
-  return { messages, streaming: textItem ?? thoughtItem };
+  const waitingForSchedule = options?.sessionStatus === "running" &&
+    Boolean(activeTurn && !settledTurns.has(activeTurn) && scheduled && !foreground);
+  return { messages, streaming: textItem ?? thoughtItem, waitingForSchedule };
 }

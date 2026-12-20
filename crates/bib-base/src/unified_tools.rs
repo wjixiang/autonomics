@@ -17,12 +17,11 @@ use research_tools::tools::{ToolError, ToolFunction, ToolRegistration};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use bib_types::discovery::{DiscoveryFilters, DiscoverySort};
-use bib_types::unified::{
-    UnifiedCandidate, UnifiedImportRequest, UnifiedImportSelection, UnifiedSearchRequest,
-};
+use bib_types::discovery::{DiscoveryFilters, DiscoveryImportSelection, DiscoverySort};
+use bib_types::unified::{UnifiedCandidate, UnifiedSearchRequest};
 use bib_types::{Article, SearchMode};
 
+use crate::discovery_sessions::DiscoverySessionError;
 use crate::shared::BibShared;
 use crate::unified_search;
 
@@ -56,9 +55,8 @@ use crate::unified_search;
                   as zero results. \
                   \
                   To save external candidates into the library, follow up with \
-                  `literature_import` using this response's `session_id` and each \
-                  candidate's `import_candidate_id` + `import_fingerprint` \
-                  (absent for candidates already fully in the library). \
+                  `literature_import` with `import_refs` containing the selected candidates' `import_ref` values. \
+                  Local-only candidates have no import_ref. \
                   \
                   For library management (collections, notes, export) use the `bib_*` \
                   tools; for full-text reading use `bib_get_article`. \
@@ -163,6 +161,7 @@ fn compact_candidate(item: &UnifiedCandidate) -> serde_json::Value {
         });
     serde_json::json!({
         "id": item.candidate.id,
+        "import_ref": item.import_ref,
         "import_candidate_id": item.import_candidate_id,
         "import_fingerprint": item.import_fingerprint,
         "title": article.title,
@@ -262,9 +261,11 @@ impl ToolFunction for LiteratureSearchTool {
 /// newer batches for that candidate since.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ImportCandidateRef {
-    /// Candidate `id` from the search response.
+    /// Copy `import_candidate_id` from the search result.
+    #[serde(alias = "import_candidate_id")]
     pub candidate_id: String,
-    /// Candidate `fingerprint` from the search response.
+    /// Copy `import_fingerprint` from the same search result.
+    #[serde(alias = "import_fingerprint")]
     pub expected_fingerprint: String,
     /// Record index within the candidate, picking a specific source's
     /// version when a candidate carries several. Default: 0.
@@ -275,8 +276,8 @@ pub struct ImportCandidateRef {
 #[tool(
     name = "literature_import",
     description = "Save candidates from a `literature_search` into the local library. \
-                  Takes the `session_id` and the candidates' `import_candidate_id` + \
-                  that search. Idempotent: candidates already in the library (same \
+                  Copy each selected candidate's `import_ref` into `import_refs` (references \
+                  can come from different searches). Idempotent: candidates already in the library (same \
                   DOI/PMID/arXiv) are reported `already_present` — existing metadata, \
                   notes and collections are never overwritten. Optional full-text \
                   fetch (PMC open access) runs as a background job per article. \
@@ -289,15 +290,17 @@ pub struct ImportCandidateRef {
                   `bib_get_article` for full text and `bib_add_to_collection` \
                   to organize. \
                   \
-                  **Example**: session_id=\"…\", candidates=[{candidate_id:\"…\", \
-                  expected_fingerprint:\"…\"}], collection_id=\"ABC123\", \
-                  fetch_fulltext=true"
+                  **Example**: import_refs=[\"imp_…\"], dry_run=true"
 )]
 pub struct LiteratureImportInput {
-    #[desc = "Session id from the literature_search response (None for a local-only search means nothing to import)"]
-    pub session_id: String,
-    #[desc = "Candidates to import: {candidate_id, expected_fingerprint, record_index?} from the search response"]
-    pub candidates: Vec<ImportCandidateRef>,
+    #[desc = "Preferred: copy 1–100 import_ref values from literature_search, including across searches"]
+    pub import_refs: Option<Vec<String>>,
+    #[desc = "Search session id, required with candidate_ids or candidates"]
+    pub session_id: Option<String>,
+    #[desc = "Compatibility shorthand: copy import_candidate_id values from this session's literature_search response"]
+    pub candidate_ids: Option<Vec<String>>,
+    #[desc = "Compatibility format: candidate_id = import_candidate_id, expected_fingerprint = import_fingerprint, optional record_index"]
+    pub candidates: Option<Vec<ImportCandidateRef>>,
     #[desc = "Existing collection id to add imported articles to (create one first with bib_create_collection)"]
     pub collection_id: Option<String>,
     #[desc = "Target library id (default: the default library)"]
@@ -312,38 +315,152 @@ pub struct LiteratureImportTool {
     pub shared: Arc<BibShared>,
 }
 
+fn valid_selection_count(count: usize) -> bool {
+    (1..=100).contains(&count)
+}
+
+fn import_error(error: impl std::fmt::Display) -> ToolError {
+    ToolError::ExecutionFailed {
+        source: error.to_string().into(),
+    }
+}
+
+fn import_selection_error(error: DiscoverySessionError) -> ToolError {
+    match error {
+        DiscoverySessionError::Conflict(_) => import_error(format!(
+            "{error}. Run literature_search again and review the new result before importing."
+        )),
+        other => import_error(other),
+    }
+}
+
+fn import_arguments_error(error: impl std::fmt::Display) -> ToolError {
+    import_error(format!(
+        "Invalid literature_import arguments: {error}. Use {{\"import_refs\":[\"<import_ref>\"]}} \
+         or {{\"session_id\":\"<session_id>\",\"candidates\":[{{\"candidate_id\":\"<import_candidate_id>\",\"expected_fingerprint\":\"<import_fingerprint>\"}}]}}. \
+         Copy values from literature_search. For candidate_ids, use import_candidate_id values from that session."
+    ))
+}
+
 #[async_trait]
 impl ToolFunction for LiteratureImportTool {
     type Input = LiteratureImportInput;
 
+    async fn execute(&self, input: serde_json::Value) -> Result<AgentToolResult, ToolError> {
+        self.run(serde_json::from_value(input).map_err(import_arguments_error)?)
+            .await
+    }
+
     async fn run(&self, input: Self::Input) -> Result<AgentToolResult, ToolError> {
-        if input.candidates.is_empty() {
-            return Err(ToolError::ExecutionFailed {
-                source: "candidates must list at least one candidate".into(),
-            });
-        }
-        let selections: Vec<UnifiedImportSelection> = input
-            .candidates
-            .iter()
-            .map(|reference| UnifiedImportSelection {
-                candidate_id: reference.candidate_id.clone(),
-                expected_fingerprint: reference.expected_fingerprint.clone(),
-                record_index: reference.record_index.unwrap_or(0),
-            })
-            .collect();
-        let request = UnifiedImportRequest {
-            session_id: input.session_id,
-            selections,
-            collection_id: input.collection_id,
-            library_id: input.library_id,
-            fetch_fulltext: input.fetch_fulltext.unwrap_or(false),
-            dry_run: input.dry_run.unwrap_or(false),
-        };
-        let response = self.shared.unified_import(request).await.map_err(|error| {
-            ToolError::ExecutionFailed {
-                source: error.to_string().into(),
+        let sessions = &self.shared.discovery_sessions;
+        let dry_run = input.dry_run.unwrap_or(false);
+        let shorthand_preview = dry_run && input.candidate_ids.is_some();
+        let selections: Vec<_> = match (
+            input.import_refs,
+            input.session_id,
+            input.candidates,
+            input.candidate_ids,
+        ) {
+            (Some(refs), None, None, None) if valid_selection_count(refs.len()) => refs
+                .iter()
+                .map(|reference| sessions.resolve_import_ref(reference))
+                .collect::<Result<_, _>>()
+                .map_err(import_error)?,
+            (None, Some(session), Some(candidates), None)
+                if valid_selection_count(candidates.len()) =>
+            {
+                candidates
+                    .into_iter()
+                    .map(|candidate| {
+                        (
+                            session.clone(),
+                            DiscoveryImportSelection {
+                                candidate_id: candidate.candidate_id,
+                                expected_fingerprint: candidate.expected_fingerprint,
+                                record_index: candidate.record_index.unwrap_or(0),
+                            },
+                        )
+                    })
+                    .collect()
             }
-        })?;
+            (None, Some(session), None, Some(ids)) if valid_selection_count(ids.len()) => ids
+                .iter()
+                .map(|id| {
+                    sessions
+                        .published_selection(&session, id, dry_run)
+                        .map(|selection| (session.clone(), selection))
+                })
+                .collect::<Result<_, _>>()
+                .map_err(import_error)?,
+            _ => {
+                return Err(import_arguments_error(
+                    "provide exactly one selection format with 1–100 candidates",
+                ));
+            }
+        };
+        let session = &selections[0].0;
+        let records = if selections.iter().all(|(id, _)| id == session) {
+            let session = session.clone();
+            let selections: Vec<_> = selections
+                .into_iter()
+                .map(|(_, selection)| selection)
+                .collect();
+            sessions
+                .import_records(&session, &selections)
+                .map_err(import_selection_error)?
+        } else {
+            let mut records = Vec::with_capacity(selections.len());
+            let mut seen = std::collections::HashSet::new();
+            for (session, selection) in selections {
+                let resolved = sessions
+                    .import_records(&session, &[selection])
+                    .map_err(import_selection_error)?;
+                for record in resolved {
+                    if !seen.insert((record.session_id.clone(), record.candidate_id.clone())) {
+                        return Err(import_arguments_error(
+                            "candidate is selected more than once",
+                        ));
+                    }
+                    records.push(record);
+                }
+            }
+            records
+        };
+        let titles: std::collections::HashMap<_, _> = if dry_run {
+            records
+                .iter()
+                .map(|record| {
+                    (
+                        record.candidate_id.clone(),
+                        record.selected.article.title.clone(),
+                    )
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
+        let commit_arguments = shorthand_preview.then(|| {
+            serde_json::json!({
+                "session_id": records[0].session_id,
+                "candidates": records.iter().map(|record| serde_json::json!({
+                    "candidate_id": record.candidate_id,
+                    "expected_fingerprint": record.fingerprint,
+                })).collect::<Vec<_>>(),
+                "library_id": input.library_id,
+                "collection_id": input.collection_id,
+                "fetch_fulltext": input.fetch_fulltext,
+            })
+        });
+        let response = unified_search::import_selected_records(
+            &self.shared,
+            records,
+            input.library_id,
+            input.collection_id,
+            input.fetch_fulltext.unwrap_or(false),
+            dry_run,
+        )
+        .await
+        .map_err(import_error)?;
         if let Some(preview) = &response.preview {
             let items: Vec<serde_json::Value> = preview
                 .items
@@ -351,6 +468,7 @@ impl ToolFunction for LiteratureImportTool {
                 .map(|match_item| {
                     serde_json::json!({
                         "candidate_id": match_item.candidate_id,
+                        "title": titles.get(&match_item.candidate_id),
                         "already_in_library": !match_item.existing.is_empty(),
                         "existing_article_ids": match_item.existing.iter()
                             .map(|article| article.id.clone()).collect::<Vec<_>>(),
@@ -363,6 +481,7 @@ impl ToolFunction for LiteratureImportTool {
             return Ok(AgentToolResult::success_json(serde_json::json!({
                 "dry_run": true,
                 "items": items,
+                "commit_arguments": commit_arguments,
                 "message": format!(
                     "preview: {} candidate(s), {} already in library",
                     items.len(),
