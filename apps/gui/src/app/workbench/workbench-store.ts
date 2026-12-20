@@ -58,10 +58,11 @@ export type WikiEntryEditorState = {
   title: string;
 };
 
-/** A browser editor's persisted display metadata (title + last URL). */
+/** A browser editor's persisted title, last URL and browser profile. */
 export type BrowserEditorState = {
   title?: string;
   url?: string;
+  profileId?: string;
 };
 
 /** Stable editor id: `kind:key` with recursively sorted object keys, so the
@@ -374,6 +375,7 @@ export function findBrowserEditorByTabId(tabId: string): [GroupId, EditorRef] | 
 export function openBrowserTab(options: {
   tabId?: string;
   url?: string;
+  profileId?: string;
   activate?: boolean;
   sourceTabId?: string | null;
   group?: GroupId;
@@ -385,10 +387,11 @@ export function openBrowserTab(options: {
     return existing[1].id;
   }
   const source = options.sourceTabId ? findBrowserEditorByTabId(options.sourceTabId) : null;
+  const profileId = options.profileId ?? (source?.[1].state as BrowserEditorState | null)?.profileId;
   return openEditor({
     kind: "browser",
     params: { tabId },
-    state: options.url ? { url: options.url } : null,
+    state: options.url || profileId ? { url: options.url, profileId } : null,
     group: options.group ?? source?.[0],
     afterId: source?.[1].id,
     activate: options.activate ?? true,
@@ -414,7 +417,7 @@ export function openOrFocusBrowserTab(): EditorId {
   return openBrowserTab();
 }
 
-export function syncBrowserEditorState(tabId: string, next: { title?: string; url?: string }): void {
+export function syncBrowserEditorState(tabId: string, next: BrowserEditorState): void {
   const found = findBrowserEditorByTabId(tabId);
   if (!found) return;
   const editor = found[1];
@@ -424,8 +427,9 @@ export function syncBrowserEditorState(tabId: string, next: { title?: string; ur
   const urlChanged = Boolean(nextUrl && nextUrl !== prev?.url);
   const title = nextTitle || (urlChanged ? "" : prev?.title ?? "");
   const url = nextUrl || prev?.url || "";
-  if (title === (prev?.title ?? "") && url === (prev?.url ?? "")) return;
-  patchEditorState(editor.id, { title, url });
+  const profileId = next.profileId ?? prev?.profileId;
+  if (title === (prev?.title ?? "") && url === (prev?.url ?? "") && profileId === prev?.profileId) return;
+  patchEditorState(editor.id, { title, url, profileId });
 }
 
 export function openWikiEntryEditor(entryId: string, options: { title?: string; mode?: "read" | "edit"; forceNew?: boolean } = {}): EditorId {

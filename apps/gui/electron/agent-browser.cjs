@@ -2,8 +2,9 @@ const { randomBytes } = require("node:crypto");
 const { createServer } = require("node:http");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { accessibilitySnapshot, operateOnReference, withPageDebugger } = require("./agent-browser-accessibility.cjs");
 
-function pageOperation(input) {
+function pageOperation(input, resolvedElement) {
   if (input.action === "read") {
     function selectorFor(element) {
       const parts = [];
@@ -33,15 +34,21 @@ function pageOperation(input) {
     window.scrollBy(0, input.delta);
     return { scrolled: input.delta };
   }
-  const element = document.querySelector(input.selector);
+  const element = resolvedElement ?? document.querySelector(input.selector);
+  if (resolvedElement && (!element.isConnected || element.ownerDocument !== document)) return null;
   if (!(element instanceof HTMLElement) || !element.getClientRects().length ||
       getComputedStyle(element).visibility !== "visible" || element.matches(":disabled")) {
-    throw new Error("No visible enabled element matches the selector.");
+    throw new Error("No visible enabled element matches the target.");
+  }
+  const target = input.ref ?? input.selector;
+  if (input.action === "locate") {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { ref: target, tag: element.localName, bounds: { x, y, width, height } };
   }
   element.scrollIntoView({ block: "center", inline: "nearest" });
   if (input.action === "click") {
     element.click();
-    return { clicked: input.selector };
+    return { clicked: target };
   }
   const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
     : element instanceof HTMLInputElement && ["text", "search", "url", "tel", "email", "number"].includes(element.type)
@@ -51,7 +58,7 @@ function pageOperation(input) {
   Object.getOwnPropertyDescriptor(prototype, "value").set.call(element, input.text);
   element.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: input.text }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
-  return { typed: input.selector };
+  return { typed: target };
 }
 
 async function startAgentBrowser(getPage, stateDir, allowedPage) {
@@ -61,6 +68,34 @@ async function startAgentBrowser(getPage, stateDir, allowedPage) {
   let sharedTabId = null;
   let busy = false;
   let updates = Promise.resolve();
+  let documentRevision = 0;
+  let referenceSequence = 0;
+  let references = new Map();
+  let referencePage = null;
+  let watchedPage = null;
+
+  function invalidateReferences() {
+    documentRevision++;
+    references = new Map();
+    referencePage = null;
+  }
+
+  function watchPage(page) {
+    if (watchedPage && !watchedPage.isDestroyed()) {
+      watchedPage.off("did-start-navigation", onNavigation);
+      watchedPage.off("render-process-gone", invalidateReferences);
+    }
+    watchedPage = page;
+    if (page) {
+      page.on("did-start-navigation", onNavigation);
+      page.on("render-process-gone", invalidateReferences);
+    }
+    invalidateReferences();
+  }
+
+  function onNavigation({ isMainFrame }) {
+    if (isMainFrame) invalidateReferences();
+  }
 
   const server = createServer(async (request, response) => {
     const send = (status, value) => {
@@ -79,8 +114,13 @@ async function startAgentBrowser(getPage, stateDir, allowedPage) {
       const { agent: caller, input } = JSON.parse(body);
       if (!agent || caller !== agent) return send(403, { error: "Share the browser with this agent in the workbench first." });
       if (busy) return send(409, { error: "The browser is executing another action." });
-      if (!input || !["read", "click", "type", "scroll"].includes(input.action) ||
-          (["click", "type"].includes(input.action) && (typeof input.selector !== "string" || input.selector.length > 1024)) ||
+      const hasRef = input?.ref != null;
+      const hasSelector = typeof input?.selector === "string" && input.selector.length > 0 && input.selector.length <= 1024;
+      if (!input || !["read", "snapshot", "locate", "click", "type", "scroll"].includes(input.action) ||
+          (hasRef && (typeof input.ref !== "string" || !/^e[0-9]{1,16}$/.test(input.ref) || input.selector != null ||
+            !["locate", "click", "type"].includes(input.action))) ||
+          (input.action === "locate" && !hasRef) ||
+          (["click", "type"].includes(input.action) && !hasRef && !hasSelector) ||
           (input.action === "type" && (typeof input.text !== "string" || input.text.length > 4096)) ||
           (input.action === "scroll" && (!Number.isInteger(input.delta) || Math.abs(input.delta) > 4000))) {
         return send(400, { error: "Invalid browser action" });
@@ -89,7 +129,30 @@ async function startAgentBrowser(getPage, stateDir, allowedPage) {
       if (!page || page.isDestroyed() || !allowedPage(page.getURL()) || page.isLoadingMainFrame()) {
         return send(409, { error: "Open a page and wait for it to finish loading." });
       }
+      if (watchedPage !== page) watchPage(page);
       busy = executing = true;
+      const revision = documentRevision;
+      const url = page.getURL();
+      const isCurrent = () => documentRevision === revision && !page.isDestroyed() && !page.isLoadingMainFrame() && page.getURL() === url;
+      if (input.action === "snapshot") {
+        const snapshot = await withPageDebugger(page, send => accessibilitySnapshot(send, () => `e${++referenceSequence}`));
+        if (!isCurrent()) return send(409, { error: "Shared page changed. Take a new snapshot." });
+        references = snapshot.references;
+        referencePage = page;
+        return send(200, { url, title: page.getTitle(), nodes: snapshot.tree, truncated: snapshot.truncated });
+      }
+      if (hasRef) {
+        const backendNodeId = referencePage === page ? references.get(input.ref) : undefined;
+        if (!backendNodeId || input.url !== url) {
+          return send(409, { error: "Element reference expired or page changed. Take a new snapshot." });
+        }
+        const result = await withPageDebugger(page, send =>
+          operateOnReference(send, backendNodeId, input, pageOperation, isCurrent));
+        if (result === null || (input.action === "locate" && !isCurrent())) {
+          return send(409, { error: "Element reference expired or page changed. Take a new snapshot." });
+        }
+        return send(200, result);
+      }
       // A dedicated world uses browser DOM APIs without sharing the page's JavaScript globals.
       const result = await page.executeJavaScriptInIsolatedWorld(1001, [{
         code: `(${pageOperation})(${JSON.stringify(input)})`,
@@ -116,6 +179,7 @@ async function startAgentBrowser(getPage, stateDir, allowedPage) {
     }
     agent = nextAgent;
     sharedTabId = nextAgent === null ? null : tabId;
+    watchPage(sharedTabId ? getPage(sharedTabId) : null);
     const update = updates.catch(() => {}).then(async () => {
       if (nextAgent === null) {
         const current = await fs.readFile(descriptor, "utf8").catch(() => "");

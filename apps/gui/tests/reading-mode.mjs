@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { stripVTControlCharacters } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { extractPDF } from '../../../tools/zotero-extractor/extract.mjs';
 import { PDFPositionMapper } from '../src/vendor/zotero-sdt.generated.js';
@@ -18,7 +19,7 @@ let browser;
 try {
   for (let attempt = 0; ; attempt++) {
     if (server.exitCode !== null || attempt > 100) throw new Error(`Vite failed: ${output}`);
-    const address = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    const address = stripVTControlCharacters(output).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     if (address) { origin = address; break; }
     await new Promise(resolve => setTimeout(resolve, 50));
   }
@@ -124,7 +125,13 @@ try {
   assert.equal(annotations.length, 1, 'Clicking a highlight must not delete it');
   assert.equal(await inspector.getAttribute('data-slot'), 'hover-card-content');
   await inspector.getByRole('button', { name: 'Send to agent' }).click();
-  assert.deepEqual(await page.evaluate(() => window.references), [{ text: 'The invented sources', page: 1 }]);
+  assert.deepEqual(await page.evaluate(() => window.references), [{
+    text: 'The invented sources',
+    page: 1,
+    annotationId: annotations[0].id,
+    description: undefined,
+    regions: [{ page: 1, rects: annotations[0].rects }],
+  }]);
   await inspector.hover();
   await page.mouse.move(10, 10);
   await page.waitForTimeout(300);
@@ -225,15 +232,23 @@ try {
   await page.locator('[data-action=reading-mode]').click();
   await reading();
   assert.equal(structureRequests, 1);
-  await page.locator('[data-input=page]').fill('2');
-  await page.locator('[data-input=page]').dispatchEvent('change');
-  await page.waitForTimeout(350);
-  assert.equal(await page.locator('[data-input=page]').inputValue(), '2');
+  // Leave enough vertical scroll range to place the second source page near
+  // the center even when the runner resolves different fallback fonts.
+  await page.setViewportSize({ width: 1400, height: 540 });
+  await page.locator('[data-input=page]').evaluate(input => {
+    input.value = '2';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForFunction(() => {
+    const saved = JSON.parse(localStorage.getItem('autonomics.pdf.readingLocation.reading-test') ?? 'null');
+    return document.querySelector('[data-input=page]').value === '2' && saved?.page === 2 && saved.anchor;
+  });
   await page.evaluate(() => window.reader.close());
   await open();
   await reading();
-  assert.equal(await page.locator('[data-input=page]').inputValue(), '2');
+  await page.waitForFunction(() => document.querySelector('[data-input=page]').value === '2');
   assert.equal(await page.locator('.reader-reflow-article').evaluate(element => getComputedStyle(element).fontSize), '18px');
+  await page.setViewportSize({ width: 1400, height: 1000 });
   // A failed conversion leaves the original PDF usable, and a later retry works.
   await page.evaluate(() => { window.reader.close(); localStorage.removeItem('autonomics.pdf.readingLocation.reading-test'); });
   fail = true;
@@ -265,6 +280,7 @@ try {
   await page.locator('[data-action=tool-note]').click();
   const notePoint = await page.evaluate(() => {
     const span = document.querySelector('.reader-reflow-article [data-ref-path="1"] [data-text-index="0"]');
+    span.scrollIntoView({ block: 'center' });
     const range = document.createRange(); range.setStart(span.firstChild, 8); range.setEnd(span.firstChild, 9);
     const rect = range.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   });

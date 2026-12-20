@@ -6,8 +6,13 @@ const net = require("node:net");
 const fs = require("node:fs/promises");
 const { existsSync, readFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
+const { applyBrowserViewport, viewportDimensions } = require("./browser-viewport.cjs");
+const { canDiscardBrowserDocument } = require("./browser-memory-saver.cjs");
+const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
+const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { startAgentBrowser } = require("./agent-browser.cjs");
 const { captureBrowserSelection } = require("./browser-selection.cjs");
+const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
 function publishedAddress() {
@@ -134,18 +139,6 @@ app.whenReady().then(async () => {
     ? new URL(`http://127.0.0.1:${process.env.AUTONOMICS_ELECTRON_DEV_PORT ?? "1420"}`)
     : gateway;
 
-  const guest = session.fromPartition("autonomics-browser");
-  guest.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  guest.setPermissionCheckHandler(() => false);
-  guest.on("will-download", (event) => event.preventDefault());
-  guest.webRequest.onBeforeRequest((details, callback) => {
-    const url = URL.parse(details.url);
-    const network = url && ["http:", "https:", "ws:", "wss:"].includes(url.protocol);
-    if (url?.protocol === "ws:") url.protocol = "http:";
-    if (url?.protocol === "wss:") url.protocol = "https:";
-    callback({ cancel: url?.protocol === "file:" || Boolean(network && !allowedPage(url.href)) });
-  });
-
   const shellSession = session.fromPartition("persist:autonomics-workbench");
   if (!useVite) {
     shellSession.webRequest.onBeforeSendHeaders({ urls: [`${gateway.origin}/api/v1/*`] },
@@ -172,6 +165,27 @@ app.whenReady().then(async () => {
   }
   const shellContents = window.webContents;
   const tabs = new Map();
+  const sleepingTabs = new Map();
+  const configuredIdle = Number(process.env.AUTONOMICS_BROWSER_IDLE_MS ?? 4 * 60 * 60 * 1000);
+  const idleMs = Number.isFinite(configuredIdle) && configuredIdle >= 0 ? configuredIdle : 4 * 60 * 60 * 1000;
+  const downloads = createBrowserDownloads({
+    allowedPage,
+    canDownload: (contents, profileId, item) => contents && [...tabs.values()].some(tab =>
+      tab.page === contents && tab.profileId === profileId && !tab.destroyed && tab.view.getVisible() &&
+      (item.hasUserGesture() || (tab.pendingLoad?.userInitiated && !tab.pendingLoad.stopped &&
+        tab.pendingLoad.address === item.getURLChain()[0]))),
+    notify: entries => {
+      if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+        shellContents.send("browser:downloads-updated", entries);
+      }
+    },
+    showInFolder: file => shell.showItemInFolder(file),
+    downloadsDirectory: app.getPath("downloads"),
+  });
+  const profiles = await loadBrowserProfiles(path.join(app.getPath("userData"), "browser-profiles.json"), {
+    session, allowedPage, onDownload: downloads.receive,
+  });
+  let pickerSequence = 0;
   const emptyBrowserState = () => ({
     url: "",
     title: "",
@@ -181,6 +195,12 @@ app.whenReady().then(async () => {
     canGoForward: false,
     error: "",
     sharedAgent: null,
+    findResult: null,
+    zoom: 100,
+    pickingElement: false,
+    profileId: TEMPORARY_PROFILE,
+    viewport: null,
+    discarded: false,
   });
   const validTabId = (tabId) => typeof tabId === "string" && tabId.length > 0 && tabId.length <= 256;
   const MAX_FAVICON_BYTES = 128 * 1024;
@@ -197,7 +217,7 @@ app.whenReady().then(async () => {
     ".avif": "image/avif",
   };
 
-  async function resolveFavicon(favicons) {
+  async function resolveFavicon(guest, favicons) {
     if (!Array.isArray(favicons)) return "";
     for (const candidate of favicons.slice(0, 4)) {
       if (typeof candidate !== "string" || !candidate) continue;
@@ -239,11 +259,17 @@ app.whenReady().then(async () => {
       url: allowedPage(tab.page.getURL()) ? tab.page.getURL() : "",
       title: tab.page.getTitle(),
       favicon: tab.favicon,
-      loading: tab.page.isLoading(),
+      loading: Boolean(tab.restoring) || tab.page.isLoading(),
       canGoBack: tab.page.navigationHistory.canGoBack(),
       canGoForward: tab.page.navigationHistory.canGoForward(),
       error: tab.error,
       sharedAgent: agentBrowser?.tabId === tab.id ? agentBrowser.agent : null,
+      findResult: tab.findResult,
+      zoom: Math.round(tab.page.getZoomFactor() * 100),
+      pickingElement: tab.picker !== null,
+      profileId: tab.profileId,
+      viewport: tab.viewport,
+      discarded: false,
     };
   }
 
@@ -252,8 +278,8 @@ app.whenReady().then(async () => {
     shellContents.send("browser:state", tab.id, tabState(tab));
   }
 
-  async function loadPage(tab, address) {
-    const load = { stopped: false };
+  async function loadPage(tab, address, userInitiated = false) {
+    const load = { stopped: false, address, userInitiated };
     tab.pendingLoad = load;
     try {
       await tab.page.loadURL(address);
@@ -269,19 +295,73 @@ app.whenReady().then(async () => {
   async function selectedText(tab, frame, point) {
     if (!tab || tab.destroyed || tab.page.isDestroyed() || !tab.view.getVisible()
       || !frame || !allowedPage(tab.page.getURL()) || !allowedPage(frame.url)) return null;
-    return captureBrowserSelection(tab.page, frame, point).catch(() => null);
+    return captureBrowserSelection(tab.page, frame, point, tab.viewportScale).catch(() => null);
   }
 
-  function ensureTab(tabId) {
+  function stopFind(tab) {
+    if (tab.findRequestId === null) return;
+    tab.findRequestId = null;
+    tab.findResult = null;
+    tab.page.stopFindInPage("clearSelection");
+  }
+
+  function cancelElementPick(tab) {
+    const picker = tab.picker;
+    if (picker === null) return;
+    tab.picker = null;
+    if (tab.page.isDestroyed()) return;
+    void stopElementPicker(tab.page, picker).catch(() => {});
+    publish(tab);
+  }
+
+  async function pickBrowserElement(tab) {
+    const { page } = tab;
+    const pageUrl = page.getURL();
+    if (tab.picker !== null || !tab.view.getVisible() || !allowedPage(pageUrl) || page.isLoadingMainFrame()) return;
+    const picker = ++pickerSequence;
+    tab.picker = picker;
+    publish(tab);
+    const current = () => tab.picker === picker && !page.isDestroyed() && tab.view.getVisible()
+      && page.getURL() === pageUrl && !shellContents.isDestroyed();
+    try {
+      const element = await startElementPicker(page, picker);
+      if (!element || !current()) return;
+      const zoom = page.getZoomFactor() * tab.viewportScale;
+      const screenshot = await page.capturePage().catch(() => null);
+      if (!current()) return;
+      const { point, ...details } = element;
+      shellContents.focus();
+      shellContents.send("browser:selection-opened", tab.id, {
+        kind: "element",
+        title: page.getTitle(),
+        pageUrl,
+        frameUrl: pageUrl,
+        element: details,
+        anchor: { x: point.x * zoom, y: point.y * zoom, height: 1 },
+        preview: screenshot && !screenshot.isEmpty() ? screenshot.toDataURL() : null,
+      });
+    } finally {
+      if (tab.picker === picker) cancelElementPick(tab);
+    }
+  }
+
+  function ensureTab(tabId, profileId = TEMPORARY_PROFILE) {
     const existing = tabs.get(tabId);
     if (existing && !existing.destroyed && !existing.page.isDestroyed()) return existing;
+    const guest = profiles.sessionFor(profileId);
     const view = new WebContentsView({
       webPreferences: { session: guest, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     view.setVisible(false);
     window.contentView.addChildView(view);
     const page = view.webContents;
-    const tab = { id: tabId, view, page, favicon: "", faviconSeq: 0, error: "", pendingLoad: undefined, destroyed: false };
+    page.setZoomMode("isolated");
+    const tab = {
+      id: tabId, profileId, view, page, favicon: "", faviconSeq: 0, error: "",
+      active: false, hiddenSince: Date.now(), bounds: null, checking: false, navigationSequence: 0,
+      viewport: null, viewportScale: 1, viewportWork: Promise.resolve(),
+      pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null, picker: null,
+    };
     tabs.set(tabId, tab);
 
     page.setWindowOpenHandler(({ url, disposition }) => {
@@ -301,8 +381,20 @@ app.whenReady().then(async () => {
     for (const name of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"]) {
       page.on(name, () => publish(tab));
     }
-    page.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
-      if (!isMainFrame || isInPlace) return;
+    page.on("found-in-page", (_event, result) => {
+      if (result.requestId !== tab.findRequestId || !result.finalUpdate) return;
+      tab.findResult = { matches: result.matches, activeMatch: result.activeMatchOrdinal };
+      publish(tab);
+    });
+    page.on("did-start-navigation", ({ isSameDocument, isMainFrame }) => {
+      if (!isMainFrame) return;
+      tab.navigationSequence++;
+      cancelElementPick(tab);
+      if (isSameDocument) return;
+      if (tab.findRequestId !== null) {
+        stopFind(tab);
+        publish(tab);
+      }
       tab.faviconSeq += 1;
       if (tab.favicon) {
         tab.favicon = "";
@@ -311,7 +403,7 @@ app.whenReady().then(async () => {
     });
     page.on("page-favicon-updated", (_event, favicons) => {
       const seq = ++tab.faviconSeq;
-      void resolveFavicon(favicons).then((resolved) => {
+      void resolveFavicon(guest, favicons).then((resolved) => {
         if (tab.destroyed || tab.page.isDestroyed() || tab.faviconSeq !== seq) return;
         if (resolved !== tab.favicon) {
           tab.favicon = resolved;
@@ -329,12 +421,28 @@ app.whenReady().then(async () => {
       publish(tab);
     });
     page.on("before-input-event", (event, input) => {
-      if (input.type !== "keyDown" || input.alt || input.shift) return;
+      if (tab.picker !== null && input.type === "keyDown" && input.key === "Escape") {
+        event.preventDefault();
+        cancelElementPick(tab);
+        return;
+      }
+      if (input.type !== "keyDown" || input.alt) return;
       const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
-      if (mod && input.key.toLowerCase() === "t") {
+      if (!mod) return;
+      const key = input.key.toLowerCase();
+      if (!input.shift && key === "f" && tab.view.getVisible()) {
         event.preventDefault();
         if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
-          shellContents.send("browser:open", { tabId: randomUUID(), activate: true, sourceTabId: tab.id });
+          shellContents.focus();
+          shellContents.send("browser:open-find", tab.id);
+        }
+      } else if (input.shift && key === "r" && allowedPage(page.getURL())) {
+        event.preventDefault();
+        page.reloadIgnoringCache();
+      } else if (!input.shift && key === "t") {
+        event.preventDefault();
+        if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+          shellContents.send("browser:open", { tabId: randomUUID(), activate: true, sourceTabId: tab.id, profileId: tab.profileId });
         }
       }
     });
@@ -374,11 +482,119 @@ app.whenReady().then(async () => {
     return tab;
   }
 
+  function applyTabViewport(tab, requested) {
+    const work = tab.viewportWork.catch(() => {}).then(async () => {
+      if (tab.page.isDestroyed()) return;
+      const dimensions = requested === undefined ? tab.viewport : requested;
+      const bounds = tab.bounds ?? tab.view.getBounds();
+      const zoom = tab.page.getZoomFactor();
+      // CDP dimensions are in DIPs, so compensate for the page zoom to preserve its CSS viewport.
+      const metrics = dimensions && {
+        width: Math.round(dimensions.width * zoom),
+        height: Math.round(dimensions.height * zoom),
+      };
+      const scale = metrics && bounds.width && bounds.height
+        ? Math.min(1, bounds.width / metrics.width, bounds.height / metrics.height) : 1;
+      await applyBrowserViewport(tab.page, metrics, scale);
+      tab.viewport = dimensions;
+      tab.viewportScale = scale;
+    });
+    tab.viewportWork = work;
+    return work;
+  }
+
+  function restoreTab(tabId) {
+    const saved = sleepingTabs.get(tabId);
+    if (!saved) return tabs.get(tabId);
+    sleepingTabs.delete(tabId);
+    const tab = ensureTab(tabId, saved.state.profileId);
+    tab.viewport = saved.state.viewport;
+    tab.favicon = saved.state.favicon;
+    tab.page.setZoomFactor(saved.state.zoom / 100);
+    tab.restoring = (async () => {
+      try {
+        try {
+          await tab.page.navigationHistory.restore(saved.history);
+        } catch {
+          if (!tab.page.isDestroyed()) await loadPage(tab, saved.state.url);
+        }
+        if (tab.viewport) await applyTabViewport(tab);
+      } catch (error) {
+        if (!tab.page.isDestroyed()) tab.error = error.message;
+      } finally {
+        tab.restoring = null;
+        publish(tab);
+      }
+    })();
+    return tab;
+  }
+
+  function discardEligible(tab) {
+    const { page } = tab;
+    return !tab.active && !tab.destroyed && !page.isDestroyed() && !tab.view.getVisible()
+      && Date.now() - tab.hiddenSince >= idleMs && !tab.pendingLoad && !tab.restoring
+      && allowedPage(page.getURL()) && !page.isLoading() && !page.isCurrentlyAudible()
+      // CDP viewport emulation keeps an internal capture active while attached.
+      && (!page.isBeingCaptured() || tab.viewport !== null) && !page.isDevToolsOpened() && !tab.picker
+      && agentBrowser?.tabId !== tab.id && !downloads.hasActiveFor(page);
+  }
+
+  async function checkIdleTab(tab) {
+    if (tab.checking || tab.discarding || !discardEligible(tab)) return;
+    tab.checking = true;
+    const { page } = tab;
+    const navigation = tab.navigationSequence;
+    try {
+      if (!(await canDiscardBrowserDocument(page)) || !discardEligible(tab) || tab.navigationSequence !== navigation) return;
+      const history = page.navigationHistory;
+      const saved = {
+        state: { ...tabState(tab), discarded: true, findResult: null },
+        history: { entries: history.getAllEntries(), index: history.getActiveIndex() },
+      };
+      if (!saved.history.entries.length || saved.history.entries.some(entry => !allowedPage(entry.url))) return;
+      tab.discarding = true;
+      const blocked = () => {
+        tab.discarding = false;
+        tab.hiddenSince = Date.now();
+        page.off("destroyed", discarded);
+      };
+      const discarded = () => {
+        if (tabs.get(tab.id) !== tab) return;
+        tabs.delete(tab.id);
+        if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
+        sleepingTabs.set(tab.id, saved);
+        if (tab.active) {
+          const restored = restoreTab(tab.id);
+          restored.active = true;
+          if (tab.bounds) {
+            restored.bounds = tab.bounds;
+            restored.view.setBounds(tab.bounds);
+            restored.view.setVisible(true);
+          }
+        } else if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+          shellContents.send("browser:state", tab.id, saved.state);
+        }
+      };
+      page.once("will-prevent-unload", blocked);
+      page.once("destroyed", discarded);
+      page.close({ waitForBeforeUnload: true });
+    } finally {
+      tab.checking = false;
+    }
+  }
+
+  const memoryTimer = idleMs > 0 ? setInterval(() => {
+    for (const tab of tabs.values()) void checkIdleTab(tab).catch(() => {});
+  }, Math.max(100, Math.min(60_000, idleMs / 2))) : null;
+  memoryTimer?.unref();
+
   async function closeTab(tabId) {
+    sleepingTabs.delete(tabId);
     const tab = tabs.get(tabId);
     if (!tab) return;
     tabs.delete(tabId);
     tab.destroyed = true;
+    cancelElementPick(tab);
     if (tab.pendingLoad) tab.pendingLoad.stopped = true;
     tab.view.setVisible(false);
     if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
@@ -392,10 +608,10 @@ app.whenReady().then(async () => {
       return null;
     }
     const tabId = randomUUID();
-    const tab = ensureTab(tabId);
+    const tab = ensureTab(tabId, tabs.get(sourceTabId)?.profileId);
     const loading = loadPage(tab, address);
     if (!shellContents.isDestroyed()) {
-      shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId });
+      shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId, profileId: tab.profileId });
     }
     await loading;
     return tabId;
@@ -429,7 +645,13 @@ app.whenReady().then(async () => {
   }
   shellContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
-      for (const tab of tabs.values()) tab.view.setVisible(false);
+      for (const tab of tabs.values()) {
+        tab.view.setVisible(false);
+        tab.active = false;
+        tab.hiddenSince = Date.now();
+        cancelElementPick(tab);
+        if (!tab.page.isDestroyed()) stopFind(tab);
+      }
       if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
     }
   });
@@ -447,32 +669,149 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.on("browser:activity", (event, tabId, active) => {
+    if (!fromWorkbench(event) || !validTabId(tabId) || typeof active !== "boolean") return;
+    const tab = active ? restoreTab(tabId) : tabs.get(tabId);
+    if (tab && tab.active !== active) {
+      tab.active = active;
+      tab.hiddenSince = Date.now();
+    }
+  });
+
   ipcMain.on("browser:bounds", (event, tabId, bounds) => {
     if (!fromWorkbench(event) || !validTabId(tabId)) return;
-    const tab = tabs.get(tabId);
+    const tab = bounds === null ? tabs.get(tabId) : restoreTab(tabId);
     if (!tab || tab.destroyed || tab.page.isDestroyed()) return;
     if (bounds === null) {
       tab.view.setVisible(false);
+      cancelElementPick(tab);
       return;
     }
     const { x, y, width, height } = bounds;
     if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1) return;
     const [clientWidth, clientHeight] = window.getContentSize();
     if (x >= clientWidth || y >= clientHeight) return;
-    tab.view.setBounds({ x, y, width: Math.min(width, clientWidth - x), height: Math.min(height, clientHeight - y) });
+    tab.bounds = { x, y, width: Math.min(width, clientWidth - x), height: Math.min(height, clientHeight - y) };
+    tab.view.setBounds(tab.bounds);
     tab.view.setVisible(true);
+    if (tab.viewport && !tab.restoring) void applyTabViewport(tab).catch(() => {});
   });
 
-  ipcMain.handle("browser:command", async (event, tabId, action, address) => {
+  ipcMain.handle("browser:profiles", async (event, action, value) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser profiles sender");
+    if (action === "list") return profiles.list();
+    if (action === "create") {
+      await profiles.create(value);
+      return profiles.list();
+    }
+    if (action !== "clear" || !profiles.has(value)) throw new Error("Invalid browser profile action.");
+    const isZh = app.getLocale().startsWith("zh");
+    const confirmation = await dialog.showMessageBox(window, {
+      type: "warning",
+      message: isZh ? "清除此浏览器 Profile 的站点数据？" : "Clear site data for this browser profile?",
+      detail: isZh ? "这会清除 Cookie、缓存和本地存储，并重新加载该 Profile 的标签页。"
+        : "This clears cookies, cache, and local storage and reloads tabs using this profile.",
+      buttons: isZh ? ["取消", "清除"] : ["Cancel", "Clear"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (confirmation.response === 1) {
+      if (tabs.get(agentBrowser?.tabId)?.profileId === value) {
+        const shared = tabs.get(agentBrowser.tabId);
+        await agentBrowser.share(null);
+        publish(shared);
+      }
+      await profiles.sessionFor(value).clearData({
+        dataTypes: ["backgroundFetch", "cache", "cookies", "fileSystems", "indexedDB", "localStorage", "serviceWorkers", "webSQL"],
+      });
+      for (const tab of tabs.values()) {
+        if (tab.profileId === value && !tab.page.isDestroyed() && allowedPage(tab.page.getURL())) {
+          tab.page.reloadIgnoringCache();
+        }
+      }
+    }
+    return profiles.list();
+  });
+
+  ipcMain.handle("browser:downloads", (event, action, id) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser downloads sender");
+    if (action === "list") return downloads.list();
+    if (typeof id !== "string" || !["cancel", "dismiss", "reveal"].includes(action)) {
+      throw new Error("Invalid browser download action.");
+    }
+    return downloads.command(action, id);
+  });
+
+  ipcMain.handle("browser:command", async (event, tabId, action, address, initialProfileId) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser command sender");
     if (!validTabId(tabId)) throw new Error("Invalid browser tab identifier");
     if (action === "close") {
       await closeTab(tabId);
       return emptyBrowserState();
     }
-    const tab = ensureTab(tabId);
+    if (action === "find-stop") {
+      const tab = tabs.get(tabId);
+      if (tab && !tab.page.isDestroyed()) stopFind(tab);
+      return tabState(tab);
+    }
+    if (action === "pick-element" || action === "cancel-element-pick") {
+      const tab = tabs.get(tabId);
+      if (tab && !tab.page.isDestroyed()) {
+        if (action === "pick-element") {
+          void pickBrowserElement(tab).catch(console.error);
+        } else {
+          cancelElementPick(tab);
+        }
+      }
+      return tabState(tab);
+    }
+    if (action === "switch-profile") {
+      if (!profiles.has(address)) throw new Error("Unknown browser profile.");
+      const previous = restoreTab(tabId);
+      if (!previous || previous.page.isDestroyed() || previous.profileId === address) return tabState(previous);
+      const url = previous.pendingLoad?.address ?? previous.page.getURL();
+      const visible = previous.view.getVisible();
+      const bounds = previous.view.getBounds();
+      const closing = closeTab(tabId);
+      const replacement = ensureTab(tabId, address);
+      replacement.active = previous.active;
+      replacement.bounds = previous.bounds;
+      replacement.viewport = previous.viewport;
+      if (replacement.viewport) void applyTabViewport(replacement).catch(console.error);
+      replacement.view.setBounds(bounds);
+      replacement.view.setVisible(visible);
+      publish(replacement);
+      await Promise.all([closing, allowedPage(url) ? loadPage(replacement, url) : undefined]);
+      return tabState(tabs.get(tabId));
+    }
+    const tab = restoreTab(tabId) ?? ensureTab(tabId, profiles.has(initialProfileId) ? initialProfileId : TEMPORARY_PROFILE);
+    if (tab.restoring) await tab.restoring;
+    if (tabs.get(tabId) !== tab || tab.page.isDestroyed()) return tabState(tabs.get(tabId));
     const page = tab.page;
-    if (action === "share") {
+    if (action === "viewport") {
+      await applyTabViewport(tab, viewportDimensions(address));
+      publish(tab);
+    } else if (action === "find" || action === "find-next" || action === "find-previous") {
+      if (typeof address !== "string" || address.length === 0 || address.length > 512) {
+        throw new Error("Invalid browser search text");
+      }
+      if (allowedPage(page.getURL()) && !page.isLoadingMainFrame()) {
+        // Electron uses findNext: true to start a search session.
+        const start = action === "find" || tab.findRequestId === null;
+        if (start) tab.findResult = null;
+        tab.findRequestId = page.findInPage(address, { findNext: start, forward: action !== "find-previous" });
+      }
+    } else if (action === "zoom-in" || action === "zoom-out" || action === "zoom-reset") {
+      if (allowedPage(page.getURL())) {
+        const zoom = Math.round(page.getZoomFactor() * 100);
+        const next = action === "zoom-reset" ? 100 : zoom + (action === "zoom-in" ? 10 : -10);
+        page.setZoomFactor(Math.max(25, Math.min(500, next)) / 100);
+        if (tab.viewport) await applyTabViewport(tab);
+        publish(tab);
+      }
+    } else if (action === "hard-reload" && allowedPage(page.getURL())) {
+      page.reloadIgnoringCache();
+    } else if (action === "share") {
       if (address !== null && !allowedPage(page.getURL())) throw new Error("Open a page before sharing.");
       const previousTabId = agentBrowser?.tabId ?? null;
       await agentBrowser.share(address, address === null ? null : tabId);
@@ -485,7 +824,7 @@ app.whenReady().then(async () => {
       if (typeof address !== "string" || !allowedPage(address)) {
         throw new Error("Enter an HTTP or HTTPS address outside the Autonomics ARE service ports.");
       }
-      await loadPage(tab, address);
+      await loadPage(tab, address, action === "go");
     } else if (action === "back" && page.navigationHistory.canGoBack()) {
       page.navigationHistory.goBack();
     } else if (action === "forward" && page.navigationHistory.canGoForward()) {
@@ -583,10 +922,15 @@ app.whenReady().then(async () => {
   });
 
   window.on("closed", () => {
+    clearInterval(memoryTimer);
+    sleepingTabs.clear();
+    ipcMain.removeAllListeners("browser:activity");
     ipcMain.removeAllListeners("browser:bounds");
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
     ipcMain.removeHandler("browser:selection");
+    ipcMain.removeHandler("browser:profiles");
+    ipcMain.removeHandler("browser:downloads");
     ipcMain.removeHandler("desktop:open-external-link");
     ipcMain.removeHandler("desktop:save-file");
     ipcMain.removeHandler("desktop:open-acp-workspace-file");

@@ -31,7 +31,9 @@ function fixture(rotation) {
 
 const origin = 'http://127.0.0.1:1423';
 const server = await createServer({
-  configFile: false, plugins: [react()], optimizeDeps: { entries: [] },
+  configFile: false, plugins: [react()],
+  cacheDir: 'node_modules/.vite-pdf-selection',
+  optimizeDeps: { entries: ['src/features/reader/pdf-reader.ts'] },
   resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: { host: '127.0.0.1', port: 1423, strictPort: true },
 });

@@ -65,8 +65,22 @@ const gateway = await serve(async (request, response) => {
   }
 });
 const inlineIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2322c55e'/%3E%3C/svg%3E";
+let hardReloadRequests = 0;
 const fixture = await serve((request, response) => {
+  if (request.url === "/" && request.headers["cache-control"] === "no-cache") hardReloadRequests++;
   if (request.url === "/slow") return;
+  if (request.url.startsWith("/download/")) {
+    const slow = request.url === "/download/slow";
+    response.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": 'attachment; filename="report.txt"',
+      "X-Content-Type-Options": "nosniff",
+      "Content-Length": slow ? 1000000 : Buffer.byteLength(request.url),
+    });
+    if (slow) response.write(Buffer.alloc(4096, 65));
+    else response.end(request.url);
+    return;
+  }
   if (request.url === "/favicon.svg") {
     response.writeHead(200, { "Content-Type": "image/svg+xml" });
     return response.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#3b82f6"/></svg>');
@@ -81,25 +95,32 @@ const fixture = await serve((request, response) => {
     "/third": "<title>Third fixture</title><h1>Third page</h1>",
     "/fourth": "<title>Fourth fixture</title><h1>Fourth page</h1>",
     "/fifth": "<title>Fifth fixture</title><h1>Fifth page</h1>",
+    "/memory": '<title>Memory fixture</title><input id="draft"><h1>Memory page</h1>',
+    "/memory-other": "<title>Memory foreground</title><h1>Foreground page</h1>",
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
   };
   response.end(pages[request.url]
-    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note"><a id="next" href="/second">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a>');
+    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note" aria-label="Shared note"><input id="secret" aria-label="Password" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p><button id="ax-action" aria-label="Semantic action" onclick="this.dataset.clicked = &quot;yes&quot;">Press</button>');
 });
 
-let app;
-try {
-  app = await _electron.launch({
+function launchDesktop(idleMs = 0) {
+  return _electron.launch({
     args: [`--user-data-dir=${join(stateDir, "profile")}`, "electron/main.cjs"],
     chromiumSandbox: true,
     colorScheme: null,
     env: {
       ...process.env,
       AUTONOMICS_STATE_DIR: stateDir,
+      AUTONOMICS_BROWSER_IDLE_MS: String(idleMs),
       AUTONOMICS_HTTP_API_ADDR: new URL(gateway.origin).host,
       AUTONOMICS_HTTP_API_TOKEN: token,
     },
   });
+}
+
+let app;
+try {
+  app = await launchDesktop();
   const shell = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
@@ -128,7 +149,7 @@ try {
   assert.ok(initialResources.includes(`/${manifest["index.html"].file}`));
   for (const source of [
     "src/components/editor/monaco-text-editor.tsx",
-    "src/features/reader/pdf-preview.tsx",
+    "src/features/reader/embedded-pdf-reader.tsx",
     "src/features/reader/pdf-reader.ts",
     "src/features/wiki/excalidraw-cell.tsx",
   ]) {
@@ -149,6 +170,11 @@ try {
   }, fixture.origin);
   const browserRegion = shell.locator('section[aria-label="Browser"]');
   const activeTabId = () => browserRegion.getAttribute("data-browser-tab-id");
+  async function openBrowserTools(pane = browserRegion) {
+    const toggle = pane.getByRole("button", { name: "Browser tools", exact: true });
+    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+    await pane.getByRole("group", { name: "Browser tools", exact: true }).waitFor();
+  }
 
   await shell.getByRole("link", { name: "Open fixture in new tab" }).click();
   await browserRegion.getByLabel("Second fixture").waitFor();
@@ -293,7 +319,63 @@ try {
   await shell.getByRole("tab", { name: "First fixture", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
 
+  await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    contents.focus();
+    contents.sendInputEvent({
+      type: "keyDown", keyCode: "F", modifiers: [process.platform === "darwin" ? "meta" : "control"],
+    });
+  });
+  assert.equal(await browserRegion.getByRole("group", { name: "Browser tools", exact: true }).count(), 0);
+  assert.equal(await browserRegion.getByRole("button", { name: "Hard reload", exact: true }).count(), 0);
+  const find = browserRegion.getByRole("searchbox", { name: "Find in page" });
+  await find.fill("needle");
+  await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
+  await find.press("Enter");
+  await browserRegion.getByText("2 of 2", { exact: true }).waitFor();
+  await browserRegion.getByRole("button", { name: "Previous match" }).click();
+  await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
+  await find.fill("absent from this page");
+  await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
+  await find.press("Escape");
+  await find.waitFor({ state: "detached" });
+  await openBrowserTools();
+  await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
+  await find.fill("needle");
+  await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
+  await secondTab.click();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  await openBrowserTools();
+  await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
+  await find.fill("needle");
+  await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
+  await firstTab.click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await find.waitFor({ state: "detached" });
+
+  await openBrowserTools();
+  await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const resetZoom = browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true });
+  await resetZoom.waitFor();
+  const guestZoom = () => app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents.getZoomFactor());
+  assert.equal(await guestZoom(), 1.1);
+  await secondTab.click();
+  await openBrowserTools();
+  await browserRegion.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
+  await firstTab.click();
+  await openBrowserTools();
+  await resetZoom.click();
+  await browserRegion.getByRole("button", { name: "Zoom out", exact: true }).click();
+  await browserRegion.getByRole("button", { name: "Reset zoom (90%)", exact: true }).click();
+  assert.equal(await guestZoom(), 1);
+
   const reload = shell.getByRole("button", { name: "Reload", exact: true });
+  const previousHardReloads = hardReloadRequests;
+  await browserRegion.getByRole("button", { name: "Hard reload", exact: true }).click();
+  await shell.waitForFunction(() => document.querySelector('button[aria-label="Reload"]')?.disabled === false);
+  assert.equal(hardReloadRequests, previousHardReloads + 1);
+
   const reloadBounds = await reload.boundingBox();
   const address = shell.getByRole("textbox", { name: "Address" });
   await address.fill(fixture.origin + "/slow");
@@ -349,6 +431,90 @@ try {
   await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
   await assistant.waitFor({ state: "hidden" });
 
+  const pickElement = browserRegion.getByRole("button", { name: "Pick page element", exact: true });
+  const cancelPick = browserRegion.getByRole("button", { name: "Cancel element picking", exact: true });
+  async function interactWithPicker(action) {
+    return app.evaluate(async ({ BrowserWindow }, action) => {
+      const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+      const deadline = Date.now() + 5000;
+      while (!(await page.executeJavaScript("Boolean(document.querySelector(':popover-open'))"))) {
+        if (Date.now() >= deadline) throw new Error("Element picker overlay did not open");
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      if (action === "cancel") {
+        page.focus();
+        page.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+        return;
+      }
+      const selector = action === "protected" ? "#secret" : "#next";
+      const point = await page.executeJavaScript(`(() => {
+        const { x, y, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`);
+      const zoom = page.getZoomFactor();
+      const coordinates = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) };
+      const before = action === "pick" ? (await page.capturePage()).toPNG() : null;
+      page.sendInputEvent({ type: "mouseMove", ...coordinates });
+      if (before) {
+        while (before.equals((await page.capturePage()).toPNG())) {
+          if (Date.now() >= deadline) throw new Error("Element hover did not change the page preview");
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+      }
+      page.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...coordinates });
+      page.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...coordinates });
+    }, action);
+  }
+
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await interactWithPicker("cancel");
+  await openBrowserTools();
+  await pickElement.waitFor();
+  await assistant.waitFor({ state: "hidden" });
+
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await secondTab.click();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  await firstTab.click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await openBrowserTools();
+  await pickElement.waitFor();
+
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await address.fill(fixture.origin + "/third");
+  await address.press("Enter");
+  await browserRegion.getByLabel("Third fixture").waitFor();
+  await openBrowserTools();
+  await pickElement.waitFor();
+  await assistant.waitFor({ state: "hidden" });
+  await browserRegion.getByRole("button", { name: "Back", exact: true }).click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+
+  await openBrowserTools();
+  await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await pickElement.click();
+  await cancelPick.waitFor();
+  await interactWithPicker("protected");
+  await interactWithPicker("pick");
+  await assistant.getByRole("textbox", { name: /Selection instruction|选区指令/ }).waitFor();
+  await assistant.locator("summary").first().click();
+  const elementLocation = JSON.parse(await assistant.locator("pre").first().textContent());
+  assert.equal(elementLocation.uri, fixture.origin + "/");
+  assert.equal(elementLocation.selector, "#next");
+  assert.ok(elementLocation.bounds.width > 0);
+  const elementContext = await assistant.innerText();
+  assert.ok(elementContext.includes(JSON.stringify('<a id="next">Next</a>')));
+  assert.match(elementContext, /"display": "inline"/);
+  assert.doesNotMatch(elementContext, /fixture-credential|fixture-private-attribute/);
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
+  await assistant.waitFor({ state: "hidden" });
+
+  await browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true }).click();
+
   const sharedTabId = await activeTabId();
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, agent]);
 
@@ -361,6 +527,59 @@ try {
   });
   assert.equal((await action({ action: "read" }, "/root/other")).status, 403);
   assert.equal((await action({ action: "read" }, agent, "incorrect")).status, 403);
+  const snapshot = async () => {
+    const response = await action({ action: "snapshot" });
+    const data = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(data));
+    return data;
+  };
+  assert.equal((await action({ action: "snapshot" }, "/root/other")).status, 403);
+  const firstSnapshot = await snapshot();
+  assert.equal(firstSnapshot.url, fixture.origin + "/");
+  assert.equal(firstSnapshot.title, "First fixture");
+  assert.ok(firstSnapshot.nodes.some(node => node.role === "StaticText" && node.name.includes("Visible fixture text")));
+  assert.doesNotMatch(JSON.stringify(firstSnapshot), /fixture-credential|••/);
+  const findReference = (tree, role, name) => {
+    const match = tree.nodes.find(node => node.role === role && node.name === name);
+    assert.ok(match?.ref, JSON.stringify(tree.nodes));
+    return match.ref;
+  };
+  const firstRef = findReference(firstSnapshot, "button", "Semantic action");
+  const current = await snapshot();
+  const buttonRef = findReference(current, "button", "Semantic action");
+  const noteRef = findReference(current, "textbox", "Shared note");
+  const locate = ref => action({ action: "locate", url: current.url, ref });
+  assert.equal((await locate(firstRef)).status, 409);
+  const located = await locate(buttonRef);
+  const location = await located.json();
+  assert.equal(located.status, 200, JSON.stringify(location));
+  assert.equal(location.tag, "button");
+  assert.ok(location.bounds.width > 0 && location.bounds.height > 0);
+  assert.equal((await action({ action: "click", url: current.url, ref: buttonRef })).status, 200);
+  assert.equal((await action({ action: "type", url: current.url, ref: noteRef, text: "Typed through AX" })).status, 200);
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const verified = await page.executeJavaScript(`(() => {
+      const button = document.querySelector("#ax-action");
+      const verified = button.dataset.clicked === "yes" && document.querySelector("#note").value === "Typed through AX";
+      button.replaceWith(button.cloneNode(true));
+      return verified;
+    })()`);
+    if (!verified) throw new Error("Element reference did not operate on the expected DOM node");
+    if (page.debugger.isAttached()) throw new Error("Snapshot debugger remained attached");
+  });
+  assert.equal((await locate(buttonRef)).status, 409);
+  const latest = await snapshot();
+  assert.doesNotMatch(JSON.stringify(latest), /Typed through AX/);
+  const latestRef = findReference(latest, "button", "Semantic action");
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const loaded = new Promise(resolve => contents.once("did-finish-load", resolve));
+    contents.reload();
+    await loaded;
+  });
+  assert.equal((await locate(latestRef)).status, 409);
+  const refAfterReload = findReference(await snapshot(), "link", "Next");
   const read = await (await action({ action: "read" })).json();
   assert.match(read.text, /Visible fixture text/);
   assert.equal(read.elements.find(element => element.tag === "input")?.selector, "#note");
@@ -385,6 +604,7 @@ try {
 
   assert.equal((await action({ action: "click", url: read.url, selector: "#next" })).status, 200);
   await browserRegion.getByLabel("Second fixture").waitFor();
+  assert.equal((await locate(refAfterReload)).status, 409);
   assert.equal((await action({ action: "scroll", url: read.url, delta: 200 })).status, 400);
   const destination = join(stateDir, "export.txt");
   await app.evaluate(({ dialog }, filePath) => {
@@ -395,6 +615,7 @@ try {
   assert.equal(await readFile(destination, "utf8"), "desktop export");
   await shell.evaluate((id) => window.autonomicsBrowser.command(id, "share", null), sharedTabId);
   assert.equal((await action({ action: "read" })).status, 403);
+  assert.equal((await action({ action: "snapshot" })).status, 403);
   await assert.rejects(readFile(descriptor), { code: "ENOENT" });
   const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, acp]);
@@ -413,7 +634,209 @@ try {
   await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
-  console.log("Electron browser: multi-tab opening, selection source and popup, desktop authentication, shared reads and actions, agent isolation, revocation");
+  const profileButton = browserRegion.getByRole("button", { name: "Browser profiles", exact: true });
+  await openBrowserTools();
+  await profileButton.click();
+  const profilePanel = browserRegion.getByRole("region", { name: "Browser profiles" });
+  const selectProfile = profilePanel.getByRole("combobox", { name: "Current profile" });
+  const createProfile = async name => {
+    await profilePanel.getByRole("textbox", { name: "New profile name" }).fill(name);
+    await profilePanel.getByRole("button", { name: "Create profile", exact: true }).click();
+    const option = selectProfile.locator("option").filter({ hasText: name });
+    await option.waitFor({ state: "attached" });
+    return option.getAttribute("value");
+  };
+  const workProfile = await createProfile("Work account");
+  const otherProfile = await createProfile("Other account");
+  async function guestEvaluate(expression, userGesture = false) {
+    return app.evaluate(async ({ BrowserWindow }, { expression, userGesture }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const page = win.contentView.children.find(view => view.getVisible())?.webContents;
+        if (page?.getTitle() === "First fixture" && !page.isLoadingMainFrame()) return page.executeJavaScript(expression, userGesture);
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error("No visible, loaded profile fixture");
+    }, { expression, userGesture });
+  }
+  async function switchProfile(id) {
+    await selectProfile.selectOption(id);
+    await shell.waitForFunction(expected => document.querySelector('select[aria-label="Current profile"]')?.value === expected, id);
+    await browserRegion.getByLabel("First fixture").waitFor();
+  }
+  const guestStorage = '({ cookie: document.cookie, marker: localStorage.getItem("profile-marker") })';
+  await guestEvaluate('localStorage.setItem("profile-marker", "temporary")');
+  await switchProfile(workProfile);
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  await guestEvaluate('document.cookie = "profile=work; Max-Age=86400"; localStorage.setItem("profile-marker", "work")');
+  const workTabId = await activeTabId();
+  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [workTabId, agent]);
+  await readFile(descriptor);
+  await switchProfile(otherProfile);
+  await assert.rejects(readFile(descriptor), { code: "ENOENT" });
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  await guestEvaluate('document.cookie = "profile=other; Max-Age=86400"; localStorage.setItem("profile-marker", "other")');
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
+  await profilePanel.getByRole("button", { name: "Clear site data", exact: true }).click();
+  await profilePanel.getByRole("button", { name: "Clear site data", exact: true }).waitFor();
+  await shell.waitForFunction(() => !document.querySelector('select[aria-label="Current profile"]')?.disabled);
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  await switchProfile("temporary");
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: "temporary" });
+  await switchProfile(workProfile);
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "profile=work", marker: "work" });
+  const persistedTabId = await activeTabId();
+
+  // Keep the real Chromium transfer and substitute the destination choice for the OS dialog.
+  await app.evaluate(({ BrowserWindow }, directory) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    let count = 0;
+    page.session.prependListener("will-download", (_event, item) => {
+      const pickSaveLocation = item.setSaveDialogOptions.bind(item);
+      item.setSaveDialogOptions = options => {
+        if (!options.defaultPath.endsWith("report.txt")) throw new Error("Missing suggested filename");
+        pickSaveLocation(options);
+        count++;
+        item.setSavePath(directory + "/" + (count === 1 ? "report.txt" : `report-${count}.txt`));
+      };
+    });
+  }, stateDir);
+  await browserRegion.getByRole("button", { name: "Downloads", exact: true }).click();
+  const downloadPanel = browserRegion.getByRole("region", { name: "Downloads" });
+  const startDownload = suffix => guestEvaluate(`(() => {
+    const link = document.createElement("a");
+    link.href = "/download/" + ${JSON.stringify(suffix)};
+    link.download = "";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  })()`, true);
+  for (const [suffix, filename] of [["first", "report.txt"], ["second", "report-2.txt"]]) {
+    await startDownload(suffix);
+    const row = downloadPanel.getByRole("listitem").filter({ hasText: filename });
+    await row.getByText("Completed", { exact: true }).waitFor();
+    assert.equal(await readFile(join(stateDir, filename), "utf8"), `/download/${suffix}`);
+  }
+  await startDownload("slow");
+  await downloadPanel.getByRole("button", { name: "Cancel download", exact: true }).click();
+  await downloadPanel.getByText("Cancelled", { exact: true }).waitFor();
+  const completed = downloadPanel.getByRole("listitem").filter({ hasText: "report-2.txt" });
+  await completed.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await completed.waitFor({ state: "detached" });
+  assert.equal(await readFile(join(stateDir, "report-2.txt"), "utf8"), "/download/second");
+
+  await app.close();
+  app = await launchDesktop(1000);
+  const restored = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(1280, 800);
+  });
+  await restored.setViewportSize({ width: 1280, height: 800 });
+  restored.setDefaultTimeout(15000);
+  const restoredBrowser = restored.locator(`section[data-browser-tab-id="${persistedTabId}"]`);
+  await restoredBrowser.getByLabel("First fixture").waitFor();
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "profile=work", marker: "work" });
+  await openBrowserTools(restoredBrowser);
+  await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
+  const restoredProfile = restoredBrowser.getByRole("combobox", { name: "Current profile" });
+  await restored.waitForFunction(expected => document.querySelector('select[aria-label="Current profile"]')?.value === expected, workProfile);
+  await restoredProfile.selectOption("temporary");
+  await restored.waitForFunction(() => document.querySelector('select[aria-label="Current profile"]')?.value === "temporary");
+  assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
+  const restoredAddress = restoredBrowser.getByRole("textbox", { name: "Address" });
+  await restoredAddress.fill(fixture.origin + "/memory");
+  await restoredAddress.press("Enter");
+  await restoredBrowser.getByLabel("Memory fixture").waitFor();
+  await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
+
+  const visibleGuest = expression => app.evaluate(async ({ BrowserWindow }, script) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const page = win.contentView.children.find(view => view.getVisible())?.webContents;
+      if (page && !page.isLoadingMainFrame() && page.getURL()) {
+        return { id: page.id, value: await page.executeJavaScript(script) };
+      }
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error("No visible loaded browser view");
+  }, expression);
+  const getMetrics = () => visibleGuest('({ width: innerWidth, height: innerHeight, narrow: matchMedia("(max-width: 400px)").matches })');
+  await restoredBrowser.getByRole("button", { name: "Viewport simulation", exact: true }).click();
+  const viewportControls = restoredBrowser.getByRole("form", { name: "Viewport simulation" });
+  await viewportControls.getByRole("spinbutton", { name: "Width" }).fill("360");
+  await viewportControls.getByRole("spinbutton", { name: "Height" }).fill("900");
+  await viewportControls.getByRole("button", { name: "Apply viewport" }).click();
+  await viewportControls.getByText("360 × 900 px").waitFor();
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  await restoredBrowser.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const zoomed = restoredBrowser.getByRole("button", { name: "Reset zoom (110%)", exact: true });
+  await zoomed.waitFor();
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  await zoomed.click();
+  await restoredBrowser.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
+  await viewportControls.getByRole("button", { name: "Reset viewport" }).click();
+  await viewportControls.getByText("360 × 900 px").waitFor({ state: "hidden" });
+  assert.ok((await getMetrics()).value.width > 400);
+  await viewportControls.getByRole("button", { name: "Apply viewport" }).click();
+  await viewportControls.getByText("360 × 900 px").waitFor();
+
+  const memoryGuest = await visibleGuest('document.cookie = "memory=kept"; localStorage.setItem("memory", "kept"); true');
+  const editorTab = tabId => {
+    const editorId = `browser:${JSON.stringify({ tabId })}`;
+    return restored.locator(`[role="tab"][data-context-tab-id=${JSON.stringify(editorId)}]`);
+  };
+  const memoryTab = editorTab(persistedTabId);
+  await restored.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [persistedTabId, agent]);
+  const memoryEndpoint = JSON.parse(await readFile(descriptor, "utf8"));
+  const snapshotDuringEmulation = await fetch(`http://127.0.0.1:${memoryEndpoint.port}/current-page`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${memoryEndpoint.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ agent, input: { action: "snapshot" } }),
+  });
+  assert.equal(snapshotDuringEmulation.status, 200, await snapshotDuringEmulation.text());
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  await restoredBrowser.getByRole("button", { name: "New browser tab", exact: true }).click();
+  await restoredBrowser.waitFor({ state: "detached" });
+  const foregroundBrowser = restored.locator('section[aria-label="Browser"]');
+  await foregroundBrowser.getByLabel("First fixture").waitFor();
+  await foregroundBrowser.getByRole("button", { name: "Reload", exact: true }).waitFor();
+  const foregroundId = await foregroundBrowser.getAttribute("data-browser-tab-id");
+  const foregroundState = await restored.evaluate(([id, url]) =>
+    window.autonomicsBrowser.command(id, "go", url), [foregroundId, fixture.origin + "/memory-other"]);
+  assert.equal(foregroundState.title, "Memory foreground", JSON.stringify(foregroundState));
+  await foregroundBrowser.getByLabel("Memory foreground").waitFor();
+  const foreground = editorTab(foregroundId);
+  const awaitDiscard = (id, timeout) => app.evaluate(async ({ webContents }, { id, timeout }) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      if (!webContents.fromId(id)) return true;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return !webContents.fromId(id);
+  }, { id, timeout });
+  assert.equal(await awaitDiscard(memoryGuest.id, 1400), false, "shared tab stays alive");
+  await restored.evaluate(id => window.autonomicsBrowser.command(id, "share", null), persistedTabId);
+  assert.equal(await awaitDiscard(memoryGuest.id, 6000), true, "idle tab releases its native web contents");
+
+  await memoryTab.click();
+  await restoredBrowser.getByLabel("Memory fixture").waitFor();
+  await restoredBrowser.getByRole("button", { name: "Reload", exact: true }).waitFor();
+  assert.notEqual((await getMetrics()).id, memoryGuest.id);
+  assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
+  const retained = await visibleGuest('({ cookie: document.cookie, marker: localStorage.getItem("memory") })');
+  assert.deepEqual(retained.value, { cookie: "memory=kept", marker: "kept" });
+  assert.equal(await restoredBrowser.getByRole("button", { name: "Back", exact: true }).isEnabled(), true);
+  await visibleGuest('document.querySelector("#draft").value = "unsaved"; true');
+  await foreground.click();
+  assert.equal(await awaitDiscard(retained.id, 1400), false, "dirty form stays alive");
+  await memoryTab.click();
+  await restoredBrowser.getByLabel("Memory fixture").waitFor();
+  assert.equal((await visibleGuest('document.querySelector("#draft").value')).value, "unsaved");
+  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation, viewport simulation and idle recovery");
 } finally {
   await app?.close();
   gateway.server.close();
