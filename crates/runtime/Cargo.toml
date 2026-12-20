@@ -17,7 +17,7 @@ research-tools = { path = "../research-tools" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 opengwas = { path = "../opengwas" }
-libc = "0.2"
+fs4 = "0.13"
 local-fs = { path = "../local-fs" }
 text-embedding = { path = "../text-embedding" }
 bib-base = { path = "../bib-base" }

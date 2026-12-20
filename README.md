@@ -38,6 +38,20 @@ Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/
 
 The gateway runs in the background. Use `autonomics serve status` to check its address and `autonomics serve stop` to shut it down. The [installer](scripts/install.sh) checks the release archive against `SHA256SUMS` and defaults to `~/.local/bin`. Set `AUTONOMICS_INSTALL_DIR` to use another directory.
 
+### Windows x64
+
+In PowerShell, run the following for the first Windows release, v0.1.14, or any later release. Windows 10 and 11 x64 are supported.
+
+```powershell
+$installer = Join-Path $env:TEMP 'autonomics-install.ps1'
+curl.exe -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.ps1 -o $installer
+if ($LASTEXITCODE -ne 0) { throw 'Installer download failed.' }
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer
+& "$env:LOCALAPPDATA\Autonomics\bin\autonomics.exe" serve
+```
+
+To update, run the script again with `-Update`. It restarts a running gateway after replacing the executable. The default install directory is `%LOCALAPPDATA%\Autonomics\bin`.
+
 <details>
 <summary>Build from source</summary>
 

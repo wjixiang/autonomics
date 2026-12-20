@@ -73,6 +73,11 @@ pub fn token_path(config: &RuntimeConfig) -> std::path::PathBuf {
     config.state_dir.join(TOKEN_FILE)
 }
 
+#[cfg(windows)]
+pub(crate) fn shutdown_request_path(state_dir: &std::path::Path, pid: u32) -> std::path::PathBuf {
+    state_dir.join(format!("gateway-{pid}.stop"))
+}
+
 /// Run the daemon until the shutdown token fires (SIGTERM — the
 /// `autonomics serve stop` path — or, for foreground mode, the caller
 /// cancels it).
@@ -80,6 +85,7 @@ pub async fn run_daemon(
     opts: DaemonOptions,
     shutdown: CancellationToken,
 ) -> Result<(), DaemonError> {
+    #[cfg(unix)]
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| DaemonError::Message(format!("install SIGTERM handler: {e}")))?;
     let DaemonOptions {
@@ -95,6 +101,20 @@ pub async fn run_daemon(
             return Err(DaemonError::InstanceLockHeld { path });
         }
         Err(error) => return Err(error.into()),
+    };
+    #[cfg(windows)]
+    let shutdown_request = {
+        let path = shutdown_request_path(&config.state_dir, std::process::id());
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(DaemonError::Message(format!(
+                    "clear shutdown request: {error}"
+                )));
+            }
+        }
+        path
     };
     let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
     let infra = ResearchServices::open(&config).await?;
@@ -211,6 +231,7 @@ pub async fn run_daemon(
     write_private_file(&config.state_dir.join(ADDRESS_FILE), &bound_address);
 
     let shutdown_on_signal = shutdown.clone();
+    #[cfg(unix)]
     tokio::spawn(async move {
         tokio::select! {
             _ = shutdown_on_signal.cancelled() => {}
@@ -218,6 +239,21 @@ pub async fn run_daemon(
                 if signal.is_some() {
                     tracing::info!("SIGTERM received; shutting down");
                     shutdown_on_signal.cancel();
+                }
+            }
+        }
+    });
+    #[cfg(windows)]
+    tokio::spawn(async move {
+        let mut poll = tokio::time::interval(std::time::Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                _ = shutdown_on_signal.cancelled() => break,
+                _ = poll.tick() => {
+                    if std::fs::remove_file(&shutdown_request).is_ok() {
+                        shutdown_on_signal.cancel();
+                        break;
+                    }
                 }
             }
         }
@@ -280,16 +316,18 @@ fn detach_stdio() -> std::io::Result<()> {
 /// Write a file with owner-only permissions (best-effort on non-unix).
 fn write_private_file(path: &std::path::Path, contents: &str) {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
 
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let result = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o600)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = options
         .open(path)
         .and_then(|mut file| file.write_all(contents.as_bytes()));
     if let Err(error) = result {

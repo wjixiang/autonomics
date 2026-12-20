@@ -38,6 +38,20 @@ autonomics serve
 
 网关在后台运行。执行 `autonomics serve status` 查看地址，执行 `autonomics serve stop` 停止网关。[安装脚本](scripts/install.sh) 使用 `SHA256SUMS` 校验归档，默认安装到 `~/.local/bin`。可通过 `AUTONOMICS_INSTALL_DIR` 指定其他目录。
 
+### Windows x64
+
+Windows 10 和 11 x64 用户可在 PowerShell 中运行以下命令。Windows 安装包从 v0.1.14 起提供。
+
+```powershell
+$installer = Join-Path $env:TEMP 'autonomics-install.ps1'
+curl.exe -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.ps1 -o $installer
+if ($LASTEXITCODE -ne 0) { throw '安装脚本下载失败。' }
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer
+& "$env:LOCALAPPDATA\Autonomics\bin\autonomics.exe" serve
+```
+
+更新时重新运行脚本并加上 `-Update`。如果网关正在运行，安装器会在替换程序后重新启动网关。默认安装目录为 `%LOCALAPPDATA%\Autonomics\bin`。
+
 <details>
 <summary>从源码构建</summary>
 

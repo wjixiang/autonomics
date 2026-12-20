@@ -198,7 +198,10 @@ fn spawn_detached_and_wait() -> color_eyre::Result<()> {
 }
 
 async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
     let exe = std::env::current_exe()
@@ -206,11 +209,14 @@ async fn spawn_detached_and_wait_async() -> color_eyre::Result<()> {
 
     let mut command = Command::new(exe);
     command.arg("serve").env(DAEMON_CHILD_ENV, "1");
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    command.creation_flags(0x00000008); // DETACHED_PROCESS
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .process_group(0)
         .spawn()
         .map_err(|e| color_eyre::eyre::eyre!("cannot spawn daemon child: {e}"))?;
     let child_pid = child.id();
@@ -453,7 +459,11 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
         .as_ref()
         .map(|path| absolute(path));
 
-    std::env::set_current_dir("/").map_err(|error| {
+    #[cfg(unix)]
+    let stable_dir = std::path::Path::new("/");
+    #[cfg(windows)]
+    let stable_dir = &config.state_dir;
+    std::env::set_current_dir(stable_dir).map_err(|error| {
         color_eyre::eyre::eyre!("cannot move gateway daemon to stable working directory: {error}")
     })
 }
