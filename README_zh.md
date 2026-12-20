@@ -1,67 +1,32 @@
-# Autonomics
+<h1 align="center">
+  <img src="apps/gui/public/icons/autonomics.svg" width="104" height="104" alt="Autonomics 项目图标"><br>
+  Autonomics
+</h1>
 
-[English](README.md) · [简体中文](README_zh.md)
+<p align="center">
+  在本地运行的生物医学研究工作台。<br>
+  检索文献、标注 PDF，与智能体讨论原文，再把结论和出处一起写进 Wiki。
+</p>
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#demo">Demo</a> ·
+  <a href="#接入智能体">接入智能体</a>
+</p>
 
-Autonomics 是面向生物医学研究的工作台，用于检索论文、管理文献库、整理 Wiki 笔记，以及与智能体协作。你可以在浏览器或 Electron 桌面客户端中使用工作台，也可以从命令行运行单次智能体任务。
-
-## 你可以做什么
-
-- **检索文献。** 查询 PubMed、Europe PMC、arXiv、bioRxiv、OpenAlex、Crossref 和 Semantic Scholar 等来源，将论文保存到文献库。
-- **阅读和整理论文。** 通过 DOI、PMID 或 arXiv ID 导入文献，用集合分类，在 PDF 上做标注，并以 BibTeX、RIS、Markdown 或 CSL JSON 格式导出引文。
-- **建立研究 Wiki。** 将笔记和附件保存在可搜索、带版本历史的条目中。你可以把论文、阅读时选中的段落或知识条目加入智能体会话，作为任务上下文。
-- **用智能体执行研究任务。** 通过 Agent Client Protocol（ACP）连接外部执行环境（harness）。Autonomics 提供会话历史、权限请求、技能管理，并通过 Model Context Protocol（MCP）提供研究工具，例如 OpenGWAS、ChEMBL、STRING、KEGG 和 RCSB PDB 的查询工具。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/demos/workbench-zh-dark.png">
+    <img src="docs/demos/workbench-zh-light.png" width="1152" alt="左侧 PDF 高亮了工作日和周末的活动峰值，右侧智能体会话引用第 1 页的选段，用表格对比峰值时间和高度。">
+  </picture>
+  <br>
+  <a href="docs/demos/walkthrough-zh.gif">观看 22 秒演示</a> ·
+  在 <code>main</code> 分支录制，论文使用模拟数据，回复由演示脚本生成。
+</p>
 
 ## 快速开始
 
-当前 [GitHub 发布版本](https://github.com/wjixiang/autonomics/releases/latest) 提供 Linux x86_64 和 Apple Silicon macOS 的 CLI 与网关二进制文件。安装脚本通过 `SHA256SUMS` 校验下载的归档，默认将二进制文件安装到 `~/.local/bin`。
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh \
-  | AUTONOMICS_REPO=wjixiang/autonomics bash
-export PATH="$HOME/.local/bin:$PATH"
-autonomics serve
-```
-
-打开[本地工作台](http://127.0.0.1:8765/)。在默认本地配置下，使用 `~/.autonomics/gateway.token` 中的令牌登录。运行 `autonomics serve status` 可查看网关状态。
-
-若要使用智能体，先安装并登录支持 ACP 的 harness，然后在 **设置 → ACP Harness** 中添加或启用它。你可以在工作台中打开会话，也可以在命令行中使用已配置的 harness 名称或 ID：
-
-```bash
-autonomics run --harness "Codex" "总结我研究文献库中的一篇论文。" --json
-```
-
-如果你配置的 harness 名称不同，请替换 `Codex`。模型访问和认证由 harness 负责。`--json` 每行输出一条事件，便于脚本读取。运行 `autonomics run --help` 查看模型选择、超时和输出选项。
-
-设置 `AUTONOMICS_VERSION` 可安装指定标签的版本，设置 `AUTONOMICS_INSTALL_DIR` 可更改安装目录。运行和打包桌面客户端的步骤见 [GUI 指南](apps/gui/README.md)。
-
-## 网关与本地状态
-
-常驻网关提供 Web 工作台和版本化 HTTP API。桌面端和网页端通过 HTTP 和支持重放的服务端发送事件（SSE）与网关通信。只要网关继续运行，前端断开后智能体任务仍可继续。网关通过 ACP 连接外部 harness，并通过 MCP 向会话提供研究工具。
-
-| 配置 | 默认值 | 环境变量 |
-| --- | --- | --- |
-| 网关地址 | `127.0.0.1:8765` | `AUTONOMICS_HTTP_API_ADDR` |
-| 状态目录 | `~/.autonomics` | `AUTONOMICS_STATE_DIR` |
-| 研究数据下载目录 | `~/.autonomics/data` | `AUTONOMICS_DATA_DIR` |
-| 文献数据库 | 状态目录中的 `bib.db` | `AUTONOMICS_BIB_DB` |
-| 网关认证令牌 | 状态目录中的 `gateway.token` | `AUTONOMICS_HTTP_API_TOKEN` |
-
-状态目录也保存 ACP、Wiki 和配置数据库，以及可选的 VFS 挂载配置 `vfs.toml`。按需参考 [`.env.example`](.env.example)，将科学数据服务的凭据配置到网关进程环境中。在 **设置 → Skills 技能** 中管理 harness 使用的技能。
-
-`/api/health` 提供健康检查。`/api/v1` 下的请求使用 Bearer 令牌或已登录的浏览器会话。以下示例使用默认令牌文件：
-
-```bash
-curl --fail --silent --show-error http://127.0.0.1:8765/api/health
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer $(cat "$HOME/.autonomics/gateway.token")" \
-  'http://127.0.0.1:8765/api/v1/bib/articles?query=gwas&limit=10'
-```
-
-会话、事件、文献库、Wiki 和 VFS 的接口见 [Swagger UI](http://127.0.0.1:8765/swagger-ui/) 和 [HTTP API 指南](docs/api-server_zh.md)。
-
-## 从源码构建
-
-通过 rustup 使用 [`rust-toolchain.toml`](rust-toolchain.toml) 锁定的 Rust 工具链，并安装 Node.js 24、npm 和 C/C++ 编译工具链。从新克隆的仓库开始：
+从 `main` 分支构建即可使用上图中的工作台。请先安装 Git、rustup、C/C++ 编译工具链，以及带 npm 的 Node.js 24。仓库指定了 [Rust 1.96.0](rust-toolchain.toml)。
 
 ```bash
 git clone https://github.com/wjixiang/autonomics.git
@@ -69,12 +34,108 @@ cd autonomics
 npm ci --prefix apps/gui
 npm --prefix apps/gui run build:gateway
 cargo build --locked -p autonomics
-cargo run --locked -p autonomics -- serve
+export PATH="$PWD/target/debug:$PATH"
+autonomics serve
 ```
 
-首次构建网关或修改前端后，先运行 `build:gateway`。该命令检查 GUI 类型，并将网关要内嵌的 Web 产物写入 `crates/gateway/gui-dist/`。开发前端时，运行 `npm --prefix apps/gui run dev` 可在 1420 端口启动 Vite。
+打开[本地工作台](http://127.0.0.1:8765/)，使用 `~/.autonomics/gateway.token` 中的令牌登录。导入文献、标注 PDF 和编写 Wiki 词条都不需要接入智能体。
 
-在仓库根目录运行检查：
+网关在后台运行。执行 `autonomics serve status` 查看地址，执行 `autonomics serve stop` 停止网关。运行 `npm --prefix apps/gui run desktop` 即可在 [Electron 桌面端](apps/gui/README.md)打开同一个工作台。
+
+<details>
+<summary>安装预编译 Alpha 版（Linux x86_64 或搭载 Apple 芯片的 Mac）</summary>
+
+[已发布的 Alpha 版](https://github.com/wjixiang/autonomics/releases/tag/v0.0.1-alpha.1) 早于本文演示的 ACP 工作流，使用 `autonomics run --name`。初始化步骤和命令见 [Alpha 版说明](https://github.com/wjixiang/autonomics/blob/v0.0.1-alpha.1/README_zh.md)。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh \
+  | AUTONOMICS_REPO=wjixiang/autonomics AUTONOMICS_VERSION=v0.0.1-alpha.1 bash
+export PATH="$HOME/.local/bin:$PATH"
+autonomics --help
+```
+
+[安装脚本](scripts/install.sh) 使用 `SHA256SUMS` 校验归档，默认安装到 `~/.local/bin`。可通过 `AUTONOMICS_INSTALL_DIR` 指定其他目录。
+
+</details>
+
+## Demo
+
+**周末的活动峰值出现得更晚，能据此判断全天活动量更大吗？** 用 [docs/demos](docs/demos/) 里的虚构论文 *Daily activity rhythms* 试一试。
+
+<details>
+<summary>观看操作演示（22 秒）· 把高亮发给智能体，再沿着 Wiki 引文回到 PDF</summary>
+
+![按住鼠标右键将高亮拖入会话，展开引用核对原文和页码，再从 Wiki 点击引文编号，回到文献记录并打开 PDF。](docs/demos/walkthrough-zh.gif)
+
+</details>
+
+1. **导入文献**。打开 **文献与证据 → … → 导入文件**，选择 [daily-activity.bib](docs/demos/daily-activity.bib)。点击 **预览导入**，再点击 **导入选中的 1 条**。
+2. **标出证据**。选中 *Daily activity rhythms*，通过 **上传附件** 添加 [daily-activity.pdf](docs/demos/daily-activity.pdf)，再点击 **阅读 PDF**。选择 **高亮文本** 工具，拖选图 1 上方的两句话。
+3. **向智能体提问（可选）**。在 PDF 旁打开 [ACP 会话](#接入智能体)。按住**鼠标右键**，把高亮拖到对话正文区，发送上面的问题。展开消息下方的引用，核对选段和页码。
+4. **写下带引用的结论**。在 **知识库** 新建词条。在 Markdown 单元格写下结论，输入 `[@daily` 并选中这篇论文。按 **Shift+Enter** 保存。把鼠标悬停在引文编号上可预览来源，点击编号可返回文献记录。
+
+**对照原文检查结论**。工作日的峰值出现在 09:00，周末出现在 11:00，峰值均为 90 个单位。只看高亮的两句话，无法判断全天总量。再读 *How the data were made* 一节就能发现，示例将同一组逐小时数据整体平移了两小时，因此全天总量相同。
+
+## 使用自己的文献
+
+| 任务 | 操作 |
+| --- | --- |
+| 查找论文 | 在 **发现** 中检索 PubMed、OpenAlex、arXiv、Crossref 和 Semantic Scholar，核对候选记录后再导入。 |
+| 迁入文献库 | 按 DOI、PMID 或 arXiv ID 导入单篇文献，批量导入 BibTeX、RIS 或 Zotero JSON，也可以用[浏览器插件](apps/bib-connector/)收录网页上的文献。 |
+| 复核证据 | 用分类整理文献，保存检索条件，搜索附件正文和批注。按 **Ctrl+K** 搜索论文、Wiki 词条和已打开的标签页。 |
+| 写作与分享 | 用 `[[词条名]]` 连接笔记，查看历史版本。通过 **导出并引用** 复制排版好的引文，或导出 BibTeX、RIS、Markdown 和 CSL JSON。 |
+
+## 接入智能体
+
+Autonomics 通过 Agent Client Protocol（ACP）连接外部智能体。智能体负责访问模型，Autonomics 保存会话历史并显示权限请求。
+
+1. 安装并登录[受支持的智能体](crates/acp/src/presets.rs)，在 **设置 → ACP Harness** 中启用对应的适配器。
+2. 打开 **外部 ACP → 新建 ACP 会话**，选择适配器。将会话标签拖到 PDF 阅读器右边缘即可分屏。
+3. 如果需要智能体检索文献库或 Wiki，可在支持该功能的适配器上启用 **自动挂载本地 ARE MCP**，并设置 **知识库 MCP 权限**。只需查询时，选择 **只读** 即可。
+
+在 **设置 → Skills 技能** 中管理技能，在 **设置 → MCP 服务** 中添加其他 Model Context Protocol（MCP）服务。使用远程模型时，请留意发给智能体的原文片段和附件。
+
+在命令行中运行单次任务时，用已启用的适配器名称或 ID 替换 `Codex`。下面的命令直接给出待比较的数据，`--json` 让每行输出一条事件。
+
+```bash
+autonomics run --harness "Codex" --json \
+  "工作日的活动峰值为 09:00、90 个单位，周末为 11:00、90 个单位。请比较峰值时间和高度。"
+```
+
+## 本地网关与 API
+
+浏览器、桌面端和 CLI 共用同一个网关。关闭窗口后，会话任务仍可在网关中继续运行，客户端重新连接时可接收事件更新。可在[本地 Swagger UI](http://127.0.0.1:8765/swagger-ui/) 查看 HTTP 接口，或阅读 [API 指南](docs/api-server_zh.md)。
+
+**本地访问权限**。网关默认监听 `127.0.0.1`。访问 `/api/v1/state` 等接口需要 Bearer 令牌或已登录的浏览器会话。文献库和 Wiki 接口默认允许本机请求免认证访问。如果希望这些接口也要求认证，请在启动网关前设置 `AUTONOMICS_HTTP_API_TOKEN`，并使用该令牌登录。
+
+<details>
+<summary>存储位置、配置与文献库查询示例</summary>
+
+| 配置 | 默认值 | 环境变量 |
+| --- | --- | --- |
+| 状态目录 | `~/.autonomics` | `AUTONOMICS_STATE_DIR` |
+| 文献库 | 状态目录中的 `bib.db` | `AUTONOMICS_BIB_DB` |
+| 研究数据下载目录 | `~/.autonomics/data` | `AUTONOMICS_DATA_DIR` |
+| 网关地址 | `127.0.0.1:8765` | `AUTONOMICS_HTTP_API_ADDR` |
+| 浏览器登录和 API 令牌 | 状态目录中的 `gateway.token` | `AUTONOMICS_HTTP_API_TOKEN` |
+
+状态目录还保存 `wiki.db`、`acp.db` 和 `config.db`。执行 `autonomics config show --with-sources` 可查看各项配置及其来源。外部研究服务所需的凭据可通过网关进程的[环境变量](.env.example)提供。
+
+如果 8765 端口已被占用，可在启动网关前执行 `autonomics config set runtime.gateway.bind_addr 127.0.0.1:8877`。浏览器和 API 请求也要使用新端口。
+
+下面的命令按默认设置检查网关状态并查询示例文献。
+
+```bash
+curl -fsS http://127.0.0.1:8765/api/health
+curl -fsS -H "Authorization: Bearer $(cat "$HOME/.autonomics/gateway.token")" \
+  'http://127.0.0.1:8765/api/v1/bib/articles?query=activity&limit=5'
+```
+
+</details>
+
+## 开发
+
+Rust 网关会内嵌 Web 客户端。修改前端后，先运行 `npm --prefix apps/gui run build:gateway`，再重新构建 Rust 程序。开发时可启动网关，然后运行 `npm --prefix apps/gui run dev`，在 1420 端口预览前端。
 
 ```bash
 cargo fmt --all --check
@@ -82,21 +143,16 @@ cargo clippy --workspace --locked -- -D warnings
 cargo test --locked -p bib-base
 ```
 
-将 `bib-base` 替换为你修改的 crate。部分标记为忽略的测试依赖外部服务、数据或凭据。运行文献库浏览器测试时，在 `apps/gui/` 下执行 `npx playwright install chromium` 和 `npm run test:bib-search`。
+将 `bib-base` 替换为你修改的 crate。文献库浏览器测试在 `apps/gui/` 目录下运行，先执行 `npx playwright install chromium`，再执行 `npm run test:bib-search`。
 
-## 仓库导览
-
-| 路径 | 内容 |
+| 模块 | 源码与指南 |
 | --- | --- |
-| [`apps/autonomics/`](apps/autonomics/) | 网关、无界面 ACP 任务、文献管理和配置的 CLI |
-| [`apps/gui/`](apps/gui/) | React Web 客户端和 Electron 桌面壳 |
-| [`crates/gateway/`](crates/gateway/) · [`crates/api-server/`](crates/api-server/) | 常驻网关、HTTP API 和事件流 |
-| [`crates/runtime/`](crates/runtime/) · [`crates/research-tools/`](crates/research-tools/) | 共享研究服务和智能体工具定义 |
-| [`crates/bib-base/`](crates/bib-base/) · [`crates/wiki/`](crates/wiki/) | 文献库、全文和 Wiki 存储 |
-| [`apps/bib-connector/`](apps/bib-connector/) · [`tools/zotero-extractor/`](tools/zotero-extractor/) | 浏览器采集和全文提取 |
-
-实现细节见[网关架构](docs/design/gateway-architecture.md)、[无界面运行设计](docs/headless-run-design.md)、[工具编写指南](docs/tool-authoring_zh.md)和[文献检索路线图](docs/literature-search-roadmap_zh.md)。
+| 交互入口 | [命令行](apps/autonomics/) · [React 与 Electron](apps/gui/) · [无界面运行](crates/headless/) |
+| 会话与工具 | [ACP](crates/acp/) · [网关](crates/gateway/) · [HTTP API](crates/api-server/) · [工具编写指南](docs/tool-authoring_zh.md) |
+| 研究工具 | [运行时](crates/runtime/) · [工具定义](crates/research-tools/) · [文献库](crates/bib-base/) · [PDF 提取](tools/zotero-extractor/) · [Wiki](crates/wiki/) |
+| 数据服务客户端 | [OpenGWAS](crates/opengwas/) · [ChEMBL](crates/chembl/) · [STRING](crates/string-sdk/) · [KEGG](crates/kegg/) · [RCSB PDB](crates/rcsb/) |
+| 设计文档 | [网关架构](docs/design/gateway-architecture.md) · [无界面运行](docs/headless-run-design.md) · [文献检索路线图](docs/literature-search-roadmap_zh.md) |
 
 ## 许可与研究用途
 
-继承工作区元数据的 Autonomics 软件包在 [`Cargo.toml`](Cargo.toml) 中声明 MIT 许可。第三方代码、数据集、模型权重和外部服务各自适用其许可或服务条款。请按用途核对 KEGG 等服务的许可与使用限制。Autonomics 是研究软件。
+继承工作区许可配置的软件包采用 [Cargo.toml](Cargo.toml) 中声明的 MIT 许可。第三方代码、数据集、模型权重和 KEGG 等外部服务各自适用其许可和使用条款。
