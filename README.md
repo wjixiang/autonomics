@@ -17,17 +17,20 @@
 </p>
 
 <p align="center">
-  <img src="docs/harnesses/codex.svg" alt="" width="21" height="21" align="absmiddle">&nbsp;Codex&emsp;
-  <img src="docs/harnesses/claude-code.svg" alt="" width="21" height="21" align="absmiddle">&nbsp;Claude&nbsp;Code&emsp;
-  <img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="22" height="22" align="absmiddle">&nbsp;Gemini&nbsp;CLI&emsp;
-  <img src="docs/harnesses/opencode.svg" alt="" width="29" height="29" align="absmiddle">&nbsp;OpenCode&emsp;
-  <img src="docs/harnesses/copilot.svg" alt="" width="22" height="22" align="absmiddle">&nbsp;GitHub&nbsp;Copilot&emsp;
-  <img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="21" height="21" align="absmiddle">&nbsp;Cursor
+  <a href="https://github.com/agentclientprotocol/codex-acp"><kbd><img src="docs/harnesses/codex.svg" alt="" width="16" align="absmiddle">&nbsp;Codex</kbd></a> &nbsp;
+  <a href="https://github.com/agentclientprotocol/claude-agent-acp"><kbd><img src="docs/harnesses/claude-code.svg" alt="" width="16" align="absmiddle">&nbsp;Claude&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="16" align="absmiddle">&nbsp;Gemini&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/cli/acp/"><kbd><img src="docs/harnesses/opencode.svg" alt="" width="22" align="absmiddle">&nbsp;OpenCode</kbd></a> &nbsp;
+  <a href="https://github.com/github/copilot-cli"><kbd><img src="docs/harnesses/copilot.svg" alt="" width="16" align="absmiddle">&nbsp;GitHub&nbsp;Copilot</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="16" align="absmiddle">&nbsp;Cursor</kbd></a> &nbsp;
+  <a href="#supported-harnesses"><kbd>All 37 harnesses →</kbd></a>
 </p>
 
 <h3 align="center">
   <a href="https://github.com/wjixiang/autonomics/releases">Download Autonomics ARE</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#literature-management">Literature</a> &nbsp;·&nbsp;
+  <a href="#knowledge-management">Knowledge</a> &nbsp;·&nbsp;
   <a href="#agents">Connect agents</a>
 </h3>
 
@@ -35,72 +38,300 @@
   <img src="docs/demos/research-en.png" width="1160" alt="Leukemia remission study with a session list, Kaplan–Meier curves in Claude Code, a script review and results table in Codex, and the Git diff.">
 </p>
 
-## Studying leukemia remission
-
-Who counts as being at risk when a remission ends and another participant’s follow-up stops in the same week? These recordings show Claude Code and Codex working with the 42 historical trial records in [MASS::gehan](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html). Waiting times are shortened.
+## Features
 
 <table>
 <tr>
-<td width="43%" valign="middle">
+<td width="50%" valign="middle">
 
-### Ask a question about the raw data
+### Parallel agent sessions
 
-Choose Codex or Claude Code from the **+** menu in a workspace. One session can check the records while another reviews the analysis script.
+Run two agents in one workspace. Ask Claude Code to plot the leukemia remission curves while Codex checks the week 6 records in the original CSV.
 
-In week 6, the 6-MP arm had three events and one right-censored observation. All four belong in the risk set at the start of that week.
-
-</td>
-<td width="57%" valign="middle">
-  <a href="docs/demos/harness-en.gif"><img src="docs/demos/harness-en.gif" width="680" alt="Selecting Codex in a workspace and asking it to count events and censorings in gehan.csv at week 6."></a>
-</td>
-</tr>
-<tr>
-<td width="43%" valign="middle">
-
-### Inspect the curves week by week
-
-Move across the Kaplan–Meier curves in the Claude Code session to see the estimated probability of remaining in remission and the number at risk. Click to pin a week or toggle the censor marks.
-
-At week 12 the estimates are 75.3% for 6-MP and 19.0% for control.
+[Supported harnesses](#supported-harnesses) · [Connect an agent →](#agents)
 
 </td>
-<td width="57%" valign="middle">
-  <a href="docs/demos/remission-en.gif"><img src="docs/demos/remission-en.gif" width="680" alt="Selecting weeks and toggling censor marks on the two remission curves."></a>
+<td width="50%">
+  <a href="docs/demos/harness-en.gif"><picture><source srcset="docs/demos/previews/harness-en.webp" type="image/webp"><img src="docs/demos/harness-en.gif" alt="Selecting Codex in a workspace and asking it to count events and censorings in gehan.csv at week 6." width="100%"></picture></a>
 </td>
 </tr>
 <tr>
-<td width="43%" valign="middle">
+<td width="50%" valign="middle">
 
-### Check the code behind the result
+### Send PDF highlights to an agent
 
-Open **Git changes** next to the Codex session and expand `km.py`. Two lines show how the script changed its event coding and which observations it counted at risk.
+Highlight the week 6 passage in the PDF. Hold the right mouse button and drag it into chat to ask who counts in the risk set. Expand the reference to verify the quote and page number.
 
-The corrected medians are 23 weeks for 6-MP and 8 weeks for control.
+[Study notes (PDF)](docs/demos/remission-en.pdf) · [Share a highlight →](docs/demos/pdf-context-en.gif)
 
 </td>
-<td width="57%" valign="middle">
-  <a href="docs/demos/review-en.gif"><img src="docs/demos/review-en.gif" width="680" alt="Opening the Git diff for the Python analysis and checking both changes against the results table."></a>
+<td width="50%">
+  <a href="docs/demos/pdf-context-en.gif"><picture><source srcset="docs/demos/previews/pdf-context-en.webp" type="image/webp"><img src="docs/demos/pdf-context-en.gif" alt="Highlighting the week 6 observations, right-dragging them into Codex and checking the reference to page 1." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Interactive figures in chat
+
+Explore Kaplan–Meier curves directly in chat. Click a week to compare remission estimates and the number at risk in each group. Toggle censor marks to see when follow-up ended.
+
+[Dataset](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html) · [Figure source →](docs/demos/remission.tsx)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/remission-en.gif"><picture><source srcset="docs/demos/previews/remission-en.webp" type="image/webp"><img src="docs/demos/remission-en.gif" alt="Selecting weeks and toggling censor marks on the two remission curves." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Review code alongside results
+
+Open the Git diff next to the results table. Check the two lines Codex changed in `km.py` to count events and determine who was at risk each week.
+
+[Data (CSV)](https://vincentarelbundock.github.io/Rdatasets/csv/MASS/gehan.csv) · [Analysis script →](docs/demos/km.py)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/review-en.gif"><picture><source srcset="docs/demos/previews/review-en.webp" type="image/webp"><img src="docs/demos/review-en.gif" alt="Opening the Git diff for the Python analysis and checking both changes against the results table." width="100%"></picture></a>
 </td>
 </tr>
 </table>
 
 <details>
-<summary>Reproduce the analysis</summary>
+<summary>Reproduce the leukemia remission study</summary>
+
+Who counts as being at risk when a remission ends and another participant’s follow-up stops in the same week? These recordings show Claude Code and Codex working with the 42 historical trial records in [MASS::gehan](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html). Waiting times are shortened.
 
 1. Save [gehan.csv](https://vincentarelbundock.github.io/Rdatasets/csv/MASS/gehan.csv) and the [corrected km.py](docs/demos/km.py) in one directory. Choose it in **External ACP → Workspaces → Open local folder**.
 2. [Connect an agent](#agents) and click **+** next to the workspace to start two sessions. Ask one to count events and censorings by arm and the other to run `python3 km.py` to verify the medians. You can also run the script directly in a terminal.
 3. The [interactive figure](docs/demos/remission.tsx) embeds weekly event and censor counts. Paste its source into a wiki TSX cell, save and run it to explore the curves.
 
+- At week 6, the 6-MP arm had three events and one right-censored observation. All four were at risk at the start of that week.
+- At week 12, the estimated probabilities of remaining in remission were 75.3% for 6-MP and 19.0% for control.
+- Median remission times were 23 weeks for 6-MP and 8 weeks for control.
+
 In the source data, `time` measures weeks in remission. A value of `cens = 1` means remission ended and `cens = 0` means right censoring. At week `t` the risk set includes all records with `time >= t`. These are descriptive estimates for each arm of [a matched-pair trial](https://pubmed.ncbi.nlm.nih.gov/21730077/). No between-group test is performed.
 
 </details>
 
-## More research workflows
+## Literature management
 
-- **Compare methods.** Open an existing project or create a research workspace with `inputs/`, `work/` and `outputs/`. Use separate Git worktrees when two implementations need to change the same code.
-- **Split a view or hand off work.** Drag a session tab to the right edge. Use `/fork` to explore an alternative or **Hand off from here** to pass context to another agent.
-- **Track data and compute.** Inspect versions, replicas and lineage in **Data Lake**. With SSH and a [remote executor](apps/autonomics-executor/) configured, grant a session access to a remote workspace to submit jobs, read logs or cancel a run.
-- **Check the evidence.** Search PubMed, OpenAlex or arXiv in **Discover**. Share a [desktop browser tab](apps/gui/README.md#use-the-browser-with-an-agent) or right-drag a PDF highlight into a session with its page number. Type `[@` in a wiki entry to cite a source alongside your findings.
+<table>
+<tr>
+<td width="50%" valign="middle">
+
+### Search across literature databases
+
+Search PubMed, OpenAlex, Crossref, Semantic Scholar or arXiv. Compare papers on leukemia remission and check which ones are already in your library before importing.
+
+[PubMed search →](docs/demos/library/discover-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/discover-en.gif"><picture><source srcset="docs/demos/previews/discover-en.webp" type="image/webp"><img src="docs/demos/library/discover-en.gif" alt="Searching PubMed for leukemia and mercaptopurine, selecting two papers and previewing the import." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Zotero migration
+
+Choose a Zotero export folder to bring over collections, notes and attachments. Review the matches against existing records before importing.
+
+[Migration preview →](docs/demos/library/zotero-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/zotero-en.gif"><picture><source srcset="docs/demos/previews/zotero-en.webp" type="image/webp"><img src="docs/demos/library/zotero-en.gif" alt="Opening a Zotero export folder and reviewing the migration preview in the library." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Saved full-text searches
+
+Search for `remission` in records, notes and indexed attachments. Save the query with a year filter and reopen it to find new papers that match.
+
+[Save a search →](docs/demos/library/search-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/search-en.gif"><picture><source srcset="docs/demos/previews/search-en.webp" type="image/webp"><img src="docs/demos/library/search-en.gif" alt="Searching for remission, filtering by publication year and saving the search." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Citations in the wiki
+
+Type `[@Gehan` as you write. Choose the 2011 trial review from the matching papers, then hover over the citation to check its authors, journal and DOI.
+
+[Trial review](https://pubmed.ncbi.nlm.nih.gov/21730077/) · [Insert a citation →](docs/demos/library/wiki-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/wiki-en.gif"><picture><source srcset="docs/demos/previews/wiki-en.webp" type="image/webp"><img src="docs/demos/library/wiki-en.gif" alt="Choosing Gehan and Freireich’s 2011 paper from the wiki citation picker and inspecting its reference card." width="100%"></picture></a>
+</td>
+</tr>
+</table>
+
+<details>
+<summary>Follow along with the same papers</summary>
+
+1. Open the library menu in **Bibliography** and choose **Import file**. Preview the 11 records in the [leukemia and survival analysis bibliography](docs/demos/library/leukemia.bib) and import the papers you want. Try selective import with [three more methods papers](docs/demos/library/survival-import.bib).
+2. Attach the [study notes](docs/demos/remission-en.pdf) to the [2011 trial review](https://pubmed.ncbi.nlm.nih.gov/21730077/) by Gehan and Freireich. The notes summarize the public dataset, including the week 6 observations and outcomes by arm.
+3. Select the week 6 passage on page 1 and click the yellow swatch to [save the highlight](docs/zotero-annotations.md). Drag the highlight into chat with the right mouse button and ask “Does the censored case count in the week 6 risk set?” Expand **References sent with the message** to check the page number.
+4. Type `[@` in a wiki entry, then search by author, title or citation key. After citing the paper, open **Export and cite** in the library to check the formatted references.
+
+</details>
+
+## Knowledge management
+
+<table>
+<tr>
+<td width="50%" valign="middle">
+
+### Entry canvas and zoom
+
+Each wiki entry has its own canvas. Zoom in on the week 6 table, pan to the diagram to see why the count drops from 21 to 17, then fit all nine cards back on screen.
+
+[Zoom and pan →](docs/demos/knowledge/zoom-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/zoom-en.gif"><picture><source srcset="docs/demos/previews/zoom-en.webp" type="image/webp"><img src="docs/demos/knowledge/zoom-en.gif" alt="Zooming from nine connected cards into the weekly risk table, panning to the follow-up diagram and fitting the canvas to the window." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Freeform and tiled layouts
+
+Drag a card and its connectors follow. Press `T` to tile the cards, resize the split or swap panes. Switch back to the canvas with every card and arrow in place.
+
+[Change layouts](docs/demos/knowledge/canvas-en.gif) · [Swap and maximize panes →](docs/demos/knowledge/panes-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/canvas-en.gif"><picture><source srcset="docs/demos/previews/canvas-en.webp" type="image/webp"><img src="docs/demos/knowledge/canvas-en.gif" alt="Moving a question card, switching from BSP tiling to a main pane with a side column, and dragging the divider before returning to the canvas." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Shared cards
+
+Find the weekly risk table with `Ctrl+K` and add a reference to the analysis checklist. The checklist and the methods notebook now use the same card, so you only edit the counts once.
+
+[Reuse a card →](docs/demos/knowledge/shared-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/shared-en.gif"><picture><source srcset="docs/demos/previews/shared-en.webp" type="image/webp"><img src="docs/demos/knowledge/shared-en.gif" alt="Finding Weekly risk sets and adding a reference to the analysis checklist while retaining the reference in the methods notebook." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Local knowledge graph
+
+Expand the local graph around Risk sets from one hop to two. Follow the links to see how censoring relates to the analysis script, then open the week 6 review.
+
+[Explore the graph →](docs/demos/knowledge/graph-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/graph-en.gif"><picture><source srcset="docs/demos/previews/graph-en.webp" type="image/webp"><img src="docs/demos/knowledge/graph-en.gif" alt="Expanding the local graph around Risk sets to two hops and opening the week 6 review." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Excalidraw diagrams
+
+Use one dot per participant to show how the risk set changes. Open the drawing inside the entry, connect the two weeks with an arrow and circle the remaining count.
+
+[Drawing](docs/demos/knowledge/follow-up-en.excalidraw) · [Edit the diagram →](docs/demos/knowledge/drawing-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/drawing-en.gif"><picture><source srcset="docs/demos/previews/drawing-en.webp" type="image/webp"><img src="docs/demos/knowledge/drawing-en.gif" alt="Adding an arrow and circling 17 in the follow-up diagram, then saving it to the entry." width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Interactive TSX cards
+
+Run a React card inside a wiki entry. Select any week from 6 to 10 and watch the dots and equation update to show how many participants remain at risk.
+
+[Card source](docs/demos/knowledge/risk-sets.tsx) · [Step through the weeks →](docs/demos/knowledge/live-en.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/live-en.gif"><picture><source srcset="docs/demos/previews/live-en.webp" type="image/webp"><img src="docs/demos/knowledge/live-en.gif" alt="Selecting weeks 6 through 10 and checking the updated counts for the 6-MP arm." width="100%"></picture></a>
+</td>
+</tr>
+</table>
+
+<details>
+<summary>Canvas shortcuts and layout controls</summary>
+
+Click the canvas and finish editing any text first. On macOS, use `⌘` in place of `Ctrl`.
+
+- **Zoom around the pointer** with `Ctrl` + scroll. Hold `Space` and drag to pan. Press `Ctrl+A` to fit all cards in view.
+- **Switch layouts** with `T`. Drag a pane by its title bar to the center of another pane to swap them, or to an edge to split it. Double-click a divider for a 50/50 split.
+- **Inspect one card** by hovering over it and pressing `Ctrl+D`. Press `Esc` to restore the previous view.
+
+</details>
+
+## Supported harnesses
+
+Autonomics ARE includes [37 launch presets](crates/acp/src/presets.rs) for the Agent Client Protocol (ACP). Select a harness for setup details.
+
+<p>
+  <a href="https://github.com/agentclientprotocol/claude-agent-acp"><kbd><img src="docs/harnesses/claude-code.svg" alt="" width="16" align="absmiddle">&nbsp;Claude&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/agentclientprotocol/codex-acp"><kbd><img src="docs/harnesses/codex.svg" alt="" width="16" align="absmiddle">&nbsp;Codex</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="16" align="absmiddle">&nbsp;Gemini&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/cli/acp/"><kbd><img src="docs/harnesses/opencode.svg" alt="" width="22" align="absmiddle">&nbsp;OpenCode</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/migrate-v1/"><kbd><img src="docs/harnesses/opencode.svg" alt="" width="22" align="absmiddle">&nbsp;OpenCode&nbsp;2</kbd></a> &nbsp;
+  <a href="https://github.com/xai-org/grok-build"><kbd><img src="docs/harnesses/grok.svg" alt="" width="16" align="absmiddle">&nbsp;Grok&nbsp;Build</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="16" align="absmiddle">&nbsp;Cursor</kbd></a> &nbsp;
+  <a href="https://github.com/github/copilot-cli"><kbd><img src="docs/harnesses/copilot.svg" alt="" width="16" align="absmiddle">&nbsp;GitHub&nbsp;Copilot</kbd></a> &nbsp;
+  <a href="https://antigravity.google/docs/getting-started?tab=cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/antigravity.png" alt="" width="16" align="absmiddle">&nbsp;Google&nbsp;Antigravity</kbd></a> &nbsp;
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><kbd><img src="apps/gui/src/features/acp/agent-icons/dsh.png" alt="" width="16" align="absmiddle">&nbsp;DeepSeek&nbsp;Harness&nbsp;(dsh)</kbd></a> &nbsp;
+  <a href="https://github.com/MoonshotAI/kimi-code"><kbd><img src="apps/gui/src/features/acp/agent-icons/kimi.png" alt="" width="16" align="absmiddle">&nbsp;Kimi&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/QwenLM/qwen-code"><kbd><img src="apps/gui/src/features/acp/agent-icons/qwen-code.png" alt="" width="16" align="absmiddle">&nbsp;Qwen&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://kiro.dev/docs/cli/"><kbd><img src="apps/gui/src/features/acp/agent-icons/kiro.png" alt="" width="16" align="absmiddle">&nbsp;Kiro&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://docs.factory.com/droid-cli/quickstart"><kbd><img src="docs/harnesses/droid.svg" alt="" width="16" align="absmiddle">&nbsp;Factory&nbsp;Droid</kbd></a> &nbsp;
+  <a href="https://devin.ai/cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/devin.png" alt="" width="16" align="absmiddle">&nbsp;Devin&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://docs.cline.bot/usage/cli-overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/cline.png" alt="" width="16" align="absmiddle">&nbsp;Cline</kbd></a> &nbsp;
+  <a href="https://github.com/aaif-goose/goose"><kbd><img src="apps/gui/src/features/acp/agent-icons/goose.png" alt="" width="16" align="absmiddle">&nbsp;Goose</kbd></a> &nbsp;
+  <a href="https://docs.augmentcode.com/cli/overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/aug.png" alt="" width="16" align="absmiddle">&nbsp;Auggie&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://hermesagent.com/docs"><kbd><img src="apps/gui/src/features/acp/agent-icons/hermes.png" alt="" width="16" align="absmiddle">&nbsp;Hermes&nbsp;Agent</kbd></a> &nbsp;
+  <a href="https://omp.sh"><kbd><img src="docs/harnesses/omp.svg" alt="" width="18" align="absmiddle">&nbsp;OMP&nbsp;(oh-my-pi)</kbd></a> &nbsp;
+  <a href="https://github.com/svkozak/pi-acp"><kbd><img src="docs/harnesses/pi.svg" alt="" width="20" align="absmiddle">&nbsp;Pi&nbsp;ACP</kbd></a> &nbsp;
+  <a href="https://github.com/tao12345666333/amp-acp"><kbd><img src="apps/gui/src/features/acp/agent-icons/amp.png" alt="" width="16" align="absmiddle">&nbsp;Amp</kbd></a> &nbsp;
+  <a href="https://kilo.ai/docs/code-with-ai/platforms/cli"><kbd><img src="docs/harnesses/kilo.svg" alt="" width="16" align="absmiddle">&nbsp;Kilocode</kbd></a> &nbsp;
+  <a href="https://mimo.xiaomi.com/coder"><kbd><img src="apps/gui/src/features/acp/agent-icons/mimo-code.png" alt="" width="16" align="absmiddle">&nbsp;MiMo&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://www.codebuddy.ai/docs/cli/quickstart"><kbd><img src="apps/gui/src/features/acp/agent-icons/codebuddy.png" alt="" width="16" align="absmiddle">&nbsp;CodeBuddy</kbd></a> &nbsp;
+  <a href="https://docs.qoder.com/cli/overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/qoder.png" alt="" width="16" align="absmiddle">&nbsp;Qoder&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://docs.qoder.cn/cli/overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/qoder-cn.png" alt="" width="16" align="absmiddle">&nbsp;Qoder&nbsp;CLI&nbsp;China</kbd></a> &nbsp;
+  <a href="https://github.com/microsoft/FreeHand"><kbd><img src="docs/harnesses/freehand.svg" alt="" width="16" align="absmiddle">&nbsp;Freehand</kbd></a> &nbsp;
+  <a href="https://github.com/mistralai/mistral-vibe"><kbd><img src="apps/gui/src/features/acp/agent-icons/mistral-vibe.png" alt="" width="16" align="absmiddle">&nbsp;Mistral&nbsp;Vibe</kbd></a> &nbsp;
+  <a href="https://dev.meta.ai/docs/muse-code"><kbd><img src="apps/gui/src/features/acp/agent-icons/muse.png" alt="" width="16" align="absmiddle">&nbsp;Muse&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://agent.minimax.io"><kbd><img src="apps/gui/src/features/acp/agent-icons/minimax-code.png" alt="" width="16" align="absmiddle">&nbsp;MiniMax&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/autohandai/code-cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/autohand.png" alt="" width="16" align="absmiddle">&nbsp;Autohand&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://commandcode.ai/docs/quickstart"><kbd><img src="apps/gui/src/features/acp/agent-icons/command-code.png" alt="" width="16" align="absmiddle">&nbsp;Command&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://docs.openclaw.ai/cli/acp"><kbd><img src="apps/gui/src/features/acp/agent-icons/openclaw.png" alt="" width="16" align="absmiddle">&nbsp;OpenClaw</kbd></a> &nbsp;
+  <a href="https://docs.antigma.ai/"><kbd><img src="apps/gui/src/features/acp/agent-icons/ante.png" alt="" width="16" align="absmiddle">&nbsp;Ante</kbd></a> &nbsp;
+  <a href="https://github.com/JetBrains/junie-acp-release"><kbd><img src="docs/harnesses/junie.svg" alt="" width="19" align="absmiddle">&nbsp;JetBrains&nbsp;Junie</kbd></a> &nbsp;
+  <a href="https://github.com/natchster/glm-acp-agent"><kbd><img src="docs/harnesses/glm-acp-agent.svg" alt="" width="16" align="absmiddle">&nbsp;GLM&nbsp;Agent</kbd></a>
+</p>
+
+In **Settings → ACP Harnesses**, add more agents from the [ACP Registry](https://agentclientprotocol.com/registry) or use **Add custom** to enter an ACP command.
 
 ## Quick start
 
@@ -168,10 +399,10 @@ Set `AUTONOMICS_VERSION` on the `bash` side of the pipe to install a specific re
 
 ## Agents
 
-Autonomics ARE connects to your own agents through the Agent Client Protocol (ACP). Each agent manages model sign-in and usage.
+Each agent manages its own sign-in and usage.
 
-1. Install and sign in to an agent from the [ACP presets](crates/acp/src/presets.rs). In **Settings → ACP Harnesses**, follow the setup instructions for its adapter and enable it.
-2. Go to **External ACP → Workspaces**. Choose **New research workspace** or **Open local folder**. Click **+** next to the workspace, select an adapter and send a task. Start with the [remission study](#studying-leukemia-remission).
+1. Install and sign in to [your chosen agent](#supported-harnesses). In **Settings → ACP Harnesses**, select **Scan & import**, then follow the prompts to install or enable its adapter.
+2. Go to **External ACP → Workspaces**. Choose **New research workspace** or **Open local folder**. Click **+** next to the workspace, select an adapter and send a task. See [how the sessions work together](#features).
 3. To search the library and wiki, enable **Attach local ARE MCP** on a compatible adapter and set **Knowledge MCP access** to **Read-only**. Manage additional tools in **Settings → Skills** and **Settings → MCP Servers**.
 
 Check which files, data and passages a session can access before using a remote model. Knowledge permissions apply only to those MCP tools. Agents may have other ways to access files.
@@ -242,4 +473,4 @@ Replace `bib-base` with the crate you changed. Run bibliography browser tests fr
 
 The [workspace manifest](Cargo.toml) declares MIT for packages that inherit its license. Third-party code, datasets, model weights and external services such as KEGG have their own terms.
 
-The [workbench icons](apps/gui/src/features/acp/acp-agent-icon.tsx) for external agents come from [Orca](https://github.com/stablyai/orca). See the [included license](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE). Trademarks belong to their respective owners.
+The [workbench](apps/gui/src/features/acp/acp-agent-icon.tsx) uses the JetBrains Junie and GLM Agent icons from the [ACP Registry](https://github.com/agentclientprotocol/registry) ([license](docs/harnesses/ACP-REGISTRY-LICENSE)). The other harness icons come from [Orca](https://github.com/stablyai/orca) ([license](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE)). Trademarks belong to their respective owners.

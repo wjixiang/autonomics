@@ -17,17 +17,20 @@
 </p>
 
 <p align="center">
-  <img src="docs/harnesses/codex.svg" alt="" width="21" height="21" align="absmiddle">&nbsp;Codex&emsp;
-  <img src="docs/harnesses/claude-code.svg" alt="" width="21" height="21" align="absmiddle">&nbsp;Claude&nbsp;Code&emsp;
-  <img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="22" height="22" align="absmiddle">&nbsp;Gemini&nbsp;CLI&emsp;
-  <img src="docs/harnesses/opencode.svg" alt="" width="29" height="29" align="absmiddle">&nbsp;OpenCode&emsp;
-  <img src="docs/harnesses/copilot.svg" alt="" width="22" height="22" align="absmiddle">&nbsp;GitHub&nbsp;Copilot&emsp;
-  <img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="21" height="21" align="absmiddle">&nbsp;Cursor
+  <a href="https://github.com/agentclientprotocol/codex-acp"><kbd><img src="docs/harnesses/codex.svg" alt="" width="16" align="absmiddle">&nbsp;Codex</kbd></a> &nbsp;
+  <a href="https://github.com/agentclientprotocol/claude-agent-acp"><kbd><img src="docs/harnesses/claude-code.svg" alt="" width="16" align="absmiddle">&nbsp;Claude&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="16" align="absmiddle">&nbsp;Gemini&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/cli/acp/"><kbd><img src="docs/harnesses/opencode.svg" alt="" width="22" align="absmiddle">&nbsp;OpenCode</kbd></a> &nbsp;
+  <a href="https://github.com/github/copilot-cli"><kbd><img src="docs/harnesses/copilot.svg" alt="" width="16" align="absmiddle">&nbsp;GitHub&nbsp;Copilot</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="16" align="absmiddle">&nbsp;Cursor</kbd></a> &nbsp;
+  <a href="#支持的-harness"><kbd>全部 37 个预设 →</kbd></a>
 </p>
 
 <h3 align="center">
   <a href="https://github.com/wjixiang/autonomics/releases">下载 Autonomics ARE</a> &nbsp;·&nbsp;
   <a href="#快速开始">快速开始</a> &nbsp;·&nbsp;
+  <a href="#文献管理">文献管理</a> &nbsp;·&nbsp;
+  <a href="#知识管理">知识管理</a> &nbsp;·&nbsp;
   <a href="#接入智能体">接入智能体</a>
 </h3>
 
@@ -35,72 +38,300 @@
   <img src="docs/demos/research-zh.png" width="1160" alt="白血病缓解时间研究工作区，左侧为会话列表，Claude Code 展示 Kaplan–Meier 曲线，Codex 复核脚本与分组统计，右侧显示 Git 差异。">
 </p>
 
-## 白血病缓解时间分析
-
-同一周既有人结束缓解，又有人停止随访，哪些人应该计入周初的风险集？我们用 [MASS::gehan](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html) 中的 42 例白血病试验记录，让 Claude Code 和 Codex 分别核对数据和分析脚本。以下录屏压缩了等待时间。
+## 功能
 
 <table>
 <tr>
-<td width="43%" valign="middle">
+<td width="50%" valign="middle">
 
-### 从一个具体问题开始
+### 多智能体并行工作
 
-在工作区里点 **+** 选择 Codex 或 Claude Code。让一个会话复核原始表，另一个检查分析脚本。
+在同一个工作区里，让 Claude Code 绘制白血病缓解曲线，同时让 Codex 核对原始数据中第 6 周的事件和删失记录。
 
-第 6 周，6-MP 组有 3 例缓解结束、1 例右删失。这 4 例在周初都应计入风险集。
-
-</td>
-<td width="57%" valign="middle">
-  <a href="docs/demos/harness-zh.gif"><img src="docs/demos/harness-zh.gif" width="680" alt="从工作区选择 Codex，读取 gehan.csv 并核对第 6 周的事件与删失。"></a>
-</td>
-</tr>
-<tr>
-<td width="43%" valign="middle">
-
-### 逐周检查缓解曲线
-
-在 Claude Code 会话里移动指针，查看任一周的缓解概率估计和周初风险集人数。点击可锁定周数，右上角可切换删失标记。
-
-第 12 周，6-MP 组和对照组的估计缓解概率分别为 75.3% 和 19.0%。
+[支持的 Harness](#支持的-harness) · [接入智能体 →](#接入智能体)
 
 </td>
-<td width="57%" valign="middle">
-  <a href="docs/demos/remission-zh.gif"><img src="docs/demos/remission-zh.gif" width="680" alt="在两条 Kaplan–Meier 阶梯曲线上选择随访周数，切换删失标记并对照风险集人数。"></a>
+<td width="50%">
+  <a href="docs/demos/harness-zh.gif"><picture><source srcset="docs/demos/previews/harness-zh.webp" type="image/webp"><img src="docs/demos/harness-zh.gif" alt="从工作区选择 Codex，读取 gehan.csv 并核对第 6 周的事件与删失。" width="100%"></picture></a>
 </td>
 </tr>
 <tr>
-<td width="43%" valign="middle">
+<td width="50%" valign="middle">
 
-### 对照代码审阅结果
+### 将 PDF 标注拖入会话
 
-在 Codex 会话旁打开 **Git 改动**，展开 `km.py`。两行改动分别修正了事件编码和风险集的计算。
+在 PDF 中高亮第 6 周的记录，按住右键将选段拖入会话，问智能体「这例删失要计入当周的风险集吗？」展开引用即可核对原文和页码。
 
-修正后，6-MP 组的中位缓解时间为 23 周，对照组为 8 周。
+[研究笔记（PDF）](docs/demos/remission-zh.pdf) · [将标注拖入会话 →](docs/demos/pdf-context-zh.gif)
 
 </td>
-<td width="57%" valign="middle">
-  <a href="docs/demos/review-zh.gif"><img src="docs/demos/review-zh.gif" width="680" alt="从工作区文件切到 Git 改动，展开两处 Python 修改并对照统计表。"></a>
+<td width="50%">
+  <a href="docs/demos/pdf-context-zh.gif"><picture><source srcset="docs/demos/previews/pdf-context-zh.webp" type="image/webp"><img src="docs/demos/pdf-context-zh.gif" alt="在 PDF 中高亮第 6 周的记录，按住右键拖入 Codex 会话，发送问题并展开第 1 页的引用。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 会话中的交互图表
+
+在会话中直接查看 Kaplan–Meier 曲线。点击曲线锁定某一周，对比两组的缓解概率和周初风险集人数。打开删失标记，还能看到随访在哪一周中止。
+
+[原始数据](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html) · [图表源码 →](docs/demos/remission.tsx)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/remission-zh.gif"><picture><source srcset="docs/demos/previews/remission-zh.webp" type="image/webp"><img src="docs/demos/remission-zh.gif" alt="在两条 Kaplan–Meier 阶梯曲线上选择随访周数，切换删失标记并对照风险集人数。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 对照结果审阅 Git 改动
+
+把 Git 差异和结果表并排打开。检查 Codex 在 `km.py` 中改动的两行代码，核对事件的判定和每周风险集的计算。
+
+[数据 (CSV)](https://vincentarelbundock.github.io/Rdatasets/csv/MASS/gehan.csv) · [分析脚本 →](docs/demos/km.py)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/review-zh.gif"><picture><source srcset="docs/demos/previews/review-zh.webp" type="image/webp"><img src="docs/demos/review-zh.gif" alt="从工作区文件切到 Git 改动，展开两处 Python 修改并对照统计表。" width="100%"></picture></a>
 </td>
 </tr>
 </table>
 
 <details>
-<summary>复算这项研究</summary>
+<summary>复算白血病缓解时间</summary>
+
+同一周既有人结束缓解，又有人停止随访，哪些人应该计入周初的风险集？我们用 [MASS::gehan](https://stat.ethz.ch/R-manual/R-devel/library/MASS/html/gehan.html) 中的 42 例白血病试验记录，让 Claude Code 和 Codex 分别核对数据和分析脚本。录屏中缩短了等待时间。
 
 1. 把 [gehan.csv](https://vincentarelbundock.github.io/Rdatasets/csv/MASS/gehan.csv) 和[修正后的 km.py](docs/demos/km.py) 保存在同一目录。在 **外部 ACP → 工作区 → 打开本地文件夹** 中选择该目录。
 2. [接入智能体](#接入智能体)，点击工作区旁的 **+** 新建两个会话。请一个按组统计事件和删失，另一个运行 `python3 km.py` 核对中位数。也可以直接在终端运行这个脚本。
 3. 录屏中的[交互图表](docs/demos/remission.tsx)按周汇总了事件数和删失数。把源码粘贴到 Wiki 的 TSX 单元格，保存并运行即可操作图表。
 
+- 第 6 周，6-MP 组有 3 例缓解结束、1 例右删失。这 4 例在周初都应计入风险集。
+- 第 12 周，6-MP 组和对照组仍处于缓解状态的估计概率分别为 75.3% 和 19.0%。
+- 两组的中位缓解时间分别为 23 周和 8 周。
+
 原始数据中的 `time` 表示缓解持续的周数。`cens = 1` 表示缓解结束，`cens = 0` 表示右删失。在第 `t` 周计算事件比例时，分母包含所有 `time >= t` 的记录。这里按组描述[这项配对试验](https://pubmed.ncbi.nlm.nih.gov/21730077/)的缓解时间，未做组间推断。
 
 </details>
 
-## 更多研究工作流
+## 文献管理
 
-- **比较分析方法**。使用已有项目，或创建带有 `inputs/`、`work/` 和 `outputs/` 的研究工作区。两套实现若需同时修改同一段代码，可以分别使用独立的 Git worktree。
-- **分屏和交接**。把会话标签拖到编辑区右边缘即可分屏。输入 `/fork` 探索另一条思路，或选择 **从此处转交** 将上下文交给另一个智能体。
-- **追踪数据与计算**。在 **数据湖** 中检查版本、存储副本与上下游关系。配置 SSH 和[远程执行器](apps/autonomics-executor/)后，可授权会话在指定工作区提交任务、查看日志和取消计算。
-- **核对文献**。在 **发现** 中检索 PubMed、OpenAlex 或 arXiv。可向会话共享[桌面浏览器标签页](apps/gui/README.md#use-the-browser-with-an-agent)，或按住鼠标右键将 PDF 高亮连同页码拖入会话。在 Wiki 中输入 `[@` 引用原文，保留引文和研究记录。
+<table>
+<tr>
+<td width="50%" valign="middle">
+
+### 跨库检索
+
+从 PubMed、OpenAlex、Crossref、Semantic Scholar 或 arXiv 查找白血病缓解相关论文。对照题录，导入前先确认哪些已经在库中。
+
+[检索 PubMed →](docs/demos/library/discover-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/discover-zh.gif"><picture><source srcset="docs/demos/previews/discover-zh.webp" type="image/webp"><img src="docs/demos/library/discover-zh.gif" alt="在 PubMed 中检索白血病缓解和巯嘌呤相关论文，选择两条记录并预览入库。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 迁移 Zotero 文献库
+
+选择 Zotero 导出目录，连同分类、笔记和附件一起迁移。先预览目录内容，核对与已有文献匹配的条目，再决定是否导入。
+
+[查看迁移预览 →](docs/demos/library/zotero-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/zotero-zh.gif"><picture><source srcset="docs/demos/previews/zotero-zh.webp" type="image/webp"><img src="docs/demos/library/zotero-zh.gif" alt="打开 Zotero 导出目录，在文献库中检查迁移预览。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 保存全文检索条件
+
+在题录、笔记和已索引的附件中搜索 `remission`，按发表年份筛选。保存检索条件后，再次打开就能看到新入库的匹配文献。
+
+[保存检索条件 →](docs/demos/library/search-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/search-zh.gif"><picture><source srcset="docs/demos/previews/search-zh.webp" type="image/webp"><img src="docs/demos/library/search-zh.gif" alt="检索 remission，按发表年份筛选并保存检索条件。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 在 Wiki 中引用文献
+
+写研究笔记时输入 `[@Gehan`，从候选文献中选出 2011 年的试验回顾。将指针悬停在引文上，即可核对作者、期刊和 DOI。
+
+[试验回顾](https://pubmed.ncbi.nlm.nih.gov/21730077/) · [插入引文 →](docs/demos/library/wiki-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/library/wiki-zh.gif"><picture><source srcset="docs/demos/previews/wiki-zh.webp" type="image/webp"><img src="docs/demos/library/wiki-zh.gif" alt="输入作者姓名，选中 Gehan 和 Freireich 的论文，悬停查看引文卡片。" width="100%"></picture></a>
+</td>
+</tr>
+</table>
+
+<details>
+<summary>用同一组文献复现这套工作流</summary>
+
+1. 在 **文献与证据** 中打开文献库菜单，选择 **导入文件**。先预览[白血病与生存分析书目](docs/demos/library/leukemia.bib)中的 11 条记录，再导入需要的条目。可以用[另外 3 篇方法论文](docs/demos/library/survival-import.bib)练习选择性导入。
+2. 在 Gehan 和 Freireich 2011 年的[试验回顾](https://pubmed.ncbi.nlm.nih.gov/21730077/)下添加[研究笔记 PDF](docs/demos/remission-zh.pdf)作为附件。这份笔记依据公开数据整理，包含第 6 周的观察记录和两组的汇总表。
+3. 在第 1 页选中第 6 周的记录，点击黄色色块[保存高亮](docs/zotero-annotations.md)。按住右键将高亮拖入会话，提问“这 1 例删失应计入第 6 周的风险集吗？”发送后展开 **随消息发送的引用** 核对页码。
+4. 在 Wiki 中输入 `[@`，再输入作者、标题或引用键。选中论文后，回到文献库的 **导出并引用**，核对参考文献表。
+
+</details>
+
+## 知识管理
+
+<table>
+<tr>
+<td width="50%" valign="middle">
+
+### 词条 Canvas 与缩放
+
+每个 Wiki 词条都有一张画布。从九张卡片的全图放大到第 6 周的风险集表，沿连线平移到随访图，核对人数为什么从 21 变成 17，再一键回到全图。
+
+[缩放与平移 →](docs/demos/knowledge/zoom-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/zoom-zh.gif"><picture><source srcset="docs/demos/previews/zoom-zh.webp" type="image/webp"><img src="docs/demos/knowledge/zoom-zh.gif" alt="从九张卡片的研究全图放大到风险集表，平移至随访图，再适配全图。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 自由排布与平铺布局
+
+拖动卡片，连线随之移动。按 `T` 切到平铺模式，从四格切换到主副栏，调整分屏比例或交换窗格。回到自由画布时，卡片位置和连线都保留。
+
+[切换布局](docs/demos/knowledge/canvas-zh.gif) · [交换与放大窗格 →](docs/demos/knowledge/panes-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/canvas-zh.gif"><picture><source srcset="docs/demos/previews/canvas-zh.webp" type="image/webp"><img src="docs/demos/knowledge/canvas-zh.gif" alt="移动问题卡片，从 BSP 四格平铺切换到主副栏，调整分屏比例，再回到自由画布。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 跨词条共享卡片
+
+按 `Ctrl+K` 搜索「每周风险集」，把它引用到「分析核对清单」。清单和方法笔记共用同一张卡片，修正人数只需改一次。
+
+[引用已有卡片 →](docs/demos/knowledge/shared-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/shared-zh.gif"><picture><source srcset="docs/demos/previews/shared-zh.webp" type="image/webp"><img src="docs/demos/knowledge/shared-zh.gif" alt="搜索每周风险集卡片，添加到分析核对清单，查看同时引用它的两个词条。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 沿双向链接探索知识图谱
+
+从「风险集」词条出发，将局部图谱从一层扩展到两层，查看右删失与分析脚本的关联。点击节点，打开第 6 周的复核记录。
+
+[展开图谱 →](docs/demos/knowledge/graph-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/graph-zh.gif"><picture><source srcset="docs/demos/previews/graph-zh.webp" type="image/webp"><img src="docs/demos/knowledge/graph-zh.gif" alt="将风险集的局部图谱扩展到两层，点击节点打开第 6 周复核。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Excalidraw 绘图
+
+用一个圆点代表一名参与者。在词条里打开随访图，用箭头连接第 6 周和第 7 周，圈出下一周仍在随访的 17 人，保存回原词条。
+
+[绘图源文件](docs/demos/knowledge/follow-up-zh.excalidraw) · [编辑随访图 →](docs/demos/knowledge/drawing-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/drawing-zh.gif"><picture><source srcset="docs/demos/previews/drawing-zh.webp" type="image/webp"><img src="docs/demos/knowledge/drawing-zh.gif" alt="用 Excalidraw 添加箭头、圈出 17，并将修改保存到词条。" width="100%"></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 可交互的 TSX 卡片
+
+在词条里运行 React 卡片，切换第 6 至 10 周的随访记录。圆点和算式同步更新，显示扣除事件和删失后，下一周还有多少人在随访。
+
+[卡片源码](docs/demos/knowledge/risk-sets.tsx) · [逐周核对 →](docs/demos/knowledge/live-zh.gif)
+
+</td>
+<td width="50%">
+  <a href="docs/demos/knowledge/live-zh.gif"><picture><source srcset="docs/demos/previews/live-zh.webp" type="image/webp"><img src="docs/demos/knowledge/live-zh.gif" alt="切换第 6 至 10 周，观察 6-MP 组的在随访人数、事件、删失和计算结果。" width="100%"></picture></a>
+</td>
+</tr>
+</table>
+
+<details>
+<summary>词条 Canvas 快捷键与布局操作</summary>
+
+先结束文字编辑，点击画布空白处。macOS 上用 `⌘` 代替 `Ctrl`。
+
+- **缩放和平移**　按住 `Ctrl` 滚动滚轮，以指针为中心缩放。按住空格键拖动画布，按 `Ctrl+A` 适配全图。
+- **切换布局**　按 `T` 切换自由画布和平铺模式。把标题栏拖到另一窗格中央可交换位置，拖到边缘可拆分窗格。双击分隔线恢复等分。
+- **单独查看卡片**　把指针移到卡片上，按 `Ctrl+D` 最大化，再按 `Esc` 还原。
+
+</details>
+
+## 支持的 Harness
+
+Autonomics ARE 通过 Agent Client Protocol（ACP）接入智能体，内置 [37 个启动预设](crates/acp/src/presets.rs)。点击名称查看接入说明。
+
+<p>
+  <a href="https://github.com/agentclientprotocol/claude-agent-acp"><kbd><img src="docs/harnesses/claude-code.svg" alt="" width="16" align="absmiddle">&nbsp;Claude&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/agentclientprotocol/codex-acp"><kbd><img src="docs/harnesses/codex.svg" alt="" width="16" align="absmiddle">&nbsp;Codex</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/gemini.png" alt="" width="16" align="absmiddle">&nbsp;Gemini&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/cli/acp/"><kbd><img src="docs/harnesses/opencode.svg" alt="" width="22" align="absmiddle">&nbsp;OpenCode</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/migrate-v1/"><kbd><img src="docs/harnesses/opencode.svg" alt="" width="22" align="absmiddle">&nbsp;OpenCode&nbsp;2</kbd></a> &nbsp;
+  <a href="https://github.com/xai-org/grok-build"><kbd><img src="docs/harnesses/grok.svg" alt="" width="16" align="absmiddle">&nbsp;Grok&nbsp;Build</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/cursor.png" alt="" width="16" align="absmiddle">&nbsp;Cursor</kbd></a> &nbsp;
+  <a href="https://github.com/github/copilot-cli"><kbd><img src="docs/harnesses/copilot.svg" alt="" width="16" align="absmiddle">&nbsp;GitHub&nbsp;Copilot</kbd></a> &nbsp;
+  <a href="https://antigravity.google/docs/getting-started?tab=cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/antigravity.png" alt="" width="16" align="absmiddle">&nbsp;Google&nbsp;Antigravity</kbd></a> &nbsp;
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><kbd><img src="apps/gui/src/features/acp/agent-icons/dsh.png" alt="" width="16" align="absmiddle">&nbsp;DeepSeek&nbsp;Harness&nbsp;(dsh)</kbd></a> &nbsp;
+  <a href="https://github.com/MoonshotAI/kimi-code"><kbd><img src="apps/gui/src/features/acp/agent-icons/kimi.png" alt="" width="16" align="absmiddle">&nbsp;Kimi&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/QwenLM/qwen-code"><kbd><img src="apps/gui/src/features/acp/agent-icons/qwen-code.png" alt="" width="16" align="absmiddle">&nbsp;Qwen&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://kiro.dev/docs/cli/"><kbd><img src="apps/gui/src/features/acp/agent-icons/kiro.png" alt="" width="16" align="absmiddle">&nbsp;Kiro&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://docs.factory.com/droid-cli/quickstart"><kbd><img src="docs/harnesses/droid.svg" alt="" width="16" align="absmiddle">&nbsp;Factory&nbsp;Droid</kbd></a> &nbsp;
+  <a href="https://devin.ai/cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/devin.png" alt="" width="16" align="absmiddle">&nbsp;Devin&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://docs.cline.bot/usage/cli-overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/cline.png" alt="" width="16" align="absmiddle">&nbsp;Cline</kbd></a> &nbsp;
+  <a href="https://github.com/aaif-goose/goose"><kbd><img src="apps/gui/src/features/acp/agent-icons/goose.png" alt="" width="16" align="absmiddle">&nbsp;Goose</kbd></a> &nbsp;
+  <a href="https://docs.augmentcode.com/cli/overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/aug.png" alt="" width="16" align="absmiddle">&nbsp;Auggie&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://hermesagent.com/docs"><kbd><img src="apps/gui/src/features/acp/agent-icons/hermes.png" alt="" width="16" align="absmiddle">&nbsp;Hermes&nbsp;Agent</kbd></a> &nbsp;
+  <a href="https://omp.sh"><kbd><img src="docs/harnesses/omp.svg" alt="" width="18" align="absmiddle">&nbsp;OMP&nbsp;(oh-my-pi)</kbd></a> &nbsp;
+  <a href="https://github.com/svkozak/pi-acp"><kbd><img src="docs/harnesses/pi.svg" alt="" width="20" align="absmiddle">&nbsp;Pi&nbsp;ACP</kbd></a> &nbsp;
+  <a href="https://github.com/tao12345666333/amp-acp"><kbd><img src="apps/gui/src/features/acp/agent-icons/amp.png" alt="" width="16" align="absmiddle">&nbsp;Amp</kbd></a> &nbsp;
+  <a href="https://kilo.ai/docs/code-with-ai/platforms/cli"><kbd><img src="docs/harnesses/kilo.svg" alt="" width="16" align="absmiddle">&nbsp;Kilocode</kbd></a> &nbsp;
+  <a href="https://mimo.xiaomi.com/coder"><kbd><img src="apps/gui/src/features/acp/agent-icons/mimo-code.png" alt="" width="16" align="absmiddle">&nbsp;MiMo&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://www.codebuddy.ai/docs/cli/quickstart"><kbd><img src="apps/gui/src/features/acp/agent-icons/codebuddy.png" alt="" width="16" align="absmiddle">&nbsp;CodeBuddy</kbd></a> &nbsp;
+  <a href="https://docs.qoder.com/cli/overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/qoder.png" alt="" width="16" align="absmiddle">&nbsp;Qoder&nbsp;CLI</kbd></a> &nbsp;
+  <a href="https://docs.qoder.cn/cli/overview"><kbd><img src="apps/gui/src/features/acp/agent-icons/qoder-cn.png" alt="" width="16" align="absmiddle">&nbsp;Qoder&nbsp;CLI&nbsp;China</kbd></a> &nbsp;
+  <a href="https://github.com/microsoft/FreeHand"><kbd><img src="docs/harnesses/freehand.svg" alt="" width="16" align="absmiddle">&nbsp;Freehand</kbd></a> &nbsp;
+  <a href="https://github.com/mistralai/mistral-vibe"><kbd><img src="apps/gui/src/features/acp/agent-icons/mistral-vibe.png" alt="" width="16" align="absmiddle">&nbsp;Mistral&nbsp;Vibe</kbd></a> &nbsp;
+  <a href="https://dev.meta.ai/docs/muse-code"><kbd><img src="apps/gui/src/features/acp/agent-icons/muse.png" alt="" width="16" align="absmiddle">&nbsp;Muse&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://agent.minimax.io"><kbd><img src="apps/gui/src/features/acp/agent-icons/minimax-code.png" alt="" width="16" align="absmiddle">&nbsp;MiniMax&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://github.com/autohandai/code-cli"><kbd><img src="apps/gui/src/features/acp/agent-icons/autohand.png" alt="" width="16" align="absmiddle">&nbsp;Autohand&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://commandcode.ai/docs/quickstart"><kbd><img src="apps/gui/src/features/acp/agent-icons/command-code.png" alt="" width="16" align="absmiddle">&nbsp;Command&nbsp;Code</kbd></a> &nbsp;
+  <a href="https://docs.openclaw.ai/cli/acp"><kbd><img src="apps/gui/src/features/acp/agent-icons/openclaw.png" alt="" width="16" align="absmiddle">&nbsp;OpenClaw</kbd></a> &nbsp;
+  <a href="https://docs.antigma.ai/"><kbd><img src="apps/gui/src/features/acp/agent-icons/ante.png" alt="" width="16" align="absmiddle">&nbsp;Ante</kbd></a> &nbsp;
+  <a href="https://github.com/JetBrains/junie-acp-release"><kbd><img src="docs/harnesses/junie.svg" alt="" width="19" align="absmiddle">&nbsp;JetBrains&nbsp;Junie</kbd></a> &nbsp;
+  <a href="https://github.com/natchster/glm-acp-agent"><kbd><img src="docs/harnesses/glm-acp-agent.svg" alt="" width="16" align="absmiddle">&nbsp;GLM&nbsp;Agent</kbd></a>
+</p>
+
+要接入其他智能体，可在 **设置 → ACP Harness** 中从 [ACP Registry](https://agentclientprotocol.com/registry) 选择，或点击 **添加自定义**，填写兼容 ACP 的启动命令。
 
 ## 快速开始
 
@@ -168,10 +399,10 @@ curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/in
 
 ## 接入智能体
 
-Autonomics ARE 通过 Agent Client Protocol（ACP）连接你自己的智能体。模型登录和用量由对应的智能体管理。
+模型登录和用量由各智能体管理。
 
-1. 安装并登录 [ACP 预设列表](crates/acp/src/presets.rs)中的智能体。在 **设置 → ACP Harness** 中按提示安装所需的适配器并启用它。
-2. 打开 **外部 ACP → 工作区**，选择 **新建研究工作区** 或 **打开本地文件夹**。点击工作区旁的 **+**，选择适配器，发送第一条任务。可以从[白血病缓解时间分析](#白血病缓解时间分析)开始。
+1. 安装并登录[所选智能体](#支持的-harness)。在 **设置 → ACP Harness** 中点击 **扫描并导入**，按提示安装或启用相应的适配器。
+2. 打开 **外部 ACP → 工作区**，选择 **新建研究工作区** 或 **打开本地文件夹**。点击工作区旁的 **+**，选择适配器，发送第一条任务。可从[白血病缓解时间分析](#功能)开始。
 3. 按需为兼容的适配器启用 **自动挂载本地 ARE MCP**。检索文献库和 Wiki 时，可将 **知识库 MCP 权限** 设为 **只读**。在 **设置 → Skills 技能** 和 **设置 → MCP 服务** 中管理其他技能和工具。
 
 连接远程模型前，请检查会话可以访问的文件、数据与原文片段。知识库权限只控制相应的 MCP 工具，不限制智能体通过其他途径访问文件。
@@ -242,4 +473,4 @@ cargo test --locked -p bib-base
 
 继承工作区许可配置的软件包采用 [Cargo.toml](Cargo.toml) 中声明的 MIT 许可。第三方代码、数据集、模型权重和 KEGG 等外部服务各自适用其许可和使用条款。
 
-外部智能体图标沿用[工作台的图标集](apps/gui/src/features/acp/acp-agent-icon.tsx)，来源与许可见 [Orca](https://github.com/stablyai/orca) 和[随附的许可声明](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE)。各品牌商标归各自权利人所有。
+[工作台图标](apps/gui/src/features/acp/acp-agent-icon.tsx)中的 JetBrains Junie 和 GLM Agent 图标来自 [ACP Registry](https://github.com/agentclientprotocol/registry)（[许可](docs/harnesses/ACP-REGISTRY-LICENSE)），其余 Harness 图标来自 [Orca](https://github.com/stablyai/orca)（[许可](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE)）。各品牌商标归各自权利人所有。
