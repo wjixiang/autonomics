@@ -1,6 +1,6 @@
 import { ContextResourceIcon } from "./context-resource-icon";
 import { ContextPreview } from "./context-preview";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,20 @@ type Basket = {
 };
 const BasketContext = createContext<Basket | null>(null);
 export const useContextBasket = () => useContext(BasketContext);
+
+/** Readers mounted in a separate React root must resolve the current agent
+ * at collection time, even when the reader was opened in another session. */
+export function useContextCollector() {
+  const basket = useContextBasket();
+  const current = useRef(basket);
+  current.current = basket;
+  const collect = useCallback((resource: ContextResource) => {
+    if (!current.current?.available) return false;
+    current.current.add(resource);
+    return true;
+  }, []);
+  return basket ? collect : undefined;
+}
 
 /** Kept above the module views, scoped to the agent AND context. Browsing
  * never implicitly adds resources. Snapshots stay stable until re-added. */

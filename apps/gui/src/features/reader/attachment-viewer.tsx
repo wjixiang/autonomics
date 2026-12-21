@@ -6,10 +6,10 @@
  * real opener (one editor tab per attachment); without one (feature mount
  * harnesses) the component is hosted directly by the caller.
  */
-import { readContextImage, supportsContextImage, useContextBasket, type ContextLocation } from "@/features/context";
-import { toast } from "sonner";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, File as FileIcon, Loader2, Minus, Plus, RotateCw, Table2 } from "lucide-react";
+import type { ContextLocation } from "@/features/context";
+import { ImageMarkupView } from "@/components/image-markup/image-markup-view";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Download, File as FileIcon, Loader2, RotateCw, Table2 } from "lucide-react";
 import { i18next } from "./i18n";
 import "./attachment-viewer.css";
 import { downloadBibAttachment, fetchBibFulltextRaw, openBibAttachmentPreview } from "@/gateway";
@@ -105,125 +105,17 @@ function ViewerError({ message, onRetry }: { message: string; onRetry: () => voi
 // ---------------------------------------------------------------------------
 
 function ImageViewer({ bytes, contentType, name, location }: { bytes: Uint8Array; contentType: string; name: string; location?: ContextLocation }) {
-  const basket = useContextBasket();
-  const [collecting, setCollecting] = useState(false);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const [viewport, setViewport] = useState({ width: 0, height: 0 });
-  /** `null` follows the viewport (fit); a number pins the zoom. */
-  const [zoom, setZoom] = useState<number | null>(null);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const drag = useRef<{ pointerId: number; x: number; y: number; originX: number; originY: number } | null>(null);
-
-  const fitScale = useMemo(() => {
-    if (!natural || !viewport.width || !viewport.height) return 1;
-    return Math.min(viewport.width / natural.width, viewport.height / natural.height, 1);
-  }, [natural, viewport]);
-  const scale = zoom ?? fitScale;
-
-  useEffect(() => {
-    const node = viewportRef.current;
-    if (!node) return;
-    const measure = () => setViewport({ width: node.clientWidth, height: node.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  const clampPan = useCallback((next: { x: number; y: number }, atScale: number) => {
-    if (!natural) return next;
-    const width = natural.width * atScale;
-    const height = natural.height * atScale;
-    const maxX = Math.max(0, (width - viewport.width) / 2);
-    const maxY = Math.max(0, (height - viewport.height) / 2);
-    return { x: Math.min(maxX, Math.max(-maxX, next.x)), y: Math.min(maxY, Math.max(-maxY, next.y)) };
-  }, [natural, viewport]);
-
-  const setZoomAt = useCallback((next: number) => {
-    const clamped = Math.min(16, Math.max(0.05, next));
-    setPan((current) => clampPan(current, clamped));
-    setZoom(clamped);
-  }, [clampPan]);
-
-  const url = useMemo(() => URL.createObjectURL(new Blob([bytes as BlobPart], { type: contentType || "image/png" })), [bytes, contentType]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
-
   return (
     <div className="attachment-viewer">
-      <div className="attachment-viewer-toolbar">
-        <strong>{name}</strong>
-        {natural && <span className="attachment-viewer-meta">{natural.width} × {natural.height}</span>}
-        <span className="ml-auto flex items-center gap-1">
-          {basket && supportsContextImage(contentType) && <button type="button" disabled={collecting}
-            onClick={() => {
-              setCollecting(true);
-              void readContextImage(new Blob([bytes as BlobPart], { type: contentType })).then(content => {
-                basket.add({ kind: "image", id: crypto.randomUUID(), title: name, source: location?.uri ?? name, location,
-                  scope: natural ? `${natural.width} × ${natural.height}` : "", content });
-                toast.success(t("context:tray.collected"));
-              }).catch(() => toast.error(t("agent:image.readFailed"))).finally(() => setCollecting(false));
-            }}>{t("context:tray.add")}</button>}
-          <button type="button" aria-label={t("reader:image.zoomOutAria")} onClick={() => setZoomAt(scale / 1.25)}><Minus /></button>
-          <output aria-live="polite">{Math.round(scale * 100)}%</output>
-          <button type="button" aria-label={t("reader:image.zoomInAria")} onClick={() => setZoomAt(scale * 1.25)}><Plus /></button>
-          <button type="button" onClick={() => { setZoom(null); setPan({ x: 0, y: 0 }); }}>{t("reader:image.fit")}</button>
-          <button type="button" onClick={() => { setZoomAt(1); setPan({ x: 0, y: 0 }); }}>100%</button>
-        </span>
-      </div>
-      <div
-        ref={viewportRef}
-        className="attachment-viewer-stage attachment-viewer-checkerboard"
-        tabIndex={0}
-        aria-label={t("reader:image.viewportAria")}
-        onWheel={(event) => {
-          event.preventDefault();
-          // Pin the zoom around the cursor's point on the image.
-          const rect = event.currentTarget.getBoundingClientRect();
-          const originX = event.clientX - rect.left - rect.width / 2 - pan.x;
-          const originY = event.clientY - rect.top - rect.height / 2 - pan.y;
-          const next = Math.min(16, Math.max(0.05, scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
-          setZoom(next);
-          setPan(clampPan({
-            x: event.clientX - rect.left - rect.width / 2 - originX * (next / scale),
-            y: event.clientY - rect.top - rect.height / 2 - originY * (next / scale),
-          }, next));
-        }}
-        onPointerDown={(event) => {
-          if (!natural || natural.width * scale <= viewport.width && natural.height * scale <= viewport.height) return;
-          drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, originX: pan.x, originY: pan.y };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const state = drag.current;
-          if (!state || state.pointerId !== event.pointerId) return;
-          setPan(clampPan({
-            x: state.originX + event.clientX - state.x,
-            y: state.originY + event.clientY - state.y,
-          }, scale));
-        }}
-        onPointerUp={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
-        onPointerCancel={() => { drag.current = null; }}
-        onDoubleClick={() => {
-          if (zoom !== null) { setZoom(null); setPan({ x: 0, y: 0 }); } else setZoomAt(1);
-        }}
-      >
-        <img
-          src={url}
-          alt={name}
-          draggable={false}
-          style={{
-            visibility: natural ? "visible" : "hidden",
-            width: natural ? natural.width * scale : undefined,
-            height: natural ? natural.height * scale : undefined,
-            transform: `translate(${pan.x}px, ${pan.y}px)`,
-          }}
-          onLoad={(event) => {
-            const image = event.currentTarget;
-            setNatural(image.naturalWidth ? { width: image.naturalWidth, height: image.naturalHeight } : null);
-          }}
-        />
-      </div>
+      <ImageMarkupView title={name} bytes={bytes} contentType={contentType || "image/png"} wheelZoom
+        viewportClassName="attachment-viewer-checkerboard"
+        contextSource={{ source: location?.uri ?? name, location: location ?? { uri: name } }}
+        renderHeader={controls => (
+          <div className="attachment-viewer-toolbar">
+            <strong className="mr-auto" title={name}>{name}</strong>
+            {controls}
+          </div>
+        )} />
       <p className="attachment-viewer-hint">{t("reader:attachmentViewer.imageHint")}</p>
     </div>
   );

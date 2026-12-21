@@ -379,14 +379,14 @@ async fn cancellation_closes_response(
         .await
         .unwrap();
     manager.cancel(&started.id, None).unwrap();
-    let count = tokio::time::timeout(std::time::Duration::from_secs(2), stream.read(&mut buffer))
+    let read = tokio::time::timeout(std::time::Duration::from_secs(2), stream.read(&mut buffer))
         .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        count, 0,
-        "cancelling must close the pending SDK body stream"
-    );
+        .expect("cancelling must close the pending SDK body stream");
+    match read {
+        Ok(0) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        other => panic!("expected EOF or a connection reset after cancellation, got {other:?}"),
+    }
     let snapshot = manager.snapshot(&started.id).unwrap();
     assert_eq!(snapshot.merged_candidates, 0);
     assert_eq!(snapshot.phase, DiscoverySessionPhase::Cancelled);

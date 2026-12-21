@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 // Public types for the reusable, adapter-driven file manager component.
 
 /** One folder row returned by a {@link FileManagerSource}. */
@@ -25,6 +27,8 @@ export interface FileManagerEntry {
  */
 export interface FileManagerSource {
   list(path: string): Promise<FileManagerEntry[]>;
+  /** Sources with a complete inventory can also search inside unopened folders. */
+  searchEntries?: readonly FileManagerEntry[];
   createFolder?(parentPath: string, name: string): Promise<void>;
   uploadFile?(parentPath: string, name: string, file: File | Blob): Promise<void>;
   rename?(fromPath: string, toPath: string): Promise<void>;
@@ -74,6 +78,7 @@ export interface FileManagerProps {
   onSelect?: (entry: FileManagerEntry | null) => void;
   /** A file was double-clicked / opened. */
   onOpenFile?: (entry: FileManagerEntry) => void;
+  renderFileMenu?: (entry: FileManagerEntry) => ReactNode;
   /** Open files on the first pointer click. Folder interactions are unaffected. */
   openFilesOnClick?: boolean;
   /** Fired after deletion with root-relative paths of removed entries. */

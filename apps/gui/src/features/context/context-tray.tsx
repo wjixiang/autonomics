@@ -76,7 +76,7 @@ export function ContextTray({ onLoaded, canDropSelection }: { onLoaded: () => vo
       </div>
       <Dialog open={Boolean(preview)} onOpenChange={open => { if (!open) setPreview(null); }}>
         <DialogContent className="z-[70] max-h-[85dvh] overflow-auto" onKeyDownCapture={event => {
-          if (event.key === "Escape") {
+          if (event.key === "Escape" && event.currentTarget.contains(event.target as Node)) {
             event.stopPropagation();
             setPreview(null);
           }

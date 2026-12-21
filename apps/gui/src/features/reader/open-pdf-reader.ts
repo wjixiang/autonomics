@@ -21,6 +21,7 @@ export type PdfReaderOptions = {
   supersede?: boolean;
   host?: HTMLElement;
   onSelectionAssist?: ReaderWorkspaceOptions["onSelectionAssist"];
+  onCollectMarkup?: ReaderWorkspaceOptions["onCollectMarkup"];
   onReference?: ReaderWorkspaceOptions["onReference"];
   onClosed?: () => void;
 };

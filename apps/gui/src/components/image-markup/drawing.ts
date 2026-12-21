@@ -6,8 +6,19 @@ export type Mark = {
   color: string;
   text?: string;
   number?: number;
+  selector?: string;
+  weight?: number;
 };
 export type ImageSize = { width: number; height: number };
+
+// Bound the drawing buffer independently of the displayed zoom.
+export function markupSize(natural: ImageSize): ImageSize {
+  const ratio = Math.min(1, 2048 / Math.max(natural.width, natural.height));
+  return {
+    width: Math.max(1, Math.round(natural.width * ratio)),
+    height: Math.max(1, Math.round(natural.height * ratio)),
+  };
+}
 
 function trace(mark: Mark, unit: number) {
   const start = mark.points[0];
@@ -55,35 +66,48 @@ function labelBounds(ctx: CanvasRenderingContext2D, mark: Mark, unit: number, si
   return { x: Math.max(0, Math.min(x, size.width - width)), y: Math.max(0, Math.min(y, size.height - height)), width, height };
 }
 
-function pinCenter(mark: Mark, unit: number, size: ImageSize) {
-  const radius = 3 * unit;
+export function pinCenter(mark: Mark, size: ImageSize) {
+  const radius = Math.min(size.width / 2, size.height / 2, Math.max(8, 3 * markUnit(size)));
+
   return {
+    radius,
     x: Math.max(radius, Math.min(mark.points[0].x, size.width - radius)),
     y: Math.max(radius, Math.min(mark.points[0].y, size.height - radius)),
   };
 }
 
 export function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], size: ImageSize, selected?: Mark) {
-  const unit = markUnit(size);
+  const base = markUnit(size);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const mark of marks) {
+    const unit = base * (mark.weight ?? 1);
     ctx.save();
     ctx.fillStyle = mark.color;
     ctx.strokeStyle = mark.color;
     if (mark.kind === "note") {
-      const { x, y } = pinCenter(mark, unit, size);
+      const [a, b] = mark.points;
+      if (b) {
+        ctx.globalAlpha = 0.15;
+        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = Math.max(1, unit * 0.65);
+        ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      }
+      const { x, y, radius } = pinCenter(mark, size);
       ctx.beginPath();
-      ctx.arc(x, y, 3 * unit, 0, 2 * Math.PI);
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
       ctx.fill();
       ctx.strokeStyle = "white";
-      ctx.lineWidth = unit * 0.4;
+      ctx.lineWidth = radius * 0.16;
       ctx.stroke();
-      ctx.fillStyle = "#101116";
-      ctx.font = `700 ${3 * unit}px system-ui, sans-serif`;
+      ctx.fillStyle = "white";
+      ctx.shadowColor = "#0009";
+      ctx.shadowBlur = radius / 4;
+      ctx.font = `700 ${radius}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(mark.number), x, y);
+      ctx.fillText(String(mark.number), x, y, radius * 1.7);
     } else if (mark.kind === "text") {
       const box = labelBounds(ctx, mark, unit, size);
       ctx.fillStyle = "#15161c";
@@ -109,9 +133,9 @@ export function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], size: Im
       ctx.lineWidth = unit * 0.7;
       ctx.setLineDash([unit * 1.5, unit]);
       if (mark.kind === "note") {
-        const center = pinCenter(mark, unit, size);
+        const center = pinCenter(mark, size);
         ctx.beginPath();
-        ctx.arc(center.x, center.y, 4 * unit, 0, 2 * Math.PI);
+        ctx.arc(center.x, center.y, center.radius + unit, 0, 2 * Math.PI);
         ctx.stroke();
       } else if (mark.kind === "text") {
         const box = labelBounds(ctx, mark, unit, size);
@@ -124,16 +148,15 @@ export function drawMarks(ctx: CanvasRenderingContext2D, marks: Mark[], size: Im
   }
 }
 
-export function hitMark(ctx: CanvasRenderingContext2D, marks: Mark[], point: Point, size: ImageSize) {
-  const unit = markUnit(size);
+// Notes have their own DOM hit targets, independent of canvas resolution.
+export function hitDrawing(ctx: CanvasRenderingContext2D, marks: Mark[], point: Point, size: ImageSize) {
+  const base = markUnit(size);
   ctx.save();
-  ctx.lineWidth = 6 * unit;
   ctx.lineCap = "round";
   const contains = (mark: Mark) => {
-    if (mark.kind === "note") {
-      const center = pinCenter(mark, unit, size);
-      return Math.hypot(point.x - center.x, point.y - center.y) <= 4 * unit;
-    }
+    if (mark.kind === "note") return false;
+    const unit = base * (mark.weight ?? 1);
+    ctx.lineWidth = Math.max(6 * base, 5 * unit);
     if (mark.kind === "text") {
       const box = labelBounds(ctx, mark, unit, size);
       return point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height;

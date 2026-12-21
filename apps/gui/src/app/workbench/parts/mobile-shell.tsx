@@ -77,6 +77,7 @@ function useActiveDestination(): string | null {
     case "acp":
     case "acp-session":
     case "acp-harnesses":
+    case "acp-skill":
       return "acp";
     default:
       return "more";

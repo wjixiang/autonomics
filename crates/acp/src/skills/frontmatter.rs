@@ -456,7 +456,7 @@ fn decode_double_quoted(inner: &str) -> Option<String> {
 /// The opener's `\s*\n` takes the last line break of the whitespace after
 /// `---`, backing up to an earlier one when the rest then fails to match, as
 /// the regex engine does; the lazy body takes the first closing fence.
-fn frontmatter_bounds(text: &str) -> Option<(usize, usize, usize)> {
+pub(super) fn frontmatter_bounds(text: &str) -> Option<(usize, usize, usize)> {
     let rest = text.strip_prefix("---")?;
     let whitespace_end = rest
         .char_indices()

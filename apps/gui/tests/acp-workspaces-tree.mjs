@@ -59,6 +59,28 @@ try {
     console.error('PAGE ERROR', e.stack);
   });
   await page.addInitScript(() => {
+    const NativeEventSource = window.EventSource;
+    const workspaceStreams = new Set();
+    window.EventSource = class extends EventTarget {
+      constructor(url, options) {
+        const target = new URL(url, location.origin);
+        if (target.pathname !== '/api/v1/acp/workspace-file-events') return new NativeEventSource(url, options);
+        super();
+        this.workspaces = target.searchParams.get('workspaces').split(',');
+        workspaceStreams.add(this);
+      }
+      close() {
+        workspaceStreams.delete(this);
+      }
+    };
+    window.emitWorkspaceFileChanges = (paths) => {
+      for (const stream of workspaceStreams) {
+        if (stream.workspaces.includes('ws-1')) {
+          stream.dispatchEvent(new MessageEvent('ws-1', { data: JSON.stringify(paths) }));
+        }
+      }
+      return workspaceStreams.size;
+    };
     localStorage.setItem('autonomics.lang', 'en');
     localStorage.setItem('autonomics.monaco.options', JSON.stringify({ minimap: { side: 'left' }, renderWhitespace: 'all' }));
   });
@@ -109,6 +131,7 @@ try {
   let notes = "\uFEFFfirst\r\nsecond\r\n";
   const calls = [];
   const created = [];
+  let launchedSession;
   let imagePrompt;
   let historyReads = 0;
 
@@ -167,16 +190,26 @@ try {
         ],
       } });
     }
+    if (launchedSession && path === `/acp/sessions/${launchedSession.id}` && method === 'GET') {
+      return route.fulfill({ json: launchedSession });
+    }
     if (path === '/acp/sessions' && method === 'POST') {
       const body = req.postDataJSON();
       calls.push({ method, path, body });
-      return route.fulfill({ status: 201, json: {
-        ...summary('s-new', 'Fresh run', { workspace_id: body.workspace_id ?? null, cwd: '/data/workspaces/QC-report' }),
+      const boundWorkspace = workspaces.find((item) => item.id === body.workspace_id);
+      const session = summary('s-new', 'Fresh run', {
+        workspace_id: boundWorkspace?.id ?? null,
+        cwd: boundWorkspace?.root_path ?? body.cwd ?? '/tmp/loose',
+      });
+      sessions.push(session);
+      launchedSession = {
+        ...session,
         events: [], agent_info: { name: 'mock-acp', version: '1.0' },
         capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
         modes: null, models: null, usage: null,
         pending_permissions: [], stderr: [],
-      } });
+      };
+      return route.fulfill({ status: 201, json: launchedSession });
     }
     if (path === '/acp/host-directories' && method === 'GET') {
       const dir = url.searchParams.get('path') || '/home/me';
@@ -350,7 +383,8 @@ try {
   await fileMenu.waitFor({ state: 'hidden' });
   await composer.fill('Please inspect `data/cohort.csv` ');
   const sessionTab = page.getByRole('tab', { name: 'Alpha run', exact: true });
-  const linkedFileTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
+  const splitTabs = page.getByRole('tablist', { name: 'Split editor tabs' });
+  const linkedFileTab = splitTabs.getByRole('tab', { name: 'notes.txt', exact: true });
   const fileCard = page.getByRole('dialog', { name: 'File link' });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   for (const name of ['Workspace notes', 'File URL', 'Relative file']) {
@@ -363,14 +397,19 @@ try {
     await page.waitForFunction(async (expected) => await navigator.clipboard.readText() === expected, address);
     await fileCard.getByRole('button', { name: 'Open file', exact: true }).click();
     await linkedFileTab.waitFor();
+    assert.equal(await sessionTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await session.isVisible(), true);
+    assert.ok((await linkedFileTab.boundingBox()).x > (await sessionTab.boundingBox()).x);
     const linkedEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
     await linkedEditor.locator('.line-numbers.active-line-number').getByText('2', { exact: true }).waitFor();
-    assert.equal(await linkedFileTab.count(), 1, 'links reuse the same editor tab');
+    assert.equal(await page.getByRole('tab', { name: 'notes.txt', exact: true }).count(), 1, 'links reuse the same editor tab');
     await sessionTab.click();
   }
   await session.getByRole('link', { name: '对比方案', exact: true }).click();
   await fileCard.getByRole('button', { name: 'Open file', exact: true }).click();
-  await page.getByRole('tab', { name: 'biomed-harness-comparison-priority.md', exact: true }).waitFor();
+  const comparisonTab = splitTabs.getByRole('tab', { name: 'biomed-harness-comparison-priority.md', exact: true });
+  await comparisonTab.waitFor();
+  assert.equal(await splitTabs.count(), 1, 'different files open in the same split');
   await sessionTab.click();
   const fileUrl = session.getByRole('link', { name: 'File URL', exact: true });
   await fileUrl.click({ button: 'right' });
@@ -390,18 +429,16 @@ try {
       },
     };
   });
-  for (const name of ['Open with default app', 'Open containing folder']) {
+  for (const name of ['Open with default app', 'Open containing folder', 'Open in VS Code']) {
     await fileUrl.click();
     await fileCard.getByRole('button', { name }).click();
     await fileCard.waitFor({ state: 'hidden' });
   }
-  await page.waitForFunction(() => window.__acpFileActions.length === 2);
-  assert.deepEqual(await page.evaluate(() => {
-    delete window.autonomicsDesktop;
-    return window.__acpFileActions;
-  }), [
+  await page.waitForFunction(() => window.__acpFileActions.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.__acpFileActions), [
     { workspaceId: 'ws-1', path: 'notes.txt', action: 'default_app' },
     { workspaceId: 'ws-1', path: 'notes.txt', action: 'containing_folder' },
+    { workspaceId: 'ws-1', path: 'notes.txt', action: 'vscode' },
   ]);
   await session.getByRole('link', { name: 'Outside', exact: true }).click();
   await fileCard.getByText('This file link does not point to a file in the session workspace.').waitFor();
@@ -426,13 +463,17 @@ try {
   await linkedFileTab.click();
   const fileHeader = page.getByTestId('acp-workspace-file').filter({ visible: true }).locator('header');
   await fileHeader.waitFor();
+  await fileHeader.getByRole('button', { name: 'Open externally' }).click();
+  await page.getByRole('menuitem', { name: 'Open in Terminal' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__acpFileActions.at(-1)),
+    { workspaceId: 'ws-1', path: 'notes.txt', action: 'terminal' });
   const fileHeaderBox = await fileHeader.boundingBox();
   const headerHeight = await fileHeader.evaluate(element =>
     parseFloat(getComputedStyle(element).getPropertyValue('--tab-header-height')),
   );
   assert.equal(sessionHeaderBox.height, headerHeight);
   assert.equal(fileHeaderBox.height, headerHeight);
-  assert.equal(sessionHeaderBox.y + sessionHeaderBox.height, fileHeaderBox.y + fileHeaderBox.height);
+  assert.ok(sessionHeaderBox.x + sessionHeaderBox.width <= fileHeaderBox.x, 'the file header is beside the session header');
   const selectionEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
   await selectionEditor.locator('.view-line').first().click();
   await page.keyboard.press('Control+a');
@@ -459,11 +500,18 @@ try {
   await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
   await linkedFileTab.click();
   await linkedFileTab.getByRole('button', { name: /Close/ }).click();
+  await comparisonTab.getByRole('button', { name: /Close/ }).click();
   await page.getByRole('tab', { name: 'Alpha run', exact: true }).getByRole('button', { name: /Close/ }).click();
   await backToList();
 
-  // 2. A workspace with no session still opens for inspection.
-  await tree.locator('[data-acp-workspace-open="ws-2"]').click();
+  // 2. A workspace with no session still opens for inspection or in an external app.
+  const repoWorkspace = tree.locator('[data-acp-workspace-open="ws-2"]');
+  await repoWorkspace.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open externally' }).hover();
+  await page.getByRole('menuitem', { name: 'Open in RStudio' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__acpFileActions.at(-1)),
+    { workspaceId: 'ws-2', path: '', action: 'rstudio' });
+  await repoWorkspace.click();
   const repoPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]');
   await repoPanel.waitFor();
   const repoTree = repoPanel.getByTestId('file-manager');
@@ -477,7 +525,12 @@ try {
   const readme = repoTree.locator('[data-file-row="README.md"]');
   await readme.click({ button: 'right' });
   await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
+  await page.getByRole('menuitem', { name: 'Open externally' }).hover();
+  await page.getByRole('menuitem', { name: 'Open in RStudio' }).click();
+  assert.deepEqual(await page.evaluate(() => {
+    delete window.autonomicsDesktop;
+    return window.__acpFileActions.at(-1);
+  }), { workspaceId: 'ws-2', path: 'README.md', action: 'rstudio' });
 
   // Navigate an expanded directory by keyboard, including rows outside the render window.
   const explorer = repoTree.getByRole('tree');
@@ -518,6 +571,14 @@ try {
   await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').waitFor();
   await filesTree.locator('[data-file-row="inputs"]').waitFor();
   await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
+  const initialRootEntries = rootEntries;
+  rootEntries = () => [...initialRootEntries(), file('agent-output.txt')];
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['agent-output.txt']));
+  await filesTree.locator('[data-file-row="agent-output.txt"]').waitFor();
+  rootEntries = initialRootEntries;
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['agent-output.txt']));
+  await filesTree.locator('[data-file-row="agent-output.txt"]').waitFor({ state: 'detached' });
+
   // Protected manifest file only offers Download (no Delete/Rename).
   await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
   await page.getByTestId('file-manager-context-menu').getByText('Download', { exact: true }).waitFor();
@@ -594,10 +655,10 @@ try {
   await markup.getByRole('textbox', { name: 'Write a note' }).fill('Review this peak');
   await markup.getByRole('button', { name: 'Apply', exact: true }).click();
   await markup.getByRole('button', { name: 'Undo', exact: true }).click();
-  assert.equal(await markup.getByText('1. Review this peak').count(), 0);
+  assert.equal(await markup.getByText('Review this peak', { exact: true }).count(), 0);
   await markup.getByRole('button', { name: 'Redo', exact: true }).click();
-  await canvas.click({ position: { x: 100, y: 85 } });
-  const notePopup = markup.locator('[data-slot="popover-content"]');
+  await markup.getByRole('button', { name: 'Note 1 · Review this peak' }).click();
+  const notePopup = markup.getByRole('complementary', { name: 'Notes' });
   assert.equal(await notePopup.getByRole('textbox', { name: 'Write a note' }).inputValue(), 'Review this peak');
   await notePopup.getByRole('button', { name: 'Cancel' }).click();
   await markup.getByRole('button', { name: 'Draw', exact: true }).click();
@@ -620,6 +681,14 @@ try {
   const imagePreview = page.getByRole('dialog', { name: 'plot.png' });
   assert.match(await imagePreview.getByRole('img').getAttribute('src'), /^data:image\/png;base64,/);
   await imagePreview.getByText('1. Review this peak').waitFor();
+  await imagePreview.getByRole('button', { name: 'Annotate', exact: true }).click();
+  const annotatePreview = page.getByTestId('context-image-markup');
+  await annotatePreview.getByTestId('image-markup-canvas').click({ position: { x: 200, y: 100 } });
+  await annotatePreview.getByRole('textbox', { name: 'Write a note' }).fill('Second observation');
+  await page.keyboard.press('Enter');
+  await annotatePreview.getByRole('button', { name: 'Note 2 · Second observation' }).waitFor();
+  await annotatePreview.getByRole('button', { name: 'Done', exact: true }).click();
+  await annotatePreview.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   // The preview keeps the tray outside the accessibility tree until its modal closes.
   await imagePreview.waitFor({ state: 'hidden' });
@@ -641,6 +710,7 @@ try {
     return ctx.getImageData(96, 80, 1, 1).data[3] > 0;
   });
   assert.ok(hasMarkup, 'the copied PNG includes the annotation overlay');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '1. Review this peak');
   await page.locator('[data-editor-tabs-scroll]').getByRole('tab', { name: returnTab, exact: true }).click();
   const rootCrumb = files.getByTestId('file-manager-breadcrumb').getByText('Workspace', { exact: true });
   if (await rootCrumb.isVisible()) await rootCrumb.click();
@@ -668,13 +738,21 @@ try {
   await page.keyboard.press('Control+s');
   await notesView.getByText('Unsaved changes', { exact: true }).waitFor({ state: 'hidden' });
   assert.equal(notes, '\uFEFFfirst\r\nupdated\r\n');
-  notes = 'Changed by the agent';
+  notes = 'Agent update\n';
+  const connected = await page.evaluate(() => window.emitWorkspaceFileChanges(['notes.txt']));
+  assert.equal(connected, 1, 'the tree and open editor share an event stream');
+  await editor.locator('.view-line').getByText('Agent update', { exact: true }).waitFor();
+
   await replaceText('my unsaved draft');
+  notes = 'Changed by the agent';
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['notes.txt']));
   assert.equal(await notesView.getByRole('button', { name: 'Editor settings', exact: true }).count(), 0);
-  for (const name of ['Save', 'Add to context tray', 'Download']) {
-    const button = notesView.getByRole('button', { name, exact: true });
-    await button.locator('svg').waitFor();
-    assert.equal(await button.textContent(), '');
+  const saveButton = notesView.getByRole('button', { name: 'Save', exact: true });
+  await saveButton.locator('svg').waitFor();
+  assert.equal(await saveButton.textContent(), '');
+  const notesHeader = notesView.locator('header');
+  for (const name of ['Add to context tray', 'Download']) {
+    assert.equal(await notesHeader.getByRole('button', { name, exact: true }).count(), 0);
   }
   const openEditorSettings = async () => {
     await page.locator('nav').first().getByRole('button', { name: 'Settings', exact: true }).click();
@@ -881,12 +959,16 @@ try {
   assert.equal(create.body.workspace_id, 'ws-2', 'the session goes into the workspace the "+" sits on');
   assert.equal(create.body.cwd, undefined, 'a session in a workspace sends no cwd of its own');
   assert.equal(create.body.permission_mode, 'ask', 'the harness default applies');
+  assert.equal(create.body.mcp_access, undefined, 'the gateway resolves inherited MCP access');
   assert.equal(create.body.auto_start, true);
   assert.equal(await page.locator('[data-acp-launch-dialog]').count(), 0, 'no full form on the quick path');
 
   // The header "+" runs in the active session's workspace; the full form stays reachable from it.
-  // Opening the session hid the drawer; the sidebar comes back from the rail.
-  if (await workspacesTab.count() === 0) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  // Reopen the session's drawer while keeping the session tab active.
+  const freshSession = page.locator('[data-acp-session="s-new"]');
+  await freshSession.waitFor();
+  const sidebarToggle = freshSession.getByRole('button', { name: 'Toggle side bar', exact: true });
+  if (await sidebarToggle.getAttribute('aria-pressed') !== 'true') await sidebarToggle.click();
   const headerTrigger = page.getByRole('button', { name: 'New ACP session', exact: true });
   await headerTrigger.click();
   const headerMenu = page.locator('[data-acp-harness-picker="ws-2"]:visible');

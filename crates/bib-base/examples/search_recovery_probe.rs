@@ -4,8 +4,18 @@ use bib_base::{BibBase, SearchEngineMode};
 use bib_types::Article;
 use std::io::Write;
 
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Debug builds of the probe need more than the default Windows main-thread stack.
+    std::thread::Builder::new()
+        .name("search-recovery-probe".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(run)?
+        .join()
+        .expect("search recovery probe panicked")
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args().skip(1);
     let phase = args.next().ok_or("phase required")?;
     let path = args.next().ok_or("isolated database path required")?;
@@ -15,6 +25,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         SearchEngineMode::Tantivy
     };
+    if phase == "check-exclusive-lock" {
+        let locked = BibBase::open_with_search_engine(&path, engine).await;
+        return match locked {
+            Err(bib_base::Error::Turso(turso::Error::Error(message)))
+                if message.starts_with("Locking error:") =>
+            {
+                println!(r#"{{"phase":"exclusive_lock_enforced"}}"#);
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+            Ok(_) => Err("second process opened an exclusively locked database".into()),
+        };
+    }
     let db = BibBase::open_with_search_engine(&path, engine).await?;
     match phase.as_str() {
         "seed" => {
@@ -88,6 +111,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::json!({"phase":"holding_durable_writer","status":db.search_index_status().await?})
             );
             std::io::stdout().flush()?;
+            if cfg!(windows) {
+                std::future::pending::<()>().await;
+            }
             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
             loop {
                 if db

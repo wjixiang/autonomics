@@ -28,8 +28,7 @@ export function quickLaunchDir(harness: HarnessConfig, workspace?: AcpWorkspace)
 }
 
 /**
- * Start a session with the harness's saved settings as they are; the only
- * variable is where it runs. Used by every "pick a harness, go" entry point.
+ * Start a session with the harness's launch settings and inherited MCP access.
  */
 export async function launchHarnessSession(
   harness: HarnessConfig,
@@ -41,7 +40,6 @@ export async function launchHarnessSession(
       workspace_id: workspace?.id,
       permission_mode: harness.permission_mode,
       attach_mcp: harness.attach_mcp,
-      mcp_access: harness.mcp_access ?? "curate",
       auto_start: true,
     });
     cacheAcpSessionDetail(detail);
@@ -56,7 +54,7 @@ export async function launchHarnessSession(
 /**
  * Orca-style launch picker: "+" unfolds the configured harnesses, and clicking
  * one starts a session right away in `workspace` (or the harness's default
- * folder) with that harness's saved options. The full form stays one item away.
+ * folder). The full form stays one item away.
  */
 export function AcpHarnessPicker(props: {
   harnesses: HarnessConfig[];

@@ -42,6 +42,9 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
   const { resolved } = useTheme();
   const language = useMemo(() => monacoLanguageForPath(path), [path]);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const sourceText = useRef(initialText);
+  sourceText.current = initialText;
+  const replacingText = useRef(false);
 
   useMonacoSystemTheme(resolved === "dark");
   useEffect(() => watchMonacoSystemTheme(), []);
@@ -75,9 +78,9 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       if (model) {
         if (model.getLanguageId() !== mode) monaco.editor.setModelLanguage(model, mode);
       } else {
-        model = monaco.editor.createModel(initialText, mode, uri);
+        model = monaco.editor.createModel(sourceText.current, mode, uri);
         change = model.onDidChangeContent(() => {
-          if (model) callbacks.current.onChange(model.getValue(monaco.editor.EndOfLinePreference.LF));
+          if (model && !replacingText.current) callbacks.current.onChange(model.getValue(monaco.editor.EndOfLinePreference.LF));
         });
       }
       editor.setModel(model);
@@ -109,8 +112,22 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       callbacks.current.onSelectionChange("");
       clearSelectionAssistant(element);
     };
-  }, [initialText, language, path]);
-  useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, initialText, language, path, readOnly]);
+  }, [language, path]);
+  useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, language, path, readOnly]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model || model.getValue(monaco.editor.EndOfLinePreference.LF) === initialText) return;
+    const viewState = editor.saveViewState();
+    replacingText.current = true;
+    try {
+      model.setValue(initialText);
+      if (viewState) editor.restoreViewState(viewState);
+    } finally {
+      replacingText.current = false;
+    }
+  }, [initialText]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -119,7 +136,7 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
     const target = model.validatePosition(position);
     editor.setPosition(target);
     editor.revealPositionInCenter(target);
-  }, [initialText, language, path, position]);
+  }, [language, path, position]);
 
   return <div ref={host} className="min-h-0 flex-1" data-editor-model-selection="" data-testid="monaco-text-editor" />;
 }

@@ -16,6 +16,7 @@ wiki = { path = "../wiki" }
 acp = { path = "../acp", features = ["schema"] }
 # Workspace file operations behind `/api/v1/acp/workspaces/*/files`.
 local-fs = { path = "../local-fs" }
+notify = "8.2"
 data-lake = { path = "../data-lake" }
 bib-base = { path = "../bib-base" }
 bib-types = { path = "../bib-types" }

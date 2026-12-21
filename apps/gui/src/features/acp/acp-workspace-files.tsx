@@ -17,12 +17,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { pickUploadFiles } from "@/gateway";
+import { AcpExternalOpenButton, AcpExternalOpenContextMenu, hasAcpDesktopFileActions } from "./acp-workspace-external";
 import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import {
   createAcpWorkspaceDir,
   deleteAcpWorkspaceFile,
   downloadAcpWorkspaceFile,
   fetchAcpWorkspaceFiles,
+  subscribeAcpWorkspaceFiles,
   renameAcpWorkspaceFile,
   uploadAcpWorkspaceFile,
 } from "./acp-workspace-api";
@@ -90,6 +92,9 @@ function WorkspaceSvarView(props: {
       onDirectoryChange={props.onDirChange}
       openFilesOnClick
       onOpenFile={props.onOpen}
+      renderFileMenu={hasAcpDesktopFileActions()
+        ? (entry) => <AcpExternalOpenContextMenu workspaceId={props.workspaceId} path={entry.path} />
+        : undefined}
       preview={false}
       onBusyChange={props.onBusyChange}
       onReady={props.registerActions}
@@ -103,6 +108,7 @@ function WorkspaceSvarView(props: {
 
 export function AcpWorkspaceFiles(props: {
   fillHeight?: boolean;
+  sourceEditorId?: string;
   workspaceId: string;
   dir: string;
   onDirChange: (dir: string) => void;
@@ -121,6 +127,10 @@ export function AcpWorkspaceFiles(props: {
   const [syncVersion, setSyncVersion] = useState(0);
   const [gitSnapshot, setGitSnapshot] = useState<{ workspaceId: string; status: AcpGitStatus | null }>();
   const { workspaceId, reloadKey } = props;
+  const [filesRevision, setFilesRevision] = useState(0);
+  useEffect(() => subscribeAcpWorkspaceFiles(workspaceId, (paths) => {
+    if (paths === null || paths.length) setFilesRevision((value) => value + 1);
+  }), [workspaceId]);
   useEffect(() => {
     if (busy) return;
     let active = true;
@@ -168,16 +178,17 @@ export function AcpWorkspaceFiles(props: {
     }
   };
 
-  const combinedReloadKey = `${String(props.reloadKey ?? "")}:${syncVersion}`;
+  const combinedReloadKey = `${String(props.reloadKey ?? "")}:${syncVersion}:${filesRevision}`;
 
   const openFile = (entry: FileManagerEntry) => {
     setExpanded(false);
-    openAcpWorkspaceFile({ workspaceId: props.workspaceId, path: entry.path, writable: entry.writable !== false });
+    openAcpWorkspaceFile({ workspaceId: props.workspaceId, path: entry.path, writable: entry.writable !== false }, props.sourceEditorId);
   };
   return (
     <div className={props.fillHeight ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"} data-testid="acp-workspace-files">
       <div className="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
         <div className="flex items-center gap-1">
+          <AcpExternalOpenButton workspaceId={workspaceId} />
           <Button
             size="icon-xs"
             variant="ghost"

@@ -7,6 +7,9 @@ export type RuntimeMcpConfig = {
   enable_wiki_write: boolean;
   enable_bib_write: boolean;
   max_body_mb: number;
+  recommend_skills: boolean;
+  recommend_wiki: boolean;
+  show_recommendation_status: boolean;
 };
 
 export type PresetCategory = "flagship" | "coding" | "ecosystem";
@@ -521,7 +524,6 @@ export type AcpWorkspace = {
   mounts: AcpWorkspaceMount[];
   default_harness_id?: string | null;
   permission_mode: PermissionMode;
-  mcp_access: McpAccessMode;
   standing_instructions?: string | null;
   wiki_entry_id?: string | null;
   target_location_id?: string | null;
@@ -783,13 +785,86 @@ export type ManagedSkillInstall = {
   source?: SkillInstallSource | { system: { id: string; version: string } } | { adopted: { former_path: string } };
   canonical_path: string;
   digest: string;
-  installed_at: number;
+  installed_at: string;
   placements: {
     provider: string;
     root_path: string;
     skill_path: string;
     mode: "canonical" | "symlink" | "copy";
   }[];
+};
+
+export type SkillInventoryItem = ManagedSkillInstall & {
+  operation_id: string;
+  installation_id: string;
+  description?: string | null;
+  version: string | null;
+  commit: string | null;
+  previous: string | null;
+  pinned: boolean;
+  recommended: boolean;
+  providers: string[];
+  provider_targets?: string[];
+  harness_ids?: string[];
+  visible_to?: string[];
+  manifest?: string | null;
+  files?: string[];
+  local_diff?: string[];
+  copies: boolean;
+  managed_layout: boolean;
+  issues: string[];
+};
+
+export type SkillCandidate = {
+  source: SkillInstallSource;
+  name: string;
+  description: string | null;
+  version: string | null;
+  commit: string | null;
+  tree?: string | null;
+  selected: boolean;
+  error?: string | null;
+};
+
+export const SKILL_BATCH_LIMIT = 256;
+
+export type SkillUpdate = {
+  name: string;
+  candidate: SkillCandidate | null;
+  error: string | null;
+};
+
+export type SkillChange = {
+  name: string;
+  revision?: string;
+  action: "install" | "targets" | "update" | "preferences" | "repair" | "rollback" | "uninstall" | "return";
+  candidate?: SkillCandidate;
+  providers?: string[];
+  harness_ids?: string[];
+  copies?: boolean;
+  pinned?: boolean;
+  recommended?: boolean;
+  backup?: boolean;
+};
+
+export type SkillPlan = {
+  plan_id: string;
+  items: {
+    name: string;
+    action: SkillChange["action"];
+    version: string | null;
+    commit: string | null;
+    paths: { path: string; action: string; providers: string[]; harness_ids?: string[] }[];
+    diff: string[];
+    manifest: string | null;
+    conflicts: string[];
+    warnings?: string[];
+    visible_to: string[];
+  }[];
+};
+
+export type SkillChangeResult = {
+  items: { name: string; status: "applied" | "unchanged" | "failed"; error: string | null }[];
 };
 
 export type SkillManagementRequest = {

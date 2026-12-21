@@ -8,6 +8,7 @@
 //      renders the tail activity indicator (`等待 Antigravity 响应…`), which
 //      yields cleanly once streaming output arrives.
 //   4. Skipped and failed compaction rows render accurately.
+//   5. Skill recommendations track confirmed reads per turn in live and replayed sessions.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -91,6 +92,8 @@ function setSessionStatus(nextStatus) {
 }
 
 let turnCounter = 0;
+let mutedSkill = false;
+const lockExports = [];
 const mock = http.createServer((req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${MOCK_PORT}`);
   const path = url.pathname;
@@ -104,6 +107,32 @@ const mock = http.createServer((req, res) => {
     res.write(`id: 0\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
+    return;
+  }
+  if (path === '/api/v1/acp/skills/locks/export' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      lockExports.push(JSON.parse(body));
+      json({ format: 'autonomics.skills/v1', skills: [{ name: 'scanpy', digest: '1234567890abcdef' }] });
+    });
+    return;
+  }
+  if (path === '/api/v1/acp/skills/history') {
+    assert.equal(url.searchParams.get('session_id'), session.id);
+    return json([{
+      name: 'scanpy', kind: 'read', session_id: session.id, turn_id: 'quality', created_at: Date.now(),
+      read: true, recommended: true, reason: 'task', scanned: true, reported: false, muted: mutedSkill,
+      harness_id: session.harness_id, digest: '1234567890abcdef', version: '1.2.3',
+    }]);
+  }
+  if (path === `/api/v1/acp/sessions/${session.id}/skills/scanpy` && req.method === 'PUT') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      mutedSkill = JSON.parse(body).muted;
+      json({ muted: mutedSkill });
+    });
     return;
   }
   if (path === '/api/v1/acp/workspaces') return json([]);
@@ -165,6 +194,9 @@ const mock = http.createServer((req, res) => {
     });
   }
   if (path === '/api/v1/wiki/entries') return json([]);
+  if (path === '/api/v1/wiki/entries/2') {
+    return json({ id: '2', title: 'Cell metrics', content: 'Recommended entry content.', alias: [], tags: [], ctime: 1, mtime: 2 });
+  }
   if (path === '/api/v1/wiki/tags') return json([]);
   if (path === '/api/v1/bibliography/articles') return json([]);
   if (path === '/api/v1/bibliography/collections') return json([]);
@@ -327,6 +359,83 @@ try {
   await scheduledWait.waitFor({ state: 'hidden' });
   setSessionStatus('idle');
 
+  // 5. Update suggestions in place, keeping each turn independent even after a reload.
+  setSessionStatus('running');
+  emitSessionEvent('user_prompt', 'quality', { text: 'Run single-cell quality control' });
+  const recommendations = acpPane.locator('[data-skill-recommendations="quality"]');
+  const emitSkills = (turnId, read) => emitSessionEvent('skill_recommendations', turnId, {
+    skills: [{ name: 'scanpy', read }, { name: 'anndata', read: false }],
+  });
+  const wiki = acpPane.locator('[data-wiki-recommendations="quality"]');
+  const emitWiki = (read) => emitSessionEvent('wiki_recommendations', 'quality', {
+    entries: [
+      { id: '1', title: 'Quality control guide', read },
+      { id: '2', title: 'Cell metrics', read: false },
+    ],
+  });
+  emitWiki(false);
+  emitSkills('quality', false);
+  await wiki.getByText('已匹配 2 个 Wiki 词条').waitFor();
+  await wiki.locator('[data-wiki-status="recommended"]').getByText('Quality control guide').waitFor();
+  emitWiki(true);
+  await wiki.locator('[data-wiki-status="read"]').getByText('Quality control guide').waitFor();
+  assert.equal(await wiki.count(), 1);
+  await recommendations.getByText('已匹配 2 个技能').waitFor();
+  assert.equal(await recommendations.getByText('已推荐').count(), 2);
+  await activityLine.waitFor({ state: 'visible' });
+  emitSkills('quality', true);
+  await recommendations.locator('[data-skill-status="read"]').getByText('scanpy').waitFor();
+  assert.equal(await recommendations.count(), 1, 'skill updates replace the same row');
+  assert.equal(await recommendations.getByText('已推荐').count(), 1);
+
+  emitSessionEvent('turn_end', 'quality', { stop_reason: 'end_turn' });
+  await recommendations.locator('[data-skill-status="unconfirmed"]').getByText('anndata').waitFor();
+  await wiki.locator('[data-wiki-status="unconfirmed"]').getByText('Cell metrics').waitFor();
+  emitSessionEvent('user_prompt', 'plot', { text: 'Plot the cell clusters' });
+  emitSkills('plot', false);
+  const laterSkills = acpPane.locator('[data-skill-recommendations="plot"]');
+  await laterSkills.locator('[data-skill-status="recommended"]').getByText('scanpy').waitFor();
+  assert.equal(await recommendations.getByText('已读取').count(), 1, 'prior turn read stays confirmed');
+  emitSessionEvent('turn_end', 'plot', { stop_reason: 'cancelled' });
+  await laterSkills.locator('[data-skill-status="unconfirmed"]').getByText('scanpy').waitFor();
+  setSessionStatus('idle');
+
+  await page.evaluate(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.reload();
+  await page.evaluate(async () => {
+    const { openAcpSessionTab } = await import('/src/features/acp/acp-store.ts');
+    openAcpSessionTab('sess-cmp', 'Compact Status Test');
+  });
+  await recommendations.getByText('2 skills matched').waitFor();
+  await wiki.getByText('2 Wiki entries matched').waitFor();
+  await wiki.getByText('Read', { exact: true }).waitFor();
+  await recommendations.getByText('Read', { exact: true }).waitFor();
+  assert.equal(await acpPane.locator('[data-skill-recommendations]').count(), 2);
+  assert.equal(await laterSkills.getByText('Read unconfirmed').count(), 2);
+
+  await recommendations.getByRole('button', { name: 'scanpy' }).click();
+  const activity = page.getByTestId('acp-session-skills');
+  await activity.getByText('Found on disk').waitFor();
+  await activity.getByText('1.2.3 · 1234567890ab').waitFor();
+  await activity.getByRole('button', { name: 'Stop suggesting in this conversation' }).click();
+  await activity.getByRole('button', { name: 'Resume suggestions in this conversation' }).waitFor();
+  assert.equal(mutedSkill, true);
+  for (const name of ['Export this turn', 'Export conversation skill lock']) {
+    const download = page.waitForEvent('download');
+    await activity.getByRole('button', { name }).click();
+    assert.equal((await download).suggestedFilename(), 'autonomics-skills.lock.json');
+  }
+  assert.deepEqual(lockExports, [
+    { session_id: session.id, turn_id: 'quality' },
+    { session_id: session.id },
+  ]);
+  await page.keyboard.press('Escape');
+  await activity.waitFor({ state: 'hidden' });
+  const entryResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/v1/wiki/entries/2' && response.ok());
+  await wiki.getByRole('button', { name: 'Cell metrics', exact: true }).click();
+  await entryResponse;
+  await page.getByRole('tab', { name: 'Cell metrics', selected: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('acp-compaction: all assertions passed');
 } finally {

@@ -6,6 +6,8 @@ mod acp_git;
 mod acp_mcp_skills;
 mod acp_native;
 mod acp_runners;
+mod acp_skill_history;
+mod acp_skill_lifecycle;
 mod acp_usage;
 pub(crate) mod acp_versions;
 mod acp_workspaces;

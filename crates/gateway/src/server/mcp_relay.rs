@@ -54,9 +54,29 @@ impl BuiltinMcp for BuiltinResearchMcp {
             }
             None => EffectiveMcpPolicy::for_session(acp::McpAccessMode::ReadOnly, &cfg),
         };
-        self.mcp
+        let wiki_turn = if request["method"] == "tools/call"
+            && request["params"]["name"] == "wiki_get"
+            && let Some(sid) = session_id
+        {
+            self.acp.wiki_recommendation_turn(sid).await
+        } else {
+            None
+        };
+        let response = self
+            .mcp
             .dispatch_rpc_with_policy(request.clone(), policy, session_id)
-            .await
+            .await;
+        if let (Some(sid), Some(turn), Some(response)) = (session_id, wiki_turn, response.as_ref())
+            && response["result"]["isError"] == false
+            && let Some(text) = response["result"]["content"][0]["text"].as_str()
+            && let Ok(entry) = serde_json::from_str::<Value>(text)
+            && let Some(id) = entry["id"]
+                .as_str()
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        {
+            self.acp.confirm_wiki_read(sid, &turn, id).await;
+        }
+        response
     }
 }
 

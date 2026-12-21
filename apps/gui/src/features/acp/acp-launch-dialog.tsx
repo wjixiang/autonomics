@@ -52,9 +52,8 @@ const PERMISSION_DESCRIPTION_KEYS: Record<PermissionMode, string> = {
   auto_allow_all: "permissions.autoAllowAllDesc",
 };
 
-/** MCP is one choice: off, or an access tier (which implies attaching). */
-type McpChoice = "off" | McpAccessMode;
-const MCP_CHOICES: McpChoice[] = ["off", "read_only", "curate", "full"];
+type McpChoice = "off" | "inherit" | McpAccessMode;
+const MCP_CHOICES: McpChoice[] = ["off", "inherit", "read_only", "curate", "full"];
 
 /** The option-bar panels; at most one is unfolded at a time. */
 type Panel = "permission" | "mcp" | "cwd" | "more" | null;
@@ -108,7 +107,7 @@ export function NewAcpSessionDialog(props: {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
-  const [mcpChoice, setMcpChoice] = useState<McpChoice>("curate");
+  const [mcpChoice, setMcpChoice] = useState<McpChoice>("inherit");
   const [panel, setPanel] = useState<Panel>(null);
   const [railQuery, setRailQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -127,7 +126,7 @@ export function NewAcpSessionDialog(props: {
     setHarnessId(target.id);
     setCwd(target.default_cwd ?? "");
     setPermissionMode(target.permission_mode);
-    setMcpChoice(target.attach_mcp ? target.mcp_access ?? "curate" : "off");
+    setMcpChoice(target.attach_mcp ? "inherit" : "off");
   };
 
   // Fields reset per open, not per store change: a slow harness load must not
@@ -190,7 +189,7 @@ export function NewAcpSessionDialog(props: {
         additional_dirs,
         permission_mode: permissionMode,
         attach_mcp: mcpChoice !== "off",
-        mcp_access: mcpChoice === "off" ? "curate" : mcpChoice,
+        mcp_access: mcpChoice === "off" || mcpChoice === "inherit" ? undefined : mcpChoice,
         auto_start: true,
       });
       cacheAcpSessionDetail(detail);

@@ -128,6 +128,16 @@ CREATE TABLE IF NOT EXISTS acp_events (
     PRIMARY KEY (session_id, seq)
 );
 
+CREATE INDEX IF NOT EXISTS idx_acp_events_skills
+    ON acp_events(session_id, seq)
+    WHERE kind IN ('skill_recommendations','skill_observation') AND turn_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS acp_skill_mutes (
+    session_id   TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    PRIMARY KEY (session_id, name)
+);
+
 CREATE TABLE IF NOT EXISTS acp_prompt_images (
     session_id TEXT NOT NULL,
     event_seq INTEGER NOT NULL,
@@ -195,7 +205,6 @@ CREATE TABLE IF NOT EXISTS acp_workspaces (
     mounts_json             TEXT NOT NULL DEFAULT '[]',
     default_harness_id      TEXT,
     default_permission_mode TEXT NOT NULL DEFAULT 'auto_allow_workspace',
-    default_mcp_access      TEXT NOT NULL DEFAULT 'curate',
     standing_instructions   TEXT,
     wiki_entry_id           TEXT,
     target_location_id      TEXT,
@@ -250,6 +259,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN mcp_resume_cursor TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN linked_skill_roots_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE acp_sessions ADD COLUMN standing_instructions TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN skill_guidance INTEGER",
     "ALTER TABLE acp_harnesses ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
     "ALTER TABLE acp_sessions ADD COLUMN workspace_id TEXT",
@@ -312,6 +322,8 @@ pub struct StoredSessionRow {
     pub linked_skill_roots: Vec<String>,
     /// Standing instructions delivered to the harness's system prompt.
     pub standing_instructions: Option<String>,
+    /// Independent of merged workspace instructions, so an explicit opt-out survives a restart.
+    pub skill_guidance: bool,
     /// The workspace a session was opened in, when it was opened in one.
     pub workspace_id: Option<String>,
     /// Roots a session may read but never edit without asking, whatever its
@@ -778,7 +790,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -804,7 +816,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -912,6 +924,7 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(row.selection_read_tools)),
             SqlValue::Integer(bool_i64(row.citation_verification)),
             SqlValue::Integer(bool_i64(row.rewind_context_pending)),
+            SqlValue::Integer(bool_i64(row.skill_guidance)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -925,8 +938,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)",
+                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
             params,
         )
         .await
@@ -1477,6 +1490,9 @@ impl AcpStorage {
             conn.execute("DELETE FROM acp_prompt_images WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
+            conn.execute("DELETE FROM acp_skill_mutes WHERE session_id = ?1", [id])
+                .await
+                .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_events WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
@@ -1549,8 +1565,8 @@ impl AcpStorage {
     ) -> Result<()> {
         let conn = self.conn.lock().await;
         conn.execute(
-            "UPDATE acp_sessions SET standing_instructions = ?1, updated_at = ?2 WHERE id = ?3",
-            (text, now_ms(), id),
+            "UPDATE acp_sessions SET standing_instructions = ?1, skill_guidance = ?2, updated_at = ?3 WHERE id = ?4",
+            (text, bool_i64(text.is_some()), now_ms(), id),
         )
         .await
         .map_err(storage_err)?;
@@ -1849,7 +1865,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                         base_branch, mounts_json, default_harness_id,
-                        default_permission_mode, default_mcp_access, standing_instructions,
+                        default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
                         created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces
@@ -1872,7 +1888,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                         base_branch, mounts_json, default_harness_id,
-                        default_permission_mode, default_mcp_access, standing_instructions,
+                        default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
                         created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces WHERE id = ?1",
@@ -1892,7 +1908,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                         base_branch, mounts_json, default_harness_id,
-                        default_permission_mode, default_mcp_access, standing_instructions,
+                        default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
                         created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces WHERE root_path = ?1",
@@ -1922,7 +1938,6 @@ impl AcpStorage {
             SqlValue::Text(mounts_json),
             opt_sql_text(ws.default_harness_id.as_deref()),
             SqlValue::Text(ws.permission_mode.as_str().to_string()),
-            SqlValue::Text(ws.mcp_access.as_str().to_string()),
             opt_sql_text(ws.standing_instructions.as_deref()),
             opt_sql_text(ws.wiki_entry_id.as_deref()),
             SqlValue::Text(tags_json),
@@ -1939,11 +1954,11 @@ impl AcpStorage {
             "INSERT OR REPLACE INTO acp_workspaces (
                 id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                 base_branch, mounts_json, default_harness_id, default_permission_mode,
-                default_mcp_access, standing_instructions, wiki_entry_id, tags_json,
+                standing_instructions, wiki_entry_id, tags_json,
                 pinned, archived, created_by_agent, created_at, updated_at,
                 target_location_id, remote_root_path
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                       ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                       ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params,
         )
         .await
@@ -2098,6 +2113,110 @@ impl AcpStorage {
             SqlValue::Blob(bytes) => Ok(Some((mime, bytes))),
             _ => Err(AcpError::Storage("Invalid prompt image".into())),
         }
+    }
+
+    pub(crate) async fn recent_user_prompts(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Vec<String>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT payload_json FROM acp_events
+             WHERE session_id = ?1 AND kind = 'user_prompt'
+               AND seq < (SELECT MAX(seq) FROM acp_events WHERE session_id = ?1
+                          AND turn_id = ?2 AND kind = 'user_prompt')
+             ORDER BY seq DESC LIMIT 8",
+                (session_id, turn_id),
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut texts = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            if let Ok(payload) = serde_json::from_str::<Value>(&col_text(&row, 0)?)
+                && let Some(text) = payload["text"].as_str()
+            {
+                texts.push(text.to_owned());
+            }
+        }
+        Ok(texts)
+    }
+
+    pub(crate) async fn mute_session_skill(&self, id: &str, name: &str, muted: bool) -> Result<()> {
+        let sql = if muted {
+            "INSERT OR IGNORE INTO acp_skill_mutes (session_id, name) VALUES (?1, ?2)"
+        } else {
+            "DELETE FROM acp_skill_mutes WHERE session_id = ?1 AND name = ?2"
+        };
+        self.conn
+            .lock()
+            .await
+            .execute(sql, [id, name])
+            .await
+            .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub(crate) async fn muted_skills(&self, id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT name FROM acp_skill_mutes WHERE session_id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut names = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            names.push(col_text(&row, 0)?);
+        }
+        Ok(names)
+    }
+
+    pub(crate) async fn skill_history(
+        &self,
+        name: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Vec<crate::skills::history::SkillEvidence>> {
+        use crate::skills::history::{History, SkillEvidence};
+        let conn = self.conn.lock().await;
+        let mut muted = std::collections::HashSet::new();
+        let mut rows = conn
+            .query("SELECT session_id, name FROM acp_skill_mutes", ())
+            .await
+            .map_err(storage_err)?;
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            muted.insert((col_text(&row, 0)?, col_text(&row, 1)?));
+        }
+        let mut rows = conn.query(
+            "SELECT e.session_id, e.turn_id, e.kind, e.payload_json, e.created_at, s.title, s.harness_id, s.cwd
+             FROM acp_events e JOIN acp_sessions s ON e.session_id = s.id
+             WHERE e.kind IN ('skill_recommendations','skill_observation') AND e.turn_id IS NOT NULL
+               AND (?1 = '' OR e.session_id = ?1) AND (?2 = '' OR instr(e.payload_json, ?2) > 0)
+             ORDER BY e.session_id, e.seq",
+            [session_id.unwrap_or_default(), name.unwrap_or_default()],
+        ).await.map_err(storage_err)?;
+        let mut history = History::default();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            if let Ok(payload) = serde_json::from_str(&col_text(&row, 3)?) {
+                history.record(
+                    SkillEvidence {
+                        session_id: col_text(&row, 0)?,
+                        turn_id: col_text(&row, 1)?,
+                        created_at: col_i64(&row, 4)?,
+                        session_title: col_text(&row, 5)?,
+                        harness_id: col_text(&row, 6)?,
+                        cwd: col_text(&row, 7)?,
+                        ..Default::default()
+                    },
+                    &col_text(&row, 2)?,
+                    payload,
+                    name,
+                );
+            }
+        }
+        Ok(history.finish(&muted, session_id.is_none()))
     }
 
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {
@@ -2297,6 +2416,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         .unwrap_or_default();
     let modes = col_opt_text(row, 13)?.and_then(|s| serde_json::from_str(&s).ok());
     let models = col_opt_text(row, 14)?.and_then(|s| serde_json::from_str(&s).ok());
+    let standing_instructions = col_opt_text(row, 23)?;
     Ok(StoredSessionRow {
         id: col_text(row, 0)?,
         selection_only: col_i64(row, 32)? != 0,
@@ -2329,7 +2449,10 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         linked_skill_roots: col_opt_text(row, 22)?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
-        standing_instructions: col_opt_text(row, 23)?,
+        // Sessions predating skill guidance use the current default.
+        // Explicit choices saved in the dedicated column still take precedence.
+        skill_guidance: col_opt_i64(row, 36)?.is_none_or(|enabled| enabled != 0),
+        standing_instructions,
         workspace_id: col_opt_text(row, 25)?,
         read_only_dirs: col_opt_text(row, 26)?
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -2373,19 +2496,18 @@ fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
             .unwrap_or_default(),
         default_harness_id: col_opt_text(row, 9)?,
         permission_mode: PermissionMode::parse(&col_text(row, 10)?),
-        mcp_access: McpAccessMode::parse(&col_text(row, 11)?),
-        standing_instructions: col_opt_text(row, 12)?,
-        wiki_entry_id: col_opt_text(row, 13)?,
-        tags: col_opt_text(row, 14)?
+        standing_instructions: col_opt_text(row, 11)?,
+        wiki_entry_id: col_opt_text(row, 12)?,
+        tags: col_opt_text(row, 13)?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
-        pinned: col_i64(row, 15)? != 0,
-        archived: col_i64(row, 16)? != 0,
-        created_by_agent: col_opt_text(row, 17)?,
-        created_at: col_i64(row, 18)?,
-        updated_at: col_i64(row, 19)?,
-        target_location_id: col_opt_text(row, 20)?,
-        remote_root_path: col_opt_text(row, 21)?,
+        pinned: col_i64(row, 14)? != 0,
+        archived: col_i64(row, 15)? != 0,
+        created_by_agent: col_opt_text(row, 16)?,
+        created_at: col_i64(row, 17)?,
+        updated_at: col_i64(row, 18)?,
+        target_location_id: col_opt_text(row, 19)?,
+        remote_root_path: col_opt_text(row, 20)?,
     })
 }
 
@@ -2717,6 +2839,7 @@ mod tests {
             mcp_resume_cursor: Some("{\"v\":1}".into()),
             linked_skill_roots: vec!["/skills/project-a".into()],
             standing_instructions: None,
+            skill_guidance: true,
             forked_from_session_id: None,
             forked_from_event_seq: None,
             fork_kind: None,

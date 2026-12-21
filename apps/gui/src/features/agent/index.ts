@@ -20,7 +20,7 @@ export {
 export { AgentTranscript, AssistantMarkdown, type TranscriptRewind } from "./agent-transcript";
 export { computeTurnDiffs, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff";
 export { TurnDiffCard } from "./turn-diff-card";
-export type { AgentFileLink } from "./agent-link-card";
+export type { AgentFileLink, AgentLinkAction } from "./agent-link-card";
 export { ToolPayloadView } from "./agent-json";
 export { QueuedMessages } from "./queued-messages";
 export { ContextUsageRing } from "./context-usage-ring";

@@ -1,15 +1,15 @@
-import { acpFileLocation, acpFileReference } from "./acp-file-context";
+import { acpFileLocation } from "./acp-file-context";
 import type { SourceRange } from "@/features/context";
-import { AddToContext } from "@/features/context";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Download, Loader2, Pencil, Save } from "lucide-react";
+import { Loader2, Pencil, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { DelimitedFileViewer, LoadedFileViewer, EmbeddedPdfReader, classifyAttachment, type PdfReaderHandle } from "@/features/reader";
 import { GatewayHttpError } from "@/gateway";
-import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText } from "./acp-workspace-api";
+import { ACP_PREVIEW_TEXT_LIMIT, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText, subscribeAcpWorkspaceFiles } from "./acp-workspace-api";
 
+import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
 import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 
@@ -64,7 +64,12 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
   const showEditor = classified.kind === "text" || editingTableText;
   const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof fetchAcpWorkspaceFileBytes>> | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [attempt, setAttempt] = useState(0);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => subscribeAcpWorkspaceFiles(workspaceId, (paths) => {
+    if (paths === null || paths.some((changed) => !changed || changed === path || path.startsWith(`${changed}/`))) {
+      setRevision((value) => value + 1);
+    }
+  }), [workspaceId, path]);
   const [original, setOriginal] = useState("");
   const [savedText, setSavedText] = useState("");
   const [draft, setDraft] = useState("");
@@ -76,44 +81,56 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const read = useCallback((signal: AbortSignal) =>
-    fetchAcpWorkspaceFileBytes(workspaceId, path, FILE_VIEW_LIMIT, signal), [workspaceId, path]);
+  const content = useMemo(() => showEditor && loaded && !loaded.tooLarge
+    ? editableText(loaded.bytes)
+    : null, [showEditor, loaded]);
+  const dirty = Boolean(content && savedText !== draft);
+  const [imageDirty, setImageDirty] = useState(false);
+  const imageDirtyRef = useRef(false);
+  const handleImageCloseState = useCallback((isDirty: boolean) => {
+    imageDirtyRef.current = isDirty;
+    setImageDirty(isDirty);
+  }, []);
+  const refreshBlocked = dirty || saving || imageDirty;
+  useLayoutEffect(() => {
+    onCloseStateChange(dirty || imageDirty, saving);
+  }, [dirty, imageDirty, saving, onCloseStateChange]);
+
   const openSource = useCallback(async (signal: AbortSignal) => {
-    const result = await read(signal);
+    const result = await fetchAcpWorkspaceFileBytes(workspaceId, path, FILE_VIEW_LIMIT, signal);
     if (result.tooLarge) throw new Error(t("workspace.fileTooLarge"));
     // The table browser can request ranges from this immutable snapshot.
     return { size: result.bytes.length, read: async (start: number, end: number) => {
       signal.throwIfAborted();
       return result.bytes.slice(start, end);
     } };
-  }, [read, t]);
+  }, [workspaceId, path, revision, t]);
 
   useEffect(() => {
-    if (classified.kind === "file" || (delimited && !showEditor)) return;
+    if (refreshBlocked || classified.kind === "file" || (delimited && !showEditor)) return;
     const controller = new AbortController();
-    setLoaded(null);
-    setLoadError("");
     const limit = showEditor ? ACP_PREVIEW_TEXT_LIMIT : FILE_VIEW_LIMIT;
+    const draftAtStart = draftRef.current;
+    const shouldApply = () => !controller.signal.aborted &&
+      !savingRef.current && !imageDirtyRef.current && draftRef.current === draftAtStart;
     void fetchAcpWorkspaceFileBytes(workspaceId, path, limit, controller.signal).then((result) => {
-      if (controller.signal.aborted) return;
+      if (!shouldApply()) return;
       const content = showEditor && !result.tooLarge ? editableText(result.bytes) : null;
-      setLoaded(result);
+      setLoaded((previous) => previous &&
+        previous.tooLarge === result.tooLarge &&
+        previous.contentType === result.contentType &&
+        previous.bytes.length === result.bytes.length &&
+        previous.bytes.every((byte, index) => byte === result.bytes[index])
+        ? previous : result);
+      setLoadError("");
       setOriginal(content?.original ?? "");
       setSavedText(content?.text ?? "");
       updateDraft(content?.text ?? "");
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setLoadError(String(error));
+      if (shouldApply()) setLoadError(String(error));
     });
     return () => controller.abort();
-  }, [attempt, classified.kind, delimited, showEditor, path, workspaceId]);
-
-  const content = useMemo(() => showEditor && loaded && !loaded.tooLarge
-    ? editableText(loaded.bytes)
-    : null, [showEditor, loaded]);
-  const dirty = Boolean(content && savedText !== draft);
-  useLayoutEffect(() => {
-    onCloseStateChange(dirty, saving);
-  }, [dirty, saving, onCloseStateChange]);
+  }, [revision, refreshBlocked, classified.kind, delimited, showEditor, path, workspaceId]);
 
   const save = async () => {
     const submittedDraft = draftRef.current;
@@ -156,10 +173,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
             <Pencil aria-hidden />
           </Button>
         )}
-        <AddToContext iconOnly resource={acpFileReference(workspaceId, path)} />
-        <Button variant="ghost" size="icon-sm" aria-label={t("workspace.download")} title={t("workspace.download")} onClick={() => void downloadAcpWorkspaceFile(workspaceId, path).catch((error: unknown) => toast.error(String(error)))}>
-          <Download aria-hidden />
-        </Button>
+        <AcpExternalOpenButton workspaceId={workspaceId} path={path} />
       </div>
     </header>
   );
@@ -172,7 +186,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
   } else if (loadError) {
     body = <div className="space-y-3 p-4">
       <p role="alert" className="text-destructive">{loadError}</p>
-      <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>{t("workspace.reload")}</Button>
+      <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>{t("workspace.reload")}</Button>
     </div>;
   } else if (!loaded) {
     body = loading;
@@ -199,7 +213,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
       : <p className="p-4 text-muted-foreground">{t("workspace.fileEditUnsupported")}</p>;
   } else if (classified.kind === "image") {
     body = <AcpWorkspaceImage workspaceId={workspaceId} path={path} bytes={loaded.bytes}
-      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={onCloseStateChange} />;
+      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={handleImageCloseState} />;
   } else if (classified.kind === "pdf") {
     body = (
       <Suspense fallback={loading}>

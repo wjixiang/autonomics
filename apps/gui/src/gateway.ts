@@ -17,7 +17,7 @@ const WEB_API_PREFIX = "/api/v1";
 const WEB_SESSION_PATH = "/api/session";
 let webEventsStarted = false;
 
-export type AcpFileOpenAction = "default_app" | "containing_folder";
+export type AcpFileOpenAction = "default_app" | "containing_folder" | "terminal" | "vscode" | "rstudio";
 
 declare global {
   interface Window {
@@ -66,7 +66,7 @@ function normalizeApiPath(path: string): string {
   return `/agents/${agentPath}${agents[2]}${query}`;
 }
 
-function webApiPath(path: string): string {
+export function webApiPath(path: string): string {
   return `${WEB_API_PREFIX}${normalizeApiPath(path)}`;
 }
 

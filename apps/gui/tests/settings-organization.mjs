@@ -79,7 +79,7 @@ try {
     if (path === "/acp/skills") {
       return route.fulfill({ json: { skills: [], sources: [], scanned_at: 0 } });
     }
-    if (path === "/acp/skills/providers" || path === "/acp/skills/installed") {
+    if (["/acp/skills/providers", "/acp/skills/inventory", "/acp/skills/system"].includes(path)) {
       return route.fulfill({ json: [] });
     }
     return route.fulfill({ status: 404, json: { error: `not mocked: ${path}` } });

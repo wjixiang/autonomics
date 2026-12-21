@@ -209,6 +209,29 @@ try {
   await shell.getByRole("button", { name: /Color theme: Follow system/ }).click();
   await expectBrowserTheme("light");
 
+  const annotatePage = browserRegion.getByRole("button", { name: "Annotate current page" });
+  const pageShot = shell.getByTestId("browser-markup");
+  const backToPage = pageShot.getByRole("button", { name: "Back to page" });
+  await annotatePage.click();
+  await pageShot.getByTestId("image-markup-canvas").click({ position: { x: 78, y: 42 } });
+  await pageShot.getByRole("textbox", { name: "Write a note" }).fill("Move heading");
+  await shell.keyboard.press("Enter");
+  await pageShot.getByRole("button", { name: "Note 1 · Move heading" }).waitFor();
+  assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.some(view => view.getVisible())), false);
+  await backToPage.click();
+  await browserRegion.getByLabel("First fixture").waitFor();
+  await secondTab.click();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  await annotatePage.waitFor();
+  await firstTab.click();
+  await browserRegion.getByRole("button", { name: "Resume snapshot markup" }).click();
+  await pageShot.getByRole("button", { name: "Note 1 · Move heading" }).waitFor();
+  await pageShot.getByRole("button", { name: "Remove note 1" }).click();
+  await backToPage.click();
+  await annotatePage.waitFor();
+  await expectBrowserTheme("light");
+
   // Multi-tab flows inside web pages: target="_blank", window.open, background tab, context-menu "Open link in new tab", and toolbar "+"
   await app.evaluate(async ({ BrowserWindow }) => {
     const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
@@ -466,6 +489,17 @@ try {
     }, action);
   }
 
+  await browserRegion.getByRole("button", { name: "Annotate page element" }).click();
+  await cancelPick.waitFor();
+  await interactWithPicker("annotate");
+  await pageShot.getByText("#next", { exact: true }).waitFor();
+  await pageShot.getByRole("textbox", { name: "Write a note" }).fill("Check link");
+  await shell.keyboard.press("Enter");
+  const pickedBox = await pageShot.getByRole("button", { name: "Note 1 · Check link" }).boundingBox();
+  assert.ok(pickedBox.width > 0 && pickedBox.height > 0);
+  await pageShot.getByRole("button", { name: "Remove note 1" }).click();
+  await backToPage.click();
+  await openBrowserTools();
   await pickElement.click();
   await cancelPick.waitFor();
   await interactWithPicker("cancel");

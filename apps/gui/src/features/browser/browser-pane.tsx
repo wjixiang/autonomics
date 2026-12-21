@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, Minus, MousePointer2, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, MessageSquarePlus, Minus, MousePointer2, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
 import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
 import { readBrowserPreferences, resolveBrowserInput } from "./browser-preferences";
 import { BrowserDownloads, BrowserProfiles, type BrowserDownload, type BrowserProfile } from "./browser-session-controls";
+import { BrowserMarkup, browserMarkup, clearBrowserMarkup, type BrowserSnapshot } from "./browser-markup";
 import { setBrowserTabFavicon } from "./browser-tab-icon";
 
 export type BrowserState = {
@@ -71,6 +72,7 @@ declare global {
       downloads(action: "list" | "cancel" | "dismiss" | "reveal", id?: string): Promise<BrowserDownload[]>;
       onDownloadsUpdated(listener: (downloads: BrowserDownload[]) => void): () => void;
       subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
+      snapshot(tabId: string, pickElement: boolean): Promise<BrowserSnapshot | null>;
       selection(tabId: string): Promise<PageSelection | null>;
       onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
       onOpenFind(listener: (tabId: string) => void): () => void;
@@ -99,6 +101,8 @@ export function BrowserPane({
   const [address, setAddress] = useState(initialUrl);
   const [commandError, setCommandError] = useState("");
   const [selectionPreview, setSelectionPreview] = useState<{ url: string; src: string } | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [snapshot, setSnapshot] = useState<BrowserSnapshot>();
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
   const [toolPanel, setToolPanel] = useState<"viewport" | "profiles" | "downloads" | null>(null);
@@ -183,7 +187,7 @@ export function BrowserPane({
   }, [url, state?.loading]);
 
   useEffect(() => {
-    if (!bridge || !url || !viewport.current) return;
+    if (!bridge || snapshot || !url || !viewport.current) return;
     const element = viewport.current;
     let frame = 0;
     let previous = "";
@@ -216,7 +220,7 @@ export function BrowserPane({
       cancelAnimationFrame(frame);
       bridge.setBounds(tabId, null);
     };
-  }, [bridge, tabId, url]);
+  }, [bridge, tabId, url, snapshot]);
 
   const run = useCallback((action: Action, target?: string | null) => {
     setCommandError("");
@@ -266,6 +270,29 @@ export function BrowserPane({
   }
 
   if (!bridge) return <p className="p-4 text-sm">The browser preview is available in the Electron desktop shell.</p>;
+
+  if (snapshot) return <BrowserMarkup tabId={tabId} snapshot={snapshot} onClose={() => setSnapshot(undefined)} />;
+
+  const saved = browserMarkup(tabId, url, state?.profileId);
+  const annotateLabel = t(saved ? "browser.resumeMarkup" : "browser.annotate");
+  const annotate = async (pickElement = false) => {
+    if (!bridge || !url || capturing) return;
+    setCommandError("");
+    setCapturing(true);
+    try {
+      const capture = saved ?? await bridge.snapshot(tabId, pickElement);
+      if (pickElement && !capture) return;
+      if (!capture || capture.url !== url || capture.profileId !== state?.profileId) throw new Error();
+      if (viewport.current) clearSelectionAssistant(viewport.current);
+      setSelectionPreview(null);
+      closeTools();
+      setSnapshot(capture);
+    } catch {
+      setCommandError(t("browser.captureFailed"));
+    } finally {
+      setCapturing(false);
+    }
+  };
 
   const error = state?.error || commandError;
   const loadButtonLabel = t(loading ? "browser.stopLoading" : "browser.reload");
@@ -333,6 +360,13 @@ export function BrowserPane({
         </button>
         <input aria-label="Address" autoFocus value={address} onChange={(event) => setAddress(event.target.value)}
           placeholder={t("browser.addressPlaceholder")} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm" />
+        <button type="button" aria-label={annotateLabel} title={annotateLabel}
+          disabled={!url || loading || capturing || state?.pickingElement}
+          className="relative grid size-7 shrink-0 place-items-center rounded hover:bg-accent disabled:opacity-40"
+          onClick={() => void annotate()}>
+          {capturing ? <LoaderCircle aria-hidden size={16} className="animate-spin" /> : <MessageSquarePlus aria-hidden size={16} />}
+          {saved && <span aria-hidden className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-blue-500" />}
+        </button>
         {onNewTab && (
           <button
             type="button"
@@ -355,6 +389,16 @@ export function BrowserPane({
       {toolsOpen && (
         <div id={`browser-tools-${tabId}`} role="group" aria-label={t("browser.tools")}
           className="flex flex-wrap items-center gap-1 border-b bg-muted/35 px-2 py-1">
+          {!saved && !state?.pickingElement && <button type="button" className={toolClass}
+            disabled={!url || loading || capturing} onClick={() => void annotate(true)}>
+            <MessageSquarePlus aria-hidden size={14} />{t("browser.annotateElement")}
+          </button>}
+          {saved && <button type="button" className={toolClass} onClick={() => {
+            if (window.confirm(t("browser.discardMarkup"))) {
+              clearBrowserMarkup(tabId);
+              closeTools();
+            }
+          }}><X aria-hidden size={14} />{t("browser.discardMarkup")}</button>}
           <button type="button" className={toolClass} disabled={!url || loading} onClick={() => run("hard-reload")}>
             <Zap aria-hidden size={14} />{t("browser.hardReload")}
           </button>
@@ -402,12 +446,13 @@ export function BrowserPane({
         <BrowserProfiles profileId={state?.profileId ?? initialProfileId ?? "temporary"} onSwitch={profileId => {
           if (viewport.current) clearSelectionAssistant(viewport.current);
           setSelectionPreview(null);
+          clearBrowserMarkup(tabId);
           run("switch-profile", profileId);
         }} />
       )}
       {downloadsOpen && <BrowserDownloads entries={downloadEntries} />}
       {state?.pickingElement && (
-        <p role="status" className="border-b px-3 py-1 text-xs text-muted-foreground">{t("browser.elementPickHint")}</p>
+        <p role="status" className="border-b px-3 py-1 text-xs text-muted-foreground">{t(capturing ? "browser.annotateElementHint" : "browser.elementPickHint")}</p>
       )}
       {findOpen && (
         <div role="search" aria-label={t("browser.find")} className="flex items-center gap-2 border-b px-2 py-1">

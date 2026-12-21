@@ -13,6 +13,7 @@ export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
+export { AcpSkillEditor } from "./acp-skill-editor";
 export { AcpSkillsPanel } from "./acp-skills-panel";
 export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
 export { AcpSettingsSidebar } from "./acp-settings-sidebar";

@@ -74,6 +74,8 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/mode", put(set_mode))
         .route("/acp/sessions/{id}/model", put(set_model))
         .merge(super::acp_mcp_skills::routes())
+        .merge(super::acp_skill_history::routes())
+        .merge(super::acp_skill_lifecycle::routes())
         .merge(super::acp_usage::routes())
         .merge(super::acp_versions::routes())
         .merge(super::acp_runners::routes())
@@ -404,7 +406,13 @@ pub(crate) async fn create_session(
                 .create_citation_verification_session(req.session)
                 .await
         }
-        None => state.acp.create_session(req.session).await,
+        None => {
+            let mode = acp::McpAccessMode::parse(&state.mcp.config_snapshot().access_mode);
+            state
+                .acp
+                .create_session_with_default_mcp_access(req.session, Some(mode))
+                .await
+        }
     }
     .map_err(map_err)?;
     Ok((StatusCode::CREATED, Json(session)))

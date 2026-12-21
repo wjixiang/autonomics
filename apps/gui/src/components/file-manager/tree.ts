@@ -127,16 +127,18 @@ function tokenize(query: string): string[] {
     .filter(Boolean);
 }
 
-/** Name search across every already loaded directory, ranked by filename hits then path length. */
+/** Search the full inventory when available, otherwise only loaded directories. */
 function searchTree(
   dirCache: Readonly<Record<string, DirCacheEntry>>,
   query: string,
+  searchEntries?: readonly FileManagerEntry[],
   limit = 500,
 ): FlatNode[] {
   const tokens = tokenize(query);
   if (tokens.length === 0) return [];
   const byPath = new Map<string, FlatNode>();
-  for (const dir of Object.values(dirCache)) {
+  const directories = searchEntries ? [{ loaded: true, entries: searchEntries }] : Object.values(dirCache);
+  for (const dir of directories) {
     if (!dir.loaded) continue;
     for (const entry of dir.entries) {
       const path = entry.path;
@@ -175,9 +177,10 @@ export function buildFileTree(
   cache: Readonly<Record<string, DirCacheEntry>>,
   expanded: ReadonlySet<string>,
   query: string,
+  searchEntries?: readonly FileManagerEntry[],
 ) {
   const searching = Boolean(query.trim());
-  const rows = searching ? searchTree(cache, query) : flattenTree(cache, expanded);
+  const rows = searching ? searchTree(cache, query, searchEntries) : flattenTree(cache, expanded);
   const siblings = new Map<string, FileTreeNode[]>();
   const indexByPath = new Map<string, number>();
   const nodes = rows.map((row, index): FileTreeNode => {

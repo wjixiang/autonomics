@@ -526,6 +526,12 @@ pub fn build_skill_discovery_sources(
 ) -> Vec<SkillScanRoot> {
     let agent_skills: &[SkillProviderTag] = &[SkillProviderTag::AgentSkills];
     let overrides = resolve_environment_skill_provider_roots(home, env);
+    let codex_home = crate::mcp::agent_configs::codex_source_home(
+        &crate::mcp::agent_configs::AgentMcpConfigContext {
+            home_dir: home,
+            env,
+        },
+    );
     // HERMES_HOME, DSH_HOME and XDG_CONFIG_HOME are read from this process's environment view.
     let hermes_skills_root = resolve_hermes_skills_root(home, env);
     let dsh_skills_root = resolve_environment_home_skills_root("DSH_HOME", env)
@@ -537,7 +543,7 @@ pub fn build_skill_discovery_sources(
         source(
             "home-codex",
             "Codex home",
-            home.join(".codex").join("skills"),
+            codex_home.join("skills"),
             SkillSourceKind::Home,
             &[SkillProviderTag::Codex],
             Some("codex"),
@@ -553,7 +559,7 @@ pub fn build_skill_discovery_sources(
         source(
             "codex-plugin-cache",
             "Codex plugin cache",
-            home.join(".codex").join("plugins").join("cache"),
+            codex_home.join("plugins").join("cache"),
             SkillSourceKind::Plugin,
             &[SkillProviderTag::Codex, SkillProviderTag::AgentSkills],
             Some("codex"),

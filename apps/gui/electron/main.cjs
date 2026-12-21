@@ -10,6 +10,7 @@ const { applyBrowserViewport, viewportDimensions } = require("./browser-viewport
 const { canDiscardBrowserDocument } = require("./browser-memory-saver.cjs");
 const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
 const { createBrowserDownloads } = require("./browser-downloads.cjs");
+const { openWorkspaceApp, workspaceApps } = require("./workspace-apps.cjs");
 const { startAgentBrowser } = require("./agent-browser.cjs");
 const { captureBrowserSelection } = require("./browser-selection.cjs");
 const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
@@ -327,7 +328,15 @@ app.whenReady().then(async () => {
     publish(tab);
   }
 
-  async function pickBrowserElement(tab) {
+  function pageSnapshot(tab, image, target) {
+    if (!image || image.isEmpty()) throw new Error("Page snapshot unavailable");
+    return {
+      url: tab.page.getURL(), title: tab.page.getTitle(), profileId: tab.profileId,
+      bytes: new Uint8Array(image.toPNG()), target,
+    };
+  }
+
+  async function pickBrowserElement(tab, forMarkup = false) {
     const { page } = tab;
     const pageUrl = page.getURL();
     if (tab.picker !== null || !tab.view.getVisible() || !allowedPage(pageUrl) || page.isLoadingMainFrame()) return;
@@ -344,6 +353,18 @@ app.whenReady().then(async () => {
       if (!current()) return;
       const { point, ...details } = element;
       shellContents.focus();
+      if (forMarkup) {
+        // The picker reports CSS pixels while the image can be HiDPI.
+        // Clip to the visible guest and hand off fractions of the capture.
+        const view = tab.view.getBounds();
+        const { x, y, width, height } = details.bounds;
+        const fraction = (value, size) => Math.max(0, Math.min(1, value * zoom / size));
+        return pageSnapshot(tab, screenshot, {
+          selector: details.selector,
+          left: fraction(x, view.width), right: fraction(x + width, view.width),
+          top: fraction(y, view.height), bottom: fraction(y + height, view.height),
+        });
+      }
       shellContents.send("browser:selection-opened", tab.id, {
         kind: "element",
         title: page.getTitle(),
@@ -669,6 +690,20 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle("browser:snapshot", async (event, tabId, pickElement) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser snapshot sender");
+    const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
+    if (!tab || tab.page.isDestroyed()) return null;
+    const { page, view } = tab;
+    const url = page.getURL();
+    const current = () => tabs.get(tabId) === tab && tab.active && !tab.destroyed && !page.isDestroyed()
+      && view.getVisible() && !page.isLoadingMainFrame() && page.getURL() === url && tab.picker === null;
+    if (!allowedPage(url) || !current()) return null;
+    if (pickElement === true) return (await pickBrowserElement(tab, true)) ?? null;
+    const image = await page.capturePage();
+    return current() ? pageSnapshot(tab, image) : null;
+  });
+
   ipcMain.handle("browser:selection", (event, tabId) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser selection sender");
     const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
@@ -884,12 +919,13 @@ app.whenReady().then(async () => {
     if (typeof workspaceId !== "string" || !/^[A-Za-z0-9_-]+$/.test(workspaceId)) {
       throw new Error("Invalid ACP workspace ID.");
     }
+    const externalApp = workspaceApps.includes(action);
     if (
       typeof filePath !== "string" ||
-      !filePath ||
+      (!filePath && !externalApp) ||
       filePath.includes("\0") ||
       path.isAbsolute(filePath) ||
-      !["default_app", "containing_folder"].includes(action)
+      (!externalApp && !["default_app", "containing_folder"].includes(action))
     ) {
       throw new Error("Invalid ACP workspace file path.");
     }
@@ -907,15 +943,20 @@ app.whenReady().then(async () => {
       throw new Error("ACP workspace has no local root.");
     }
     const rootReal = await fs.realpath(root);
+    if (!filePath) {
+      if (!(await fs.stat(rootReal)).isDirectory()) throw new Error("ACP workspace has no local root.");
+      return openWorkspaceApp(action, rootReal);
+    }
     const fileReal = await fs.realpath(path.join(rootReal, filePath));
     const relative = path.relative(rootReal, fileReal);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new Error("File is outside the ACP workspace or is not a regular file.");
     }
     const status = await fs.stat(fileReal);
     if (!status.isFile()) {
       throw new Error("File is outside the ACP workspace or is not a regular file.");
     }
+    if (externalApp) return openWorkspaceApp(action, rootReal, fileReal);
     if (action === "default_app") {
       const failure = await shell.openPath(fileReal);
       if (failure) throw new Error(failure);
@@ -941,6 +982,7 @@ app.whenReady().then(async () => {
     ipcMain.removeAllListeners("browser:bounds");
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
+    ipcMain.removeHandler("browser:snapshot");
     ipcMain.removeHandler("browser:selection");
     ipcMain.removeHandler("browser:profiles");
     ipcMain.removeHandler("browser:downloads");

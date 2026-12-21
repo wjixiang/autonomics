@@ -576,6 +576,75 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     daemon.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workspace_file_stream_reports_external_edits_and_atomic_replacements() {
+    let daemon = start_test_gateway().await;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", daemon.addr),
+        auth: format!("Bearer {}", daemon.token),
+    };
+    let ws = api
+        .request(reqwest::Method::POST, "/acp/workspaces")
+        .json(&json!({ "name": "External edits" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let root = Path::new(ws["root_path"].as_str().unwrap());
+    let path = root.join("work/notes.txt");
+    std::fs::write(&path, "initial").unwrap();
+    let workspace_id = ws["id"].as_str().unwrap();
+    let mut events = api
+        .request(reqwest::Method::GET, "/acp/workspace-file-events")
+        .query(&[("workspaces", workspace_id)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes_stream()
+        .eventsource();
+
+    let initial = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(initial.event, workspace_id);
+    assert_eq!(initial.data, "null");
+
+    for replacement in [false, true] {
+        if replacement {
+            let temporary = root.join("work/notes.tmp");
+            std::fs::write(&temporary, "replaced").unwrap();
+            std::fs::rename(temporary, &path).unwrap();
+        } else {
+            std::fs::write(&path, "edited elsewhere").unwrap();
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(event) = events.next().await {
+                let event = event.unwrap();
+                assert_eq!(event.event, workspace_id);
+                let paths: Vec<String> = serde_json::from_str(&event.data).unwrap();
+                if paths.iter().any(|path| path == "work/notes.txt") {
+                    return;
+                }
+            }
+            panic!("file event stream ended");
+        })
+        .await
+        .expect("workspace should report the edited path");
+    }
+
+    drop(events);
+    daemon.stop().await;
+}
+
 /// What the daemon's event stream says about a workspace change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workspace_changes_are_announced_on_the_event_stream() {

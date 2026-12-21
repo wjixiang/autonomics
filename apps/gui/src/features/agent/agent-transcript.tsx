@@ -14,6 +14,8 @@ import {
   GitBranch,
   History,
   LoaderCircle,
+  Puzzle,
+  BookOpen,
   Terminal,
   XCircle,
 } from "lucide-react";
@@ -23,6 +25,7 @@ import { parseContextMessage, parseSelectionReplacement } from "@/features/conte
 import { AttachedReferences } from "./attached-references";
 import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
+import { openWikiEntry } from "@/features/wiki";
 import { AgentMarkdownBody, useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
 import type { ChatItem } from "@/types";
@@ -153,6 +156,7 @@ type MessageItemProps = {
   renderHandOff?: (message: ChatItem) => ReactNode;
   /** Open the source chat a "Forked from" divider names. */
   onOpenForkSource?: (sessionId: string) => void;
+  onOpenSkill?: (name: string, turnId?: string) => void;
 };
 
 /** The row under a message: copy it, or start a branch/fork/rewind of the conversation
@@ -265,11 +269,45 @@ function ThinkingTrace({
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
  *  props must keep stable identities across renders for this to hold. */
-export const MessageItem = memo(function MessageItem({ message, streamingId, backgroundWaitLabel, display, expanded, onToggle, onCopy, onBranch, onFork, rewind, renderHandOff, onOpenForkSource }: MessageItemProps) {
+export const MessageItem = memo(function MessageItem({ message, streamingId, backgroundWaitLabel, display, expanded, onToggle, onCopy, onBranch, onFork, rewind, renderHandOff, onOpenForkSource, onOpenSkill }: MessageItemProps) {
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
 
   if (message.compaction) return <CompactionRow compaction={message.compaction} />;
+
+  if (message.skillRecommendations || message.wikiRecommendations) {
+    const wiki = message.wikiRecommendations;
+    const entries = wiki?.map(({ id, title, status }) => ({ id, name: title, status }))
+      ?? message.skillRecommendations?.map((entry) => ({ id: entry.name, ...entry }))
+      ?? [];
+    const Icon = wiki ? BookOpen : Puzzle;
+    return (
+      <div role="status"
+        data-skill-recommendations={wiki ? undefined : message.turnId}
+        data-wiki-recommendations={wiki ? message.turnId : undefined} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <Icon aria-hidden className="size-3.5" />
+          {t(wiki ? "skills.wikiMatched" : "skills.matched", { count: entries.length })}
+        </span>
+        {entries.map(({ id, name, status }) => (
+          <span key={id} data-skill-status={wiki ? undefined : status} data-wiki-status={wiki ? status : undefined} className="inline-flex min-w-0 items-center gap-1.5"
+            title={status === "unconfirmed" ? t(wiki ? "skills.wikiNoReadRecord" : "skills.noReadRecord") : undefined}>
+            {wiki || onOpenSkill ? (
+              <button type="button" onClick={() => {
+                if (wiki) openWikiEntry(id, { title: name });
+                else onOpenSkill?.(name, message.turnId);
+              }}
+                className="min-w-0 cursor-pointer font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline [overflow-wrap:anywhere]">
+                <bdi>{name}</bdi>
+              </button>
+            ) : <bdi className="font-medium text-foreground [overflow-wrap:anywhere]">{name}</bdi>}
+            {status === "read" && <CheckCircle2 aria-hidden className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />}
+            <span className="shrink-0">{t(`skills.${status}`)}</span>
+          </span>
+        ))}
+      </div>
+    );
+  }
 
   if (message.forkedFrom) {
     const sourceMissing = Boolean(message.forkedFrom.sourceMissing);
@@ -527,6 +565,7 @@ export type TranscriptAreaProps = {
   rewind?: TranscriptRewind;
   renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
+  onOpenSkill?: (name: string, turnId?: string) => void;
   empty: boolean;
   emptyMessage?: ReactNode;
   loadEarlier: () => void;
@@ -576,6 +615,7 @@ export function TranscriptArea({
   rewind,
   renderHandOff,
   onOpenForkSource,
+  onOpenSkill,
   empty,
   emptyMessage,
   loadEarlier,
@@ -663,6 +703,7 @@ export function TranscriptArea({
             rewind={rewind}
             renderHandOff={renderHandOff}
             onOpenForkSource={onOpenForkSource}
+            onOpenSkill={onOpenSkill}
           />
         );
         if (!("trace" in block)) {
@@ -786,6 +827,7 @@ export function AgentTranscript({
   rewind,
   renderHandOff,
   onOpenForkSource,
+  onOpenSkill,
   resolveFileLink,
   onFileLinkContextMenu,
   emptyMessage,
@@ -809,6 +851,7 @@ export function AgentTranscript({
   rewind?: TranscriptRewind;
   renderHandOff?: (message: ChatItem) => ReactNode;
   onOpenForkSource?: (sessionId: string) => void;
+  onOpenSkill?: (name: string, turnId?: string) => void;
   resolveFileLink?: (href: string) => AgentFileLink | undefined;
   onFileLinkContextMenu?: (href: string, anchor: HTMLAnchorElement) => boolean;
   emptyMessage?: ReactNode;
@@ -1005,6 +1048,7 @@ export function AgentTranscript({
           rewind={rewind}
           renderHandOff={renderHandOff}
           onOpenForkSource={onOpenForkSource}
+          onOpenSkill={onOpenSkill}
           empty={!messages.length && !streaming}
           emptyMessage={emptyMessage}
           loadEarlier={loadEarlier}

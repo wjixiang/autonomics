@@ -141,6 +141,7 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_co
             let mcp = state
                 .config
                 .section_typed::<autonomics_config::RuntimeMcpConfig>()?;
+            super::mcp::apply_recommendation_config(&state.acp, &mcp);
             state.mcp.apply_config(mcp);
         }
         _ => {}

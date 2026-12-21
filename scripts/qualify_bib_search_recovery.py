@@ -23,7 +23,14 @@ def receipt(process, timeout=120):
                 return
             except json.JSONDecodeError:
                 continue
-        messages.put(RuntimeError(f"probe exited without receipt: {process.poll()}"))
+        try:
+            exit_code = process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            messages.put(RuntimeError(f"probe {process.args[1]} closed stdout without a receipt"))
+        else:
+            messages.put(RuntimeError(
+                f"probe {process.args[1]} exited without a receipt (exit code {exit_code:#x})"
+            ))
 
     threading.Thread(target=read, daemon=True).start()
     value = messages.get(timeout=timeout)
@@ -44,12 +51,10 @@ def main():
     children = []
     try:
         def start(phase):
-            log = open(directory / f"{phase}.stderr.log", "w")
             process = subprocess.Popen(
                 [args.probe, phase, str(database), str(args.count)],
-                stdout=subprocess.PIPE, stderr=log, text=True,
+                stdout=subprocess.PIPE, encoding="utf-8",
             )
-            log.close()
             children.append(process)
             return process
 
@@ -77,13 +82,33 @@ def main():
         receipts.append(receipt(holder))
         if receipts[-1]["phase"] != "holding_durable_writer" or not receipts[-1]["status"]["durable"]:
             raise RuntimeError("durable writer holder missing")
-        secondary = start("secondary")
-        receipts.append(receipt(secondary))
-        if secondary.wait(timeout=30) != 0 or receipts[-1]["status"]["durable"]:
-            raise RuntimeError("secondary process did not use an independent RAM projection")
-        receipts.append(receipt(holder))
-        if holder.wait(timeout=30) != 0 or receipts[-1]["phase"] != "observed_secondary_process":
-            raise RuntimeError("cross-process replay failed")
+        if os.name == "nt":
+            contender = start("check-exclusive-lock")
+            receipts.append(receipt(contender))
+            if contender.wait(timeout=30) != 0 or receipts[-1]["phase"] != "exclusive_lock_enforced":
+                raise RuntimeError("secondary process was not rejected by the database lock")
+            if holder.poll() is not None:
+                raise RuntimeError("database lock holder exited unexpectedly")
+            holder.kill()
+            holder.wait(timeout=10)
+            reopened = start("verify")
+            reopened_receipt = receipt(reopened)
+            if (
+                reopened.wait(timeout=30) != 0
+                or reopened_receipt["phase"] != "verified"
+                or not reopened_receipt["status"]["durable"]
+            ):
+                raise RuntimeError("failed to reopen the durable index after releasing the lock")
+            reopened_receipt["case"] = "reopened_after_exclusive_lock"
+            receipts.append(reopened_receipt)
+        else:
+            secondary = start("secondary")
+            receipts.append(receipt(secondary))
+            if secondary.wait(timeout=30) != 0 or receipts[-1]["status"]["durable"]:
+                raise RuntimeError("secondary process did not use an independent RAM projection")
+            receipts.append(receipt(holder))
+            if holder.wait(timeout=30) != 0 or receipts[-1]["phase"] != "observed_secondary_process":
+                raise RuntimeError("cross-process replay failed")
         backup = Path(tempfile.mkdtemp(prefix="bib-search-offline-backup-"))
         shutil.copytree(directory, backup, dirs_exist_ok=True)
         shutil.rmtree(backup / "library.db.search-v2")

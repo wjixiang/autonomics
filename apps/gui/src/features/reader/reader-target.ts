@@ -1,3 +1,5 @@
+import type { ContextResource } from "@/features/context";
+
 export type ReaderSelection = {
   text: string;
   page?: number;
@@ -12,6 +14,7 @@ export type ReaderWorkspaceOptions = {
   host?: HTMLElement;
   markupSource?: string;
   expectedHash?: string | null;
+  onCollectMarkup?: (resource: ContextResource) => boolean;
   onReference?: (selection: ReaderSelection) => void;
   onSelectionAssist?: (owner: HTMLElement, anchor: () => DOMRect | null, selection: ReaderSelection) => {
     open: () => void;

@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::types::{CreateSessionRequest, HarnessInput};
+use crate::types::{CreateSessionRequest, HarnessInput, McpAccessMode};
 
 /// An isolated state directory with its store and service.
 struct Fixture {
@@ -96,6 +96,7 @@ async fn stored_session(
             mcp_resume_cursor: None,
             linked_skill_roots: skills.to_vec(),
             standing_instructions: standing.map(ToOwned::to_owned),
+            skill_guidance: true,
             workspace_id: None,
             read_only_dirs: vec![],
             forked_from_session_id: None,
@@ -829,7 +830,6 @@ async fn a_session_opened_in_a_workspace_takes_its_directory_defaults_and_mounts
                 ..Default::default()
             }],
             standing_instructions: Some("Deliverables go in outputs/.".to_owned()),
-            mcp_access: Some(McpAccessMode::Curate),
             ..Default::default()
         })
         .await
@@ -878,9 +878,9 @@ async fn a_session_opened_in_a_workspace_takes_its_directory_defaults_and_mounts
     assert_eq!(summary.additional_dirs, [raw.as_str()]);
     assert_eq!(summary.read_only_dirs, [inputs, raw.clone()]);
     assert_eq!(summary.linked_skill_roots, [raw]);
-    // The workspace's defaults sit between the harness's and the request's.
+    // The workspace supplies the approval policy. MCP access falls back to the harness.
     assert_eq!(summary.permission_mode, PermissionMode::AutoAllowWorkspace);
-    assert_eq!(summary.mcp_access, McpAccessMode::Curate);
+    assert_eq!(summary.mcp_access, McpAccessMode::ReadOnly);
     assert_eq!(
         summary.standing_instructions.as_deref(),
         Some("Deliverables go in outputs/.\n\nBe brief.")

@@ -15,6 +15,7 @@ import { AgentStatusIcon, leafName } from "@/features/agent";
 import { cn } from "@/lib/utils";
 import type { AcpWorkspace, SessionSummary } from "./acp-types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
+import { AcpExternalOpenContextMenu } from "./acp-workspace-external";
 import { acpAgentStatus } from "./acp-transcript";
 
 export type AcpWorkspaceGroup = { workspace: AcpWorkspace; sessions: SessionSummary[] };
@@ -153,6 +154,7 @@ export function AcpWorkspaceTree(props: {
                 } />
                 <ContextMenuContent>
                   <ContextMenuItem onClick={() => props.onInspect(workspace.id)}>{t("sidebar.openWorkspace")}</ContextMenuItem>
+                  <AcpExternalOpenContextMenu workspaceId={workspace.id} />
                   <ContextMenuItem onClick={() => props.onNewWorktree(workspace)}>{t("workspace.newWorktree")}</ContextMenuItem>
                 </ContextMenuContent>
               </ContextMenu>

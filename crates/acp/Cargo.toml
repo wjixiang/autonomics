@@ -14,6 +14,8 @@ libc.workspace = true
 reqwest = { version = "0.13", features = ["json", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml = "0.9"
+pulldown-cmark.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
@@ -29,6 +31,7 @@ getrandom = "0.3"
 hmac = "0.12"
 async-trait.workspace = true
 sha2.workspace = true
+similar = "2"
 zeroize.workspace = true
 # Agents' own MCP config files (Codex and Grok write TOML) and skill sources.
 toml.workspace = true
@@ -43,6 +46,7 @@ zip.workspace = true
 # Workspace file operations on a harness session's directory.
 local-fs = { path = "../local-fs" }
 data-lake = { path = "../data-lake" }
+text-embedding = { path = "../text-embedding" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

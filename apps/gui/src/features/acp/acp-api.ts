@@ -40,11 +40,17 @@ import type {
   SessionModelsState,
   SessionModesState,
   SessionSummary,
+  SkillCandidate,
+  SkillChange,
+  SkillChangeResult,
   SkillDiscoveryResult,
+  SkillInventoryItem,
   SkillInstallOutcome,
   SkillInstallSource,
   SkillManagementPreview,
   SkillManagementRequest,
+  SkillPlan,
+  SkillUpdate,
   BulkSkillAdoptionItem,
   BulkSkillAdoptionPreview,
   BulkSkillAdoptionResult,
@@ -396,6 +402,9 @@ export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {
     enable_wiki_write: Boolean(section.values.enable_wiki_write ?? true),
     enable_bib_write: Boolean(section.values.enable_bib_write ?? true),
     max_body_mb: Number(section.values.max_body_mb ?? 64),
+    recommend_skills: Boolean(section.values.recommend_skills ?? true),
+    recommend_wiki: Boolean(section.values.recommend_wiki ?? true),
+    show_recommendation_status: Boolean(section.values.show_recommendation_status ?? true),
   };
 }
 
@@ -537,6 +546,33 @@ export function fetchAcpSkillProviders(): Promise<SkillProviderView[]> {
 
 export function fetchInstalledAcpSkills(): Promise<ManagedSkillInstall[]> {
   return gatewayRequest("GET", "/acp/skills/installed");
+}
+
+export function fetchAcpSkillInventory(name?: string, signal?: AbortSignal): Promise<SkillInventoryItem[]> {
+  const query = name ? "?name=" + encodeURIComponent(name) : "";
+  return gatewayRequest("GET", "/acp/skills/inventory" + query, undefined, { signal });
+}
+
+export function fetchAcpSkillFile(name: string, revision: string | undefined, file: string, signal: AbortSignal): Promise<{ content: string | null }> {
+  const query = new URLSearchParams({ name, file });
+  if (revision) query.set("revision", revision);
+  return gatewayRequest("GET", "/acp/skills/inventory/file?" + query, undefined, { signal });
+}
+
+export function resolveAcpSkills(source: SkillInstallSource, signal: AbortSignal): Promise<SkillCandidate[]> {
+  return gatewayRequest("POST", "/acp/skills/resolve", { source }, { signal });
+}
+
+export function checkAcpSkillUpdates(names: string[], signal: AbortSignal): Promise<SkillUpdate[]> {
+  return gatewayRequest("POST", "/acp/skills/resolve", { names }, { signal });
+}
+
+export function previewAcpSkills(items: SkillChange[], signal: AbortSignal): Promise<SkillPlan> {
+  return gatewayRequest("POST", "/acp/skills/preview", { items }, { signal });
+}
+
+export function applyAcpSkills(plan_id: string, names: string[]): Promise<SkillChangeResult> {
+  return gatewayRequest("POST", "/acp/skills/apply", { plan_id, names });
 }
 
 export function previewAcpSkillManagement(request: SkillManagementRequest): Promise<SkillManagementPreview> {

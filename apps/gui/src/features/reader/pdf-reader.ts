@@ -1,4 +1,4 @@
-import { drawMarks, type ImageSize, type Mark } from "@/components/image-markup/drawing";
+import { drawMarks, pinCenter, type ImageSize, type Mark } from "@/components/image-markup/drawing";
 import type { MarkupHistory } from "@/components/image-markup/image-markup-view";
 import { openPdfPageMarkupDialog } from "./pdf-page-markup-dialog";
 import { registerContextDragSource } from "@/features/context";
@@ -50,7 +50,7 @@ type PageView = {
   canvas: HTMLCanvasElement;
   text: HTMLDivElement;
   viewport: PageViewport | null;
-  markup?: HTMLCanvasElement;
+  markup?: HTMLDivElement;
   task: RenderTask | null;
   textTask: TextLayer | null;
   rendered: boolean;
@@ -2115,10 +2115,9 @@ class ZoteroStylePdfReader {
     }
   }
 
-  private async editPageMarkup() {
+  private async editPageMarkup(page = this.currentPage, noteIndex?: number) {
     if (!this.document || this.destroyed || this.readingEnabled || this.readingLoading
       || this.openingPageMarkup || this.closePageMarkup) return;
-    const page = this.currentPage;
     const returnFocus = this.root.ownerDocument.activeElement;
     this.openingPageMarkup = true;
     try {
@@ -2145,7 +2144,12 @@ class ZoteroStylePdfReader {
 
       const initialHistory = this.pageMarkup.get(page)?.history;
       const dispose = openPdfPageMarkupDialog({
-        bytes, page, history: initialHistory,
+        bytes, page, title: this.title, history: initialHistory, noteIndex,
+        onCollect: this.workspace.onCollectMarkup,
+        location: this.articleId === null
+          ? { uri: this.workspace.markupSource ?? this.title }
+          : { uri: `bib:${this.articleId}`, articleId: this.articleId, attachmentKey: this.attachmentKey,
+              contentHash: this.workspace.expectedHash },
         onChange: history => {
           if (history === initialHistory || (!initialHistory && !history.marks.length
             && !history.before.length && !history.after.length)) return;
@@ -2184,11 +2188,8 @@ class ZoteroStylePdfReader {
     }
     const { size, history } = markup;
     if (!view.markup) {
-      view.markup = document.createElement("canvas");
-      view.markup.className = "reader-page-markup";
-      view.markup.setAttribute("aria-hidden", "true");
-      view.markup.width = size.width;
-      view.markup.height = size.height;
+      view.markup = document.createElement("div");
+      view.markup.className = "reader-page-markup-layer";
       view.wrapper.append(view.markup);
     }
     const { viewport } = view;
@@ -2196,10 +2197,30 @@ class ZoteroStylePdfReader {
     view.markup.style.width = `${sideways ? viewport.height : viewport.width}px`;
     view.markup.style.height = `${sideways ? viewport.width : viewport.height}px`;
     view.markup.style.transform = `translate(-50%, -50%) rotate(${this.rotation}deg)`;
-    const ctx = view.markup.getContext("2d");
+    const canvas = view.markup.querySelector("canvas") ?? document.createElement("canvas");
+    canvas.className = "reader-page-markup";
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, size.width, size.height);
     drawMarks(ctx, history.marks, size);
+    view.markup.replaceChildren(canvas);
+    // Only the badge intercepts clicks. The box interior stays available
+    // to the PDF text layer, including after a reader rotation.
+    for (const [index, mark] of history.marks.entries()) {
+      if (mark.kind !== "note") continue;
+      const { x, y, radius } = pinCenter(mark, size);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.title = `${i18next.t("acp:image.noteNumber", { number: mark.number })} · ${mark.text}`;
+      button.setAttribute("aria-label", button.title);
+      button.style.left = `${x / size.width * 100}%`;
+      button.style.top = `${y / size.height * 100}%`;
+      button.style.width = `${radius * 200 / size.width}%`;
+      button.addEventListener("click", () => void this.editPageMarkup(page, index));
+      view.markup.append(button);
+    }
     view.markup.hidden = false;
   }
 

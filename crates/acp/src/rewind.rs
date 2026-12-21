@@ -417,23 +417,42 @@ async fn snapshot_into_ref(
 
 /// Capture a baseline snapshot of `cwd` right before `event_seq` begins.
 pub async fn capture_turn_baseline(cwd: &Path, session_id: &str, event_seq: i64) -> CaptureOutcome {
-    let Some(paths) = resolve_git_paths(cwd, CAPTURE_TIMEOUT).await else {
-        return CaptureOutcome::NonGit;
+    capture_turn_baseline_with_timeout(cwd, session_id, event_seq, CAPTURE_TIMEOUT).await
+}
+
+async fn capture_turn_baseline_with_timeout(
+    cwd: &Path,
+    session_id: &str,
+    event_seq: i64,
+    timeout: Duration,
+) -> CaptureOutcome {
+    // Bound the whole capture, including the repository lock and Git I/O.
+    let capture = async {
+        let Some(paths) = resolve_git_paths(cwd, timeout).await else {
+            return CaptureOutcome::NonGit;
+        };
+        let lock = repo_lock(&paths.common_dir).await;
+        let _guard = lock.lock().await;
+
+        if paths.index_lock.exists() {
+            return CaptureOutcome::Error("git index is locked".into());
+        }
+
+        let ref_name = checkpoint_ref(session_id, event_seq);
+        match snapshot_into_ref(&paths, &ref_name, timeout).await {
+            Ok(_) => CaptureOutcome::Ready {
+                checkpoint_ref: ref_name,
+                git_common_dir: paths.common_dir.to_string_lossy().into_owned(),
+            },
+            Err(err) => CaptureOutcome::Error(err),
+        }
     };
-    let lock = repo_lock(&paths.common_dir).await;
-    let _guard = lock.lock().await;
-
-    if paths.index_lock.exists() {
-        return CaptureOutcome::Error("git index is locked".into());
-    }
-
-    let ref_name = checkpoint_ref(session_id, event_seq);
-    match snapshot_into_ref(&paths, &ref_name, CAPTURE_TIMEOUT).await {
-        Ok(_) => CaptureOutcome::Ready {
-            checkpoint_ref: ref_name,
-            git_common_dir: paths.common_dir.to_string_lossy().into_owned(),
-        },
-        Err(err) => CaptureOutcome::Error(err),
+    match tokio::time::timeout(timeout, capture).await {
+        Ok(outcome) => outcome,
+        Err(_) => CaptureOutcome::Error(format!(
+            "rewind checkpoint timed out after {}s",
+            timeout.as_secs()
+        )),
     }
 }
 
@@ -822,6 +841,26 @@ mod tests {
             .await
             .unwrap();
         assert!(out.ok, "git commit failed: {}", out.stderr);
+    }
+
+    #[tokio::test]
+    async fn capture_times_out_while_repository_is_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        init_repo(tmp.path()).await;
+        let paths = resolve_git_paths(tmp.path(), CHECK_TIMEOUT).await.unwrap();
+        let lock = repo_lock(&paths.common_dir).await;
+        let guard = lock.lock().await;
+
+        let outcome =
+            capture_turn_baseline_with_timeout(tmp.path(), "session", 1, Duration::from_secs(1))
+                .await;
+        assert!(matches!(outcome, CaptureOutcome::Error(error) if error.contains("timed out")));
+
+        drop(guard);
+        assert!(matches!(
+            capture_turn_baseline(tmp.path(), "session", 2).await,
+            CaptureOutcome::Ready { .. }
+        ));
     }
 
     #[tokio::test]

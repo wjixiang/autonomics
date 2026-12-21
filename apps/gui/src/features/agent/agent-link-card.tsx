@@ -1,22 +1,31 @@
-import { createContext } from "react";
-import { Copy, ExternalLink } from "lucide-react";
+import { createContext, type ReactNode } from "react";
+import { BookOpen, Copy, ExternalLink, Library, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle } from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
 import i18next from "@/i18n";
 import { copyText } from "./agent";
 import { openResourceLink } from "./resource-links";
 
-type LinkAction = { label: string; run: () => void };
+export type AgentLinkAction = {
+  label: string;
+  icon?: ReactNode;
+  group?: "primary" | "external";
+  run: () => void;
+};
 
 export type AgentFileLink = {
   address: string;
-  actions?: LinkAction[];
+  actions?: AgentLinkAction[];
   hint?: string;
 };
 
 export const AgentFileLinks = createContext<((href: string) => AgentFileLink | undefined) | undefined>(undefined);
+
+const menuItemClass =
+  "h-8 w-full justify-start gap-2 rounded-md px-2 text-[0.8125rem] font-normal text-popover-foreground hover:bg-accent hover:text-accent-foreground focus-visible:border-transparent focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-0 dark:hover:bg-accent [&_svg]:size-3.5 [&_svg]:text-muted-foreground hover:[&_svg]:text-accent-foreground focus-visible:[&_svg]:text-accent-foreground";
 
 export function AgentLinkCard({ anchor, file, onClose }: {
   anchor: HTMLAnchorElement;
@@ -34,6 +43,8 @@ export function AgentLinkCard({ anchor, file, onClose }: {
   const title = file ? t("file") : wiki ? t("wiki") : bibliography ? t("bibliography") : email ? t("email") : t("link");
   const desktopOpen = window.autonomicsDesktop?.openExternalLink;
   const actionLabel = email ? t("openEmail") : href.startsWith("#") ? t("openLink") : t("openWeb");
+  const primaryActions = file?.actions?.filter((action) => action.group !== "external") ?? [];
+  const externalActions = file?.actions?.filter((action) => action.group === "external") ?? [];
 
   function copyAddress() {
     void copyText(address).then((message) => {
@@ -47,34 +58,86 @@ export function AgentLinkCard({ anchor, file, onClose }: {
     if (!openResourceLink(href, anchor.textContent?.trim() ?? "")) toast.error(t("openFailed"));
   }
 
+  function renderFileAction({ label, icon, run }: AgentLinkAction) {
+    return (
+      <Button
+        key={label}
+        type="button"
+        size="sm"
+        variant="ghost"
+        className={menuItemClass}
+        onClick={() => { onClose(); run(); }}
+      >
+        {icon}
+        <span className="truncate">{label}</span>
+      </Button>
+    );
+  }
+
   return (
     <Popover open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <PopoverContent anchor={anchor} align="start" className="w-80 max-w-[calc(100vw-16px)]" finalFocus={() => anchor.isConnected ? anchor : false}>
-        <PopoverTitle>{title}</PopoverTitle>
-        <div className="max-h-28 select-text overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs [overflow-wrap:anywhere]">
-          {address}
+      <PopoverContent
+        anchor={anchor}
+        align="start"
+        className="w-80 max-w-[calc(100vw-16px)] gap-0 overflow-hidden p-0"
+        finalFocus={() => anchor.isConnected ? anchor : false}
+      >
+        <div className="flex flex-col gap-2 p-2.5">
+          <PopoverTitle className="text-xs font-medium text-muted-foreground">{title}</PopoverTitle>
+          <div className="max-h-24 select-text overflow-auto rounded-md border border-border/60 bg-muted px-2.5 py-1.5 font-mono text-xs leading-relaxed text-popover-foreground [overflow-wrap:anywhere] dark:bg-background/70">
+            {address}
+          </div>
+          {file?.hint && <p className="text-xs text-muted-foreground">{file.hint}</p>}
         </div>
-        {file?.hint && <p className="text-xs text-muted-foreground">{file.hint}</p>}
-        <div className="flex flex-wrap gap-1">
-          {file ? file.actions?.map(({ label, run }) => (
-            <Button key={label} type="button" size="sm" variant="ghost" onClick={() => { onClose(); run(); }}>{label}</Button>
-          )) : wiki || bibliography ? (
-            <Button type="button" size="sm" variant="ghost" onClick={openResource}>
-              {wiki ? t("openWiki") : t("openBibliography")}
+        <Separator />
+        <div className="flex flex-col gap-0.5 p-1">
+          {file ? (
+            <>
+              {primaryActions.map(renderFileAction)}
+              {primaryActions.length > 0 && externalActions.length > 0 && (
+                <Separator className="my-1 bg-border/60" />
+              )}
+              {externalActions.map(renderFileAction)}
+              {externalActions.length > 0 && (
+                <Separator className="my-1 bg-border/60" />
+              )}
+            </>
+          ) : wiki || bibliography ? (
+            <Button type="button" size="sm" variant="ghost" className={menuItemClass} onClick={openResource}>
+              {wiki ? <BookOpen /> : <Library />}
+              <span className="truncate">{wiki ? t("openWiki") : t("openBibliography")}</span>
             </Button>
           ) : (web || email) && (
             desktopOpen && !href.startsWith("#") ? (
-              <Button type="button" size="sm" variant="ghost" onClick={() => {
-                onClose();
-                void desktopOpen(anchor.href).catch(() => toast.error(t("openFailed")));
-              }}><ExternalLink />{actionLabel}</Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className={menuItemClass}
+                onClick={() => {
+                  onClose();
+                  void desktopOpen(anchor.href).catch(() => toast.error(t("openFailed")));
+                }}
+              >
+                {email ? <Mail /> : <ExternalLink />}
+                <span className="truncate">{actionLabel}</span>
+              </Button>
             ) : (
-              <a href={anchor.href} target={web && !href.startsWith("#") ? "_blank" : undefined} rel="noopener noreferrer"
-                className={buttonVariants({ size: "sm", variant: "ghost" })} onClick={onClose}><ExternalLink />{actionLabel}</a>
+              <a
+                href={anchor.href}
+                target={web && !href.startsWith("#") ? "_blank" : undefined}
+                rel="noopener noreferrer"
+                className={buttonVariants({ size: "sm", variant: "ghost", className: menuItemClass })}
+                onClick={onClose}
+              >
+                {email ? <Mail /> : <ExternalLink />}
+                <span className="truncate">{actionLabel}</span>
+              </a>
             )
           )}
-          <Button type="button" size="sm" variant="ghost" onClick={copyAddress}>
-            <Copy />{file ? t("copyPath") : t("copyLink")}
+          <Button type="button" size="sm" variant="ghost" className={menuItemClass} onClick={copyAddress}>
+            <Copy />
+            <span className="truncate">{file ? t("copyPath") : t("copyLink")}</span>
           </Button>
         </div>
       </PopoverContent>

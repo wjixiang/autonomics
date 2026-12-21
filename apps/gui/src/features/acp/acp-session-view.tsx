@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, ShieldAlert } from "lucide-react";
+import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, Puzzle, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
   combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
@@ -11,6 +11,7 @@ import {
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
+import { acpExternalApps } from "./acp-workspace-external";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
   cancelAcpTurn,
@@ -30,6 +31,7 @@ import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
+import { AcpSessionSkillHistory } from "./acp-skill-history";
 import { AcpRewindDialog, type AcpRewindTarget } from "./acp-rewind-dialog";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
@@ -71,6 +73,7 @@ const PERMISSION_DESCRIPTION_KEYS = {
  */
 export function AcpSessionBody({
   detail,
+  sourceEditorId,
   autoHeight = false,
   showComposer = true,
   contentClassName,
@@ -80,6 +83,7 @@ export function AcpSessionBody({
   headerActions = null,
 }: {
   detail: SessionDetail;
+  sourceEditorId?: string;
   /** true lets the outer container scroll (canvas card); false uses the
    *  transcript's own ScrollArea (standalone tab & fullscreen/tiled cell). */
   autoHeight?: boolean;
@@ -202,6 +206,14 @@ export function AcpSessionBody({
     },
     [runFork],
   );
+  const [skillFocus, setSkillFocus] = useState<{ name?: string; turnId?: string } | null>(null);
+  const openSkill = useCallback((name: string, turnId?: string) => setSkillFocus({ name, turnId }), []);
+  const latestSkillEvent = useMemo(() => {
+    for (let i = detail.events.length - 1; i >= 0; i -= 1) {
+      const event = detail.events[i];
+      if (event.kind === "skill_recommendations" || event.kind === "skill_observation") return event.seq;
+    }
+  }, [detail.events]);
   const handleOpenForkSource = useCallback((sourceId: string) => {
     openAcpSessionTab(sourceId);
   }, []);
@@ -419,10 +431,10 @@ export function AcpSessionBody({
       .then((files) => {
         const file = files.find((entry) => entry.path === target.path && !entry.is_dir);
         if (!file) throw new Error(t("session.fileLinkNotFound", { path: target.path }));
-        openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable });
+        openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable }, sourceEditorId);
       })
       .catch((error: unknown) => toast.error(String(error)));
-  }, [detail.cwd, t, workspaceId]);
+  }, [detail.cwd, sourceEditorId, t, workspaceId]);
 
   const describeFileLink = useCallback((href: string): AgentFileLink | undefined => {
     if (!isFileLink(href)) return undefined;
@@ -435,11 +447,19 @@ export function AcpSessionBody({
     const location = target.position
       ? `:${target.position.lineNumber}${target.position.column > 1 ? `:${target.position.column}` : ""}`
       : "";
-    const actions = [{ label: t("session.fileLinkOpen"), run: () => openMessageFileLink(href) }];
+    const actions: AgentLinkAction[] = [
+      { label: t("session.fileLinkOpen"), icon: <File />, group: "primary", run: () => openMessageFileLink(href) },
+    ];
     if (window.autonomicsDesktop?.openAcpWorkspaceFile) {
       actions.push(
-        { label: t("session.fileLinkDefaultApp"), run: () => openNativeFile(target.path, "default_app") },
-        { label: t("session.fileLinkContainingFolder"), run: () => openNativeFile(target.path, "containing_folder") },
+        { label: t("session.fileLinkDefaultApp"), icon: <ExternalLink />, group: "external", run: () => openNativeFile(target.path, "default_app") },
+        { label: t("session.fileLinkContainingFolder"), icon: <FolderOpen />, group: "external", run: () => openNativeFile(target.path, "containing_folder") },
+        ...acpExternalApps.map(({ label, action, icon: Icon }) => ({
+          label: t(label),
+          icon: <Icon />,
+          group: "external" as const,
+          run: () => openNativeFile(target.path, action),
+        })),
       );
     }
     return { address: path + location, actions };
@@ -734,7 +754,13 @@ export function AcpSessionBody({
             ? t("question.waiting")
             : t(`status.${detail.status}`)}
         </span>
-        {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
+        {(headerActions || latestSkillEvent !== undefined) && <div className="ml-auto flex shrink-0 items-center gap-1">
+          {latestSkillEvent !== undefined && <button type="button" title={t("skillHistory.session")} aria-label={t("skillHistory.session")}
+            onClick={() => setSkillFocus({})} className="rounded p-1 hover:bg-muted hover:text-foreground">
+            <Puzzle className="size-3.5" />
+          </button>}
+          {headerActions}
+        </div>}
       </div>
 
       <DropdownMenu open={fileLinkMenu !== null} onOpenChange={(open) => { if (!open) setFileLinkMenu(null); }}>
@@ -756,6 +782,11 @@ export function AcpSessionBody({
             <DropdownMenuItem disabled={!nativeFileActions} onClick={() => openNativeFile(fileLinkMenu.path, "containing_folder")}>
               <FolderOpen />{t("session.fileLinkContainingFolder")}
             </DropdownMenuItem>
+            {nativeFileActions && acpExternalApps.map(({ action, label, icon: Icon }) => (
+              <DropdownMenuItem key={action} onClick={() => openNativeFile(fileLinkMenu.path, action)}>
+                <Icon />{t(label)}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuGroup>
           {!nativeFileActions && <p className="px-1.5 py-1 text-xs font-normal text-muted-foreground">
             {t("session.fileLinkDesktopOnly")}
@@ -765,7 +796,10 @@ export function AcpSessionBody({
 
       {/* Shared agent transcript: same message rows, trace grouping, work
           containers, markdown, code copy and scroll-to-bottom behavior. */}
+      {skillFocus && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} focus={skillFocus} latestEvent={latestSkillEvent}
+        onClose={() => setSkillFocus(null)} />}
       <AgentTranscript
+        onOpenSkill={openSkill}
         messages={transcript.messages}
         historyLoading={false}
         streaming={transcript.streaming}
@@ -855,6 +889,7 @@ export function AcpSessionBody({
 
 export function AcpSessionView(props: {
   sessionId: string;
+  sourceEditorId?: string;
   headerStart?: ReactNode;
   headerActions?: ReactNode;
   onTitleChange?: (title: string) => void;
@@ -891,6 +926,7 @@ export function AcpSessionView(props: {
   return (
     <AcpSessionBody
       detail={detail}
+      sourceEditorId={props.sourceEditorId}
       headerStart={props.headerStart}
       headerActions={props.headerActions}
     />

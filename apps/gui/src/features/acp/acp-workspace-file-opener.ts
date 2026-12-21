@@ -5,12 +5,12 @@ export type AcpWorkspaceFileSpec = {
   position?: { lineNumber: number; column: number };
 };
 
-let opener: ((file: AcpWorkspaceFileSpec) => void) | undefined;
+let opener: ((file: AcpWorkspaceFileSpec, sourceEditorId?: string) => void) | undefined;
 
 export function registerAcpWorkspaceFileOpener(open: typeof opener): void {
   opener = open;
 }
 
-export function openAcpWorkspaceFile(file: AcpWorkspaceFileSpec): void {
-  opener?.(file);
+export function openAcpWorkspaceFile(file: AcpWorkspaceFileSpec, sourceEditorId?: string): void {
+  opener?.(file, sourceEditorId);
 }

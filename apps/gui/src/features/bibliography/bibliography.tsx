@@ -1,5 +1,5 @@
 import { BIB_ATTACHMENT_DRAG_TYPE, type BibAttachmentBody } from "@/lib/bib-attachment-reference";
-import { AddToContext, articleContext, registerContextDragSource, useContextBasket } from "@/features/context";
+import { AddToContext, articleContext, registerContextDragSource, useContextBasket, useContextCollector } from "@/features/context";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -531,6 +531,7 @@ export function BibliographyView({ workspace = "library", active = true, focusAr
 function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArticleId?: string | null; focusNonce?: number | null; active?: boolean }) {
   const { t } = useTranslation("bibliography");
   const contextBasket = useContextBasket();
+  const onCollectMarkup = useContextCollector();
   const contextBasketRef = useRef(contextBasket);
   contextBasketRef.current = contextBasket;
   const [initial] = useState(readSearchLocation);
@@ -1016,6 +1017,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
     const openReader = format === "txt" ? openTxtReader : openPdfReader;
     void openReader({ articleId: article.id, title: article.title, article, attachmentKey, search, expectedHash, supersede: true,
       host: contextBasket ? libraryContainer.current ?? undefined : undefined,
+      onCollectMarkup,
       onReference: contextBasket ? selection => {
         const basket = contextBasketRef.current;
         if (!basket?.available) { void appAlert({ title: t("main.selectAgentSessionFirst") }); return; }

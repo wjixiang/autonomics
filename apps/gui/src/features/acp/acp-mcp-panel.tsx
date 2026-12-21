@@ -409,6 +409,25 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
                 }
               />
             </div>
+            {([
+              ["recommend_skills", "recommendSkills"],
+              ["recommend_wiki", "recommendWiki"],
+              ["show_recommendation_status", "showRecommendationStatus"],
+            ] as const).map(([key, label]) => (
+              <div key={key} className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium">{t(`mcp.${label}`)}</p>
+                  <p className="text-[11px] text-muted-foreground">{t(`mcp.${label}Hint`)}</p>
+                </div>
+                <Switch
+                  size="sm"
+                  aria-label={t(`mcp.${label}`)}
+                  disabled={savingPolicy}
+                  checked={builtinMcp[key]}
+                  onCheckedChange={(checked) => void handleUpdateBuiltinMcp({ [key]: checked })}
+                />
+              </div>
+            ))}
           </div>
         </section>
       )}

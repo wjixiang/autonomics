@@ -1175,16 +1175,36 @@
   }
 }
 
-.reader-page-wrapper .reader-page-markup {
+.reader-page-markup-layer {
   position: absolute;
   top: 50%;
   left: 50%;
   pointer-events: none;
+}
+
+.reader-page-wrapper .reader-page-markup {
+  width: 100%;
+  height: 100%;
   filter: none;
 }
 
-.reader-page-wrapper .reader-page-markup[hidden] {
-  display: none;
+.reader-page-markup-layer button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 18px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.reader-page-markup-layer button:is(:hover, :focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.zotero-pdf-reader:is([data-annotation-tool="highlight"], [data-annotation-tool="note"]) .reader-page-markup-layer button {
+  pointer-events: none;
 }
 
 .zotero-pdf-reader[data-reading-mode="true"] :is([data-action="page-markup"], [data-action="m-page-markup"]) {

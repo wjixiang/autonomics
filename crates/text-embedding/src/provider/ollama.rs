@@ -74,12 +74,17 @@ impl OllamaEmbedder {
         batch_size: usize,
         timeout: Duration,
     ) -> Self {
+        let base_url = base_url.as_ref().trim_end_matches('/');
+        let mut http = reqwest::Client::builder();
+        if base_url == "http://127.0.0.1:11434" {
+            http = http.no_proxy();
+        }
         Self {
-            base_url: base_url.as_ref().trim_end_matches('/').to_string(),
+            base_url: base_url.to_string(),
             model: model.into(),
             batch_size: batch_size.max(1),
             inference: OllamaInferenceOptions::default(),
-            http: reqwest::Client::builder()
+            http: http
                 .timeout(timeout)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
