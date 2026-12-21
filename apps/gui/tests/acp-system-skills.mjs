@@ -52,6 +52,18 @@ try {
   const bulkWrites = [];
   const managedPath = "/home/fixture/.autonomics/skills/local-fixture-1";
   let adopted = null;
+  const library = new Map();
+  const resolves = [];
+  const inspections = [];
+  const libraryPreviews = [];
+  const applications = [];
+  let failOnce = true;
+  const candidate = (name, version = "1.0") => ({
+    name, version, selected: name === "scanpy", description: "A scientific skill",
+    commit: version === "1.0" ? "a".repeat(40) : "b".repeat(40), tree: name + "-tree",
+    source: { git_hub: { repo: "org/science", path: "skills/" + name, reference: null } },
+    error: name === "invalid" ? "Invalid manifest" : null,
+  });
   const installedRecord = (state, scope, path) => ({
     name: skillId,
     source: { system: { id: skillId, version: state.version } },
@@ -91,11 +103,93 @@ try {
       }]),
       sources: [], scanned_at: 0,
     } });
-    if (path === "/acp/skills/installed") {
+    if (path === "/acp/skills/inventory") {
+      const inspect = new URL(request.url()).searchParams.get("name");
+      if (inspect) {
+        inspections.push(inspect);
+        return route.fulfill({ json: [{
+          ...library.get(inspect),
+          ...(inspections.length === 1
+            ? { operation_id: "other-revision", manifest: "Wrong version" }
+            : { manifest: "# <b>Plain text</b>", files: ["SKILL.md", "scripts/inspect.py"], local_diff: ["+ locally edited"] }),
+        }] });
+      }
       const entries = [installedRecord(global, { workspace: { cwd: workspace.root_path } }, workspacePath)];
       if (global.version) entries.push(installedRecord(global, "global", globalPath));
       if (adopted) entries.push(adopted);
-      return route.fulfill({ json: entries });
+      return route.fulfill({ json: entries.concat([...library.values()]).map(entry => ({
+        operation_id: entry.name + "-1", providers: entry.placements.map(place => place.provider),
+        managed_layout: !!entry.source.adopted, recommended: true, issues: [],
+        version: entry.source.system?.version ?? null, pinned: false, copies: false, ...entry,
+      })) });
+    }
+    if (path === "/acp/skills/resolve") {
+      const input = request.postDataJSON();
+      resolves.push(input);
+      if (input.names) return route.fulfill({ json: input.names.map(name => ({
+        name, candidate: name === "scanpy" ? candidate(name, "2.0") : null, error: null,
+      })) });
+      if (!input.source.git_hub) return route.fulfill({ json: [{
+        ...candidate("local-import"), source: input.source, commit: null,
+      }] });
+      return route.fulfill({ json: ["scanpy", "openalex", "invalid", "occupied", skillId].map(name => candidate(name)) });
+    }
+    if (path === "/acp/skills/preview") {
+      const { items } = request.postDataJSON();
+      libraryPreviews.push(items);
+      return route.fulfill({ json: {
+        plan_id: "plan-" + libraryPreviews.length,
+        items: items.map(({ name, action, revision, candidate, providers, harness_ids, backup }) => {
+          const current = library.get(name) ?? (name === adopted?.name ? { operation_id: name + "-1", ...adopted } : null);
+          assert.equal(revision, current?.operation_id);
+          return {
+            name, action, version: candidate?.version ?? null, commit: candidate?.commit ?? null,
+            paths: [{ action: backup ? "backup" : action, path: "/store/" + name, providers: providers ?? [], harness_ids }],
+            diff: ["+ SKILL.md", "+ scripts/run.py"], manifest: "# " + name + " instructions",
+            visible_to: harness_ids?.includes("fixture-codex") ? ["codex", "gemini"] : providers ?? [],
+            conflicts: name === "occupied" ? ["Unmanaged destination occupied"] : [],
+          };
+        }),
+      } });
+    }
+    if (path === "/acp/skills/apply") {
+      const input = request.postDataJSON();
+      assert.equal(input.plan_id, "plan-" + libraryPreviews.length);
+      applications.push(input);
+      const items = input.names.map(name => {
+        const change = libraryPreviews.at(-1).find(item => item.name === name);
+        assert(change);
+        assert.notEqual(name, "occupied");
+        if (name === "openalex" && failOnce) {
+          failOnce = false;
+          return { name, status: "failed", error: "File locked" };
+        }
+        const previous = library.get(name);
+        if (change.action === "return") adopted = null;
+        else if (name === adopted?.name) {
+          adopted = { ...adopted, operation_id: "adopted-2",
+            copies: change.copies, issues: change.copies ? ["Locally modified copy"] : [],
+            provider_targets: change.providers, harness_ids: change.harness_ids };
+        } else if (change.action === "uninstall") library.delete(name);
+        else library.set(name, {
+          name, scope: "global", destination_identity: "fixture-home", canonical_path: "/store/" + name,
+          managed_layout: true, issues: [], ...previous,
+          operation_id: name + "-" + applications.length,
+          ...(change.candidate ? { source: change.candidate.source, commit: change.candidate.commit, version: change.candidate.version } : {}),
+          ...(change.action === "update" ? { previous: previous.version } : {}),
+          ...(change.action === "rollback" ? { version: previous.previous, previous: null } : {}),
+          ...(change.pinned != null ? { pinned: change.pinned } : {}),
+          ...(change.providers ? {
+            provider_targets: change.providers, harness_ids: change.harness_ids,
+            visible_to: change.harness_ids.includes("fixture-codex") ? ["codex", "gemini"] : change.providers,
+            placements: [...change.providers, ...change.harness_ids].map(provider => ({
+              provider, mode: "symlink", skill_path: "/targets/" + provider + "/" + name,
+            })),
+          } : {}),
+        });
+        return { name, status: "applied", error: null };
+      });
+      return route.fulfill({ json: { items } });
     }
     if (path === "/acp/skills/managed/preview") {
       const input = request.postDataJSON();
@@ -325,14 +419,6 @@ try {
   assert.deepEqual(managementWrites[0].target, { kind: "discovered", id: "local-fixture-1" });
   await external.getByText("Managed", { exact: true }).waitFor();
   assert.equal(await external.getByRole("button", { name: "Take over skill" }).count(), 0);
-  await page.getByRole("button", { name: "Manage harness links" }).click();
-  assert.equal(await adoption.getByRole("checkbox", { name: "codex", exact: true }).count(), 0);
-  await adoption.getByRole("checkbox", { name: "claude-code", exact: true }).click();
-  await adoption.getByRole("button", { name: "Preview changes" }).click();
-  await adoption.getByText("/harnesses/claude-code/local-fixture-1", { exact: true }).waitFor();
-  await adoption.getByRole("button", { name: "Create links", exact: true }).click();
-  await adoption.waitFor({ state: "hidden" });
-  assert.deepEqual(managementWrites[1].target, { kind: "managed", name: "local-fixture-1" });
   await search.fill("local-fixture-1");
   const bulkButton = page.getByRole("button", { name: "Take over all", exact: true });
   const bulk = page.getByTestId("acp-bulk-skill-adoption");
@@ -380,6 +466,139 @@ try {
   ]);
   await bulk.getByRole("button", { name: "Done", exact: true }).click();
   await bulk.waitFor({ state: "hidden" });
+  const librarySheet = page.getByTestId("acp-skill-library");
+  const libraryButton = name => librarySheet.getByRole("button", { name, exact: true });
+  const libraryCheckbox = name => librarySheet.getByRole("checkbox", { name, exact: true });
+  const add = page.getByRole("button", { name: "Add skill", exact: true });
+  const finish = async name => {
+    await libraryButton(name).click();
+    await libraryButton("Done").click();
+    await librarySheet.waitFor({ state: "hidden" });
+  };
+  await external.getByRole("button", { name: "Manage installation" }).click();
+  assert.equal(await libraryButton("Uninstall").count(), 0);
+  assert(await libraryCheckbox("codex").isChecked());
+  await libraryCheckbox("Claude fixture").click();
+  await libraryCheckbox("Use copies instead of symlinks").click();
+  await libraryButton("Apply targets").click();
+  await finish("Apply targets (1)");
+  assert.deepEqual(libraryPreviews.at(-1)[0].providers, ["codex"]);
+  assert.deepEqual(libraryPreviews.at(-1)[0].harness_ids, ["fixture-claude"]);
+  await external.getByRole("button", { name: "Manage installation" }).click();
+  assert(await libraryCheckbox("Claude fixture").isChecked());
+  await libraryButton("Back up changes and repair").click();
+  await librarySheet.getByText("Back up", { exact: true }).waitFor();
+  assert.equal(libraryPreviews.at(-1)[0].backup, true);
+  await libraryButton("Back").click();
+  await libraryButton("Return original files").click();
+  await finish("Return original files (1)");
+  await external.getByRole("button", { name: "Take over skill" }).waitFor();
+
+  await search.clear();
+  await add.click();
+  const cli = "npx skills add org/science --skill scanpy";
+  await librarySheet.getByRole("textbox", { name: "Skill source" }).fill(cli);
+  await libraryButton("Browse skills").click();
+  await librarySheet.getByText("Invalid manifest", { exact: true }).waitFor();
+  assert.deepEqual(resolves.at(-1), { source: { git_hub: { repo: cli, path: null, reference: null } } });
+  assert(await libraryCheckbox("scanpy").isChecked());
+  assert(await libraryCheckbox("invalid").isDisabled());
+  assert(await libraryCheckbox(skillId).isDisabled());
+  await libraryButton("Save repository").click();
+  await libraryCheckbox("Select matching skills (3)").click();
+  await libraryButton("Choose targets").click();
+  await libraryCheckbox("Codex fixture").click();
+  await libraryButton("Preview changes (3)").click();
+  await librarySheet.getByText("Unmanaged destination occupied").waitFor();
+  assert(await libraryCheckbox("occupied").isDisabled());
+  assert.deepEqual(libraryPreviews.at(-1).map(item => item.providers), [[], [], []]);
+  assert.deepEqual(libraryPreviews.at(-1).map(item => item.harness_ids), [["fixture-codex"], ["fixture-codex"], ["fixture-codex"]]);
+  await librarySheet.getByText("Visible to codex, gemini").first().waitFor();
+  await librarySheet.getByText("Codex fixture").first().waitFor();
+  assert.deepEqual(libraryPreviews.at(-1)[0].candidate, candidate("scanpy"));
+  assert.equal(applications.length, 2, "preview makes no writes");
+  await librarySheet.getByText("Preview SKILL.md", { exact: true }).first().click();
+  await librarySheet.getByText("# scanpy instructions", { exact: true }).waitFor();
+  await libraryButton("Install (2)").click();
+  await librarySheet.getByText("File locked").waitFor();
+  assert.deepEqual(applications.at(-1).names, ["scanpy", "openalex"]);
+  await libraryButton("Review failed items").click();
+  await finish("Install (1)");
+  assert.deepEqual(applications.at(-1).names, ["openalex"]);
+  const scanpy = table.getByRole("row", { name: /scanpy/ });
+  await scanpy.getByText("1.0", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Check for updates", exact: true }).click();
+  await scanpy.getByRole("button", { name: "Review update" }).waitFor();
+  await scanpy.getByText("gemini", { exact: true }).waitFor();
+  await page.getByRole("combobox", { name: "Filter skills" }).selectOption("harness:fixture-codex");
+  assert.equal(await table.locator("tbody tr").count(), 2);
+  await page.getByRole("combobox", { name: "Filter skills" }).selectOption("all");
+  assert.deepEqual(resolves.at(-1), { names: ["scanpy", "openalex"] });
+  await table.getByRole("checkbox", { name: "Select matching skills (2)" }).click();
+  await page.getByRole("button", { name: "Update (1)" }).click();
+  await librarySheet.getByText("+ scripts/run.py", { exact: true }).waitFor();
+  await finish("Update (1)");
+  await scanpy.getByText("2.0", { exact: true }).waitFor();
+  const manageScanpy = scanpy.getByRole("button", { name: "Manage installation" });
+  await manageScanpy.click();
+  assert.deepEqual(inspections, []);
+  const inspect = librarySheet.getByText("Inspect files and local changes", { exact: true });
+  await inspect.click();
+  await librarySheet.getByRole("alert").filter({ hasText: "The skill installation changed" }).waitFor();
+  assert.equal(await librarySheet.getByText("Wrong version").count(), 0);
+  await inspect.click();
+  await librarySheet.getByRole("alert").waitFor({ state: "detached" });
+  await inspect.click();
+  await librarySheet.getByText("+ locally edited", { exact: true }).waitFor();
+  await librarySheet.getByText("SKILL.md", { exact: true }).click();
+  await librarySheet.getByText("# <b>Plain text</b>", { exact: true }).waitFor();
+  await librarySheet.getByText("Files (2)", { exact: true }).click();
+  await librarySheet.getByText("scripts/inspect.py").waitFor();
+  assert.deepEqual(inspections, ["scanpy", "scanpy"]);
+  await libraryButton("Preview rollback to 1.0").click();
+  await finish("Roll back (1)");
+  await scanpy.getByText("1.0", { exact: true }).waitFor();
+  await manageScanpy.click();
+  await libraryButton("Repair").click();
+  await finish("Repair (1)");
+  await table.getByRole("checkbox", { name: "Select matching skills (2)" }).click();
+  await page.getByRole("button", { name: "Disable all targets" }).click();
+  await finish("Apply targets (2)");
+  assert.deepEqual(libraryPreviews.at(-1).map(item => item.providers), [[], []]);
+  assert.deepEqual(libraryPreviews.at(-1).map(item => item.harness_ids), [[], []]);
+  await scanpy.getByText("Library only", { exact: true }).waitFor();
+  await manageScanpy.click();
+  await librarySheet.getByText("Provider-wide targets").click();
+  await libraryCheckbox("pi").click();
+  await libraryButton("Apply targets").click();
+  await finish("Apply targets (1)");
+  await scanpy.getByText("/targets/pi/scanpy", { exact: true }).waitFor();
+  await manageScanpy.click();
+  await libraryCheckbox("Pin this version").click();
+  await libraryButton("Save preferences").click();
+  await finish("Save preferences (1)");
+  assert.equal(libraryPreviews.at(-1)[0].pinned, true);
+  await page.getByRole("button", { name: "Check for updates", exact: true }).click();
+  await page.getByText("Update check · 0 available · 0 failed", { exact: true }).waitFor();
+  assert.deepEqual(resolves.at(-1), { names: ["openalex"] });
+  await manageScanpy.click();
+  await libraryButton("Uninstall").click();
+  await finish("Uninstall (1)");
+  await scanpy.waitFor({ state: "hidden" });
+  await add.click();
+  await libraryButton("org/science").click();
+  assert.equal(await librarySheet.getByRole("textbox", { name: "Skill source" }).inputValue(), "org/science");
+  await librarySheet.getByRole("tab", { name: "Archive", exact: false }).click();
+  await librarySheet.getByRole("textbox", { name: "Skill source" }).fill("/incoming/skill.zip");
+  await libraryButton("Browse skills").click();
+  await libraryCheckbox("Codex fixture").waitFor();
+  assert.deepEqual(resolves.at(-1), { source: { archive: { path: "/incoming/skill.zip" } } });
+  assert(await libraryCheckbox("Codex fixture").isChecked(), "restore the last explicitly chosen installation target");
+  await libraryButton("Library only").click();
+  await libraryButton("Preview changes (1)").click();
+  await finish("Install (1)");
+  assert.deepEqual(libraryPreviews.at(-1)[0].providers, []);
+  assert.deepEqual(libraryPreviews.at(-1)[0].harness_ids, []);
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

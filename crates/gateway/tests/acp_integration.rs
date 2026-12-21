@@ -1147,12 +1147,10 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
     .await;
     assert_eq!(purged["result"]["isError"], false, "{purged}");
 
-    // 5. Per-session ACP relay isolation: reset direct /mcp back to read_only,
-    //    then verify one ACP session with `curate` can write while another
-    //    `read_only` session on the same gateway cannot.
+    // New sessions inherit the live MCP default unless they specify a tier.
     http.put(format!("{base}/config/runtime.mcp"))
         .header("Authorization", &auth)
-        .json(&json!({ "access_mode": "read_only" }))
+        .json(&json!({ "access_mode": "curate" }))
         .send()
         .await
         .unwrap()
@@ -1197,6 +1195,7 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .json()
         .await
         .unwrap();
+    assert_eq!(sess_ro["mcp_access"], "read_only");
     let sess_ro_id = sess_ro["id"].as_str().unwrap().to_string();
 
     let sess_curate: Value = http
@@ -1206,7 +1205,6 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
             "harness_id": harness_id,
             "title": "Curate Session",
             "attach_mcp": true,
-            "mcp_access": "curate",
             "auto_start": false
         }))
         .send()
@@ -1217,7 +1215,18 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .json()
         .await
         .unwrap();
+    assert_eq!(sess_curate["mcp_access"], "curate");
     let sess_curate_id = sess_curate["id"].as_str().unwrap().to_string();
+
+    // The relay continues to enforce the tiers saved on these sessions.
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "read_only" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
 
     let target = std::collections::BTreeSet::from([acp::mcp::relay::RelayTarget::Builtin(
         acp::mcp::relay::BUILTIN_RESEARCH.to_string(),

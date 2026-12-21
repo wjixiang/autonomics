@@ -502,12 +502,7 @@ impl SystemSkillInstall {
             write_ledger(&self.ledger_dir, &ledger)?;
             Ok(state)
         })();
-        if result.is_ok() {
-            finalize_steps(&journal);
-        } else {
-            undo_steps(&journal.steps, &journal.canonical_path);
-        }
-        let _ = std::fs::remove_file(journal_file(&self.ledger_dir, &journal.id));
+        finish_journal(&self.ledger_dir, &journal, result.is_ok());
         result
     }
 }

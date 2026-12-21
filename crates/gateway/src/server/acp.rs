@@ -404,7 +404,13 @@ pub(crate) async fn create_session(
                 .create_citation_verification_session(req.session)
                 .await
         }
-        None => state.acp.create_session(req.session).await,
+        None => {
+            let mode = acp::McpAccessMode::parse(&state.mcp.config_snapshot().access_mode);
+            state
+                .acp
+                .create_session_with_default_mcp_access(req.session, Some(mode))
+                .await
+        }
     }
     .map_err(map_err)?;
     Ok((StatusCode::CREATED, Json(session)))

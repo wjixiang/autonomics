@@ -4,6 +4,23 @@ use super::*;
 use crate::skills::types::{DiscoveredSkill, SkillScope as DiscoveryScope, SkillSourceKind};
 use std::collections::BTreeSet;
 
+mod originals;
+
+/// An adoption can merge several independent folders and redirect an
+/// existing alias. These need to survive target changes and local edits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum OriginalSkill {
+    Folder {
+        path: PathBuf,
+        snapshot: uuid::Uuid,
+        digest: String,
+    },
+    Alias {
+        path: PathBuf,
+        target: PathBuf,
+    },
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -100,11 +117,13 @@ pub struct BulkSkillAdoptionResult {
     pub skipped: Vec<BulkSkillAdoptionIssue>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SkillManagement {
     pub home: PathBuf,
     pub root: PathBuf,
     pub ledger_dir: PathBuf,
     pub provider_roots: BTreeMap<&'static str, PathBuf>,
+    pub harnesses: BTreeMap<String, library::HarnessTarget>,
 }
 
 impl SkillManagement {
@@ -335,6 +354,15 @@ impl SkillManagement {
                 (name, Some(source_path), None, digest, description)
             }
             SkillManagementTarget::Managed { name } => {
+                if ledger
+                    .library
+                    .get(name)
+                    .is_some_and(library::LibraryState::has_targets)
+                {
+                    return Err(AcpError::Conflict(
+                        "Use the library to change the assigned agents.".into(),
+                    ));
+                }
                 let idx = find(name)
                     .filter(|idx| {
                         matches!(
@@ -447,7 +475,20 @@ impl SkillManagement {
         write_journal(&self.ledger_dir, &journal)?;
         let result = (|| {
             if let Some(source) = &preview.source_path {
-                self.transfer(source, preview, &mut journal)?;
+                let originals =
+                    self.capture_originals(source, preview, &plan.replacements, &mut journal)?;
+                ledger
+                    .adopted_originals
+                    .insert(preview.name.clone(), originals);
+                let backup = self.back_up_package(source, &preview.digest, &mut journal)?;
+                library::place_tree(
+                    &self.ledger_dir,
+                    &mut journal,
+                    &backup,
+                    &preview.canonical_path,
+                    &preview.digest,
+                    PlacementMode::Canonical,
+                )?;
             }
             for link in &preview.links {
                 let parent = link.path.parent().expect("skill link has a parent");
@@ -512,57 +553,18 @@ impl SkillManagement {
             write_ledger(&self.ledger_dir, &ledger)?;
             Ok(record)
         })();
-        if result.is_ok() {
-            finalize_steps(&journal);
-            crate::skills::discovery::clear_skill_scan_cache();
-        } else {
-            undo_steps(&journal.steps, &journal.canonical_path);
-        }
-        let _ = std::fs::remove_file(journal_file(&self.ledger_dir, &journal.id));
+        self.finish(&journal, result.is_ok());
         result
     }
 
-    fn transfer(
-        &self,
-        source: &Path,
-        preview: &SkillManagementPreview,
-        journal: &mut Journal,
-    ) -> Result<()> {
-        let root = preview.canonical_path.parent().expect("skill has a root");
-        std::fs::create_dir_all(root).map_err(|error| storage("skill-management-stage", error))?;
-        let staged = root.join(stage_name(&preview.name));
-        step(
-            &self.ledger_dir,
-            journal,
-            JournalStep::Staged {
-                path: staged.clone(),
-            },
-        )?;
-        let copied = copy_tree(source, &staged, &SKILL_TREE_LIMITS)
-            .map_err(|error| storage("skill-management-stage", format!("{error:?}")))?;
-        self.back_up_package(source, &preview.digest, journal)?;
-        if copied.digest != preview.digest
-            || !matches!(inspect_path(&preview.canonical_path), PathState::Missing)
-        {
-            return Err(AcpError::Conflict(
-                "The source or destination changed while taking over the skill.".into(),
-            ));
+    fn finish(&self, journal: &Journal, committed: bool) {
+        finish_journal(&self.ledger_dir, journal, committed);
+        if committed {
+            crate::skills::discovery::clear_skill_scan_cache();
         }
-        step(
-            &self.ledger_dir,
-            journal,
-            JournalStep::Placed {
-                path: preview.canonical_path.clone(),
-                mode: PlacementMode::Canonical,
-                digest: Some(preview.digest.clone()),
-            },
-        )?;
-        std::fs::rename(staged, &preview.canonical_path)
-            .map_err(|error| storage("skill-management-publish", error))?;
-        Ok(())
     }
 
-    fn back_up_package(&self, path: &Path, digest: &str, journal: &mut Journal) -> Result<()> {
+    fn back_up_package(&self, path: &Path, digest: &str, journal: &mut Journal) -> Result<PathBuf> {
         if !matches!(inspect_path(path), PathState::Present(meta) if meta.is_dir()) {
             return Err(bulk_group_changed());
         }
@@ -572,10 +574,10 @@ impl SkillManagement {
         {
             return Err(bulk_group_changed());
         }
-        Ok(())
+        Ok(backup)
     }
 
-    fn back_up(&self, path: &Path, journal: &mut Journal) -> Result<PathBuf> {
+    pub(super) fn back_up(&self, path: &Path, journal: &mut Journal) -> Result<PathBuf> {
         let backup = path.with_file_name(format!(
             ".autonomics-skill-adoption-{}",
             uuid::Uuid::new_v4()
@@ -685,7 +687,7 @@ struct ManagementPlan {
     description: Option<String>,
 }
 
-fn resolved_directory(path: &Path) -> Result<PathBuf> {
+pub(super) fn resolved_directory(path: &Path) -> Result<PathBuf> {
     match std::fs::canonicalize(path) {
         Ok(resolved) if resolved.is_dir() => Ok(resolved),
         Err(error)
@@ -756,6 +758,153 @@ fn package_digest(path: &Path) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::skills::discovery::{SkillScanRequest, scan_skills};
+
+    async fn adopt_notes(home: &Path, bulk: bool) -> (SkillManagement, ManagedSkillInstall) {
+        let manager = SkillManagement {
+            home: home.to_owned(),
+            root: home.join(".autonomics/skills"),
+            ledger_dir: home.join("ledger"),
+            provider_roots: BTreeMap::new(),
+            harnesses: BTreeMap::new(),
+        };
+        let request = SkillScanRequest {
+            home: home.to_owned(),
+            ..Default::default()
+        };
+        let sources = scan_skills(&request).await.skills;
+        let ledger = read_ledger(&manager.ledger_dir).unwrap();
+        let plan = if bulk {
+            let digest = package_digest(&home.join(".claude/skills/notes")).unwrap();
+            manager
+                .plan_bulk_group(&ledger, "notes", &sources)
+                .unwrap()
+                .select(&digest)
+                .unwrap()
+        } else {
+            let mut request = adoption_request(&sources[0].id);
+            request.providers = vec!["codex".into(), "gemini".into(), "grok".into()];
+            manager.plan(&ledger, &request, Some(&sources[0])).unwrap()
+        };
+        check_preview_conflicts(&plan.preview).unwrap();
+        let record = manager.publish(ledger, plan).unwrap();
+        (manager, record)
+    }
+
+    #[tokio::test]
+    async fn bulk_return_restores_independent_folders_and_edits_after_disabling() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let primary = home.join(".claude/skills/notes");
+        let alternate = home.join(".agents/skills/notes");
+        for (path, content) in [(&primary, "chosen"), (&alternate, "original")] {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("SKILL.md"), "---\nname: notes\n---\nNotes").unwrap();
+            std::fs::write(path.join("extra"), content).unwrap();
+        }
+        let (manager, mut record) = adopt_notes(&home, true).await;
+        std::fs::write(record.canonical_path.join("extra"), "updated").unwrap();
+        let mut ledger = read_ledger(&manager.ledger_dir).unwrap();
+        // Disabling a provider drops its recorded link. Restore locations
+        // still come from the original adoption.
+        for link in record.placements.drain(..) {
+            std::fs::remove_file(link.skill_path).unwrap();
+        }
+        ledger.installs[0] = record.clone();
+        std::fs::create_dir_all(&alternate).unwrap();
+        assert!(manager.return_preview(&ledger, &record).is_err());
+        std::fs::remove_dir(&alternate).unwrap();
+        assert_eq!(
+            manager.return_preview(&ledger, &record).unwrap(),
+            [primary.clone(), alternate.clone()]
+        );
+        let operation = uuid::Uuid::new_v4().to_string();
+        manager
+            .return_skill(ledger, &record, operation.clone())
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(primary.join("extra")).unwrap(),
+            "updated"
+        );
+        assert_eq!(
+            std::fs::read_to_string(alternate.join("extra")).unwrap(),
+            "original"
+        );
+        assert!(!record.canonical_path.exists());
+        let ledger = read_ledger(&manager.ledger_dir).unwrap();
+        assert!(ledger.installs.is_empty() && ledger.adopted_originals.is_empty());
+        assert_eq!(ledger.receipts[&operation], "notes");
+        assert_eq!(
+            std::fs::read_dir(manager.originals_dir().unwrap())
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn return_preserves_existing_alias_and_removes_only_owned_links() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let original = home.join(".claude/skills/notes");
+        let alias = home.join(".agents/skills/notes");
+        let extra = home.join(".grok/skills/notes");
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::write(original.join("SKILL.md"), "---\nname: notes\n---\nNotes").unwrap();
+        std::fs::create_dir_all(alias.parent().unwrap()).unwrap();
+        let relative = Path::new("../../.claude/skills/notes");
+        make_symlink(relative, &alias, true).unwrap();
+        let (manager, record) = adopt_notes(&home, false).await;
+        let ledger = read_ledger(&manager.ledger_dir).unwrap();
+        std::fs::remove_file(&extra).unwrap();
+        make_symlink(&home, &extra, true).unwrap();
+        assert!(manager.return_preview(&ledger, &record).is_err());
+        assert!(links_to(&extra, &home));
+        std::fs::remove_file(&extra).unwrap();
+        make_symlink(&record.canonical_path, &extra, true).unwrap();
+        // A deleted working folder can still be returned from its snapshot.
+        std::fs::remove_dir_all(&record.canonical_path).unwrap();
+        manager
+            .return_skill(ledger, &record, uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        assert_eq!(std::fs::read_link(&alias).unwrap(), relative);
+        assert!(alias.join("SKILL.md").is_file() && !original.is_symlink());
+        assert!(!extra.is_symlink());
+    }
+
+    #[tokio::test]
+    async fn failed_return_keeps_working_edits_links_and_snapshots_for_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let original = home.join(".claude/skills/notes");
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::write(original.join("SKILL.md"), "---\nname: notes\n---\nNotes").unwrap();
+        let (manager, record) = adopt_notes(&home, false).await;
+        std::fs::write(record.canonical_path.join("edits"), "saved").unwrap();
+        let ledger = read_ledger(&manager.ledger_dir).unwrap();
+        let file = ledger_path(&manager.ledger_dir);
+        let old = file.with_extension("saved");
+        std::fs::rename(&file, &old).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(
+            manager
+                .return_skill(ledger, &record, uuid::Uuid::new_v4().to_string())
+                .is_err()
+        );
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(old, file).unwrap();
+        for link in &record.placements {
+            assert!(links_to(&link.skill_path, &record.canonical_path));
+        }
+        let ledger = read_ledger(&manager.ledger_dir).unwrap();
+        manager
+            .return_skill(ledger, &record, uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(original.join("edits")).unwrap(),
+            "saved"
+        );
+    }
 
     #[test]
     fn a_link_failure_restores_all_original_folders() {
@@ -770,6 +919,7 @@ mod tests {
             root: root.join(".autonomics/skills"),
             ledger_dir: root.join("ledger"),
             provider_roots: BTreeMap::new(),
+            harnesses: BTreeMap::new(),
         };
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("SKILL.md"), "---\nname: notes\n---\nkeep me").unwrap();
@@ -818,6 +968,12 @@ mod tests {
         }
         assert!(occupied.is_dir());
         assert!(!canonical.exists());
+        assert_eq!(
+            std::fs::read_dir(manager.originals_dir().unwrap())
+                .unwrap()
+                .count(),
+            0
+        );
         assert!(
             read_ledger(&manager.ledger_dir)
                 .unwrap()

@@ -2104,6 +2104,34 @@ impl AcpStorage {
         }
     }
 
+    pub(crate) async fn recent_user_prompts(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<Vec<String>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT payload_json FROM acp_events
+             WHERE session_id = ?1 AND kind = 'user_prompt'
+               AND seq < (SELECT MAX(seq) FROM acp_events WHERE session_id = ?1
+                          AND turn_id = ?2 AND kind = 'user_prompt')
+             ORDER BY seq DESC LIMIT 8",
+                (session_id, turn_id),
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut texts = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            if let Ok(payload) = serde_json::from_str::<Value>(&col_text(&row, 0)?)
+                && let Some(text) = payload["text"].as_str()
+            {
+                texts.push(text.to_owned());
+            }
+        }
+        Ok(texts)
+    }
+
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
@@ -2334,10 +2362,9 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         linked_skill_roots: col_opt_text(row, 22)?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
-        // Earlier versions stored a default prompt in this column. NULL
-        // was also how a caller explicitly declined that prompt.
-        skill_guidance: col_opt_i64(row, 36)?
-            .map_or(standing_instructions.is_some(), |enabled| enabled != 0),
+        // Sessions predating skill guidance use the current default.
+        // Explicit choices saved in the dedicated column still take precedence.
+        skill_guidance: col_opt_i64(row, 36)?.is_none_or(|enabled| enabled != 0),
         standing_instructions,
         workspace_id: col_opt_text(row, 25)?,
         read_only_dirs: col_opt_text(row, 26)?

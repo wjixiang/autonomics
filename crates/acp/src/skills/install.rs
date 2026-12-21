@@ -31,7 +31,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AcpError, Result};
 
+pub mod library;
 pub mod managed;
+pub mod sources;
 pub(crate) mod system;
 
 use super::discovery::is_skill_staging_entry_name;
@@ -446,14 +448,25 @@ pub struct ManagedSkillInstall {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Ledger {
     version: u8,
+    /// Preserve the exact pre-upgrade bytes on the first successful mutation.
+    #[serde(skip)]
+    legacy_payload: Option<Vec<u8>>,
     installs: Vec<ManagedSkillInstall>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     system_skills: BTreeMap<String, BTreeMap<String, super::system::SystemSkillState>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     global_system_skills: BTreeMap<String, super::system::SystemSkillState>,
+    /// Supplementary metadata for user-wide installations, keyed by their unique name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    library: BTreeMap<String, library::LibraryState>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    adopted_originals: BTreeMap<String, Vec<managed::OriginalSkill>>,
+    /// Keep commit markers even after an uninstall has removed the install record.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    receipts: BTreeMap<String, String>,
 }
 
-const LEDGER_VERSION: u8 = 1;
+const LEDGER_VERSION: u8 = 2;
 const LEDGER_FILE: &str = "installs.json";
 const JOURNAL_DIR: &str = "journal";
 const EXTRACT_DIR: &str = "extract";
@@ -479,8 +492,12 @@ fn read_ledger(ledger_dir: &Path) -> Result<Ledger> {
             ..Ledger::default()
         }),
         Ok(bytes) => {
-            let ledger: Ledger = serde_json::from_slice(&bytes)
+            let mut ledger: Ledger = serde_json::from_slice(&bytes)
                 .map_err(|error| storage("skill-install-ledger-unreadable", error))?;
+            if ledger.version == 1 {
+                ledger.version = LEDGER_VERSION;
+                ledger.legacy_payload = Some(bytes);
+            }
             if ledger.version != LEDGER_VERSION {
                 return Err(storage(
                     "skill-install-ledger-unreadable",
@@ -498,6 +515,12 @@ fn read_ledger(ledger_dir: &Path) -> Result<Ledger> {
 }
 
 fn write_ledger(ledger_dir: &Path, ledger: &Ledger) -> Result<()> {
+    let backup = ledger_dir.join("installs.v1.json");
+    if let Some(bytes) = &ledger.legacy_payload
+        && !backup.exists()
+    {
+        write_file_atomic(&backup, bytes).map_err(|error| storage("skill-ledger-backup", error))?;
+    }
     let mut payload = serde_json::to_string_pretty(ledger)
         .map_err(|error| storage("skill-install-ledger", error))?;
     payload.push('\n');
@@ -531,19 +554,49 @@ pub fn find_installed(
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum JournalStep {
     /// A staged tree is on disk at `path`.
-    Staged { path: PathBuf },
+    Staged {
+        path: PathBuf,
+    },
     /// The real tree at `from` was moved aside to `backup`.
-    Displaced { from: PathBuf, backup: PathBuf },
+    Displaced {
+        from: PathBuf,
+        backup: PathBuf,
+    },
     /// A user's original skill, retained until the adoption commits.
-    AdoptedSource { from: PathBuf, backup: PathBuf },
+    AdoptedSource {
+        from: PathBuf,
+        backup: PathBuf,
+    },
     /// A link that stood at `path` was removed; nothing can bring it back.
-    RemovedLink { path: PathBuf },
+    RemovedLink {
+        path: PathBuf,
+    },
+    RestoredLink {
+        path: PathBuf,
+        target: PathBuf,
+    },
     /// A placement `path` was made in `mode`, a tree of `digest` for a copy.
     Placed {
         path: PathBuf,
         mode: PlacementMode,
         digest: Option<String>,
     },
+}
+
+impl JournalStep {
+    fn displacement(&self) -> Option<(&Path, &Path)> {
+        match self {
+            Self::Displaced { from, backup } | Self::AdoptedSource { from, backup } => {
+                Some((from, backup))
+            }
+            _ => None,
+        }
+    }
+
+    fn needs_restore(&self) -> bool {
+        self.displacement()
+            .is_some_and(|(_, backup)| !matches!(inspect_path(backup), PathState::Missing))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -561,7 +614,38 @@ struct Journal {
 static LEDGER_LOCKS: LazyLock<Mutex<BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
-async fn lock_ledger(ledger_dir: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+struct LedgerGuard {
+    _file: LedgerFileLock,
+    _process: tokio::sync::OwnedMutexGuard<()>,
+}
+
+struct LedgerFileLock(std::fs::File);
+
+impl Drop for LedgerFileLock {
+    fn drop(&mut self) {
+        // A concurrently spawned child can inherit a descriptor until exec.
+        // Release the lock here, without waiting for the last descriptor to close.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock_ledger_file(ledger_dir: &Path) -> Result<LedgerFileLock> {
+    std::fs::create_dir_all(ledger_dir).map_err(|e| storage("skill-ledger-directory", e))?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(ledger_dir.join("installs.lock"))
+        .map_err(|e| storage("skill-ledger-lock", e))?;
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => AcpError::Busy("skill-install-busy".into()),
+        std::fs::TryLockError::Error(err) => storage("skill-ledger-lock", err),
+    })?;
+    Ok(LedgerFileLock(file))
+}
+
+async fn lock_ledger(ledger_dir: &Path) -> Result<LedgerGuard> {
     let lock = {
         let mut locks = LEDGER_LOCKS
             .lock()
@@ -571,8 +655,13 @@ async fn lock_ledger(ledger_dir: &Path) -> Result<tokio::sync::OwnedMutexGuard<(
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
     };
-    lock.try_lock_owned()
-        .map_err(|_| AcpError::Busy("skill-install-busy".to_string()))
+    let guard = lock
+        .try_lock_owned()
+        .map_err(|_| AcpError::Busy("skill-install-busy".to_string()))?;
+    Ok(LedgerGuard {
+        _process: guard,
+        _file: lock_ledger_file(ledger_dir)?,
+    })
 }
 
 fn now_rfc3339() -> String {
@@ -1213,43 +1302,6 @@ fn github_archive_url(
     Ok((url, path, reference))
 }
 
-/// Download a GitHub repository archive, within the compressed-size bound.
-async fn download_github_archive(url: &str) -> Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|error| storage("skill-download-failed", error))?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| storage("skill-download-failed", error))?;
-    if !response.status().is_success() {
-        return Err(storage(
-            "skill-download-failed",
-            format!("{} answered {}", url, response.status()),
-        ));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| storage("skill-download-failed", error))?
-    {
-        if bytes.len() as u64 + chunk.len() as u64 > SKILL_PACKAGE_MAX_COMPRESSED_BYTES {
-            return Err(invalid(
-                "skill-package-total-size-limit",
-                "download over the bound",
-            ));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if bytes.is_empty() {
-        return Err(storage("skill-download-failed", "empty archive"));
-    }
-    Ok(bytes)
-}
-
 /// Install a skill (Orca `skills.install.v1`): validate it, publish it into
 /// the scope's canonical `.agents/skills` root, place it for every provider
 /// that keeps a private root, and record all of it in the ledger.
@@ -1271,59 +1323,34 @@ pub async fn install_skill_resolving(
     req: &InstallSkillRequest,
     resolution: ConflictResolution,
 ) -> Result<SkillInstallOutcome> {
-    let guard = lock_ledger(&req.ledger_dir).await?;
-    let req = req.clone();
-    // The network half stays on the async runtime; the filesystem work blocks.
-    let extracted: Option<(Extracted, Option<String>)> = match &req.source {
-        SkillInstallSource::GitHub {
-            repo,
-            path,
-            reference,
-        } => {
-            let (url, inline_path, _reference) =
-                github_archive_url(repo, path.as_deref(), reference.as_deref())?;
-            let bytes = download_github_archive(&url).await?;
-            let ledger_dir = req.ledger_dir.clone();
-            // With a folder of the repository to pick, the skill need not be the whole archive.
-            let require_skill_markdown = inline_path.is_none();
-            let archive = ledger_dir
-                .join(EXTRACT_DIR)
-                .join(format!("{}.tar.gz", uuid::Uuid::new_v4()));
-            let extracted = tokio::task::spawn_blocking(move || -> Result<Extracted> {
-                std::fs::create_dir_all(archive.parent().unwrap())
-                    .map_err(|error| storage("skill-package-extract", error))?;
-                std::fs::write(&archive, &bytes)
-                    .map_err(|error| storage("skill-package-extract", error))?;
-                let extracted = extract_archive(&archive, &ledger_dir, require_skill_markdown)?;
-                let _ = std::fs::remove_file(&archive);
-                Ok(extracted)
-            })
-            .await
-            .map_err(|error| storage("skill-install-failed", error))??;
-            Some((
-                extracted,
-                inline_path.filter(|path: &String| !path.is_empty()),
-            ))
+    let mut req = req.clone();
+    // Legacy single-package clients use the same exact-directory fetch as
+    // the library. Never hold the writer lock across GitHub requests.
+    let staged = match &req.source {
+        SkillInstallSource::GitHub { .. } => {
+            let item = sources::resolve_updates(vec![req.source.clone()])
+                .await
+                .into_iter()
+                .next()
+                .expect("one result per source")?;
+            let temp = tempfile::tempdir().map_err(|e| storage("skill-package-extract", e))?;
+            let path = temp.path().join(&item.name);
+            sources::fetch(&item, &path).await?;
+            req.source = item.source;
+            Some((temp, path))
         }
-        SkillInstallSource::Archive { path } => {
-            let (archive, ledger_dir) = (path.clone(), req.ledger_dir.clone());
-            let extracted =
-                tokio::task::spawn_blocking(move || extract_archive(&archive, &ledger_dir, true))
-                    .await
-                    .map_err(|error| storage("skill-install-failed", error))??;
-            Some((extracted, None))
-        }
-        SkillInstallSource::LocalDir { .. } | SkillInstallSource::System { .. } => None,
         SkillInstallSource::Adopted { .. } => {
             return Err(invalid(
                 "skill-install-source",
                 "Use the skill adoption endpoint.",
             ));
         }
+        _ => None,
     };
+    let guard = lock_ledger(&req.ledger_dir).await?;
     tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        install_sync(&req, resolution, extracted)
+        install_sync(&req, resolution, staged)
     })
     .await
     .map_err(|error| storage("skill-install-failed", error))?
@@ -1335,8 +1362,19 @@ pub async fn install_skill_resolving(
 /// digest, or a staging tree or backup by its staging name.
 fn undo_steps(steps: &[JournalStep], canonical_path: &Path) -> Vec<PathBuf> {
     let mut removed = Vec::new();
+    // Recovery itself can be interrupted after restoring an original. It may
+    // have the same digest or link target as the placement we just undid.
+    let restored: std::collections::BTreeSet<_> = steps
+        .iter()
+        .filter_map(JournalStep::displacement)
+        .filter_map(|(from, backup)| {
+            matches!(inspect_path(backup), PathState::Missing).then_some(from)
+        })
+        .collect();
     for step in steps.iter().rev() {
         match step {
+            JournalStep::Placed { path, .. } | JournalStep::RestoredLink { path, .. }
+                if restored.contains(path.as_path()) => {}
             JournalStep::Placed { path, mode, digest } => match mode {
                 PlacementMode::Symlink => {
                     if links_to(path, canonical_path) && std::fs::remove_file(path).is_ok() {
@@ -1351,26 +1389,18 @@ fn undo_steps(steps: &[JournalStep], canonical_path: &Path) -> Vec<PathBuf> {
             },
             // Nothing can bring a removed link back.
             JournalStep::RemovedLink { .. } => {}
-            JournalStep::AdoptedSource { from, backup } => {
+            JournalStep::RestoredLink { path, target } => {
+                if std::fs::read_link(path).is_ok_and(|current| current == *target)
+                    && remove_tree(path).is_ok()
+                {
+                    removed.push(path.clone());
+                }
+            }
+            JournalStep::AdoptedSource { from, backup }
+            | JournalStep::Displaced { from, backup } => {
                 if matches!(inspect_path(from), PathState::Missing)
                     && std::fs::rename(backup, from).is_ok()
                 {
-                    removed.push(backup.clone());
-                } else if matches!(inspect_path(backup), PathState::Present(_)) {
-                    tracing::warn!(
-                        target: "acp::skills",
-                        original = %from.display(),
-                        backup = %backup.display(),
-                        "The original skill could not be restored and remains in its backup"
-                    );
-                }
-            }
-            JournalStep::Displaced { from, backup } => {
-                if matches!(inspect_path(from), PathState::Missing) {
-                    if std::fs::rename(backup, from).is_ok() {
-                        removed.push(backup.clone());
-                    }
-                } else if is_ours_to_remove(backup) && remove_tree(backup).is_ok() {
                     removed.push(backup.clone());
                 }
             }
@@ -1394,7 +1424,7 @@ fn finalize_steps(journal: &Journal) -> Vec<PathBuf> {
             JournalStep::Displaced { backup, .. } | JournalStep::AdoptedSource { backup, .. } => {
                 Some(backup)
             }
-            JournalStep::Placed { .. } => None,
+            JournalStep::Placed { .. } | JournalStep::RestoredLink { .. } => None,
         };
         if let Some(leftover) = leftover
             && is_ours_to_remove(leftover)
@@ -1424,12 +1454,75 @@ fn journal_file(ledger_dir: &Path, id: &str) -> PathBuf {
     ledger_dir.join(JOURNAL_DIR).join(format!("{id}.json"))
 }
 
+fn ensure_recovered(ledger_dir: &Path, name: &str, identity: &str) -> Result<()> {
+    let entries = match std::fs::read_dir(ledger_dir.join(JOURNAL_DIR)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(storage("skill-install-journal", error)),
+    };
+    for entry in entries {
+        let path = entry
+            .map_err(|e| storage("skill-install-journal", e))?
+            .path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| storage("skill-install-journal", e))?;
+        let pending: Journal =
+            serde_json::from_slice(&bytes).map_err(|e| storage("skill-install-journal", e))?;
+        if pending.name == name && pending.destination_identity == identity {
+            return Err(AcpError::Conflict(format!(
+                "An interrupted change to {name} needs recovery before another change: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn write_journal(ledger_dir: &Path, journal: &Journal) -> Result<()> {
+    if journal.steps.is_empty() {
+        ensure_recovered(ledger_dir, &journal.name, &journal.destination_identity)?;
+    }
+    persist_journal(ledger_dir, journal)
+}
+
+fn persist_journal(ledger_dir: &Path, journal: &Journal) -> Result<()> {
     let mut payload = serde_json::to_string_pretty(journal)
         .map_err(|error| storage("skill-install-journal", error))?;
     payload.push('\n');
     write_file_atomic(&journal_file(ledger_dir, &journal.id), payload.as_bytes())
         .map_err(|error| storage("skill-install-journal", error))
+}
+
+fn settle_journal(ledger_dir: &Path, journal: &Journal, committed: bool) -> Result<Vec<PathBuf>> {
+    let removed = if committed {
+        finalize_steps(journal)
+    } else {
+        let removed = undo_steps(&journal.steps, &journal.canonical_path);
+        let mut pending = journal.clone();
+        pending.steps.retain(JournalStep::needs_restore);
+        if let Some((from, backup)) = pending.steps.first().and_then(JournalStep::displacement) {
+            // Retain only the unresolved moves. Replaying placement deletions
+            // on a later restart could erase the user's replacement files.
+            write_journal(ledger_dir, &pending)?;
+            return Err(AcpError::Conflict(format!(
+                "Could not restore {}. Its original is preserved at {}.",
+                from.display(),
+                backup.display()
+            )));
+        }
+        removed
+    };
+    std::fs::remove_file(journal_file(ledger_dir, &journal.id))
+        .map_err(|error| storage("skill-install-recovery", error))?;
+    Ok(removed)
+}
+
+fn finish_journal(ledger_dir: &Path, journal: &Journal, committed: bool) {
+    if let Err(error) = settle_journal(ledger_dir, journal, committed) {
+        tracing::warn!(target: "acp::skills", %error, "Skill transaction needs recovery");
+    }
 }
 
 /// Record one journal step on disk before the next thing moves.
@@ -1455,8 +1548,11 @@ fn place_private(
     let outcome = place_private_inner(req, dest, name, canonical_path, source, previous, journal);
     if let Err(reason) = &outcome {
         let undone = undo_steps(&journal.steps[mark..], canonical_path);
+        if journal.steps[mark..].iter().any(JournalStep::needs_restore) {
+            return Err("skill-install-rollback-pending".into());
+        }
         journal.steps.truncate(mark);
-        let _ = write_journal(&req.ledger_dir, journal);
+        let _ = persist_journal(&req.ledger_dir, journal);
         tracing::warn!(
             target: "acp::skills",
             "skill placement for {} not made ({reason}); rolled back {} step(s)",
@@ -1516,16 +1612,16 @@ fn place_private_inner(
                 return Err("skill-placement-conflict-unowned".to_string());
             }
             let backup = root.join(backup_name(name));
-            std::fs::rename(&path, &backup).map_err(|error| error.to_string())?;
             step(
                 &req.ledger_dir,
                 journal,
                 JournalStep::Displaced {
                     from: path.clone(),
-                    backup,
+                    backup: backup.clone(),
                 },
             )
             .map_err(|error| error.to_string())?;
+            std::fs::rename(&path, &backup).map_err(|error| error.to_string())?;
         }
         PathState::Present(_) => return Err("skill-placement-conflict-unowned".to_string()),
         PathState::Unreadable => return Err("skill-placement-conflict-unreadable".to_string()),
@@ -1543,8 +1639,6 @@ fn place_private_inner(
             },
         )
         .map_err(|error| error.to_string())?;
-        std::fs::rename(&staged, &path).map_err(|error| error.to_string())?;
-        journal.steps.pop();
         step(
             &req.ledger_dir,
             journal,
@@ -1555,6 +1649,7 @@ fn place_private_inner(
             },
         )
         .map_err(|error| error.to_string())?;
+        std::fs::rename(&staged, &path).map_err(|error| error.to_string())?;
         Ok(RecordedPlacement {
             provider: dest.provider.to_string(),
             root_path: root.clone(),
@@ -1589,8 +1684,6 @@ struct Placed {
     recorded: Vec<RecordedPlacement>,
     skipped: Vec<SkillPlacementSkip>,
     rolled_back: Vec<String>,
-    /// Trees displaced by this install, to remove once the ledger is written.
-    backups: Vec<PathBuf>,
 }
 
 /// Stage the skill beside the canonical root, publish it by rename, and
@@ -1612,7 +1705,6 @@ fn install_transaction(
         recorded: Vec::new(),
         skipped: Vec::new(),
         rolled_back: Vec::new(),
-        backups: Vec::new(),
     };
     std::fs::create_dir_all(canonical_root)
         .map_err(|error| storage("skill-install-stage", error))?;
@@ -1631,7 +1723,6 @@ fn install_transaction(
                 )?;
                 std::fs::rename(canonical_path, &backup)
                     .map_err(|error| storage("skill-install-stage", error))?;
-                placed.backups.push(backup);
             }
             // A link or file at the canonical path was refused unless discarding was allowed.
             PathState::Present(_) => {
@@ -1706,6 +1797,9 @@ fn install_transaction(
             journal,
         ) {
             Ok(recorded) => placed.recorded.push(recorded),
+            Err(reason) if reason == "skill-install-rollback-pending" => {
+                return Err(AcpError::Conflict(reason));
+            }
             Err(reason) => {
                 if reason.starts_with("skill-placement-conflict") {
                     placed.skipped.push(SkillPlacementSkip {
@@ -1734,7 +1828,7 @@ fn stage_system_markdown(ledger_dir: &Path, markdown: &str) -> Result<tempfile::
 fn install_sync(
     req: &InstallSkillRequest,
     resolution: ConflictResolution,
-    extracted: Option<(Extracted, Option<String>)>,
+    staged: Option<(tempfile::TempDir, PathBuf)>,
 ) -> Result<SkillInstallOutcome> {
     let scope_root = req.scope.root(&req.home);
     if !scope_root.is_absolute() {
@@ -1766,17 +1860,26 @@ fn install_sync(
         }
         _ => None,
     };
-    let source_dir: PathBuf = match (&req.source, &extracted) {
-        (SkillInstallSource::LocalDir { path }, _) => {
+    let archive;
+    let source_dir = match &req.source {
+        SkillInstallSource::LocalDir { path } => {
             check_folder_paths(path)?;
             path.clone()
         }
-        (SkillInstallSource::System { .. }, _) => embedded.as_ref().unwrap().path().to_path_buf(),
-        (_, Some((extracted, sub))) => select_skill_folder(extracted, sub.as_deref())?,
-        _ => {
+        SkillInstallSource::System { .. } => embedded.as_ref().unwrap().path().to_path_buf(),
+        SkillInstallSource::Archive { path } => {
+            archive = extract_archive(path, &req.ledger_dir, true)?;
+            select_skill_folder(&archive, None)?
+        }
+        SkillInstallSource::GitHub { .. } => staged
+            .as_ref()
+            .ok_or_else(|| invalid("skill-install-ingress-invalid", "Missing staged skill"))?
+            .1
+            .clone(),
+        SkillInstallSource::Adopted { .. } => {
             return Err(invalid(
-                "skill-install-ingress-invalid",
-                "the archive was not extracted",
+                "skill-install-source",
+                "Use the skill adoption endpoint.",
             ));
         }
     };
@@ -1809,6 +1912,11 @@ fn install_sync(
         .iter()
         .position(|install| install.name == name && install.destination_identity == identity);
     let previous = existing.map(|index| ledger.installs[index].clone());
+    if req.scope.is_global() && ledger.library.contains_key(&name) {
+        return Err(AcpError::Conflict(
+            "Manage this installation from the skill library.".into(),
+        ));
+    }
     if previous
         .as_ref()
         .is_some_and(|record| matches!(record.source, SkillInstallSource::Adopted { .. }))
@@ -1818,6 +1926,12 @@ fn install_sync(
         ));
     }
     let system = matches!(&req.source, SkillInstallSource::System { .. });
+    if !system && req.scope.is_global() && super::system::SYSTEM_SKILLS.iter().any(|s| s.id == name)
+    {
+        return Err(AcpError::Conflict(
+            "This name is reserved for a system skill.".into(),
+        ));
+    }
     if previous
         .as_ref()
         .is_some_and(|record| record.scope.is_global() != req.scope.is_global())
@@ -1888,8 +2002,7 @@ fn install_sync(
         Ok(placed) => placed,
         Err(error) => {
             // Nothing is left half-installed: every step the journal has goes back.
-            undo_steps(&journal.steps, &canonical_path);
-            let _ = std::fs::remove_file(journal_file(&req.ledger_dir, &journal.id));
+            finish_journal(&req.ledger_dir, &journal, false);
             return Err(error);
         }
     };
@@ -1919,19 +2032,10 @@ fn install_sync(
         Some(index) => ledger.installs[index] = record,
         None => ledger.installs.push(record),
     }
-    write_ledger(&req.ledger_dir, &ledger)?;
-    let _ = std::fs::remove_file(journal_file(&req.ledger_dir, &journal.id));
+    let result = write_ledger(&req.ledger_dir, &ledger);
+    finish_journal(&req.ledger_dir, &journal, result.is_ok());
+    result?;
     let _ = std::fs::remove_dir(req.ledger_dir.join(JOURNAL_DIR));
-    for backup in &placed.backups {
-        if is_ours_to_remove(backup)
-            && let Err(error) = remove_tree(backup)
-        {
-            tracing::warn!(
-                target: "acp::skills",
-                "displaced skill could not be removed; preserving it: {error}"
-            );
-        }
-    }
     Ok(SkillInstallOutcome {
         name,
         canonical_path,
@@ -1998,6 +2102,12 @@ fn uninstall_sync(
         .position(|install| install.name == name && install.scope == *scope)
         .ok_or_else(|| AcpError::NotFound(format!("skill-remove-not-installed: {name}")))?;
     let record = ledger.installs[index].clone();
+    ensure_recovered(ledger_dir, name, &record.destination_identity)?;
+    if scope.is_global() && ledger.library.contains_key(name) {
+        return Err(AcpError::Conflict(
+            "Remove this installation from the skill library.".into(),
+        ));
+    }
     if matches!(record.source, SkillInstallSource::System { .. }) {
         return Err(AcpError::Conflict(
             "Manage bundled skills from the system skill settings.".into(),
@@ -2098,8 +2208,8 @@ fn uninstall_sync(
     Ok(removed)
 }
 
-/// Sweep every root the ledger or a journal names for staging trees and
-/// backups of a skill, which only this module makes.
+/// Sweep staging trees only. A displaced original without a readable
+/// journal may be the last copy of a user's files.
 fn sweep_staging(
     roots: impl IntoIterator<Item = PathBuf>,
     names: &std::collections::BTreeSet<String>,
@@ -2112,12 +2222,13 @@ fn sweep_staging(
         };
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !is_skill_staging_entry_name(&name)
+            if !name.starts_with('.')
+                || !(name.contains(".autonomics-stage-") || name.contains(".orca-stage-"))
                 || entry.file_type().is_ok_and(|kind| kind.is_symlink())
             {
                 continue;
             }
-            // `.<skill>.autonomics-…`: a staging tree or backup of a skill this ledger knows.
+            // `.<skill>.autonomics-stage-…`: a staging tree of a skill this ledger knows.
             let skill = names
                 .iter()
                 .any(|skill| name.starts_with(&format!(".{skill}.")))
@@ -2134,10 +2245,11 @@ fn sweep_staging(
 /// (call it at startup): every journal still on disk is undone — its staged
 /// trees removed, displaced trees put back, placements it made removed —
 /// unless the ledger already records its install, in which case it is
-/// completed instead; then the staging trees and backups left in the roots
+/// completed instead; then the staging trees left in the roots
 /// the ledger names are swept away, and so is the extraction scratch.
 /// Answers the paths removed.
 pub fn recover_stale_staging(ledger_dir: &Path) -> Result<Vec<PathBuf>> {
+    let _file = lock_ledger_file(ledger_dir)?;
     let mut removed = Vec::new();
     let journal_dir = ledger_dir.join(JOURNAL_DIR);
     let mut files: Vec<PathBuf> = std::fs::read_dir(&journal_dir)
@@ -2154,39 +2266,42 @@ pub fn recover_stale_staging(ledger_dir: &Path) -> Result<Vec<PathBuf>> {
     let ledger = read_ledger(ledger_dir)?;
     let mut roots = std::collections::BTreeSet::new();
     let mut names = std::collections::BTreeSet::new();
+    let mut conflict = None;
     for file in &files {
         let journal: Journal = match std::fs::read(file)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<Journal>(&bytes).ok())
         {
-            Some(journal) => journal,
-            None => {
+            Some(journal) if journal_file(ledger_dir, &journal.id) == *file => journal,
+            _ => {
                 // Unreadable: nothing in it can be trusted to undo, so only the file goes.
                 std::fs::remove_file(file)
                     .map_err(|error| storage("skill-install-recovery", error))?;
                 continue;
             }
         };
-        let committed = ledger
-            .installs
-            .iter()
-            .any(|install| install.operation_id == journal.id)
+        let committed = ledger.receipts.contains_key(&journal.id)
+            || ledger
+                .installs
+                .iter()
+                .any(|install| install.operation_id == journal.id)
             || ledger
                 .system_skills
                 .values()
                 .flat_map(|skills| skills.values())
                 .chain(ledger.global_system_skills.values())
                 .any(|state| state.revision.as_deref() == Some(journal.id.as_str()));
-        if committed {
-            removed.extend(finalize_steps(&journal));
-        } else {
-            removed.extend(undo_steps(&journal.steps, &journal.canonical_path));
+        match settle_journal(ledger_dir, &journal, committed) {
+            Ok(paths) => removed.extend(paths),
+            Err(error) => {
+                tracing::warn!(target: "acp::skills", %error, "Skill recovery incomplete");
+                conflict = Some(error);
+            }
         }
         names.insert(journal.name.clone());
         if let Some(root) = journal.canonical_path.parent() {
             roots.insert(root.to_path_buf());
         }
-        std::fs::remove_file(file).map_err(|error| storage("skill-install-recovery", error))?;
     }
     for install in &ledger.installs {
         names.insert(install.name.clone());
@@ -2210,6 +2325,9 @@ pub fn recover_stale_staging(ledger_dir: &Path) -> Result<Vec<PathBuf>> {
                 removed.push(entry.path());
             }
         }
+    }
+    if let Some(error) = conflict {
+        return Err(error);
     }
     Ok(removed)
 }
@@ -3683,6 +3801,142 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    fn recovery_fixture(fixture: &Fixture) -> (Journal, PathBuf) {
+        let root = fixture.home().join(".agents/skills");
+        let backup = root.join(backup_name("notes"));
+        let canonical_path = root.join("notes");
+        let journal = Journal {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "notes".into(),
+            destination_identity: SkillScope::Global.identity(&fixture.home()),
+            canonical_path: canonical_path.clone(),
+            started_at: 0,
+            steps: vec![JournalStep::Displaced {
+                from: canonical_path,
+                backup: backup.clone(),
+            }],
+        };
+        (journal, backup)
+    }
+
+    #[test]
+    fn rollback_keeps_both_trees_and_blocks_only_the_conflicted_install() {
+        let fixture = Fixture::new();
+        let ledger = fixture.ledger();
+        let (mut journal, backup) = recovery_fixture(&fixture);
+        let path = journal.canonical_path.clone();
+        write(&backup.join("SKILL.md"), "original edits");
+        write(&path.join("SKILL.md"), "someone else's file");
+        let staged = path.with_file_name(stage_name(&journal.name));
+        write(&staged.join("SKILL.md"), "discard");
+        journal.steps.push(JournalStep::Staged {
+            path: staged.clone(),
+        });
+        write_journal(&ledger, &journal).unwrap();
+
+        finish_journal(&ledger, &journal, false);
+        assert!(!staged.exists());
+        let file = journal_file(&ledger, &journal.id);
+        let pending: Journal = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(pending.steps, journal.steps[..1]);
+        assert!(matches!(
+            recover_stale_staging(&ledger),
+            Err(AcpError::Conflict(_))
+        ));
+        let read = |root: &Path| std::fs::read_to_string(root.join("SKILL.md")).unwrap();
+        assert_eq!(read(&path), "someone else's file");
+        assert_eq!(read(&backup), "original edits");
+        let mut next = journal.clone();
+        next.steps.clear();
+        assert!(matches!(
+            write_journal(&ledger, &next),
+            Err(AcpError::Conflict(_))
+        ));
+        next.name = "other".into();
+        next.id = uuid::Uuid::new_v4().to_string();
+        write_journal(&ledger, &next).unwrap();
+        finish_journal(&ledger, &next, false);
+
+        std::fs::rename(&path, path.with_file_name("saved")).unwrap();
+        recover_stale_staging(&ledger).unwrap();
+        assert_eq!(read(&path), "original edits");
+        assert!(!file.exists());
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn interrupted_rollback_does_not_erase_a_restored_identical_tree() {
+        let fixture = Fixture::new();
+        let (mut journal, backup) = recovery_fixture(&fixture);
+        let path = journal.canonical_path.clone();
+        make_skill(&path, "notes", "original");
+        let digest = digest_tree(&path, false, &SKILL_TREE_LIMITS)
+            .unwrap()
+            .digest;
+        journal.steps.push(JournalStep::Placed {
+            path: path.clone(),
+            mode: PlacementMode::Canonical,
+            digest: Some(digest.clone()),
+        });
+        // Simulate interruption after restoring the backup but before deleting the journal.
+        assert!(!backup.exists());
+        write_journal(&fixture.ledger(), &journal).unwrap();
+        recover_stale_staging(&fixture.ledger()).unwrap();
+        assert!(tree_is(&path, Some(&digest)));
+    }
+
+    #[tokio::test]
+    async fn interrupted_uninstall_restores_before_commit_and_cleans_after_the_receipt() {
+        let fixture = Fixture::new();
+        let ledger_dir = fixture.ledger();
+        let source = make_skill(&fixture.base.path().join("src/notes"), "notes", "original");
+        let mut request = fixture.request(
+            SkillInstallSource::LocalDir { path: source },
+            &["claude-code"],
+        );
+        request.copies = true;
+        install_skill(&request).await.unwrap();
+        let manager = managed::SkillManagement {
+            home: fixture.home(),
+            root: fixture.base.path().join("library"),
+            ledger_dir: ledger_dir.clone(),
+            provider_roots: BTreeMap::new(),
+            harnesses: BTreeMap::new(),
+        };
+        let mut ledger = read_ledger(&ledger_dir).unwrap();
+        let record = ledger.installs[0].clone();
+        let copy = &record.placements[0].skill_path;
+        for committed in [false, true] {
+            let (mut journal, _) = recovery_fixture(&fixture);
+            journal.steps.clear();
+            write_journal(&ledger_dir, &journal).unwrap();
+            let backup = manager
+                .back_up(&record.canonical_path, &mut journal)
+                .unwrap();
+            let backup_copy = manager.back_up(copy, &mut journal).unwrap();
+            if committed {
+                ledger.installs.clear();
+                ledger
+                    .receipts
+                    .insert(journal.id.clone(), journal.name.clone());
+                write_ledger(&ledger_dir, &ledger).unwrap();
+            }
+            // The process stopped before the usual transaction cleanup.
+            recover_stale_staging(&ledger_dir).unwrap();
+            assert!(!backup.exists());
+            assert!(!backup_copy.exists());
+            assert!(!journal_file(&ledger_dir, &journal.id).exists());
+            assert_eq!(list_installed(&ledger_dir).unwrap().is_empty(), committed);
+            for path in [&record.canonical_path, copy] {
+                if committed {
+                    assert!(!path.exists());
+                } else {
+                    assert!(tree_is(path, Some(&record.digest)));
+                }
+            }
+        }
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, CheckCircle2, Eye, Folder, FolderInput, Link2, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, Eye, Folder, FolderInput, Link2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,8 +14,7 @@ import type { SkillManagementPreview, SkillManagementRequest, SkillProviderView 
 
 export type ManagedSkillSelection = {
   name: string;
-  target: SkillManagementRequest["target"];
-  installedProviders?: string[];
+  target: Extract<SkillManagementRequest["target"], { kind: "discovered" }>;
 };
 
 export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied }: {
@@ -32,13 +31,9 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<"preview" | "apply" | null>(null);
   const pending = pendingAction !== null;
-  const adopting = selection.target.kind === "discovered";
   const request = { target: selection.target, providers: selectedProviders };
-  const installedSet = new Set(selection.installedProviders ?? []);
-  const installedProviders = providers.filter(provider => installedSet.has(provider.id));
-  const availableProviders = providers.filter(provider => !installedSet.has(provider.id));
   const providerDisplayNames = new Map(providers.map(provider => [provider.id, provider.display_name]));
-  const availableIds = availableProviders.map(provider => provider.id);
+  const availableIds = providers.map(provider => provider.id);
   const selectedAvailableCount = selectedProviders.filter(id => availableIds.includes(id)).length;
   const allAvailableSelected = availableIds.length > 0 && selectedAvailableCount === availableIds.length;
 
@@ -91,34 +86,20 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
         <DialogHeader className="border-b border-border/60 pb-3">
           <div className="flex items-center gap-2.5 pr-6">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/50 text-foreground dark:bg-secondary/80">
-              {adopting ? <FolderInput className="size-4" aria-hidden="true" /> : <Link2 className="size-4" aria-hidden="true" />}
+              <FolderInput className="size-4" aria-hidden="true" />
             </span>
             <div className="min-w-0 space-y-0.5">
               <DialogTitle className="truncate text-sm font-semibold">
-                {t(adopting ? "skills.adoption.title" : "skills.adoption.linksTitle", { name: selection.name })}
+                {t("skills.adoption.title", { name: selection.name })}
               </DialogTitle>
               <DialogDescription className="text-xs">
-                {t(adopting ? "skills.adoption.description" : "skills.adoption.linksDescription")}
+                {t("skills.adoption.description")}
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
-        {!adopting && installedProviders.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/60 bg-muted/35 px-3 py-2 text-xs dark:bg-background/45">
-            <span className="mr-1 text-[11px] font-medium text-muted-foreground">
-              {t("skills.table.visibleTo")}
-            </span>
-            {installedProviders.map(provider => (
-              <Badge key={provider.id} variant="secondary" className="gap-1.5 px-2 py-0.5 text-[11px] font-normal">
-                <AcpAgentIcon preset={provider.id} name={provider.display_name} variant="inline" size={12} />
-                {provider.display_name}
-              </Badge>
-            ))}
-          </div>
-        )}
-
-        {availableProviders.length > 0 && (
+        {providers.length > 0 && (
           <FieldSet disabled={pending} className="gap-0 overflow-hidden rounded-xl border border-border/70 bg-muted/20 dark:bg-background/35">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
               <div className="flex items-center gap-2">
@@ -126,7 +107,7 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
                   {t("skills.adoption.targets")}
                 </FieldLegend>
                 <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px] font-medium">
-                  {selectedAvailableCount}/{availableProviders.length}
+                  {selectedAvailableCount}/{providers.length}
                 </Badge>
               </div>
               <div className="inline-flex items-center gap-2">
@@ -148,7 +129,7 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
 
             <div className="p-3">
               <FieldGroup className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-0.5 pb-0.5 sm:grid-cols-2">
-                {availableProviders.map((provider, index) => {
+                {providers.map((provider, index) => {
                   const checked = selectedProviders.includes(provider.id);
                   const checkboxId = `${idPrefix}-provider-${index}`;
                   return (
@@ -178,13 +159,6 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
               </FieldGroup>
             </div>
           </FieldSet>
-        )}
-
-        {!adopting && availableProviders.length === 0 && (
-          <div className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3.5 py-5 text-xs text-muted-foreground">
-            <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
-            <span>{t("skills.adoption.allLinked")}</span>
-          </div>
         )}
 
         {error && (
@@ -269,7 +243,7 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
             type="button"
             size="sm"
             variant={preview ? "outline" : "default"}
-            disabled={pending || (!adopting && selectedProviders.length === 0)}
+            disabled={pending}
             onClick={() => void previewChange()}
           >
             {pendingAction === "preview"
@@ -287,7 +261,7 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
               {pendingAction === "apply"
                 ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                 : <Check className="size-3.5" aria-hidden="true" />}
-              {t(adopting ? "skills.adoption.adopt" : "skills.adoption.addLinks")}
+              {t("skills.adoption.adopt")}
             </Button>
           )}
         </DialogFooter>

@@ -109,6 +109,7 @@ try {
   let notes = "\uFEFFfirst\r\nsecond\r\n";
   const calls = [];
   const created = [];
+  let launchedSession;
   let imagePrompt;
   let historyReads = 0;
 
@@ -167,16 +168,26 @@ try {
         ],
       } });
     }
+    if (launchedSession && path === `/acp/sessions/${launchedSession.id}` && method === 'GET') {
+      return route.fulfill({ json: launchedSession });
+    }
     if (path === '/acp/sessions' && method === 'POST') {
       const body = req.postDataJSON();
       calls.push({ method, path, body });
-      return route.fulfill({ status: 201, json: {
-        ...summary('s-new', 'Fresh run', { workspace_id: body.workspace_id ?? null, cwd: '/data/workspaces/QC-report' }),
+      const boundWorkspace = workspaces.find((item) => item.id === body.workspace_id);
+      const session = summary('s-new', 'Fresh run', {
+        workspace_id: boundWorkspace?.id ?? null,
+        cwd: boundWorkspace?.root_path ?? body.cwd ?? '/tmp/loose',
+      });
+      sessions.push(session);
+      launchedSession = {
+        ...session,
         events: [], agent_info: { name: 'mock-acp', version: '1.0' },
         capabilities: { load_session: false, resume_session: false, close_session: true, fork_session: false, additional_directories: false, prompt_image: false, prompt_embedded_context: false, mcp_http: false, mcp_sse: false },
         modes: null, models: null, usage: null,
         pending_permissions: [], stderr: [],
-      } });
+      };
+      return route.fulfill({ status: 201, json: launchedSession });
     }
     if (path === '/acp/host-directories' && method === 'GET') {
       const dir = url.searchParams.get('path') || '/home/me';
@@ -881,12 +892,16 @@ try {
   assert.equal(create.body.workspace_id, 'ws-2', 'the session goes into the workspace the "+" sits on');
   assert.equal(create.body.cwd, undefined, 'a session in a workspace sends no cwd of its own');
   assert.equal(create.body.permission_mode, 'ask', 'the harness default applies');
+  assert.equal(create.body.mcp_access, undefined, 'the gateway resolves inherited MCP access');
   assert.equal(create.body.auto_start, true);
   assert.equal(await page.locator('[data-acp-launch-dialog]').count(), 0, 'no full form on the quick path');
 
   // The header "+" runs in the active session's workspace; the full form stays reachable from it.
-  // Opening the session hid the drawer; the sidebar comes back from the rail.
-  if (await workspacesTab.count() === 0) await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
+  // Reopen the session's drawer while keeping the session tab active.
+  const freshSession = page.locator('[data-acp-session="s-new"]');
+  await freshSession.waitFor();
+  const sidebarToggle = freshSession.getByRole('button', { name: 'Toggle side bar', exact: true });
+  if (await sidebarToggle.getAttribute('aria-pressed') !== 'true') await sidebarToggle.click();
   const headerTrigger = page.getByRole('button', { name: 'New ACP session', exact: true });
   await headerTrigger.click();
   const headerMenu = page.locator('[data-acp-harness-picker="ws-2"]:visible');

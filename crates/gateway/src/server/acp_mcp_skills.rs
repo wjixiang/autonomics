@@ -9,6 +9,10 @@ use acp::mcp::types::{
     DiscoveredMcpServer, McpFileAgent, McpHostList, McpProbeReport, McpServerDetails,
     McpServerInput, McpServerView, McpSignInProgress, McpWorkspaces, SessionMcpView,
 };
+use acp::skills::install::library::{
+    ApplyRequest, ApplyResult, InventoryItem, PreviewRequest, PreviewResult, ResolveRequest,
+    ResolveResult,
+};
 use acp::skills::install::managed::{
     BulkSkillAdoptionItem, BulkSkillAdoptionPreview, BulkSkillAdoptionResult,
     SkillManagementPreview, SkillManagementRequest,
@@ -84,6 +88,10 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/skills", get(scan_skills))
         .route("/acp/skills/providers", get(list_skill_providers))
         .route("/acp/skills/installed", get(list_installed_skills))
+        .route("/acp/skills/inventory", get(skill_inventory))
+        .route("/acp/skills/resolve", post(resolve_skills))
+        .route("/acp/skills/preview", post(preview_skill_changes))
+        .route("/acp/skills/apply", post(apply_skill_changes))
         .route("/acp/skills/install", post(install_skill))
         .route(
             "/acp/skills/managed/preview",
@@ -610,6 +618,72 @@ async fn get_session_commands(
 }
 
 // ── Skills Handlers ──────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+pub(crate) struct InventoryQuery {
+    name: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/acp/skills/inventory", tag = "acp",
+    params(("name" = Option<String>, Query, description = "Include the manifest, files and local changes for this skill")),
+    responses((status = 200, description = "Global installations and their current health", body = [InventoryItem])))]
+pub(crate) async fn skill_inventory(
+    State(state): State<GatewayState>,
+    Query(query): Query<InventoryQuery>,
+) -> GatewayResult<Json<Vec<InventoryItem>>> {
+    state
+        .acp
+        .skill_inventory(query.name)
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
+
+#[utoipa::path(post, path = "/api/v1/acp/skills/resolve", tag = "acp",
+    request_body = ResolveRequest,
+    responses((status = 200, description = "Source candidates or update checks", body = ResolveResult)))]
+pub(crate) async fn resolve_skills(
+    State(state): State<GatewayState>,
+    Json(request): Json<ResolveRequest>,
+) -> GatewayResult<Json<ResolveResult>> {
+    state
+        .acp
+        .resolve_skills(request)
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
+
+#[utoipa::path(post, path = "/api/v1/acp/skills/preview", tag = "acp",
+    request_body = PreviewRequest,
+    responses((status = 200, description = "Staged changes, affected paths and conflicts", body = PreviewResult)))]
+pub(crate) async fn preview_skill_changes(
+    State(state): State<GatewayState>,
+    Json(request): Json<PreviewRequest>,
+) -> GatewayResult<Json<PreviewResult>> {
+    state
+        .acp
+        .preview_skill_changes(request)
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
+
+#[utoipa::path(post, path = "/api/v1/acp/skills/apply", tag = "acp",
+    request_body = ApplyRequest,
+    responses((status = 200, description = "Per-skill results", body = ApplyResult),
+              (status = 409, description = "Plan expired or stale")))]
+pub(crate) async fn apply_skill_changes(
+    State(state): State<GatewayState>,
+    Json(request): Json<ApplyRequest>,
+) -> GatewayResult<Json<ApplyResult>> {
+    state
+        .acp
+        .apply_skill_changes(request)
+        .await
+        .map(Json)
+        .map_err(map_err)
+}
 
 async fn scan_skills(
     State(state): State<GatewayState>,

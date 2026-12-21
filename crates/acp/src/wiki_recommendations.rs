@@ -6,13 +6,84 @@ use serde_json::{Value, json};
 
 use crate::mcp::relay::{BUILTIN_RESEARCH, Relay, RelayRequest, RelayTarget};
 
+/// Follow-ups can omit the subject even though it was named a few turns ago.
+pub(crate) fn is_follow_up(task: &str) -> bool {
+    let task = task.trim().to_ascii_lowercase();
+    task.chars().count() <= 100
+        && [
+            "当前",
+            "目前",
+            "刚才",
+            "上面",
+            "这个",
+            "这项",
+            "继续",
+            "how is",
+            "what about",
+            "any update",
+            "continue",
+        ]
+        .iter()
+        .any(|prefix| task.starts_with(prefix))
+}
+
+pub(crate) fn contextual_query(task: &str, history: &[String]) -> String {
+    let mut fallback = None;
+    for prompt in history {
+        let topic = crate::skills::routing::task_text(prompt).trim();
+        if is_follow_up(topic) || topic.chars().count() < 8 || topic.starts_with(['/', '$']) {
+            continue;
+        }
+        fallback.get_or_insert(topic);
+        if let Some(identifiers) = mixed_language_identifiers(topic) {
+            return identifiers;
+        }
+    }
+    fallback.map_or_else(
+        || task.to_owned(),
+        |topic| topic.chars().take(256).collect(),
+    )
+}
+
+fn mixed_language_identifiers(text: &str) -> Option<String> {
+    if !text
+        .chars()
+        .any(|ch| ('\u{3400}'..='\u{9fff}').contains(&ch))
+    {
+        return None;
+    }
+    let mut identifiers = Vec::new();
+    for term in text.split(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '-' | '_' | '.'))
+    {
+        let term = term.trim_matches('.');
+        let lower = term.to_ascii_lowercase();
+        if term.len() >= 4
+            && term.bytes().filter(u8::is_ascii_alphabetic).count() >= 3
+            && !matches!(
+                lower.as_str(),
+                "wiki" | "wiki_get" | "wiki_search" | "research" | "skill" | "skills"
+            )
+            && !identifiers
+                .iter()
+                .any(|previous: &&str| previous.eq_ignore_ascii_case(term))
+        {
+            identifiers.push(term);
+            if identifiers.len() == 6 {
+                break;
+            }
+        }
+    }
+    (!identifiers.is_empty()).then(|| identifiers.join(" "))
+}
+
 pub(crate) async fn recommend(
     relay: &Relay,
     session_id: &str,
     task: &str,
+    query: &str,
 ) -> Option<Recommendations> {
-    let query: String = task.trim().chars().take(512).collect();
-    let normalized = query.to_ascii_lowercase();
+    let query: String = query.trim().chars().take(512).collect();
+    let normalized = task.to_ascii_lowercase();
     if query.chars().filter(|c| c.is_alphanumeric()).count() < 3
         || [
             "不要查 wiki",
@@ -29,28 +100,38 @@ pub(crate) async fn recommend(
         return None;
     }
 
-    tokio::time::timeout(Duration::from_millis(500), async {
-        let mut request =
-            RelayRequest::new("POST", RelayTarget::Builtin(BUILTIN_RESEARCH.into()), false);
-        request.token = relay.grants.token_of(session_id).await;
-        request.body = Some(
-            serde_json::to_vec(&json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": "wiki_search", "arguments": {"query": query, "limit": 3}}
-            }))
-            .ok()?,
-        );
-        let reply = relay.handle(request).await;
-        if reply.status != 200 {
-            return None;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let token = relay.grants.token_of(session_id).await?;
+        if let Some(identifiers) = mixed_language_identifiers(&query)
+            && let Some(recommendations) = search(relay, &token, &identifiers).await
+        {
+            return Some(recommendations);
         }
-        parse_recommendations(&serde_json::from_slice(&reply.body).ok()?)
+        search(relay, &token, &query).await
     })
     .await
     .ok()
     .flatten()
+}
+
+async fn search(relay: &Relay, token: &str, query: &str) -> Option<Recommendations> {
+    let mut request =
+        RelayRequest::new("POST", RelayTarget::Builtin(BUILTIN_RESEARCH.into()), false);
+    request.token = Some(token.to_owned());
+    request.body = Some(
+        serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "wiki_search", "arguments": {"query": query, "limit": 3}}
+        }))
+        .ok()?,
+    );
+    let reply = relay.handle(request).await;
+    if reply.status != 200 {
+        return None;
+    }
+    parse_recommendations(&serde_json::from_slice(&reply.body).ok()?)
 }
 
 #[derive(Default)]
@@ -126,6 +207,29 @@ fn parse_recommendations(response: &Value) -> Option<Recommendations> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_language_lookup_extracts_the_topic_and_omits_tool_names() {
+        assert_eq!(
+            mixed_language_identifiers("请通过 Research MCP 的 wiki_get 介绍 Biomni。"),
+            Some("Biomni".into())
+        );
+        assert_eq!(mixed_language_identifiers("请介绍单细胞分析"), None);
+    }
+
+    #[test]
+    fn follow_up_uses_recent_user_topics_without_attached_text() {
+        let task = "当前跨系统的对比情况如何";
+        let history = [
+            "检查测试进度".to_owned(),
+            "把 Biomni 的 2400 秒超时改成 3600 秒重跑\n\n---\n用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\nprivate attachment".to_owned(),
+        ];
+        assert!(is_follow_up(task));
+        assert!(!is_follow_up("分析差异表达"));
+        let query = contextual_query(task, &history);
+        assert!(query.contains("Biomni"));
+        assert!(!query.contains("private attachment"));
+    }
 
     #[test]
     fn recommends_references_without_injecting_entry_content() {

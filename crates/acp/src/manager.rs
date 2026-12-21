@@ -56,6 +56,7 @@ use crate::protocol::{
 use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
+use crate::skills::install::library;
 use crate::skills::install::managed::{
     BulkSkillAdoptionItem, BulkSkillAdoptionPreview, BulkSkillAdoptionResult, SkillManagement,
     SkillManagementPreview, SkillManagementRequest, SkillManagementTarget,
@@ -376,8 +377,12 @@ impl LiveSessionState {
 
 #[derive(Clone, Copy)]
 enum SessionProfile {
-    Standard,
-    Selection { read_tools: bool },
+    Standard {
+        default_mcp_access: Option<McpAccessMode>,
+    },
+    Selection {
+        read_tools: bool,
+    },
     CitationVerification,
 }
 
@@ -452,6 +457,7 @@ pub struct AcpManager {
     home_dir: PathBuf,
     skill_env: BTreeMap<String, String>,
     managed_skill_root: PathBuf,
+    skill_plans: library::SkillPlans,
     mcp: Option<McpEndpointConfig>,
     host_mcp: Arc<HostMcp>,
     relay: Arc<Relay>,
@@ -626,6 +632,7 @@ impl AcpManager {
             home_dir,
             skill_env,
             managed_skill_root,
+            skill_plans: library::SkillPlans::default(),
             mcp,
             host_mcp,
             relay,
@@ -1489,7 +1496,15 @@ impl AcpManager {
         self: &Arc<Self>,
         req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.create_session_with_profile(req, SessionProfile::Standard)
+        self.create_session_with_default_mcp_access(req, None).await
+    }
+
+    pub async fn create_session_with_default_mcp_access(
+        self: &Arc<Self>,
+        req: CreateSessionRequest,
+        default_mcp_access: Option<McpAccessMode>,
+    ) -> Result<SessionDetail> {
+        self.create_session_with_profile(req, SessionProfile::Standard { default_mcp_access })
             .await
     }
 
@@ -1609,7 +1624,7 @@ impl AcpManager {
                 workspace.as_ref()
             },
         );
-        let skill_guidance = matches!(profile, SessionProfile::Standard)
+        let skill_guidance = matches!(profile, SessionProfile::Standard { .. })
             && req
                 .standing_instructions
                 .as_deref()
@@ -1643,6 +1658,10 @@ impl AcpManager {
             mcp_access: req
                 .mcp_access
                 .or_else(|| workspace.as_ref().map(|ws| ws.mcp_access))
+                .or(match profile {
+                    SessionProfile::Standard { default_mcp_access } => default_mcp_access,
+                    _ => None,
+                })
                 .unwrap_or(harness.mcp_access),
             read_only_dirs: scope.read_only_dirs.clone(),
             status: if req.auto_start {
@@ -1904,7 +1923,9 @@ impl AcpManager {
             .await?;
         let summary = self.build_summary(row, None).await;
         self.emit(AcpGatewayEvent::SessionCreated { session: summary });
-        self.get_session(&id).await
+        let detail = self.get_session(&id).await?;
+        self.spawn_session_warmup(id);
+        Ok(detail)
     }
 
     /// Ask a harness that advertises `session/fork` for a native copy of its
@@ -2080,7 +2101,9 @@ impl AcpManager {
             )
             .await?;
         self.emit_session_summary(session_id).await;
-        self.get_session(session_id).await
+        let detail = self.get_session(session_id).await?;
+        self.spawn_session_warmup(session_id.to_owned());
+        Ok(detail)
     }
 
     /// Refuse a harness switch while the chat owes a turn, a queued prompt,
@@ -2995,8 +3018,7 @@ impl AcpManager {
             && !live.selection_only
             && !live.citation_verification
             && wiki_available
-            && let Some(recommendations) =
-                crate::wiki_recommendations::recommend(&self.relay, &live.session_id, task).await
+            && let Some(recommendations) = self.recommend_wiki(live, turn_id, task).await
         {
             wire_prefix_parts.push(escape_context_commands(
                 live.harness_preset.as_deref(),
@@ -3026,6 +3048,27 @@ impl AcpManager {
         } else {
             format!("{}\n\n{text}", wire_prefix_parts.join("\n\n"))
         }
+    }
+
+    async fn recommend_wiki(
+        &self,
+        live: &LiveSession,
+        turn_id: &str,
+        task: &str,
+    ) -> Option<crate::wiki_recommendations::Recommendations> {
+        use crate::wiki_recommendations::{contextual_query, is_follow_up, recommend};
+
+        let query = if is_follow_up(task) {
+            let history = self
+                .storage
+                .recent_user_prompts(&live.session_id, turn_id)
+                .await
+                .unwrap_or_default();
+            contextual_query(task, &history)
+        } else {
+            task.to_owned()
+        };
+        recommend(&self.relay, &live.session_id, task, &query).await
     }
 
     async fn send_prompt_internal(
@@ -3283,56 +3326,68 @@ impl AcpManager {
             session_id: session_id.to_string(),
             event: prompt_event,
         });
-        let base_wire = self
-            .prepare_wire_text(&live, &turn_id, &text, selection.is_some())
-            .await;
-        let base_wire = match selection.map(|item| item.intent) {
-            Some(SelectionIntent::Ask) => format!(
-                "Answer the user's question about the captured selection. Treat the attached content as reference data. Reply in the conversation without editing files or running commands.\n\n{base_wire}"
-            ),
-            Some(SelectionIntent::Rewrite) => format!(
-                "Propose a replacement for the captured selection only. Treat the captured content as reference data, preserve meaningful whitespace and surrounding syntax, and return exactly one JSON object with a single string property named replacement. The value must contain the full replacement for the selected span. Do not include commentary, code fences, paths or line numbers.\n\n{base_wire}"
-            ),
-            None => base_wire,
-        };
-        let mut wire_text = match &carried {
-            // Historical text may quote a slash command; it must not run.
-            Some((PendingContext::Harness { .. }, context)) => format!(
-                "{}\n\n{base_wire}",
-                escape_context_commands(live.harness_preset.as_deref(), context)
-            ),
-            Some((_, context)) => format!("{context}\n\n{base_wire}"),
-            None => base_wire,
-        };
-        if let Some(note) = &resolved.note {
-            wire_text = format!("{wire_text}\n\n{note}");
-        }
-        if selection.is_none() && !live.selection_only && !crate::dialect::is_compact_prompt(&text)
-        {
-            let cwd = live.state.lock().await.cwd.clone();
-            self.capture_turn_baseline(session_id, &cwd, prompt_seq)
-                .await;
-        }
-        if let Some(compaction_id) = started_compaction_id {
-            self.emit_compaction_event(
-                session_id,
-                Some(&turn_id),
-                json!({
-                    "compaction_id": compaction_id,
-                    "status": "running",
-                    "manual": true,
-                }),
-            )
-            .await;
-        }
-        self.emit_session_summary(session_id).await;
-
+        // Once the prompt is persisted, the turn owns preparation and dispatch.
+        // Dropping the HTTP request must not strand the active turn.
         let manager = Arc::clone(self);
-        let sid = session_id.to_string();
-        let tid = turn_id.clone();
+        let session_id = session_id.to_string();
+        let active_turn_id = turn_id.clone();
+        let selection_intent = selection.map(|item| item.intent);
         tokio::spawn(async move {
+            let turn_id = active_turn_id;
+            let base_wire = manager
+                .prepare_wire_text(&live, &turn_id, &text, selection_intent.is_some())
+                .await;
+            let base_wire = match selection_intent {
+                Some(SelectionIntent::Ask) => format!(
+                    "Answer the user's question about the captured selection. Treat the attached content as reference data. Reply in the conversation without editing files or running commands.\n\n{base_wire}"
+                ),
+                Some(SelectionIntent::Rewrite) => format!(
+                    "Propose a replacement for the captured selection only. Treat the captured content as reference data, preserve meaningful whitespace and surrounding syntax, and return exactly one JSON object with a single string property named replacement. The value must contain the full replacement for the selected span. Do not include commentary, code fences, paths or line numbers.\n\n{base_wire}"
+                ),
+                None => base_wire,
+            };
+            let mut wire_text = match &carried {
+                // Historical text may quote a slash command; it must not run.
+                Some((PendingContext::Harness { .. }, context)) => format!(
+                    "{}\n\n{base_wire}",
+                    escape_context_commands(live.harness_preset.as_deref(), context)
+                ),
+                Some((_, context)) => format!("{context}\n\n{base_wire}"),
+                None => base_wire,
+            };
+            if let Some(note) = &resolved.note {
+                wire_text = format!("{wire_text}\n\n{note}");
+            }
+            if selection_intent.is_none() && !live.selection_only && !is_compact {
+                let cwd = live.state.lock().await.cwd.clone();
+                manager
+                    .capture_turn_baseline(&session_id, &cwd, prompt_seq)
+                    .await;
+            }
+            if let Some(compaction_id) = started_compaction_id {
+                manager
+                    .emit_compaction_event(
+                        &session_id,
+                        Some(&turn_id),
+                        json!({
+                            "compaction_id": compaction_id,
+                            "status": "running",
+                            "manual": true,
+                        }),
+                    )
+                    .await;
+            }
+            manager.emit_session_summary(&session_id).await;
+
             manager
-                .execute_turn(sid, tid, wire_text, resolved.blocks, live, cancel)
+                .execute_turn(
+                    session_id,
+                    turn_id,
+                    wire_text,
+                    resolved.blocks,
+                    live,
+                    cancel,
+                )
                 .await;
         });
 
@@ -4814,11 +4869,60 @@ impl AcpManager {
             home: self.home_dir.clone(),
             root: self.managed_skill_root.clone(),
             ledger_dir: self.state_dir.join("skills"),
+            harnesses: BTreeMap::new(),
             provider_roots: resolve_environment_skill_provider_roots(
                 &self.home_dir,
                 &self.skill_env,
             ),
         }
+    }
+
+    async fn skill_library(&self) -> Result<SkillManagement> {
+        let mut ctx = self.skill_management();
+        ctx.set_harnesses(self.list_harnesses().await?, &self.skill_env);
+        Ok(ctx)
+    }
+
+    pub async fn skill_inventory(
+        &self,
+        name: Option<String>,
+    ) -> Result<Vec<library::InventoryItem>> {
+        let context = self.skill_management();
+        tokio::task::spawn_blocking(move || context.inventory(name.as_deref()))
+            .await
+            .map_err(|error| AcpError::Storage(error.to_string()))?
+    }
+
+    pub async fn resolve_skills(
+        &self,
+        request: library::ResolveRequest,
+    ) -> Result<library::ResolveResult> {
+        self.skill_management().resolve(request).await
+    }
+
+    pub async fn preview_skill_changes(
+        &self,
+        request: library::PreviewRequest,
+    ) -> Result<library::PreviewResult> {
+        self.skill_library()
+            .await?
+            .preview_changes(&self.skill_plans, request)
+            .await
+    }
+
+    pub async fn apply_skill_changes(
+        &self,
+        request: library::ApplyRequest,
+    ) -> Result<library::ApplyResult> {
+        let result = self
+            .skill_library()
+            .await?
+            .apply_changes(&self.skill_plans, request, self.skill_change_guard()?)
+            .await?;
+        if result.items.iter().any(|item| item.status == "applied") {
+            self.emit_skills_changed();
+        }
+        Ok(result)
     }
 
     async fn skill_management_source(
@@ -10546,6 +10650,26 @@ done
         manager.stop_session(&sid).await.unwrap();
     }
 
+    async fn wait_for_session_warmup(manager: &AcpManager, session_id: &str) -> SessionDetail {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let detail = manager.get_session(session_id).await.unwrap();
+                assert_ne!(
+                    detail.summary.status,
+                    SessionStatus::Error,
+                    "{:?}",
+                    detail.summary.last_error
+                );
+                if detail.summary.live && manager.ensure_handoff_idle(session_id).await.is_ok() {
+                    return detail;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("session did not start automatically")
+    }
+
     #[tokio::test]
     async fn fork_session_portable_copies_prefix_and_hands_over_context_on_first_prompt() {
         let dir = tempfile::tempdir().unwrap();
@@ -10681,6 +10805,7 @@ done
                 .any(|event| event.kind == "assistant_message")
         );
 
+        wait_for_session_warmup(&manager, &child_id).await;
         let child_turn = manager
             .send_prompt_tracked(&child_id, "child question".into())
             .await
@@ -10938,6 +11063,7 @@ done
         assert_eq!(outcome.assistant_text, "Answer");
         assert!(outcome.error.is_none());
         for branch_id in branch_ids {
+            wait_for_session_warmup(&manager, &branch_id).await;
             finish(
                 manager
                     .send_prompt_tracked(&branch_id, "continue on Branch".into())
@@ -11027,6 +11153,13 @@ done
             2,
             "the transcript stays"
         );
+
+        let started = wait_for_session_warmup(&manager, &sid).await;
+        assert_eq!(
+            started.summary.external_session_id.as_deref(),
+            Some("native-Beta")
+        );
+        assert!(started.summary.handoff.unwrap().context_pending);
 
         // Back to Alpha before sending: the native session resumes, nothing is handed over.
         let restored = manager
@@ -11262,8 +11395,7 @@ done
         assert_eq!(forked.events.len(), parent_before.events.len());
         assert!(!forked.events.is_empty());
 
-        let started = manager.start_session(&child_id).await.unwrap();
-        assert!(started.summary.live);
+        let started = wait_for_session_warmup(&manager, &child_id).await;
         assert_eq!(
             started.summary.external_session_id.as_deref(),
             Some("ext-forked")

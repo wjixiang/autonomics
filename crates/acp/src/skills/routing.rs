@@ -225,11 +225,19 @@ impl SkillRouter {
         let ledger_dir = self.ledger_dir.clone();
         let prompt: String = text.chars().take(4096).collect();
         let use_model = self.embeddings.is_some();
+        let harness_id = self.harness_id.clone();
         let (candidates, embed) = tokio::task::spawn_blocking({
             let prompt = prompt.clone();
             move || {
-                let mut candidates =
-                    catalog(&req, &ledger_dir, discovered, commands, linked, access);
+                let mut candidates = catalog(
+                    &req,
+                    &ledger_dir,
+                    &harness_id,
+                    discovered,
+                    commands,
+                    linked,
+                    access,
+                );
                 let embed = use_model && needs_embeddings(&prompt, &candidates);
                 if embed {
                     let policy = InvocationPolicy::new(&req);
@@ -308,6 +316,7 @@ fn valid_name(name: &str) -> bool {
 fn catalog(
     req: &SkillScanRequest,
     ledger_dir: &Path,
+    harness_id: &str,
     discovered: Vec<DiscoveredSkill>,
     commands: Vec<AvailableCommand>,
     linked: Vec<LinkedSkillProject>,
@@ -323,7 +332,11 @@ fn catalog(
         && !crate::dialect::keeps_scanned_skills(Some(preset));
     let mut candidates = Vec::new();
     let mut workspace_installs = None;
-    let mut blocked_names = HashSet::new();
+    let Ok(excluded) = super::install::library::excluded_names(ledger_dir, preset, harness_id)
+    else {
+        return Vec::new();
+    };
+    let mut blocked_names: HashSet<_> = excluded.into_iter().collect();
     for skill in discovered {
         if !skill.visible_to.iter().any(|reader| reader == preset) {
             continue;
