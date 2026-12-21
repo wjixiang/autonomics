@@ -16,6 +16,8 @@
     "stats": "{{before}} → {{after}} 条消息 · 释放约 {{freed}} tokens · {{seconds}} 秒"
   },
   "skills": {
+    "wikiMatched": "已匹配 {{count}} 个 Wiki 词条",
+    "wikiNoReadRecord": "本轮没有该 Wiki 词条的成功读取记录。",
     "matched": "已匹配 {{count}} 个技能",
     "recommended": "已推荐",
     "read": "已读取",

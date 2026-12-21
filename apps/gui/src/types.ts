@@ -58,6 +58,7 @@ export type ChatItem = {
   usage?: string;
   compaction?: CompactionView;
   /** Per-turn ARE suggestions. Only a confirmed file read receives the read status. */
+  wikiRecommendations?: { id: string; title: string; status: "recommended" | "read" | "unconfirmed" }[];
   skillRecommendations?: { name: string; status: "recommended" | "read" | "unconfirmed" }[];
   kind?: "thinking" | "tool_call" | "tool_result";
   /** Human-readable title for a `tool_call` row; the text's leading `name:`

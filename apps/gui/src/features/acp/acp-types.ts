@@ -7,6 +7,9 @@ export type RuntimeMcpConfig = {
   enable_wiki_write: boolean;
   enable_bib_write: boolean;
   max_body_mb: number;
+  recommend_skills: boolean;
+  recommend_wiki: boolean;
+  show_recommendation_status: boolean;
 };
 
 export type PresetCategory = "flagship" | "coding" | "ecosystem";

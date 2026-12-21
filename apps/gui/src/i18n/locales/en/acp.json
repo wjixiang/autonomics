@@ -478,6 +478,12 @@
     "builtinAccessMode": "Direct /mcp access mode",
     "builtinPolicySaved": "Knowledge MCP policy updated.",
     "enableWikiWrite": "Allow Wiki writes",
+    "recommendSkills": "Recommend skills",
+    "recommendSkillsHint": "Suggest relevant skills for each task.",
+    "recommendWiki": "Recommend Wiki entries",
+    "recommendWikiHint": "Suggest related Wiki entries in Research MCP sessions.",
+    "showRecommendationStatus": "Show recommendation and read status",
+    "showRecommendationStatusHint": "Record and show recommendation status for new turns.",
     "enableWikiWriteHint": "Permit Wiki creation, editing, canvas updates, and attachments when write mode is active.",
     "enableBibWrite": "Allow Bibliography writes",
     "enableBibWriteHint": "Permit external literature search/import, collections, notes, and inline export when write mode is active."

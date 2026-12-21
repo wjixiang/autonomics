@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
@@ -307,6 +307,7 @@ struct ActiveTurn {
     assistant_segments: Vec<String>,
     tool_call_order: Vec<String>,
     recommendations: Recommendations,
+    wiki_recommendations: crate::wiki_recommendations::Recommendations,
 }
 
 struct QueuedTurn {
@@ -383,6 +384,7 @@ enum SessionProfile {
 struct LiveSession {
     skill_router: Option<SkillRouter>,
     has_research_mcp: bool,
+    citation_verification: bool,
     session_id: String,
     selection_only: bool,
     selection_read_tools: bool,
@@ -421,8 +423,26 @@ struct LiveSession {
     pump_cmd_tx: mpsc::UnboundedSender<PumpCommand>,
 }
 
+/// Settings applied when preparing a user turn.
+pub struct RecommendationConfig {
+    pub skills: bool,
+    pub wiki: bool,
+    pub record_status: bool,
+}
+
+impl Default for RecommendationConfig {
+    fn default() -> Self {
+        Self {
+            skills: true,
+            wiki: true,
+            record_status: true,
+        }
+    }
+}
+
 /// Top-level coordinator for independent ACP harnesses and sessions.
 pub struct AcpManager {
+    recommendation_config: ArcSwap<RecommendationConfig>,
     storage: Arc<AcpStorage>,
     registry: AcpRegistryClient,
     runners: RunnerManager,
@@ -448,6 +468,33 @@ pub struct AcpManager {
 }
 
 impl AcpManager {
+    pub fn set_recommendation_config(&self, config: RecommendationConfig) {
+        self.recommendation_config.store(Arc::new(config));
+    }
+
+    pub async fn wiki_recommendation_turn(&self, session_id: &str) -> Option<String> {
+        let live = self.live.read().await.get(session_id).cloned()?;
+        let state = live.state.lock().await;
+        let turn = state.active_turn.as_ref()?;
+        (!turn.wiki_recommendations.is_empty()).then(|| turn.turn_id.clone())
+    }
+
+    pub async fn confirm_wiki_read(&self, session_id: &str, turn_id: &str, id: uuid::Uuid) {
+        let Some(live) = self.live.read().await.get(session_id).cloned() else {
+            return;
+        };
+        let mut state = live.state.lock().await;
+        if let Some(turn) = state
+            .active_turn
+            .as_mut()
+            .filter(|turn| turn.turn_id == turn_id)
+            && let Some(snapshot) = turn.wiki_recommendations.observe(id)
+        {
+            self.emit_turn_event(session_id, Some(turn_id), "wiki_recommendations", snapshot)
+                .await;
+        }
+    }
+
     /// Create a new manager backed by `storage` with an isolated temporary
     /// state directory (suitable for tests and ephemeral runs).
     pub async fn new(
@@ -589,6 +636,7 @@ impl AcpManager {
             events,
             usage_monitor,
             workspaces,
+            recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
             system_skill_launch_gate: Arc::new(RwLock::new(())),
         }))
     }
@@ -2899,7 +2947,9 @@ impl AcpManager {
             }
         }
         let task = task_text(text);
-        if let Some(router) = &live.skill_router
+        let config = self.recommendation_config.load_full();
+        if config.skills
+            && let Some(router) = &live.skill_router
             && !selection
             && !opts_out(task)
             && let Some((commands, access)) = {
@@ -2915,26 +2965,60 @@ impl AcpManager {
                     live.harness_preset.as_deref(),
                     &context,
                 ));
-                let snapshot = recommendations.snapshot();
-                {
-                    let mut state = live.state.lock().await;
-                    if let Some(turn) = state
-                        .active_turn
-                        .as_mut()
-                        .filter(|turn| turn.turn_id == turn_id)
+                if config.record_status {
+                    let snapshot = recommendations.snapshot();
                     {
-                        turn.recommendations = recommendations;
+                        let mut state = live.state.lock().await;
+                        if let Some(turn) = state
+                            .active_turn
+                            .as_mut()
+                            .filter(|turn| turn.turn_id == turn_id)
+                        {
+                            turn.recommendations = recommendations;
+                        }
                     }
+                    self.emit_turn_event(
+                        &live.session_id,
+                        Some(turn_id),
+                        "skill_recommendations",
+                        snapshot,
+                    )
+                    .await;
                 }
-                self.emit_turn_event(
-                    &live.session_id,
-                    Some(turn_id),
-                    "skill_recommendations",
-                    snapshot,
-                )
-                .await;
             } else {
                 wire_prefix_parts.push(DEFAULT_SKILL_INSTRUCTIONS.to_owned());
+            }
+        }
+        let wiki_available = live.state.lock().await.skill_access.is_some();
+        if config.wiki
+            && !selection
+            && !live.selection_only
+            && !live.citation_verification
+            && wiki_available
+            && let Some(recommendations) =
+                crate::wiki_recommendations::recommend(&self.relay, &live.session_id, task).await
+        {
+            wire_prefix_parts.push(escape_context_commands(
+                live.harness_preset.as_deref(),
+                &recommendations.context(),
+            ));
+            if config.record_status {
+                let mut state = live.state.lock().await;
+                if let Some(turn) = state
+                    .active_turn
+                    .as_mut()
+                    .filter(|turn| turn.turn_id == turn_id)
+                {
+                    let snapshot = recommendations.snapshot();
+                    turn.wiki_recommendations = recommendations;
+                    self.emit_turn_event(
+                        &live.session_id,
+                        Some(turn_id),
+                        "wiki_recommendations",
+                        snapshot,
+                    )
+                    .await;
+                }
             }
         }
         if wire_prefix_parts.is_empty() {
@@ -3106,6 +3190,7 @@ impl AcpManager {
                     assistant_segments: Vec::new(),
                     tool_call_order: Vec::new(),
                     recommendations: Recommendations::default(),
+                    wiki_recommendations: Default::default(),
                 });
                 let compaction_id = if is_compact {
                     let entry = ActiveCompaction::manual(turn_id.clone(), now_ms());
@@ -3509,6 +3594,7 @@ impl AcpManager {
                         assistant_segments: Vec::new(),
                         tool_call_order: Vec::new(),
                         recommendations: Recommendations::default(),
+                        wiki_recommendations: Default::default(),
                     });
                     st.status = SessionStatus::Running;
                     st.last_error = None;
@@ -5795,6 +5881,7 @@ impl AcpManager {
         let live = Arc::new(LiveSession {
             skill_router,
             has_research_mcp,
+            citation_verification: row.citation_verification,
             session_id: session_id.to_string(),
             selection_only: row.selection_only,
             selection_read_tools: row.selection_read_tools,

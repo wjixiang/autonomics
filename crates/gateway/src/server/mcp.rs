@@ -232,6 +232,14 @@ pub struct McpServer {
     version: &'static str,
 }
 
+pub(super) fn apply_recommendation_config(manager: &acp::AcpManager, config: &RuntimeMcpConfig) {
+    manager.set_recommendation_config(acp::RecommendationConfig {
+        skills: config.recommend_skills,
+        wiki: config.recommend_wiki,
+        record_status: config.show_recommendation_status,
+    });
+}
+
 impl McpServer {
     /// Assemble the Knowledge System MCP surface from daemon-wide shared
     /// infrastructure and initial `runtime.mcp` configuration.
@@ -241,6 +249,7 @@ impl McpServer {
         initial_config: RuntimeMcpConfig,
         version: &'static str,
     ) -> Self {
+        apply_recommendation_config(&acp, &initial_config);
         let mut registrations: Vec<ToolRegistration> = Vec::new();
         let mut meta: HashMap<String, McpToolMeta> = HashMap::new();
 

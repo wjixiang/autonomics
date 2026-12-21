@@ -16,6 +16,9 @@
     "stats": "{{before}} → {{after}} messages · freed about {{freed}} tokens · {{seconds}}s"
   },
   "skills": {
+    "wikiMatched_one": "{{count}} Wiki entry matched",
+    "wikiMatched_other": "{{count}} Wiki entries matched",
+    "wikiNoReadRecord": "No successful Wiki read was recorded for this turn.",
     "matched_one": "{{count}} skill matched",
     "matched_other": "{{count}} skills matched",
     "recommended": "Recommended",

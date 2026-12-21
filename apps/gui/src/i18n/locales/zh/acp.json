@@ -478,6 +478,12 @@
     "builtinAccessMode": "直连 /mcp 访问档位",
     "builtinPolicySaved": "知识系统 MCP 策略已实时生效。",
     "enableWikiWrite": "允许 Wiki 写入",
+    "recommendSkills": "推荐技能",
+    "recommendSkillsHint": "根据每轮任务推荐相关技能。",
+    "recommendWiki": "推荐 Wiki 词条",
+    "recommendWikiHint": "在启用 Research MCP 的会话中推荐相关词条。",
+    "showRecommendationStatus": "显示推荐和读取状态",
+    "showRecommendationStatusHint": "从新回合开始记录并显示推荐和读取状态。",
     "enableWikiWriteHint": "开启写入档位后，允许创建/编辑词条、维护 2D 画布与上传附件。",
     "enableBibWrite": "允许文献库写入",
     "enableBibWriteHint": "开启写入档位后，允许文献检索入库、维护集合/批注与内联导出引用。"

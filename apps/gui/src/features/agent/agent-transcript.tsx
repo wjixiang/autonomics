@@ -15,6 +15,7 @@ import {
   History,
   LoaderCircle,
   Puzzle,
+  BookOpen,
   Terminal,
   XCircle,
 } from "lucide-react";
@@ -272,16 +273,23 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
 
   if (message.compaction) return <CompactionRow compaction={message.compaction} />;
 
-  if (message.skillRecommendations) {
+  if (message.skillRecommendations || message.wikiRecommendations) {
+    const wiki = message.wikiRecommendations;
+    const entries = wiki?.map(({ id, title, status }) => ({ id, name: title, status }))
+      ?? message.skillRecommendations?.map((entry) => ({ id: entry.name, ...entry }))
+      ?? [];
+    const Icon = wiki ? BookOpen : Puzzle;
     return (
-      <div role="status" data-skill-recommendations={message.turnId} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+      <div role="status"
+        data-skill-recommendations={wiki ? undefined : message.turnId}
+        data-wiki-recommendations={wiki ? message.turnId : undefined} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
-          <Puzzle aria-hidden className="size-3.5" />
-          {t("skills.matched", { count: message.skillRecommendations.length })}
+          <Icon aria-hidden className="size-3.5" />
+          {t(wiki ? "skills.wikiMatched" : "skills.matched", { count: entries.length })}
         </span>
-        {message.skillRecommendations.map(({ name, status }) => (
-          <span key={name} data-skill-status={status} className="inline-flex min-w-0 items-center gap-1.5"
-            title={status === "unconfirmed" ? t("skills.noReadRecord") : undefined}>
+        {entries.map(({ id, name, status }) => (
+          <span key={id} data-skill-status={wiki ? undefined : status} data-wiki-status={wiki ? status : undefined} className="inline-flex min-w-0 items-center gap-1.5"
+            title={status === "unconfirmed" ? t(wiki ? "skills.wikiNoReadRecord" : "skills.noReadRecord") : undefined}>
             <bdi className="font-medium text-foreground [overflow-wrap:anywhere]">{name}</bdi>
             {status === "read" && <CheckCircle2 aria-hidden className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />}
             <span className="shrink-0">{t(`skills.${status}`)}</span>

@@ -82,6 +82,8 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         case "$new_line" in *'"method":"session/new"'*'"type":"http"'*'/mcp"'*) ;; *) exit 3;; esac
         printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"gw-ext-1","configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"std","options":[{"value":"std","name":"Standard"},{"value":"pro","name":"Pro"}]}]}}'
         IFS= read -r prompt_line
+        case "$prompt_line" in *'ARE suggested Wiki references'*'Zirconium calibration protocol'*'update readme'*) ;; *) exit 6;; esac
+        case "$prompt_line" in *'private calibration details'*) exit 7;; esac
         printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"gw-ext-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Edit README","kind":"edit","status":"in_progress","content":[{"type":"diff","path":"README.md","oldText":"old","newText":"new"}]}}}'
         printf '%s\n' '{"jsonrpc":"2.0","id":"perm-gw","method":"session/request_permission","params":{"sessionId":"gw-ext-1","toolCall":{"toolCallId":"tc-1","title":"Edit README","kind":"execute"},"options":[{"optionId":"yes-once","name":"Allow once","kind":"allow_once"}]}}'
         IFS= read -r perm_reply
@@ -181,13 +183,31 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .unwrap();
     let mut sse = sse_resp.bytes_stream().eventsource();
 
+    let reference: Value = http
+        .post(format!("{base}/wiki/entries"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "title": "Zirconium calibration protocol",
+            "content": "private calibration details"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
     // 6. Send prompt -> await permission_requested over SSE -> approve -> await turn_finished.
     let accepted = http
         .post(format!("{base}/acp/sessions/{session_id}/prompt"))
         .header("Authorization", &auth)
-        .json(&json!({ "text": "update readme", "attachments": [{
+        .json(
+            &json!({ "text": "For zirconium calibration, update readme", "attachments": [{
             "name": "capture.png", "mime_type": "image/png", "data": "aGVsbG8="
-        }] }))
+        }] }),
+        )
         .send()
         .await
         .unwrap();
@@ -209,6 +229,34 @@ async fn acp_independent_rest_and_sse_lifecycle() {
     })
     .await
     .unwrap();
+
+    let token = daemon
+        .acp
+        .relay()
+        .grants
+        .token_of(&session_id)
+        .await
+        .unwrap();
+    let result: Value = http
+        .post(format!(
+            "http://{}/mcp-relay/builtin/autonomics-research/mcp",
+            daemon.addr
+        ))
+        .bearer_auth(token)
+        .json(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "wiki_get", "arguments": {"title": "Zirconium calibration protocol"}
+            }}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(result["result"]["isError"], false, "{result}");
 
     http.post(format!(
         "{base}/acp/sessions/{session_id}/permissions/{req_id}"
@@ -273,6 +321,21 @@ async fn acp_independent_rest_and_sse_lifecycle() {
             .iter()
             .any(|e| e["kind"] == "assistant_message" && e["payload"]["text"] == "Done via ACP.")
     );
+
+    let wiki_snapshots: Vec<_> = detail["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "wiki_recommendations")
+        .collect();
+    assert_eq!(wiki_snapshots.len(), 2);
+    assert_eq!(
+        wiki_snapshots[0]["payload"]["entries"][0]["id"],
+        reference["id"]
+    );
+    assert_eq!(wiki_snapshots[0]["payload"]["entries"][0]["read"], false);
+    assert_eq!(wiki_snapshots[1]["payload"]["entries"][0]["read"], true);
+    assert_eq!(wiki_snapshots[0]["turn_id"], wiki_snapshots[1]["turn_id"]);
 
     let event = detail["events"]
         .as_array()

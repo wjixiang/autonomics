@@ -38,7 +38,7 @@ export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEven
   const out: StoredSessionEvent[] = [];
   const toolIndex = new Map<string, number>();
   const compactionIndex = new Map<string, number>();
-  const skillIndex = new Map<string, number>();
+  const recommendationIndex = new Map<string, number>();
 
   for (const ev of events) {
     if (
@@ -51,15 +51,17 @@ export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEven
       // transcript or splitting consecutive work containers.
       continue;
     }
-    if (ev.kind === "skill_recommendations") {
-      if (!ev.turn_id || !Array.isArray(ev.payload?.skills)) continue;
-      const index = skillIndex.get(ev.turn_id);
+    if (ev.kind === "skill_recommendations" || ev.kind === "wiki_recommendations") {
+      const entries = ev.kind === "wiki_recommendations" ? ev.payload?.entries : ev.payload?.skills;
+      if (!ev.turn_id || !Array.isArray(entries)) continue;
+      const key = `${ev.kind}:${ev.turn_id}`;
+      const index = recommendationIndex.get(key);
       if (index !== undefined) {
         // Keep the original row's sequence and position when a read is confirmed.
         out[index] = { ...out[index], payload: ev.payload };
         continue;
       }
-      skillIndex.set(ev.turn_id, out.length);
+      recommendationIndex.set(key, out.length);
     }
     if (ev.kind === "tool_call") {
       const id = ev.payload?.toolCallId;
@@ -427,6 +429,23 @@ export function acpMessages(
           text: (parsed?.text ?? raw) + serializeContext(resources),
           historyImagePaths,
         });
+        break;
+      }
+      case "wiki_recommendations": {
+        if (!ev.turn_id || !Array.isArray(payload.entries)) break;
+        const done = sessionTerminal || settledTurns.has(ev.turn_id) || ev.turn_id !== activeTurn;
+        const entries: NonNullable<ChatItem["wikiRecommendations"]> = [];
+        for (const entry of payload.entries) {
+          if (typeof entry?.id !== "string" || typeof entry.title !== "string" || !entry.title.trim()) continue;
+          entries.push({
+            id: entry.id,
+            title: entry.title,
+            status: entry.read === true ? "read" : done ? "unconfirmed" : "recommended",
+          });
+        }
+        if (entries.length) {
+          messages.push({ ...base, id: ev.seq * 4, role: "status", text: "", wikiRecommendations: entries });
+        }
         break;
       }
       case "skill_recommendations": {

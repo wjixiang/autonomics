@@ -335,7 +335,20 @@ try {
   const emitSkills = (turnId, read) => emitSessionEvent('skill_recommendations', turnId, {
     skills: [{ name: 'scanpy', read }, { name: 'anndata', read: false }],
   });
+  const wiki = acpPane.locator('[data-wiki-recommendations="quality"]');
+  const emitWiki = (read) => emitSessionEvent('wiki_recommendations', 'quality', {
+    entries: [
+      { id: '1', title: 'Quality control guide', read },
+      { id: '2', title: 'Cell metrics', read: false },
+    ],
+  });
+  emitWiki(false);
   emitSkills('quality', false);
+  await wiki.getByText('已匹配 2 个 Wiki 词条').waitFor();
+  await wiki.locator('[data-wiki-status="recommended"]').getByText('Quality control guide').waitFor();
+  emitWiki(true);
+  await wiki.locator('[data-wiki-status="read"]').getByText('Quality control guide').waitFor();
+  assert.equal(await wiki.count(), 1);
   await recommendations.getByText('已匹配 2 个技能').waitFor();
   assert.equal(await recommendations.getByText('已推荐').count(), 2);
   await activityLine.waitFor({ state: 'visible' });
@@ -346,6 +359,7 @@ try {
 
   emitSessionEvent('turn_end', 'quality', { stop_reason: 'end_turn' });
   await recommendations.locator('[data-skill-status="unconfirmed"]').getByText('anndata').waitFor();
+  await wiki.locator('[data-wiki-status="unconfirmed"]').getByText('Cell metrics').waitFor();
   emitSessionEvent('user_prompt', 'plot', { text: 'Plot the cell clusters' });
   emitSkills('plot', false);
   const laterSkills = acpPane.locator('[data-skill-recommendations="plot"]');
@@ -362,6 +376,8 @@ try {
     openAcpSessionTab('sess-cmp', 'Compact Status Test');
   });
   await recommendations.getByText('2 skills matched').waitFor();
+  await wiki.getByText('2 Wiki entries matched').waitFor();
+  await wiki.getByText('Read', { exact: true }).waitFor();
   await recommendations.getByText('Read', { exact: true }).waitFor();
   assert.equal(await acpPane.locator('[data-skill-recommendations]').count(), 2);
   assert.equal(await laterSkills.getByText('Read unconfirmed').count(), 2);

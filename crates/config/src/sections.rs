@@ -403,6 +403,9 @@ pub struct RuntimeMcpConfig {
     /// Maximum JSON-RPC request body size in MiB (1..=128, default 64 to
     /// accommodate base64-encoded Wiki image attachments).
     pub max_body_mb: u64,
+    pub recommend_skills: bool,
+    pub recommend_wiki: bool,
+    pub show_recommendation_status: bool,
 }
 
 impl Default for RuntimeMcpConfig {
@@ -412,6 +415,9 @@ impl Default for RuntimeMcpConfig {
             enable_wiki_write: true,
             enable_bib_write: true,
             max_body_mb: 64,
+            recommend_skills: true,
+            recommend_wiki: true,
+            show_recommendation_status: true,
         }
     }
 }
@@ -432,6 +438,9 @@ impl Section for RuntimeMcpConfig {
                 Some("AUTONOMICS_MCP_ENABLE_BIB_WRITE"),
                 Kind::Bool,
             ),
+            field("recommend_skills", None, Kind::Bool),
+            field("recommend_wiki", None, Kind::Bool),
+            field("show_recommendation_status", None, Kind::Bool),
             field("max_body_mb", Some("AUTONOMICS_MCP_MAX_BODY_MB"), Kind::U64),
         ],
     };

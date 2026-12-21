@@ -396,6 +396,9 @@ export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {
     enable_wiki_write: Boolean(section.values.enable_wiki_write ?? true),
     enable_bib_write: Boolean(section.values.enable_bib_write ?? true),
     max_body_mb: Number(section.values.max_body_mb ?? 64),
+    recommend_skills: Boolean(section.values.recommend_skills ?? true),
+    recommend_wiki: Boolean(section.values.recommend_wiki ?? true),
+    show_recommendation_status: Boolean(section.values.show_recommendation_status ?? true),
   };
 }
 

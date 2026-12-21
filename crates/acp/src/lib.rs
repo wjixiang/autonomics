@@ -29,10 +29,11 @@ pub mod types;
 pub mod usage;
 pub mod vendor_native;
 pub mod version;
+mod wiki_recommendations;
 pub mod workspace;
 
 pub use error::{AcpError, Result};
-pub use manager::{AcpManager, McpEndpointConfig, TrackedTurn};
+pub use manager::{AcpManager, McpEndpointConfig, RecommendationConfig, TrackedTurn};
 pub use storage::AcpStorage;
 pub use types::*;
 pub use workspace::git::{
