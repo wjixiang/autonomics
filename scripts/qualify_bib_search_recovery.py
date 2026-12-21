@@ -23,7 +23,14 @@ def receipt(process, timeout=120):
                 return
             except json.JSONDecodeError:
                 continue
-        messages.put(RuntimeError(f"probe exited without receipt: {process.poll()}"))
+        try:
+            exit_code = process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            messages.put(RuntimeError(f"probe {process.args[1]} closed stdout without a receipt"))
+        else:
+            messages.put(RuntimeError(
+                f"probe {process.args[1]} exited without a receipt (exit code {exit_code:#x})"
+            ))
 
     threading.Thread(target=read, daemon=True).start()
     value = messages.get(timeout=timeout)
@@ -44,12 +51,10 @@ def main():
     children = []
     try:
         def start(phase):
-            log = open(directory / f"{phase}.stderr.log", "w")
             process = subprocess.Popen(
                 [args.probe, phase, str(database), str(args.count)],
-                stdout=subprocess.PIPE, stderr=log, text=True,
+                stdout=subprocess.PIPE, encoding="utf-8",
             )
-            log.close()
             children.append(process)
             return process
 
