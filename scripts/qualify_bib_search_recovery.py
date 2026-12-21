@@ -82,13 +82,33 @@ def main():
         receipts.append(receipt(holder))
         if receipts[-1]["phase"] != "holding_durable_writer" or not receipts[-1]["status"]["durable"]:
             raise RuntimeError("durable writer holder missing")
-        secondary = start("secondary")
-        receipts.append(receipt(secondary))
-        if secondary.wait(timeout=30) != 0 or receipts[-1]["status"]["durable"]:
-            raise RuntimeError("secondary process did not use an independent RAM projection")
-        receipts.append(receipt(holder))
-        if holder.wait(timeout=30) != 0 or receipts[-1]["phase"] != "observed_secondary_process":
-            raise RuntimeError("cross-process replay failed")
+        if os.name == "nt":
+            contender = start("check-exclusive-lock")
+            receipts.append(receipt(contender))
+            if contender.wait(timeout=30) != 0 or receipts[-1]["phase"] != "exclusive_lock_enforced":
+                raise RuntimeError("secondary process was not rejected by the database lock")
+            if holder.poll() is not None:
+                raise RuntimeError("database lock holder exited unexpectedly")
+            holder.kill()
+            holder.wait(timeout=10)
+            reopened = start("verify")
+            reopened_receipt = receipt(reopened)
+            if (
+                reopened.wait(timeout=30) != 0
+                or reopened_receipt["phase"] != "verified"
+                or not reopened_receipt["status"]["durable"]
+            ):
+                raise RuntimeError("failed to reopen the durable index after releasing the lock")
+            reopened_receipt["case"] = "reopened_after_exclusive_lock"
+            receipts.append(reopened_receipt)
+        else:
+            secondary = start("secondary")
+            receipts.append(receipt(secondary))
+            if secondary.wait(timeout=30) != 0 or receipts[-1]["status"]["durable"]:
+                raise RuntimeError("secondary process did not use an independent RAM projection")
+            receipts.append(receipt(holder))
+            if holder.wait(timeout=30) != 0 or receipts[-1]["phase"] != "observed_secondary_process":
+                raise RuntimeError("cross-process replay failed")
         backup = Path(tempfile.mkdtemp(prefix="bib-search-offline-backup-"))
         shutil.copytree(directory, backup, dirs_exist_ok=True)
         shutil.rmtree(backup / "library.db.search-v2")
