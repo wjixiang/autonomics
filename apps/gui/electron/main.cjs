@@ -327,7 +327,15 @@ app.whenReady().then(async () => {
     publish(tab);
   }
 
-  async function pickBrowserElement(tab) {
+  function pageSnapshot(tab, image, target) {
+    if (!image || image.isEmpty()) throw new Error("Page snapshot unavailable");
+    return {
+      url: tab.page.getURL(), title: tab.page.getTitle(), profileId: tab.profileId,
+      bytes: new Uint8Array(image.toPNG()), target,
+    };
+  }
+
+  async function pickBrowserElement(tab, forMarkup = false) {
     const { page } = tab;
     const pageUrl = page.getURL();
     if (tab.picker !== null || !tab.view.getVisible() || !allowedPage(pageUrl) || page.isLoadingMainFrame()) return;
@@ -344,6 +352,18 @@ app.whenReady().then(async () => {
       if (!current()) return;
       const { point, ...details } = element;
       shellContents.focus();
+      if (forMarkup) {
+        // The picker reports CSS pixels while the image can be HiDPI.
+        // Clip to the visible guest and hand off fractions of the capture.
+        const view = tab.view.getBounds();
+        const { x, y, width, height } = details.bounds;
+        const fraction = (value, size) => Math.max(0, Math.min(1, value * zoom / size));
+        return pageSnapshot(tab, screenshot, {
+          selector: details.selector,
+          left: fraction(x, view.width), right: fraction(x + width, view.width),
+          top: fraction(y, view.height), bottom: fraction(y + height, view.height),
+        });
+      }
       shellContents.send("browser:selection-opened", tab.id, {
         kind: "element",
         title: page.getTitle(),
@@ -669,6 +689,20 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle("browser:snapshot", async (event, tabId, pickElement) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser snapshot sender");
+    const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
+    if (!tab || tab.page.isDestroyed()) return null;
+    const { page, view } = tab;
+    const url = page.getURL();
+    const current = () => tabs.get(tabId) === tab && tab.active && !tab.destroyed && !page.isDestroyed()
+      && view.getVisible() && !page.isLoadingMainFrame() && page.getURL() === url && tab.picker === null;
+    if (!allowedPage(url) || !current()) return null;
+    if (pickElement === true) return (await pickBrowserElement(tab, true)) ?? null;
+    const image = await page.capturePage();
+    return current() ? pageSnapshot(tab, image) : null;
+  });
+
   ipcMain.handle("browser:selection", (event, tabId) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser selection sender");
     const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
@@ -941,6 +975,7 @@ app.whenReady().then(async () => {
     ipcMain.removeAllListeners("browser:bounds");
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
+    ipcMain.removeHandler("browser:snapshot");
     ipcMain.removeHandler("browser:selection");
     ipcMain.removeHandler("browser:profiles");
     ipcMain.removeHandler("browser:downloads");

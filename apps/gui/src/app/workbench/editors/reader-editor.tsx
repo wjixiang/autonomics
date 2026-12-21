@@ -15,7 +15,7 @@ import type { ReaderSearchTarget, ReaderSelection } from "@/features/reader/read
 import { gatewayRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
 import {
-  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, useContextBasket,
+  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, useContextBasket, useContextCollector,
   type SelectionAssistantSource,
 } from "@/features/context";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
@@ -33,6 +33,7 @@ export type ReaderEditorParams = {
 function ReaderEditorBody({ editor }: EditorContext) {
   const params = editor.params as ReaderEditorParams;
   const basket = useContextBasket();
+  const onCollectMarkup = useContextCollector();
   // The open effect captures callbacks once; reads of the basket must
   // always see the CURRENT agent scope (mirrors bibliography's
   // contextBasketRef pattern).
@@ -75,6 +76,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
           expectedHash: params.expectedHash ?? null,
           search: params.search ?? undefined,
           host,
+          onCollectMarkup,
           onSelectionAssist: (owner, anchor, selection) => {
             const source: SelectionAssistantSource = {
               owner, anchor, hasToolbar: true,

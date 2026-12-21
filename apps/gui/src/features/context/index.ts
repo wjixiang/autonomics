@@ -1,4 +1,4 @@
-export { AddToContext, ContextBasket, ContextBasketProvider, ContextBasketScope, useAgentContextDraft, useContextBasket } from "./context-basket";
+export { AddToContext, ContextBasket, ContextBasketProvider, ContextBasketScope, useAgentContextDraft, useContextBasket, useContextCollector } from "./context-basket";
 export { DraftAttachmentChip, DraftContextAttachments } from "./draft-context-attachments";
 export { combineResources, matchesAcknowledgedMessage, mergeDraftContext, restoreFailedContextDraft } from "./context-draft";
 export { parseContextMessage, resourceKey, serializeContext, type ContextResource } from "./context-model";

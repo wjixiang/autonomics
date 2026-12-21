@@ -31,7 +31,7 @@ import { AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, open
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
-import { BrowserPane, BrowserTabIcon, clearBrowserTabFavicon } from "@/features/browser";
+import { BrowserPane, BrowserTabIcon, clearBrowserMarkup, clearBrowserTabFavicon } from "@/features/browser";
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
@@ -513,6 +513,7 @@ export function registerWorkbenchEditorKinds(): void {
     onClose: (editor) => {
       const tabId = browserTabId(editor);
       clearBrowserTabFavicon(tabId);
+      clearBrowserMarkup(tabId);
       void window.autonomicsBrowser?.command(tabId, "close").catch(console.error);
     },
   });

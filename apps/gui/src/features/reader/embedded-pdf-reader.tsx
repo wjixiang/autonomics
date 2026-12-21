@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useContextCollector } from "@/features/context";
 import { openStandalonePdf } from "./pdf-reader";
 import type { PdfReaderHandle } from "./open-pdf-reader";
 
@@ -11,6 +12,7 @@ export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRe
   onClose: () => void;
 }) {
   const { t } = useTranslation("workbench");
+  const onCollectMarkup = useContextCollector();
   const hostRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,7 +24,7 @@ export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRe
     let handle: PdfReaderHandle | null = null;
     setError(null);
     void openStandalonePdf(bytes, title, {
-      host, markupSource,
+      host, markupSource, onCollectMarkup,
       onClosed: () => {
         if (!signal.aborted) onClose();
       },
@@ -42,7 +44,7 @@ export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRe
       if (readerRef.current === handle) readerRef.current = null;
       handle?.close();
     };
-  }, [bytes, title, markupSource, readerRef, onClose]);
+  }, [bytes, title, markupSource, readerRef, onClose, onCollectMarkup]);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" ref={hostRef}>

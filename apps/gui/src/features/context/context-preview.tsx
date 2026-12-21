@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download } from "lucide-react";
+import { Download, MessageSquarePlus } from "lucide-react";
+import { ImageMarkupDialog } from "@/components/image-markup/image-markup-dialog";
+import type { MarkupHistory } from "@/components/image-markup/image-markup-view";
 import { gatewayBinaryRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
 import type { ContextResource } from "./context-model";
@@ -109,6 +111,28 @@ function ArticleContentPreview({ article }: { article: BibArticle }) {
   );
 }
 
+function AnnotatePreview({ resource, src }: { resource: ContextResource; src: string }) {
+  const { t } = useTranslation("acp", { keyPrefix: "image" });
+  const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState<MarkupHistory>();
+  // A collected image already contains the previous markers as pixels. Keep
+  // their descriptions and continue the numbering without painting them twice.
+  const previous = resource.location?.marks;
+  const offset = Array.isArray(previous) ? previous.reduce((n, mark) =>
+    Number.isSafeInteger(mark?.number) ? Math.max(n, mark.number) : n, 0) : 0;
+  return (
+    <>
+      <button type="button" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => setOpen(true)}><MessageSquarePlus aria-hidden size={14} />{t("annotate")}</button>
+      {open && <ImageMarkupDialog title={resource.title} src={src} description={t("previewHint")}
+        initialMode="annotate" testId="context-image-markup" initialHistory={history} onHistoryChange={setHistory}
+        noteOffset={offset} previousDescription={resource.description}
+        contextSource={{ source: resource.source, location: resource.location ?? { uri: resource.source } }}
+        onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function ContextPreview({ resource, imagePath }: { resource: ContextResource; imagePath?: string }) {
   const [zoom, setZoom] = useState(false);
   const [url, setUrl] = useState("");
@@ -159,7 +183,8 @@ export function ContextPreview({ resource, imagePath }: { resource: ContextResou
                 />
               </button>
             </div>
-            <div>
+            <div className="flex items-center gap-3">
+              <AnnotatePreview key={resource.id} resource={resource} src={src} />
               <a
                 className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground hover:underline"
                 href={src}

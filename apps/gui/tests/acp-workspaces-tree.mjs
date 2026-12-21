@@ -605,10 +605,10 @@ try {
   await markup.getByRole('textbox', { name: 'Write a note' }).fill('Review this peak');
   await markup.getByRole('button', { name: 'Apply', exact: true }).click();
   await markup.getByRole('button', { name: 'Undo', exact: true }).click();
-  assert.equal(await markup.getByText('1. Review this peak').count(), 0);
+  assert.equal(await markup.getByText('Review this peak', { exact: true }).count(), 0);
   await markup.getByRole('button', { name: 'Redo', exact: true }).click();
-  await canvas.click({ position: { x: 100, y: 85 } });
-  const notePopup = markup.locator('[data-slot="popover-content"]');
+  await markup.getByRole('button', { name: 'Note 1 · Review this peak' }).click();
+  const notePopup = markup.getByRole('complementary', { name: 'Notes' });
   assert.equal(await notePopup.getByRole('textbox', { name: 'Write a note' }).inputValue(), 'Review this peak');
   await notePopup.getByRole('button', { name: 'Cancel' }).click();
   await markup.getByRole('button', { name: 'Draw', exact: true }).click();
@@ -631,6 +631,14 @@ try {
   const imagePreview = page.getByRole('dialog', { name: 'plot.png' });
   assert.match(await imagePreview.getByRole('img').getAttribute('src'), /^data:image\/png;base64,/);
   await imagePreview.getByText('1. Review this peak').waitFor();
+  await imagePreview.getByRole('button', { name: 'Annotate', exact: true }).click();
+  const annotatePreview = page.getByTestId('context-image-markup');
+  await annotatePreview.getByTestId('image-markup-canvas').click({ position: { x: 200, y: 100 } });
+  await annotatePreview.getByRole('textbox', { name: 'Write a note' }).fill('Second observation');
+  await page.keyboard.press('Enter');
+  await annotatePreview.getByRole('button', { name: 'Note 2 · Second observation' }).waitFor();
+  await annotatePreview.getByRole('button', { name: 'Done', exact: true }).click();
+  await annotatePreview.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   // The preview keeps the tray outside the accessibility tree until its modal closes.
   await imagePreview.waitFor({ state: 'hidden' });
@@ -652,6 +660,7 @@ try {
     return ctx.getImageData(96, 80, 1, 1).data[3] > 0;
   });
   assert.ok(hasMarkup, 'the copied PNG includes the annotation overlay');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '1. Review this peak');
   await page.locator('[data-editor-tabs-scroll]').getByRole('tab', { name: returnTab, exact: true }).click();
   const rootCrumb = files.getByTestId('file-manager-breadcrumb').getByText('Workspace', { exact: true });
   if (await rootCrumb.isVisible()) await rootCrumb.click();

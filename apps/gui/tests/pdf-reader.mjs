@@ -73,7 +73,8 @@ try {
         window.$RefreshSig$ = () => type => type;
         window.__vite_plugin_react_preamble_installed__ = true;
         const { openPdfReader } = await import('/src/features/reader/pdf-reader.ts');
-        await openPdfReader({ articleId: 'regression', title: 'Alignment regression' });
+        await openPdfReader({ articleId: 'regression', title: 'Alignment regression',
+          onCollectMarkup: resource => { window.pageMarkup = resource; return true; } });
       });
       const ready = () => page.waitForFunction(() => document.querySelector('.reader-text-layer span') && !document.querySelector('.reader-page-wrapper.rendering'));
       await ready();
@@ -204,6 +205,37 @@ try {
         await editor.getByRole('button', { name: 'Undo', exact: true }).click();
         await overlay.waitFor({ state: 'detached' });
         await editor.getByRole('button', { name: 'Redo', exact: true }).click();
+        await editor.getByRole('button', { name: 'Annotate', exact: true }).click();
+        await editor.getByRole('complementary').waitFor();
+        await page.waitForFunction(() => {
+          const viewport = document.querySelector('[data-testid="pdf-page-markup"] [tabindex="0"][aria-label="Image viewport"]');
+          return viewport && viewport.scrollWidth <= viewport.clientWidth;
+        });
+        const rect = await editor.getByTestId('image-markup-canvas').boundingBox();
+        const drag = async (x1, y1, x2, y2) => {
+          await page.mouse.move(rect.x + rect.width * x1, rect.y + rect.height * y1);
+          await page.mouse.down();
+          await page.mouse.move(rect.x + rect.width * x2, rect.y + rect.height * y2, { steps: 5 });
+          await page.mouse.up();
+        };
+        await drag(0.8, 0.75, 0.4, 0.5);
+        const note = editor.getByRole('textbox', { name: 'Write a note' });
+        await note.fill('Check axis');
+        assert.ok(await page.getByRole('button', { name: 'Done', exact: true }).isDisabled());
+        await note.press('Enter');
+        const box = editor.getByRole('button', { name: 'Note 1 · Check axis' });
+        const initialBox = await box.boundingBox();
+        assert.ok(Math.abs(initialBox.width - rect.width * 0.4) < 2 && Math.abs(initialBox.height - rect.height * 0.25) < 2);
+        await drag(0.6, 0.6, 0.5, 0.5);
+        const moved = await box.boundingBox();
+        assert.ok(Math.abs(moved.x - initialBox.x + rect.width * 0.1) < 2);
+        await editor.getByRole('button', { name: 'Add to context tray' }).click();
+        const capture = await page.evaluate(() => window.pageMarkup);
+        assert.equal(capture.description, '1. Check axis');
+        assert.equal(capture.location.page, 1);
+        assert.equal(capture.location.uri, 'bib:regression');
+        assert.equal(capture.location.marks[1].points.length, 2);
+        assert.match(capture.content, /^data:image\/png;base64,/);
         await page.getByRole('button', { name: 'Done', exact: true }).click();
         await overlay.waitFor();
         const reopenPdf = async (articleId = 'regression') => {
@@ -221,7 +253,13 @@ try {
         await reopenPdf();
         await overlay.waitFor();
         assert.equal(await overlay.evaluate(canvas => canvas.toDataURL()), savedPixels);
-        await openMarkup();
+        await page.getByRole('button', { name: 'Note 1 · Check axis' }).click();
+        await note.waitFor();
+        assert.equal(await note.inputValue(), 'Check axis');
+        await note.fill('Not committed');
+        await note.press('Escape');
+        await box.waitFor();
+        assert.equal(await note.count(), 0);
         await editor.getByRole('button', { name: 'Clear markup', exact: true }).click();
         await page.getByRole('button', { name: 'Done', exact: true }).click();
         await reopenPdf();

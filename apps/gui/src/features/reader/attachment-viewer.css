@@ -113,34 +113,6 @@
 
 /* Image stage */
 
-.attachment-viewer-stage {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  outline: none;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-}
-
-.attachment-viewer-stage:active {
-  cursor: grabbing;
-}
-
-.attachment-viewer-stage img {
-  max-width: none;
-  image-rendering: auto;
-  pointer-events: none;
-}
-
-.attachment-viewer-stage.is-pinned img {
-  image-rendering: pixelated;
-}
-
 .attachment-viewer-checkerboard {
   background-color: color-mix(in srgb, var(--muted) 35%, transparent);
   background-image:
