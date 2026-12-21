@@ -15,6 +15,7 @@ type Result<T> = std::result::Result<T, SourceFailure>;
 const SOURCE: &str = "semantic_scholar";
 const WINDOW: u64 = 10_000_000;
 const CACHE_BYTES: usize = 32 * 1024 * 1024;
+const CACHE_TTL: Duration = Duration::from_secs(1800);
 fn invalid(message: &str) -> SourceFailure {
     SourceFailure::new(SourceFailureKind::InvalidQuery, message, false)
 }
@@ -570,10 +571,14 @@ struct Cache {
 pub(crate) struct BulkCache(Mutex<Cache>);
 impl BulkCache {
     fn get(&self, key: &str) -> Option<Arc<Batch>> {
+        self.get_at(key, Instant::now())
+    }
+
+    fn get_at(&self, key: &str, now: Instant) -> Option<Arc<Batch>> {
         let mut cache = self.0.lock().unwrap();
         cache
             .entries
-            .retain(|(_, entry)| entry.at.elapsed() <= Duration::from_secs(1800));
+            .retain(|(_, entry)| now.saturating_duration_since(entry.at) <= CACHE_TTL);
         cache.bytes = cache.entries.iter().map(|(_, entry)| entry.bytes).sum();
         let index = cache.entries.iter().position(|(id, _)| id == key)?;
         let entry = cache.entries.remove(index).unwrap();
@@ -1121,6 +1126,8 @@ mod tests {
         };
         assert!(plan(&input).is_err());
         let cache = BulkCache::default();
+        let older = Instant::now();
+        let newer = older + Duration::from_secs(2);
         for n in 0..40 {
             cache.insert(
                 n.to_string(),
@@ -1130,24 +1137,24 @@ mod tests {
                     next: None,
                     digest: "digest".into(),
                     bytes: CACHE_BYTES / 10,
-                    at: Instant::now(),
+                    at: if n == 39 { older } else { newer },
                     fetched_at: "fixture".into(),
                 }),
             );
         }
-        assert!(cache.get("0").is_none());
-        assert!(cache.get("39").is_some());
+        assert!(cache.get_at("0", newer).is_none());
+        assert!(cache.get_at("39", newer).is_some());
         {
-            let mut state = cache.0.lock().unwrap();
+            let state = cache.0.lock().unwrap();
             assert!(state.bytes <= CACHE_BYTES);
             assert!(state.entries.len() <= 32);
-            let (_, entry) = state.entries.back_mut().unwrap();
-            Arc::get_mut(entry).unwrap().at = Instant::now() - Duration::from_secs(1801);
         }
+        let after_expiry = older + CACHE_TTL + Duration::from_secs(1);
         assert!(
-            cache.get("39").is_none(),
+            cache.get_at("39", after_expiry).is_none(),
             "an expired entry at the LRU back must not survive behind newer entries"
         );
+        assert!(cache.get_at("38", after_expiry).is_some());
     }
 
     #[tokio::test]
