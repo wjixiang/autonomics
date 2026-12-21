@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { pickUploadFiles } from "@/gateway";
+import { AcpExternalOpenButton, AcpExternalOpenContextMenu, hasAcpDesktopFileActions } from "./acp-workspace-external";
 import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import {
   createAcpWorkspaceDir,
@@ -90,6 +91,9 @@ function WorkspaceSvarView(props: {
       onDirectoryChange={props.onDirChange}
       openFilesOnClick
       onOpenFile={props.onOpen}
+      renderFileMenu={hasAcpDesktopFileActions()
+        ? (entry) => <AcpExternalOpenContextMenu workspaceId={props.workspaceId} path={entry.path} />
+        : undefined}
       preview={false}
       onBusyChange={props.onBusyChange}
       onReady={props.registerActions}
@@ -178,6 +182,7 @@ export function AcpWorkspaceFiles(props: {
     <div className={props.fillHeight ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"} data-testid="acp-workspace-files">
       <div className="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
         <div className="flex items-center gap-1">
+          <AcpExternalOpenButton workspaceId={workspaceId} />
           <Button
             size="icon-xs"
             variant="ghost"

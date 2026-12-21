@@ -17,7 +17,7 @@ const WEB_API_PREFIX = "/api/v1";
 const WEB_SESSION_PATH = "/api/session";
 let webEventsStarted = false;
 
-export type AcpFileOpenAction = "default_app" | "containing_folder";
+export type AcpFileOpenAction = "default_app" | "containing_folder" | "terminal" | "vscode" | "rstudio";
 
 declare global {
   interface Window {

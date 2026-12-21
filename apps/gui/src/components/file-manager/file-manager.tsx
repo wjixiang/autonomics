@@ -1122,6 +1122,7 @@ export function FileManager(props: FileManagerProps) {
                     openFilesOnClick={props.openFilesOnClick}
                     onClick={handleRowClick}
                     onOpen={handleRowDoubleClick}
+                    renderFileMenu={props.renderFileMenu}
                     onContextSelect={selectForContext}
                     onToggle={handleChevron}
                     onRename={requestRename}

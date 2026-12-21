@@ -10,6 +10,7 @@ import { DelimitedFileViewer, LoadedFileViewer, EmbeddedPdfReader, classifyAttac
 import { GatewayHttpError } from "@/gateway";
 import { ACP_PREVIEW_TEXT_LIMIT, downloadAcpWorkspaceFile, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText } from "./acp-workspace-api";
 
+import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
 import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 
@@ -156,6 +157,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
             <Pencil aria-hidden />
           </Button>
         )}
+        <AcpExternalOpenButton workspaceId={workspaceId} path={path} />
         <AddToContext iconOnly resource={acpFileReference(workspaceId, path)} />
         <Button variant="ghost" size="icon-sm" aria-label={t("workspace.download")} title={t("workspace.download")} onClick={() => void downloadAcpWorkspaceFile(workspaceId, path).catch((error: unknown) => toast.error(String(error)))}>
           <Download aria-hidden />

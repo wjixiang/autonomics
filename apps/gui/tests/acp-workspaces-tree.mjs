@@ -401,18 +401,16 @@ try {
       },
     };
   });
-  for (const name of ['Open with default app', 'Open containing folder']) {
+  for (const name of ['Open with default app', 'Open containing folder', 'Open in VS Code']) {
     await fileUrl.click();
     await fileCard.getByRole('button', { name }).click();
     await fileCard.waitFor({ state: 'hidden' });
   }
-  await page.waitForFunction(() => window.__acpFileActions.length === 2);
-  assert.deepEqual(await page.evaluate(() => {
-    delete window.autonomicsDesktop;
-    return window.__acpFileActions;
-  }), [
+  await page.waitForFunction(() => window.__acpFileActions.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.__acpFileActions), [
     { workspaceId: 'ws-1', path: 'notes.txt', action: 'default_app' },
     { workspaceId: 'ws-1', path: 'notes.txt', action: 'containing_folder' },
+    { workspaceId: 'ws-1', path: 'notes.txt', action: 'vscode' },
   ]);
   await session.getByRole('link', { name: 'Outside', exact: true }).click();
   await fileCard.getByText('This file link does not point to a file in the session workspace.').waitFor();
@@ -437,6 +435,10 @@ try {
   await linkedFileTab.click();
   const fileHeader = page.getByTestId('acp-workspace-file').filter({ visible: true }).locator('header');
   await fileHeader.waitFor();
+  await fileHeader.getByRole('button', { name: 'Open externally' }).click();
+  await page.getByRole('menuitem', { name: 'Open in Terminal' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__acpFileActions.at(-1)),
+    { workspaceId: 'ws-1', path: 'notes.txt', action: 'terminal' });
   const fileHeaderBox = await fileHeader.boundingBox();
   const headerHeight = await fileHeader.evaluate(element =>
     parseFloat(getComputedStyle(element).getPropertyValue('--tab-header-height')),
@@ -473,8 +475,14 @@ try {
   await page.getByRole('tab', { name: 'Alpha run', exact: true }).getByRole('button', { name: /Close/ }).click();
   await backToList();
 
-  // 2. A workspace with no session still opens for inspection.
-  await tree.locator('[data-acp-workspace-open="ws-2"]').click();
+  // 2. A workspace with no session still opens for inspection or in an external app.
+  const repoWorkspace = tree.locator('[data-acp-workspace-open="ws-2"]');
+  await repoWorkspace.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open externally' }).hover();
+  await page.getByRole('menuitem', { name: 'Open in RStudio' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__acpFileActions.at(-1)),
+    { workspaceId: 'ws-2', path: '', action: 'rstudio' });
+  await repoWorkspace.click();
   const repoPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]');
   await repoPanel.waitFor();
   const repoTree = repoPanel.getByTestId('file-manager');
@@ -488,7 +496,12 @@ try {
   const readme = repoTree.locator('[data-file-row="README.md"]');
   await readme.click({ button: 'right' });
   await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
+  await page.getByRole('menuitem', { name: 'Open externally' }).hover();
+  await page.getByRole('menuitem', { name: 'Open in RStudio' }).click();
+  assert.deepEqual(await page.evaluate(() => {
+    delete window.autonomicsDesktop;
+    return window.__acpFileActions.at(-1);
+  }), { workspaceId: 'ws-2', path: 'README.md', action: 'rstudio' });
 
   // Navigate an expanded directory by keyboard, including rows outside the render window.
   const explorer = repoTree.getByRole('tree');

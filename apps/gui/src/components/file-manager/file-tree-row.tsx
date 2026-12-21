@@ -13,7 +13,7 @@ import { FileType, getFileType } from "@/components/reui/file-type";
 import { cn } from "@/lib/utils";
 import { FileEntryIcon } from "./file-icon";
 import { leafName, type DirCacheEntry, type FlatNode, type FileTreeNode } from "./tree";
-import type { FileManagerSource, FileTreeDecoration } from "./types";
+import type { FileManagerProps, FileManagerSource, FileTreeDecoration } from "./types";
 
 export const FILE_TREE_ROW_HEIGHT = 26;
 
@@ -58,6 +58,7 @@ interface FileTreeRowProps {
   openFilesOnClick?: boolean;
   onClick: (node: FlatNode) => void;
   onOpen: (node: FlatNode) => void;
+  renderFileMenu?: FileManagerProps["renderFileMenu"];
   onContextSelect: (node: FlatNode) => void;
   onToggle: (event: MouseEvent, node: FlatNode) => void;
   onRename: (node: FlatNode) => void;
@@ -67,7 +68,7 @@ interface FileTreeRowProps {
 export const FileTreeRow = memo(function FileTreeRow({
   node, showFileDetails, decoration, id, index, top, isSelected, isDirExpanded, dirState, writable,
   dropTarget, source, openFilesOnClick, onClick, onOpen, onContextSelect,
-  onToggle, onRename, onDelete,
+  onToggle, onRename, onDelete, renderFileMenu,
 }: FileTreeRowProps) {
   const { t } = useTranslation("file-manager");
   const name = leafName(node.path);
@@ -79,7 +80,8 @@ export const FileTreeRow = memo(function FileTreeRow({
   const hasDownload = !node.entry.isDir && Boolean(source.download);
   const hasRename = writable && Boolean(source.rename);
   const hasDelete = writable && Boolean(source.delete);
-  const hasMenu = hasDownload || hasRename || hasDelete;
+  const fileMenu = node.entry.isDir ? null : renderFileMenu?.(node.entry);
+  const hasMenu = fileMenu || hasDownload || hasRename || hasDelete;
   const rowButton = (
     <button
       type="button"
@@ -212,6 +214,7 @@ export const FileTreeRow = memo(function FileTreeRow({
         <ContextMenu>
           <ContextMenuTrigger render={rowButton} />
           <ContextMenuContent data-testid="file-manager-context-menu">
+            {fileMenu}
             {hasDownload && (
               <ContextMenuItem
                 onClick={() => {
@@ -232,7 +235,7 @@ export const FileTreeRow = memo(function FileTreeRow({
             )}
             {hasDelete && (
               <>
-                {(hasRename || hasDownload) && <ContextMenuSeparator />}
+                {(fileMenu || hasRename || hasDownload) && <ContextMenuSeparator />}
                 <ContextMenuItem variant="destructive" onClick={() => onDelete(node)}>
                   <Trash2 className="size-3.5" />
                   {t("delete")}

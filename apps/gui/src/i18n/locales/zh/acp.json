@@ -919,6 +919,10 @@
     "shownInStatusBar": "✓ 状态栏显示中"
   },
   "workspace": {
+    "openExternally": "在外部打开",
+    "openInTerminal": "在终端中打开",
+    "openInVSCode": "在 VS Code 中打开",
+    "openInRStudio": "在 RStudio 中打开",
     "folderReference": "工作区文件夹引用",
     "fileReference": "工作区文件引用",
     "editFile": "编辑文本",

@@ -919,6 +919,10 @@
     "shownInStatusBar": "✓ shown in status bar"
   },
   "workspace": {
+    "openExternally": "Open externally",
+    "openInTerminal": "Open in Terminal",
+    "openInVSCode": "Open in VS Code",
+    "openInRStudio": "Open in RStudio",
     "folderReference": "Workspace folder reference",
     "fileReference": "Workspace file reference",
     "editFile": "Edit text",

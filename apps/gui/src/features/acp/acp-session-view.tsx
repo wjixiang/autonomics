@@ -11,6 +11,7 @@ import {
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
+import { acpExternalApps } from "./acp-workspace-external";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
   cancelAcpTurn,
@@ -449,6 +450,7 @@ export function AcpSessionBody({
       actions.push(
         { label: t("session.fileLinkDefaultApp"), run: () => openNativeFile(target.path, "default_app") },
         { label: t("session.fileLinkContainingFolder"), run: () => openNativeFile(target.path, "containing_folder") },
+        ...acpExternalApps.map(({ label, action }) => ({ label: t(label), run: () => openNativeFile(target.path, action) })),
       );
     }
     return { address: path + location, actions };
@@ -771,6 +773,11 @@ export function AcpSessionBody({
             <DropdownMenuItem disabled={!nativeFileActions} onClick={() => openNativeFile(fileLinkMenu.path, "containing_folder")}>
               <FolderOpen />{t("session.fileLinkContainingFolder")}
             </DropdownMenuItem>
+            {nativeFileActions && acpExternalApps.map(({ action, label }) => (
+              <DropdownMenuItem key={action} onClick={() => openNativeFile(fileLinkMenu.path, action)}>
+                {t(label)}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuGroup>
           {!nativeFileActions && <p className="px-1.5 py-1 text-xs font-normal text-muted-foreground">
             {t("session.fileLinkDesktopOnly")}

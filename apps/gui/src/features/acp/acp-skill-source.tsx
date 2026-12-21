@@ -105,10 +105,19 @@ export function AcpSkillSource({ installed, onSelect }: {
         setValue("");
         setError("");
       }}>
-        <TabsList className="max-w-full">
+        <TabsList
+          aria-label={t("skills.library.source")}
+          className="w-full gap-1 rounded-xl border border-border bg-muted/60 p-1 group-data-horizontal/tabs:h-auto"
+        >
           {sourceTypes.map(({ id, icon: Icon }) => (
-            <TabsTrigger key={id} value={id} disabled={pending} className="gap-1.5 text-xs">
-              <Icon className="size-3.5 max-[380px]:hidden" />{t(`skills.source.${id}`)}
+            <TabsTrigger
+              key={id}
+              value={id}
+              disabled={pending}
+              className="h-auto min-h-9 min-w-0 flex-auto self-stretch whitespace-normal rounded-lg px-2 py-1.5 text-center text-xs leading-tight hover:bg-background/60 data-active:border-primary/25 data-active:bg-primary/10 data-active:text-primary dark:data-active:border-primary/25 dark:data-active:bg-primary/15 dark:data-active:text-primary"
+            >
+              <Icon aria-hidden="true" className="size-3.5 max-[380px]:hidden" />
+              <span className="min-w-0 wrap-anywhere">{t(`skills.source.${id}`)}</span>
             </TabsTrigger>
           ))}
         </TabsList>
