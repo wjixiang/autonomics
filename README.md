@@ -418,6 +418,12 @@ Each agent manages its own sign-in and usage.
 
 Check which files, data and passages a session can access before using a remote model. Knowledge permissions apply only to those MCP tools. Agents may have other ways to access files.
 
+### Automatic skill recommendations
+
+On each regular ACP turn, ARE suggests up to three skills for the current task. Name a skill to prioritize it or say “don't use skills” to skip recommendations for that turn. Native skill commands go directly to the adapter. A **Read** status means the adapter reported a successful file read or native skill invocation during this turn. An unconfirmed status means the adapter supplied insufficient evidence.
+
+Matching runs locally by default and combines skill names, BM25 and Chinese–English terminology. For broader cross-language matching, set `AUTONOMICS_SKILL_EMBEDDING_MODEL=qwen3-embedding:0.6b` before starting the gateway. Enable this only with a trusted Ollama service and an installed local model. ARE then sends skill names, descriptions and the task text to `http://127.0.0.1:11434`. Default matching remains available while the index warms up, when the service is unavailable or when the catalog exceeds 256 skills.
+
 ### Run one analysis from the CLI
 
 Run this in the folder containing `gehan.csv`. Replace `Codex` with the name or ID of an enabled adapter. The command streams one JSON event per line, writes run metadata to `run.json` and saves the final reply in `check.md`.

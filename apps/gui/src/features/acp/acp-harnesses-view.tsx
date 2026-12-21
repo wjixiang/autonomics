@@ -866,6 +866,12 @@ function AgentRow({
             <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
               {subtitle}
             </p>
+            {h && !expanded && (
+              <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <PermissionModeIcon mode={h.permission_mode} className="size-3.5 shrink-0" />
+                {t("harnesses.permissionSummary", { mode: t(`permissions.${h.permission_mode}`) })}
+              </span>
+            )}
           </div>
         </button>
 

@@ -8,6 +8,7 @@
 //      renders the tail activity indicator (`等待 Antigravity 响应…`), which
 //      yields cleanly once streaming output arrives.
 //   4. Skipped and failed compaction rows render accurately.
+//   5. Skill recommendations track confirmed reads per turn in live and replayed sessions.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -326,6 +327,44 @@ try {
   emitSessionEvent('turn_end', 'turn-schedule', { stop_reason: 'cancelled' });
   await scheduledWait.waitFor({ state: 'hidden' });
   setSessionStatus('idle');
+
+  // 5. Update suggestions in place, keeping each turn independent even after a reload.
+  setSessionStatus('running');
+  emitSessionEvent('user_prompt', 'quality', { text: 'Run single-cell quality control' });
+  const recommendations = acpPane.locator('[data-skill-recommendations="quality"]');
+  const emitSkills = (turnId, read) => emitSessionEvent('skill_recommendations', turnId, {
+    skills: [{ name: 'scanpy', read }, { name: 'anndata', read: false }],
+  });
+  emitSkills('quality', false);
+  await recommendations.getByText('已匹配 2 个技能').waitFor();
+  assert.equal(await recommendations.getByText('已推荐').count(), 2);
+  await activityLine.waitFor({ state: 'visible' });
+  emitSkills('quality', true);
+  await recommendations.locator('[data-skill-status="read"]').getByText('scanpy').waitFor();
+  assert.equal(await recommendations.count(), 1, 'skill updates replace the same row');
+  assert.equal(await recommendations.getByText('已推荐').count(), 1);
+
+  emitSessionEvent('turn_end', 'quality', { stop_reason: 'end_turn' });
+  await recommendations.locator('[data-skill-status="unconfirmed"]').getByText('anndata').waitFor();
+  emitSessionEvent('user_prompt', 'plot', { text: 'Plot the cell clusters' });
+  emitSkills('plot', false);
+  const laterSkills = acpPane.locator('[data-skill-recommendations="plot"]');
+  await laterSkills.locator('[data-skill-status="recommended"]').getByText('scanpy').waitFor();
+  assert.equal(await recommendations.getByText('已读取').count(), 1, 'prior turn read stays confirmed');
+  emitSessionEvent('turn_end', 'plot', { stop_reason: 'cancelled' });
+  await laterSkills.locator('[data-skill-status="unconfirmed"]').getByText('scanpy').waitFor();
+  setSessionStatus('idle');
+
+  await page.evaluate(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.reload();
+  await page.evaluate(async () => {
+    const { openAcpSessionTab } = await import('/src/features/acp/acp-store.ts');
+    openAcpSessionTab('sess-cmp', 'Compact Status Test');
+  });
+  await recommendations.getByText('2 skills matched').waitFor();
+  await recommendations.getByText('Read', { exact: true }).waitFor();
+  assert.equal(await acpPane.locator('[data-skill-recommendations]').count(), 2);
+  assert.equal(await laterSkills.getByText('Read unconfirmed').count(), 2);
 
   assert.deepEqual(errors, []);
   console.log('acp-compaction: all assertions passed');

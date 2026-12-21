@@ -198,6 +198,12 @@ try {
     if (path === '/acp/harnesses' && method === 'GET') {
       return route.fulfill({ json: harnesses });
     }
+    if (path === '/acp/harnesses/harness-agy' && method === 'PUT') {
+      const body = req.postDataJSON();
+      harnesses = harnesses.map((h) => h.id === 'harness-agy' ? { ...h, ...body } : h);
+      calls.push({ method, path, body });
+      return route.fulfill({ json: harnesses.find((h) => h.id === 'harness-agy') });
+    }
     if (path === '/acp/harnesses/discover' && method === 'POST') {
       calls.push({ method, path });
       const now = Date.now();
@@ -487,6 +493,16 @@ try {
   await acpBlock.getByRole('switch', { name: 'Google Antigravity', exact: true }).waitFor();
   assert.ok(calls.some((c) => c.path === '/acp/harnesses/discover'));
 
+  await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions/ }).click();
+  await acpBlock.getByRole('combobox', { name: 'Default permission mode' }).click();
+  await page.getByRole('option', { name: 'Auto-allow workspace', exact: true }).click();
+  await acpBlock.getByRole('button', { name: 'Save', exact: true }).click();
+  await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions · Auto-allow workspace/ }).waitFor();
+  assert.equal(
+    calls.find((c) => c.method === 'PUT' && c.path === '/acp/harnesses/harness-agy')?.body?.permission_mode,
+    'auto_allow_workspace',
+  );
+
   // Test live ACP Registry toggle inside Available to install loads community/vendor agents.
   await acpBlock.getByRole('button', { name: 'ACP Registry' }).click();
   await acpBlock.getByText('fast-agent', { exact: true }).waitFor();
@@ -517,13 +533,17 @@ try {
   const launchDialog = page.locator('[data-acp-launch-dialog]');
   await launchDialog.locator('[role="radio"][aria-checked="true"]').first().waitFor();
   await launchDialog.locator('[data-acp-launch-prompt]').waitFor();
-  await launchDialog.locator('[data-acp-launch-options] button').first().click();
-  await launchDialog.locator('[data-launch-option="permission:auto_allow_workspace"]').waitFor();
+  await launchDialog.getByRole('button', { name: 'Permissions', exact: true })
+    .filter({ hasText: 'Auto-allow workspace' }).click();
   await launchDialog.locator('[data-launch-option="permission:ask"]').click();
   await page.getByRole('button', { name: 'Create & open' }).click();
   assert.equal(
     calls.find((c) => c.method === 'POST' && c.path === '/acp/sessions')?.body?.auto_start,
     true,
+  );
+  assert.equal(
+    calls.find((c) => c.method === 'POST' && c.path === '/acp/sessions')?.body?.permission_mode,
+    'ask',
   );
 
   // 4. Verify the ACP session reuses the shared agent transcript + composer:

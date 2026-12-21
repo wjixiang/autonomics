@@ -15,6 +15,14 @@
     "plan": "Summarizing {{head}} messages (about {{headTokens}} tokens), keeping the last {{tail}}",
     "stats": "{{before}} → {{after}} messages · freed about {{freed}} tokens · {{seconds}}s"
   },
+  "skills": {
+    "matched_one": "{{count}} skill matched",
+    "matched_other": "{{count}} skills matched",
+    "recommended": "Recommended",
+    "read": "Read",
+    "unconfirmed": "Read unconfirmed",
+    "noReadRecord": "ARE received no verifiable record of this skill file being read during this turn."
+  },
   "thinking": {
     "streaming": "Thinking…",
     "done": "Thought process"

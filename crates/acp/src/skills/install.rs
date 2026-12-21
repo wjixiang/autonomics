@@ -1407,7 +1407,7 @@ fn finalize_steps(journal: &Journal) -> Vec<PathBuf> {
 }
 
 /// Whether the real folder at `path` still hashes to `digest`.
-fn tree_is(path: &Path, digest: Option<&str>) -> bool {
+pub(super) fn tree_is(path: &Path, digest: Option<&str>) -> bool {
     digest.is_some_and(|digest| {
         matches!(digest_tree(path, false, &SKILL_TREE_LIMITS), Ok(tree) if tree.digest == digest)
     })

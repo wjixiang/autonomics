@@ -250,6 +250,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN mcp_resume_cursor TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN linked_skill_roots_json TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE acp_sessions ADD COLUMN standing_instructions TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN skill_guidance INTEGER",
     "ALTER TABLE acp_harnesses ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_access TEXT NOT NULL DEFAULT 'read_only'",
     "ALTER TABLE acp_sessions ADD COLUMN workspace_id TEXT",
@@ -312,6 +313,8 @@ pub struct StoredSessionRow {
     pub linked_skill_roots: Vec<String>,
     /// Standing instructions delivered to the harness's system prompt.
     pub standing_instructions: Option<String>,
+    /// Independent of merged workspace instructions, so an explicit opt-out survives a restart.
+    pub skill_guidance: bool,
     /// The workspace a session was opened in, when it was opened in one.
     pub workspace_id: Option<String>,
     /// Roots a session may read but never edit without asking, whatever its
@@ -778,7 +781,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
                  FROM acp_sessions
                  ORDER BY updated_at DESC, created_at DESC",
                 (),
@@ -804,7 +807,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -912,6 +915,7 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(row.selection_read_tools)),
             SqlValue::Integer(bool_i64(row.citation_verification)),
             SqlValue::Integer(bool_i64(row.rewind_context_pending)),
+            SqlValue::Integer(bool_i64(row.skill_guidance)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -925,8 +929,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)",
+                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
             params,
         )
         .await
@@ -1549,8 +1553,8 @@ impl AcpStorage {
     ) -> Result<()> {
         let conn = self.conn.lock().await;
         conn.execute(
-            "UPDATE acp_sessions SET standing_instructions = ?1, updated_at = ?2 WHERE id = ?3",
-            (text, now_ms(), id),
+            "UPDATE acp_sessions SET standing_instructions = ?1, skill_guidance = ?2, updated_at = ?3 WHERE id = ?4",
+            (text, bool_i64(text.is_some()), now_ms(), id),
         )
         .await
         .map_err(storage_err)?;
@@ -2297,6 +2301,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         .unwrap_or_default();
     let modes = col_opt_text(row, 13)?.and_then(|s| serde_json::from_str(&s).ok());
     let models = col_opt_text(row, 14)?.and_then(|s| serde_json::from_str(&s).ok());
+    let standing_instructions = col_opt_text(row, 23)?;
     Ok(StoredSessionRow {
         id: col_text(row, 0)?,
         selection_only: col_i64(row, 32)? != 0,
@@ -2329,7 +2334,11 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         linked_skill_roots: col_opt_text(row, 22)?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
-        standing_instructions: col_opt_text(row, 23)?,
+        // Earlier versions stored a default prompt in this column. NULL
+        // was also how a caller explicitly declined that prompt.
+        skill_guidance: col_opt_i64(row, 36)?
+            .map_or(standing_instructions.is_some(), |enabled| enabled != 0),
+        standing_instructions,
         workspace_id: col_opt_text(row, 25)?,
         read_only_dirs: col_opt_text(row, 26)?
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -2717,6 +2726,7 @@ mod tests {
             mcp_resume_cursor: Some("{\"v\":1}".into()),
             linked_skill_roots: vec!["/skills/project-a".into()],
             standing_instructions: None,
+            skill_guidance: true,
             forked_from_session_id: None,
             forked_from_event_seq: None,
             fork_kind: None,

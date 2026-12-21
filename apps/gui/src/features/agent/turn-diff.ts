@@ -969,7 +969,7 @@ function assignTurns(messages: readonly ChatItem[]): {
       turnKeys[i] = undefined;
       continue;
     }
-    if (msg.harnessSwitch || msg.compaction) {
+    if (msg.harnessSwitch || msg.compaction || msg.skillRecommendations) {
       turnKeys[i] = undefined;
       continue;
     }

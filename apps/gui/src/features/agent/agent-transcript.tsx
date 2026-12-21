@@ -14,6 +14,7 @@ import {
   GitBranch,
   History,
   LoaderCircle,
+  Puzzle,
   Terminal,
   XCircle,
 } from "lucide-react";
@@ -270,6 +271,25 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
   const isStreaming = message.id === streamingId;
 
   if (message.compaction) return <CompactionRow compaction={message.compaction} />;
+
+  if (message.skillRecommendations) {
+    return (
+      <div role="status" data-skill-recommendations={message.turnId} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <Puzzle aria-hidden className="size-3.5" />
+          {t("skills.matched", { count: message.skillRecommendations.length })}
+        </span>
+        {message.skillRecommendations.map(({ name, status }) => (
+          <span key={name} data-skill-status={status} className="inline-flex min-w-0 items-center gap-1.5"
+            title={status === "unconfirmed" ? t("skills.noReadRecord") : undefined}>
+            <bdi className="font-medium text-foreground [overflow-wrap:anywhere]">{name}</bdi>
+            {status === "read" && <CheckCircle2 aria-hidden className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />}
+            <span className="shrink-0">{t(`skills.${status}`)}</span>
+          </span>
+        ))}
+      </div>
+    );
+  }
 
   if (message.forkedFrom) {
     const sourceMissing = Boolean(message.forkedFrom.sourceMissing);

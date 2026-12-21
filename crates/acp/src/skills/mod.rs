@@ -38,6 +38,11 @@ pub mod types;
 pub(crate) mod frontmatter;
 pub(crate) mod fsutil;
 pub(crate) mod home_copies;
+mod invocation;
+mod observations;
+mod ranking;
+pub(crate) mod routing;
+mod semantic;
 
 pub use antigravity::{
     AGY_HOME_SKILL_FOLDERS, SERVER_SKILL_FOLDERS, antigravity_user_home,

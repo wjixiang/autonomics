@@ -15,6 +15,13 @@
     "plan": "总结 {{head}} 条消息（约 {{headTokens}} tokens），保留最近 {{tail}} 条",
     "stats": "{{before}} → {{after}} 条消息 · 释放约 {{freed}} tokens · {{seconds}} 秒"
   },
+  "skills": {
+    "matched": "已匹配 {{count}} 个技能",
+    "recommended": "已推荐",
+    "read": "已读取",
+    "unconfirmed": "未确认读取",
+    "noReadRecord": "本轮未收到可验证的技能文件读取记录。"
+  },
   "thinking": {
     "streaming": "思考中…",
     "done": "思考过程"

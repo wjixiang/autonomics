@@ -96,6 +96,7 @@ async fn stored_session(
             mcp_resume_cursor: None,
             linked_skill_roots: skills.to_vec(),
             standing_instructions: standing.map(ToOwned::to_owned),
+            skill_guidance: true,
             workspace_id: None,
             read_only_dirs: vec![],
             forked_from_session_id: None,
