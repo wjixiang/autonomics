@@ -193,15 +193,15 @@ Type `[@Gehan` as you write. Choose the 2011 trial review from the matching pape
 <tr>
 <td width="50%" valign="middle">
 
-### Entry canvas and zoom
+### Maximize a canvas card
 
-Each wiki entry has its own canvas. Zoom in on the week 6 table, pan to the diagram to see why the count drops from 21 to 17, then fit all nine cards back on screen.
+Hover over the follow-up diagram on the entry canvas and press `Ctrl+D` to maximize it. Check why the count drops from 21 to 17, then press `Esc` to return to the same view.
 
-[Zoom and pan →](docs/demos/knowledge/zoom-en.gif)
+[Maximize and restore →](docs/demos/knowledge/zoom-en.gif)
 
 </td>
 <td width="50%">
-  <a href="docs/demos/knowledge/zoom-en.gif"><picture><source srcset="docs/demos/previews/zoom-en.webp" type="image/webp"><img src="docs/demos/knowledge/zoom-en.gif" alt="Zooming from nine connected cards into the weekly risk table, panning to the follow-up diagram and fitting the canvas to the window." width="100%"></picture></a>
+  <a href="docs/demos/knowledge/zoom-en.gif"><picture><source srcset="docs/demos/previews/zoom-en.webp" type="image/webp"><img src="docs/demos/knowledge/zoom-en.gif" alt="Pressing Ctrl+D to maximize the follow-up diagram, then Esc to restore the nine-card canvas." width="100%"></picture></a>
 </td>
 </tr>
 <tr>

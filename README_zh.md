@@ -193,15 +193,15 @@
 <tr>
 <td width="50%" valign="middle">
 
-### 词条 Canvas 与缩放
+### 在词条 Canvas 中最大化卡片
 
-每个 Wiki 词条都有一张画布。从九张卡片的全图放大到第 6 周的风险集表，沿连线平移到随访图，核对人数为什么从 21 变成 17，再一键回到全图。
+把指针移到随访图上，按 `Ctrl+D` 最大化卡片，核对随访人数为什么从 21 人降到 17 人。按 `Esc` 即可恢复画布原来的位置和缩放比例。
 
-[缩放与平移 →](docs/demos/knowledge/zoom-zh.gif)
+[最大化与还原 →](docs/demos/knowledge/zoom-zh.gif)
 
 </td>
 <td width="50%">
-  <a href="docs/demos/knowledge/zoom-zh.gif"><picture><source srcset="docs/demos/previews/zoom-zh.webp" type="image/webp"><img src="docs/demos/knowledge/zoom-zh.gif" alt="从九张卡片的研究全图放大到风险集表，平移至随访图，再适配全图。" width="100%"></picture></a>
+  <a href="docs/demos/knowledge/zoom-zh.gif"><picture><source srcset="docs/demos/previews/zoom-zh.webp" type="image/webp"><img src="docs/demos/knowledge/zoom-zh.gif" alt="悬停在随访图上按 Ctrl+D 最大化卡片，按 Esc 还原九张卡片的画布视图。" width="100%"></picture></a>
 </td>
 </tr>
 <tr>
