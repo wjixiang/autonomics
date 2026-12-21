@@ -507,8 +507,8 @@
     "discoveredTitle": "从本机 Harness 配置中发现",
     "import": "导入",
     "builtinPolicyTitle": "内置知识系统 MCP 写入策略",
-    "builtinPolicyHint": "设置直连 /mcp 客户端与新建 ACP 会话的默认访问档位。工作区默认档位和会话中明确选定的档位优先。Wiki 与文献库的写入开关全局生效。",
-    "builtinAccessMode": "直连 /mcp 访问档位",
+    "builtinPolicyHint": "设置直连 /mcp 客户端与新建 ACP 会话的默认访问档位。会话中明确选定的档位优先。Wiki 与文献库的写入开关全局生效。",
+    "builtinAccessMode": "默认 MCP 访问档位",
     "builtinPolicySaved": "知识系统 MCP 策略已实时生效。",
     "enableWikiWrite": "允许 Wiki 写入",
     "recommendSkills": "推荐技能",
@@ -529,13 +529,23 @@
     "curate": "整理写入 (Curate · 可逆)",
     "full": "完全维护 (Full · 含永久清理)",
     "hint": {
-      "inherit": "优先使用工作区的 MCP 权限档位，否则使用 MCP 设置中的档位。",
+      "inherit": "使用 MCP 设置中的权限档位。",
       "read_only": "仅允许只读检索 Wiki 与文献库，以及追加登记 wiki_attach_artifact 产物。",
       "curate": "开放版本化 Wiki 编辑、画布/附件维护、外部文献检索入库、集合/批注整理与软删除；禁止永久清理。",
       "full": "在整理写入基础上，额外开放不可逆永久清理（wiki_purge、wiki_detach、bib_empty_trash、集合 erase）。"
     }
   },
   "skills": {
+    "editor": {
+      "toggle": "切换技能侧栏",
+      "files": "文件",
+      "versions": "版本",
+      "installation": "安装",
+      "management": "技能管理",
+      "details": "技能详情",
+      "binary": "二进制文件无法在文本编辑器中预览。",
+      "installed": "已安装 · 只读"
+    },
     "collections": {
       "title": "集合与项目",
       "description": "在多个智能体间复用一组技能，或在项目中恢复指定版本。",

@@ -27,6 +27,8 @@ export interface FileManagerEntry {
  */
 export interface FileManagerSource {
   list(path: string): Promise<FileManagerEntry[]>;
+  /** Sources with a complete inventory can also search inside unopened folders. */
+  searchEntries?: readonly FileManagerEntry[];
   createFolder?(parentPath: string, name: string): Promise<void>;
   uploadFile?(parentPath: string, name: string, file: File | Blob): Promise<void>;
   rename?(fromPath: string, toPath: string): Promise<void>;

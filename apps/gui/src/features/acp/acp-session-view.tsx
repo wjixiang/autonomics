@@ -73,6 +73,7 @@ const PERMISSION_DESCRIPTION_KEYS = {
  */
 export function AcpSessionBody({
   detail,
+  sourceEditorId,
   autoHeight = false,
   showComposer = true,
   contentClassName,
@@ -82,6 +83,7 @@ export function AcpSessionBody({
   headerActions = null,
 }: {
   detail: SessionDetail;
+  sourceEditorId?: string;
   /** true lets the outer container scroll (canvas card); false uses the
    *  transcript's own ScrollArea (standalone tab & fullscreen/tiled cell). */
   autoHeight?: boolean;
@@ -429,10 +431,10 @@ export function AcpSessionBody({
       .then((files) => {
         const file = files.find((entry) => entry.path === target.path && !entry.is_dir);
         if (!file) throw new Error(t("session.fileLinkNotFound", { path: target.path }));
-        openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable });
+        openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable }, sourceEditorId);
       })
       .catch((error: unknown) => toast.error(String(error)));
-  }, [detail.cwd, t, workspaceId]);
+  }, [detail.cwd, sourceEditorId, t, workspaceId]);
 
   const describeFileLink = useCallback((href: string): AgentFileLink | undefined => {
     if (!isFileLink(href)) return undefined;
@@ -887,6 +889,7 @@ export function AcpSessionBody({
 
 export function AcpSessionView(props: {
   sessionId: string;
+  sourceEditorId?: string;
   headerStart?: ReactNode;
   headerActions?: ReactNode;
   onTitleChange?: (title: string) => void;
@@ -923,6 +926,7 @@ export function AcpSessionView(props: {
   return (
     <AcpSessionBody
       detail={detail}
+      sourceEditorId={props.sourceEditorId}
       headerStart={props.headerStart}
       headerActions={props.headerActions}
     />

@@ -474,6 +474,7 @@ type AcpOpeners = {
   openSession: (sessionId: string, title?: string) => void;
   openWorkspace?: (workspaceId: string) => void;
   openHarnesses: () => void;
+  openSkill?: (name: string, destination: string, bundled: boolean) => void;
   openUsage?: () => void;
   closeSession: (sessionId: string) => void;
   isSessionActive?: (sessionId: string) => boolean;
@@ -498,6 +499,10 @@ export function openAcpWorkspaceTab(workspaceId: string): void {
 /** Open Settings at the account usage section. */
 export function openAcpUsageSettings(): void {
   openers?.openUsage?.();
+}
+
+export function openAcpSkillTab(name: string, destination = "", bundled = false): void {
+  openers?.openSkill?.(name, destination, bundled);
 }
 
 export function openAcpHarnessesTab(): void {

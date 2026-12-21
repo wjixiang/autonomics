@@ -85,6 +85,79 @@ fn package(dir: &Path, name: &str, version: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn browse_skill_files_within_the_selected_installation() {
+    let gateway = start_test_gateway().await;
+    let api = Api::new(gateway.addr, &gateway.token);
+    let source = tempfile::tempdir().unwrap();
+    package(source.path(), "sample", "1");
+    fs::write(source.path().join("icon.bin"), b"x\0y").unwrap();
+    let candidates = api
+        .request(
+            "resolve",
+            json!({"source":{"local_dir":{"path":source.path()}}}),
+        )
+        .await;
+    api.install_candidate(&candidates[0]).await;
+    let row = api.inventory().await.remove(0);
+    let root = Path::new(row["canonical_path"].as_str().unwrap());
+    let revision = row["operation_id"].as_str().unwrap();
+    let read = |name: &str, revision: Option<&str>, file: &str| {
+        api.client
+            .get(format!("{}/inventory/file", api.base))
+            .bearer_auth(&api.token)
+            .query(&[("name", name), ("file", file)])
+            .query(&[("revision", revision)])
+            .send()
+    };
+    let installed = |file: &str| read("sample", Some(revision), file);
+    fs::write(root.join("references/guide.md"), "本地修改").unwrap();
+    for (path, expected) in [
+        ("references/guide.md", json!("本地修改")),
+        ("icon.bin", Value::Null),
+    ] {
+        let response = installed(path).await.unwrap().error_for_status().unwrap();
+        assert_eq!(
+            response.json::<Value>().await.unwrap(),
+            json!({"content": expected})
+        );
+    }
+    assert_eq!(
+        read("sample", Some("stale"), "SKILL.md")
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        read("sample", None, "SKILL.md").await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let bundled = read("autonomics-evidence", None, "SKILL.md").await.unwrap();
+    assert!(
+        bundled.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("autonomics-evidence")
+    );
+    std::os::unix::fs::symlink(source.path(), root.join("outside")).unwrap();
+    std::os::unix::fs::symlink(source.path().join("SKILL.md"), root.join("link")).unwrap();
+    for file in [
+        "../SKILL.md",
+        "/SKILL.md",
+        "references",
+        "missing.md",
+        "link",
+        "outside/SKILL.md",
+    ] {
+        assert!(
+            installed(file).await.unwrap().status().is_client_error(),
+            "{file}"
+        );
+    }
+    gateway.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn install_update_repair_rollback_and_remove() {
     let gateway = start_test_gateway().await;
     let api = Api::new(gateway.addr, &gateway.token);

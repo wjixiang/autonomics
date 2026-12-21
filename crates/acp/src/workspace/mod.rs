@@ -30,7 +30,7 @@ use tokio::sync::{Mutex, broadcast};
 
 use crate::error::{AcpError, Result};
 use crate::storage::{AcpStorage, StoredSessionRow};
-use crate::types::{AcpGatewayEvent, McpAccessMode, PermissionMode};
+use crate::types::{AcpGatewayEvent, PermissionMode};
 
 pub use outputs::{ProducedOutput, WorkspaceOutput};
 
@@ -214,7 +214,6 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_harness_id: Option<String>,
     pub permission_mode: PermissionMode,
-    pub mcp_access: McpAccessMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing_instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -264,8 +263,6 @@ pub struct CreateWorkspaceInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_access: Option<McpAccessMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing_instructions: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -310,8 +307,6 @@ pub struct UpdateWorkspaceInput {
     pub default_harness_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_access: Option<McpAccessMode>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -665,7 +660,6 @@ impl WorkspaceService {
                         mounts: Vec::new(),
                         default_harness_id: None,
                         permission_mode: PermissionMode::AutoAllowWorkspace,
-                        mcp_access: McpAccessMode::default(),
                         standing_instructions: None,
                         wiki_entry_id: None,
                         target_location_id: None,
@@ -791,7 +785,6 @@ impl WorkspaceService {
             permission_mode: input
                 .permission_mode
                 .unwrap_or(PermissionMode::AutoAllowWorkspace),
-            mcp_access: input.mcp_access.unwrap_or_default(),
             standing_instructions: non_empty(input.standing_instructions.as_deref())
                 .map(ToOwned::to_owned),
             wiki_entry_id: non_empty(input.wiki_entry_id.as_deref()).map(ToOwned::to_owned),
@@ -921,9 +914,6 @@ impl WorkspaceService {
         }
         if let Some(mode) = input.permission_mode {
             workspace.permission_mode = mode;
-        }
-        if let Some(mode) = input.mcp_access {
-            workspace.mcp_access = mode;
         }
         if let Some(value) = &input.standing_instructions {
             workspace.standing_instructions = non_empty(value.as_deref()).map(ToOwned::to_owned);
@@ -1137,7 +1127,6 @@ impl WorkspaceService {
             mounts: parent.mounts.clone(),
             default_harness_id: parent.default_harness_id.clone(),
             permission_mode: parent.permission_mode,
-            mcp_access: parent.mcp_access,
             standing_instructions: parent.standing_instructions.clone(),
             wiki_entry_id: None,
             target_location_id: parent.target_location_id.clone(),

@@ -11,7 +11,10 @@ import { AcpSkillTargets, hasSkillTargets, initialSkillTargets, rememberSkillTar
 import { applyAcpSkills, checkAcpSkillUpdates, previewAcpSkills } from "./acp-api";
 import { AcpSkillInspection, SkillTextPreview } from "./acp-skill-inspection";
 import { AcpSkillHistory } from "./acp-skill-history";
+import { AcpSkillFiles } from "./acp-skill-files";
 import { SkillWarning } from "./acp-skill-action";
+import { AcpSkillSidebarLayout } from "./acp-skill-sidebar";
+import { AcpInstalledSkillSource } from "./acp-skill-monaco";
 import { AcpSkillSource } from "./acp-skill-source";
 import type {
   HarnessConfig, SkillCandidate, SkillChange, SkillChangeResult, SkillInventoryItem, SkillPlan, SkillProviderView, SkillUpdate,
@@ -116,15 +119,17 @@ export function PlanReview({ plan, changes, installed, harnesses, onApply, onBac
   );
 }
 
-export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHarnessId, installed, onClose, onApplied, onFork }: {
+export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHarnessId, installed, onClose, onApplied, onFork, inTab = false, previewManifest }: {
   selection: SkillLibrarySelection;
   providers: SkillProviderView[];
   harnesses: HarnessConfig[];
   activeHarnessId?: string;
   installed: ReadonlyMap<string, SkillInventoryItem | undefined>;
   onClose: () => void;
-  onApplied: () => void;
-  onFork: (item: SkillInventoryItem) => void;
+  onApplied?: () => void;
+  onFork?: (item: SkillInventoryItem) => void;
+  inTab?: boolean;
+  previewManifest?: string | null;
 }) {
   const { t } = useTranslation("acp");
   const item = selection.kind === "manage" ? selection.item : undefined;
@@ -143,12 +148,13 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
   const [pending, setPending] = useState<"preview" | "apply" | null>(null);
   const [error, setError] = useState("");
   const [current, setCurrent] = useState(false);
+  const [file, setFile] = useState<string | null>("SKILL.md");
   const controller = useRef<AbortController | null>(null);
   const failures = result?.items.filter(entry => entry.status === "failed") ?? [];
   function reportFailure(cause: unknown) {
     if (cause instanceof GatewayHttpError && cause.status === 409 && selection.kind !== "add") {
       toast.error(t("skills.system.changed"));
-      onApplied();
+      onApplied?.();
       onClose();
       return;
     }
@@ -201,7 +207,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
       }
       setResult(outcome);
       setPlan(null);
-      onApplied();
+      onApplied?.();
     } catch (cause) {
       setPlan(null);
       reportFailure(cause);
@@ -220,14 +226,88 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
   );
   const title = result ? t("skills.library.results") : plan || selection.kind === "batch" ? t("skills.system.preview")
     : item?.name ?? t("skills.library.add");
-  return (
-    <Sheet open onOpenChange={open => { if (!open && pending !== "apply") onClose(); }}>
-      <SheetContent className="w-full max-w-xl gap-4 overflow-y-auto pb-0 text-xs" data-testid="acp-skill-library"
-        showCloseButton={pending !== "apply"}>
-        <SheetHeader className="border-b pb-3">
-          <SheetTitle className="break-all text-base font-semibold tracking-normal text-foreground normal-case">{title}</SheetTitle>
-          <SheetDescription className="text-xs">{t("skills.table.label")}</SheetDescription>
-        </SheetHeader>
+  const fork = item && onFork && <Button variant="outline" size="sm" className="self-start" onClick={() => onFork(item)}>
+    <GitFork />{t("skills.studio.fork")}
+  </Button>;
+  const details = item && selection.kind === "manage" && (
+    <div className="space-y-2 break-words rounded-lg border bg-muted/30 p-3">
+      {item.description && <p>{item.description}</p>}
+      {source && "git_hub" in source && (
+        <code className="block break-all">{[source.git_hub.repo, source.git_hub.path].filter(Boolean).join("/")}
+          {source.git_hub.reference && ` @ ${source.git_hub.reference}`}</code>
+      )}
+      {source && "local_dir" in source && <code className="block break-all">{source.local_dir.path}</code>}
+      {source && "archive" in source && <code className="block break-all">{source.archive.path}</code>}
+      {source && "adopted" in source && <code className="block break-all">{source.adopted.former_path}</code>}
+      {item.version && <p>{t("skills.system.installedVersion", { version: item.version })}</p>}
+      {item.commit && <code className="block break-all">{item.commit}</code>}
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">{t("skills.library.locations")}</summary>
+        <div className="mt-2 grid gap-1 break-all font-mono text-[11px]">
+          <span>{item.canonical_path}</span>
+          {item.placements.map(place => <span key={place.provider + place.skill_path}>{place.provider} · {place.skill_path}</span>)}
+          <span>{item.digest}</span>
+        </div>
+      </details>
+      {!inTab && <AcpSkillInspection item={item} />}
+      <AcpSkillHistory item={item} onJump={onClose} />
+      {!!selection.visibleTo.length && <SkillReaders readers={selection.visibleTo} targets={item.providers} />}
+    </div>
+  );
+  const sections = !pending && !result && !plan && item && selection.kind === "manage" ? {
+    files: inTab ? <>
+      <AcpSkillFiles name={item.name} files={item.files ?? []} activePath={file} onOpen={setFile} actions={fork} />
+      <details className="shrink-0 space-y-2 border-t pt-3">
+        <summary className="cursor-pointer font-medium">{t("skills.editor.details")}</summary>
+        {details}
+      </details>
+    </> : <>{details}{fork}</>,
+    versions: <>
+      {item.issues.map(issue => <p className="break-all text-destructive" key={issue}>{issue}</p>)}
+      {!current && !error && selection.update?.error && <p className="break-all text-destructive">{selection.update.error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {!adopted && <Button size="sm" disabled={item.pinned} onClick={() => change("update", { candidate: selection.update?.candidate ?? undefined })}>
+          <ArrowUpCircle />{t(selection.update?.candidate ? "skills.library.viewUpdate" : "skills.library.check")}
+        </Button>}
+        {!adopted && item.previous && <Button variant="outline" size="sm" onClick={() => change("rollback")}>
+          <History />{t("skills.system.previewRollback", { version: item.previous })}
+        </Button>}
+        <Button variant="outline" size="sm" onClick={() => change("repair")}><Wrench />{t("skills.library.action.repair")}</Button>
+        {canBackUp && !!item.issues.length && <Button variant="outline" size="sm" onClick={() => change("repair", { backup: true })}>
+          {t("skills.library.backup")}
+        </Button>}
+        {current && <p role="status">{t("skills.library.upToDate")}</p>}
+      </div>
+      <div className="space-y-2 border-t pt-3">
+        {!adopted && <label className="flex cursor-pointer items-center gap-2">
+          <Checkbox checked={pinned} onCheckedChange={setPinned} />{t("skills.library.pin")}
+        </label>}
+        <label className="flex cursor-pointer items-center gap-2">
+          <Checkbox checked={recommended} onCheckedChange={setRecommended} />{t("skills.library.recommend")}
+        </label>
+        <p className="text-muted-foreground">{t("skills.library.recommendHint")}</p>
+        {(pinned !== item.pinned || recommended !== item.recommended) &&
+          <Button size="sm" onClick={() => change("preferences", { pinned: adopted ? undefined : pinned, recommended })}>
+            {t("skills.library.action.preferences")}
+          </Button>}
+      </div>
+    </>,
+    installation: <>
+      <div className="space-y-3 border-t pt-3">
+        {targets}
+        <Button variant="outline" size="sm" onClick={() => change("targets", { ...selected, copies })}>
+          {t(hasSkillTargets(selected) ? "skills.library.action.targets" : "skills.library.disable")}
+        </Button>
+      </div>
+      <div className="border-t pb-4 pt-3">
+        {adopted
+          ? <Button variant="outline" onClick={() => change("return")}>{t("skills.library.action.return")}</Button>
+          : <Button variant="destructive" onClick={() => change("uninstall")}><Trash2 />{t("skills.uninstall")}</Button>}
+      </div>
+    </>,
+  } : undefined;
+  const content = (
+    <>
         {error && <p role="alert" className="break-all rounded-lg bg-destructive/10 p-3 text-destructive">{error}</p>}
         {pending && (
           <div role="status" className="flex items-center gap-2">
@@ -291,73 +371,29 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
             })))}>{t("skills.system.preview")} ({candidates.length})</Button>
           </>
         )}
-        {!pending && !result && !plan && item && selection.kind === "manage" && (
-          <>
-            <div className="space-y-2 break-words rounded-lg border bg-muted/30 p-3">
-              {item.description && <p>{item.description}</p>}
-              {source && "git_hub" in source && (
-                <code className="block break-all">{[source.git_hub.repo, source.git_hub.path].filter(Boolean).join("/")}
-                  {source.git_hub.reference && ` @ ${source.git_hub.reference}`}</code>
-              )}
-              {source && "local_dir" in source && <code className="block break-all">{source.local_dir.path}</code>}
-              {source && "archive" in source && <code className="block break-all">{source.archive.path}</code>}
-              {source && "adopted" in source && <code className="block break-all">{source.adopted.former_path}</code>}
-              {item.version && <p>{t("skills.system.installedVersion", { version: item.version })}</p>}
-              {item.commit && <code className="block break-all">{item.commit}</code>}
-              <details>
-                <summary className="cursor-pointer text-muted-foreground">{t("skills.library.locations")}</summary>
-                <div className="mt-2 grid gap-1 break-all font-mono text-[11px]">
-                  <span>{item.canonical_path}</span>
-                  {item.placements.map(place => <span key={place.provider + place.skill_path}>{place.provider} · {place.skill_path}</span>)}
-                  <span>{item.digest}</span>
-                </div>
-              </details>
-              <AcpSkillInspection item={item} />
-              <AcpSkillHistory item={item} onJump={onClose} />
-              {!!selection.visibleTo.length && <SkillReaders readers={selection.visibleTo} targets={item.providers} />}
-            </div>
-            {item.issues.map(issue => <p className="break-all text-destructive" key={issue}>{issue}</p>)}
-            {!current && !error && selection.update?.error && <p className="break-all text-destructive">{selection.update.error}</p>}
-            <div className="flex flex-wrap items-center gap-2">
-              {!adopted && <Button size="sm" disabled={item.pinned} onClick={() => change("update", { candidate: selection.update?.candidate ?? undefined })}>
-                <ArrowUpCircle />{t(selection.update?.candidate ? "skills.library.viewUpdate" : "skills.library.check")}
-              </Button>}
-              {!adopted && item.previous && <Button variant="outline" size="sm" onClick={() => change("rollback")}>
-                <History />{t("skills.system.previewRollback", { version: item.previous })}
-              </Button>}
-              <Button variant="outline" size="sm" onClick={() => change("repair")}><Wrench />{t("skills.library.action.repair")}</Button>
-              <Button variant="outline" size="sm" onClick={() => onFork(item)}><GitFork />{t("skills.studio.fork")}</Button>
-              {canBackUp && !!item.issues.length && <Button variant="outline" size="sm" onClick={() => change("repair", { backup: true })}>
-                {t("skills.library.backup")}
-              </Button>}
-              {current && <p role="status">{t("skills.library.upToDate")}</p>}
-            </div>
-            <div className="space-y-3 border-t pt-3">
-              {targets}
-              <Button variant="outline" size="sm" onClick={() => change("targets", { ...selected, copies })}>
-                {t(hasSkillTargets(selected) ? "skills.library.action.targets" : "skills.library.disable")}
-              </Button>
-            </div>
-            <div className="space-y-2 border-t pt-3">
-              {!adopted && <label className="flex cursor-pointer items-center gap-2">
-                <Checkbox checked={pinned} onCheckedChange={setPinned} />{t("skills.library.pin")}
-              </label>}
-              <label className="flex cursor-pointer items-center gap-2">
-                <Checkbox checked={recommended} onCheckedChange={setRecommended} />{t("skills.library.recommend")}
-              </label>
-              <p className="text-muted-foreground">{t("skills.library.recommendHint")}</p>
-              {(pinned !== item.pinned || recommended !== item.recommended) &&
-                <Button size="sm" onClick={() => change("preferences", { pinned: adopted ? undefined : pinned, recommended })}>
-                  {t("skills.library.action.preferences")}
-                </Button>}
-            </div>
-            <div className="border-t pb-4 pt-3">
-              {adopted
-                ? <Button variant="outline" onClick={() => change("return")}>{t("skills.library.action.return")}</Button>
-                : <Button variant="destructive" onClick={() => change("uninstall")}><Trash2 />{t("skills.uninstall")}</Button>}
-            </div>
-          </>
-        )}
+        {!inTab && sections && <>{sections.files}{sections.versions}{sections.installation}</>}
+    </>
+  );
+  if (inTab) {
+    return (
+      <AcpSkillSidebarLayout title={item?.name ?? candidates[0]?.name ?? title} testId="acp-skill-editor"
+        sections={sections} sidebar={<>
+          <h2 className="break-words text-sm font-semibold">{title}</h2>
+          {content}
+        </>}>
+        <AcpInstalledSkillSource item={item} previewManifest={previewManifest} file={file} onFileChange={setFile} />
+      </AcpSkillSidebarLayout>
+    );
+  }
+  return (
+    <Sheet open onOpenChange={open => { if (!open && pending !== "apply") onClose(); }}>
+      <SheetContent className="w-full max-w-xl gap-4 overflow-y-auto pb-0 text-xs" data-testid="acp-skill-library"
+        showCloseButton={pending !== "apply"}>
+        <SheetHeader className="border-b pb-3">
+          <SheetTitle className="break-all text-base font-semibold tracking-normal text-foreground normal-case">{title}</SheetTitle>
+          <SheetDescription className="text-xs">{t("skills.table.label")}</SheetDescription>
+        </SheetHeader>
+        {content}
       </SheetContent>
     </Sheet>
   );

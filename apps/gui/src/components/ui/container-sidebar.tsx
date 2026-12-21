@@ -45,7 +45,9 @@ function readStoredWidth(
 ): number {
   if (!key) return fallback;
   try {
-    const parsed = Number(localStorage.getItem(key));
+    const stored = localStorage.getItem(key);
+    if (stored === null) return fallback;
+    const parsed = Number(stored);
     if (Number.isFinite(parsed)) {
       return Math.round(Math.max(min, Math.min(max, parsed)));
     }

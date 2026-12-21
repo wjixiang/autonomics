@@ -1177,11 +1177,30 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .unwrap();
     let harness_id = harness["id"].as_str().unwrap();
 
+    let workspace: Value = http
+        .post(format!("{base}/acp/workspaces"))
+        .header("Authorization", &auth)
+        .json(&json!({
+            "name": "MCP Policy Workspace",
+            "mcp_access": "read_only"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(workspace.get("mcp_access").is_none());
+    let workspace_id = workspace["id"].as_str().unwrap();
+
     let sess_ro: Value = http
         .post(format!("{base}/acp/sessions"))
         .header("Authorization", &auth)
         .json(&json!({
             "harness_id": harness_id,
+            "workspace_id": workspace_id,
             "title": "RO Session",
             "attach_mcp": true,
             "mcp_access": "read_only",
@@ -1203,6 +1222,7 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
         .header("Authorization", &auth)
         .json(&json!({
             "harness_id": harness_id,
+            "workspace_id": workspace_id,
             "title": "Curate Session",
             "attach_mcp": true,
             "auto_start": false

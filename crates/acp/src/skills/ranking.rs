@@ -35,7 +35,7 @@ const CONCEPTS: &[&str] = &[
     "知识库|知识卡片|维基|wiki",
     "论文写作|学术写作|scientific writing|academic writing",
     "同行评审|审稿|peer review",
-    "实验设计|experimental design|design experiments",
+    "实验设计|研究设计|设计类型|配对设计|experimental design|study design|paired design|design experiments",
     "幻灯片|演示文稿|ppt|pptx|slides|presentation",
     "电子表格|工作簿|spreadsheet|excel|xlsx",
     "流程图|flowchart|flow chart",
@@ -330,6 +330,23 @@ mod tests {
             .iter()
             .map(|c| c.name.clone())
             .collect()
+    }
+
+    #[test]
+    fn paired_study_design_matches_an_english_skill_description() {
+        assert_eq!(
+            rank(
+                "配对设计的定义是什么",
+                &[
+                    (
+                        "experimental-design",
+                        "Helps choose a study design and assign subjects."
+                    ),
+                    ("imagegen", "Generate images.")
+                ]
+            ),
+            ["experimental-design"]
+        );
     }
 
     #[test]

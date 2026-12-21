@@ -66,7 +66,7 @@ function normalizeApiPath(path: string): string {
   return `/agents/${agentPath}${agents[2]}${query}`;
 }
 
-function webApiPath(path: string): string {
+export function webApiPath(path: string): string {
   return `${WEB_API_PREFIX}${normalizeApiPath(path)}`;
 }
 

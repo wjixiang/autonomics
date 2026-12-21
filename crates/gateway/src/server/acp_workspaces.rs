@@ -6,16 +6,23 @@
 //! allows. Every path goes through the workspace's sandbox: nothing outside
 //! its directory is reachable, and its protected paths refuse changes.
 
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{Response, sse};
 use axum::routing::{get, post};
 use futures::{StreamExt, TryStreamExt};
 use local_fs::LocalFsError;
+use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 
 use super::acp::map_err as acp_err;
 use super::error::{GatewayError, GatewayResult};
@@ -63,6 +70,7 @@ pub(super) fn routes() -> Router<GatewayState> {
                 .put(save_text_file)
                 .layer(DefaultBodyLimit::max(12 * MAX_TEXT_BYTES + 1024)),
         )
+        .route("/acp/workspace-file-events", get(watch_files))
         .route("/acp/host-directories", get(list_host_directories))
 }
 
@@ -592,6 +600,146 @@ pub(crate) async fn list_files(
         });
     }
     Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FileEventsQuery {
+    workspaces: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspace-file-events",
+    tag = "acp",
+    params(("workspaces" = String, Query, description = "Comma-separated workspace IDs")),
+    responses((status = 200, description = "Workspace-named events containing changed paths, or null to rescan", content_type = "text/event-stream"))
+)]
+pub(crate) async fn watch_files(
+    State(state): State<GatewayState>,
+    Query(query): Query<FileEventsQuery>,
+) -> sse::Sse<impl futures::Stream<Item = Result<sse::Event, Infallible>>> {
+    let ids: BTreeSet<_> = query
+        .workspaces
+        .split(',')
+        .filter(|id| !id.is_empty())
+        .collect();
+    let streams = ids.into_iter().map(|id| {
+        let state = state.clone();
+        let id = id.to_owned();
+        futures::stream::once(async move {
+            match workspace_file_events(&state, &id).await {
+                Ok(stream) => stream.boxed(),
+                Err(error) => {
+                    tracing::debug!(workspace_id = id, ?error, "could not watch workspace files");
+                    futures::stream::empty().boxed()
+                }
+            }
+        })
+        .flatten()
+        .boxed()
+    });
+    sse::Sse::new(futures::stream::select_all(streams)).keep_alive(sse::KeepAlive::default())
+}
+
+async fn workspace_file_events(
+    state: &GatewayState,
+    id: &str,
+) -> Result<impl futures::Stream<Item = Result<sse::Event, Infallible>> + use<>, String> {
+    let workspace = state
+        .acp
+        .workspaces()
+        .get(id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let id = workspace.id;
+    let pending = Arc::new(Mutex::new(Some(BTreeSet::<String>::new())));
+    let changed = Arc::new(Notify::new());
+    let pending_events = pending.clone();
+    let changed_events = changed.clone();
+    let watcher = tokio::task::spawn_blocking(
+        move || -> Result<_, Box<dyn std::error::Error + Send + Sync>> {
+            let root = std::fs::canonicalize(workspace.root_path)?;
+            let watch_root = root.clone();
+            let mut watcher = notify::RecommendedWatcher::new(
+                move |event: notify::Result<notify::Event>| {
+                    // Listing and reading files must not trigger another reload.
+                    if event
+                        .as_ref()
+                        .is_ok_and(|event| event.kind.is_access() && !event.need_rescan())
+                    {
+                        return;
+                    }
+                    let mut pending = pending_events.lock().expect("file changes lock");
+                    if let (Some(paths), Ok(event)) = (pending.as_mut(), event)
+                        && !event.need_rescan()
+                        && !event.paths.is_empty()
+                    {
+                        for path in event.paths {
+                            if let Ok(relative) = path.strip_prefix(&root) {
+                                let relative = relative
+                                    .components()
+                                    .map(|part| part.as_os_str().to_string_lossy())
+                                    .collect::<Vec<_>>()
+                                    .join("/");
+                                paths.insert(relative);
+                            }
+                        }
+                        if paths.len() > 256 {
+                            *pending = None;
+                        }
+                    } else {
+                        *pending = None;
+                    }
+                    changed_events.notify_one();
+                },
+                notify::Config::default().with_follow_symlinks(false),
+            )?;
+            watcher.watch(&watch_root, RecursiveMode::Recursive)?;
+            Ok(watcher)
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+
+    // Register the watcher before the initial rescan, including on reconnect.
+    // The stream owns the watcher, so disconnecting releases the filesystem watches.
+    let changes = futures::stream::unfold(
+        (
+            watcher,
+            pending,
+            changed,
+            state.shutdown.clone(),
+            id.clone(),
+        ),
+        |(watcher, pending, changed, shutdown, id)| async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => return None,
+                    () = changed.notified() => {}
+                }
+                tokio::select! {
+                    _ = shutdown.cancelled() => return None,
+                    () = tokio::time::sleep(Duration::from_millis(150)) => {}
+                }
+                let paths = pending
+                    .lock()
+                    .expect("file changes lock")
+                    .replace(BTreeSet::new());
+                if paths.as_ref().is_some_and(BTreeSet::is_empty) {
+                    continue;
+                }
+                let event = sse::Event::default()
+                    .event(&id)
+                    .json_data(paths)
+                    .expect("serializable paths");
+                return Some((Ok(event), (watcher, pending, changed, shutdown, id)));
+            }
+        },
+    );
+    let initial =
+        futures::stream::once(async move { Ok(sse::Event::default().event(id).data("null")) });
+    Ok(initial.chain(changes))
 }
 
 #[derive(Debug, Default, Deserialize)]

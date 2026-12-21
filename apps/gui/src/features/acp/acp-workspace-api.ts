@@ -1,6 +1,6 @@
 // REST client for ACP workspaces (`/api/v1/acp/workspaces*`): the directories
 // harness sessions run in, their mounts, and the file panel inside one.
-import { gatewayBinaryRequest, gatewayRequest } from "@/gateway";
+import { gatewayBinaryRequest, gatewayRequest, webApiPath } from "@/gateway";
 import type { AcpWorkspace, AcpWorkspaceMount } from "./acp-types";
 
 export type AcpWorkspaceView = AcpWorkspace & { session_count: number };
@@ -12,7 +12,6 @@ export type AcpCreateWorkspaceInput = {
   mounts?: AcpWorkspaceMount[];
   default_harness_id?: string | null;
   permission_mode?: string;
-  mcp_access?: string;
   standing_instructions?: string | null;
   tags?: string[];
   wiki_entry_id?: string | null;
@@ -26,7 +25,6 @@ export type AcpUpdateWorkspaceInput = {
   mounts?: AcpWorkspaceMount[];
   default_harness_id?: string | null;
   permission_mode?: string;
-  mcp_access?: string;
   standing_instructions?: string | null;
   wiki_entry_id?: string | null;
   target_location_id?: string | null;
@@ -205,6 +203,52 @@ export function createAcpWorkspaceDir(id: string, path: string): Promise<void> {
 export async function saveAcpWorkspaceText(id: string, path: string, original: string, text: string): Promise<void> {
   const body = new Blob([JSON.stringify({ original, text })], { type: "application/json" });
   await gatewayBinaryRequest("PUT", `${base}/${idPart(id)}/file?${fileQuery(path)}`, body);
+}
+
+type WorkspaceFileListener = (paths: string[] | null) => void;
+const fileEventListeners = new Map<string, Set<WorkspaceFileListener>>();
+let fileEventSource: EventSource | undefined;
+let watchedWorkspaces = "";
+
+function syncFileEventSource(): void {
+  const ids = [...fileEventListeners.keys()].sort();
+  const workspaces = ids.join(",");
+  if (workspaces === watchedWorkspaces) return;
+  watchedWorkspaces = workspaces;
+  fileEventSource?.close();
+  fileEventSource = undefined;
+  if (!workspaces) return;
+  const query = new URLSearchParams({ workspaces });
+  const source = new EventSource(webApiPath(`/acp/workspace-file-events?${query}`));
+  fileEventSource = source;
+  for (const id of ids) {
+    source.addEventListener(id, ({ data }: MessageEvent<string>) => {
+      if (fileEventSource !== source) return;
+      const paths = JSON.parse(data) as unknown;
+      if (paths === null || (Array.isArray(paths) && paths.every(path => typeof path === "string"))) {
+        for (const notify of fileEventListeners.get(id) ?? []) notify(paths);
+      }
+    });
+  }
+}
+
+/** Share one connection across all open workspace trees and file tabs. */
+export function subscribeAcpWorkspaceFiles(id: string, listener: WorkspaceFileListener): () => void {
+  let listeners = fileEventListeners.get(id);
+  if (!listeners) {
+    listeners = new Set();
+    fileEventListeners.set(id, listeners);
+    queueMicrotask(syncFileEventSource);
+  }
+  const subscribed = listeners;
+  subscribed.add(listener);
+  return () => {
+    subscribed.delete(listener);
+    if (!subscribed.size) {
+      fileEventListeners.delete(id);
+      queueMicrotask(syncFileEventSource);
+    }
+  };
 }
 
 /** A file's bytes, for preview and download. The caller bounds what it reads. */

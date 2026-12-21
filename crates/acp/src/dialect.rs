@@ -252,8 +252,8 @@ fn skill_description(preset: Option<&str>, item: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
     match preset {
-        // OMP: skills arrive as `skill:<name>` when `skills.enableSkillCommands` is on.
-        Some("omp") if name.starts_with("skill:") && name.len() > "skill:".len() => {
+        // Pi and OMP advertise native skill commands as `skill:<name>`.
+        Some("pi" | "omp") if name.starts_with("skill:") && name.len() > "skill:".len() => {
             Some(description.unwrap_or_default())
         }
         // Kimi: user and project skills arrive as `skill:<name>`; built-ins keep bare names.
@@ -504,6 +504,21 @@ mod tests {
 
     fn row(preset: &str, item: Value) -> AvailableCommand {
         classify_available_command(Some(preset), &item).unwrap()
+    }
+
+    #[test]
+    fn pi_reported_skill_commands_are_classified_as_skills() {
+        let skill = row("pi", json!({"name": "skill:probe"}));
+        assert_eq!(skill.kind, CommandKind::Skill);
+        assert_eq!(skill.invoke_name, "skill:probe");
+        assert_eq!(
+            row("pi", json!({"name": "compact"})).kind,
+            CommandKind::Command
+        );
+        assert_eq!(
+            row("pi", json!({"name": "skill:"})).kind,
+            CommandKind::Command
+        );
     }
 
     #[test]

@@ -524,7 +524,6 @@ export type AcpWorkspace = {
   mounts: AcpWorkspaceMount[];
   default_harness_id?: string | null;
   permission_mode: PermissionMode;
-  mcp_access: McpAccessMode;
   standing_instructions?: string | null;
   wiki_entry_id?: string | null;
   target_location_id?: string | null;

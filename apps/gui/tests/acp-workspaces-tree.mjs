@@ -59,6 +59,28 @@ try {
     console.error('PAGE ERROR', e.stack);
   });
   await page.addInitScript(() => {
+    const NativeEventSource = window.EventSource;
+    const workspaceStreams = new Set();
+    window.EventSource = class extends EventTarget {
+      constructor(url, options) {
+        const target = new URL(url, location.origin);
+        if (target.pathname !== '/api/v1/acp/workspace-file-events') return new NativeEventSource(url, options);
+        super();
+        this.workspaces = target.searchParams.get('workspaces').split(',');
+        workspaceStreams.add(this);
+      }
+      close() {
+        workspaceStreams.delete(this);
+      }
+    };
+    window.emitWorkspaceFileChanges = (paths) => {
+      for (const stream of workspaceStreams) {
+        if (stream.workspaces.includes('ws-1')) {
+          stream.dispatchEvent(new MessageEvent('ws-1', { data: JSON.stringify(paths) }));
+        }
+      }
+      return workspaceStreams.size;
+    };
     localStorage.setItem('autonomics.lang', 'en');
     localStorage.setItem('autonomics.monaco.options', JSON.stringify({ minimap: { side: 'left' }, renderWhitespace: 'all' }));
   });
@@ -361,7 +383,8 @@ try {
   await fileMenu.waitFor({ state: 'hidden' });
   await composer.fill('Please inspect `data/cohort.csv` ');
   const sessionTab = page.getByRole('tab', { name: 'Alpha run', exact: true });
-  const linkedFileTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
+  const splitTabs = page.getByRole('tablist', { name: 'Split editor tabs' });
+  const linkedFileTab = splitTabs.getByRole('tab', { name: 'notes.txt', exact: true });
   const fileCard = page.getByRole('dialog', { name: 'File link' });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   for (const name of ['Workspace notes', 'File URL', 'Relative file']) {
@@ -374,14 +397,19 @@ try {
     await page.waitForFunction(async (expected) => await navigator.clipboard.readText() === expected, address);
     await fileCard.getByRole('button', { name: 'Open file', exact: true }).click();
     await linkedFileTab.waitFor();
+    assert.equal(await sessionTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await session.isVisible(), true);
+    assert.ok((await linkedFileTab.boundingBox()).x > (await sessionTab.boundingBox()).x);
     const linkedEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
     await linkedEditor.locator('.line-numbers.active-line-number').getByText('2', { exact: true }).waitFor();
-    assert.equal(await linkedFileTab.count(), 1, 'links reuse the same editor tab');
+    assert.equal(await page.getByRole('tab', { name: 'notes.txt', exact: true }).count(), 1, 'links reuse the same editor tab');
     await sessionTab.click();
   }
   await session.getByRole('link', { name: '对比方案', exact: true }).click();
   await fileCard.getByRole('button', { name: 'Open file', exact: true }).click();
-  await page.getByRole('tab', { name: 'biomed-harness-comparison-priority.md', exact: true }).waitFor();
+  const comparisonTab = splitTabs.getByRole('tab', { name: 'biomed-harness-comparison-priority.md', exact: true });
+  await comparisonTab.waitFor();
+  assert.equal(await splitTabs.count(), 1, 'different files open in the same split');
   await sessionTab.click();
   const fileUrl = session.getByRole('link', { name: 'File URL', exact: true });
   await fileUrl.click({ button: 'right' });
@@ -445,7 +473,7 @@ try {
   );
   assert.equal(sessionHeaderBox.height, headerHeight);
   assert.equal(fileHeaderBox.height, headerHeight);
-  assert.equal(sessionHeaderBox.y + sessionHeaderBox.height, fileHeaderBox.y + fileHeaderBox.height);
+  assert.ok(sessionHeaderBox.x + sessionHeaderBox.width <= fileHeaderBox.x, 'the file header is beside the session header');
   const selectionEditor = page.getByTestId('monaco-text-editor').filter({ visible: true });
   await selectionEditor.locator('.view-line').first().click();
   await page.keyboard.press('Control+a');
@@ -472,6 +500,7 @@ try {
   await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
   await linkedFileTab.click();
   await linkedFileTab.getByRole('button', { name: /Close/ }).click();
+  await comparisonTab.getByRole('button', { name: /Close/ }).click();
   await page.getByRole('tab', { name: 'Alpha run', exact: true }).getByRole('button', { name: /Close/ }).click();
   await backToList();
 
@@ -542,6 +571,14 @@ try {
   await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').waitFor();
   await filesTree.locator('[data-file-row="inputs"]').waitFor();
   await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
+  const initialRootEntries = rootEntries;
+  rootEntries = () => [...initialRootEntries(), file('agent-output.txt')];
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['agent-output.txt']));
+  await filesTree.locator('[data-file-row="agent-output.txt"]').waitFor();
+  rootEntries = initialRootEntries;
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['agent-output.txt']));
+  await filesTree.locator('[data-file-row="agent-output.txt"]').waitFor({ state: 'detached' });
+
   // Protected manifest file only offers Download (no Delete/Rename).
   await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
   await page.getByTestId('file-manager-context-menu').getByText('Download', { exact: true }).waitFor();
@@ -701,13 +738,21 @@ try {
   await page.keyboard.press('Control+s');
   await notesView.getByText('Unsaved changes', { exact: true }).waitFor({ state: 'hidden' });
   assert.equal(notes, '\uFEFFfirst\r\nupdated\r\n');
-  notes = 'Changed by the agent';
+  notes = 'Agent update\n';
+  const connected = await page.evaluate(() => window.emitWorkspaceFileChanges(['notes.txt']));
+  assert.equal(connected, 1, 'the tree and open editor share an event stream');
+  await editor.locator('.view-line').getByText('Agent update', { exact: true }).waitFor();
+
   await replaceText('my unsaved draft');
+  notes = 'Changed by the agent';
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['notes.txt']));
   assert.equal(await notesView.getByRole('button', { name: 'Editor settings', exact: true }).count(), 0);
-  for (const name of ['Save', 'Add to context tray', 'Download']) {
-    const button = notesView.getByRole('button', { name, exact: true });
-    await button.locator('svg').waitFor();
-    assert.equal(await button.textContent(), '');
+  const saveButton = notesView.getByRole('button', { name: 'Save', exact: true });
+  await saveButton.locator('svg').waitFor();
+  assert.equal(await saveButton.textContent(), '');
+  const notesHeader = notesView.locator('header');
+  for (const name of ['Add to context tray', 'Download']) {
+    assert.equal(await notesHeader.getByRole('button', { name, exact: true }).count(), 0);
   }
   const openEditorSettings = async () => {
     await page.locator('nav').first().getByRole('button', { name: 'Settings', exact: true }).click();

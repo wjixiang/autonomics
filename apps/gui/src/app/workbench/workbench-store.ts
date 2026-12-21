@@ -11,7 +11,7 @@
 
 import { useSyncExternalStore } from "react";
 import { editorKind } from "./editor-registry";
-import { layoutGroups, removeLayoutGroup, resizeLayout, splitLayout, validLayout, type DropDirection, type EditorLayout } from "./editor-layout";
+import { layoutGroups, removeLayoutGroup, resizeLayout, rightLayoutGroup, splitLayout, validLayout, type DropDirection, type EditorLayout } from "./editor-layout";
 
 export type GroupId = string;
 export type EditorId = string;
@@ -300,6 +300,8 @@ export type OpenEditorOptions = {
   state?: unknown;
   /** Defaults to the active group. */
   group?: GroupId;
+  /** Open to the right of the group containing this editor. */
+  besideEditorId?: EditorId;
   /** Insert directly after this editor when it exists in the target group. */
   afterId?: EditorId;
   /** Defaults to true; false keeps the tab in the background. */
@@ -311,23 +313,46 @@ const EMPTY_PARAMS: Record<string, unknown> = {};
 export function openEditor(options: OpenEditorOptions): EditorId {
   const params = options.params ?? EMPTY_PARAMS;
   const id = options.forceNew ? `${options.kind}:view-${crypto.randomUUID()}` : `${options.kind}:${editorKey(params)}`;
-  for (const [groupId, group] of allGroups(state.groups)) {
-    const existing = group.editors.find(editor => editor.id === id);
-    if (!existing) continue;
-    const updated = { ...group, editors: group.editors.map(editor => editor.id === id ? { ...editor, params: { ...editor.params, ...params } } : editor), activeId: options.activate === false ? group.activeId : id };
-    const groups = putGroup(state.groups, groupId, updated);
-    commit({ ...state, groups: { ...groups, active: options.activate === false ? groups.active : groupId } });
-    return id;
+  const groupsInLayout = allGroups(state.groups);
+  const existingGroup = groupsInLayout.find(([, group]) => group.editors.some(editor => editor.id === id));
+  const source = options.besideEditorId
+    ? groupsInLayout.find(([, group]) => group.editors.some(editor => editor.id === options.besideEditorId))
+    : undefined;
+  let { groups, editorLayout } = state;
+  let groupId = existingGroup?.[0] ?? options.group ?? groups.active;
+  if (source) {
+    const adjacent = rightLayoutGroup(editorLayout, source[0]);
+    groupId = adjacent ?? (groups.secondary ? `group-${crypto.randomUUID()}` : "secondary");
+    if (!adjacent) editorLayout = splitLayout(editorLayout, source[0], groupId, "right");
+  } else if (!getGroup(groups, groupId)) {
+    groupId = "main";
   }
-  const groupId = getGroup(state.groups, options.group ?? state.groups.active) ? options.group ?? state.groups.active : "main";
-  const group = getGroup(state.groups, groupId)!;
-  const editor: EditorRef = { id, kind: options.kind, params, state: options.state ?? null, pinned: false };
-  const afterIndex = options.afterId ? group.editors.findIndex(item => item.id === options.afterId) : -1;
-  const editors = afterIndex >= 0
-    ? [...group.editors.slice(0, afterIndex + 1), editor, ...group.editors.slice(afterIndex + 1)]
-    : [...group.editors, editor];
-  const groups = putGroup(state.groups, groupId, { editors, activeId: options.activate === false ? group.activeId : id });
-  commit({ ...state, groups: { ...groups, active: options.activate === false ? groups.active : groupId } });
+
+  const group = getGroup(groups, groupId) ?? { editors: [], activeId: null };
+  const previous = existingGroup?.[1].editors.find(editor => editor.id === id);
+  const editor: EditorRef = previous
+    ? { ...previous, params: { ...previous.params, ...params } }
+    : { id, kind: options.kind, params, state: options.state ?? null, pinned: false };
+  const editors = [...group.editors];
+  const index = editors.findIndex(item => item.id === id);
+  const afterIndex = options.afterId ? editors.findIndex(item => item.id === options.afterId) : -1;
+  if (index >= 0) editors[index] = editor;
+  else editors.splice(afterIndex < 0 ? editors.length : afterIndex + 1, 0, editor);
+
+  groups = putGroup(groups, groupId, { editors, activeId: options.activate === false ? group.activeId : id });
+  if (options.activate !== false) groups = { ...groups, active: groupId };
+  if (existingGroup && existingGroup[0] !== groupId) {
+    const [oldId, oldGroup] = existingGroup;
+    const remaining = oldGroup.editors.filter(item => item.id !== id);
+    groups = putGroup(groups, oldId, {
+      editors: remaining,
+      activeId: oldGroup.activeId === id ? remaining[0]?.id ?? null : oldGroup.activeId,
+    });
+    const result = removeEmptyGroup(groups, editorLayout, oldId);
+    groups = result.groups;
+    editorLayout = result.layout;
+  }
+  commit({ ...state, groups, editorLayout });
   return id;
 }
 export function activateEditor(groupId: GroupId, id: EditorId): void {

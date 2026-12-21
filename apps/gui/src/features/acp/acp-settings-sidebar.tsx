@@ -20,7 +20,7 @@ const SETTINGS_TABS = [
   { id: "git", labelKey: "rightSidebar.tabs.git", icon: GitBranch },
 ] as const;
 
-export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
+export function AcpSettingsSidebar({ sessionId, sourceEditorId }: { sessionId: string; sourceEditorId?: string }) {
   const { t } = useTranslation("acp");
   const { open } = useContainerSidebar();
   const hostActive = useContext(SidebarHostActiveContext);
@@ -109,7 +109,7 @@ export function AcpSettingsSidebar({ sessionId }: { sessionId: string }) {
       >
         {workspace ? (
           <div className="flex min-h-0 flex-1 flex-col p-3">
-            <AcpWorkspacePanel key={workspace.id} section="files" includeGit={false} workspace={workspace} reloadKey={filesKey} />
+            <AcpWorkspacePanel key={workspace.id} section="files" includeGit={false} workspace={workspace} reloadKey={filesKey} sourceEditorId={sourceEditorId} />
           </div>
         ) : (
           <div className="grid min-h-0 flex-1 place-items-center p-6 text-center">

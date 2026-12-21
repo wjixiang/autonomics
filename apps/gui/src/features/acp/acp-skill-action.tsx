@@ -70,5 +70,5 @@ export function useSkillAction() {
       </Dialog>
     </>
   );
-  return { pending, setError, run, confirm, leave, feedback };
+  return { pending, confirming: !!confirmation, setError, run, confirm, leave, feedback };
 }

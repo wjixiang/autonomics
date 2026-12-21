@@ -4,6 +4,13 @@ export type DropDirection = "left" | "right" | "top" | "bottom";
 export function layoutGroups(layout: EditorLayout): string[] {
   return "group" in layout ? [layout.group] : [...layoutGroups(layout.first), ...layoutGroups(layout.second)];
 }
+export function rightLayoutGroup(layout: EditorLayout, source: string): string | undefined {
+  if ("group" in layout) return undefined;
+  if (layout.axis === "horizontal" && "group" in layout.first && layout.first.group === source) {
+    return layoutGroups(layout.second)[0];
+  }
+  return rightLayoutGroup(layout.first, source) ?? rightLayoutGroup(layout.second, source);
+}
 export function splitLayout(layout: EditorLayout, target: string, added: string, direction: DropDirection): EditorLayout {
   if ("group" in layout) {
     if (layout.group !== target) return layout;

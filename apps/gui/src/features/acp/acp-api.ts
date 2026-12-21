@@ -553,6 +553,12 @@ export function fetchAcpSkillInventory(name?: string, signal?: AbortSignal): Pro
   return gatewayRequest("GET", "/acp/skills/inventory" + query, undefined, { signal });
 }
 
+export function fetchAcpSkillFile(name: string, revision: string | undefined, file: string, signal: AbortSignal): Promise<{ content: string | null }> {
+  const query = new URLSearchParams({ name, file });
+  if (revision) query.set("revision", revision);
+  return gatewayRequest("GET", "/acp/skills/inventory/file?" + query, undefined, { signal });
+}
+
 export function resolveAcpSkills(source: SkillInstallSource, signal: AbortSignal): Promise<SkillCandidate[]> {
   return gatewayRequest("POST", "/acp/skills/resolve", { source }, { signal });
 }

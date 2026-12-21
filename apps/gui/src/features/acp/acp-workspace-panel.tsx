@@ -44,6 +44,7 @@ const selectClass = "h-7 w-full min-w-0 rounded-md px-1.5 text-[11px]";
 
 export function AcpWorkspacePanel(props: {
   workspace: AcpWorkspace;
+  sourceEditorId?: string;
   section?: "settings" | "files";
   /** Fits under a session's own settings: fewer rows, no description. */
   compact?: boolean;
@@ -449,6 +450,7 @@ export function AcpWorkspacePanel(props: {
           <AcpWorkspaceFiles
             fillHeight={fillHeight}
             workspaceId={workspace.id}
+            sourceEditorId={props.sourceEditorId}
             dir={dir}
             onDirChange={(next) => {
               setDir(next);

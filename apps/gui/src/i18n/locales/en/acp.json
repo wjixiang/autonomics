@@ -507,8 +507,8 @@
     "discoveredTitle": "Discovered in harness configs",
     "import": "Import",
     "builtinPolicyTitle": "Built-in Knowledge MCP access",
-    "builtinPolicyHint": "Sets default access for direct /mcp clients and new ACP sessions. Workspace defaults and explicitly selected session access take precedence. The Wiki and Bibliography write switches apply globally.",
-    "builtinAccessMode": "Direct /mcp access mode",
+    "builtinPolicyHint": "Sets default access for direct /mcp clients and new ACP sessions. An explicitly selected session access level takes precedence. The Wiki and Bibliography write switches apply globally.",
+    "builtinAccessMode": "Default MCP access",
     "builtinPolicySaved": "Knowledge MCP policy updated.",
     "enableWikiWrite": "Allow Wiki writes",
     "recommendSkills": "Recommend skills",
@@ -529,13 +529,23 @@
     "curate": "Curate (reversible writes)",
     "full": "Full (includes permanent cleanup)",
     "hint": {
-      "inherit": "Use the workspace MCP access tier when available, or the tier in MCP Settings.",
+      "inherit": "Use the access tier in MCP Settings.",
       "read_only": "Read-only Wiki & Bibliography queries plus append-only artifact registration.",
       "curate": "Adds versioned Wiki editing, canvas & attachment tools, literature search/import, collections, notes, and reversible soft-delete. Blocks permanent purge/erase.",
       "full": "Unlocks all curation tools plus irreversible cleanup (wiki_purge, wiki_detach, bib_empty_trash, collection erase)."
     }
   },
   "skills": {
+    "editor": {
+      "toggle": "Toggle skill sidebar",
+      "files": "Files",
+      "versions": "Versions",
+      "installation": "Installation",
+      "management": "Skill management",
+      "details": "Skill details",
+      "binary": "Binary files cannot be previewed in the text editor.",
+      "installed": "Installed · read-only"
+    },
     "collections": {
       "title": "Collections & projects",
       "description": "Reuse skills across agents or restore exact versions in a project.",

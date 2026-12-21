@@ -89,6 +89,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/skills/providers", get(list_skill_providers))
         .route("/acp/skills/installed", get(list_installed_skills))
         .route("/acp/skills/inventory", get(skill_inventory))
+        .route("/acp/skills/inventory/file", get(skill_inventory_file))
         .route("/acp/skills/resolve", post(resolve_skills))
         .route("/acp/skills/preview", post(preview_skill_changes))
         .route("/acp/skills/apply", post(apply_skill_changes))
@@ -637,6 +638,37 @@ pub(crate) async fn skill_inventory(
         .await
         .map(Json)
         .map_err(map_err)
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct InventoryFileQuery {
+    name: String,
+    /// Installation operation ID. Omit only to preview a bundled manifest.
+    revision: Option<String>,
+    /// Package-relative path with forward slashes.
+    file: String,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct InventoryFile {
+    /// Null for binary files.
+    content: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/acp/skills/inventory/file", tag = "acp",
+    params(InventoryFileQuery),
+    responses((status = 200, description = "Read one skill file as UTF-8", body = InventoryFile)))]
+pub(crate) async fn skill_inventory_file(
+    State(state): State<GatewayState>,
+    Query(query): Query<InventoryFileQuery>,
+) -> GatewayResult<Json<InventoryFile>> {
+    let content = state
+        .acp
+        .skill_inventory_file(query.name, query.revision, query.file)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(InventoryFile { content }))
 }
 
 #[utoipa::path(post, path = "/api/v1/acp/skills/resolve", tag = "acp",

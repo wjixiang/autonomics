@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpCircle, FolderInput, Layers, Package, PenLine, Pin, Plus, RefreshCw, Search, Settings2 } from "lucide-react";
+import { ArrowUpCircle, FolderInput, Layers, PenLine, Pin, Plus, RefreshCw, Search, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -17,8 +16,7 @@ import {
   fetchAcpSystemSkills,
   fetchAcpSkills,
 } from "./acp-api";
-import { ensureAcpLoaded, useAcpState } from "./acp-store";
-import { AcpBundledSkillSettings } from "./acp-bundled-skill-settings";
+import { ensureAcpLoaded, openAcpSkillTab, useAcpState } from "./acp-store";
 import { AcpBulkSkillAdoptionDialog } from "./acp-bulk-skill-adoption-dialog";
 import { AcpManagedSkillDialog, type ManagedSkillSelection } from "./acp-managed-skill-dialog";
 import { AcpSkillLibrarySheet, type SkillLibrarySelection } from "./acp-skill-library-sheet";
@@ -115,11 +113,10 @@ export function AcpSkillsPanel() {
   const [providers, setProviders] = useState<SkillProviderView[]>([]);
   const enabledHarnesses = harnesses.filter(harness => harness.enabled && providers.some(provider => provider.id === harness.preset));
   const [catalog, setCatalog] = useState<AcpSystemSkill[]>([]);
-  const [system, setSystem] = useState<AcpSystemSkill | null>(null);
   const [managedSelection, setManagedSelection] = useState<ManagedSkillSelection | null>(null);
   const [bulkAdoptionOpen, setBulkAdoptionOpen] = useState(false);
   const [sheet, setSheet] = useState<SkillLibrarySelection | null>(null);
-  const [tool, setTool] = useState<"collections" | "selection" | "studio" | SkillInventoryItem | null>(null);
+  const [tool, setTool] = useState<"collections" | "selection" | "studio" | null>(null);
   const [installed, setInstalled] = useState<SkillInventoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
@@ -339,8 +336,8 @@ export function AcpSkillsPanel() {
               const assigned = record?.providers?.filter(id => visibleTo.includes(id)) ?? [];
               const shown = (assigned.length && visibleTo.length > 4 ? assigned : visibleTo).slice(0, 4);
               const open = () => {
-                if (system) setSystem(system);
-                else if (record) setSheet({ kind: "manage", item: record, visibleTo, update });
+                if (system) openAcpSkillTab(system.id, "", true);
+                else if (record) openAcpSkillTab(record.name, record.destination_identity);
               };
               return (
                 <TableRow key={key}>
@@ -422,22 +419,6 @@ export function AcpSkillsPanel() {
           </Button>
         </nav>
       )}
-      <Dialog open={system !== null} onOpenChange={open => { if (!open) { setSystem(null); void load(true); } }}>
-        {system && (
-          <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto sm:max-w-xl">
-            <DialogHeader className="border-b border-border/60 pb-3">
-              <div className="flex items-center gap-2.5 pr-6">
-                <Package className="size-4" aria-hidden="true" />
-                <div className="min-w-0 space-y-0.5">
-                  <DialogTitle className="truncate font-mono text-sm font-semibold">{system.id}</DialogTitle>
-                  <DialogDescription className="text-xs">{t("skills.system.manageDescription")}</DialogDescription>
-                </div>
-              </div>
-            </DialogHeader>
-            <AcpBundledSkillSettings providers={providers} skill={system} />
-          </DialogContent>
-        )}
-      </Dialog>
       {bulkAdoptionOpen && (
         <AcpBulkSkillAdoptionDialog onClose={() => setBulkAdoptionOpen(false)} onApplied={() => void load(true)} />
       )}
@@ -450,7 +431,6 @@ export function AcpSkillsPanel() {
         <AcpSkillLibrarySheet selection={sheet} providers={providers} harnesses={enabledHarnesses}
           activeHarnessId={session?.harness_id} installed={new Map(rows.map(row => [row.name, row.record]))}
           onClose={() => setSheet(null)}
-          onFork={item => { setSheet(null); setTool(item); }}
           onApplied={() => { setChecked(new Set()); setUpdateSummary(null); void load(true); }} />
       )}
       {(tool === "collections" || tool === "selection") && (
@@ -460,8 +440,8 @@ export function AcpSkillsPanel() {
           onAssign={changes => { setTool(null); setSheet({ kind: "batch", changes }); }}
           onApplied={() => void load(true)} />
       )}
-      {tool && (tool === "studio" || typeof tool === "object") && (
-        <AcpSkillStudio from={tool === "studio" ? undefined : tool} harnesses={enabledHarnesses}
+      {tool === "studio" && (
+        <AcpSkillStudio harnesses={enabledHarnesses}
           activeHarnessId={session?.harness_id} onClose={() => setTool(null)}
           onInstall={candidate => { setTool(null); setSheet({ kind: "add", candidate }); }} />
       )}

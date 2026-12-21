@@ -1,7 +1,7 @@
 // ACP session right-hand settings sidebar Playwright test.
 // Verifies:
 // 1. The session tab docks session settings (the AcpInspector) in a right
-//    sidebar, open by default; the left navigation sidebar loses its
+//    sidebar, opened from the session header; the left navigation sidebar loses its
 //    "Session settings" (overview) tab.
 // 2. Settings edited in the right sidebar reach the gateway (config option,
 //    permission policy, MCP attach).
@@ -261,8 +261,11 @@ try {
   const sessionView = page.locator('[data-acp-session="s1"]');
   await sessionView.waitFor();
 
-  // 1. Settings dock on the right, open by default; the left sidebar keeps
-  //    only navigation tabs.
+  // 1. Both session sidebars start closed. Open them from the session header.
+  const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
+  assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'false');
+  await sessionView.getByRole('button', { name: 'Toggle side bar', exact: true }).click();
+  await settingsToggle.click();
   const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
   await settingsSidebar.waitFor();
   assert.equal(await settingsSidebar.getAttribute('aria-label'), 'Session settings');
@@ -604,7 +607,6 @@ try {
   );
 
   // 3. The status-row toggle closes/reopens it; the sidebar header has no duplicate collapse button.
-  const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
   assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'true');
   // Ctrl+B keeps owning the navigation sidebar only; settings stay docked.
   await page.keyboard.press('Control+b');
@@ -692,6 +694,7 @@ try {
     store.openEditor({ kind: 'acp-session', params: { sessionId: 's2' } });
   });
   await page.locator('[data-acp-session="s2"]').waitFor();
+  await page.locator('[data-acp-session="s2"]').getByRole('button', { name: 'Toggle session settings' }).click();
   const looseSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
   await looseSidebar.getByRole('tab', { name: 'Workspace files' }).click();
   await looseSidebar.locator('[role="tabpanel"]:visible').getByText('This session is not bound to a workspace, so there are no files to browse.').waitFor();

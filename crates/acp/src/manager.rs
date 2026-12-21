@@ -1690,7 +1690,6 @@ impl AcpManager {
             attach_mcp: req.attach_mcp.unwrap_or(harness.attach_mcp),
             mcp_access: req
                 .mcp_access
-                .or_else(|| workspace.as_ref().map(|ws| ws.mcp_access))
                 .or(match profile {
                     SessionProfile::Standard { default_mcp_access } => default_mcp_access,
                     _ => None,
@@ -5019,6 +5018,25 @@ impl AcpManager {
         tokio::task::spawn_blocking(move || context.inventory(name.as_deref()))
             .await
             .map_err(|error| AcpError::Storage(error.to_string()))?
+    }
+
+    /// An uninstalled bundled skill has only its embedded manifest.
+    pub async fn skill_inventory_file(
+        &self,
+        name: String,
+        revision: Option<String>,
+        file: String,
+    ) -> Result<Option<String>> {
+        let Some(revision) = revision else {
+            return crate::skills::system::SYSTEM_SKILLS
+                .iter()
+                .find(|skill| skill.id == name && file == "SKILL.md")
+                .map(|skill| Some(skill.markdown.to_owned()))
+                .ok_or(AcpError::NotFound(file));
+        };
+        self.skill_management()
+            .locked(move |ctx| ctx.inventory_file(&name, &revision, &file))
+            .await
     }
 
     pub async fn resolve_skills(

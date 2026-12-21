@@ -205,7 +205,6 @@ CREATE TABLE IF NOT EXISTS acp_workspaces (
     mounts_json             TEXT NOT NULL DEFAULT '[]',
     default_harness_id      TEXT,
     default_permission_mode TEXT NOT NULL DEFAULT 'auto_allow_workspace',
-    default_mcp_access      TEXT NOT NULL DEFAULT 'curate',
     standing_instructions   TEXT,
     wiki_entry_id           TEXT,
     target_location_id      TEXT,
@@ -1866,7 +1865,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                         base_branch, mounts_json, default_harness_id,
-                        default_permission_mode, default_mcp_access, standing_instructions,
+                        default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
                         created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces
@@ -1889,7 +1888,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                         base_branch, mounts_json, default_harness_id,
-                        default_permission_mode, default_mcp_access, standing_instructions,
+                        default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
                         created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces WHERE id = ?1",
@@ -1909,7 +1908,7 @@ impl AcpStorage {
             .query(
                 "SELECT id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                         base_branch, mounts_json, default_harness_id,
-                        default_permission_mode, default_mcp_access, standing_instructions,
+                        default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
                         created_at, updated_at, target_location_id, remote_root_path
                  FROM acp_workspaces WHERE root_path = ?1",
@@ -1939,7 +1938,6 @@ impl AcpStorage {
             SqlValue::Text(mounts_json),
             opt_sql_text(ws.default_harness_id.as_deref()),
             SqlValue::Text(ws.permission_mode.as_str().to_string()),
-            SqlValue::Text(ws.mcp_access.as_str().to_string()),
             opt_sql_text(ws.standing_instructions.as_deref()),
             opt_sql_text(ws.wiki_entry_id.as_deref()),
             SqlValue::Text(tags_json),
@@ -1956,11 +1954,11 @@ impl AcpStorage {
             "INSERT OR REPLACE INTO acp_workspaces (
                 id, name, slug, kind, root_path, parent_workspace_id, git_branch,
                 base_branch, mounts_json, default_harness_id, default_permission_mode,
-                default_mcp_access, standing_instructions, wiki_entry_id, tags_json,
+                standing_instructions, wiki_entry_id, tags_json,
                 pinned, archived, created_by_agent, created_at, updated_at,
                 target_location_id, remote_root_path
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                       ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                       ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params,
         )
         .await
@@ -2498,19 +2496,18 @@ fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
             .unwrap_or_default(),
         default_harness_id: col_opt_text(row, 9)?,
         permission_mode: PermissionMode::parse(&col_text(row, 10)?),
-        mcp_access: McpAccessMode::parse(&col_text(row, 11)?),
-        standing_instructions: col_opt_text(row, 12)?,
-        wiki_entry_id: col_opt_text(row, 13)?,
-        tags: col_opt_text(row, 14)?
+        standing_instructions: col_opt_text(row, 11)?,
+        wiki_entry_id: col_opt_text(row, 12)?,
+        tags: col_opt_text(row, 13)?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
-        pinned: col_i64(row, 15)? != 0,
-        archived: col_i64(row, 16)? != 0,
-        created_by_agent: col_opt_text(row, 17)?,
-        created_at: col_i64(row, 18)?,
-        updated_at: col_i64(row, 19)?,
-        target_location_id: col_opt_text(row, 20)?,
-        remote_root_path: col_opt_text(row, 21)?,
+        pinned: col_i64(row, 14)? != 0,
+        archived: col_i64(row, 15)? != 0,
+        created_by_agent: col_opt_text(row, 16)?,
+        created_at: col_i64(row, 17)?,
+        updated_at: col_i64(row, 18)?,
+        target_location_id: col_opt_text(row, 19)?,
+        remote_root_path: col_opt_text(row, 20)?,
     })
 }
 

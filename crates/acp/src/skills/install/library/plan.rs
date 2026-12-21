@@ -247,7 +247,7 @@ pub(super) fn details(
             out.manifest = read_skill_manifest(path).ok();
             out.files = files(path)
                 .iter()
-                .map(|p| p.display().to_string())
+                .map(|p| portable_relative_path(&p.to_string_lossy()))
                 .collect();
         }
         if let Some(saved) = &baseline

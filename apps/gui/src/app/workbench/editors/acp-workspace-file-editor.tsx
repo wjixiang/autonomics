@@ -60,8 +60,8 @@ export function registerAcpWorkspaceFileEditorKind(): void {
     },
   });
 
-  registerAcpWorkspaceFileOpener(({ workspaceId, path, writable, position }) => {
-    const id = openEditor({ kind: KIND, params: { workspaceId, path } });
+  registerAcpWorkspaceFileOpener(({ workspaceId, path, writable, position }, sourceEditorId) => {
+    const id = openEditor({ kind: KIND, params: { workspaceId, path }, besideEditorId: sourceEditorId });
     patchEditorParams(id, { writable, position });
   });
 }

@@ -649,8 +649,8 @@ export function FileManager(props: FileManagerProps) {
   }, [actions]);
 
   const { nodes: flatRows, indexByPath } = useMemo(
-    () => buildFileTree(cache, expanded, query),
-    [cache, expanded, query],
+    () => buildFileTree(cache, expanded, query, props.source.searchEntries),
+    [cache, expanded, query, props.source.searchEntries],
   );
   const treeId = useId();
   const selectedIndex = selectedPath === null ? undefined : indexByPath.get(selectedPath);
