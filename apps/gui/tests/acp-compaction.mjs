@@ -194,6 +194,9 @@ const mock = http.createServer((req, res) => {
     });
   }
   if (path === '/api/v1/wiki/entries') return json([]);
+  if (path === '/api/v1/wiki/entries/2') {
+    return json({ id: '2', title: 'Cell metrics', content: 'Recommended entry content.', alias: [], tags: [], ctime: 1, mtime: 2 });
+  }
   if (path === '/api/v1/wiki/tags') return json([]);
   if (path === '/api/v1/bibliography/articles') return json([]);
   if (path === '/api/v1/bibliography/collections') return json([]);
@@ -428,6 +431,11 @@ try {
   ]);
   await page.keyboard.press('Escape');
   await activity.waitFor({ state: 'hidden' });
+  const entryResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/v1/wiki/entries/2' && response.ok());
+  await wiki.getByRole('button', { name: 'Cell metrics', exact: true }).click();
+  await entryResponse;
+  await page.getByRole('tab', { name: 'Cell metrics', selected: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('acp-compaction: all assertions passed');
 } finally {

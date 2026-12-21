@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, Puzzle, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
   combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
@@ -445,12 +445,19 @@ export function AcpSessionBody({
     const location = target.position
       ? `:${target.position.lineNumber}${target.position.column > 1 ? `:${target.position.column}` : ""}`
       : "";
-    const actions = [{ label: t("session.fileLinkOpen"), run: () => openMessageFileLink(href) }];
+    const actions: AgentLinkAction[] = [
+      { label: t("session.fileLinkOpen"), icon: <File />, group: "primary", run: () => openMessageFileLink(href) },
+    ];
     if (window.autonomicsDesktop?.openAcpWorkspaceFile) {
       actions.push(
-        { label: t("session.fileLinkDefaultApp"), run: () => openNativeFile(target.path, "default_app") },
-        { label: t("session.fileLinkContainingFolder"), run: () => openNativeFile(target.path, "containing_folder") },
-        ...acpExternalApps.map(({ label, action }) => ({ label: t(label), run: () => openNativeFile(target.path, action) })),
+        { label: t("session.fileLinkDefaultApp"), icon: <ExternalLink />, group: "external", run: () => openNativeFile(target.path, "default_app") },
+        { label: t("session.fileLinkContainingFolder"), icon: <FolderOpen />, group: "external", run: () => openNativeFile(target.path, "containing_folder") },
+        ...acpExternalApps.map(({ label, action, icon: Icon }) => ({
+          label: t(label),
+          icon: <Icon />,
+          group: "external" as const,
+          run: () => openNativeFile(target.path, action),
+        })),
       );
     }
     return { address: path + location, actions };
@@ -773,9 +780,9 @@ export function AcpSessionBody({
             <DropdownMenuItem disabled={!nativeFileActions} onClick={() => openNativeFile(fileLinkMenu.path, "containing_folder")}>
               <FolderOpen />{t("session.fileLinkContainingFolder")}
             </DropdownMenuItem>
-            {nativeFileActions && acpExternalApps.map(({ action, label }) => (
+            {nativeFileActions && acpExternalApps.map(({ action, label, icon: Icon }) => (
               <DropdownMenuItem key={action} onClick={() => openNativeFile(fileLinkMenu.path, action)}>
-                {t(label)}
+                <Icon />{t(label)}
               </DropdownMenuItem>
             ))}
           </DropdownMenuGroup>

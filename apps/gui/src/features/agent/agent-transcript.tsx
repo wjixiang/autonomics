@@ -25,6 +25,7 @@ import { parseContextMessage, parseSelectionReplacement } from "@/features/conte
 import { AttachedReferences } from "./attached-references";
 import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
+import { openWikiEntry } from "@/features/wiki";
 import { AgentMarkdownBody, useAgentMarkdown } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
 import type { ChatItem } from "@/types";
@@ -291,9 +292,12 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
         {entries.map(({ id, name, status }) => (
           <span key={id} data-skill-status={wiki ? undefined : status} data-wiki-status={wiki ? status : undefined} className="inline-flex min-w-0 items-center gap-1.5"
             title={status === "unconfirmed" ? t(wiki ? "skills.wikiNoReadRecord" : "skills.noReadRecord") : undefined}>
-            {!wiki && onOpenSkill ? (
-              <button type="button" onClick={() => onOpenSkill(name, message.turnId)}
-                className="min-w-0 cursor-pointer font-medium text-foreground underline-offset-2 hover:underline [overflow-wrap:anywhere]">
+            {wiki || onOpenSkill ? (
+              <button type="button" onClick={() => {
+                if (wiki) openWikiEntry(id, { title: name });
+                else onOpenSkill?.(name, message.turnId);
+              }}
+                className="min-w-0 cursor-pointer font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline [overflow-wrap:anywhere]">
                 <bdi>{name}</bdi>
               </button>
             ) : <bdi className="font-medium text-foreground [overflow-wrap:anywhere]">{name}</bdi>}
