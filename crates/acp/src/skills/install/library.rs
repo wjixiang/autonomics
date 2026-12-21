@@ -8,7 +8,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::time::Instant;
 
 mod plan;
+pub mod project;
 mod publish;
+pub(super) use plan::check_store;
 pub(super) use publish::place_tree;
 
 const MAX_BATCH: usize = 256;
@@ -57,6 +59,14 @@ pub(super) struct LibraryState {
 }
 
 impl LibraryState {
+    pub(super) fn current_commit(&self) -> Option<String> {
+        self.current.as_ref()?.commit.clone()
+    }
+
+    pub(super) fn current_executables(&self) -> Option<&[String]> {
+        Some(&self.current.as_ref()?.executable)
+    }
+
     pub(super) fn has_targets(&self) -> bool {
         self.provider_targets.is_some()
     }
@@ -174,6 +184,8 @@ pub struct Preview {
     pub commit: Option<String>,
     pub paths: Vec<PathChange>,
     pub visible_to: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub diff: Vec<String>,
     pub manifest: Option<String>,
     pub conflicts: Vec<String>,
@@ -218,7 +230,13 @@ pub struct ItemResult {
 struct Plan {
     id: String,
     created: Instant,
-    items: BTreeMap<String, Prepared>,
+    workspace: Option<project::Project>,
+    items: BTreeMap<String, Planned>,
+}
+
+enum Planned {
+    Library(Box<Prepared>),
+    Project(Box<project::Prepared>),
 }
 
 struct Prepared {
@@ -229,7 +247,52 @@ struct Prepared {
 }
 
 #[derive(Default)]
-pub(crate) struct SkillPlans(Arc<Mutex<VecDeque<Arc<Plan>>>>);
+pub(crate) struct SkillPlans {
+    changes: Arc<Mutex<VecDeque<Arc<Plan>>>>,
+    bundles: project::BundleCache,
+}
+
+impl SkillPlans {
+    fn lookup(&self, id: &str) -> Result<Arc<Plan>> {
+        self.changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|p| p.id == id && p.created.elapsed() < PLAN_LIFETIME)
+            .cloned()
+            .ok_or_else(stale)
+    }
+
+    pub(crate) fn workspace(&self, id: &str) -> Result<Option<project::Project>> {
+        Ok(self.lookup(id)?.workspace.clone())
+    }
+
+    fn remember(&self, mut plan: Plan, items: Vec<Preview>) -> Result<PreviewResult> {
+        plan.created = Instant::now();
+        let plan_id = plan.id.clone();
+        let mut cache = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|p| p.created.elapsed() < PLAN_LIFETIME);
+        while cache.len() >= 8 {
+            cache.pop_front();
+        }
+        cache.push_back(Arc::new(plan));
+        drop(cache);
+        let weak = Arc::downgrade(&self.changes);
+        tokio::spawn(async move {
+            tokio::time::sleep(PLAN_LIFETIME).await;
+            if let Some(plans) = weak.upgrade() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    plans
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .retain(|p| p.created.elapsed() < PLAN_LIFETIME);
+                })
+                .await;
+            }
+        });
+        Ok(PreviewResult { plan_id, items })
+    }
+}
 
 fn validate_count(count: usize) -> Result<()> {
     if (1..=MAX_BATCH).contains(&count) {
@@ -566,6 +629,7 @@ impl SkillManagement {
         let mut plan = Plan {
             id: uuid::Uuid::new_v4().to_string(),
             created: Instant::now(),
+            workspace: None,
             items: BTreeMap::new(),
         };
         let mut items = Vec::new();
@@ -590,7 +654,8 @@ impl SkillManagement {
                 Ok(mut prepared) => {
                     items.push(prepared.expected.preview.clone());
                     prepared.expected.preview.diff.clear();
-                    plan.items.insert(change.name, prepared);
+                    plan.items
+                        .insert(change.name, Planned::Library(Box::new(prepared)));
                 }
                 Err(error) => items.push(Preview {
                     name: change.name,
@@ -598,6 +663,7 @@ impl SkillManagement {
                     conflicts: vec![error.to_string()],
                     paths: vec![],
                     visible_to: vec![],
+                    warnings: vec![],
                     diff: vec![],
                     manifest: None,
                     version: None,
@@ -605,29 +671,7 @@ impl SkillManagement {
                 }),
             }
         }
-        plan.created = Instant::now();
-        let plan_id = plan.id.clone();
-        let mut cache = plans.0.lock().unwrap_or_else(|e| e.into_inner());
-        cache.retain(|p| p.created.elapsed() < PLAN_LIFETIME);
-        while cache.len() >= 8 {
-            cache.pop_front();
-        }
-        cache.push_back(Arc::new(plan));
-        drop(cache);
-        let weak = Arc::downgrade(&plans.0);
-        tokio::spawn(async move {
-            tokio::time::sleep(PLAN_LIFETIME).await;
-            if let Some(plans) = weak.upgrade() {
-                let _ = tokio::task::spawn_blocking(move || {
-                    plans
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .retain(|p| p.created.elapsed() < PLAN_LIFETIME);
-                })
-                .await;
-            }
-        });
-        Ok(PreviewResult { plan_id, items })
+        plans.remember(plan, items)
     }
 
     pub(crate) async fn apply_changes(
@@ -637,14 +681,7 @@ impl SkillManagement {
         launch_guard: tokio::sync::OwnedRwLockWriteGuard<()>,
     ) -> Result<ApplyResult> {
         validate_count(request.names.len())?;
-        let plan = plans
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|p| p.id == request.plan_id && p.created.elapsed() < PLAN_LIFETIME)
-            .cloned()
-            .ok_or_else(stale)?;
+        let plan = plans.lookup(&request.plan_id)?;
         let mut names = BTreeSet::new();
         for name in &request.names {
             if !names.insert(name) || !plan.items.contains_key(name) {
@@ -658,7 +695,10 @@ impl SkillManagement {
             let mut items = Vec::new();
             for name in request.names {
                 let prepared = &plan.items[&name];
-                let result = publish::apply(&self, prepared);
+                let result = match prepared {
+                    Planned::Library(item) => publish::apply(&self, item),
+                    Planned::Project(item) => project::apply(&self, item),
+                };
                 let (status, error) = match result {
                     Ok(status) => (status, None),
                     Err(AcpError::Conflict(reason)) if single => {
@@ -678,6 +718,169 @@ impl SkillManagement {
         .await
         .map_err(|error| storage("skill-apply", error))?
     }
+}
+
+/// A project can have both a shared tree and private provider copies.
+/// A reader may see several of them but only its assigned path is suggested.
+#[derive(Debug)]
+pub(crate) struct WorkspaceTarget {
+    pub name: String,
+    pub path: PathBuf,
+    pub assigned: bool,
+    digest: String,
+    executable: Option<Vec<String>>,
+}
+
+impl WorkspaceTarget {
+    pub fn intact(&self, dir: &Path) -> bool {
+        dir.canonicalize().is_ok_and(|actual| actual == dir)
+            && matches!(plan::inspect(dir), Ok(plan::Entry::Tree { digest, executable })
+                if digest == self.digest && self.executable.as_ref().is_none_or(|files| files == &executable))
+    }
+}
+
+pub(crate) fn workspace_targets(
+    ledger_dir: &Path,
+    cwd: Option<&Path>,
+    preset: &str,
+) -> Result<BTreeMap<PathBuf, Arc<WorkspaceTarget>>> {
+    let mut targets = BTreeMap::new();
+    let ledger = read_ledger(ledger_dir)?;
+    for record in ledger.installs {
+        let SkillScope::Workspace { cwd: root } = &record.scope else {
+            continue;
+        };
+        if Some(root.as_path()) != cwd
+            || record.canonical_path != canonical_skills_root(root).join(&record.name)
+        {
+            continue;
+        }
+        let lock = ledger.project_locks.get(&record.operation_id);
+        let placement = record.placements.iter().find(|p| p.provider == preset);
+        if lock.is_some_and(|l| {
+            placement.is_none() || l.digest != record.digest || l.name != record.name
+        }) {
+            continue;
+        }
+        let copies = record
+            .placements
+            .iter()
+            .filter(|p| {
+                p.mode == PlacementMode::Copy
+                    && p.digest.as_ref() == Some(&record.digest)
+                    && p.skill_path.starts_with(root)
+                    && p.skill_path == p.root_path.join(&record.name)
+            })
+            .collect::<Vec<_>>();
+        let selected = copies.iter().copied().find(|p| p.provider == preset);
+        let target = Arc::new(WorkspaceTarget {
+            name: record.name.clone(),
+            path: selected
+                .map_or(&record.canonical_path, |p| &p.skill_path)
+                .clone(),
+            assigned: selected.is_some()
+                || placement.is_some_and(|p| {
+                    p.mode == PlacementMode::Canonical && p.skill_path == record.canonical_path
+                }),
+            digest: record.digest.clone(),
+            executable: lock.map(|l| l.executable.clone()),
+        });
+        for p in copies {
+            targets.insert(p.skill_path.clone(), target.clone());
+        }
+        targets.insert(record.canonical_path, target);
+    }
+    Ok(targets)
+}
+
+/// Only associate a read with an immutable identity if the path still belongs
+/// to the same operation and the actual placement matches its baseline.
+pub(crate) fn verify_read(
+    ledger_dir: &Path,
+    file: &Path,
+    revision: &str,
+    event: &mut crate::skills::history::SkillEvidence,
+) {
+    let (Some(dir), Ok(ledger)) = (file.parent(), read_ledger(ledger_dir)) else {
+        return;
+    };
+    let Some(record) = ledger
+        .installs
+        .iter()
+        .find(|row| row.operation_id == revision && row.name == event.name)
+    else {
+        return;
+    };
+    let actual = if dir == record.canonical_path {
+        dir
+    } else {
+        let Some(placement) = record.placements.iter().find(|p| p.skill_path == dir) else {
+            return;
+        };
+        if placement.mode == PlacementMode::Symlink {
+            if !crate::skills::linked::links_to(dir, &record.canonical_path)
+                || !matches!((dir.canonicalize(), record.canonical_path.canonicalize()),
+                    (Ok(link), Ok(canonical)) if link == canonical)
+            {
+                return;
+            }
+            &record.canonical_path
+        } else {
+            dir
+        }
+    };
+    let Ok(plan::Entry::Tree { digest, executable }) = plan::inspect(actual) else {
+        return;
+    };
+    if digest != record.digest || !actual.join("SKILL.md").is_file() {
+        return;
+    }
+    let state = if record.scope.is_global() {
+        Some(state_for(&ledger, record))
+    } else {
+        None
+    };
+    let snapshot = state.as_ref().and_then(|s| s.current.as_ref());
+    let project = ledger.project_locks.get(revision);
+    if snapshot.is_some_and(|s| s.digest != digest || s.executable != executable)
+        || project.is_some_and(|s| {
+            s.name != event.name || s.digest != digest || s.executable != executable
+        })
+    {
+        return;
+    }
+    event.installation_id = Some(
+        state
+            .as_ref()
+            .map_or_else(|| revision.to_owned(), |s| s.id.clone()),
+    );
+    event.revision = Some(revision.to_owned());
+    event.source = Some(record.source.clone());
+    event.scope = Some(record.scope.clone());
+    event.version = snapshot
+        .and_then(|s| s.version.clone())
+        .or_else(|| match &record.source {
+            SkillInstallSource::System { version, .. } => Some(version.clone()),
+            _ => sources::declared_version(actual),
+        });
+    event.commit = snapshot
+        .and_then(|s| s.commit.clone())
+        .or_else(|| match &record.source {
+            SkillInstallSource::GitHub {
+                reference: Some(reference),
+                ..
+            } if reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                Some(reference.clone())
+            }
+            _ => None,
+        });
+    event.tree = snapshot.and_then(|s| s.tree.clone());
+    if let Some(pin) = project.and_then(|s| s.github.as_ref()) {
+        event.commit = Some(pin.commit.clone());
+        event.tree = Some(pin.tree.clone());
+    }
+    event.digest = Some(digest);
+    event.executable = Some(executable);
 }
 
 #[cfg(test)]
@@ -722,6 +925,98 @@ mod tests {
         assert!(same_version(Some(&current), &current.digest, &candidate));
         candidate.executable = Some(vec!["scripts/run.sh".into()]);
         assert!(!same_version(Some(&current), &current.digest, &candidate));
+    }
+
+    #[tokio::test]
+    async fn workspace_routes_only_the_verified_copy_for_the_assigned_provider() {
+        use crate::skills::routing::SkillRouter;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let cwd = root.join("workspace");
+        let home = root.join("home");
+        let ledger_dir = root.join("ledger");
+        let package = root.join("orbit");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("SKILL.md"),
+            "---\nname: orbit\ndescription: Orbit fitting\n---\n",
+        )
+        .unwrap();
+        install_skill(&InstallSkillRequest {
+            source: SkillInstallSource::LocalDir { path: package },
+            scope: SkillScope::Workspace { cwd: cwd.clone() },
+            providers: vec!["claude-code".into()],
+            home: home.clone(),
+            env: BTreeMap::new(),
+            ledger_dir: ledger_dir.clone(),
+            copies: true,
+        })
+        .await
+        .unwrap();
+        let mut ledger = read_ledger(&ledger_dir).unwrap();
+        let record = &ledger.installs[0];
+        ledger.project_locks.insert(
+            record.operation_id.clone(),
+            project::LockedSkill {
+                name: record.name.clone(),
+                digest: record.digest.clone(),
+                executable: vec![],
+                version: None,
+                github: None,
+            },
+        );
+        ledger.library.insert(
+            "orbit".into(),
+            LibraryState {
+                provider_targets: Some(vec!["codex".into()]),
+                ..Default::default()
+            },
+        );
+        write_ledger(&ledger_dir, &ledger).unwrap();
+
+        let router = |preset: &str| {
+            let harness = serde_json::from_value(json!({
+                "id": "fixture", "name": "fixture", "preset": preset,
+                "command": "fixture", "created_at": 0, "updated_at": 0,
+            }))
+            .unwrap();
+            SkillRouter::new(&harness, &cwd, &home, &BTreeMap::new(), ledger_dir.clone()).unwrap()
+        };
+        let claude = router("claude-code");
+        let copy = cwd.join(".claude/skills/orbit");
+        let prompt = claude
+            .recommend("orbit", vec![], vec![], None)
+            .await
+            .context()
+            .unwrap();
+        assert!(prompt.contains(&serde_json::to_string(&copy.join("SKILL.md")).unwrap()));
+        // A global assignment cannot confer permission to use the workspace's shared tree.
+        assert!(
+            router("codex")
+                .recommend("orbit", vec![], vec![], None)
+                .await
+                .context()
+                .is_none()
+        );
+        // A local edit must not fall back to a same-name global skill or a native call.
+        std::fs::write(copy.join("extra"), "edited").unwrap();
+        let native = crate::dialect::classify_available_command(
+            Some("omp"),
+            &json!({
+                "name":"skill:orbit", "description":"Orbit fitting"
+            }),
+        )
+        .unwrap();
+        assert!(
+            claude
+                .recommend("orbit", vec![native], vec![], None)
+                .await
+                .context()
+                .is_none()
+        );
     }
 
     #[test]

@@ -361,7 +361,7 @@ pub(super) fn diff_files(old: Option<&Path>, new: &Path) -> Result<Vec<String>> 
 
 /// A library-only install must not be discovered by scanning a user root,
 /// even if the operator relocated an agent home to the managed directory.
-fn check_store(ctx: &SkillManagement, root: &Path) -> Result<()> {
+pub(in crate::skills::install) fn check_store(ctx: &SkillManagement, root: &Path) -> Result<()> {
     let ledger = resolved_directory(&ctx.ledger_dir)?;
     let directories = crate::skills::skill_providers()
         .iter()
@@ -479,6 +479,7 @@ fn base_preview(change: &Change, state: &LibraryState) -> Preview {
         paths: vec![],
         diff: vec![],
         visible_to: vec![],
+        warnings: vec![],
         conflicts: vec![],
         manifest: None,
     }

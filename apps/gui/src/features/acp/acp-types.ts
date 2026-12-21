@@ -859,6 +859,7 @@ export type SkillPlan = {
     diff: string[];
     manifest: string | null;
     conflicts: string[];
+    warnings?: string[];
     visible_to: string[];
   }[];
 };

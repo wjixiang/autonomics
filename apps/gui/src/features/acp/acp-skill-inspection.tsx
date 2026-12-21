@@ -23,7 +23,7 @@ export function SkillTextPreview({ title, value, open }: {
   );
 }
 
-function InstalledFiles({ item }: { item: SkillInventoryItem }) {
+function InstalledFiles({ item }: { item: Pick<SkillInventoryItem, "name" | "operation_id"> }) {
   const { t } = useTranslation("acp");
   const [details, setDetails] = useState<SkillInventoryItem | null>(null);
   const [error, setError] = useState("");
@@ -56,7 +56,7 @@ function InstalledFiles({ item }: { item: SkillInventoryItem }) {
   );
 }
 
-export function AcpSkillInspection({ item }: { item: SkillInventoryItem }) {
+export function AcpSkillInspection({ item }: { item: Pick<SkillInventoryItem, "name" | "operation_id"> }) {
   const { t } = useTranslation("acp");
   const [expanded, setExpanded] = useState(false);
   return (

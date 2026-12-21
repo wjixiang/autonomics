@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpCircle, FolderInput, Package, Pin, Plus, RefreshCw, Search, Settings2 } from "lucide-react";
+import { ArrowUpCircle, FolderInput, Layers, Package, PenLine, Pin, Plus, RefreshCw, Search, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +22,8 @@ import { AcpBundledSkillSettings } from "./acp-bundled-skill-settings";
 import { AcpBulkSkillAdoptionDialog } from "./acp-bulk-skill-adoption-dialog";
 import { AcpManagedSkillDialog, type ManagedSkillSelection } from "./acp-managed-skill-dialog";
 import { AcpSkillLibrarySheet, type SkillLibrarySelection } from "./acp-skill-library-sheet";
+import { AcpSkillCollections } from "./acp-skill-collections";
+import { AcpSkillStudio } from "./acp-skill-studio";
 import { SKILL_BATCH_LIMIT } from "./acp-types";
 import type {
   AcpSystemSkill,
@@ -117,6 +119,7 @@ export function AcpSkillsPanel() {
   const [managedSelection, setManagedSelection] = useState<ManagedSkillSelection | null>(null);
   const [bulkAdoptionOpen, setBulkAdoptionOpen] = useState(false);
   const [sheet, setSheet] = useState<SkillLibrarySelection | null>(null);
+  const [tool, setTool] = useState<"collections" | "selection" | "studio" | SkillInventoryItem | null>(null);
   const [installed, setInstalled] = useState<SkillInventoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
@@ -261,17 +264,28 @@ export function AcpSkillsPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>{t("skills.resultsCount", { count: filtered.length })} · {t("skills.rootsScanned", { count: scan?.sources.length ?? 0 })}</span>
         {updateSummary && <span role="status">{t("skills.library.updateCount", updateSummary)}</span>}
-        {rows.some(row => row.discovered?.source_kind === "home") && (
-          <Button size="xs" variant="ghost" disabled={loading} onClick={() => setBulkAdoptionOpen(true)}>
-            <FolderInput />{t("skills.adoption.bulk.action")}
+        <div className="ml-auto flex flex-wrap gap-1">
+          {rows.some(row => row.discovered?.source_kind === "home") && (
+            <Button size="xs" variant="ghost" disabled={loading} onClick={() => setBulkAdoptionOpen(true)}>
+              <FolderInput />{t("skills.adoption.bulk.action")}
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" disabled={loading} onClick={() => setTool("collections")}>
+            <Layers />{t("skills.collections.title")}
           </Button>
-        )}
+          <Button size="xs" variant="ghost" onClick={() => setTool("studio")}>
+            <PenLine />{t("skills.studio.title")}
+          </Button>
+        </div>
       </div>
       {selected.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-2 text-xs">
           <span>{t("skills.adoption.bulk.filterSelected", { count: selected.length })}</span>
           <Button size="xs" variant="ghost" onClick={() => setChecked(new Set())}>{t("skills.library.clear")}</Button>
-          <Button size="xs" className="ml-auto" variant="outline" onClick={() => setSheet({
+          <Button size="xs" className="ml-auto" variant="outline" onClick={() => setTool("selection")}>
+            {t("skills.collections.selection")}
+          </Button>
+          <Button size="xs" variant="outline" onClick={() => setSheet({
             kind: "batch", changes: selected.map(item => ({
               name: item.name, revision: item.operation_id, action: "targets", providers: [], harness_ids: [],
             })),
@@ -436,7 +450,20 @@ export function AcpSkillsPanel() {
         <AcpSkillLibrarySheet selection={sheet} providers={providers} harnesses={enabledHarnesses}
           activeHarnessId={session?.harness_id} installed={new Map(rows.map(row => [row.name, row.record]))}
           onClose={() => setSheet(null)}
+          onFork={item => { setSheet(null); setTool(item); }}
           onApplied={() => { setChecked(new Set()); setUpdateSummary(null); void load(true); }} />
+      )}
+      {(tool === "collections" || tool === "selection") && (
+        <AcpSkillCollections providers={providers} harnesses={enabledHarnesses} activeHarnessId={session?.harness_id}
+          installed={installed.filter(item => !item.source || !("system" in item.source))}
+          selection={tool === "selection" ? selected : undefined} onClose={() => setTool(null)}
+          onAssign={changes => { setTool(null); setSheet({ kind: "batch", changes }); }}
+          onApplied={() => void load(true)} />
+      )}
+      {tool && (tool === "studio" || typeof tool === "object") && (
+        <AcpSkillStudio from={tool === "studio" ? undefined : tool} harnesses={enabledHarnesses}
+          activeHarnessId={session?.harness_id} onClose={() => setTool(null)}
+          onInstall={candidate => { setTool(null); setSheet({ kind: "add", candidate }); }} />
       )}
     </div>
   );

@@ -128,6 +128,16 @@ CREATE TABLE IF NOT EXISTS acp_events (
     PRIMARY KEY (session_id, seq)
 );
 
+CREATE INDEX IF NOT EXISTS idx_acp_events_skills
+    ON acp_events(session_id, seq)
+    WHERE kind IN ('skill_recommendations','skill_observation') AND turn_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS acp_skill_mutes (
+    session_id   TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    PRIMARY KEY (session_id, name)
+);
+
 CREATE TABLE IF NOT EXISTS acp_prompt_images (
     session_id TEXT NOT NULL,
     event_seq INTEGER NOT NULL,
@@ -1481,6 +1491,9 @@ impl AcpStorage {
             conn.execute("DELETE FROM acp_prompt_images WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
+            conn.execute("DELETE FROM acp_skill_mutes WHERE session_id = ?1", [id])
+                .await
+                .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_events WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
@@ -2130,6 +2143,82 @@ impl AcpStorage {
             }
         }
         Ok(texts)
+    }
+
+    pub(crate) async fn mute_session_skill(&self, id: &str, name: &str, muted: bool) -> Result<()> {
+        let sql = if muted {
+            "INSERT OR IGNORE INTO acp_skill_mutes (session_id, name) VALUES (?1, ?2)"
+        } else {
+            "DELETE FROM acp_skill_mutes WHERE session_id = ?1 AND name = ?2"
+        };
+        self.conn
+            .lock()
+            .await
+            .execute(sql, [id, name])
+            .await
+            .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub(crate) async fn muted_skills(&self, id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT name FROM acp_skill_mutes WHERE session_id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut names = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            names.push(col_text(&row, 0)?);
+        }
+        Ok(names)
+    }
+
+    pub(crate) async fn skill_history(
+        &self,
+        name: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Vec<crate::skills::history::SkillEvidence>> {
+        use crate::skills::history::{History, SkillEvidence};
+        let conn = self.conn.lock().await;
+        let mut muted = std::collections::HashSet::new();
+        let mut rows = conn
+            .query("SELECT session_id, name FROM acp_skill_mutes", ())
+            .await
+            .map_err(storage_err)?;
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            muted.insert((col_text(&row, 0)?, col_text(&row, 1)?));
+        }
+        let mut rows = conn.query(
+            "SELECT e.session_id, e.turn_id, e.kind, e.payload_json, e.created_at, s.title, s.harness_id, s.cwd
+             FROM acp_events e JOIN acp_sessions s ON e.session_id = s.id
+             WHERE e.kind IN ('skill_recommendations','skill_observation') AND e.turn_id IS NOT NULL
+               AND (?1 = '' OR e.session_id = ?1) AND (?2 = '' OR instr(e.payload_json, ?2) > 0)
+             ORDER BY e.session_id, e.seq",
+            [session_id.unwrap_or_default(), name.unwrap_or_default()],
+        ).await.map_err(storage_err)?;
+        let mut history = History::default();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            if let Ok(payload) = serde_json::from_str(&col_text(&row, 3)?) {
+                history.record(
+                    SkillEvidence {
+                        session_id: col_text(&row, 0)?,
+                        turn_id: col_text(&row, 1)?,
+                        created_at: col_i64(&row, 4)?,
+                        session_title: col_text(&row, 5)?,
+                        harness_id: col_text(&row, 6)?,
+                        cwd: col_text(&row, 7)?,
+                        ..Default::default()
+                    },
+                    &col_text(&row, 2)?,
+                    payload,
+                    name,
+                );
+            }
+        }
+        Ok(history.finish(&muted, session_id.is_none()))
     }
 
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {

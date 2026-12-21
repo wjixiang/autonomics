@@ -38,7 +38,7 @@ export function hasSkillTargets(selected: SkillTargets) {
   return !!(selected.providers.length || selected.harness_ids.length);
 }
 
-function TargetOptions({ choices, selected, onChange }: {
+export function TargetOptions({ choices, selected, onChange }: {
   choices: { id: string; name: string; preset?: string | null }[];
   selected: string[];
   onChange: (ids: string[]) => void;

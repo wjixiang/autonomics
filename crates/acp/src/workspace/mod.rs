@@ -617,7 +617,7 @@ impl WorkspaceService {
         })
     }
 
-    /// Give every session that has none the workspace its working directory
+    /// Give each ordinary session that has none the workspace its working directory
     /// belongs to. A session under the managed directory joins that
     /// workspace; any other joins a local workspace for its directory.
     /// Returns how many sessions were assigned.
@@ -630,6 +630,10 @@ impl WorkspaceService {
         let mut assigned = 0;
         for (session_id, cwd) in self.storage.list_sessions_without_workspace().await? {
             let path = PathBuf::from(&cwd);
+            // A skill trial's private snapshot belongs to its session.
+            if crate::skills::install::studio::is_trial_dir(&self.state_dir, &path) {
+                continue;
+            }
             // Session directories are stored with symlinks resolved, as are
             // workspace roots.
             let existing = self.storage.find_workspace_by_root(&cwd).await?;

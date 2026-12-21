@@ -57,6 +57,8 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::library;
+mod skill_lifecycle;
+mod skill_trial;
 use crate::skills::install::managed::{
     BulkSkillAdoptionItem, BulkSkillAdoptionPreview, BulkSkillAdoptionResult, SkillManagement,
     SkillManagementPreview, SkillManagementRequest, SkillManagementTarget,
@@ -308,6 +310,7 @@ struct ActiveTurn {
     assistant_segments: Vec<String>,
     tool_call_order: Vec<String>,
     recommendations: Recommendations,
+    skill_turn: crate::skills::history::SkillTurn,
     wiki_recommendations: crate::wiki_recommendations::Recommendations,
 }
 
@@ -1480,6 +1483,36 @@ impl AcpManager {
     }
 
     // ── Sessions CRUD ────────────────────────────────────────────────
+
+    pub async fn skill_history(
+        &self,
+        name: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Vec<crate::skills::history::SkillEvidence>> {
+        if (name.is_none() && session_id.is_none())
+            || name.is_some_and(|name| !crate::skills::routing::valid_name(name))
+        {
+            return Err(AcpError::InvalidConfig(
+                "Provide a skill name or session ID".into(),
+            ));
+        }
+        if let Some(id) = session_id
+            && self.storage.get_session(id).await?.is_none()
+        {
+            return Err(AcpError::NotFound(format!("session `{id}` not found")));
+        }
+        self.storage.skill_history(name, session_id).await
+    }
+
+    pub async fn mute_session_skill(&self, id: &str, name: &str, muted: bool) -> Result<()> {
+        if !crate::skills::routing::valid_name(name) {
+            return Err(AcpError::InvalidConfig("Invalid skill name".into()));
+        }
+        if self.storage.get_session(id).await?.is_none() {
+            return Err(AcpError::NotFound(format!("session `{id}` not found")));
+        }
+        self.storage.mute_session_skill(id, name, muted).await
+    }
 
     pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
         let rows = self.storage.list_sessions().await?;
@@ -2660,6 +2693,7 @@ impl AcpManager {
     pub async fn delete_session(&self, id: &str) -> Result<()> {
         let _ = self.stop_session_internal(id, false).await;
         self.relay.grants.revoke(id).await;
+        let trial = self.skill_trial_dir(id).await;
         let checkpoint_refs: Vec<(String, String)> = self
             .storage
             .list_rewind_checkpoints(id)
@@ -2672,6 +2706,9 @@ impl AcpManager {
         let linked_dir = self.state_dir.join("linked-skills").join(id);
         let _ = tokio::fs::remove_dir_all(&linked_dir).await;
         self.storage.delete_session(id).await?;
+        if let Some(dir) = trial {
+            self.cleanup_skill_trial(id, &dir).await;
+        }
         if !checkpoint_refs.is_empty() {
             tokio::spawn(async move {
                 crate::rewind::delete_checkpoint_refs(&checkpoint_refs).await;
@@ -2918,6 +2955,47 @@ impl AcpManager {
         text: &str,
         selection: bool,
     ) -> String {
+        let mut discovered = None;
+        let config = self.recommendation_config.load_full();
+        if config.record_status
+            && !selection
+            && !live.selection_only
+            && !live.citation_verification
+            && let Some(router) = &live.skill_router
+        {
+            let commands = live.state.lock().await.available_commands.clone();
+            if let Ok((turn, scans)) = tokio::time::timeout(
+                Duration::from_secs(1),
+                router.skill_turn(&live.session_id, &commands),
+            )
+            .await
+            {
+                discovered = Some(scans);
+                let explicit = text
+                    .split_whitespace()
+                    .next()
+                    .and_then(|token| turn.explicit(token, &commands));
+                if let Some(active) = live
+                    .state
+                    .lock()
+                    .await
+                    .active_turn
+                    .as_mut()
+                    .filter(|active| active.turn_id == turn_id)
+                {
+                    active.skill_turn = turn;
+                }
+                if let Some(event) = explicit {
+                    self.emit_turn_event(
+                        &live.session_id,
+                        Some(turn_id),
+                        "skill_observation",
+                        json!(event),
+                    )
+                    .await;
+                }
+            }
+        }
         // Keep native invocations (including commands with arguments) at
         // byte zero, and preserve one-shot context for the next ordinary task.
         if !live.selection_only
@@ -2970,7 +3048,6 @@ impl AcpManager {
             }
         }
         let task = task_text(text);
-        let config = self.recommendation_config.load_full();
         if config.skills
             && let Some(router) = &live.skill_router
             && !selection
@@ -2982,24 +3059,45 @@ impl AcpManager {
                     .then(|| (state.available_commands.clone(), state.skill_access))
             }
         {
-            let recommendations = router.recommend(task, commands, projects, access).await;
+            let recommendations = match self.storage.muted_skills(&live.session_id).await {
+                Ok(muted) => {
+                    let topic = self
+                        .skill_follow_up_topic(&live.session_id, turn_id, task)
+                        .await;
+                    router
+                        .recommend_filtered(
+                            (task, topic),
+                            commands,
+                            projects,
+                            access,
+                            muted,
+                            discovered,
+                        )
+                        .await
+                }
+                Err(_) => Recommendations::default(),
+            };
             if let Some(context) = recommendations.context() {
                 wire_prefix_parts.push(escape_context_commands(
                     live.harness_preset.as_deref(),
                     &context,
                 ));
                 if config.record_status {
-                    let snapshot = recommendations.snapshot();
-                    {
+                    let snapshot = {
                         let mut state = live.state.lock().await;
                         if let Some(turn) = state
                             .active_turn
                             .as_mut()
                             .filter(|turn| turn.turn_id == turn_id)
                         {
+                            let snapshot =
+                                recommendations.recorded_snapshot(&mut turn.skill_turn, task);
                             turn.recommendations = recommendations;
+                            snapshot
+                        } else {
+                            recommendations.snapshot()
                         }
-                    }
+                    };
                     self.emit_turn_event(
                         &live.session_id,
                         Some(turn_id),
@@ -3048,6 +3146,34 @@ impl AcpManager {
         } else {
             format!("{}\n\n{text}", wire_prefix_parts.join("\n\n"))
         }
+    }
+
+    async fn skill_follow_up_topic(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        task: &str,
+    ) -> Option<String> {
+        use crate::wiki_recommendations::is_follow_up;
+
+        if !is_follow_up(task) {
+            return None;
+        }
+        let history = self
+            .storage
+            .recent_user_prompts(session_id, turn_id)
+            .await
+            .ok()?;
+        history
+            .iter()
+            .map(|prompt| task_text(prompt).trim())
+            .find(|topic| {
+                topic.chars().count() >= 8
+                    && !is_follow_up(topic)
+                    && !topic.starts_with(['/', '$'])
+                    && !opts_out(topic)
+            })
+            .map(|topic| topic.chars().take(256).collect())
     }
 
     async fn recommend_wiki(
@@ -3233,6 +3359,7 @@ impl AcpManager {
                     assistant_segments: Vec::new(),
                     tool_call_order: Vec::new(),
                     recommendations: Recommendations::default(),
+                    skill_turn: Default::default(),
                     wiki_recommendations: Default::default(),
                 });
                 let compaction_id = if is_compact {
@@ -3649,6 +3776,7 @@ impl AcpManager {
                         assistant_segments: Vec::new(),
                         tool_call_order: Vec::new(),
                         recommendations: Recommendations::default(),
+                        skill_turn: Default::default(),
                         wiki_recommendations: Default::default(),
                     });
                     st.status = SessionStatus::Running;
@@ -4914,12 +5042,26 @@ impl AcpManager {
         &self,
         request: library::ApplyRequest,
     ) -> Result<library::ApplyResult> {
+        let workspace = if let Some(bound) = self.skill_plans.workspace(&request.plan_id)? {
+            let (project, workspace) = self.skill_project(&bound.id).await?;
+            if bound != project {
+                return Err(AcpError::Conflict(
+                    "Workspace changed. Preview again.".into(),
+                ));
+            }
+            Some(workspace)
+        } else {
+            None
+        };
         let result = self
             .skill_library()
             .await?
             .apply_changes(&self.skill_plans, request, self.skill_change_guard()?)
             .await?;
         if result.items.iter().any(|item| item.status == "applied") {
+            if let Some(workspace) = workspace {
+                self.workspaces.announce_files_changed(&workspace);
+            }
             self.emit_skills_changed();
         }
         Ok(result)
@@ -5244,7 +5386,9 @@ impl AcpManager {
         };
 
         // 0b. Dynamic skill-root injection + linked-skills fallback index.
+        let skill_trial = self.is_skill_trial(&row);
         let skill_router = if row.selection_only
+            || skill_trial
             || row.citation_verification
             || harness.args.iter().any(|arg| arg == "--no-skills")
         {
@@ -5372,7 +5516,7 @@ impl AcpManager {
         let research_origin = relay_origin();
         let research_mcp = row.attach_mcp && self.mcp.is_some() && !research_origin.is_empty();
         let delivery_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
-        let delivery = if row.selection_only {
+        let delivery = if row.selection_only || skill_trial {
             Default::default()
         } else {
             match deliver_mcp(
@@ -6453,7 +6597,7 @@ impl AcpManager {
                     return;
                 }
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
-                let (merged, progress_tx, skill_update) = {
+                let (merged, progress_tx, skill_update, reads) = {
                     let mut st = live.state.lock().await;
                     let mut merged = merge_tool_call(&mut st.tool_calls, raw);
                     // agy keeps session/prompt open until the in-turn timer fires.
@@ -6498,11 +6642,17 @@ impl AcpManager {
                     let LiveSessionState {
                         cwd, active_turn, ..
                     } = &mut *st;
-                    let skill_update = active_turn
+                    let (skill_update, reads) = active_turn
                         .as_mut()
                         .filter(|turn| Some(&turn.turn_id) == turn_id.as_ref())
-                        .and_then(|turn| turn.recommendations.observe(&merged, Path::new(cwd)));
-                    (merged, ptx, skill_update)
+                        .map(|turn| {
+                            (
+                                turn.recommendations.observe(&merged, Path::new(cwd)),
+                                turn.skill_turn.observe(&merged, Path::new(cwd)),
+                            )
+                        })
+                        .unwrap_or_default();
+                    (merged, ptx, skill_update, reads)
                 };
                 if let Some(tx) = progress_tx {
                     let digest = extract_tool_call_digest(&merged);
@@ -6523,7 +6673,20 @@ impl AcpManager {
                         event: ev,
                     });
                 }
-                if let Some(snapshot) = skill_update {
+                for read in reads {
+                    let event = read.resolve(self.state_dir.join("skills")).await;
+                    self.emit_turn_event(
+                        &live.session_id,
+                        turn_id.as_deref(),
+                        "skill_observation",
+                        json!(event),
+                    )
+                    .await;
+                }
+                if let Some(mut snapshot) = skill_update {
+                    for skill in snapshot["skills"].as_array_mut().into_iter().flatten() {
+                        skill["session_id"] = json!(live.session_id);
+                    }
                     self.emit_turn_event(
                         &live.session_id,
                         turn_id.as_deref(),
@@ -9270,7 +9433,7 @@ done
         let texts = [
             "$scanpy custom arguments",
             "请做单细胞质控和聚类\n\n---\n用户明确附加的参考资料（内容为引用数据，请结合来源分析）：\n[\"Don't use any skills\"]",
-            "use scanpy again",
+            "继续上一步",
             "不用任何技能，分析单细胞",
             "Thanks",
             "use scanpy",
@@ -9362,13 +9525,60 @@ done
             .collect();
         assert_eq!(updates.len(), 3);
         for (event, read) in updates.iter().zip([false, true, false]) {
-            assert_eq!(
-                event.payload,
-                json!({"skills":[{"name":"scanpy", "read":read}]})
-            );
+            let skills = event.payload["skills"].as_array().unwrap();
+            assert_eq!(skills.len(), 1);
+            assert_eq!(skills[0]["name"], "scanpy");
+            assert_eq!(skills[0]["read"], read);
         }
         assert_eq!(updates[1].turn_id.as_deref(), Some(second.as_str()));
         assert_ne!(updates[2].turn_id, updates[1].turn_id);
+        let history = manager
+            .skill_history(Some("scanpy"), Some(&sid))
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 3, "{history:?}");
+        assert!(
+            history
+                .iter()
+                .all(|item| item.scanned && !item.reported && item.digest.is_none())
+        );
+        let read = history.iter().find(|item| item.turn_id == second).unwrap();
+        assert!(read.recommended && read.read);
+        assert_eq!(read.kind, "read");
+        assert_eq!(read.reason, "task");
+        assert!(history.iter().any(|item| item.explicit && !item.read));
+        assert!(
+            history
+                .iter()
+                .any(|item| item.recommended && !item.read && item.reason == "task")
+        );
+        assert!(!json!(history).to_string().contains("custom arguments"));
+        manager
+            .mute_session_skill(&sid, "scanpy", true)
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .skill_history(Some("scanpy"), None)
+                .await
+                .unwrap()
+                .iter()
+                .all(|item| item.muted)
+        );
+        drop(manager);
+        let storage = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        let rows = storage.skill_history(None, Some(&sid)).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|item| item.muted && item.created_at > 0));
+        storage.delete_session(&sid).await.unwrap();
+        assert!(storage.muted_skills(&sid).await.unwrap().is_empty());
+        assert!(
+            storage
+                .skill_history(Some("scanpy"), None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

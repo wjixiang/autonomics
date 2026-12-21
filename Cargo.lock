@@ -19,6 +19,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "local-fs",
+ "pulldown-cmark",
  "reqwest",
  "serde",
  "serde_json",

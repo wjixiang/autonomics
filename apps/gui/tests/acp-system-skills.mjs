@@ -57,6 +57,13 @@ try {
   const inspections = [];
   const libraryPreviews = [];
   const applications = [];
+  const collection = {
+    id: "papers", revision: "first", title: "Review",
+    skills: ["openalex", "missing"].map(name => ({ name, version: "0.9", digest: "a".repeat(64), executable: [] })),
+  };
+  const checks = [];
+  const trials = [];
+  let draft;
   let failOnce = true;
   const candidate = (name, version = "1.0") => ({
     name, version, selected: name === "scanpy", description: "A scientific skill",
@@ -85,7 +92,34 @@ try {
       return route.fulfill({ json: { enabled: false, base_url: "", model: "", batch_size: 32, timeout_secs: 30 } });
     }
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
-    if (path === "/acp/skills/providers") return route.fulfill({ json: ["codex", "claude-code", "pi"].map(id => ({ id, display_name: id })) });
+    if (path === "/acp/skills/providers") return route.fulfill({ json: ["codex", "claude-code", "pi"].map(id => ({
+      id, display_name: id, workspace_segments: [".agents", "skills"],
+    })) });
+    if (path === "/acp/skills/collections") return route.fulfill({ json: [collection] });
+    if (path === "/acp/skills/locks/project") {
+      assert.equal(request.method(), "GET");
+      return route.fulfill({ json: { lock: null, revision: null } });
+    }
+    if (path === "/acp/skills/locks/check") {
+      const check = request.postDataJSON();
+      checks.push(check);
+      return route.fulfill({ json: check.lock.skills.map(skill => ({
+        name: skill.name, status: "modified", warning: "Keep edits in " + skill.name, paths: ["/workspace/" + skill.name],
+      })) });
+    }
+    if (path === "/acp/skills/studio") {
+      if (request.method() === "GET") return route.fulfill({ json: [] });
+      const { name, description, action } = request.postDataJSON();
+      assert.equal(action, "create");
+      draft = { name, description, revision: "v1", files: ["SKILL.md"], file: "SKILL.md", executable: [], content: "# Notes",
+        trials: [{ revision: "v1", session_id: "test-1", harness_id: "fixture-pi", task: "Prior run", result: "Notes written", created_at: "2026-01-01" }],
+        warnings: [], errors: [] };
+      return route.fulfill({ json: draft });
+    }
+    if (path === "/acp/skills/studio/trial") {
+      trials.push(request.postDataJSON());
+      return route.fulfill({ status: 409, json: { error: "Agent unavailable" } });
+    }
     if (path === "/acp/harnesses") return route.fulfill({ json: harnesses });
     if (path === "/acp/workspaces") return route.fulfill({ json: [workspace] });
     if (path === "/acp/skills") return route.fulfill({ json: {
@@ -120,7 +154,7 @@ try {
       return route.fulfill({ json: entries.concat([...library.values()]).map(entry => ({
         operation_id: entry.name + "-1", providers: entry.placements.map(place => place.provider),
         managed_layout: !!entry.source.adopted, recommended: true, issues: [],
-        version: entry.source.system?.version ?? null, pinned: false, copies: false, ...entry,
+        version: entry.source.system?.version ?? null, digest: "b".repeat(64), pinned: false, copies: false, ...entry,
       })) });
     }
     if (path === "/acp/skills/resolve") {
@@ -599,6 +633,56 @@ try {
   await finish("Install (1)");
   assert.deepEqual(libraryPreviews.at(-1)[0].providers, []);
   assert.deepEqual(libraryPreviews.at(-1)[0].harness_ids, []);
+  const tools = page.getByTestId("acp-skill-collections");
+  const click = (root, name) => root.getByRole("button", { name, exact: true }).click();
+  await click(page, "Collections & projects");
+  await tools.getByText("Missing locally", { exact: true }).waitFor();
+  await tools.getByText("Version differs", { exact: true }).waitFor();
+  await click(tools, "Assign to agents");
+  await tools.getByRole("checkbox", { name: "Claude fixture" }).click();
+  await click(tools, "Preview changes (1)");
+  await libraryButton("Apply targets (1)").waitFor();
+  assert.deepEqual(libraryPreviews.at(-1).map(item => [item.name, item.harness_ids]), [["openalex", ["fixture-claude"]]]);
+  await libraryButton("Back").click();
+  await click(page, "Collections & projects");
+  await click(tools, "Project lock");
+  await tools.getByRole("combobox", { name: "Choose a local workspace" }).selectOption("fixture");
+  await tools.getByText("Keep edits in openalex").waitFor();
+  assert.deepEqual(checks.at(-1).providers, ["codex"]);
+  await tools.getByText("Project targets (1)").click();
+  await tools.getByRole("checkbox", { name: "pi" }).click();
+  await tools.getByText("Project targets (2)").waitFor();
+  const picker = tools.locator("input[type=file]");
+  await picker.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await tools.getByRole("alert").filter({ hasText: "Autonomics lockfile" }).waitFor();
+  const lock = { format: "autonomics.skills/v1", skills: [{ ...collection.skills[0], name: "snapshot" }] };
+  await picker.setInputFiles({ name: "project.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(lock)) });
+  await tools.getByText("Keep edits in snapshot").waitFor();
+  assert.deepEqual(checks.at(-1), { workspace_id: "fixture", lock, providers: ["codex", "pi"] });
+  await page.keyboard.press("Escape");
+  await tools.waitFor({ state: "hidden" });
+
+  const studio = page.getByTestId("acp-skill-studio");
+  await click(page, "Skill studio");
+  await studio.getByRole("textbox", { name: "Skill name" }).fill("new-notes");
+  await click(studio, "Create draft");
+  await studio.getByText("Validation passed").waitFor();
+  await studio.getByText("Try skill and view runs (1)").click();
+  await studio.getByText("Notes written").waitFor();
+  await studio.getByRole("combobox", { name: "Trial agent" }).selectOption("fixture-pi");
+  await studio.getByRole("textbox", { name: "Example task" }).fill("Write one note");
+  await click(studio, "Start trial");
+  await studio.getByRole("alert").filter({ hasText: "Agent unavailable" }).waitFor();
+  assert.deepEqual(trials, [{ name: "new-notes", revision: "v1", harness_id: "fixture-pi", task: "Write one note" }]);
+  const content = studio.getByRole("textbox", { name: "File contents" });
+  await content.fill("unsaved notes");
+  assert(await studio.getByRole("button", { name: "Start trial" }).isDisabled());
+  await page.keyboard.press("Escape");
+  await click(page, "Cancel");
+  assert.equal(await content.inputValue(), "unsaved notes");
+  await page.keyboard.press("Escape");
+  await click(page, "Discard changes");
+  await studio.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log("PASS: acp-system-skills.mjs");
 } finally {

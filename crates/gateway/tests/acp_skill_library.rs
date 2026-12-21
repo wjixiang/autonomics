@@ -298,6 +298,12 @@ async fn install_selected_science_skills_from_github() {
     );
     let rows = api.inventory().await;
     assert_eq!(rows.len(), 2);
+    let lock = api.request("locks/export", json!({"names":names})).await;
+    for skill in lock["skills"].as_array().unwrap() {
+        assert_eq!(skill["github"]["commit"].as_str().unwrap().len(), 40);
+        assert_eq!(skill["github"]["tree"].as_str().unwrap().len(), 40);
+        assert!(skill["github"]["path"].is_string());
+    }
     for row in rows {
         let name = row["name"].as_str().unwrap();
         let path = gateway.acp.home_dir().join(".agents/skills").join(name);
@@ -312,6 +318,38 @@ async fn install_selected_science_skills_from_github() {
         assert!(!path.is_symlink());
     }
     gateway.stop().await;
+
+    // No local snapshots or source paths are available on the second machine.
+    let receiver = start_test_gateway().await;
+    let other = Api::new(receiver.addr, &receiver.token);
+    let workspace = other.workspace().await;
+    let restore = json!({"workspace_id":workspace["id"],"lock":lock,"providers":["codex"]});
+    let plan = other.request("locks/preview", restore.clone()).await;
+    for item in plan["items"].as_array().unwrap() {
+        assert_eq!(item["conflicts"], json!([]), "{item}");
+    }
+    let outcome = other
+        .request("apply", json!({"names":names,"plan_id":plan["plan_id"]}))
+        .await;
+    assert!(
+        outcome["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "applied"),
+        "{outcome}"
+    );
+    let checks = other.request("locks/check", restore).await;
+    assert!(
+        checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "ready"),
+        "{checks}"
+    );
+    assert!(other.inventory().await.is_empty());
+    receiver.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -566,4 +604,283 @@ async fn manage_local_skill_in_browser() {
     let result = tokio::time::timeout(std::time::Duration::from_secs(90), browser.status()).await;
     gateway.stop().await;
     assert!(result.unwrap().unwrap().success());
+}
+
+impl Api {
+    async fn install_candidate(&self, candidate: &Value) {
+        let name = candidate["name"].as_str().unwrap();
+        let preview = self
+            .preview(json!({"action":"install","name":name,"candidate":candidate,"providers":[]}))
+            .await;
+        assert_eq!(preview["items"][0]["conflicts"], json!([]), "{preview}");
+        assert_eq!(
+            self.apply(name, &preview).await["items"][0]["status"],
+            "applied"
+        );
+    }
+
+    async fn workspace(&self) -> Value {
+        let response = self
+            .post("../workspaces", json!({"name":"Reproduction"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        response.json().await.unwrap()
+    }
+
+    async fn download(&self, endpoint: &str, body: Value) -> Vec<u8> {
+        let r = self.post(endpoint, body).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{}", r.text().await.unwrap());
+        assert_eq!(r.headers()["content-type"], "application/zip");
+        r.bytes().await.unwrap().to_vec()
+    }
+
+    fn import(&self, bytes: Vec<u8>) -> RequestBuilder {
+        self.client
+            .post(format!("{}/locks/import", self.base))
+            .bearer_auth(&self.token)
+            .header("Content-Type", "application/zip")
+            .body(bytes)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reproduce_a_collection_offline_and_protect_project_edits() {
+    use std::os::unix::fs::PermissionsExt;
+    let first = start_test_gateway().await;
+    let a = Api::new(first.addr, &first.token);
+    let source = tempfile::tempdir().unwrap();
+    for name in ["notes", "review"] {
+        let path = source.path().join(name);
+        package(&path, name, "1");
+        fs::create_dir(path.join("scripts")).unwrap();
+        let script = path.join("scripts/run.sh");
+        fs::write(&script, "#!/bin/sh\necho demo\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let candidates = a
+            .request("resolve", json!({"source":{"local_dir":{"path":path}}}))
+            .await;
+        a.install_candidate(&candidates[0]).await;
+    }
+    let ledger = first.acp.state_dir().join("skills");
+    let ledger_path = ledger.join("installs.json");
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
+    legacy["version"] = json!(2);
+    fs::write(&ledger_path, legacy.to_string()).unwrap();
+    let names = json!(["review", "notes"]);
+    let collection = a
+        .request("collections", json!({"title":"Team","names":names}))
+        .await;
+    let lock = a.request("locks/export", json!({"names":names})).await;
+    assert_eq!(
+        fs::read_to_string(ledger.join("installs.v2.json")).unwrap(),
+        legacy.to_string()
+    );
+    assert_eq!(collection["skills"], lock["skills"]);
+    assert_eq!(lock["skills"][0]["name"], "notes");
+    assert_eq!(lock["skills"][0]["executable"], json!(["scripts/run.sh"]));
+    assert!(
+        !lock
+            .to_string()
+            .contains(first.acp.home_dir().to_str().unwrap())
+    );
+    assert!(!lock.to_string().contains(source.path().to_str().unwrap()));
+    let edit = json!({"id":collection["id"],"revision":collection["revision"],"title":"Team","names":["review"]});
+    let changed = a.request("collections", edit.clone()).await;
+    assert_eq!(changed["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        a.post("collections", edit).send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let bundle = a.download("locks/bundle", json!({"names":names})).await;
+    drop(source);
+    first.stop().await;
+
+    let second = start_test_gateway().await;
+    let b = Api::new(second.addr, &second.token);
+    let ws = b.workspace().await;
+    let root = Path::new(ws["root_path"].as_str().unwrap());
+    let file = root.join("autonomics-skills.lock.json");
+    let shared = root.join(".agents/skills");
+    let private = root.join(".claude/skills");
+    let save = || {
+        b.client
+            .put(format!("{}/locks/project", b.base))
+            .bearer_auth(&b.token)
+            .json(&json!({"workspace_id":ws["id"],"lock":lock,"revision":null}))
+    };
+    let saved = save()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(saved["lock"], lock);
+    assert!(saved["revision"].is_string());
+    assert_eq!(save().send().await.unwrap().status(), StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap(),
+        lock
+    );
+    let mut restore =
+        json!({"workspace_id":ws["id"],"lock":lock,"providers":["codex","claude-code"]});
+    let missing = b.request("locks/check", restore.clone()).await;
+    assert!(
+        missing
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "missing")
+    );
+    let unavailable = b.request("locks/preview", restore.clone()).await;
+    assert!(
+        unavailable["items"][0]["conflicts"][0]
+            .as_str()
+            .unwrap()
+            .contains("notes")
+    );
+    let imported = b
+        .import(bundle)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(imported["lock"], lock);
+    restore["bundle_id"] = imported["bundle_id"].clone();
+    let plan = b.request("locks/preview", restore.clone()).await;
+    assert_eq!(plan["items"][0]["conflicts"], json!([]), "{plan}");
+    assert!(!shared.exists() && !private.exists());
+    let apply = json!({"plan_id":plan["plan_id"],"names":names});
+    let result = b.request("apply", apply.clone()).await;
+    assert!(
+        result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "applied"),
+        "{result}"
+    );
+    assert_eq!(
+        b.request("apply", apply).await["items"][0]["status"],
+        "unchanged"
+    );
+    let ready = b.request("locks/check", restore.clone()).await;
+    assert!(
+        ready
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "ready"),
+        "{ready}"
+    );
+    for directory in [&shared, &private] {
+        for name in ["review", "notes"] {
+            assert_eq!(
+                fs::read_to_string(directory.join(name).join("references/guide.md")).unwrap(),
+                "1"
+            );
+            assert_ne!(
+                fs::metadata(directory.join(name).join("scripts/run.sh"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o111,
+                0
+            );
+        }
+    }
+    assert!(b.inventory().await.is_empty());
+    assert!(!second.acp.home_dir().join(".agents/skills/notes").exists());
+    restore["providers"] = json!(["codex"]);
+    let new_plan = b.request("locks/preview", restore.clone()).await;
+    let script = private.join("notes/scripts/run.sh");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+    let outcome = b
+        .request(
+            "apply",
+            json!({"plan_id":new_plan["plan_id"],"names":["notes","review"]}),
+        )
+        .await;
+    assert_eq!(outcome["items"][0]["status"], "failed");
+    assert_eq!(outcome["items"][1]["status"], "applied");
+    assert!(script.exists() && !private.join("review").exists());
+    let checked = b.request("locks/check", restore.clone()).await;
+    assert_eq!(checked[0]["status"], "modified");
+    let plan = b.request("locks/preview", restore).await;
+    assert_ne!(plan["items"][0]["conflicts"], json!([]));
+    assert_eq!(plan["items"][1]["conflicts"], json!([]));
+    second.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn share_a_draft_through_the_regular_installer_and_reject_unsafe_restores() {
+    let first = start_test_gateway().await;
+    let a = Api::new(first.addr, &first.token);
+    let draft = a
+        .request(
+            "studio",
+            json!({"action":"create","name":"demo","description":"Summarize the selected text."}),
+        )
+        .await;
+    assert_eq!(draft["errors"], json!([]), "{draft}");
+    let revision = json!({"name":"demo","revision":draft["revision"]});
+    let archive = a.download("studio/export", revision.clone()).await;
+    let candidate = a.request("studio/package", revision).await;
+    a.install_candidate(&candidate).await;
+    let upstream = a.inventory().await.remove(0);
+    let fork=a.request("studio",json!({"action":"create","name":"demo-edit","from":"demo","revision":upstream["operation_id"]})).await;
+    assert_eq!(fork["upstream"]["name"], "demo");
+    assert_eq!(fork["upstream"]["digest"], upstream["digest"]);
+    first.stop().await;
+
+    let second = start_test_gateway().await;
+    let b = Api::new(second.addr, &second.token);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("demo.zip");
+    fs::write(&path, archive).unwrap();
+    let candidates = b
+        .request("resolve", json!({"source":{"archive":{"path":path}}}))
+        .await;
+    b.install_candidate(&candidates[0]).await;
+    assert_eq!(b.inventory().await[0]["digest"], upstream["digest"]);
+    let ws = b.workspace().await;
+    let root = Path::new(ws["root_path"].as_str().unwrap());
+    let lock = b.request("locks/export", json!({"names":["demo"]})).await;
+    let request = json!({"workspace_id":ws["id"],"lock":lock,"providers":["codex"]});
+    let mut wrong = request.clone();
+    wrong["lock"]["skills"][0]["digest"] = json!("0".repeat(64));
+    let mismatch = b.request("locks/preview", wrong).await;
+    assert_eq!(mismatch["items"][0]["name"], "demo");
+    assert_ne!(mismatch["items"][0]["conflicts"], json!([]));
+    let plan = b.request("locks/preview", request.clone()).await;
+    assert!(
+        plan["items"][0]["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("global")
+    );
+    std::os::unix::fs::symlink(temp.path(), root.join(".agents")).unwrap();
+    assert_eq!(
+        b.post("apply", json!({"names":["demo"],"plan_id":plan["plan_id"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        b.request("locks/check", request).await[0]["status"],
+        "blocked"
+    );
+    assert!(!temp.path().join("skills").exists());
+    assert_eq!(b.inventory().await[0]["digest"], upstream["digest"]);
+    second.stop().await;
 }

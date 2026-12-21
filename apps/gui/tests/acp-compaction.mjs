@@ -92,6 +92,8 @@ function setSessionStatus(nextStatus) {
 }
 
 let turnCounter = 0;
+let mutedSkill = false;
+const lockExports = [];
 const mock = http.createServer((req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${MOCK_PORT}`);
   const path = url.pathname;
@@ -105,6 +107,32 @@ const mock = http.createServer((req, res) => {
     res.write(`id: 0\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
     sseClients.add(res);
     req.on('close', () => sseClients.delete(res));
+    return;
+  }
+  if (path === '/api/v1/acp/skills/locks/export' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      lockExports.push(JSON.parse(body));
+      json({ format: 'autonomics.skills/v1', skills: [{ name: 'scanpy', digest: '1234567890abcdef' }] });
+    });
+    return;
+  }
+  if (path === '/api/v1/acp/skills/history') {
+    assert.equal(url.searchParams.get('session_id'), session.id);
+    return json([{
+      name: 'scanpy', kind: 'read', session_id: session.id, turn_id: 'quality', created_at: Date.now(),
+      read: true, recommended: true, reason: 'task', scanned: true, reported: false, muted: mutedSkill,
+      harness_id: session.harness_id, digest: '1234567890abcdef', version: '1.2.3',
+    }]);
+  }
+  if (path === `/api/v1/acp/sessions/${session.id}/skills/scanpy` && req.method === 'PUT') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      mutedSkill = JSON.parse(body).muted;
+      json({ muted: mutedSkill });
+    });
     return;
   }
   if (path === '/api/v1/acp/workspaces') return json([]);
@@ -382,6 +410,24 @@ try {
   assert.equal(await acpPane.locator('[data-skill-recommendations]').count(), 2);
   assert.equal(await laterSkills.getByText('Read unconfirmed').count(), 2);
 
+  await recommendations.getByRole('button', { name: 'scanpy' }).click();
+  const activity = page.getByTestId('acp-session-skills');
+  await activity.getByText('Found on disk').waitFor();
+  await activity.getByText('1.2.3 · 1234567890ab').waitFor();
+  await activity.getByRole('button', { name: 'Stop suggesting in this conversation' }).click();
+  await activity.getByRole('button', { name: 'Resume suggestions in this conversation' }).waitFor();
+  assert.equal(mutedSkill, true);
+  for (const name of ['Export this turn', 'Export conversation skill lock']) {
+    const download = page.waitForEvent('download');
+    await activity.getByRole('button', { name }).click();
+    assert.equal((await download).suggestedFilename(), 'autonomics-skills.lock.json');
+  }
+  assert.deepEqual(lockExports, [
+    { session_id: session.id, turn_id: 'quality' },
+    { session_id: session.id },
+  ]);
+  await page.keyboard.press('Escape');
+  await activity.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   console.log('acp-compaction: all assertions passed');
 } finally {

@@ -26,6 +26,7 @@
 
 pub mod antigravity;
 pub mod discovery;
+pub mod history;
 pub mod install;
 pub mod launch;
 pub mod linked;

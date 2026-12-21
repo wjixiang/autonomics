@@ -15,6 +15,7 @@ reqwest = { version = "0.13", features = ["json", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
+pulldown-cmark.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["codec", "rt"] }

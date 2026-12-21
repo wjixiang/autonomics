@@ -75,7 +75,7 @@ fn concept_vector(text: &str, description: bool) -> Vec<f32> {
     vector
 }
 
-fn term_position(text: &str, term: &str) -> Option<usize> {
+pub(super) fn term_position(text: &str, term: &str) -> Option<usize> {
     text.match_indices(term).find_map(|(i, _)| {
         let boundary = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
         (!term.is_ascii()

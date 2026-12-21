@@ -74,6 +74,8 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/mode", put(set_mode))
         .route("/acp/sessions/{id}/model", put(set_model))
         .merge(super::acp_mcp_skills::routes())
+        .merge(super::acp_skill_history::routes())
+        .merge(super::acp_skill_lifecycle::routes())
         .merge(super::acp_usage::routes())
         .merge(super::acp_versions::routes())
         .merge(super::acp_runners::routes())

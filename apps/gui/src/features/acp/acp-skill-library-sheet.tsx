@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowUpCircle, History, Loader2, Trash2, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowUpCircle, GitFork, History, Loader2, Trash2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -10,13 +10,15 @@ import { cn } from "@/lib/utils";
 import { AcpSkillTargets, hasSkillTargets, initialSkillTargets, rememberSkillTargets } from "./acp-skill-targets";
 import { applyAcpSkills, checkAcpSkillUpdates, previewAcpSkills } from "./acp-api";
 import { AcpSkillInspection, SkillTextPreview } from "./acp-skill-inspection";
+import { AcpSkillHistory } from "./acp-skill-history";
+import { SkillWarning } from "./acp-skill-action";
 import { AcpSkillSource } from "./acp-skill-source";
 import type {
   HarnessConfig, SkillCandidate, SkillChange, SkillChangeResult, SkillInventoryItem, SkillPlan, SkillProviderView, SkillUpdate,
 } from "./acp-types";
 
 export type SkillLibrarySelection =
-  | { kind: "add" }
+  | { kind: "add"; candidate?: SkillCandidate }
   | { kind: "manage"; item: SkillInventoryItem; visibleTo: string[]; update?: SkillUpdate }
   | { kind: "batch"; changes: SkillChange[] };
 
@@ -34,7 +36,7 @@ function SkillReaders({ readers, targets }: { readers: string[]; targets: string
   );
 }
 
-function PlanReview({ plan, changes, installed, harnesses, onApply, onBack }: {
+export function PlanReview({ plan, changes, installed, harnesses, onApply, onBack }: {
   plan: SkillPlan;
   harnesses: HarnessConfig[];
   changes: SkillChange[];
@@ -44,7 +46,7 @@ function PlanReview({ plan, changes, installed, harnesses, onApply, onBack }: {
 }) {
   const { t } = useTranslation("acp");
   const [names, setNames] = useState(() => plan.items.filter(item => !item.conflicts.length).map(item => item.name));
-  const action = changes[0].action;
+  const action = changes[0]?.action ?? "install";
   const harnessNames = new Map(harnesses.map(harness => [harness.id, harness.name]));
   const blocked = plan.items.filter(item => item.conflicts.length);
   return (
@@ -98,6 +100,7 @@ function PlanReview({ plan, changes, installed, harnesses, onApply, onBack }: {
                 : !item.conflicts.length && input?.providers?.length === 0 && !input.harness_ids?.length && <p>{t("skills.library.stored")}</p>}
               {!!item.diff.length && <SkillTextPreview title={t("skills.library.diff")} value={item.diff} open={plan.items.length === 1} />}
               {item.manifest && <SkillTextPreview title={t("skills.adoption.bulk.showManifest")} value={item.manifest} />}
+              {item.warnings?.map(message => <p key={message}><SkillWarning name={item.name} message={message} /></p>)}
               {item.conflicts.map(problem => <p key={problem} className="break-words text-destructive" role="alert">{problem}</p>)}
             </section>
           );
@@ -113,7 +116,7 @@ function PlanReview({ plan, changes, installed, harnesses, onApply, onBack }: {
   );
 }
 
-export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHarnessId, installed, onClose, onApplied }: {
+export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHarnessId, installed, onClose, onApplied, onFork }: {
   selection: SkillLibrarySelection;
   providers: SkillProviderView[];
   harnesses: HarnessConfig[];
@@ -121,6 +124,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
   installed: ReadonlyMap<string, SkillInventoryItem | undefined>;
   onClose: () => void;
   onApplied: () => void;
+  onFork: (item: SkillInventoryItem) => void;
 }) {
   const { t } = useTranslation("acp");
   const item = selection.kind === "manage" ? selection.item : undefined;
@@ -131,7 +135,8 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
   const [copies, setCopies] = useState(item?.copies ?? false);
   const [pinned, setPinned] = useState(item?.pinned ?? false);
   const [recommended, setRecommended] = useState(item?.recommended ?? true);
-  const [candidates, setCandidates] = useState<SkillCandidate[]>([]);
+  const [candidates, setCandidates] = useState<SkillCandidate[]>(() =>
+    selection.kind === "add" && selection.candidate ? [selection.candidate] : []);
   const [changes, setChanges] = useState<SkillChange[]>([]);
   const [plan, setPlan] = useState<SkillPlan | null>(null);
   const [result, setResult] = useState<SkillChangeResult | null>(null);
@@ -308,6 +313,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
                 </div>
               </details>
               <AcpSkillInspection item={item} />
+              <AcpSkillHistory item={item} onJump={onClose} />
               {!!selection.visibleTo.length && <SkillReaders readers={selection.visibleTo} targets={item.providers} />}
             </div>
             {item.issues.map(issue => <p className="break-all text-destructive" key={issue}>{issue}</p>)}
@@ -320,6 +326,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
                 <History />{t("skills.system.previewRollback", { version: item.previous })}
               </Button>}
               <Button variant="outline" size="sm" onClick={() => change("repair")}><Wrench />{t("skills.library.action.repair")}</Button>
+              <Button variant="outline" size="sm" onClick={() => onFork(item)}><GitFork />{t("skills.studio.fork")}</Button>
               {canBackUp && !!item.issues.length && <Button variant="outline" size="sm" onClick={() => change("repair", { backup: true })}>
                 {t("skills.library.backup")}
               </Button>}

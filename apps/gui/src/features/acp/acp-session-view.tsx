@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, ShieldAlert } from "lucide-react";
+import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, Puzzle, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
@@ -30,6 +30,7 @@ import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
+import { AcpSessionSkillHistory } from "./acp-skill-history";
 import { AcpRewindDialog, type AcpRewindTarget } from "./acp-rewind-dialog";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
@@ -202,6 +203,14 @@ export function AcpSessionBody({
     },
     [runFork],
   );
+  const [skillFocus, setSkillFocus] = useState<{ name?: string; turnId?: string } | null>(null);
+  const openSkill = useCallback((name: string, turnId?: string) => setSkillFocus({ name, turnId }), []);
+  const latestSkillEvent = useMemo(() => {
+    for (let i = detail.events.length - 1; i >= 0; i -= 1) {
+      const event = detail.events[i];
+      if (event.kind === "skill_recommendations" || event.kind === "skill_observation") return event.seq;
+    }
+  }, [detail.events]);
   const handleOpenForkSource = useCallback((sourceId: string) => {
     openAcpSessionTab(sourceId);
   }, []);
@@ -734,7 +743,13 @@ export function AcpSessionBody({
             ? t("question.waiting")
             : t(`status.${detail.status}`)}
         </span>
-        {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
+        {(headerActions || latestSkillEvent !== undefined) && <div className="ml-auto flex shrink-0 items-center gap-1">
+          {latestSkillEvent !== undefined && <button type="button" title={t("skillHistory.session")} aria-label={t("skillHistory.session")}
+            onClick={() => setSkillFocus({})} className="rounded p-1 hover:bg-muted hover:text-foreground">
+            <Puzzle className="size-3.5" />
+          </button>}
+          {headerActions}
+        </div>}
       </div>
 
       <DropdownMenu open={fileLinkMenu !== null} onOpenChange={(open) => { if (!open) setFileLinkMenu(null); }}>
@@ -765,7 +780,10 @@ export function AcpSessionBody({
 
       {/* Shared agent transcript: same message rows, trace grouping, work
           containers, markdown, code copy and scroll-to-bottom behavior. */}
+      {skillFocus && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} focus={skillFocus} latestEvent={latestSkillEvent}
+        onClose={() => setSkillFocus(null)} />}
       <AgentTranscript
+        onOpenSkill={openSkill}
         messages={transcript.messages}
         historyLoading={false}
         streaming={transcript.streaming}

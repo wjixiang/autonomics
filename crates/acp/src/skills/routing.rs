@@ -8,7 +8,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::discovery::{SkillScanRequest, scan_skills};
-use super::install::{list_installed, system::SystemSkillInstall, tree_is};
+use super::history::{SkillEvidence, SkillTurn};
+use super::install::{
+    library::{WorkspaceTarget, workspace_targets},
+    system::SystemSkillInstall,
+};
 use super::invocation::InvocationPolicy;
 use super::linked::LinkedSkillProject;
 use super::observations::confirmed_read;
@@ -37,7 +41,7 @@ pub(crate) struct Candidate {
     pub description: Option<String>,
     pub path: Option<PathBuf>,
     pub canonical: Option<PathBuf>,
-    pub(super) workspace_digest: Option<String>,
+    pub(super) workspace: Option<std::sync::Arc<WorkspaceTarget>>,
 }
 
 impl Candidate {
@@ -50,9 +54,9 @@ impl Candidate {
             })
             && policy.allows(path)
             && self
-                .workspace_digest
+                .workspace
                 .as_deref()
-                .is_none_or(|digest| path.parent().is_some_and(|dir| tree_is(dir, Some(digest))))
+                .is_none_or(|target| path.parent().is_some_and(|dir| target.intact(dir)))
     }
 }
 
@@ -85,6 +89,12 @@ impl Recommendations {
     pub fn snapshot(&self) -> Value {
         json!({"skills": self.0.iter().map(|(skill, read)| {
             json!({"name": skill.name, "read": read})
+        }).collect::<Vec<_>>()})
+    }
+
+    pub fn recorded_snapshot(&self, turn: &mut SkillTurn, task: &str) -> Value {
+        json!({"skills": self.0.iter().map(|(skill, _)| {
+            turn.recommendation(&skill.name, skill.path.as_deref(), task)
         }).collect::<Vec<_>>()})
     }
 
@@ -181,6 +191,54 @@ impl SkillRouter {
         }
     }
 
+    pub async fn skill_turn(
+        &self,
+        session: &str,
+        commands: &[AvailableCommand],
+    ) -> (SkillTurn, Vec<DiscoveredSkill>) {
+        let preset = self.request.presets.first().cloned();
+        let base = SkillEvidence {
+            session_id: session.into(),
+            harness_id: self.harness_id.clone(),
+            preset: preset.clone(),
+            cwd: self
+                .request
+                .cwd
+                .as_deref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        let mut turn = tokio::task::spawn_blocking({
+            let ledger = self.ledger_dir.clone();
+            let commands = commands.to_vec();
+            move || SkillTurn::new(base, &ledger, &commands)
+        })
+        .await
+        .unwrap_or_default();
+        let mut discovered = Vec::new();
+        if let Some(preset) = preset
+            && skill_profile_for(&preset).is_some()
+        {
+            discovered = scan_skills(&self.request).await.skills;
+            for skill in &discovered {
+                if !skill.visible_to.contains(&preset) {
+                    continue;
+                }
+                let name = match &skill.plugin_name {
+                    Some(plugin) => format!("{plugin}:{}", skill.name),
+                    None => skill.name.clone(),
+                };
+                if let Some(dir) = &skill.canonical_directory_path {
+                    turn.scanned.insert(dir.join("SKILL.md"), name.clone());
+                }
+                turn.scanned.insert(skill.skill_file_path.clone(), name);
+            }
+        }
+        (turn, discovered)
+    }
+
+    #[cfg(test)]
     pub async fn recommend(
         &self,
         text: &str,
@@ -188,7 +246,20 @@ impl SkillRouter {
         linked: Vec<LinkedSkillProject>,
         access: Option<McpAccessMode>,
     ) -> Recommendations {
-        if text.trim().is_empty()
+        self.recommend_filtered((text, None), commands, linked, access, Vec::new(), None)
+            .await
+    }
+
+    pub async fn recommend_filtered(
+        &self,
+        task: (&str, Option<String>),
+        commands: Vec<AvailableCommand>,
+        linked: Vec<LinkedSkillProject>,
+        access: Option<McpAccessMode>,
+        muted: Vec<String>,
+        scanned: Option<Vec<DiscoveredSkill>>,
+    ) -> Recommendations {
+        if task.0.trim().is_empty()
             || (self.request.presets.is_empty() && commands.is_empty() && linked.is_empty())
         {
             return Recommendations::default();
@@ -196,7 +267,7 @@ impl SkillRouter {
         // An unavailable mount or a busy catalog must not prevent a user turn.
         match tokio::time::timeout(
             Duration::from_secs(1),
-            self.lookup(text, commands, linked, access),
+            self.lookup(task, commands, linked, access, muted, scanned),
         )
         .await
         {
@@ -210,20 +281,25 @@ impl SkillRouter {
 
     async fn lookup(
         &self,
-        text: &str,
+        task: (&str, Option<String>),
         commands: Vec<AvailableCommand>,
         linked: Vec<LinkedSkillProject>,
         access: Option<McpAccessMode>,
+        muted: Vec<String>,
+        scanned: Option<Vec<DiscoveredSkill>>,
     ) -> Recommendations {
         let req = self.request.clone();
         let preset = self.request.presets.first().map_or("", String::as_str);
-        let discovered = if skill_profile_for(preset).is_some() {
+        let discovered = if let Some(skills) = scanned {
+            skills
+        } else if skill_profile_for(preset).is_some() {
             scan_skills(&req).await.skills
         } else {
             Vec::new()
         };
         let ledger_dir = self.ledger_dir.clone();
-        let prompt: String = text.chars().take(4096).collect();
+        let prompt: String = task.0.chars().take(4096).collect();
+        let topic = task.1;
         let use_model = self.embeddings.is_some();
         let harness_id = self.harness_id.clone();
         let (candidates, embed) = tokio::task::spawn_blocking({
@@ -238,6 +314,11 @@ impl SkillRouter {
                     linked,
                     access,
                 );
+                candidates.retain(|skill| {
+                    !muted
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&skill.name))
+                });
                 let embed = use_model && needs_embeddings(&prompt, &candidates);
                 if embed {
                     let policy = InvocationPolicy::new(&req);
@@ -255,12 +336,23 @@ impl SkillRouter {
         let req = self.request.clone();
         let selected = tokio::task::spawn_blocking(move || {
             let mut policy = None;
-            rank_skills(&prompt, &candidates, &scores, |skill| {
+            let mut eligible = |skill: &Candidate| {
                 embed || skill.eligible(policy.get_or_insert_with(|| InvocationPolicy::new(&req)))
-            })
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>()
+            };
+            let mut ranked = rank_skills(&prompt, &candidates, &scores, &mut eligible);
+            if ranked.is_empty()
+                && let Some(topic) = topic
+            {
+                let lower = prompt.to_ascii_lowercase();
+                let named = candidates.iter().any(|skill| {
+                    super::ranking::term_position(&lower, &skill.name.to_ascii_lowercase())
+                        .is_some()
+                });
+                if !named {
+                    ranked = rank_skills(&topic, &candidates, &Default::default(), eligible);
+                }
+            }
+            ranked.into_iter().cloned().collect::<Vec<_>>()
         })
         .await
         .unwrap_or_default();
@@ -305,7 +397,7 @@ impl SkillRouter {
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
         && name
@@ -336,7 +428,8 @@ fn catalog(
     else {
         return Vec::new();
     };
-    let mut blocked_names: HashSet<_> = excluded.into_iter().collect();
+    let mut blocked_names = HashSet::new();
+    let mut workspace_names = HashSet::new();
     for skill in discovered {
         if !skill.visible_to.iter().any(|reader| reader == preset) {
             continue;
@@ -352,25 +445,33 @@ fn catalog(
         }
         // Opening a checkout alone does not authorize automatic use of
         // instructions shipped in it. Only trust verified ARE placements.
-        let workspace_digest = if skill.scope == SkillScope::Workspace {
-            let installs = workspace_installs
-                .get_or_insert_with(|| list_installed(ledger_dir).unwrap_or_default());
-            let Some(record) = installs.iter().find(|record| {
-                !record.scope.is_global()
-                    && record.name == name
-                    && record.canonical_path == skill.directory_path
-            }) else {
-                // An unverified local namesake can shadow both a global
-                // skill and an otherwise trustworthy native command.
-                blocked_names.insert(name.to_ascii_lowercase());
+        let workspace = if skill.scope == SkillScope::Workspace {
+            let key = name.to_ascii_lowercase();
+            workspace_names.insert(key.clone());
+            let targets = workspace_installs.get_or_insert_with(|| {
+                workspace_targets(ledger_dir, req.cwd.as_deref(), preset).unwrap_or_default()
+            });
+            let Some(target) = targets
+                .get(&skill.directory_path)
+                .filter(|p| p.name == name)
+            else {
+                // Never route around an unverified local namesake via a
+                // global file, a native command, or a different local copy.
+                blocked_names.insert(key);
                 continue;
             };
-            Some(record.digest.clone())
+            if target.path != skill.directory_path {
+                if !target.intact(&skill.directory_path) {
+                    blocked_names.insert(key);
+                }
+                continue;
+            }
+            Some(target.clone())
         } else {
             None
         };
         candidates.push(Candidate {
-            workspace_digest,
+            workspace,
             name,
             description: skill.description,
             path: Some(skill.skill_file_path),
@@ -416,7 +517,11 @@ fn catalog(
             return false;
         }
         let key = skill.name.to_ascii_lowercase();
-        valid_name(&skill.name) && !blocked_names.contains(&key) && seen.insert(key)
+        let allowed = match &skill.workspace {
+            Some(target) => target.assigned || !excluded.contains(&key),
+            None => !workspace_names.contains(&key) && !excluded.contains(&key),
+        };
+        allowed && valid_name(&skill.name) && !blocked_names.contains(&key) && seen.insert(key)
     });
     candidates
 }

@@ -34,6 +34,7 @@ use crate::error::{AcpError, Result};
 pub mod library;
 pub mod managed;
 pub mod sources;
+pub mod studio;
 pub(crate) mod system;
 
 use super::discovery::is_skill_staging_entry_name;
@@ -450,7 +451,7 @@ struct Ledger {
     version: u8,
     /// Preserve the exact pre-upgrade bytes on the first successful mutation.
     #[serde(skip)]
-    legacy_payload: Option<Vec<u8>>,
+    legacy_payload: Option<(u8, Vec<u8>)>,
     installs: Vec<ManagedSkillInstall>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     system_skills: BTreeMap<String, BTreeMap<String, super::system::SystemSkillState>>,
@@ -460,13 +461,19 @@ struct Ledger {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     library: BTreeMap<String, library::LibraryState>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    project_locks: BTreeMap<String, library::project::LockedSkill>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    collections: BTreeMap<String, library::project::Collection>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     adopted_originals: BTreeMap<String, Vec<managed::OriginalSkill>>,
     /// Keep commit markers even after an uninstall has removed the install record.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     receipts: BTreeMap<String, String>,
 }
 
-const LEDGER_VERSION: u8 = 2;
+// v3 keeps project ownership baselines and collections. Older writers would
+// otherwise silently discard both fields when updating global installations.
+const LEDGER_VERSION: u8 = 3;
 const LEDGER_FILE: &str = "installs.json";
 const JOURNAL_DIR: &str = "journal";
 const EXTRACT_DIR: &str = "extract";
@@ -494,9 +501,9 @@ fn read_ledger(ledger_dir: &Path) -> Result<Ledger> {
         Ok(bytes) => {
             let mut ledger: Ledger = serde_json::from_slice(&bytes)
                 .map_err(|error| storage("skill-install-ledger-unreadable", error))?;
-            if ledger.version == 1 {
+            if matches!(ledger.version, 1 | 2) {
+                ledger.legacy_payload = Some((ledger.version, bytes));
                 ledger.version = LEDGER_VERSION;
-                ledger.legacy_payload = Some(bytes);
             }
             if ledger.version != LEDGER_VERSION {
                 return Err(storage(
@@ -515,11 +522,12 @@ fn read_ledger(ledger_dir: &Path) -> Result<Ledger> {
 }
 
 fn write_ledger(ledger_dir: &Path, ledger: &Ledger) -> Result<()> {
-    let backup = ledger_dir.join("installs.v1.json");
-    if let Some(bytes) = &ledger.legacy_payload
-        && !backup.exists()
-    {
-        write_file_atomic(&backup, bytes).map_err(|error| storage("skill-ledger-backup", error))?;
+    if let Some((version, bytes)) = &ledger.legacy_payload {
+        let backup = ledger_dir.join(format!("installs.v{version}.json"));
+        if !backup.exists() {
+            write_file_atomic(&backup, bytes)
+                .map_err(|error| storage("skill-ledger-backup", error))?;
+        }
     }
     let mut payload = serde_json::to_string_pretty(ledger)
         .map_err(|error| storage("skill-install-ledger", error))?;
@@ -662,6 +670,21 @@ async fn lock_ledger(ledger_dir: &Path) -> Result<LedgerGuard> {
         _process: guard,
         _file: lock_ledger_file(ledger_dir)?,
     })
+}
+
+impl managed::SkillManagement {
+    pub(crate) async fn locked<T: Send + 'static>(
+        self,
+        operation: impl FnOnce(&Self) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let guard = lock_ledger(&self.ledger_dir).await?;
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            operation(&self)
+        })
+        .await
+        .map_err(|e| storage("skill-ledger-task", e))?
+    }
 }
 
 fn now_rfc3339() -> String {
@@ -1912,7 +1935,11 @@ fn install_sync(
         .iter()
         .position(|install| install.name == name && install.destination_identity == identity);
     let previous = existing.map(|index| ledger.installs[index].clone());
-    if req.scope.is_global() && ledger.library.contains_key(&name) {
+    if (req.scope.is_global() && ledger.library.contains_key(&name))
+        || previous
+            .as_ref()
+            .is_some_and(|r| ledger.project_locks.contains_key(&r.operation_id))
+    {
         return Err(AcpError::Conflict(
             "Manage this installation from the skill library.".into(),
         ));
@@ -2103,7 +2130,9 @@ fn uninstall_sync(
         .ok_or_else(|| AcpError::NotFound(format!("skill-remove-not-installed: {name}")))?;
     let record = ledger.installs[index].clone();
     ensure_recovered(ledger_dir, name, &record.destination_identity)?;
-    if scope.is_global() && ledger.library.contains_key(name) {
+    if (scope.is_global() && ledger.library.contains_key(name))
+        || ledger.project_locks.contains_key(&record.operation_id)
+    {
         return Err(AcpError::Conflict(
             "Remove this installation from the skill library.".into(),
         ));
