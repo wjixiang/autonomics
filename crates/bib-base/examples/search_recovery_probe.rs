@@ -4,8 +4,18 @@ use bib_base::{BibBase, SearchEngineMode};
 use bib_types::Article;
 use std::io::Write;
 
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Debug builds of the probe need more than the default Windows main-thread stack.
+    std::thread::Builder::new()
+        .name("search-recovery-probe".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(run)?
+        .join()
+        .expect("search recovery probe panicked")
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args().skip(1);
     let phase = args.next().ok_or("phase required")?;
     let path = args.next().ok_or("isolated database path required")?;
