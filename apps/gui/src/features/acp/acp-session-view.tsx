@@ -42,6 +42,7 @@ import {
   deleteAcpQueuedPrompt,
   discoverAcpSessionCommands,
   ensureAcpLoaded,
+  getAcpSessionPendingPermissions,
   isAcpSessionWorking,
   loadAcpSessionDetail,
   openAcpSessionTab,
@@ -1010,16 +1011,21 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
   const detail = acp.details[sessionId];
   const session = detail ?? acp.sessions.find((item) => item.id === sessionId);
   const pending = session?.pending_permissions_count ?? 0;
-  const requests = detail?.pending_permissions ?? [];
+  const requests = getAcpSessionPendingPermissions(acp, sessionId);
+  const unread = acp.unreadCompletions[sessionId];
   // A session summary reports the count before request details are available.
   const attention = pending === 0
     ? null
     : requests.length === pending && requests.every((request) => request.question)
       ? "question"
-      : "approval";
+      : (session?.activity?.pending_question_count ?? 0) >= pending && pending > 0
+        ? "question"
+        : "approval";
   const attentionLabel = attention === "question" ? t("question.waiting")
     : attention === "approval" ? t("status.waiting_permission")
-    : undefined;
+    : unread
+      ? t(unread.failed ? "activity.unreadFailed" : "activity.unreadDone")
+      : undefined;
   const AttentionIcon = attention === "question" ? MessageCircleQuestion : ShieldAlert;
   const streaming = Boolean(acp.streaming[sessionId]);
   const sending = Boolean(
@@ -1073,6 +1079,17 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
       )}
       {iconNode}
       {attention && <AttentionIcon className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
+      {!attention && !working && unread && (
+        <span
+          aria-hidden="true"
+          data-acp-tab-unread={unread.failed ? "error" : "done"}
+          className={
+            unread.failed
+              ? "size-1.5 shrink-0 rounded-full bg-destructive"
+              : "size-1.5 shrink-0 rounded-full bg-emerald-500"
+          }
+        />
+      )}
       <span role="status" className="sr-only">{attentionLabel}</span>
     </span>
   );

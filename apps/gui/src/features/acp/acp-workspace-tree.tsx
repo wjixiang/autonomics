@@ -17,6 +17,7 @@ import type { AcpWorkspace, SessionSummary } from "./acp-types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpExternalOpenContextMenu } from "./acp-workspace-external";
 import { acpAgentStatus } from "./acp-transcript";
+import { useAcpState } from "./acp-store";
 
 export type AcpWorkspaceGroup = { workspace: AcpWorkspace; sessions: SessionSummary[] };
 
@@ -36,6 +37,16 @@ export function AcpSessionRow(props: {
 }) {
   const { t } = useTranslation("acp");
   const { session } = props;
+  const acp = useAcpState();
+  const unread = acp.unreadCompletions[session.id];
+  const liveStep =
+    session.status === "running" || session.status === "starting"
+      ? session.activity?.current_step
+        ? session.activity.plan_total > 0
+          ? `${session.activity.plan_completed}/${session.activity.plan_total} · ${session.activity.current_step}`
+          : session.activity.current_step
+        : session.activity?.last_tool_title ?? null
+      : null;
   return (
     <ContextMenu>
       <ContextMenuTrigger render={
@@ -58,17 +69,30 @@ export function AcpSessionRow(props: {
               <AcpAgentIcon {...resolveHarnessIconProps(session, props.harnesses)} variant="inline" size={13} />
               {session.forked_from && <GitFork aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:text-inherit">{session.title}</span>
-              {session.pending_permissions_count > 0 && (
+              {session.pending_permissions_count > 0 ? (
                 <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[10px]">
                   {session.pending_permissions_count}
                 </Badge>
-              )}
+              ) : unread ? (
+                <span
+                  aria-label={t(unread.failed ? "activity.unreadFailed" : "activity.unreadDone")}
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    unread.failed ? "bg-destructive" : "bg-emerald-500",
+                  )}
+                />
+              ) : null}
             </span>
             <span className="flex min-w-0 items-center gap-1 text-[11px] md:text-[10px] tabular-nums text-muted-foreground/80">
               <span className="truncate">{session.harness_name}</span>
               <span aria-hidden>·</span>
               <span className="truncate">{leafName(session.cwd || "") || session.cwd}</span>
             </span>
+            {liveStep && (
+              <span className="truncate text-[10px] text-primary/85">
+                {liveStep}
+              </span>
+            )}
           </span>
         </button>
       } />

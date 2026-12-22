@@ -90,9 +90,9 @@ use crate::types::{
     HarnessConfig, HarnessHandoff, HarnessInput, HarnessPreset, McpAccessMode, PendingPermission,
     PermissionDecision, PermissionMode, PlanEntry, PresetAvailability, ProbeResult,
     PromptAttachment, QueuedPrompt, RegistryAgentEntry, RewindCheckpointReason,
-    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionDetail,
-    SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus,
-    SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
+    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionActivitySummary,
+    SessionDetail, SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState,
+    SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
     UpdateSessionRequest, UsageInfo,
 };
 use crate::types::{CreateSelectionSessionRequest, ResearchTask, SelectionIntent, SelectionPrompt};
@@ -363,12 +363,120 @@ struct LiveSessionState {
     compaction: Option<ActiveCompaction>,
     queued_turns: VecDeque<QueuedTurn>,
     last_error: Option<String>,
+    turn_started_at: Option<i64>,
+    last_activity_at: Option<i64>,
+    last_tool: Option<(String, Option<String>, Option<String>)>,
+    last_message_preview: Option<String>,
     assistant_buf: String,
     thought_buf: String,
     tool_calls: HashMap<String, Value>,
 }
 
+fn compact_activity_preview(text: &str, max_chars: usize) -> Option<String> {
+    let mut out = String::new();
+    let mut prev_space = true;
+    let mut count = 0usize;
+    let mut truncated = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if !prev_space {
+                if count >= max_chars {
+                    truncated = true;
+                    break;
+                }
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+        } else {
+            if count >= max_chars {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+            prev_space = false;
+        }
+    }
+    let trimmed = out.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if truncated {
+        Some(format!("{trimmed}…"))
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 impl LiveSessionState {
+    fn activity_summary(&self) -> Option<SessionActivitySummary> {
+        let plan_total = self.plan.len();
+        let plan_completed = self
+            .plan
+            .iter()
+            .filter(|entry| entry.status.eq_ignore_ascii_case("completed"))
+            .count();
+        let current_step = self
+            .plan
+            .iter()
+            .find(|entry| entry.status.eq_ignore_ascii_case("in_progress"))
+            .or_else(|| {
+                self.plan
+                    .iter()
+                    .find(|entry| entry.status.eq_ignore_ascii_case("pending"))
+            })
+            .and_then(|entry| compact_activity_preview(&entry.content, 120));
+
+        let pending_question_count = self
+            .pending_permissions
+            .values()
+            .filter(|entry| entry.info.question.is_some())
+            .count();
+        let pending_attention_title = self
+            .pending_permissions
+            .values()
+            .min_by_key(|entry| entry.info.created_at)
+            .and_then(|entry| compact_activity_preview(&entry.info.title, 120));
+
+        let (last_tool_title, last_tool_kind, last_tool_status) = match &self.last_tool {
+            Some((title, kind, status)) => (
+                compact_activity_preview(title, 120),
+                kind.clone(),
+                status.clone(),
+            ),
+            None => (None, None, None),
+        };
+
+        let last_message_preview = compact_activity_preview(&self.assistant_buf, 160)
+            .or_else(|| self.last_message_preview.clone())
+            .or_else(|| compact_activity_preview(&self.thought_buf, 160));
+
+        if self.turn_started_at.is_none()
+            && self.last_activity_at.is_none()
+            && plan_total == 0
+            && last_tool_title.is_none()
+            && last_message_preview.is_none()
+            && pending_attention_title.is_none()
+        {
+            return None;
+        }
+
+        Some(SessionActivitySummary {
+            turn_started_at: self.turn_started_at,
+            last_activity_at: self.last_activity_at,
+            plan_total,
+            plan_completed,
+            current_step,
+            last_tool_title,
+            last_tool_kind,
+            last_tool_status,
+            last_message_preview,
+            pending_question_count,
+            pending_attention_title,
+        })
+    }
+
     fn pop_ready_prompt(&mut self) -> Option<QueuedTurn> {
         let now = now_ms();
         let index = self
@@ -3465,8 +3573,13 @@ impl AcpManager {
         } else {
             None
         };
+        let now = now_ms();
         st.status = SessionStatus::Running;
         st.last_error = None;
+        st.turn_started_at = Some(now);
+        st.last_activity_at = Some(now);
+        st.last_tool = None;
+        st.last_message_preview = None;
         st.assistant_buf.clear();
         st.thought_buf.clear();
         st.tool_calls.clear();
@@ -3917,6 +4030,10 @@ impl AcpManager {
                     }
                     st.status = next_status;
                     st.last_error = error_msg.clone();
+                    st.last_activity_at = Some(now_ms());
+                    if let Some(preview) = compact_activity_preview(&outcome.assistant_text, 160) {
+                        st.last_message_preview = Some(preview);
+                    }
                     let cleared =
                         if st.queued_turns.is_empty() || (!drop_live && error_msg.is_none()) {
                             None
@@ -6377,6 +6494,10 @@ impl AcpManager {
                 compaction: None,
                 queued_turns: VecDeque::new(),
                 last_error: None,
+                turn_started_at: None,
+                last_activity_at: None,
+                last_tool: None,
+                last_message_preview: None,
                 assistant_buf: String::new(),
                 thought_buf: String::new(),
                 tool_calls: HashMap::new(),
@@ -6756,6 +6877,7 @@ impl AcpManager {
                         true
                     } else {
                         st.assistant_buf.push_str(&text);
+                        st.last_activity_at = Some(now_ms());
                         false
                     }
                 };
@@ -6784,6 +6906,7 @@ impl AcpManager {
                         true
                     } else {
                         st.thought_buf.push_str(&text);
+                        st.last_activity_at = Some(now_ms());
                         false
                     }
                 };
@@ -6843,6 +6966,13 @@ impl AcpManager {
                     } else {
                         None
                     };
+                    let digest = extract_tool_call_digest(&merged);
+                    st.last_tool = Some((
+                        digest.title.clone(),
+                        digest.kind.clone(),
+                        digest.status.clone(),
+                    ));
+                    st.last_activity_at = Some(now_ms());
                     let LiveSessionState {
                         cwd, active_turn, ..
                     } = &mut *st;
@@ -6909,6 +7039,7 @@ impl AcpManager {
                 let progress_tx = {
                     let mut st = live.state.lock().await;
                     st.plan = entries.clone();
+                    st.last_activity_at = Some(now_ms());
                     st.active_turn.as_ref().and_then(|t| t.progress_tx.clone())
                 };
                 if let Some(tx) = progress_tx {
@@ -7466,6 +7597,7 @@ impl AcpManager {
                     tx,
                 },
             );
+            st.last_activity_at = Some(now_ms());
             if foreground {
                 st.status = SessionStatus::WaitingPermission;
             }
@@ -7616,6 +7748,9 @@ impl AcpManager {
             let mut st = live.state.lock().await;
             let thought = std::mem::take(&mut st.thought_buf);
             let assistant = std::mem::take(&mut st.assistant_buf);
+            if let Some(preview) = compact_activity_preview(&assistant, 160) {
+                st.last_message_preview = Some(preview);
+            }
             if !assistant.is_empty()
                 && let Some(turn) = &mut st.active_turn
                 && turn_id.is_none_or(|tid| turn.turn_id == tid)
@@ -7967,6 +8102,7 @@ impl AcpManager {
                     live: true,
                     pending_permissions_count: st.pending_permissions.len(),
                     last_error: st.last_error.clone().or(row.last_error),
+                    activity: st.activity_summary(),
                     created_by_agent: row.created_by_agent,
                     wiki_entry_id: row.wiki_entry_id,
                     linked_skill_roots: row.linked_skill_roots,
@@ -8001,6 +8137,7 @@ impl AcpManager {
                 live: false,
                 pending_permissions_count: 0,
                 last_error: row.last_error,
+                activity: None,
                 created_by_agent: row.created_by_agent,
                 wiki_entry_id: row.wiki_entry_id,
                 linked_skill_roots: row.linked_skill_roots,
@@ -12085,5 +12222,118 @@ done
         assert!(prompt_lines[2].contains("revised second question"));
 
         manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[test]
+    fn activity_summary_projects_plan_tool_attention_and_preview() {
+        let mut st = LiveSessionState {
+            skill_guidance: false,
+            skill_access: None,
+            status: SessionStatus::Running,
+            permission_mode: PermissionMode::Ask,
+            cwd: "/tmp".into(),
+            additional_dirs: vec![],
+            read_only_dirs: vec![],
+            config_options: vec![],
+            modes: None,
+            models: None,
+            available_commands: vec![],
+            prompt_suggestion: None,
+            prompt_suggestion_child: None,
+            child_input_sessions: HashMap::new(),
+            plan: vec![],
+            usage: None,
+            pending_permissions: HashMap::new(),
+            active_turn: None,
+            compaction: None,
+            queued_turns: VecDeque::new(),
+            last_error: None,
+            turn_started_at: None,
+            last_activity_at: None,
+            last_tool: None,
+            last_message_preview: None,
+            assistant_buf: String::new(),
+            thought_buf: String::new(),
+            tool_calls: HashMap::new(),
+        };
+        assert_eq!(st.activity_summary(), None);
+
+        st.turn_started_at = Some(1000);
+        st.last_activity_at = Some(2500);
+        st.plan = vec![
+            PlanEntry {
+                content: "Load benchmark data".into(),
+                priority: None,
+                status: "completed".into(),
+            },
+            PlanEntry {
+                content: "Evaluate algorithm B   on held-out folds".into(),
+                priority: None,
+                status: "in_progress".into(),
+            },
+            PlanEntry {
+                content: "Write comparison summary".into(),
+                priority: None,
+                status: "pending".into(),
+            },
+        ];
+        st.last_tool = Some((
+            "pytest bench_algo_b.py".into(),
+            Some("execute".into()),
+            Some("in_progress".into()),
+        ));
+        st.assistant_buf = "  Fold 1 AUROC = 0.91\n  Fold 2 AUROC = 0.93  ".into();
+        let (tx, _rx) = oneshot::channel();
+        st.pending_permissions.insert(
+            "req-1".into(),
+            PendingPermissionEntry {
+                info: PendingPermission {
+                    request_id: "req-1".into(),
+                    session_id: "sess-1".into(),
+                    turn_id: Some("turn-1".into()),
+                    tool_call_id: None,
+                    title: "Approve GPU benchmark run".into(),
+                    kind: Some("execute".into()),
+                    locations: vec![],
+                    raw_input: None,
+                    options: vec![],
+                    question: None,
+                    question_source: None,
+                    created_at: 2400,
+                },
+                question_protocol: None,
+                tx,
+            },
+        );
+
+        let summary = st.activity_summary().expect("activity summary present");
+        assert_eq!(summary.turn_started_at, Some(1000));
+        assert_eq!(summary.last_activity_at, Some(2500));
+        assert_eq!(summary.plan_total, 3);
+        assert_eq!(summary.plan_completed, 1);
+        assert_eq!(
+            summary.current_step.as_deref(),
+            Some("Evaluate algorithm B on held-out folds")
+        );
+        assert_eq!(
+            summary.last_tool_title.as_deref(),
+            Some("pytest bench_algo_b.py")
+        );
+        assert_eq!(summary.last_tool_kind.as_deref(), Some("execute"));
+        assert_eq!(summary.last_tool_status.as_deref(), Some("in_progress"));
+        assert_eq!(
+            summary.last_message_preview.as_deref(),
+            Some("Fold 1 AUROC = 0.91 Fold 2 AUROC = 0.93")
+        );
+        assert_eq!(summary.pending_question_count, 0);
+        assert_eq!(
+            summary.pending_attention_title.as_deref(),
+            Some("Approve GPU benchmark run")
+        );
+        assert_eq!(compact_activity_preview("   \n\t ", 20), None);
+        assert_eq!(
+            compact_activity_preview("abcdef", 4).as_deref(),
+            Some("abcd…")
+        );
     }
 }

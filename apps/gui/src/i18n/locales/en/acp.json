@@ -1257,5 +1257,41 @@
       "urlLabel": "URL",
       "pulling": "Pulling…"
     }
+  },
+  "activity": {
+    "title": "Agent Activity",
+    "openCommand": "Open Agent Activity Tray",
+    "idleChip": "Agents",
+    "chipRunning": "{{count}} running",
+    "chipAttention": "{{count}} needs input",
+    "chipDone": "{{count}} done",
+    "markRead": "Mark read",
+    "markAllRead": "Mark all read",
+    "openSession": "Open session",
+    "close": "Close",
+    "justNow": "Active just now",
+    "activeAgo": "Active {{duration}} ago",
+    "quietFor": "Quiet for {{duration}}",
+    "waitingFor": "Waiting {{duration}}",
+    "finishedAgo": "Done {{duration}} ago",
+    "tookDuration": "Took {{duration}}",
+    "planProgress": "{{done}}/{{total}} steps completed",
+    "workingFallback": "Working in background…",
+    "loadingAttention": "Loading pending request…",
+    "emptyTitle": "No active background agents",
+    "emptyDesc": "Running progress, pending approvals, and completed results appear here across all views.",
+    "unreadDone": "Unread completed result",
+    "unreadFailed": "Background run failed",
+    "permissionNeededToast": "\"{{title}}\" needs approval",
+    "questionNeededToast": "\"{{title}}\" asked a question",
+    "handleNowAction": "Handle",
+    "allFinishedToast": "All {{count}} background agent runs finished",
+    "openTrayAction": "Review",
+    "sections": {
+      "attention": "Needs Attention",
+      "running": "Running",
+      "completed": "Completed",
+      "recent": "Recent Sessions"
+    }
   }
 }

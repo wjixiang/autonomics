@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/hooks/use-theme";
 import { cycleThemeMode } from "@/lib/theme";
-import { useAcpPendingPermissionCount } from "@/features/acp";
+import { useAcpPendingPermissionCount, useAcpUnreadCompletionCount } from "@/features/acp";
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
 import { openBibliographyEditor } from "../static-commands";
@@ -91,6 +91,7 @@ export function ActivityBar(props: {
     activeEditor?.kind === "acp-harnesses";
   const datalakeActive = activeEditor?.kind === "datalake";
   const pendingAcpApprovals = useAcpPendingPermissionCount();
+  const unreadAcpCompletions = useAcpUnreadCompletionCount();
 
 
   return (
@@ -142,7 +143,7 @@ export function ActivityBar(props: {
           title={t("views.acp")}
           icon={Terminal}
           active={acpActive}
-          badge={pendingAcpApprovals > 0}
+          badge={pendingAcpApprovals > 0 || unreadAcpCompletions > 0}
           onClick={() => openEditor({ kind: "acp" })}
         />
         <RailButton

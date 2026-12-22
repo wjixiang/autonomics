@@ -1257,5 +1257,41 @@
       "urlLabel": "URL",
       "pulling": "正在拉取…"
     }
+  },
+  "activity": {
+    "title": "Agent 任务",
+    "openCommand": "打开 Agent 任务监控",
+    "idleChip": "Agent",
+    "chipRunning": "{{count}} 运行中",
+    "chipAttention": "{{count}} 待处理",
+    "chipDone": "{{count}} 完成",
+    "markRead": "标为已读",
+    "markAllRead": "全部已读",
+    "openSession": "打开会话",
+    "close": "关闭",
+    "justNow": "刚刚活跃",
+    "activeAgo": "{{duration}} 前活跃",
+    "quietFor": "静默 {{duration}}",
+    "waitingFor": "等待 {{duration}}",
+    "finishedAgo": "{{duration}} 前完成",
+    "tookDuration": "耗时 {{duration}}",
+    "planProgress": "已完成 {{done}}/{{total}} 步",
+    "workingFallback": "正在执行中…",
+    "loadingAttention": "正在加载待处理内容…",
+    "emptyTitle": "暂无运行中的 Agent 任务",
+    "emptyDesc": "后台运行的 Agent 进度、待审批与完成通知会汇总在这里。",
+    "unreadDone": "有未读完成结果",
+    "unreadFailed": "后台任务执行失败",
+    "permissionNeededToast": "「{{title}}」等待权限审批",
+    "questionNeededToast": "「{{title}}」有提问等待回复",
+    "handleNowAction": "立即处理",
+    "allFinishedToast": "全部后台 Agent 任务已完成（{{count}} 个）",
+    "openTrayAction": "查看汇总",
+    "sections": {
+      "attention": "需要介入",
+      "running": "正在运行",
+      "completed": "刚完成",
+      "recent": "最近会话"
+    }
   }
 }

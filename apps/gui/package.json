@@ -53,6 +53,7 @@
     "test:acp-fork": "node tests/acp-fork.mjs",
     "test:acp-handoff": "node tests/acp-handoff.mjs",
     "test:acp-workspaces": "node tests/acp-workspaces-tree.mjs",
+    "test:acp-activity-tray": "node tests/acp-activity-tray.mjs",
     "test:acp-usage": "node tests/acp-account-usage.mjs",
     "desktop": "electron electron/main.cjs",
     "desktop:package": "node scripts/package-desktop.mjs",

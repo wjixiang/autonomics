@@ -369,6 +369,20 @@ export type RewindSessionResponse = {
 
 export type ResearchTask = "verify_citations";
 
+export type SessionActivitySummary = {
+  turn_started_at?: number | null;
+  last_activity_at?: number | null;
+  plan_total: number;
+  plan_completed: number;
+  current_step?: string | null;
+  last_tool_title?: string | null;
+  last_tool_kind?: string | null;
+  last_tool_status?: string | null;
+  last_message_preview?: string | null;
+  pending_question_count: number;
+  pending_attention_title?: string | null;
+};
+
 export type SessionSummary = {
   research_task?: ResearchTask;
   id: string;
@@ -392,6 +406,7 @@ export type SessionSummary = {
   live: boolean;
   pending_permissions_count: number;
   last_error?: string | null;
+  activity?: SessionActivitySummary | null;
   linked_skill_roots?: string[];
   standing_instructions?: string | null;
   tools_off?: string | null;
