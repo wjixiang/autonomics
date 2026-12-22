@@ -153,7 +153,7 @@ fn normalize_for(preset: &str) -> bool {
 /// `env` with loopback hosts listed in both `NO_PROXY` spellings so relayed
 /// MCP calls bypass proxies: both harness CLIs send loopback calls into
 /// `HTTP(S)_PROXY` unless `NO_PROXY` names loopback. Only what changes.
-fn loopback_no_proxy(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+pub fn loopback_no_proxy(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut entries: Vec<String> = ["NO_PROXY", "no_proxy"]
         .iter()
         .filter_map(|name| env.get(*name))

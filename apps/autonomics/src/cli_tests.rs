@@ -80,6 +80,63 @@ fn serve_start_is_not_a_subcommand() {
 }
 
 #[test]
+fn skill_subcommands_parse() {
+    let Command::Skill(args) = parse(&["skill", "list", "--json"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("skill list subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::SkillAction::List(ref list) if list.json
+    ));
+
+    let Command::Skill(args) = parse(&[
+        "skill",
+        "export",
+        "--dir",
+        "/tmp/out",
+        "--skill",
+        "autonomics-bibliography",
+    ])
+    .unwrap()
+    .command
+    .unwrap() else {
+        panic!("skill export subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::SkillAction::Export(ref export)
+            if export.dir == std::path::Path::new("/tmp/out")
+                && export.skills == vec!["autonomics-bibliography"]
+    ));
+
+    let Command::Skill(args) = parse(&[
+        "skill",
+        "install",
+        "--skill",
+        "autonomics-wiki",
+        "--provider",
+        "codex",
+        "--provider",
+        "claude-code",
+    ])
+    .unwrap()
+    .command
+    .unwrap() else {
+        panic!("skill install subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::SkillAction::Install(ref install)
+            if install.skills == vec!["autonomics-wiki"]
+                && install.providers == vec!["codex", "claude-code"]
+    ));
+}
+
+#[test]
 fn clap_metadata_is_self_consistent() {
     // Panics on command-name collisions, missing helps, or invalid
     // argument syntax — the debug assertions clap builds for tests.

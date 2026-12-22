@@ -337,37 +337,5 @@
   },
   "citationSuggest": {
     "aria": "文献建议"
-  },
-  "manuscript": {
-    "title": "手稿",
-    "description": "核证「{{title}}」的证据并冻结版本。导出使用已保存的 Markdown 单元及 Wiki 图片引用。",
-    "retry": "重试",
-    "loading": "正在载入手稿…",
-    "evidence": "证据绑定",
-    "cell": "Markdown 单元",
-    "cellNumber": "Markdown 单元 {{number}}",
-    "selectText": "在已保存的 Markdown 中选中一段文字。",
-    "ambiguous": "无法唯一定位这段文字。请选择包含更多上下文的文字。",
-    "saveFirst": "请先保存 Wiki 改动，或在上方选择已保存的文字。",
-    "source": "证据链接",
-    "locator": "来源位置",
-    "locatorExample": "第 6 页，表 2",
-    "replace": "保存新绑定",
-    "bind": "绑定证据",
-    "noMarkdown": "添加 Markdown 单元即可开始。",
-    "stale": "待重新绑定",
-    "verified": "已核证",
-    "unverified": "待核证",
-    "openEvidence": "打开来源",
-    "confirm": "确认来源支持这段文字",
-    "rebind": "重新绑定",
-    "confirmRemove": "确认移除",
-    "remove": "移除绑定",
-    "versions": "冻结版本",
-    "freeze": "冻结已保存版本",
-    "finishReview": "请先处理待核证或待重新绑定的证据。",
-    "changed": "Wiki 或证据绑定已变更。请检查最新状态后重试。",
-    "missingCitations": "找不到引用键 {{keys}}",
-    "frozen": "手稿版本已冻结"
   }
 }

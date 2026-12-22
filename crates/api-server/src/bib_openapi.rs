@@ -103,6 +103,7 @@ pub(crate) struct CollectionPatch {
         crate::bib::permanently_delete_article,
         crate::bib::list_unfiled_articles,
         crate::bib::import_article,
+        crate::bib::resolve_citekeys,
         crate::bib::get_article,
         crate::bib::update_article,
         crate::bib::delete_article,

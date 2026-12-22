@@ -16,6 +16,7 @@ mod config;
 mod mcp;
 mod run;
 mod serve;
+mod skill;
 
 use clap::{Parser, Subcommand};
 
@@ -26,6 +27,7 @@ pub use config::{ConfigAction, ConfigArgs, Format};
 pub use mcp::{McpAction, McpArgs, McpConnectArgs, McpStdioBridgeArgs};
 pub use run::RunArgs;
 pub use serve::{ServeAction, ServeArgs};
+pub use skill::{SkillAction, SkillArgs, SkillExportArgs, SkillInstallArgs, SkillListArgs};
 
 #[derive(Debug, Parser)]
 #[command(about = "Autonomics ARE — Agentic Research Environment")]
@@ -54,6 +56,10 @@ pub enum Command {
     /// MCP stdio bridge subcommands (`connect` and `stdio-bridge`) used by
     /// external ACP harnesses.
     Mcp(McpArgs),
+
+    /// Manage bundled Autonomics Daemon-API system skills (`list`, `export`,
+    /// `install`) without requiring MCP.
+    Skill(SkillArgs),
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@
     "test:wiki-demo-preview": "node tests/wiki-demo-preview.mjs",
     "test:wiki-excalidraw": "node tests/wiki-excalidraw.mjs",
     "test:pdf": "node tests/pdf-reader.mjs",
+    "test:pdf-citations": "node tests/pdf-citations.mjs",
     "test:login": "node tests/login-flow.mjs",
     "test:wiki-images": "node tests/wiki-image-paste.mjs",
     "test:wiki-image-paste": "node tests/wiki-image-paste.mjs",

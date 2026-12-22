@@ -183,6 +183,24 @@ async fn browse_skill_files_within_the_selected_installation() {
             .unwrap()
             .contains("autonomics-evidence")
     );
+    let bib_endpoints = read("autonomics-bibliography", None, "references/endpoints.md")
+        .await
+        .unwrap();
+    assert!(
+        bib_endpoints.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/bib/citekeys/resolve")
+    );
+    let bib_openapi = read("autonomics-bibliography", None, "references/openapi.json")
+        .await
+        .unwrap();
+    assert!(
+        bib_openapi.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("\"openapi\"")
+    );
     std::os::unix::fs::symlink(source.path(), root.join("outside")).unwrap();
     std::os::unix::fs::symlink(source.path().join("SKILL.md"), root.join("link")).unwrap();
     for file in [

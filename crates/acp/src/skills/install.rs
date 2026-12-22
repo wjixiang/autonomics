@@ -36,6 +36,7 @@ pub mod managed;
 pub mod sources;
 pub mod studio;
 pub(crate) mod system;
+pub use system::install_bundled_skill_global;
 
 use super::discovery::is_skill_staging_entry_name;
 use super::frontmatter::parse_skill_frontmatter;
@@ -1838,13 +1839,31 @@ fn install_transaction(
     Ok(placed)
 }
 
-fn stage_system_markdown(ledger_dir: &Path, markdown: &str) -> Result<tempfile::TempDir> {
+fn stage_system_files(
+    ledger_dir: &Path,
+    files: &[super::system::SystemSkillFile],
+) -> Result<tempfile::TempDir> {
     let scratch = ledger_dir.join(EXTRACT_DIR);
     std::fs::create_dir_all(&scratch).map_err(|error| storage("skill-system-stage", error))?;
     let dir =
         tempfile::tempdir_in(scratch).map_err(|error| storage("skill-system-stage", error))?;
-    std::fs::write(dir.path().join("SKILL.md"), markdown)
-        .map_err(|error| storage("skill-system-stage", error))?;
+    for entry in files {
+        let rel = Path::new(entry.path);
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(invalid("skill-system-path", entry.path));
+        }
+        let target = dir.path().join(rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| storage("skill-system-stage", error))?;
+        }
+        std::fs::write(target, entry.content)
+            .map_err(|error| storage("skill-system-stage", error))?;
+    }
     Ok(dir)
 }
 
@@ -1877,9 +1896,9 @@ fn install_sync(
                     "expected a workspace and safe replacement",
                 ));
             }
-            let markdown = super::system::package_markdown(id, version)
+            let files = super::system::package_files(id, version)
                 .ok_or_else(|| invalid("skill-system-unknown", id))?;
-            Some(stage_system_markdown(&req.ledger_dir, markdown)?)
+            Some(stage_system_files(&req.ledger_dir, files)?)
         }
         _ => None,
     };
@@ -2433,7 +2452,16 @@ mod tests {
             assert_eq!(outcome.status, SkillInstallStatus::Installed);
             assert_eq!(outcome.placements.len(), 2);
             let markdown = outcome.canonical_path.join("SKILL.md");
-            assert_eq!(std::fs::read_to_string(&markdown).unwrap(), skill.markdown);
+            for entry in skill.files {
+                let installed_file = outcome.canonical_path.join(entry.path);
+                assert_eq!(
+                    std::fs::read_to_string(&installed_file).unwrap(),
+                    entry.content,
+                    "missing or mismatched bundled file {} for {}",
+                    entry.path,
+                    skill.id
+                );
+            }
             assert_eq!(
                 install_skill(&request).await.unwrap().status,
                 SkillInstallStatus::Unchanged

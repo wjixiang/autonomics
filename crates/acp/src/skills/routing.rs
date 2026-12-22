@@ -20,7 +20,7 @@ use super::profiles::skill_profile_for;
 use super::providers::{provider_for, resolve_environment_skill_provider_roots, skill_providers};
 use super::ranking::{needs_embeddings, rank_skills};
 use super::semantic::SkillEmbeddings;
-use super::system::SYSTEM_SKILLS;
+use super::system::{SYSTEM_SKILLS, SystemSkillAccess, SystemSkillIntegration};
 use super::types::{DiscoveredSkill, SkillScope, SkillSourceKind};
 use crate::types::{AvailableCommand, CommandKind, HarnessConfig, McpAccessMode};
 
@@ -509,14 +509,21 @@ fn catalog(
     );
     let mut seen = HashSet::new();
     candidates.retain(|skill| {
-        if let Some(package) = SYSTEM_SKILLS.iter().find(|p| p.id == skill.name)
-            && (access.is_none()
-                || (access == Some(McpAccessMode::ReadOnly)
-                    && package.required_tools.iter().any(|tool| {
-                        matches!(*tool, "wiki_edit" | "wiki_attach_demo" | "wiki_write_cell")
-                    })))
-        {
-            return false;
+        if let Some(package) = SYSTEM_SKILLS.iter().find(|p| p.id == skill.name) {
+            let blocked = match package.integration {
+                SystemSkillIntegration::Mcp => {
+                    access.is_none()
+                        || (access == Some(McpAccessMode::ReadOnly)
+                            && package.access == SystemSkillAccess::ReadWrite)
+                }
+                SystemSkillIntegration::DaemonApi => {
+                    access == Some(McpAccessMode::ReadOnly)
+                        && package.access == SystemSkillAccess::ReadWrite
+                }
+            };
+            if blocked {
+                return false;
+            }
         }
         let key = skill.name.to_ascii_lowercase();
         let allowed = match &skill.workspace {

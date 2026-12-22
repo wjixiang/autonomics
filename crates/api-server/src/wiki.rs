@@ -1274,8 +1274,6 @@ struct ArtifactQuery {
     entry_id: Option<uuid::Uuid>,
     /// Only artifacts filed to this cell.
     cell_id: Option<uuid::Uuid>,
-    kind: Option<String>,
-    offset: Option<u32>,
 }
 
 #[utoipa::path(method(get), path = "/api/v1/wiki/artifacts", tag = "wiki-artifacts",
@@ -1290,12 +1288,7 @@ async fn list_artifacts(
 ) -> ApiResult {
     let store = artifact_store(&handle)?;
     let artifacts = store
-        .list_artifacts_filtered(
-            query.entry_id,
-            query.cell_id,
-            query.kind,
-            query.offset.unwrap_or_default(),
-        )
+        .list_artifacts(query.entry_id, query.cell_id)
         .await
         .map_err(internal)?;
     Ok(Json(json!({ "artifacts": artifacts })))

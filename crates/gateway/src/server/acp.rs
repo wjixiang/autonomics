@@ -398,10 +398,23 @@ pub(crate) async fn create_session(
 ) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
     let session = match req.research_task {
         Some(acp::ResearchTask::VerifyCitations) => {
-            state
-                .mcp
-                .preflight_citation_verification()
-                .map_err(|reason| GatewayError::Status(StatusCode::SERVICE_UNAVAILABLE, reason))?;
+            let wants_mcp = match req.session.attach_mcp {
+                Some(flag) => flag,
+                None => state
+                    .acp
+                    .get_harness(&req.session.harness_id)
+                    .await
+                    .map(|harness| harness.attach_mcp)
+                    .unwrap_or(false),
+            };
+            if wants_mcp {
+                state
+                    .mcp
+                    .preflight_citation_verification()
+                    .map_err(|reason| {
+                        GatewayError::Status(StatusCode::SERVICE_UNAVAILABLE, reason)
+                    })?;
+            }
             state
                 .acp
                 .create_citation_verification_session(req.session)

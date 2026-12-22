@@ -283,7 +283,15 @@ try {
       return route.fulfill({ json: [] });
     }
     if (path === "/acp/skills/system") {
-      return route.fulfill({ json: [{ id: skillId, version: "2.0.0", required_tools: ["wiki_search"] }] });
+      return route.fulfill({ json: [{
+        id: skillId,
+        version: "2.0.0",
+        integration: "daemon_api",
+        access: "read_only",
+        api_modules: ["wiki", "bib"],
+        file_paths: ["SKILL.md", "references/api-contract.md"],
+        required_tools: [],
+      }] });
     }
     if (path === "/acp/skills/system/preview") {
       const input = request.postDataJSON();
@@ -403,7 +411,8 @@ try {
   await claude.check();
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await preview.getByText("A user skill occupies this path.").waitFor();
-  await preview.getByText("wiki_search", { exact: true }).waitFor();
+  await panel.getByText("Daemon HTTP API (no MCP)", { exact: true }).waitFor();
+  await preview.getByText("/api/v1/wiki, /api/v1/bib", { exact: true }).waitFor();
   assert.equal(await apply.isDisabled(), true);
   assert.equal(await preview.getByText("A user skill occupies this path.").count(), 1);
   assert.equal(writes.length, 0);

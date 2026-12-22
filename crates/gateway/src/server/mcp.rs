@@ -412,19 +412,18 @@ impl McpServer {
         }
     }
 
-    /// Verify that the installed evidence workflow's required tools are registered and allowed.
+    /// Verify that the MCP citation-verification tools are registered and allowed.
     pub(crate) fn preflight_citation_verification(&self) -> Result<(), String> {
-        use acp::skills::system::{EVIDENCE_SKILL_ID, SYSTEM_SKILLS};
-
-        let evidence = SYSTEM_SKILLS
-            .iter()
-            .find(|skill| skill.id == EVIDENCE_SKILL_ID)
-            .ok_or_else(|| "Autonomics evidence skill is missing from the catalog".to_string())?;
+        const REQUIRED_MCP_TOOLS: &[&str] = &[
+            "wiki_search",
+            "wiki_get",
+            "bib_resolve_citekeys",
+            "bib_get_article",
+        ];
         let config = self.config_snapshot();
         let policy = EffectiveMcpPolicy::for_session(McpAccessMode::ReadOnly, &config)
             .restrict_to_citation_verification();
-        let missing: Vec<_> = evidence
-            .required_tools
+        let missing: Vec<_> = REQUIRED_MCP_TOOLS
             .iter()
             .copied()
             .filter(|&name| {

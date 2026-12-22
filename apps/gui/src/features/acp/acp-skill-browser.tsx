@@ -134,7 +134,7 @@ function SkillBrowserDetail({ target, onClose, onCloseStateChange }: {
       <AcpSkillSidebarLayout title={name} testId="acp-skill-editor"
         sections={{
           files: <>
-            <AcpSkillFiles name={name} files={data.item?.files ?? ["SKILL.md"]} activePath={file} onOpen={setFile} />
+            <AcpSkillFiles name={name} files={data.item?.files ?? data.system.file_paths} activePath={file} onOpen={setFile} />
             <p className="text-muted-foreground">{t("skills.system.manageDescription")}</p>
           </>,
           installation: <AcpBundledSkillSettings providers={data.providers} skill={data.system} />,

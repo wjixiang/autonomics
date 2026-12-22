@@ -114,6 +114,7 @@ fn main() -> color_eyre::Result<()> {
         }
         Some(Command::Run(args)) => commands::run::run_headless(args),
         Some(Command::Config(args)) => commands::config::run_config(args),
+        Some(Command::Skill(args)) => commands::skill::run_skill(args),
         // Serve and Mcp were taken above before init_frontend_logging.
         Some(Command::Serve(_)) | Some(Command::Mcp(_)) => {
             unreachable!("dispatched before init_frontend_logging")

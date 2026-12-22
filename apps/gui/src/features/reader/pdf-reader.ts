@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { ReaderAlertDialog as AlertDialog } from "./reader-alert-dialog";
 import { PdfTextSelection } from "./pdf-text-selection";
 import { AnnotationInspector, type AnnotationPatch, type ReaderAnnotation } from "./annotation-inspector";
+import { PdfCitationController } from "./pdf-citation-controller";
 import type { PdfReaderHandle, PdfReaderOptions } from "./open-pdf-reader";
 import { ReadingModeView, DEFAULT_READING_APPEARANCE, sourcePageRects, type ReadingAppearance } from "./reading-mode";
 import type { StructuredDocumentText } from "@/vendor/zotero-sdt.generated";
@@ -223,6 +224,7 @@ class ZoteroStylePdfReader {
   private pageArea: HTMLDivElement;
   private textSelection: PdfTextSelection;
   private annotationInspector: AnnotationInspector;
+  private citationController: PdfCitationController;
   private pages: HTMLDivElement;
   private pageNumberInput: HTMLInputElement;
   private pageCountElement: HTMLSpanElement;
@@ -465,6 +467,16 @@ class ZoteroStylePdfReader {
         description: annotation.comment,
         regions: [{ page: annotation.page, rects: annotation.rects }],
       }) : undefined);
+    this.citationController = new PdfCitationController({
+      root: this.root,
+      pageArea: this.pageArea,
+      readingArea: this.readingArea,
+      isInteractive: () => !this.destroyed && this.annotationTool === "pointer" && Boolean(this.selectionPopup.hidden),
+      hasAnnotationAt: (x, y) => this.annotationInspector.annotationIdAt(x, y) !== null,
+      onJumpToReference: (entry) => void this.gotoReference(entry.page, entry.pdfY),
+      onJumpToReadingElement: (element) => this.readingView?.scrollToElement(element),
+      resolveReadingRef: (link) => this.readingView?.resolveCitationLink(link) ?? null,
+    });
     if (articleId !== null) {
       registerContextDragSource(this.root, (x, y, target) => {
         const item = target.closest<HTMLElement>(".reader-annotation-list-item");
@@ -652,6 +664,7 @@ class ZoteroStylePdfReader {
     const button = this.root.querySelector<HTMLButtonElement>('[data-action="reading-mode"]')!;
     this.hideSelectionPopup();
     this.annotationInspector.close();
+    this.citationController.hideImmediate();
     window.getSelection()?.removeAllRanges();
     try {
       if (enabled) {
@@ -1028,7 +1041,7 @@ class ZoteroStylePdfReader {
       if (target.closest(
         "button, input, a, select, textarea, .reader-toolbar, .reader-sidebar-shell, .reader-backdrop, "
         + ".reader-mobile-bar, .reader-selection-popup, .reader-annotation, .reader-annotation-inspector, "
-        + ".reader-appearance-popup, .reader-reflow-settings",
+        + ".reader-appearance-popup, .reader-reflow-settings, .reader-citation-card",
       )) return;
       if (this.annotationHitAt(event.clientX, event.clientY)) return;
       if (this.annotationTool !== "pointer") return;
@@ -1272,6 +1285,7 @@ class ZoteroStylePdfReader {
     const previousTask = this.documentTask;
     this.documentTask = nextTask;
     this.document = nextDocument;
+    this.citationController.setDocument(this.document);
     void previousTask?.destroy().catch(() => undefined);
 
     this.restoringViewport = true;
@@ -1288,6 +1302,7 @@ class ZoteroStylePdfReader {
     this.textCache.clear();
     this.searchResults = [];
     this.textSelection.clear();
+    this.citationController.clearPages();
     this.hideSelectionPopup();
 
     this.pageCount = this.document.numPages;
@@ -1322,6 +1337,7 @@ class ZoteroStylePdfReader {
     });
     this.document = await this.documentTask.promise;
     if (this.destroyed) return;
+    this.citationController.setDocument(this.document);
 
     this.pageCount = this.document.numPages;
     const source = this.articleId === null
@@ -1699,6 +1715,7 @@ class ZoteroStylePdfReader {
     };
     this.selectionPopup.style.left = `${Math.min(this.anchor.x, window.innerWidth - 270)}px`;
     this.selectionPopup.style.top = `${Math.min(this.anchor.y, window.innerHeight - 60)}px`;
+    this.citationController.hideImmediate();
     this.selectionPopup.hidden = false;
     if (this.workspace.onSelectionAssist) {
       this.assistantAction?.clear();
@@ -1827,6 +1844,7 @@ class ZoteroStylePdfReader {
       }
     }
     this.annotationInspector.close();
+    this.citationController.hideImmediate();
     if (tool === "highlight") toast.info(i18next.t("reader:toasts.dragToHighlight"));
     if (tool === "note") toast.info(i18next.t("reader:toasts.clickToPlaceNote"));
   }
@@ -2066,6 +2084,39 @@ class ZoteroStylePdfReader {
     }
   }
 
+  private async gotoReference(page: number, pdfY?: number) {
+    const target = Math.min(Math.max(1, Math.floor(page || 1)), this.pageCount);
+    this.programmaticScrollUntil = Date.now() + 600;
+    if (this.readingEnabled) {
+      this.readingView?.gotoPage(target, pdfY);
+      this.setCurrentPage(target, true);
+      return;
+    }
+    const view = this.pageViews.get(target);
+    if (view?.wrapper) {
+      let yOffset = 0;
+      if (pdfY !== undefined && this.document) {
+        try {
+          let viewport = view.viewport;
+          if (!viewport) {
+            const proxy = await this.document.getPage(target);
+            if (this.destroyed) return;
+            viewport = proxy.getViewport({ scale: this.zoom, rotation: (proxy.rotate + this.rotation) % 360 });
+          }
+          const [, vy] = viewport.convertToViewportPoint(viewport.viewBox[0], pdfY);
+          if (Number.isFinite(vy)) {
+            yOffset = Math.max(0, Math.min(view.wrapper.offsetHeight, vy));
+          }
+        } catch {
+          yOffset = 0;
+        }
+      }
+      this.pageArea.scrollTo({ top: Math.max(0, view.wrapper.offsetTop + yOffset - 48), behavior: "smooth" });
+    }
+    this.setCurrentPage(target, true);
+    void this.renderPage(target);
+  }
+
   private async gotoPage(page: number) {
     const target = Math.min(Math.max(1, Math.floor(page || 1)), this.pageCount);
     // Scrolling triggered by our own navigation must not collapse the
@@ -2153,6 +2204,7 @@ class ZoteroStylePdfReader {
     if (!this.document || this.destroyed) return;
     const layoutGeneration = ++this.layoutGeneration;
     this.textSelection.clear();
+    this.citationController.clearPages();
     this.hideSelectionPopup();
     window.getSelection()?.removeAllRanges();
     this.setStatus(i18next.t("reader:status.rendering"));
@@ -2403,6 +2455,14 @@ class ZoteroStylePdfReader {
       view.rendered = true;
       this.renderPageAnnotations(page, view);
       this.renderPageMarkup(page);
+      void this.citationController.indexRenderedPage(
+        page,
+        proxy,
+        viewport,
+        textContent.items,
+        view.text,
+        view.wrapper,
+      );
       view.wrapper.classList.remove("rendering");
       if (page === this.currentPage) {
         this.setStatus(i18next.t("reader:status.pageOf", { page: page.toLocaleString(), total: this.pageCount.toLocaleString() }));
@@ -2468,6 +2528,7 @@ class ZoteroStylePdfReader {
     this.noteComposer.destroy();
     if (this.readingSaveTimer !== null) clearTimeout(this.readingSaveTimer);
     this.annotationInspector.destroy();
+    this.citationController.destroy();
     this.readingView?.destroy();
     if (notify || this.root.contains(document.activeElement)) restoreReaderFocus(this.returnFocus);
     if (this.relayoutTimer !== null) window.clearTimeout(this.relayoutTimer);

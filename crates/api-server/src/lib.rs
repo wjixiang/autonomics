@@ -11,6 +11,7 @@ mod cache_control;
 mod discovery;
 mod rss;
 pub mod server;
+pub mod skill_refs;
 pub mod wiki;
 pub mod wiki_openapi;
 

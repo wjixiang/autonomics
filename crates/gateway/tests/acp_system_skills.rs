@@ -30,6 +30,24 @@ async fn bundled_skill_preview_bindings_and_rollback() {
             .bearer_auth(&daemon.token),
     )
     .await;
+    let ids: Vec<&str> = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|skill| skill["id"].as_str())
+        .collect();
+    for expected in [
+        "autonomics-bibliography",
+        "autonomics-wiki",
+        "autonomics-evidence",
+        "autonomics-curation",
+        "wiki-demo",
+    ] {
+        assert!(
+            ids.contains(&expected),
+            "missing bundled skill {expected} in {ids:?}"
+        );
+    }
     let skill = catalog
         .as_array()
         .unwrap()
@@ -37,11 +55,27 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         .find(|skill| skill["id"] == "autonomics-evidence")
         .unwrap();
     assert!(skill["markdown"].is_null());
-    assert!(
-        skill["required_tools"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("bib_get_article"))
+    assert!(skill["files"].is_null());
+    assert_eq!(skill["integration"], "daemon_api");
+    assert_eq!(skill["access"], "read_only");
+    assert_eq!(skill["api_modules"], json!(["wiki", "bib"]));
+    assert_eq!(
+        skill["file_paths"],
+        json!(["SKILL.md", "references/api-contract.md"])
+    );
+    let bib_skill = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["id"] == "autonomics-bibliography")
+        .unwrap();
+    assert_eq!(
+        bib_skill["file_paths"],
+        json!([
+            "SKILL.md",
+            "references/endpoints.md",
+            "references/openapi.json"
+        ])
     );
     let current_version = skill["version"].as_str().unwrap();
 
@@ -251,6 +285,18 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     assert_eq!(updated["version"], current_version);
     assert_eq!(updated["previous_version"], "1.0.0");
     assert_ne!(std::fs::read_to_string(&shared).unwrap(), original_skill);
+    assert!(
+        shared
+            .parent()
+            .unwrap()
+            .join("references/api-contract.md")
+            .is_file(),
+        "2.0.0 system skill must publish references/api-contract.md"
+    );
+    assert!(
+        claude_dir.join("references/api-contract.md").is_file(),
+        "claude placement must expose references/api-contract.md"
+    );
     assert!(claude_dir.join("SKILL.md").is_file());
 
     let rollback = restore(json!([codex, claude, second_claude]));
@@ -261,6 +307,14 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     assert_eq!(restored["version"], "1.0.0");
     assert!(restored["previous_version"].is_null());
     assert_eq!(std::fs::read_to_string(&shared).unwrap(), original_skill);
+    assert!(
+        !shared
+            .parent()
+            .unwrap()
+            .join("references/api-contract.md")
+            .exists(),
+        "rolling back to single-file 1.0.0 must remove references/api-contract.md"
+    );
 
     let without_first_claude = set(json!([codex, second_claude]), None);
     let two_bindings = successful(apply(&without_first_claude, &restored["revision"])).await;
@@ -313,4 +367,58 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         std::fs::read_to_string(legacy_skill).unwrap(),
         "legacy workspace skill"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bib_citekeys_resolve_endpoint_handles_found_missing_and_validation() {
+    let daemon = start_test_gateway().await;
+    let http = Client::new();
+    let bib_base = format!("http://{}/api/v1/bib", daemon.addr);
+
+    has_status(
+        http.post(format!("{bib_base}/citekeys/resolve"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"citekeys": []}))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+
+    let created = successful(
+        http.post(format!("{bib_base}/articles"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "title": "Dual MCP and Skill Integration Study",
+                "authors": ["Ada Lovelace"],
+                "year": 2026
+            })),
+    )
+    .await;
+    let id = created["article"]["id"].as_str().unwrap();
+    let fetched = successful(
+        http.get(format!("{bib_base}/articles/{id}"))
+            .bearer_auth(&daemon.token),
+    )
+    .await;
+    let citekey = fetched["article"]["citekey"].as_str().unwrap();
+
+    let resolved = successful(
+        http.post(format!("{bib_base}/citekeys/resolve"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"citekeys": [citekey, "missing-key-xyz"]})),
+    )
+    .await;
+    assert_eq!(resolved["total"], 2);
+    assert_eq!(resolved["found"], 1);
+    assert_eq!(resolved["missing"], 1);
+    assert_eq!(resolved["results"][0]["citekey"], citekey);
+    assert_eq!(resolved["results"][0]["found"], true);
+    assert_eq!(
+        resolved["results"][0]["title"],
+        "Dual MCP and Skill Integration Study"
+    );
+    assert_eq!(resolved["results"][1]["citekey"], "missing-key-xyz");
+    assert_eq!(resolved["results"][1]["found"], false);
 }

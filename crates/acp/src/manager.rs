@@ -1554,14 +1554,19 @@ impl AcpManager {
             .await
     }
 
-    /// Create a session whose built-in research MCP grant is limited to citation verification.
+    /// Create a citation-verification session backed by the installed evidence skill.
+    /// When Research MCP is attached, it is constrained to read-only verification tools.
     pub async fn create_citation_verification_session(
         self: &Arc<Self>,
         mut req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.require_citation_mcp(req.attach_mcp != Some(false))?;
-        req.attach_mcp = Some(true);
-        req.mcp_access = Some(McpAccessMode::ReadOnly);
+        if req.attach_mcp == Some(true) {
+            self.require_citation_mcp(true)?;
+            req.mcp_access = Some(McpAccessMode::ReadOnly);
+        } else if req.attach_mcp.is_none() {
+            // Respect the harness default; when MCP is attached, constrain it to read-only.
+            req.mcp_access = Some(McpAccessMode::ReadOnly);
+        }
         self.create_session_with_profile(req, SessionProfile::CitationVerification)
             .await
     }
@@ -4988,7 +4993,9 @@ impl AcpManager {
         row: &StoredSessionRow,
         harness: &HarnessConfig,
     ) -> Result<VerifiedSystemSkill> {
-        self.require_citation_mcp(row.attach_mcp)?;
+        if row.attach_mcp {
+            self.require_citation_mcp(true)?;
+        }
         if !harness.enabled {
             return Err(AcpError::InvalidConfig(format!(
                 "harness `{}` is disabled",
@@ -5141,7 +5148,7 @@ impl AcpManager {
             .map_err(|error| AcpError::Storage(error.to_string()))?
     }
 
-    /// An uninstalled bundled skill has only its embedded manifest.
+    /// An uninstalled bundled skill exposes its embedded files directly.
     pub async fn skill_inventory_file(
         &self,
         name: String,
@@ -5151,8 +5158,9 @@ impl AcpManager {
         let Some(revision) = revision else {
             return crate::skills::system::SYSTEM_SKILLS
                 .iter()
-                .find(|skill| skill.id == name && file == "SKILL.md")
-                .map(|skill| Some(skill.markdown.to_owned()))
+                .find(|skill| skill.id == name)
+                .and_then(|skill| skill.files.iter().find(|entry| entry.path == file))
+                .map(|entry| Some(entry.content.to_owned()))
                 .ok_or(AcpError::NotFound(file));
         };
         self.skill_management()
@@ -5733,6 +5741,23 @@ impl AcpManager {
                 spawn_input.env_remove.push(key.clone());
             }
         }
+        // Provide non-sensitive daemon discovery metadata for Daemon-API skills even when MCP is off.
+        // Never inject gateway.token into the harness environment.
+        if !row.selection_only
+            && !skill_trial
+            && let Some(origin) = self
+                .mcp
+                .as_ref()
+                .and_then(McpEndpointConfig::resolve_origin)
+        {
+            let proxy_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
+            for (k, v) in crate::mcp::delivery::loopback_no_proxy(&proxy_env) {
+                spawn_input.env.insert(k, v);
+            }
+            spawn_input
+                .env
+                .insert("AUTONOMICS_API_BASE_URL".to_string(), origin);
+        }
 
         let (stderr_tx, stderr_rx) = mpsc::unbounded_channel();
         let launch = self
@@ -5918,7 +5943,7 @@ impl AcpManager {
                         .as_str()
                         .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
             });
-        if row.citation_verification && !has_research_mcp {
+        if row.citation_verification && row.attach_mcp && !has_research_mcp {
             process.shutdown(None, false).await;
             if let Some(launch) = &instructions_launch {
                 launch.release().await;
@@ -8598,7 +8623,8 @@ mod tests {
         let live = manager.ensure_live_session(&session).await.unwrap();
         let router = live.skill_router.as_ref().unwrap();
         for (access, expected) in [
-            (None, false),
+            // Daemon-API skills stay available even when MCP is not attached.
+            (None, true),
             (Some(McpAccessMode::ReadOnly), false),
             (Some(McpAccessMode::Curate), true),
         ] {

@@ -218,6 +218,13 @@
     "note": "Note",
     "clickToSelect": "Click to select annotation"
   },
+  "citation": {
+    "aria": "Citation preview",
+    "page": "p. {{page}}",
+    "copy": "Copy citation",
+    "copied": "Copied",
+    "jump": "Jump to reference"
+  },
   "appearance": {
     "readingHeading": "Reading appearance",
     "textHeading": "Text appearance",

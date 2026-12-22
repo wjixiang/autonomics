@@ -5,10 +5,8 @@ use tokio::sync::Mutex;
 use turso::Connection;
 use uuid::Uuid;
 
-use crate::storage::error::{Error, Result};
+use crate::storage::error::Result;
 use crate::storage::turso_wiki_storage::lock_tracked;
-
-pub(crate) const MANUSCRIPT_KIND: &str = "wiki-manuscript-v1";
 
 /// The retired task board's table is dropped so an existing library does not
 /// keep carrying experimental rows and its polling indexes.
@@ -197,15 +195,13 @@ impl ArtifactStore {
             ),
         )
         .await?;
-        let entry_id = artifact.entry_id.to_string();
-        let inserted = conn.execute(
+        conn.execute(
             "INSERT INTO wiki_artifacts
                (id, entry_id, cell_id, step_id, kind, label, uri, run_id, flow_json, agent, created_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch()
-             WHERE ?5 != ?11 OR EXISTS(SELECT 1 FROM entries WHERE id = ?2 AND deleted_at IS NULL)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch())",
             (
                 id.clone(),
-                entry_id.clone(),
+                artifact.entry_id.to_string(),
                 cell_id,
                 artifact.step_id,
                 artifact.kind,
@@ -214,13 +210,9 @@ impl ArtifactStore {
                 artifact.run_id,
                 flow_json,
                 agent.to_string(),
-                MANUSCRIPT_KIND,
             ),
         )
         .await?;
-        if inserted == 0 {
-            return Err(Error::NotFound(entry_id));
-        }
         Ok(id)
     }
 
@@ -230,31 +222,17 @@ impl ArtifactStore {
         entry_id: Option<Uuid>,
         cell_id: Option<Uuid>,
     ) -> Result<Vec<Artifact>> {
-        self.list_artifacts_filtered(entry_id, cell_id, None, 0)
-            .await
-    }
-
-    pub async fn list_artifacts_filtered(
-        &self,
-        entry_id: Option<Uuid>,
-        cell_id: Option<Uuid>,
-        kind: Option<String>,
-        offset: u32,
-    ) -> Result<Vec<Artifact>> {
         let conn = lock_tracked(&self.0).await;
         let mut rows = conn
             .query(
                 &format!(
                     "SELECT {ARTIFACT_FIELDS} FROM wiki_artifacts
-                     WHERE (entry_id=?1 OR (?2 IS NOT NULL AND cell_id=?2))
-                       AND (?3 IS NULL OR kind=?3)
-                     ORDER BY rowid DESC LIMIT 500 OFFSET ?4"
+                     WHERE entry_id=?1 OR (?2 IS NOT NULL AND cell_id=?2)
+                     ORDER BY rowid DESC LIMIT 500"
                 ),
                 (
                     entry_id.map(|id| id.to_string()),
                     cell_id.map(|id| id.to_string()),
-                    kind,
-                    i64::from(offset),
                 ),
             )
             .await?;
@@ -312,53 +290,6 @@ mod tests {
             .id
             .parse()
             .unwrap()
-    }
-
-    #[tokio::test]
-    async fn manuscript_records_follow_the_entry_lifecycle() -> Result<()> {
-        let storage = TursoWikiStorage::open_in_memory().await?;
-        let store = storage.artifact_store().await.unwrap();
-        let entry_id = Uuid::new_v4();
-        planned_entry(&storage, entry_id, "Manuscript").await;
-
-        let record = |kind: &str, label: &str| NewArtifact {
-            entry_id,
-            cell_id: None,
-            step_id: None,
-            kind: kind.into(),
-            label: label.into(),
-            uri: None,
-            run_id: None,
-            flow_json: None,
-        };
-        store
-            .add_artifact("user", record(MANUSCRIPT_KIND, "first"))
-            .await?;
-        store
-            .add_artifact("user", record("file", "attachment"))
-            .await?;
-        store
-            .add_artifact("user", record(MANUSCRIPT_KIND, "second"))
-            .await?;
-        let page = store
-            .list_artifacts_filtered(Some(entry_id), None, Some(MANUSCRIPT_KIND.into()), 1)
-            .await?;
-        assert_eq!(page.len(), 1);
-        assert_eq!(page[0].label, "first");
-
-        storage.delete_entry(entry_id).await?;
-        assert!(matches!(
-            store
-                .add_artifact("user", record(MANUSCRIPT_KIND, "deleted"))
-                .await,
-            Err(Error::NotFound(_))
-        ));
-        assert_eq!(store.list_artifacts(Some(entry_id), None).await?.len(), 3);
-        storage.purge_entry(entry_id).await?;
-        let remaining = store.list_artifacts(Some(entry_id), None).await?;
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].kind, "file");
-        Ok(())
     }
 
     #[tokio::test]

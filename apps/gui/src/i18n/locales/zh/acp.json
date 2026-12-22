@@ -522,7 +522,8 @@
     "showRecommendationStatusHint": "从新回合开始记录并显示推荐和读取状态。",
     "enableWikiWriteHint": "开启写入档位后，允许创建/编辑词条、维护 2D 画布与上传附件。",
     "enableBibWrite": "允许文献库写入",
-    "enableBibWriteHint": "开启写入档位后，允许文献检索入库、维护集合/批注与内联导出引用。"
+    "enableBibWriteHint": "开启写入档位后，允许文献检索入库、维护集合/批注与内联导出引用。",
+    "dualIntegrationHint": "双重集成：MCP（/mcp）与 Daemon-API 系统技能可独立或同时启用。关闭 Harness 的自动挂载本地 MCP 后，智能体仍可通过已安装的 Autonomics 系统技能直连 Daemon HTTP API（/api/v1/bib 与 /api/v1/wiki）。"
   },
   "mcpAccess": {
     "label": "知识库 MCP 权限",
@@ -818,6 +819,9 @@
       "previewUpdate": "预览更新到 {{version}}",
       "previewRollback": "预览回退到 {{version}}",
       "previewVersion": "目标版本 {{version}}",
+      "daemonApiBadge": "Daemon HTTP API（无需 MCP）",
+      "mcpBadge": "Research MCP",
+      "daemonApiModules": "API 路径",
       "requiredTools": "所需工具",
       "previewGlobalRemoval": "移除全局安装",
       "changed": "技能安装设置已变更，请查看最新设置并重新预览。",

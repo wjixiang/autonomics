@@ -1210,3 +1210,29 @@
 .zotero-pdf-reader[data-reading-mode="true"] :is([data-action="page-markup"], [data-action="m-page-markup"]) {
   display: none;
 }
+
+/* Citation hover preview: pointer-transparent highlight keeps native text
+   selection intact while the Base UI Hover Card floats above the page. */
+.reader-citation-hover-root {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.reader-citation-positioner {
+  z-index: 182;
+}
+.reader-citation-card {
+  font-family: system-ui, -apple-system, sans-serif;
+}
+.reader-citation-highlight {
+  position: fixed;
+  z-index: 173;
+  pointer-events: none;
+  box-sizing: border-box;
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
+  border-bottom: 1.5px solid color-mix(in oklch, var(--primary) 72%, transparent);
+}
+.reader-citation-highlight[hidden] {
+  display: none;
+}

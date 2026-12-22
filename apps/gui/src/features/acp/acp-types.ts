@@ -919,6 +919,10 @@ export type BulkSkillAdoptionResult = {
 export type AcpSystemSkill = {
   id: string;
   version: string;
+  integration: "daemon_api" | "mcp";
+  access: "read_only" | "read_write";
+  api_modules: string[];
+  file_paths: string[];
   required_tools: string[];
 };
 

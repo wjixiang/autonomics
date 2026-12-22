@@ -522,7 +522,8 @@
     "showRecommendationStatusHint": "Record and show recommendation status for new turns.",
     "enableWikiWriteHint": "Permit Wiki creation, editing, canvas updates, and attachments when write mode is active.",
     "enableBibWrite": "Allow Bibliography writes",
-    "enableBibWriteHint": "Permit external literature search/import, collections, notes, and inline export when write mode is active."
+    "enableBibWriteHint": "Permit external literature search/import, collections, notes, and inline export when write mode is active.",
+    "dualIntegrationHint": "Dual integration: MCP (/mcp) and Daemon-API system skills work independently or together. When auto-attaching local MCP is turned off, agents can still use installed Autonomics skills to call the daemon HTTP API (/api/v1/bib and /api/v1/wiki) directly."
   },
   "mcpAccess": {
     "label": "Knowledge MCP access",
@@ -818,6 +819,9 @@
       "previewUpdate": "Preview update to {{version}}",
       "previewRollback": "Preview rollback to {{version}}",
       "previewVersion": "Target version {{version}}",
+      "daemonApiBadge": "Daemon HTTP API (no MCP)",
+      "mcpBadge": "Research MCP",
+      "daemonApiModules": "API endpoints",
       "requiredTools": "Required tools",
       "previewGlobalRemoval": "Remove the global installation",
       "changed": "The skill installation changed. Review the latest settings and preview again.",

@@ -157,10 +157,26 @@ function SystemSkillEditor({ skill, harnesses, binding, refresh, onApplied }: {
           />
           {t("skills.system.installedVersion", { version: binding?.version ?? t("skills.system.notInstalled") })}
         </span>
-        <Badge variant="outline" className="h-5 px-2 font-mono text-[11px] font-normal text-muted-foreground">
-          {t("skills.system.bundledVersion", { version: skill.version })}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={skill.integration === "daemon_api" ? "secondary" : "outline"} className="h-5 px-2 text-[11px] font-medium">
+            {t(skill.integration === "daemon_api" ? "skills.system.daemonApiBadge" : "skills.system.mcpBadge")}
+          </Badge>
+          <Badge variant="outline" className="h-5 px-2 font-mono text-[11px] font-normal text-muted-foreground">
+            {t("skills.system.bundledVersion", { version: skill.version })}
+          </Badge>
+        </div>
       </div>
+
+      {skill.integration === "daemon_api" && skill.api_modules.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/50 bg-background/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <span>{t("skills.system.daemonApiModules")}</span>
+          {skill.api_modules.map((mod) => (
+            <code key={mod} className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              {`/api/v1/${mod}`}
+            </code>
+          ))}
+        </div>
+      )}
 
       <FieldSet disabled={pending} className="gap-0 overflow-hidden rounded-xl border border-border/70 bg-muted/20 dark:bg-background/35">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
@@ -311,11 +327,15 @@ function SystemSkillEditor({ skill, harnesses, binding, refresh, onApplied }: {
                 ? t("skills.system.previewVersion", { version: previewResult.version })
                 : t("skills.system.previewGlobalRemoval")}
             </div>
-            {previewResult.version && skill.required_tools.length > 0 && (
+            {previewResult.version && (skill.integration === "daemon_api" ? skill.api_modules.length > 0 : skill.required_tools.length > 0) && (
               <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span>{t("skills.system.requiredTools")}</span>
+                <span>
+                  {t(skill.integration === "daemon_api" ? "skills.system.daemonApiModules" : "skills.system.requiredTools")}
+                </span>
                 <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {skill.required_tools.join(", ")}
+                  {skill.integration === "daemon_api"
+                    ? skill.api_modules.map((mod) => `/api/v1/${mod}`).join(", ")
+                    : skill.required_tools.join(", ")}
                 </code>
               </p>
             )}
