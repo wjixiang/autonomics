@@ -322,6 +322,76 @@ export function ConfigView({
         targetId: "collapse-turn-diffs",
       },
       {
+        id: "appearance.showTurnImages",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.showTurnImages"),
+        description: t("config.showTurnImagesHint"),
+        keywords: "display image media gallery turn strip generated tool output 图片 图像 渲染 画廊",
+        targetId: "show-turn-images",
+      },
+      {
+        id: "appearance.showWorkspaceDiskImages",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.showWorkspaceDiskImages"),
+        description: t("config.showWorkspaceDiskImagesHint"),
+        keywords: "display image disk workspace script plot matplotlib auto surface 图片 落盘 自动发现 工作区",
+        targetId: "show-workspace-disk-images",
+      },
+      {
+        id: "appearance.showViewedImages",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.showViewedImages"),
+        description: t("config.showViewedImagesHint"),
+        keywords: "display image viewed read_file screenshot pill 查看 图片 读取",
+        targetId: "show-viewed-images",
+      },
+      {
+        id: "appearance.renderMarkdownLocalImages",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.renderMarkdownLocalImages"),
+        description: t("config.renderMarkdownLocalImagesHint"),
+        keywords: "display markdown local image inline file uri 内联 本地图片 Markdown",
+        targetId: "render-markdown-local-images",
+      },
+      {
+        id: "appearance.autoPreviewImageLinks",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.autoPreviewImageLinks"),
+        description: t("config.autoPreviewImageLinksHint"),
+        keywords: "display markdown link image auto preview 链接 自动预览 图片",
+        targetId: "auto-preview-image-links",
+      },
+      {
+        id: "appearance.renderInlineVisuals",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.renderInlineVisuals"),
+        description: t("config.renderInlineVisualsHint"),
+        keywords: "display inline visual html iframe chart diagram orca-visual autonomics-visual 内联 可视化 图表",
+        targetId: "render-inline-visuals",
+      },
+      {
+        id: "appearance.restrictImagesToWorkspace",
+        tab: "appearance",
+        tabLabel: t("config.tabs.appearance"),
+        sectionLabel: t("config.mediaSection"),
+        title: t("config.restrictImagesToWorkspace"),
+        description: t("config.restrictImagesToWorkspaceHint"),
+        keywords: "security image path workspace restrict outside scratch 安全 限制 工作区 本地路径",
+        targetId: "restrict-images-to-workspace",
+      },
+      {
         id: "monaco.editor",
         tab: "monaco",
         tabLabel: t("monaco.tab"),
@@ -884,6 +954,105 @@ export function ConfigView({
                   aria-label={t("config.collapseTurnDiffs")}
                   checked={Boolean(display.collapse_turn_diffs)}
                   onCheckedChange={(checked) => void saveDisplay("collapse_turn_diffs", Boolean(checked))}
+                />
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
+
+          <SettingsSection heading={t("config.mediaSection")}>
+            <SettingsCard>
+              <SettingsRow
+                id="show-turn-images"
+                highlighted={highlightedId === "show-turn-images"}
+                inlineOnMobile
+                title={t("config.showTurnImages")}
+                description={t("config.showTurnImagesHint")}
+              >
+                <Switch
+                  aria-label={t("config.showTurnImages")}
+                  checked={!display.hide_turn_images}
+                  onCheckedChange={(checked) => void saveDisplay("hide_turn_images", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="show-workspace-disk-images"
+                highlighted={highlightedId === "show-workspace-disk-images"}
+                inlineOnMobile
+                title={t("config.showWorkspaceDiskImages")}
+                description={t("config.showWorkspaceDiskImagesHint")}
+              >
+                <Switch
+                  aria-label={t("config.showWorkspaceDiskImages")}
+                  disabled={Boolean(display.hide_turn_images)}
+                  checked={!display.hide_workspace_disk_images}
+                  onCheckedChange={(checked) => void saveDisplay("hide_workspace_disk_images", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="show-viewed-images"
+                highlighted={highlightedId === "show-viewed-images"}
+                inlineOnMobile
+                title={t("config.showViewedImages")}
+                description={t("config.showViewedImagesHint")}
+              >
+                <Switch
+                  aria-label={t("config.showViewedImages")}
+                  disabled={Boolean(display.hide_turn_images)}
+                  checked={!display.hide_viewed_images}
+                  onCheckedChange={(checked) => void saveDisplay("hide_viewed_images", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="render-markdown-local-images"
+                highlighted={highlightedId === "render-markdown-local-images"}
+                inlineOnMobile
+                title={t("config.renderMarkdownLocalImages")}
+                description={t("config.renderMarkdownLocalImagesHint")}
+              >
+                <Switch
+                  aria-label={t("config.renderMarkdownLocalImages")}
+                  checked={!display.disable_markdown_local_images}
+                  onCheckedChange={(checked) => void saveDisplay("disable_markdown_local_images", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="auto-preview-image-links"
+                highlighted={highlightedId === "auto-preview-image-links"}
+                inlineOnMobile
+                title={t("config.autoPreviewImageLinks")}
+                description={t("config.autoPreviewImageLinksHint")}
+              >
+                <Switch
+                  aria-label={t("config.autoPreviewImageLinks")}
+                  disabled={Boolean(display.disable_markdown_local_images)}
+                  checked={!display.disable_image_link_previews}
+                  onCheckedChange={(checked) => void saveDisplay("disable_image_link_previews", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="render-inline-visuals"
+                highlighted={highlightedId === "render-inline-visuals"}
+                inlineOnMobile
+                title={t("config.renderInlineVisuals")}
+                description={t("config.renderInlineVisualsHint")}
+              >
+                <Switch
+                  aria-label={t("config.renderInlineVisuals")}
+                  checked={!display.disable_inline_visuals}
+                  onCheckedChange={(checked) => void saveDisplay("disable_inline_visuals", !checked)}
+                />
+              </SettingsRow>
+              <SettingsRow
+                id="restrict-images-to-workspace"
+                highlighted={highlightedId === "restrict-images-to-workspace"}
+                inlineOnMobile
+                title={t("config.restrictImagesToWorkspace")}
+                description={t("config.restrictImagesToWorkspaceHint")}
+              >
+                <Switch
+                  aria-label={t("config.restrictImagesToWorkspace")}
+                  checked={Boolean(display.restrict_images_to_workspace)}
+                  onCheckedChange={(checked) => void saveDisplay("restrict_images_to_workspace", Boolean(checked))}
                 />
               </SettingsRow>
             </SettingsCard>

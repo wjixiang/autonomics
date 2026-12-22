@@ -3,7 +3,7 @@ use pulldown_cmark::{Event, Parser};
 use serde::{Deserialize, Serialize};
 
 use crate::documents::Document;
-use crate::{Definition, DefinitionResult, LspError};
+use crate::{Definition, DefinitionResult, LspError, ProgramSource};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cursor {
@@ -70,11 +70,14 @@ impl Capabilities {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct ServerStatus {
     pub state: &'static str,
     pub language: String,
     pub server: String,
     pub installed: bool,
+    pub source: Option<ProgramSource>,
+    pub version: Option<String>,
     pub capabilities: Option<Capabilities>,
 }
 

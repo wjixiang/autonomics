@@ -1,0 +1,86 @@
+{
+  "rust-analyzer": [
+    {
+      "version": "2026-12-21",
+      "artifacts": {
+        "x86_64-unknown-linux-gnu": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+          "sha256": "bd94a6cf8f3487179a19b5d3f398670ea21054b0e27c75ca69fae6f2dbd6c84c",
+          "entry": "rust-analyzer",
+          "encoding": "gzip_binary"
+        },
+        "aarch64-apple-darwin": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-apple-darwin.gz",
+          "sha256": "eb71f5344cb3ab3c91ebd392390388d829c82fe2629a421871cc7247534aad7d",
+          "entry": "rust-analyzer",
+          "encoding": "gzip_binary"
+        },
+        "x86_64-pc-windows-msvc": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-pc-windows-msvc.zip",
+          "sha256": "7017954a289487bf62a7d72a95f122ad70278a24bbbb8914b30492bb73ab7138",
+          "entry": "rust-analyzer.exe",
+          "encoding": "archive"
+        }
+      },
+      "licenses": {
+        "LICENSE-APACHE": {
+          "url": "https://raw.githubusercontent.com/rust-lang/rust-analyzer/2026-12-21/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        },
+        "LICENSE-MIT": {
+          "url": "https://raw.githubusercontent.com/rust-lang/rust-analyzer/2026-12-21/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      }
+    },
+    {
+      "version": "2026-12-14",
+      "artifacts": {
+        "x86_64-unknown-linux-gnu": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+          "sha256": "44c2436c03cc11c5d937bcb6724f7af28ee82912bc8dfd40d93d552b4f683584",
+          "entry": "rust-analyzer",
+          "encoding": "gzip_binary"
+        },
+        "aarch64-apple-darwin": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-aarch64-apple-darwin.gz",
+          "sha256": "ee92f8dc78d46b0e8929d18da8184f40f6e839c009a7bc1b64a3d4ad00ee9e4f",
+          "entry": "rust-analyzer",
+          "encoding": "gzip_binary"
+        },
+        "x86_64-pc-windows-msvc": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-x86_64-pc-windows-msvc.zip",
+          "sha256": "257bd90f70144fd737bd05bce8a465e4935b1dbf9765bfbc451147de65f6e7e5",
+          "entry": "rust-analyzer.exe",
+          "encoding": "archive"
+        }
+      }
+    }
+  ],
+  "pyright": [
+    {
+      "version": "1.1.414",
+      "runtime": "node",
+      "artifacts": {
+        "any": {
+          "url": "https://registry.npmjs.org/pyright/-/pyright-1.1.414.tgz",
+          "sha256": "bf5f473f6167c0d14175492c3263d783b4489a6956e1c06c18e15228e3a3fa42",
+          "entry": "package/langserver.index.js",
+          "encoding": "archive"
+        }
+      }
+    },
+    {
+      "version": "1.1.413",
+      "runtime": "node",
+      "artifacts": {
+        "any": {
+          "url": "https://registry.npmjs.org/pyright/-/pyright-1.1.413.tgz",
+          "sha256": "7322a75188e788f9fe7cbb71891af435a713bf8985141dc0d28e8ca243977bee",
+          "entry": "package/langserver.index.js",
+          "encoding": "archive"
+        }
+      }
+    }
+  ]
+}

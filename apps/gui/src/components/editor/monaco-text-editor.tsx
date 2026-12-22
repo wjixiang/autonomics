@@ -176,7 +176,7 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
 
   useEffect(() => intelligence.current?.refresh(), [
     languageService?.workspaceId, languageService?.path, languageService?.savedText,
-    languageService?.saving, languageService?.visible,
+    languageService?.saving, languageService?.visible, languageService?.serverRevision,
   ]);
 
   useEffect(() => {

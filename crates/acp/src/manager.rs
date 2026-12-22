@@ -2882,6 +2882,91 @@ impl AcpManager {
         self.storage.prompt_image(session_id, seq, index).await
     }
 
+    pub async fn session_media(
+        &self,
+        session_id: &str,
+        media_id: &str,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        self.storage.session_media(session_id, media_id).await
+    }
+
+    /// Resolve and read a local image referenced inside a session (relative to
+    /// `cwd` / scratch dir, or an absolute / `file://` path passing Orca's
+    /// magic-byte and sensitive-path checks).
+    pub async fn read_session_image(
+        &self,
+        session_id: &str,
+        raw_path: &str,
+    ) -> Result<crate::media::LocalImagePayload> {
+        self.read_session_image_with_policy(session_id, raw_path, false)
+            .await
+    }
+
+    pub async fn read_session_image_with_policy(
+        &self,
+        session_id: &str,
+        raw_path: &str,
+        restrict_to_workspace: bool,
+    ) -> Result<crate::media::LocalImagePayload> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("Session `{session_id}` not found")))?;
+        let cwd = PathBuf::from(&row.cwd);
+        let scratch = crate::media::session_scratch_dir(&self.state_dir, session_id);
+        let raw_owned = raw_path.to_string();
+        tokio::task::spawn_blocking(move || {
+            let scratch_opt = scratch.is_dir().then_some(scratch.as_path());
+            crate::media::resolve_and_read_chat_image_with_policy(
+                &raw_owned,
+                &cwd,
+                scratch_opt,
+                crate::media::MAX_CHAT_IMAGE_BYTES,
+                restrict_to_workspace,
+            )
+        })
+        .await
+        .map_err(|err| AcpError::Storage(format!("Image reader task failed: {err}")))?
+    }
+
+    /// Read an inline HTML visual from the session's scratch directory and
+    /// inline any referenced local images as `data:` URIs.
+    pub async fn read_session_visual(
+        &self,
+        session_id: &str,
+        file: &str,
+    ) -> Result<crate::media::ResolvedSessionVisual> {
+        self.read_session_visual_with_policy(session_id, file, false)
+            .await
+    }
+
+    pub async fn read_session_visual_with_policy(
+        &self,
+        session_id: &str,
+        file: &str,
+        restrict_to_workspace: bool,
+    ) -> Result<crate::media::ResolvedSessionVisual> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("Session `{session_id}` not found")))?;
+        let cwd = PathBuf::from(&row.cwd);
+        let scratch = crate::media::session_scratch_dir(&self.state_dir, session_id);
+        let file_owned = file.to_string();
+        tokio::task::spawn_blocking(move || {
+            crate::media::read_session_visual_with_policy(
+                &scratch,
+                &cwd,
+                &file_owned,
+                restrict_to_workspace,
+            )
+        })
+        .await
+        .map_err(|err| AcpError::Storage(format!("Visual reader task failed: {err}")))?
+    }
+
     pub async fn send_prompt(self: &Arc<Self>, session_id: &str, text: String) -> Result<String> {
         let (turn_id, _) = self.send_prompt_enqueued(session_id, text).await?;
         Ok(turn_id)
@@ -3856,6 +3941,17 @@ impl AcpManager {
         mut cancel: CancellationToken,
     ) {
         loop {
+            let turn_cwd = live.state.lock().await.cwd.clone();
+            let before_image_snapshot = if !live.selection_only {
+                let cwd_path = PathBuf::from(&turn_cwd);
+                tokio::task::spawn_blocking(move || {
+                    crate::media::snapshot_workspace_images(&cwd_path)
+                })
+                .await
+                .ok()
+            } else {
+                None
+            };
             let mut prompt = blocks.clone();
             prompt.push(json!({ "type": "text", "text": wire_text }));
             let params = json!({
@@ -4060,20 +4156,48 @@ impl AcpManager {
             if let Some(err_text) = &error_msg {
                 self.append_session_error(&session_id, Some(&turn_id), err_text)
                     .await;
-            } else if let Ok(ev) = self
-                .storage
-                .append_event(
-                    &session_id,
-                    Some(&turn_id),
-                    "turn_end",
-                    &json!({ "stop_reason": stop_reason }),
-                )
-                .await
-            {
-                self.emit(AcpGatewayEvent::SessionEvent {
-                    session_id: session_id.clone(),
-                    event: ev,
-                });
+            } else {
+                if let Some(before_snap) = before_image_snapshot {
+                    let cwd_path = PathBuf::from(&turn_cwd);
+                    if let Ok(disk_images) = tokio::task::spawn_blocking(move || {
+                        let after_snap = crate::media::snapshot_workspace_images(&cwd_path);
+                        crate::media::diff_workspace_images(&cwd_path, &before_snap, &after_snap)
+                    })
+                    .await
+                        && !disk_images.is_empty()
+                    {
+                        if let Ok(ev) = self
+                            .storage
+                            .append_event(
+                                &session_id,
+                                Some(&turn_id),
+                                "turn_media",
+                                &json!({ "disk_images": disk_images }),
+                            )
+                            .await
+                        {
+                            self.emit(AcpGatewayEvent::SessionEvent {
+                                session_id: session_id.clone(),
+                                event: ev,
+                            });
+                        }
+                    }
+                }
+                if let Ok(ev) = self
+                    .storage
+                    .append_event(
+                        &session_id,
+                        Some(&turn_id),
+                        "turn_end",
+                        &json!({ "stop_reason": stop_reason }),
+                    )
+                    .await
+                {
+                    self.emit(AcpGatewayEvent::SessionEvent {
+                        session_id: session_id.clone(),
+                        event: ev,
+                    });
+                }
             }
 
             if let Some(tx) = outcome_tx {
@@ -5769,6 +5893,37 @@ impl AcpManager {
             combined_instructions.push_str(section);
         }
 
+        let has_required_instructions = !combined_instructions.is_empty();
+
+        // 0b-2. Per-session inline visuals scratch folder & instruction.
+        if !row.selection_only && !skill_trial {
+            match crate::media::ensure_session_scratch_dir(&self.state_dir, session_id) {
+                Ok(scratch_dir) => {
+                    let dir_str = scratch_dir.display().to_string();
+                    spawn_input
+                        .env
+                        .insert(crate::media::SCRATCH_DIR_ENV.to_string(), dir_str.clone());
+                    spawn_input
+                        .env
+                        .insert(crate::media::ORCA_SCRATCH_DIR_ENV.to_string(), dir_str);
+                    if !preset.is_empty() {
+                        if !combined_instructions.is_empty() {
+                            combined_instructions.push_str("\n\n");
+                        }
+                        combined_instructions
+                            .push_str(&crate::media::inline_visuals_instruction(&scratch_dir));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        session_id,
+                        error = %err,
+                        "Failed to prepare session scratch directory for inline visuals"
+                    );
+                }
+            }
+        }
+
         // 0c. Standing instructions delivery (native channel or prompt fallback).
         let mut instructions_launch: Option<InstructionsLaunch> = None;
         if !combined_instructions.is_empty() {
@@ -5807,9 +5962,17 @@ impl AcpManager {
                     prompt_prefix = Some(combined_instructions.clone());
                 }
                 Err(err) => {
-                    self.fail_session_startup(session_id, &err.to_string())
-                        .await;
-                    return Err(err);
+                    if has_required_instructions {
+                        self.fail_session_startup(session_id, &err.to_string())
+                            .await;
+                        return Err(err);
+                    }
+                    tracing::debug!(
+                        session_id,
+                        preset,
+                        error = %err,
+                        "Skipping optional inline visuals instruction because harness cannot deliver standing instructions"
+                    );
                 }
             }
         }
@@ -6004,7 +6167,7 @@ impl AcpManager {
         {
             if antigravity_takes_system_prompt(initialize_meta.as_ref()) {
                 true
-            } else {
+            } else if has_required_instructions {
                 process.shutdown(None, false).await;
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
@@ -6016,6 +6179,12 @@ impl AcpManager {
                 self.fail_session_startup(session_id, &err.to_string())
                     .await;
                 return Err(err);
+            } else {
+                tracing::debug!(
+                    session_id,
+                    "Skipping optional inline visuals session _meta because Antigravity adapter does not advertise systemPrompt.append"
+                );
+                false
             }
         } else {
             true
@@ -6890,6 +7059,53 @@ impl AcpManager {
                     text,
                 });
             }
+            ParsedSessionUpdate::AgentImageChunk(raw) => {
+                if suppress_replay {
+                    return;
+                }
+                if let Some((media, alt)) = crate::media::extract_agent_image_chunk(&raw) {
+                    self.flush_text_buffers(live, turn_id.as_deref()).await;
+                    let mut entry = json!({
+                        "media_id": media.media_id,
+                        "mime_type": media.mime_type,
+                        "byte_size": media.byte_size,
+                        "origin": "generated",
+                    });
+                    if let Some(w) = media.width {
+                        entry["width"] = json!(w);
+                    }
+                    if let Some(h) = media.height {
+                        entry["height"] = json!(h);
+                    }
+                    if let Some(alt) = alt {
+                        entry["alt"] = json!(alt);
+                    }
+                    if let Ok(ev) = self
+                        .storage
+                        .append_event(
+                            &live.session_id,
+                            turn_id.as_deref(),
+                            "turn_media",
+                            &json!({ "media_refs": [entry] }),
+                        )
+                        .await
+                    {
+                        let _ = self
+                            .storage
+                            .store_session_media(
+                                &live.session_id,
+                                ev.seq,
+                                turn_id.as_deref(),
+                                &[media],
+                            )
+                            .await;
+                        self.emit(AcpGatewayEvent::SessionEvent {
+                            session_id: live.session_id.clone(),
+                            event: ev,
+                        });
+                    }
+                }
+            }
             ParsedSessionUpdate::AgentThoughtChunk(text) => {
                 if suppress_replay || text.is_empty() {
                     return;
@@ -6919,11 +7135,13 @@ impl AcpManager {
                     text,
                 });
             }
-            ParsedSessionUpdate::ToolCall(raw) | ParsedSessionUpdate::ToolCallUpdate(raw) => {
+            ParsedSessionUpdate::ToolCall(mut raw)
+            | ParsedSessionUpdate::ToolCallUpdate(mut raw) => {
                 if suppress_replay {
                     return;
                 }
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
+                let extracted_media = crate::media::extract_tool_call_images(&mut raw);
                 let (merged, progress_tx, skill_update, reads) = {
                     let mut st = live.state.lock().await;
                     let mut merged = merge_tool_call(&mut st.tool_calls, raw);
@@ -7002,6 +7220,17 @@ impl AcpManager {
                     .append_event(&live.session_id, turn_id.as_deref(), "tool_call", &merged)
                     .await
                 {
+                    if !extracted_media.is_empty() {
+                        let _ = self
+                            .storage
+                            .store_session_media(
+                                &live.session_id,
+                                ev.seq,
+                                turn_id.as_deref(),
+                                &extracted_media,
+                            )
+                            .await;
+                    }
                     self.emit(AcpGatewayEvent::SessionEvent {
                         session_id: live.session_id.clone(),
                         event: ev,
@@ -12335,5 +12564,177 @@ done
             compact_activity_preview("abcdef", 4).as_deref(),
             Some("abcd…")
         );
+    }
+
+    #[tokio::test]
+    async fn turn_media_captures_tool_images_disk_images_and_inline_visuals() {
+        use base64::Engine as _;
+
+        // Valid minimal 1x1 PNG bytes.
+        const PNG_BYTES: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE,
+        ];
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("work");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        // Mock harness that:
+        // 1) emits a tool_call_update containing a base64 PNG image;
+        // 2) writes a PNG file directly into cwd (simulating a plotting script);
+        // 3) writes an HTML visual referencing a local PNG into $AUTONOMICS_CHAT_SCRATCH_DIR.
+        let script = format!(
+            r#"
+            IFS= read -r init_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r new_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-media"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        mkdir -p figures
+                        printf '%s' '{b64}' | base64 -d > figures/plot.png
+                        printf '%s' '{b64}' | base64 -d > "$AUTONOMICS_CHAT_SCRATCH_DIR/shot.png"
+                        printf '%s' '<!doctype html><html><body><img src="shot.png"></body></html>' > "$AUTONOMICS_CHAT_SCRATCH_DIR/chart.html"
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-img","title":"Render chart","status":"completed","content":[{{"type":"content","content":{{"type":"image","data":"{b64}","mimeType":"image/png"}}}}]}}}}}}'
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Rendered plot and visual:\n\n::autonomics-visual{{file=\"chart.html\" title=\"Chart\"}}"}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            b64 = png_b64,
+        );
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Media Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowAll,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: harness.id.clone(),
+                title: Some("Media test".into()),
+                cwd: Some(ws_dir.display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowAll),
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id.clone();
+
+        let tracked = manager
+            .send_prompt_tracked(&sid, "plot it".into())
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(10), tracked.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.stop_reason, "end_turn");
+
+        let detail = manager.get_session(&sid).await.unwrap();
+        // 1) Tool call payload was slimmed to `autonomics_media_ref` and bytes stored in SQLite.
+        let tool_ev = detail
+            .events
+            .iter()
+            .find(|e| e.kind == "tool_call")
+            .expect("tool_call event persisted");
+        let media_id = tool_ev.payload["content"][0]["media_id"]
+            .as_str()
+            .expect("autonomics_media_ref media_id present");
+        assert_eq!(
+            tool_ev.payload["content"][0]["type"],
+            "autonomics_media_ref"
+        );
+        let (mime, bytes) = manager
+            .session_media(&sid, media_id)
+            .await
+            .unwrap()
+            .expect("session media persisted");
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, PNG_BYTES);
+
+        // 2) Turn workspace disk image delta captured `figures/plot.png`.
+        let turn_media_ev = detail
+            .events
+            .iter()
+            .find(|e| e.kind == "turn_media")
+            .expect("turn_media event emitted for disk image");
+        assert_eq!(
+            turn_media_ev.payload["disk_images"][0]["rel_path"],
+            "figures/plot.png"
+        );
+        let local_img = manager
+            .read_session_image(&sid, "figures/plot.png")
+            .await
+            .unwrap();
+        assert_eq!(local_img.mime_type, "image/png");
+        assert_eq!(local_img.bytes, PNG_BYTES);
+
+        // 3) Inline HTML visual resolved from scratch dir with local image inlined.
+        let visual = manager
+            .read_session_visual(&sid, "chart.html")
+            .await
+            .unwrap();
+        assert!(visual.has_local_images);
+        assert!(visual.html.contains("data:image/png;base64,"));
+
+        // 4) Fork copies persisted session media.
+        let last_assistant_seq = detail
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "assistant_message")
+            .unwrap()
+            .seq;
+        let forked = manager
+            .fork_session(
+                &sid,
+                ForkSessionRequest {
+                    through_seq: Some(last_assistant_seq),
+                    through_turn_id: None,
+                    title: Some("Media fork".into()),
+                },
+            )
+            .await
+            .unwrap();
+        let forked_media = manager
+            .session_media(&forked.summary.id, media_id)
+            .await
+            .unwrap()
+            .expect("fork inherits persisted session media");
+        assert_eq!(forked_media.1, PNG_BYTES);
     }
 }

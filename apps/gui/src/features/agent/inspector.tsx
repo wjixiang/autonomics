@@ -94,6 +94,9 @@ export function InspectorViewToggles({
             ["collapse_tool_results", t("inspector.collapseToolResults"), false],
             ["hide_turn_diffs", t("inspector.showTurnDiffs"), true],
             ["collapse_turn_diffs", t("inspector.collapseTurnDiffs"), false],
+            ["hide_turn_images", t("inspector.showTurnImages"), true],
+            ["disable_image_link_previews", t("inspector.autoPreviewImageLinks"), true],
+            ["disable_inline_visuals", t("inspector.renderInlineVisuals"), true],
           ] as const).map(([key, label, inverted], index) => (
             <Fragment key={key}>
               {index > 0 && <Separator />}

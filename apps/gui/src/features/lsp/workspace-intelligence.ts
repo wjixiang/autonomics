@@ -23,6 +23,7 @@ export type WorkspaceLanguageSource = {
   savedText: string;
   saving: boolean;
   visible: boolean;
+  serverRevision: number;
   preview: (path: string, signal: AbortSignal) => Promise<string | undefined>;
   open: (path: string, writable: boolean, position?: monaco.IPosition) => void;
   onDiagnostics: (status: DiagnosticStatus | null) => void;
@@ -196,7 +197,7 @@ export function registerWorkspaceIntelligence(
       const latest = getSource();
       return !signal.aborted && !model.isDisposed() && model.getVersionId() === version &&
         latest?.workspaceId === source.workspaceId && latest.path === source.path &&
-        latest.savedText === source.savedText && !latest.saving &&
+        latest.savedText === source.savedText && latest.serverRevision === source.serverRevision && !latest.saving &&
         sameDrafts(drafts, windowDrafts(source.workspaceId));
     };
     try {
@@ -310,6 +311,7 @@ export function registerWorkspaceIntelligence(
     const drafts = source ? windowDrafts(source.workspaceId) : new Map<string, string>();
     if (source && current && active && watched && current.workspaceId === source.workspaceId &&
         current.path === source.path && current.savedText === source.savedText &&
+        current.serverRevision === source.serverRevision &&
         sameDrafts(drafts, watched.drafts)) return;
     stopWatch();
     clearMarkers();
@@ -334,7 +336,7 @@ export function registerWorkspaceIntelligence(
         const latest = getSource();
         if (watched !== watch || model.isDisposed() || !latest?.visible || latest.saving ||
             latest.workspaceId !== source.workspaceId || latest.path !== source.path ||
-            latest.savedText !== source.savedText ||
+            latest.savedText !== source.savedText || latest.serverRevision !== source.serverRevision ||
             model.getValue(monaco.editor.EndOfLinePreference.LF) !== source.savedText) return;
         const snapshot: DiagnosticSnapshot = JSON.parse(event.data);
         if (expectedRevision && snapshot.revision && snapshot.revision !== expectedRevision) return;

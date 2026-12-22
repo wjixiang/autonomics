@@ -40,6 +40,7 @@
     "test:rss-design": "node tests/rss-design.mjs",
     "test:bib-discovery": "node tests/discovery-workflow.mjs",
     "test:agent-turn-diff": "node tests/agent-turn-diff.mjs",
+    "test:agent-turn-media": "node tests/agent-turn-media.mjs",
     "test:composer-slash": "node tests/composer-slash-commands.mjs",
     "test:acp-compaction": "node tests/acp-compaction.mjs",
     "test:bib-workflow": "node tests/bibliography-workflow.mjs",

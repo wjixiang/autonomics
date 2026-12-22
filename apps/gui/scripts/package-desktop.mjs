@@ -1,5 +1,6 @@
 import png2icons from "png2icons";
 import { renderIcon } from "./build-icons.mjs";
+import { stageBundledLanguageServers } from "./stage-language-servers.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -95,6 +96,7 @@ try {
   const stagedBackend = path.join(resourceStaging, backendName);
   await cp(backend, stagedBackend);
   if (process.platform !== "win32") await chmod(stagedBackend, 0o755);
+  const bundledLsp = await stageBundledLanguageServers(path.join(resourceStaging, "lsp"));
   await writeFile(path.join(appStaging, "package.json"), JSON.stringify({
     name: "autonomics-desktop",
     version: manifest.version,
@@ -106,7 +108,7 @@ try {
     name: "Autonomics ARE",
     electronVersion: manifest.devDependencies.electron,
     asar: true,
-    extraResource: [stagedBackend],
+    extraResource: [stagedBackend, bundledLsp],
     out: process.argv[2] ?? "desktop-dist",
     overwrite: true,
     appBundleId: "org.autonomics.desktop",

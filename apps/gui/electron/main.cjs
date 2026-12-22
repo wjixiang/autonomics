@@ -123,6 +123,10 @@ function isLoopbackHost(hostname) {
   return false;
 }
 
+const PDF_EXTENSION_ID = "mhjfbmdgcfjbbpaeojofohoefgiehjai";
+const PDF_VIEWER_URL = `chrome-extension://${PDF_EXTENSION_ID}/index.html`;
+const PDF_STREAM_PATH = /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function allowedPage(address) {
   const url = URL.parse(address);
   if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
@@ -134,6 +138,46 @@ function allowedPage(address) {
     && (!workbench.port || url.port !== workbench.port)
     && url.port !== String(agentBrowser?.port)
     && (!gateway.port || url.port !== gateway.port);
+}
+
+function allowedBlobUrl(address) {
+  const url = URL.parse(address);
+  return Boolean(url && url.protocol === "blob:" && allowedPage(url.pathname));
+}
+
+function allowedPdfViewerNavigation(event) {
+  if (event.isMainFrame) return false;
+  const target = URL.parse(event.url);
+  if (!target || target.protocol !== "chrome-extension:" || target.host !== PDF_EXTENSION_ID) {
+    return false;
+  }
+  if (!PDF_STREAM_PATH.test(target.pathname) || target.search || target.hash) return false;
+  const viewer = event.frame?.parent;
+  const hostUrl = viewer?.parent?.url;
+  // Chromium's OOPIF PDF viewer hosts its stream in a child frame navigated from index.html.
+  return viewer?.url === PDF_VIEWER_URL
+    && event.initiator?.url === PDF_VIEWER_URL
+    && (allowedPage(hostUrl) || allowedBlobUrl(hostUrl));
+}
+
+function allowedSubframeBlobNavigation(event) {
+  if (event.isMainFrame || !allowedBlobUrl(event.url)) return false;
+  const initiator = URL.parse(event.initiator?.url);
+  const target = URL.parse(event.url);
+  return Boolean(initiator && allowedPage(initiator.href) && initiator.origin === target?.origin);
+}
+
+function sameUrlWithoutHash(left, right) {
+  const a = URL.parse(left);
+  const b = URL.parse(right);
+  if (!a || !b) return false;
+  a.hash = "";
+  b.hash = "";
+  return a.href === b.href;
+}
+
+function isMainFramePdfViewer(page) {
+  return !page.isDestroyed() && Boolean(page.mainFrame?.frames?.some(frame => frame.url === PDF_VIEWER_URL));
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -186,8 +230,10 @@ app.whenReady().then(async () => {
     allowedPage,
     canDownload: (contents, profileId, item) => contents && [...tabs.values()].some(tab =>
       tab.page === contents && tab.profileId === profileId && !tab.destroyed && tab.view.getVisible() &&
-      (item.hasUserGesture() || (tab.pendingLoad?.userInitiated && !tab.pendingLoad.stopped &&
-        tab.pendingLoad.address === item.getURLChain()[0]))),
+      (item.hasUserGesture()
+        || (tab.pendingLoad?.userInitiated && !tab.pendingLoad.stopped
+          && tab.pendingLoad.address === item.getURLChain()[0])
+        || (isMainFramePdfViewer(tab.page) && sameUrlWithoutHash(item.getURLChain()[0], tab.page.getURL())))),
     notify: entries => {
       if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
         shellContents.send("browser:downloads-updated", entries);
@@ -407,11 +453,14 @@ app.whenReady().then(async () => {
       }
       return { action: "deny" };
     });
-    for (const name of ["will-frame-navigate", "will-redirect"]) {
-      page.on(name, (event) => {
-        if (!allowedPage(event.url)) event.preventDefault();
-      });
-    }
+    page.on("will-frame-navigate", (event) => {
+      if (!allowedPage(event.url) && !allowedPdfViewerNavigation(event) && !allowedSubframeBlobNavigation(event)) {
+        event.preventDefault();
+      }
+    });
+    page.on("will-redirect", (event) => {
+      if (!allowedPage(event.url)) event.preventDefault();
+    });
     for (const name of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"]) {
       page.on(name, () => publish(tab));
     }

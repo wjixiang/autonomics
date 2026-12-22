@@ -219,6 +219,29 @@ impl RunnerManager {
         Ok(())
     }
 
+    pub fn node_program(&self) -> Option<PathBuf> {
+        self.active(AdapterRunner::Npx)
+            .map(|install| install.program)
+            .or_else(|| {
+                crate::presets::resolve_executable(if cfg!(windows) { "node.exe" } else { "node" })
+            })
+    }
+
+    pub async fn ensure_node(&self) -> Result<PathBuf> {
+        if let Some(program) = self.node_program() {
+            return Ok(program);
+        }
+        let _guard = self.changes.lock().await;
+        if let Some(program) = self.node_program() {
+            return Ok(program);
+        }
+        let runner = AdapterRunner::Npx;
+        let release = self.latest(runner).await?;
+        self.select(runner, release, self.status(runner).revision)
+            .await?;
+        self.node_program().ok_or_else(missing_release)
+    }
+
     async fn select(
         &self,
         runner: AdapterRunner,
@@ -269,16 +292,9 @@ impl RunnerManager {
     }
 
     fn save(&self, runner: AdapterRunner, selected: Selection) -> Result<()> {
-        use std::io::Write;
         let mut next = self.selection.load().as_ref().clone();
         next.insert(runner, selected);
-        std::fs::create_dir_all(&self.root).map_err(state_error)?;
-        let mut file = tempfile::NamedTempFile::new_in(&self.root).map_err(state_error)?;
-        serde_json::to_writer(file.as_file_mut(), &next).map_err(state_error)?;
-        file.as_file_mut().flush().map_err(state_error)?;
-        file.as_file().sync_all().map_err(state_error)?;
-        file.persist(self.root.join("selection.json"))
-            .map_err(state_error)?;
+        crate::deployment::write_selection(&self.root, &next).map_err(state_error)?;
         self.selection.store(Arc::new(next));
         Ok(())
     }

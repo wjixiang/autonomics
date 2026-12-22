@@ -1,4 +1,5 @@
 mod agent;
+pub(crate) mod install;
 
 use std::convert::Infallible;
 use std::path::Path;
@@ -19,6 +20,7 @@ use local_fs::workspace::WorkspaceFiles;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use self::install::InstallStatus;
 use super::error::{GatewayError, GatewayResult};
 use super::state::GatewayState;
 
@@ -26,6 +28,10 @@ pub(super) use agent::code_intel_registration;
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
+        .route(
+            "/acp/workspaces/{id}/lsp/server",
+            get(server_status).post(change_server),
+        )
         .route("/acp/workspaces/{id}/lsp/definition", post(definition))
         .route(
             "/acp/workspaces/{id}/lsp/query",
@@ -35,6 +41,107 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/acp/workspaces/{id}/lsp/diagnostic-events",
             get(diagnostic_events),
         )
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ServerPath {
+    path: String,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChangeServer {
+    path: String,
+    revision: u64,
+    /// Omit to restore the previous managed release.
+    version: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/workspaces/{id}/lsp/server",
+    tag = "acp",
+    params(("id" = String, Path), ("path" = String, Query)),
+    responses((status = 200, body = InstallStatus), (status = 403, description = "Language services disabled"))
+)]
+pub(crate) async fn server_status(
+    State(state): State<GatewayState>,
+    RoutePath(id): RoutePath<String>,
+    RouteQuery(input): RouteQuery<ServerPath>,
+) -> GatewayResult<Json<InstallStatus>> {
+    let workspace = editor_workspace(&state.acp, &id).await?;
+    let files = workspace_files(&state.acp, &workspace)
+        .await
+        .map_err(http_error)?;
+    let analysis = state
+        .lsp
+        .status(&id, &files, &input.path)
+        .await
+        .map_err(http_error)?;
+    confirm_editor_scope(&state.acp, &workspace).await?;
+    Ok(Json(state.lsp_installs.status(analysis)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/lsp/server",
+    tag = "acp",
+    params(("id" = String, Path)),
+    request_body = ChangeServer,
+    responses(
+        (status = 200, body = InstallStatus),
+        (status = 403, description = "Language services disabled"),
+        (status = 409, description = "The selected version changed"),
+        (status = 502, description = "Language server download or handshake failed"),
+    )
+)]
+pub(crate) async fn change_server(
+    State(state): State<GatewayState>,
+    RoutePath(id): RoutePath<String>,
+    Json(input): Json<ChangeServer>,
+) -> GatewayResult<Json<InstallStatus>> {
+    let workspace = editor_workspace(&state.acp, &id).await?;
+    let scope = state.lsp.workspace_scope(&id);
+    confirm_editor_scope(&state.acp, &workspace).await?;
+    let files = workspace_files(&state.acp, &workspace)
+        .await
+        .map_err(http_error)?;
+    let analysis = state
+        .lsp
+        .status(&id, &files, &input.path)
+        .await
+        .map_err(http_error)?;
+    let change = async {
+        if let Some(version) = input.version.as_deref() {
+            state
+                .lsp_installs
+                .install(
+                    &state.lsp,
+                    &analysis.server,
+                    version,
+                    input.revision,
+                    &scope,
+                )
+                .await
+        } else {
+            state
+                .lsp_installs
+                .restore(&state.lsp, &analysis.server, input.revision, &scope)
+                .await
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = scope.cancelled() => return Err(http_error(LspError::Cancelled)),
+        result = change => result.map_err(super::acp::map_err)?,
+    }
+    confirm_editor_scope(&state.acp, &workspace).await?;
+    let analysis = state
+        .lsp
+        .status(&id, &files, &input.path)
+        .await
+        .map_err(http_error)?;
+    Ok(Json(state.lsp_installs.status(analysis)))
 }
 
 #[utoipa::path(

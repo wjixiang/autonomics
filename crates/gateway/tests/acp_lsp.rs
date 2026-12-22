@@ -50,7 +50,11 @@ args = {args}
 checkOnSave = false
 "#,
         );
-        let daemon = start_test_gateway_with_lsp(&catalog).await;
+        Self::with_catalog(&catalog).await
+    }
+
+    async fn with_catalog(catalog: &str) -> Self {
+        let daemon = start_test_gateway_with_lsp(catalog).await;
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("Rust project 中文");
         std::fs::create_dir_all(project.join("src")).unwrap();
@@ -132,6 +136,18 @@ checkOnSave = false
             .post(format!("{}/lsp/definition", self.workspace_url()))
             .bearer_auth(&self.daemon.token)
             .json(query)
+    }
+
+    fn server_status(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .get(format!("{}/lsp/server", self.workspace_url()))
+            .query(&[("path", path)])
+    }
+
+    fn change_server(&self, args: &Value) -> reqwest::RequestBuilder {
+        self.client
+            .post(format!("{}/lsp/server", self.workspace_url()))
+            .json(args)
     }
 
     async fn set_access(&self, access: &str) {
@@ -835,5 +851,199 @@ async fn monaco_f12_and_acp_agent_share_one_process() {
         agent
     );
     assert_eq!(fixture.events("initialize").len(), 2);
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn language_server_management_requires_editor_access_and_a_pinned_version() {
+    let fixture = Fixture::start().await;
+    let source = "src/main.rs";
+    let invalid = json!({"path":source,"revision":0,"version":"https://example.test/unpinned"});
+    assert_eq!(
+        fixture.server_status(source).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let status = |source: &str| {
+        fixture
+            .server_status(source)
+            .bearer_auth(&fixture.daemon.token)
+    };
+    let change = |body: &Value| {
+        fixture
+            .change_server(body)
+            .bearer_auth(&fixture.daemon.token)
+    };
+    assert_eq!(
+        status(source).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        change(&invalid).send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    fixture.set_access("editor").await;
+    let status: Value = status(source)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["analysis"]["source"], "system");
+    assert_eq!(status["analysis"]["server"], "rust-analyzer");
+    assert_eq!(status["revision"], 0);
+    assert!(fixture.events("initialize").is_empty());
+    assert_eq!(
+        change(&invalid).send().await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let stale = json!({"path":source,"revision":42,"version":"2026-12-21"});
+    assert_eq!(
+        change(&stale).send().await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    fixture.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "downloads pinned Pyright releases from npm and requires Node.js or its runtime source"]
+async fn installs_updates_and_restores_pinned_pyright() {
+    let fixture = Fixture::with_catalog(include_str!("../../lsp/languages.toml")).await;
+    let file = "src/sample.py";
+    std::fs::write(
+        fixture.project.join(file),
+        "answer: int = 42\nprint(answer)\n",
+    )
+    .unwrap();
+    fixture.set_access("editor_and_agent").await;
+    let request = |version: Option<&str>, revision| {
+        fixture
+            .change_server(&json!({"path":file,"version":version,"revision":revision}))
+            .bearer_auth(&fixture.daemon.token)
+            .timeout(Duration::from_secs(200))
+    };
+    let (first, concurrent) = tokio::join!(
+        request(Some("1.1.413"), 0).send(),
+        request(Some("1.1.413"), 0).send(),
+    );
+    for response in [first.unwrap(), concurrent.unwrap()] {
+        let code = response.status();
+        let payload: Value = response.json().await.unwrap();
+        assert_eq!(code, StatusCode::OK, "{payload}");
+        assert_eq!(payload["analysis"]["source"], "managed");
+        assert_eq!(payload["analysis"]["version"], "1.1.413");
+        assert_eq!(payload["revision"], 1);
+    }
+    let hover = json!({"path": file, "action": "hover", "line": 2, "column": 8});
+    let response = fixture.editor(hover.clone()).await;
+    assert!(
+        response["text"].as_str().unwrap().contains("answer"),
+        "{response}"
+    );
+    let updated: Value = request(Some("1.1.414"), 1)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated["analysis"]["version"], "1.1.414");
+    assert_eq!(updated["previous"], "1.1.413");
+    assert_eq!(updated["revision"], 2);
+    let agent = tool_result(&fixture.agent(json!({"path":file,"action":"status"})).await);
+    assert_eq!(agent["version"], "1.1.414");
+    assert!(
+        fixture.editor(hover.clone()).await["text"]
+            .as_str()
+            .unwrap()
+            .contains("answer")
+    );
+    // A broken rollback candidate must not replace an active release or
+    // consume its revision. Repair the disposable fixture and retry offline.
+    let root = fixture
+        .daemon
+        .acp
+        .state_dir()
+        .parent()
+        .unwrap()
+        .join("language-servers");
+    let persisted: Value =
+        serde_json::from_slice(&std::fs::read(root.join("selection.json")).unwrap()).unwrap();
+    let previous_entry = root.join(persisted["pyright"]["previous"]["entry"].as_str().unwrap());
+    let original_entry = std::fs::read(&previous_entry).unwrap();
+    std::fs::write(&previous_entry, "process.exit(1);").unwrap();
+    let failed = request(None, 2).send().await.unwrap();
+    assert_eq!(failed.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(root.join("selection.json")).unwrap())
+            .unwrap(),
+        persisted,
+    );
+    assert!(
+        fixture.editor(hover.clone()).await["text"]
+            .as_str()
+            .unwrap()
+            .contains("answer")
+    );
+    std::fs::write(previous_entry, original_entry).unwrap();
+
+    let restored: Value = request(None, 2)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(restored["analysis"]["version"], "1.1.413");
+    assert_eq!(restored["revision"], 3);
+    let revision = request(Some("1.1.414"), 1).send().await.unwrap();
+    assert_eq!(revision.status(), StatusCode::CONFLICT);
+    assert!(
+        fixture.editor(hover).await["text"]
+            .as_str()
+            .unwrap()
+            .contains("answer")
+    );
+    fixture.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "downloads the pinned native rust-analyzer for a supported release target"]
+async fn installs_pinned_native_rust_analyzer() {
+    let fixture = Fixture::with_catalog(include_str!("../../lsp/languages.toml")).await;
+    fixture.set_access("editor").await;
+    let status: Value = fixture
+        .server_status("src/main.rs")
+        .bearer_auth(&fixture.daemon.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let version = status["releases"][0]
+        .as_str()
+        .expect("supported release target");
+    let response = fixture
+        .change_server(&json!({"path":"src/main.rs","version":version,"revision":0}))
+        .bearer_auth(&fixture.daemon.token)
+        .timeout(Duration::from_secs(200))
+        .send()
+        .await
+        .unwrap();
+    let code = response.status();
+    let result: Value = response.json().await.unwrap();
+    assert_eq!(code, StatusCode::OK, "{result}");
+    assert_eq!(result["analysis"]["source"], "managed");
+    assert_eq!(result["analysis"]["version"], version);
+    assert_eq!(result["revision"], 1);
     fixture.stop().await;
 }

@@ -27,9 +27,10 @@ import { AttachedReferences } from "./attached-references";
 import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
 import { openWikiEntry } from "@/features/wiki";
-import { AgentMarkdownBody, useAgentMarkdown } from "./agent-markdown";
+import { AgentMediaContext, AgentRichMarkdown, type AgentMediaContextValue } from "./agent-markdown";
 import { IntelligentResponse } from "./intelligent-response";
-import type { ChatItem } from "@/types";
+import { webApiPath } from "@/gateway";
+import type { ChatImageRef, ChatItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -58,6 +59,8 @@ import { TranscriptRail } from "./rail/message-rail";
 import { WorkContainer, getToolCallIcon, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
 import { computeTurnDiffs, type TurnDiffSummary } from "./turn-diff";
 import { TurnDiffCard } from "./turn-diff-card";
+import { buildMediaKey, computeTurnMedia, type TurnMediaSummary } from "./turn-media";
+import { TurnImageLightbox, TurnMediaStrip } from "./turn-media-strip";
 
 /** Sliding-window transcript rendering: paginate rendered blocks so a work
  *  group uses one slot and stays intact across page boundaries. */
@@ -121,12 +124,23 @@ export function TranscriptSkeleton() {
  *  last frame while streaming, so the message never blanks mid-update).
  *  While streaming, the cursor rides the tail of the last rendered block
  *  (`.md-streaming > :last-child::after`) instead of a detached span. */
-export function AssistantMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
-  const html = useAgentMarkdown(text, streaming);
-  return <AgentMarkdownBody
-    html={html}
-    className={`md min-w-0 max-w-full [overflow-wrap:anywhere]${streaming && html ? " md-streaming" : ""}`}
-  />;
+export function AssistantMarkdown({
+  text,
+  streaming,
+  turnId,
+}: {
+  text: string;
+  streaming: boolean;
+  turnId?: string;
+}) {
+  return (
+    <AgentRichMarkdown
+      text={text}
+      streaming={streaming}
+      turnId={turnId}
+      className="md min-w-0 max-w-full [overflow-wrap:anywhere]"
+    />
+  );
 }
 
 export type TranscriptRewind = {
@@ -455,7 +469,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
           {message.usage && <span className="truncate">{message.usage}</span>}
         </div>
         {replacement === null
-          ? <IntelligentResponse text={message.text} streaming={generating} fallback={<AssistantMarkdown text={message.text} streaming={generating} />} />
+          ? <IntelligentResponse text={message.text} streaming={generating} turnId={message.turnId} fallback={<AssistantMarkdown text={message.text} streaming={generating} turnId={message.turnId} />} />
           : <pre className="whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 text-xs">
             {replacement || t("context:assistant.delete")}
           </pre>}
@@ -593,6 +607,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
     );
   }
 
+  if (!message.text && message.images?.length) return null;
   return <div className="text-center text-[11px] text-muted-foreground">{message.text}</div>;
 });
 
@@ -642,6 +657,10 @@ export type TranscriptAreaProps = {
   trailing?: ReactNode;
   /** Per-turn changed-file summaries keyed by each turn's anchor message ID. */
   turnDiffs?: ReadonlyMap<number, TurnDiffSummary>;
+  /** Per-turn surfaced media summaries keyed by each turn's anchor message ID. */
+  turnMedia?: ReadonlyMap<number, TurnMediaSummary>;
+  /** Open the unified Turn Lightbox on a selected image. */
+  onSelectMedia?: (images: ChatImageRef[], index: number) => void;
   /** Per-card open overrides for TurnDiffCard, keyed by turnKey. */
   expandedTurnDiffs?: Record<string, boolean>;
   /** Toggle a specific TurnDiffCard open or collapsed. */
@@ -687,6 +706,8 @@ export function TranscriptArea({
   workingLabel,
   trailing,
   turnDiffs,
+  turnMedia,
+  onSelectMedia,
   expandedTurnDiffs,
   onToggleTurnDiff,
   workspaceRoot,
@@ -744,6 +765,18 @@ export function TranscriptArea({
             />
           );
         };
+        const renderTurnMediaStrip = (media: TurnMediaSummary) => {
+          if (display.hide_turn_images || !onSelectMedia) return null;
+          if (media.surfacedImages.length === 0 && media.viewedImages.length === 0) return null;
+          return (
+            <TurnMediaStrip
+              key={`media:${media.turnKey}`}
+              summary={media}
+              onSelectImage={onSelectMedia}
+              onOpenFile={onOpenChangedFile}
+            />
+          );
+        };
         const renderItem = (message: ChatItem) => (
           <MessageItem
             key={message.id}
@@ -764,11 +797,13 @@ export function TranscriptArea({
         );
         if (!("trace" in block)) {
           const turnDiff = display.hide_turn_diffs ? undefined : turnDiffs?.get(block.message.id);
-          if (!turnDiff) return renderItem(block.message);
+          const media = turnMedia?.get(block.message.id);
+          if (!turnDiff && !media) return renderItem(block.message);
           return (
             <Fragment key={block.message.id}>
               {renderItem(block.message)}
-              {renderTurnDiffCard(turnDiff)}
+              {media && renderTurnMediaStrip(media)}
+              {turnDiff && renderTurnDiffCard(turnDiff)}
             </Fragment>
           );
         }
@@ -779,14 +814,21 @@ export function TranscriptArea({
               .map((item) => turnDiffs.get(item.id))
               .filter((diff): diff is TurnDiffSummary => diff !== undefined)
             : [];
+        const traceTurnMedia =
+          turnMedia && turnMedia.size > 0
+            ? block.trace
+              .map((item) => turnMedia.get(item.id))
+              .filter((m): m is TurnMediaSummary => m !== undefined)
+            : [];
         const hasTools = block.trace.some((item) => item.role === "tool");
         if (!hasTools) {
           // Pure thinking steps without tool calls stay inline as a Trace.
           const traceEl = <Trace key={first.id}>{block.trace.map(renderItem)}</Trace>;
-          if (traceTurnDiffs.length === 0) return traceEl;
+          if (traceTurnDiffs.length === 0 && traceTurnMedia.length === 0) return traceEl;
           return (
             <Fragment key={first.id}>
               {traceEl}
+              {traceTurnMedia.map(renderTurnMediaStrip)}
               {traceTurnDiffs.map(renderTurnDiffCard)}
             </Fragment>
           );
@@ -811,10 +853,11 @@ export function TranscriptArea({
             <Trace>{block.trace.map(renderItem)}</Trace>
           </WorkContainer>
         );
-        if (traceTurnDiffs.length === 0) return workEl;
+        if (traceTurnDiffs.length === 0 && traceTurnMedia.length === 0) return workEl;
         return (
           <Fragment key={first.id}>
             {workEl}
+            {traceTurnMedia.map(renderTurnMediaStrip)}
             {traceTurnDiffs.map(renderTurnDiffCard)}
           </Fragment>
         );
@@ -893,6 +936,7 @@ export function AgentTranscript({
   contentClassName,
   workingLabel,
   trailing,
+  sessionId,
   workspaceRoot,
   onOpenChangedFile,
 }: {
@@ -917,6 +961,7 @@ export function AgentTranscript({
   contentClassName?: string;
   workingLabel?: string;
   trailing?: ReactNode;
+  sessionId?: string;
   workspaceRoot?: string | null;
   onOpenChangedFile?: (path: string) => void;
 }) {
@@ -1070,6 +1115,112 @@ export function AgentTranscript({
     () => (display.hide_turn_diffs ? undefined : computeTurnDiffs(messages, workspaceRoot)),
     [display.hide_turn_diffs, messages, workspaceRoot],
   );
+  const restrictImagesToWorkspace = Boolean(display.restrict_images_to_workspace);
+  const resolveSessionImageApiPath = useCallback(
+    (rawPath: string, version?: string): string | null => {
+      if (!sessionId || !rawPath.trim()) return null;
+      const params = new URLSearchParams({ path: rawPath.trim() });
+      const effectiveVersion = restrictImagesToWorkspace
+        ? `${version ?? ""}:ws`
+        : version;
+      if (effectiveVersion) params.set("v", effectiveVersion);
+      return `/acp/sessions/${encodeURIComponent(sessionId)}/image?${params.toString()}`;
+    },
+    [sessionId, restrictImagesToWorkspace],
+  );
+  const resolveSessionImageUrl = useCallback(
+    (rawPath: string, version?: string): string | null => {
+      const apiPath = resolveSessionImageApiPath(rawPath, version);
+      return apiPath ? webApiPath(apiPath) : null;
+    },
+    [resolveSessionImageApiPath],
+  );
+  const enableLocalMarkdownImages = !display.disable_markdown_local_images;
+  const autoPreviewImageLinks = !display.disable_image_link_previews;
+  const enableInlineVisuals = !display.disable_inline_visuals;
+  const turnMedia = useMemo(
+    () =>
+      computeTurnMedia(messages, {
+        workspaceRoot: workspaceRoot ?? undefined,
+        resolveLocalImageSrc: resolveSessionImageApiPath,
+        includeWorkspaceDiskImages: !display.hide_workspace_disk_images,
+        includeViewedImages: !display.hide_viewed_images,
+        enableLocalMarkdownImages,
+        autoPreviewImageLinks,
+      }),
+    [
+      messages,
+      workspaceRoot,
+      resolveSessionImageApiPath,
+      display.hide_workspace_disk_images,
+      display.hide_viewed_images,
+      enableLocalMarkdownImages,
+      autoPreviewImageLinks,
+    ],
+  );
+  const [lightbox, setLightbox] = useState<{ images: ChatImageRef[]; index: number } | null>(null);
+  const handleSelectMedia = useCallback((images: ChatImageRef[], index: number) => {
+    if (images.length === 0) return;
+    setLightbox({ images, index });
+  }, []);
+  const handleOpenInlineImage = useCallback<NonNullable<AgentMediaContextValue["onOpenImage"]>>(
+    (target) => {
+      const key = buildMediaKey(
+        { path: target.path, src: target.src },
+        workspaceRoot ?? undefined,
+      );
+      if (target.turnId) {
+        for (const summary of turnMedia.values()) {
+          if (summary.turnKey !== target.turnId) continue;
+          const idx = summary.allTurnImages.findIndex((img) => img.key === key);
+          if (idx >= 0) {
+            setLightbox({ images: summary.allTurnImages, index: idx });
+            return;
+          }
+        }
+      }
+      for (const summary of turnMedia.values()) {
+        const idx = summary.allTurnImages.findIndex((img) => img.key === key);
+        if (idx >= 0) {
+          setLightbox({ images: summary.allTurnImages, index: idx });
+          return;
+        }
+      }
+      setLightbox({
+        images: [
+          {
+            key: key || `url:${target.src}`,
+            src: target.src,
+            path: target.path,
+            alt: target.alt,
+            origin: "markdown",
+          },
+        ],
+        index: 0,
+      });
+    },
+    [turnMedia, workspaceRoot],
+  );
+  const mediaContext = useMemo<AgentMediaContextValue>(
+    () => ({
+      sessionId,
+      resolveImageUrl: resolveSessionImageUrl,
+      enableLocalImages: enableLocalMarkdownImages,
+      enableImageLinkPreviews: autoPreviewImageLinks,
+      enableInlineVisuals,
+      onOpenImage: handleOpenInlineImage,
+      onOpenFile: onOpenChangedFile,
+    }),
+    [
+      sessionId,
+      resolveSessionImageUrl,
+      enableLocalMarkdownImages,
+      autoPreviewImageLinks,
+      enableInlineVisuals,
+      handleOpenInlineImage,
+      onOpenChangedFile,
+    ],
+  );
   const rail = useRailItems(messages);
   /** Mounts a message the window left out, with a little context above it. */
   const revealMessage = useCallback((id: number) => {
@@ -1084,47 +1235,62 @@ export function AgentTranscript({
 
   return (
     <div ref={containerRef} className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      <AgentFileLinks.Provider value={resolveFileLink}>
-        <TranscriptArea
-          historyLoading={historyLoading}
-          hiddenCount={windowStart}
-          blocks={blocks}
-          streamingId={streaming?.id ?? null}
-          backgroundWaitLabel={backgroundWaitLabel}
-          agentWorking={!backgroundWaitLabel && isAgentWorkingStatus(running)}
-          awaitingInput={running.includes("waiting")}
-          display={display}
-          expanded={expanded}
-          onToggle={toggleExpand}
-          expandedWork={expandedWork}
-          onToggleWork={toggleWork}
-          onCopy={copyMessage}
-          onBranch={onBranch}
-          onFork={onFork}
-          rewind={rewind}
-          renderHandOff={renderHandOff}
-          onOpenForkSource={onOpenForkSource}
-          onOpenSkill={onOpenSkill}
-          empty={!messages.length && !streaming}
-          emptyMessage={emptyMessage}
-          loadEarlier={loadEarlier}
-          atBottom={atBottom}
-          onScrollToBottom={scrollToBottom}
-          setViewport={setTranscriptViewport}
-          rail={autoHeight ? undefined : rail}
-          onReveal={autoHeight ? undefined : revealMessage}
-          autoHeight={autoHeight}
-          viewportClassName={viewportClassName}
-          contentClassName={contentClassName}
-          workingLabel={workingLabel}
-          trailing={trailing}
-          turnDiffs={turnDiffs}
-          expandedTurnDiffs={expandedTurnDiffs}
-          onToggleTurnDiff={toggleTurnDiff}
-          workspaceRoot={workspaceRoot}
-          onOpenChangedFile={onOpenChangedFile}
-        />
-      </AgentFileLinks.Provider>
+      <AgentMediaContext.Provider value={mediaContext}>
+        <AgentFileLinks.Provider value={resolveFileLink}>
+          <TranscriptArea
+            historyLoading={historyLoading}
+            hiddenCount={windowStart}
+            blocks={blocks}
+            streamingId={streaming?.id ?? null}
+            backgroundWaitLabel={backgroundWaitLabel}
+            agentWorking={!backgroundWaitLabel && isAgentWorkingStatus(running)}
+            awaitingInput={running.includes("waiting")}
+            display={display}
+            expanded={expanded}
+            onToggle={toggleExpand}
+            expandedWork={expandedWork}
+            onToggleWork={toggleWork}
+            onCopy={copyMessage}
+            onBranch={onBranch}
+            onFork={onFork}
+            rewind={rewind}
+            renderHandOff={renderHandOff}
+            onOpenForkSource={onOpenForkSource}
+            onOpenSkill={onOpenSkill}
+            empty={!messages.length && !streaming}
+            emptyMessage={emptyMessage}
+            loadEarlier={loadEarlier}
+            atBottom={atBottom}
+            onScrollToBottom={scrollToBottom}
+            setViewport={setTranscriptViewport}
+            rail={autoHeight ? undefined : rail}
+            onReveal={autoHeight ? undefined : revealMessage}
+            autoHeight={autoHeight}
+            viewportClassName={viewportClassName}
+            contentClassName={contentClassName}
+            workingLabel={workingLabel}
+            trailing={trailing}
+            turnDiffs={turnDiffs}
+            turnMedia={turnMedia}
+            onSelectMedia={handleSelectMedia}
+            expandedTurnDiffs={expandedTurnDiffs}
+            onToggleTurnDiff={toggleTurnDiff}
+            workspaceRoot={workspaceRoot}
+            onOpenChangedFile={onOpenChangedFile}
+          />
+          {lightbox && (
+            <TurnImageLightbox
+              images={lightbox.images}
+              index={lightbox.index}
+              onIndexChange={(next) =>
+                setLightbox((prev) => (prev ? { ...prev, index: next } : null))
+              }
+              onClose={() => setLightbox(null)}
+              onOpenFile={onOpenChangedFile}
+            />
+          )}
+        </AgentFileLinks.Provider>
+      </AgentMediaContext.Provider>
     </div>
   );
 }

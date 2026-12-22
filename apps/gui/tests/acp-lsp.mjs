@@ -33,7 +33,30 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  let installation;
+  await page.route("**/lsp/server*", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST") {
+      installation = route.request().postDataJSON();
+    } else if (url.searchParams.get("path") !== "src/main.rs") {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({ json: {
+      analysis: {
+        server: "rust-analyzer", installed: Boolean(installation),
+        source: installation ? "managed" : null, version: installation?.version ?? null,
+      },
+      revision: installation ? 1 : 0, selected: installation?.version ?? null,
+      previous: null, releases: ["2026-12-21"],
+    } });
+  });
   const source = await openFile(page, "src/main.rs");
+  await source.getByRole("button", { name: "Install rust-analyzer", exact: true }).click();
+  await source.getByRole("button", { name: "Manage rust-analyzer", exact: true }).click();
+  await page.getByText("Autonomics managed · 2026-12-21").waitFor();
+  assert.deepEqual(installation, { path: "src/main.rs", revision: 0, version: "2026-12-21" });
+  await page.keyboard.press("Escape");
   const line = source.locator(".view-line").filter({ hasText: "double" });
   const selectSymbol = async () => {
     await line.click();

@@ -328,6 +328,9 @@
     "collapseToolResults": "Collapse tool results",
     "showTurnDiffs": "Show changed files",
     "collapseTurnDiffs": "Collapse changed files",
+    "showTurnImages": "Show turn images",
+    "autoPreviewImageLinks": "Auto-preview image links",
+    "renderInlineVisuals": "Render inline visuals",
     "actions": "Actions",
     "copy": "Copy",
     "refresh": "Refresh"
@@ -402,5 +405,24 @@
     "onGroup": "Group {{group}} · {{model}}",
     "groupTitle": "Group {{group}}, currently on {{model}}. {{reason}}",
     "switched": "Switched member: {{reason}}"
+  },
+  "media": {
+    "originGenerated": "Generated",
+    "originToolOutput": "Tool output",
+    "originWorkspaceCreated": "Output file",
+    "originMarkdown": "Inline",
+    "originViewed": "Viewed",
+    "inspectImage": "Inspect image",
+    "openFile": "Open file",
+    "previous": "Previous",
+    "next": "Next",
+    "viewedImagesCount_one": "Viewed {{count}} image",
+    "viewedImagesCount_other": "Viewed {{count}} images",
+    "loadingVisual": "Loading visual…",
+    "visualUnavailable": "Visualization unavailable",
+    "reloadVisual": "Reload visual",
+    "openVisualSource": "Open source file",
+    "retry": "Retry",
+    "visualDisabled": "Inline visual hidden: {{title}}"
   }
 }

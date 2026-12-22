@@ -2,8 +2,10 @@
 
 use axum::Json;
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::Response;
 use axum::routing::{get, patch, post, put};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +51,12 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/acp/sessions/{id}/events/{seq}/images/{index}",
             get(get_prompt_image),
         )
+        .route(
+            "/acp/sessions/{id}/media/{media_id}",
+            get(get_session_media),
+        )
+        .route("/acp/sessions/{id}/image", get(get_session_image))
+        .route("/acp/sessions/{id}/visual/{file}", get(get_session_visual))
         .route(
             "/acp/sessions/{id}/queue/reorder",
             put(reorder_queued_prompts),
@@ -156,6 +164,110 @@ async fn get_prompt_image(
         ],
         bytes,
     ))
+}
+
+#[derive(Debug, Deserialize)]
+struct SessionImageQuery {
+    path: String,
+}
+
+fn build_image_response(
+    mime: &str,
+    bytes: Vec<u8>,
+    cache_control: &str,
+    etag: Option<&str>,
+) -> GatewayResult<Response> {
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, cache_control)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if let Some(tag) = etag {
+        builder = builder.header(header::ETAG, tag);
+    }
+    if mime.eq_ignore_ascii_case("image/svg+xml") {
+        builder = builder.header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        );
+    }
+    builder
+        .body(Body::from(bytes))
+        .map_err(|err| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))
+}
+
+async fn get_session_media(
+    State(state): State<GatewayState>,
+    Path((id, media_id)): Path<(String, String)>,
+) -> GatewayResult<Response> {
+    let (mime, bytes) = state
+        .acp
+        .session_media(&id, &media_id)
+        .await
+        .map_err(map_err)?
+        .ok_or_else(|| {
+            GatewayError::Status(StatusCode::NOT_FOUND, "Session media not found".into())
+        })?;
+    let etag = format!("\"{media_id}\"");
+    build_image_response(
+        &mime,
+        bytes,
+        "private, max-age=31536000, immutable",
+        Some(&etag),
+    )
+}
+
+async fn get_session_image(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<SessionImageQuery>,
+    headers: HeaderMap,
+) -> GatewayResult<Response> {
+    let restrict = super::settings::display_settings(&state).restrict_images_to_workspace;
+    let payload = state
+        .acp
+        .read_session_image_with_policy(&id, &query.path, restrict)
+        .await
+        .map_err(map_err)?;
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|tag| tag.trim() == payload.etag)
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &payload.etag)
+            .header(header::CACHE_CONTROL, "private, no-cache")
+            .body(Body::empty())
+            .map_err(|err| {
+                GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+            });
+    }
+    build_image_response(
+        &payload.mime_type,
+        payload.bytes,
+        "private, no-cache",
+        Some(&payload.etag),
+    )
+}
+
+async fn get_session_visual(
+    State(state): State<GatewayState>,
+    Path((id, file)): Path<(String, String)>,
+) -> GatewayResult<Json<acp::ResolvedSessionVisual>> {
+    let display = super::settings::display_settings(&state);
+    if display.disable_inline_visuals {
+        return Err(GatewayError::Status(
+            StatusCode::FORBIDDEN,
+            "Inline HTML visuals are disabled in display settings".into(),
+        ));
+    }
+    let visual = state
+        .acp
+        .read_session_visual_with_policy(&id, &file, display.restrict_images_to_workspace)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(visual))
 }
 
 #[utoipa::path(

@@ -147,6 +147,23 @@ CREATE TABLE IF NOT EXISTS acp_prompt_images (
     PRIMARY KEY (session_id, event_seq, attachment_index)
 );
 
+CREATE TABLE IF NOT EXISTS acp_session_media (
+    session_id TEXT NOT NULL,
+    media_id TEXT NOT NULL,
+    event_seq INTEGER NOT NULL,
+    turn_id TEXT,
+    mime_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    data BLOB NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, media_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_acp_session_media_seq
+    ON acp_session_media(session_id, event_seq);
+
 -- The host's MCP server list. Saved header values and sign-ins never live
 -- here: `credential_id` names a sealed entry in the vault.
 CREATE TABLE IF NOT EXISTS acp_mcp_servers (
@@ -970,6 +987,13 @@ impl AcpStorage {
                  WHERE session_id = ?2 AND event_seq <= ?3",
                 (row.id.as_str(), source.as_str(), row.forked_from_event_seq.unwrap_or(0)),
             ).await.map_err(storage_err)?;
+            conn.execute(
+                "INSERT OR IGNORE INTO acp_session_media
+                 SELECT ?1, media_id, event_seq, turn_id, mime_type, byte_size, width, height, data, created_at
+                 FROM acp_session_media
+                 WHERE session_id = ?2 AND event_seq <= ?3",
+                (row.id.as_str(), source.as_str(), row.forked_from_event_seq.unwrap_or(0)),
+            ).await.map_err(storage_err)?;
         }
         Ok(())
         }.await;
@@ -1138,6 +1162,12 @@ impl AcpStorage {
         let result: Result<()> = async {
             conn.execute(
                 "DELETE FROM acp_prompt_images WHERE session_id = ?1 AND event_seq >= ?2",
+                (id, target_seq),
+            )
+            .await
+            .map_err(storage_err)?;
+            conn.execute(
+                "DELETE FROM acp_session_media WHERE session_id = ?1 AND event_seq >= ?2",
                 (id, target_seq),
             )
             .await
@@ -1490,6 +1520,9 @@ impl AcpStorage {
             .await
             .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_prompt_images WHERE session_id = ?1", [id])
+                .await
+                .map_err(storage_err)?;
+            conn.execute("DELETE FROM acp_session_media WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_skill_mutes WHERE session_id = ?1", [id])
@@ -2115,6 +2148,71 @@ impl AcpStorage {
         match row.get_value(1).map_err(storage_err)? {
             SqlValue::Blob(bytes) => Ok(Some((mime, bytes))),
             _ => Err(AcpError::Storage("Invalid prompt image".into())),
+        }
+    }
+
+    pub(crate) async fn store_session_media(
+        &self,
+        session_id: &str,
+        event_seq: i64,
+        turn_id: Option<&str>,
+        items: &[crate::media::ExtractedSessionMedia],
+    ) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let now = now_ms();
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ()).await.map_err(storage_err)?;
+        let result: Result<()> = async {
+            for item in items {
+                conn.execute(
+                    "INSERT OR IGNORE INTO acp_session_media
+                     (session_id, media_id, event_seq, turn_id, mime_type, byte_size, width, height, data, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    (
+                        session_id,
+                        item.media_id.as_str(),
+                        event_seq,
+                        turn_id,
+                        item.mime_type.as_str(),
+                        item.byte_size as i64,
+                        item.width.map(i64::from),
+                        item.height.map(i64::from),
+                        SqlValue::Blob(item.data.clone()),
+                        now,
+                    ),
+                )
+                .await
+                .map_err(storage_err)?;
+            }
+            Ok(())
+        }
+        .await;
+        finish_transaction(&conn, result).await
+    }
+
+    pub(crate) async fn session_media(
+        &self,
+        session_id: &str,
+        media_id: &str,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT mime_type, data FROM acp_session_media
+                 WHERE session_id = ?1 AND media_id = ?2",
+                (session_id, media_id),
+            )
+            .await
+            .map_err(storage_err)?;
+        let Some(row) = rows.next().await.map_err(storage_err)? else {
+            return Ok(None);
+        };
+        let mime = col_text(&row, 0)?;
+        match row.get_value(1).map_err(storage_err)? {
+            SqlValue::Blob(bytes) => Ok(Some((mime, bytes))),
+            _ => Err(AcpError::Storage("Invalid session media".into())),
         }
     }
 

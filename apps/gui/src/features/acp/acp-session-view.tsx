@@ -852,6 +852,7 @@ export function AcpSessionBody({
       {skillHistoryOpen && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} latestEvent={latestSkillEvent}
         onClose={() => setSkillHistoryOpen(false)} />}
       <AgentTranscript
+        sessionId={detail.id}
         onOpenSkill={openSkill}
         messages={transcript.messages}
         historyLoading={false}

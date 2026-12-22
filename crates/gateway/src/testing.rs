@@ -125,12 +125,21 @@ async fn start_gateway(
         initial_mcp_config,
         "test",
     );
-    let lsp = Arc::new(match lsp_catalog {
+    let service = match lsp_catalog {
         Some(catalog) => {
             autonomics_lsp::LspService::from_catalog(catalog, shutdown.child_token()).unwrap()
         }
         None => autonomics_lsp::LspService::new(shutdown.child_token()),
-    });
+    };
+    let lsp_installs = Arc::new(
+        crate::server::workspace_lsp::install::LanguageServerInstalls::new(
+            config.data_dir.join("language-servers"),
+            acp_manager.clone(),
+        ),
+    );
+    let installs = lsp_installs.clone();
+    let lsp =
+        Arc::new(service.with_program_resolver(Arc::new(move |server| installs.resolve(server))));
     acp_manager
         .relay()
         .register_builtin(
@@ -159,6 +168,7 @@ async fn start_gateway(
         ),
         mcp: mcp_server,
         lsp: lsp.clone(),
+        lsp_installs,
         infra: infra.clone(),
         config: config_store,
         embedding_defaults: config.embedding.clone(),

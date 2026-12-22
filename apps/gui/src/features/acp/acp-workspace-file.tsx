@@ -26,7 +26,7 @@ import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
 import { openAcpWorkspaceFile, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 import { useAcpWorkspaces } from "./acp-workspace-store";
-import type { DiagnosticStatus } from "@/features/lsp";
+import { LanguageServerControl, type DiagnosticStatus } from "@/features/lsp";
 
 const loadMonacoTextEditor = () => import("@/components/editor/monaco-text-editor");
 const MonacoTextEditor = lazy(() => loadMonacoTextEditor().then(module => ({ default: module.MonacoTextEditor })));
@@ -122,6 +122,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
   }), [workspaceId, path]);
   const [original, setOriginal] = useState("");
   const [savedText, setSavedText] = useState("");
+  const [serverRevision, setServerRevision] = useState(0);
   const [diagnostics, setDiagnostics] = useState<{ text: string; status: DiagnosticStatus } | null>(null);
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
@@ -229,6 +230,10 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
       <h2 className={`truncate font-mono text-sm ${controls ? "min-w-20 flex-1" : "min-w-0"}`} title={path}>{path}</h2>
       {controls}
       <div className="flex shrink-0 items-center gap-2">
+        {lspEnabled && loaded?.supportsDefinition && (
+          <LanguageServerControl key={fileKey} workspaceId={workspaceId} path={path} visible={visible}
+            onChange={() => setServerRevision((revision) => revision + 1)} />
+        )}
         {diagnosticLabel && (
           <span data-testid="workspace-diagnostics-status" role="status" className="text-xs text-muted-foreground" title={diagnosticStatus?.error}>
             {diagnosticLabel}{diagnosticStatus?.source === "draft" && ` · ${t("workspace.lspDraft")}`}{diagnosticStatus?.version === "unversioned" && ` · ${t("workspace.lspUnversioned")}`}
@@ -284,6 +289,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
               savedText,
               saving,
               visible,
+              serverRevision,
               preview: async (path, signal) => {
                 const result = await fetchAcpWorkspaceFileBytes(workspaceId, path, ACP_PREVIEW_TEXT_LIMIT, signal);
                 return result.tooLarge ? undefined : editableText(result.bytes)?.text;

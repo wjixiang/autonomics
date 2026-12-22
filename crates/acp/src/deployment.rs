@@ -1,7 +1,7 @@
-//! Install catalog-provided native harnesses into private version directories.
+//! Verify and install release artifacts into private version directories.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -19,11 +19,12 @@ const MAX_EXPANDED: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_MEMBERS: usize = 30_000;
 
 #[derive(Debug, Clone)]
-pub(crate) struct BinaryArtifact {
+pub struct BinaryArtifact {
     url: Url,
     digest: String,
     executable: PathBuf,
     node_layout: bool,
+    gzip_binary: bool,
 }
 
 impl BinaryArtifact {
@@ -33,7 +34,7 @@ impl BinaryArtifact {
         Self::new(url, digest, executable, false)
     }
 
-    pub(crate) fn new(url: Url, digest: &str, executable: &str, node_layout: bool) -> Option<Self> {
+    pub fn new(url: Url, digest: &str, executable: &str, node_layout: bool) -> Option<Self> {
         let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
         let executable = relative_path(&executable.replace('\\', "/")).ok()?;
         if executable.as_os_str().is_empty()
@@ -48,6 +49,7 @@ impl BinaryArtifact {
             digest: digest.to_ascii_lowercase(),
             executable,
             node_layout,
+            gzip_binary: false,
         })
     }
 
@@ -55,7 +57,12 @@ impl BinaryArtifact {
         &self.digest
     }
 
-    pub(crate) async fn install(&self, state: &Path, id: &str, version: &str) -> Result<PathBuf> {
+    pub fn gzip_binary(mut self) -> Self {
+        self.gzip_binary = true;
+        self
+    }
+
+    pub async fn install(&self, state: &Path, id: &str, version: &str) -> Result<PathBuf> {
         if ![id, version].into_iter().all(is_label) {
             return Err(AcpError::InvalidConfig(
                 "invalid registry release identity".into(),
@@ -86,7 +93,21 @@ impl BinaryArtifact {
                 .as_os_str()
                 .to_owned()
         });
+        let gzip_binary = self.gzip_binary;
         tokio::task::spawn_blocking(move || {
+            if gzip_binary {
+                fs::create_dir_all(
+                    extracted_executable
+                        .parent()
+                        .ok_or_else(|| io::Error::other("missing executable directory"))?,
+                )?;
+                let mut stream = GzDecoder::new(File::open(archive)?).take(MAX_EXPANDED + 1);
+                let mut output = File::create(&extracted_executable)?;
+                if io::copy(&mut stream, &mut output)? > MAX_EXPANDED {
+                    return Err(io::Error::other("expanded binary exceeds the limit"));
+                }
+                return Ok(());
+            }
             unpack(
                 &archive,
                 &payload_to_extract,
@@ -318,6 +339,17 @@ fn write_member(
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600 | (_mode & 0o100)))?;
     }
+    Ok(())
+}
+
+/// Persist an installed version selection without exposing a partial file.
+pub fn write_selection<T: serde::Serialize>(root: &Path, value: &T) -> io::Result<()> {
+    fs::create_dir_all(root)?;
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(file.as_file_mut(), value)?;
+    file.as_file_mut().flush()?;
+    file.as_file().sync_all()?;
+    file.persist(root.join("selection.json"))?;
     Ok(())
 }
 

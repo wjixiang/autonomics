@@ -113,6 +113,20 @@ pub struct DisplaySettings {
     pub hide_turn_diffs: bool,
     #[serde(default)]
     pub collapse_turn_diffs: bool,
+    #[serde(default)]
+    pub hide_turn_images: bool,
+    #[serde(default)]
+    pub hide_workspace_disk_images: bool,
+    #[serde(default)]
+    pub hide_viewed_images: bool,
+    #[serde(default)]
+    pub disable_markdown_local_images: bool,
+    #[serde(default)]
+    pub disable_image_link_previews: bool,
+    #[serde(default)]
+    pub disable_inline_visuals: bool,
+    #[serde(default)]
+    pub restrict_images_to_workspace: bool,
     /// Chat-only transcript view: non-dialogue lines dropped entirely.
     pub chat_only: bool,
 }

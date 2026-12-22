@@ -7,8 +7,9 @@ mod query;
 mod session;
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use local_fs::workspace::WorkspaceFiles;
@@ -125,6 +126,26 @@ impl LspError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramSource {
+    Configured,
+    Managed,
+    Bundled,
+    System,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub prefix_args: Vec<OsString>,
+    pub source: ProgramSource,
+    pub version: Option<String>,
+}
+
+pub type ProgramResolver = dyn Fn(&str) -> Option<Launch> + Send + Sync;
+
 #[derive(Deserialize)]
 struct Catalog {
     servers: Vec<ServerConfig>,
@@ -137,6 +158,8 @@ struct ServerConfig {
     extensions: Vec<String>,
     roots: Vec<String>,
     command: String,
+    #[serde(default)]
+    workspace_root_fallback: bool,
     #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
@@ -154,7 +177,7 @@ struct SessionKey {
 #[derive(Default)]
 struct Sessions {
     live: HashMap<SessionKey, Session>,
-    starts: HashMap<SessionKey, Vec<Instant>>,
+    starts: HashMap<(SessionKey, Launch), Vec<Instant>>,
     workspaces: HashMap<String, CancellationToken>,
 }
 
@@ -164,6 +187,7 @@ pub struct LspService {
     catalog: Catalog,
     sessions: Mutex<Sessions>,
     shutdown: CancellationToken,
+    resolver: Option<Arc<ProgramResolver>>,
 }
 
 impl LspService {
@@ -178,7 +202,61 @@ impl LspService {
             catalog: toml::from_str(toml)?,
             sessions: Mutex::default(),
             shutdown,
+            resolver: None,
         })
+    }
+
+    pub fn with_program_resolver(mut self, resolver: Arc<ProgramResolver>) -> Self {
+        self.resolver = Some(resolver);
+        self
+    }
+
+    pub fn refresh_program(&self, server_id: &str) {
+        let Some(server) = self
+            .catalog
+            .servers
+            .iter()
+            .find(|server| server.id == server_id)
+        else {
+            return;
+        };
+        let mut sessions = self.sessions.lock().unwrap();
+        let launch = self.program(server);
+        sessions.live.retain(|key, session| {
+            if key.server_id != server_id || launch.as_ref() == Some(session.launch()) {
+                return true;
+            }
+            session.stop();
+            false
+        });
+    }
+
+    /// Check the initialize handshake in an empty directory before selecting a release.
+    pub async fn probe(
+        &self,
+        server_id: &str,
+        launch: &Launch,
+        root: &Path,
+        scope: &CancellationToken,
+    ) -> Result<(), LspError> {
+        let server = self
+            .catalog
+            .servers
+            .iter()
+            .find(|server| server.id == server_id)
+            .ok_or(LspError::UnsupportedLanguage)?;
+        let files = WorkspaceFiles::new(root, []).map_err(|_| LspError::InvalidPath)?;
+        let token = scope.child_token();
+        let _cancel_on_drop = token.clone().drop_guard();
+        let session = Session::spawn(root, launch.clone(), server.clone(), files, token, false)?;
+        let ready = session.wait_ready().await;
+        session.stop();
+        session.wait().await;
+        if ready {
+            Ok(())
+        } else {
+            Err(LspError::ServerUnavailable)
+        }
     }
 
     /// Release a workspace's active projects after it is disabled or removed.
@@ -189,7 +267,7 @@ impl LspService {
         }
         sessions
             .starts
-            .retain(|key, _| key.workspace_id != workspace_id);
+            .retain(|(key, _), _| key.workspace_id != workspace_id);
         sessions.live.retain(|key, session| {
             if key.workspace_id != workspace_id {
                 return true;
@@ -254,15 +332,16 @@ impl LspService {
         path: &str,
     ) -> Result<ServerStatus, LspError> {
         let (_, server, key) = self.resolve_project(workspace_id, files, path).await?;
+        let launch = self.program(server);
         let session = self
             .sessions
             .lock()
             .unwrap()
             .live
             .get(&key)
-            .filter(|session| !session.is_closed())
+            .filter(|session| !session.is_closed() && launch.as_ref() == Some(session.launch()))
             .cloned();
-        let installed = session.is_some() || program(server).is_some();
+        let installed = launch.is_some();
         let capabilities = session.as_ref().and_then(Session::capabilities).cloned();
         let state = match session {
             Some(_) if capabilities.is_none() => "starting",
@@ -276,6 +355,8 @@ impl LspService {
             language: server.language.clone(),
             server: server.id.clone(),
             installed,
+            source: launch.as_ref().map(|launch| launch.source),
+            version: launch.and_then(|launch| launch.version),
             capabilities,
         })
     }
@@ -387,7 +468,7 @@ impl LspService {
         {
             return Err(LspError::StaleRevision);
         }
-        if session.was_stopped() {
+        if session.was_stopped() || self.program(server).as_ref() != Some(session.launch()) {
             return Err(LspError::Cancelled);
         }
         if session.is_closed() {
@@ -454,7 +535,14 @@ impl LspService {
         let server = self
             .server_for_path(&path.absolute)
             .ok_or(LspError::UnsupportedLanguage)?;
-        let root = project_root(files.store().root(), &path.absolute, &server.roots).await?;
+        let workspace_root = files.store().root();
+        let root = match project_root(workspace_root, &path.absolute, &server.roots).await {
+            Ok(root) => root,
+            Err(LspError::ProjectNotFound) if server.workspace_root_fallback => {
+                workspace_root.to_path_buf()
+            }
+            Err(error) => return Err(error),
+        };
         let key = SessionKey {
             workspace_id: workspace_id.to_owned(),
             server_id: server.id.clone(),
@@ -476,8 +564,15 @@ impl LspService {
             return Err(LspError::Cancelled);
         }
         sessions.live.retain(|_, session| !session.is_closed());
+        let launch = self
+            .program(server)
+            .ok_or_else(|| LspError::ServerMissing(server.id.clone()))?;
         if let Some(session) = sessions.live.get(key) {
-            return Ok(session.clone());
+            if session.launch() == &launch {
+                return Ok(session.clone());
+            }
+            session.stop();
+            sessions.live.remove(key);
         }
         let private = key.view.is_some();
         if private
@@ -490,19 +585,21 @@ impl LspService {
         {
             return Err(LspError::ServerUnavailable);
         }
-        let program = program(server).ok_or_else(|| LspError::ServerMissing(server.id.clone()))?;
         sessions.starts.retain(|_, times| {
             times.retain(|time| time.elapsed() < Duration::from_secs(30));
             !times.is_empty()
         });
-        let starts = sessions.starts.entry(key.clone()).or_default();
+        let starts = sessions
+            .starts
+            .entry((key.clone(), launch.clone()))
+            .or_default();
         if starts.len() >= 3 {
             return Err(LspError::ServerUnavailable);
         }
         starts.push(Instant::now());
         let session = Session::spawn(
             &key.root,
-            &program,
+            launch,
             server.clone(),
             files.clone(),
             scope.child_token(),
@@ -511,13 +608,41 @@ impl LspService {
         sessions.live.insert(key.clone(), session.clone());
         Ok(session)
     }
-}
 
-// Resolve against the Gateway PATH before setting the child's directory.
-fn program(server: &ServerConfig) -> Option<PathBuf> {
-    which::which_all_global(&server.command)
-        .ok()?
-        .find(|path| path.is_absolute())
+    fn program(&self, server: &ServerConfig) -> Option<Launch> {
+        let key = format!(
+            "AUTONOMICS_LSP_{}_PATH",
+            server.id.replace('-', "_").to_ascii_uppercase()
+        );
+        if let Some(path) = std::env::var_os(key).map(PathBuf::from)
+            && path.is_absolute()
+            && path.is_file()
+        {
+            return Some(Launch {
+                program: path,
+                prefix_args: Vec::new(),
+                source: ProgramSource::Configured,
+                version: None,
+            });
+        }
+        if let Some(launch) = self
+            .resolver
+            .as_ref()
+            .and_then(|resolve| resolve(&server.id))
+        {
+            return Some(launch);
+        }
+        // Resolve against the Gateway PATH before setting the child's directory.
+        let program = which::which_all_global(&server.command)
+            .ok()?
+            .find(|path| path.is_absolute())?;
+        Some(Launch {
+            program,
+            prefix_args: Vec::new(),
+            source: ProgramSource::System,
+            version: None,
+        })
+    }
 }
 
 async fn project_root(root: &Path, file: &Path, markers: &[String]) -> Result<PathBuf, LspError> {

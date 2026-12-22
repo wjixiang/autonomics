@@ -174,7 +174,16 @@ pub async fn run_daemon(
         initial_mcp_config,
         GATEWAY_VERSION,
     );
-    let lsp = Arc::new(autonomics_lsp::LspService::new(shutdown.child_token()));
+    let service = autonomics_lsp::LspService::new(shutdown.child_token());
+    let lsp_installs = Arc::new(
+        crate::server::workspace_lsp::install::LanguageServerInstalls::new(
+            config.data_dir.join("language-servers"),
+            acp_manager.clone(),
+        ),
+    );
+    let installs = lsp_installs.clone();
+    let lsp =
+        Arc::new(service.with_program_resolver(Arc::new(move |server| installs.resolve(server))));
     acp_manager
         .relay()
         .register_builtin(
@@ -203,6 +212,7 @@ pub async fn run_daemon(
         acp_adapter_releases: Arc::default(),
         mcp: mcp_server,
         lsp: lsp.clone(),
+        lsp_installs,
         config: config_store,
         embedding_defaults: config.embedding.clone(),
         addr: addr_slot.clone(),

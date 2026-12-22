@@ -1,8 +1,10 @@
 # 工作区语言服务与 Agent 代码查询计划
 
-**状态**　P0–P2 已实现，适用于 Gateway 主机上的本地 Rust 工作区。桌面端、浏览器和已挂载内置 MCP 的普通 ACP 会话共用已保存视图。
+**状态**　P0–P3 已实现，适用于 Gateway 主机上的本地 Rust 和 Python 工作区。桌面端、浏览器和已挂载内置 MCP 的普通 ACP 会话共用已保存视图。
 
-在本地工作区设置的「语言服务」选择「编辑器」或「编辑器和智能体」。Gateway 从 PATH 查找 `rust-analyzer`。打开 Rust 文件后，F12 跳转定义，Shift+F12 查找引用，悬停查看签名和文档，Ctrl+Space 请求补全。编辑器按服务器能力启用功能。智能体获得授权后可调用下表中的七种 `code_intel` 查询。已连接的会话可能需要重新加载工具列表。
+在本地工作区设置的「语言服务」选择「编辑器」或「编辑器和智能体」。打开 Rust 或 Python 文件后，F12 跳转定义，Shift+F12 查找引用，悬停查看签名和文档，Ctrl+Space 请求补全。编辑器按服务器能力启用功能。智能体获得授权后可调用下表中的七种 `code_intel` 查询。已连接的会话可能需要重新加载工具列表。
+
+打开受支持的文件后，编辑器标题栏会显示语言服务器。缺少服务器时点击安装，Gateway 会下载清单中的默认版本、校验 SHA-256，并在空目录完成 LSP 握手后启用。已安装时打开服务器菜单可选择固定版本或恢复上一个托管版本。Python 使用 Pyright，没有 Node.js 时复用 ACP 的 Node 运行时安装器。Agent 的 `code_intel status` 只读地报告可用状态、来源和已知版本。
 
 同一窗口内，当前项目的所有未保存文件进入同一个私有语言服务器。即使查询的文件自己没有修改，悬停、补全、跳转和诊断也能使用同窗口其他文件的草稿。其他窗口和 Agent 继续使用各自的视图。最后一份草稿保存或放弃后，编辑器回到已保存视图。默认 Rust 配置启用 rust-analyzer 自己的文件监听，关闭构建脚本、过程宏和保存时检查。
 
@@ -127,8 +129,8 @@ Agent 批量查询限制并发，交互式悬停和补全优先。取消或超�
 
 - **GUI**　在 `/api/v1/acp/workspaces/{id}/lsp` 下提供文档同步、查询和状态接口，沿用工作区 HTTP 认证和 SSE 模式推送诊断及进度。已保存诊断沿用 SSE，私有查询通过 POST 发送每次请求的草稿快照。重连后以请求快照重新同步版本。以 [Monaco 模型](../../apps/gui/src/components/editor/monaco-text-editor.tsx) 绑定工作区、相对路径和窗口，跨文件跳转复用 [openAcpWorkspaceFile](../../apps/gui/src/features/acp/acp-workspace-file-opener.ts)。只读页面也支持悬停和导航。按服务器能力注册 Provider，避免与已有 TS/JS、JSON 等 worker 重复报错。
 - **语言目录**　内置 `languages.toml` 记录文件名或后缀、语言 ID、根标志、命令、参数和初始化选项。GUI 与无界面的 Agent 使用相同解析规则。用 Rust 和 Python 验证同一实现，之后可从审查过的上游配置生成列表。工作区文件不能指定任意启动命令。
-- **交付**　依次查找用户指定程序、应用托管版本、随包版本及系统 PATH。启动后用 LSP 握手确认可用。建议桌面包随附固定版本的 `rust-analyzer`，发布前验证各平台许可证、校验和及离线启动。完整 Rust 项目分析仍需项目工具链和依赖。Python 优先识别 `pyright-langserver --stdio`，缺失时提供一键安装固定版本 Pyright 及所需 Node 运行时。[Pyright 程序入口](https://github.com/microsoft/pyright/blob/main/packages/pyright/package.json)
-- **安装复用**　从 [ACP 部署](../../crates/acp/src/deployment.rs) 和 [RunnerManager](../../crates/acp/src/runners.rs) 提取通用的校验、暂存、版本切换与回滚逻辑。安装来源及版本由发布清单固定。并发安装合并，验证失败保留可用版本。缺少服务器时编辑器继续提供高亮，Agent 获得安装状态，查询本身不触发下载安装。
+- **交付**　按显式配置、托管版本、随包版本、系统 PATH 的顺序查找。显式配置由 Gateway 进程环境变量 `AUTONOMICS_LSP_RUST_ANALYZER_PATH` 或 `AUTONOMICS_LSP_PYRIGHT_PATH` 指定绝对路径。[版本清单](../../crates/gateway/language-server-releases.json) 固定安装来源、版本和 SHA-256。Linux x64、macOS ARM64、Windows x64 的桌面打包脚本从同一清单放入 rust-analyzer 和许可证，包内服务器可离线启动。Rust 项目分析仍使用项目工具链和依赖。
+- **安装复用**　沿用 [ACP 部署](../../crates/acp/src/deployment.rs) 的下载约束、校验、解包和原子写入，以及 [RunnerManager](../../crates/acp/src/runners.rs) 的 Node 运行时。托管版本保存在 Gateway 数据目录的 `language-servers` 下。并发安装同一版本合并，旧版本在下载或握手失败时继续提供服务。切换版本后重建受影响的进程，草稿按下一次请求的快照重放。编辑器查询与 Agent 查询不触发下载。
 
 ## 实施顺序和验收
 
@@ -139,6 +141,6 @@ Agent 批量查询限制并发，交互式悬停和补全优先。取消或超�
 | 3. 隔离和故障恢复 | 两个窗口编辑同一文件，另一个文件引用该符号。验证 Agent 只看到磁盘版本，保存后更新。覆盖拒绝直连、伪造工作区、越界链接、权限撤销、保存冲突、文件外部替换、崩溃重启和进程清理 |
 | 4. 开箱即用与发布 | 在 Linux x64、macOS ARM64 和 Windows x64 的干净环境验证发行包。Rust 离线启动，Python 验证已有安装及一键安装，断网和校验失败可恢复。添加第二种语言不增加专用 Rust 查询代码或前端 Provider |
 
-自动化测试使用假 stdio 服务器和假安装源，真实 `rust-analyzer`、Pyright 用于发布冒烟测试。新增 `crates/lsp/tests/`、`crates/gateway/tests/acp_lsp.rs` 和 `apps/gui/tests/acp-lsp.mjs`。前端在 `apps/gui/` 运行 `npm run build:gateway` 和 Playwright 用例。仓库根目录运行 `cargo test --locked -p autonomics-lsp -p acp -p gateway`、`cargo fmt --all --check`、`cargo clippy --workspace --locked -- -D warnings`。
+自动化测试使用假 stdio 服务器和假安装源，真实 `rust-analyzer`、Pyright 用于发布冒烟测试。安装、升级与回滚的 npm 在线测试可用 `cargo test --locked -p gateway --test acp_lsp installs_updates_and_restores_pinned_pyright -- --ignored` 运行。新增 `crates/lsp/tests/`、`crates/gateway/tests/acp_lsp.rs` 和 `apps/gui/tests/acp-lsp.mjs`。前端在 `apps/gui/` 运行 `npm run build:gateway` 和 Playwright 用例。仓库根目录运行 `cargo test --locked -p autonomics-lsp -p acp -p gateway`、`cargo fmt --all --check`、`cargo clippy --workspace --locked -- -D warnings`。
 
 后续按使用情况增加调用层级、跳转实现、语义高亮和内联提示。若需 Agent 评审未保存内容，可增加用户针对当次会话分享的只读草稿快照，带版本和失效时间。

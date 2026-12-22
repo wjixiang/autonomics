@@ -11,14 +11,14 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use local_fs::workspace::WorkspaceFiles;
 use serde_json::Value;
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::diagnostics::{DiagnosticCache, Report};
 use crate::documents::DocumentPath;
-use crate::{Capabilities, Document, IDLE_TIMEOUT, LspError, Query, ServerConfig};
+use crate::{Capabilities, Document, IDLE_TIMEOUT, Launch, LspError, Query, ServerConfig};
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(20);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -74,6 +74,7 @@ struct Request {
 
 #[derive(Clone)]
 pub(crate) struct Session {
+    launch: Arc<Launch>,
     queries: mpsc::Sender<Request>,
     state: Arc<ServerState>,
     stop: CancellationToken,
@@ -83,7 +84,7 @@ pub(crate) struct Session {
 impl Session {
     pub fn spawn(
         root: &Path,
-        program: &Path,
+        launch: Launch,
         config: ServerConfig,
         files: WorkspaceFiles,
         stop: CancellationToken,
@@ -98,7 +99,8 @@ impl Session {
                 .to_string_lossy()
                 .into(),
         };
-        let child = Command::new(program)
+        let child = Command::new(&launch.program)
+            .args(&launch.prefix_args)
             .args(&config.args)
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -118,6 +120,7 @@ impl Session {
             private,
             files,
             capabilities: OnceLock::new(),
+            ready: Notify::new(),
             active: Mutex::default(),
             diagnostics: DiagnosticCache::default(),
         });
@@ -127,11 +130,23 @@ impl Session {
             run(child, workspace, config, rx, token, server_state).await;
         });
         Ok(Self {
+            launch: Arc::new(launch),
             queries: tx,
             state,
             stop,
             finished,
         })
+    }
+
+    pub fn launch(&self) -> &Launch {
+        &self.launch
+    }
+
+    pub async fn wait_ready(&self) -> bool {
+        tokio::select! {
+            _ = self.state.ready.notified() => !self.is_closed(),
+            _ = self.wait() => false,
+        }
     }
 
     pub fn stop(&self) {
@@ -199,6 +214,7 @@ struct ServerState {
     private: bool,
     files: WorkspaceFiles,
     capabilities: OnceLock<Capabilities>,
+    ready: Notify,
     active: Mutex<HashSet<lsp::NumberOrString>>,
     diagnostics: DiagnosticCache,
 }
@@ -222,6 +238,11 @@ async fn run(
         let server_id = config.id.clone();
         let settings = config.configuration.clone();
         router
+            .unhandled_notification(|_, notification| {
+                // Logging and extension notifications do not affect queries.
+                tracing::trace!(method = %notification.method, "unhandled language server notification");
+                ControlFlow::Continue(())
+            })
             .request::<req::WorkspaceConfiguration, _>(move |_, params| {
                 let values = params
                     .items
@@ -290,6 +311,7 @@ async fn run(
     match initialized {
         Ok(initialized) => {
             let _ = state.capabilities.set(initialized.capabilities.clone());
+            state.ready.notify_one();
             serve_queries(
                 &socket,
                 &mut transport,

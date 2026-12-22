@@ -8,7 +8,7 @@
 
 pub mod adapter_version;
 pub mod client;
-mod deployment;
+pub mod deployment;
 pub mod dialect;
 pub mod error;
 pub mod freehand;
@@ -17,6 +17,7 @@ pub mod instructions;
 pub mod jsonc;
 pub mod manager;
 pub mod mcp;
+pub mod media;
 pub mod presets;
 pub mod protocol;
 mod question;
@@ -34,6 +35,7 @@ pub mod workspace;
 
 pub use error::{AcpError, Result};
 pub use manager::{AcpManager, McpEndpointConfig, RecommendationConfig, TrackedTurn};
+pub use media::{LocalImagePayload, ResolvedSessionVisual, TurnDiskImage};
 pub use storage::AcpStorage;
 pub use types::*;
 pub use workspace::git::{

@@ -53,6 +53,7 @@ pub struct CompactionUpdate {
 #[derive(Debug, Clone)]
 pub enum ParsedSessionUpdate {
     AgentMessageChunk(String),
+    AgentImageChunk(Value),
     AgentThoughtChunk(String),
     ToolCall(Value),
     ToolCallUpdate(Value),
@@ -552,6 +553,8 @@ pub fn parse_session_update(update: &Value) -> ParsedSessionUpdate {
         "agent_message_chunk" => {
             if let Some(text) = extract_chunk_text(update) {
                 ParsedSessionUpdate::AgentMessageChunk(text)
+            } else if update.pointer("/content/type").and_then(Value::as_str) == Some("image") {
+                ParsedSessionUpdate::AgentImageChunk(update.clone())
             } else {
                 ParsedSessionUpdate::Other {
                     kind: kind.to_string(),
