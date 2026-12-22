@@ -2,8 +2,10 @@
 
 use axum::Json;
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::Response;
 use axum::routing::{get, patch, post, put};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
+        .route("/acp/sessions/{id}/btw", post(answer_side_question))
         .route("/acp/sessions/{id}/handoff", post(handoff_session))
         .route(
             "/acp/sessions/{id}/rewind-checkpoint",
@@ -48,6 +51,12 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/acp/sessions/{id}/events/{seq}/images/{index}",
             get(get_prompt_image),
         )
+        .route(
+            "/acp/sessions/{id}/media/{media_id}",
+            get(get_session_media),
+        )
+        .route("/acp/sessions/{id}/image", get(get_session_image))
+        .route("/acp/sessions/{id}/visual/{file}", get(get_session_visual))
         .route(
             "/acp/sessions/{id}/queue/reorder",
             put(reorder_queued_prompts),
@@ -81,6 +90,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .merge(super::acp_runners::routes())
         .merge(super::acp_native::routes())
         .merge(super::acp_workspaces::routes())
+        .merge(super::workspace_lsp::routes())
         .merge(super::acp_git::routes())
 }
 
@@ -154,6 +164,110 @@ async fn get_prompt_image(
         ],
         bytes,
     ))
+}
+
+#[derive(Debug, Deserialize)]
+struct SessionImageQuery {
+    path: String,
+}
+
+fn build_image_response(
+    mime: &str,
+    bytes: Vec<u8>,
+    cache_control: &str,
+    etag: Option<&str>,
+) -> GatewayResult<Response> {
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, cache_control)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if let Some(tag) = etag {
+        builder = builder.header(header::ETAG, tag);
+    }
+    if mime.eq_ignore_ascii_case("image/svg+xml") {
+        builder = builder.header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        );
+    }
+    builder
+        .body(Body::from(bytes))
+        .map_err(|err| GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))
+}
+
+async fn get_session_media(
+    State(state): State<GatewayState>,
+    Path((id, media_id)): Path<(String, String)>,
+) -> GatewayResult<Response> {
+    let (mime, bytes) = state
+        .acp
+        .session_media(&id, &media_id)
+        .await
+        .map_err(map_err)?
+        .ok_or_else(|| {
+            GatewayError::Status(StatusCode::NOT_FOUND, "Session media not found".into())
+        })?;
+    let etag = format!("\"{media_id}\"");
+    build_image_response(
+        &mime,
+        bytes,
+        "private, max-age=31536000, immutable",
+        Some(&etag),
+    )
+}
+
+async fn get_session_image(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<SessionImageQuery>,
+    headers: HeaderMap,
+) -> GatewayResult<Response> {
+    let restrict = super::settings::display_settings(&state).restrict_images_to_workspace;
+    let payload = state
+        .acp
+        .read_session_image_with_policy(&id, &query.path, restrict)
+        .await
+        .map_err(map_err)?;
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|tag| tag.trim() == payload.etag)
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &payload.etag)
+            .header(header::CACHE_CONTROL, "private, no-cache")
+            .body(Body::empty())
+            .map_err(|err| {
+                GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+            });
+    }
+    build_image_response(
+        &payload.mime_type,
+        payload.bytes,
+        "private, no-cache",
+        Some(&payload.etag),
+    )
+}
+
+async fn get_session_visual(
+    State(state): State<GatewayState>,
+    Path((id, file)): Path<(String, String)>,
+) -> GatewayResult<Json<acp::ResolvedSessionVisual>> {
+    let display = super::settings::display_settings(&state);
+    if display.disable_inline_visuals {
+        return Err(GatewayError::Status(
+            StatusCode::FORBIDDEN,
+            "Inline HTML visuals are disabled in display settings".into(),
+        ));
+    }
+    let visual = state
+        .acp
+        .read_session_visual_with_policy(&id, &file, display.restrict_images_to_workspace)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(visual))
 }
 
 #[utoipa::path(
@@ -397,10 +511,23 @@ pub(crate) async fn create_session(
 ) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
     let session = match req.research_task {
         Some(acp::ResearchTask::VerifyCitations) => {
-            state
-                .mcp
-                .preflight_citation_verification()
-                .map_err(|reason| GatewayError::Status(StatusCode::SERVICE_UNAVAILABLE, reason))?;
+            let wants_mcp = match req.session.attach_mcp {
+                Some(flag) => flag,
+                None => state
+                    .acp
+                    .get_harness(&req.session.harness_id)
+                    .await
+                    .map(|harness| harness.attach_mcp)
+                    .unwrap_or(false),
+            };
+            if wants_mcp {
+                state
+                    .mcp
+                    .preflight_citation_verification()
+                    .map_err(|reason| {
+                        GatewayError::Status(StatusCode::SERVICE_UNAVAILABLE, reason)
+                    })?;
+            }
             state
                 .acp
                 .create_citation_verification_session(req.session)
@@ -478,6 +605,37 @@ pub(crate) async fn start_session(
 ) -> GatewayResult<Json<acp::SessionDetail>> {
     let detail = state.acp.start_session(&id).await.map_err(map_err)?;
     Ok(Json(detail))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct SideQuestionRequest {
+    question: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct SideQuestionResponse {
+    answer: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/btw",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP session ID")),
+    request_body = SideQuestionRequest,
+    responses((status = 200, body = SideQuestionResponse))
+)]
+pub(crate) async fn answer_side_question(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<SideQuestionRequest>,
+) -> GatewayResult<Json<SideQuestionResponse>> {
+    let answer = state
+        .acp
+        .answer_side_question(&id, &req.question)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(SideQuestionResponse { answer }))
 }
 
 #[utoipa::path(
@@ -572,8 +730,13 @@ pub(crate) async fn send_prompt(
     Path(id): Path<String>,
     Json(req): Json<acp::PromptRequest>,
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
-    let result = match req.selection {
-        Some(selection) => {
+    let result = match (req.selection, req.scheduled_at) {
+        (Some(_), Some(_)) => {
+            return Err(map_err(acp::AcpError::InvalidConfig(
+                "selection prompts cannot be scheduled".into(),
+            )));
+        }
+        (Some(selection), None) => {
             // A dropped HTTP connection must not abort a turn between
             // reservation, recording the prompt and starting the harness.
             tokio::spawn(async move {
@@ -587,7 +750,13 @@ pub(crate) async fn send_prompt(
                 GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
             })?
         }
-        None => {
+        (None, Some(at)) => {
+            state
+                .acp
+                .schedule_prompt(&id, req.text, req.attachments, at)
+                .await
+        }
+        (None, None) => {
             state
                 .acp
                 .send_prompt_enqueued_with(&id, req.text, req.attachments)

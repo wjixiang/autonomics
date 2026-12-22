@@ -537,15 +537,6 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
             .unwrap()
             .contains("/api/v1/acp/sessions")
     );
-    let mut without_mcp = task.clone();
-    without_mcp["attach_mcp"] = json!(false);
-    let rejected = expect_json(
-        post("/sessions").json(&without_mcp),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-    assert!(rejected["error"].as_str().unwrap().contains("Research MCP"));
-
     let no_http_script = script.replace(r#""http":true"#, r#""http":false"#).replace(
         "IFS= read -r open",
         "IFS= read -r open || exit 0\n        touch citation-unexpected-open",
@@ -574,8 +565,17 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
         StatusCode::OK,
     )
     .await;
+    // Citation verification without MCP succeeds using the Daemon-API skill.
+    let mut without_mcp = task.clone();
+    without_mcp["attach_mcp"] = json!(false);
+    let api_only = expect_json(post("/sessions").json(&without_mcp), StatusCode::CREATED).await;
+    assert_eq!(api_only["research_task"], "verify_citations");
+    assert_eq!(api_only["attach_mcp"], false);
+
+    // When MCP IS explicitly requested, startup still requires Research MCP delivery.
     let mut no_http_task = task.clone();
     no_http_task["harness_id"] = json!(no_http_id);
+    no_http_task["attach_mcp"] = json!(true);
     let cannot_start =
         expect_json(post("/sessions").json(&no_http_task), StatusCode::CREATED).await;
     let cannot_start_id = cannot_start["id"].as_str().unwrap();

@@ -43,6 +43,34 @@ pub(crate) async fn get_settings(State(state): State<GatewayState>) -> Json<Sett
             "collapse_turn_diffs".to_string(),
             flag(display.collapse_turn_diffs),
         ),
+        (
+            "hide_turn_images".to_string(),
+            flag(display.hide_turn_images),
+        ),
+        (
+            "hide_workspace_disk_images".to_string(),
+            flag(display.hide_workspace_disk_images),
+        ),
+        (
+            "hide_viewed_images".to_string(),
+            flag(display.hide_viewed_images),
+        ),
+        (
+            "disable_markdown_local_images".to_string(),
+            flag(display.disable_markdown_local_images),
+        ),
+        (
+            "disable_image_link_previews".to_string(),
+            flag(display.disable_image_link_previews),
+        ),
+        (
+            "disable_inline_visuals".to_string(),
+            flag(display.disable_inline_visuals),
+        ),
+        (
+            "restrict_images_to_workspace".to_string(),
+            flag(display.restrict_images_to_workspace),
+        ),
         ("chat_only".to_string(), flag(display.chat_only)),
     ]);
     Json(SettingsMap { settings })
@@ -92,6 +120,13 @@ pub(crate) fn display_settings(state: &GatewayState) -> DisplaySettings {
         hide_tool_results: display.hide_tool_results,
         hide_turn_diffs: display.hide_turn_diffs,
         collapse_turn_diffs: display.collapse_turn_diffs,
+        hide_turn_images: display.hide_turn_images,
+        hide_workspace_disk_images: display.hide_workspace_disk_images,
+        hide_viewed_images: display.hide_viewed_images,
+        disable_markdown_local_images: display.disable_markdown_local_images,
+        disable_image_link_previews: display.disable_image_link_previews,
+        disable_inline_visuals: display.disable_inline_visuals,
+        restrict_images_to_workspace: display.restrict_images_to_workspace,
         chat_only: display.chat_only,
     }
 }

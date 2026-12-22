@@ -10,10 +10,24 @@ export type ReaderSelection = {
   regions?: unknown;
 };
 
+export type PdfViewportState = {
+  page: number;
+  scrollTop: number;
+  scrollLeft: number;
+  fitMode: "width" | "page" | "custom";
+  zoom: number;
+  rotation: number;
+  sidebarOpen: boolean;
+  activePane: "thumbnails" | "outline" | "annotations" | "info" | "tags" | "search";
+};
+
 export type ReaderWorkspaceOptions = {
   host?: HTMLElement;
   markupSource?: string;
   expectedHash?: string | null;
+  initialViewport?: PdfViewportState | null;
+  autoFocus?: boolean;
+  onViewportChange?: (viewport: PdfViewportState) => void;
   onCollectMarkup?: (resource: ContextResource) => boolean;
   onReference?: (selection: ReaderSelection) => void;
   onSelectionAssist?: (owner: HTMLElement, anchor: () => DOMRect | null, selection: ReaderSelection) => {

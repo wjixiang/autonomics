@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 
 // Package and draft inventories list files only. Synthesize their parent folders
 // without exposing any of the surrounding workspace or host filesystem.
-function skillFileSource(files: string[]): FileManagerSource {
+function skillFileSource(files: readonly string[] = []): FileManagerSource {
   const folders = new Map<string, FileManagerEntry[]>();
   folders.set("", []);
   for (const file of files) {
@@ -29,7 +29,7 @@ function skillFileSource(files: string[]): FileManagerSource {
 
 export function AcpSkillFiles({ name, files, activePath, onOpen, actions, executable, disabled }: {
   name: string;
-  files: string[];
+  files?: string[] | null;
   activePath?: string | null;
   onOpen: (path: string) => void;
   actions?: ReactNode;
@@ -39,11 +39,12 @@ export function AcpSkillFiles({ name, files, activePath, onOpen, actions, execut
   const { t } = useTranslation("acp");
   const { closeIfDrawer } = useContainerSidebar();
   const [expanded, setExpanded] = useState(false);
-  const source = useMemo(() => skillFileSource(files), [files]);
+  const fileList = useMemo(() => (Array.isArray(files) ? files : []), [files]);
+  const source = useMemo(() => skillFileSource(fileList), [fileList]);
   const decorations = useMemo(() => new Map(executable?.map(path => [
     path, { badge: "+x", label: t("skills.studio.executable"), color: "var(--muted-foreground)" },
   ])), [executable, t]);
-  const count = t("skills.library.files", { count: files.length });
+  const count = t("skills.library.files", { count: fileList.length });
   const browser = (compact: boolean) => (
     <FileManager source={source} resetKey={name} reloadKey={source}
       rootLabel={name} compact={compact} readOnly preview={false}

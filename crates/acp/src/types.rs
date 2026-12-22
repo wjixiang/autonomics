@@ -60,6 +60,13 @@ impl PermissionMode {
     }
 }
 
+/// The persisted scope of a session eligible for the built-in MCP relay.
+pub struct ResearchMcpSession {
+    pub access: McpAccessMode,
+    pub citation_verification: bool,
+    pub workspace_id: Option<String>,
+}
+
 /// Access level granted to an external ACP harness or session on Autonomics's
 /// built-in Research Information Layer MCP server (`autonomics-research`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -717,6 +724,47 @@ pub enum ResearchTask {
     VerifyCitations,
 }
 
+/// Live progress snapshot projected onto [`SessionSummary`] so global status UIs
+/// can show what each background agent is doing without loading full transcripts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionActivitySummary {
+    /// When the current (or most recently finished) turn started, in unix ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<i64>,
+    /// Last time the session emitted visible progress (text, tool call, plan,
+    /// permission, or turn completion), in unix ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at: Option<i64>,
+    /// Total entries in the latest reported plan.
+    #[serde(default)]
+    pub plan_total: usize,
+    /// Number of completed entries in the latest reported plan.
+    #[serde(default)]
+    pub plan_completed: usize,
+    /// Active plan step (`in_progress`, falling back to the first `pending` step).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_step: Option<String>,
+    /// Title of the most recent tool call in the current turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tool_title: Option<String>,
+    /// Kind of the most recent tool call (`execute`, `edit`, `read`, `search`, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tool_kind: Option<String>,
+    /// Status of the most recent tool call (`pending`, `in_progress`, `completed`, `failed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tool_status: Option<String>,
+    /// Short compacted preview of the latest assistant text or reasoning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_preview: Option<String>,
+    /// Number of pending attention items that are structured agent questions.
+    #[serde(default)]
+    pub pending_question_count: usize,
+    /// Title of the oldest pending permission/question waiting for user action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_attention_title: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SessionSummary {
@@ -751,6 +799,9 @@ pub struct SessionSummary {
     pub pending_permissions_count: usize,
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Optional live progress snapshot for active or recently active runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<SessionActivitySummary>,
     /// Optional built-in agent path that spawned this session (e.g. `/root/researcher`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by_agent: Option<String>,
@@ -817,6 +868,8 @@ pub struct QueuedPrompt {
     pub id: String,
     pub text: String,
     pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -933,6 +986,9 @@ pub struct PromptRequest {
     pub attachments: Vec<PromptAttachment>,
     #[serde(default)]
     pub selection: Option<SelectionPrompt>,
+    /// Earliest send time as Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

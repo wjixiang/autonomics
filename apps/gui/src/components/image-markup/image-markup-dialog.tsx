@@ -1,13 +1,14 @@
 import { Dialog as Primitive } from "@base-ui/react/dialog";
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog";
 import { ImageMarkupView } from "./image-markup-view";
 
-export function ImageMarkupDialog({ onClose, description, ...image }: {
+export function ImageMarkupDialog({ onClose, description, footer, ...image }: {
   onClose: () => void;
   description: string;
+  footer?: ReactNode;
 } & Omit<ComponentProps<typeof ImageMarkupView>, "renderHeader" | "onEditingChange">) {
   const [editing, setEditing] = useState(false);
   const { t } = useTranslation("reader");
@@ -27,6 +28,7 @@ export function ImageMarkupDialog({ onClose, description, ...image }: {
                 <Button size="sm" disabled={editing} onClick={onClose}>{t("pageMarkup.done")}</Button>
               </header>
             )} />
+          {footer}
         </Primitive.Popup>
       </DialogPortal>
     </Dialog>

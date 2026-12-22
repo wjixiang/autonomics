@@ -54,6 +54,18 @@ async fn settings_only_accept_the_display_toggles() {
     assert_eq!(body["settings"]["hide_tool_results"], "0");
     assert_eq!(body["settings"]["hide_turn_diffs"], "0");
     assert_eq!(body["settings"]["collapse_turn_diffs"], "0");
+    let media_keys = [
+        "hide_turn_images",
+        "hide_workspace_disk_images",
+        "hide_viewed_images",
+        "disable_markdown_local_images",
+        "disable_image_link_previews",
+        "disable_inline_visuals",
+        "restrict_images_to_workspace",
+    ];
+    for key in media_keys {
+        assert_eq!(body["settings"][key], "0", "default for {key}");
+    }
 
     let (status, _) = call(
         &http,
@@ -86,7 +98,17 @@ async fn settings_only_accept_the_display_toggles() {
     )
     .await;
     assert_eq!(status, 204, "{body}");
-    for key in ["hide_turn_diffs", "collapse_turn_diffs"] {
+    for key in [
+        "hide_turn_diffs",
+        "collapse_turn_diffs",
+        "hide_turn_images",
+        "hide_workspace_disk_images",
+        "hide_viewed_images",
+        "disable_markdown_local_images",
+        "disable_image_link_previews",
+        "disable_inline_visuals",
+        "restrict_images_to_workspace",
+    ] {
         let (status, body) = call(
             &http,
             &base,
@@ -111,6 +133,9 @@ async fn settings_only_accept_the_display_toggles() {
     assert_eq!(body["display_settings"]["hide_tool_results"], true);
     assert_eq!(body["display_settings"]["hide_turn_diffs"], true);
     assert_eq!(body["display_settings"]["collapse_turn_diffs"], true);
+    for key in media_keys {
+        assert_eq!(body["display_settings"][key], true, "state for {key}");
+    }
 
     // Internal keys have their own endpoints and are refused here.
     for key in ["active_model", "embedding_config", "anything_else"] {
@@ -154,6 +179,13 @@ async fn settings_only_accept_the_display_toggles() {
     assert_eq!(section["sources"]["hide_turn_diffs"]["source"], "db");
     assert_eq!(section["values"]["collapse_turn_diffs"], true);
     assert_eq!(section["sources"]["collapse_turn_diffs"]["source"], "db");
+    for key in media_keys {
+        assert_eq!(section["values"][key], true, "section value for {key}");
+        assert_eq!(
+            section["sources"][key]["source"], "db",
+            "section source for {key}"
+        );
+    }
 
     daemon.stop().await;
 }

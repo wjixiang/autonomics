@@ -31,7 +31,10 @@ import type {
   HarnessConfig,
   AccountUsageState,
   HarnessPreset,
+  PendingPermission,
+  PlanEntry,
   QueuedPrompt,
+  SessionActivitySummary,
   SessionDetail,
   SessionStatus,
   SessionSummary,
@@ -61,6 +64,17 @@ export type AcpPendingPrompt = {
   text: string;
   status: "sending" | "queued";
   turnId?: string;
+  scheduledAt?: number;
+};
+
+export type AcpUnreadCompletion = {
+  sessionId: string;
+  turnId: string;
+  finishedAt: number;
+  durationMs?: number;
+  failed: boolean;
+  error?: string | null;
+  preview?: string | null;
 };
 
 export type AcpStoreState = {
@@ -78,6 +92,10 @@ export type AcpStoreState = {
   streaming: Record<string, AcpStreamingBuffer>;
   localErrors: Record<string, AcpLocalError[]>;
   pendingPrompts: Record<string, AcpPendingPrompt[]>;
+  /** Live pending permissions/questions cached even before SessionDetail is loaded. */
+  pendingPermissions: Record<string, PendingPermission[]>;
+  /** Background turns that finished while the user was viewing another tab. */
+  unreadCompletions: Record<string, AcpUnreadCompletion>;
   /** Quota of the external harness accounts on this machine; `null` until read. */
   accountUsage: AccountUsageState | null;
 };
@@ -97,12 +115,15 @@ let state: AcpStoreState = {
   streaming: {},
   localErrors: {},
   pendingPrompts: {},
+  pendingPermissions: {},
+  unreadCompletions: {},
   accountUsage: null,
 };
 
 let nextLocalErrorId = -1000;
 let nextPendingPromptSeq = 1;
 const promptSendChains = new Map<string, Promise<unknown>>();
+let peakConcurrentRuns = 0;
 
 type PendingTurnCompletion = {
   turnId: string;
@@ -112,7 +133,136 @@ type PendingTurnCompletion = {
 
 const pendingTurnCompletions = new Map<string, PendingTurnCompletion>();
 const notifiedTurnIds = new Set<string>();
+const notifiedPermissionIds = new Set<string>();
 const MAX_NOTIFIED_TURN_IDS = 200;
+
+function compactPreview(text: string | null | undefined, max = 140): string | null {
+  if (!text) return null;
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (!compact) return null;
+  return compact.length > max ? `${compact.slice(0, max - 1)}…` : compact;
+}
+
+function defaultActivitySummary(): SessionActivitySummary {
+  return {
+    plan_total: 0,
+    plan_completed: 0,
+    pending_question_count: 0,
+  };
+}
+
+function patchSessionActivity(
+  sessions: SessionSummary[],
+  sessionId: string,
+  updater: (current: SessionActivitySummary, session: SessionSummary) => SessionActivitySummary,
+): SessionSummary[] {
+  const index = sessions.findIndex((item) => item.id === sessionId);
+  if (index < 0) return sessions;
+  const currentSession = sessions[index];
+  const nextActivity = updater(
+    currentSession.activity ?? defaultActivitySummary(),
+    currentSession,
+  );
+  const nextSessions = sessions.slice();
+  nextSessions[index] = {
+    ...currentSession,
+    activity: nextActivity,
+  };
+  return nextSessions;
+}
+
+function summarizePlanActivity(
+  entries: PlanEntry[],
+): Pick<SessionActivitySummary, "plan_total" | "plan_completed" | "current_step"> {
+  const plan_total = entries.length;
+  const plan_completed = entries.filter(
+    (entry) => entry.status.toLowerCase() === "completed",
+  ).length;
+  const active =
+    entries.find((entry) => entry.status.toLowerCase() === "in_progress") ??
+    entries.find((entry) => entry.status.toLowerCase() === "pending");
+  return {
+    plan_total,
+    plan_completed,
+    current_step: compactPreview(active?.content, 120),
+  };
+}
+
+function summarizePendingPermissions(
+  permissions: PendingPermission[],
+): Pick<SessionActivitySummary, "pending_question_count" | "pending_attention_title"> {
+  let pending_question_count = 0;
+  let oldest: PendingPermission | null = null;
+  for (const item of permissions) {
+    if (item.question) pending_question_count += 1;
+    if (!oldest || item.created_at < oldest.created_at) oldest = item;
+  }
+  return {
+    pending_question_count,
+    pending_attention_title: compactPreview(oldest?.title, 120),
+  };
+}
+
+function countVisibleWorkingSessions(sessions: SessionSummary[]): number {
+  let count = 0;
+  for (const session of sessions) {
+    if (session.selection_only) continue;
+    if (
+      session.status === "running" ||
+      session.status === "starting" ||
+      session.status === "waiting_permission"
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function updatePeakConcurrentRuns(sessions: SessionSummary[]): void {
+  const activeCount = countVisibleWorkingSessions(sessions);
+  if (activeCount > peakConcurrentRuns) {
+    peakConcurrentRuns = activeCount;
+  } else if (activeCount === 0 && peakConcurrentRuns < 2) {
+    peakConcurrentRuns = 0;
+  }
+}
+
+const trayOpenListeners = new Set<() => void>();
+
+/** Request the StatusBar Agent Activity Tray popover to open from anywhere. */
+export function openAcpActivityTray(): void {
+  for (const listener of trayOpenListeners) listener();
+}
+
+export function subscribeAcpActivityTrayOpen(listener: () => void): () => void {
+  trayOpenListeners.add(listener);
+  return () => trayOpenListeners.delete(listener);
+}
+
+export function getAcpSessionPendingPermissions(
+  snap: AcpStoreState,
+  sessionId: string,
+): PendingPermission[] {
+  const detailPerms = snap.details[sessionId]?.pending_permissions;
+  if (detailPerms && detailPerms.length > 0) return detailPerms;
+  return snap.pendingPermissions[sessionId] ?? [];
+}
+
+export function markAcpSessionRead(sessionId: string): void {
+  if (!state.unreadCompletions[sessionId]) return;
+  const { [sessionId]: _removed, ...rest } = state.unreadCompletions;
+  emit({ unreadCompletions: rest });
+}
+
+export function markAllAcpSessionsRead(): void {
+  if (Object.keys(state.unreadCompletions).length === 0) return;
+  emit({ unreadCompletions: {} });
+}
+
+export function useAcpUnreadCompletionCount(): number {
+  const snap = useAcpState();
+  return Object.keys(snap.unreadCompletions).length;
+}
 
 function isTerminalSessionStatus(status: SessionStatus): boolean {
   return status === "idle" || status === "stopped" || status === "error";
@@ -163,6 +313,30 @@ function notifyAcpTurnCompleted(
   const title =
     session?.title?.trim() || i18next.t("workbench:editorKinds.acpSession");
   const isActive = openers?.isSessionActive?.(sessionId) ?? false;
+  const finishedAt = Date.now();
+  const startedAt = session?.activity?.turn_started_at ?? undefined;
+  const durationMs =
+    typeof startedAt === "number" && startedAt > 0 && finishedAt >= startedAt
+      ? finishedAt - startedAt
+      : undefined;
+
+  if (!isActive) {
+    emit({
+      unreadCompletions: {
+        ...state.unreadCompletions,
+        [sessionId]: {
+          sessionId,
+          turnId: completion.turnId,
+          finishedAt,
+          durationMs,
+          failed,
+          error: errorText || null,
+          preview: session?.activity?.last_message_preview ?? null,
+        },
+      },
+    });
+  }
+
   const action = isActive
     ? undefined
     : {
@@ -170,23 +344,87 @@ function notifyAcpTurnCompleted(
         onClick: () => openAcpSessionTab(sessionId, title),
       };
 
+  const remainingActive = countVisibleWorkingSessions(state.sessions);
+  const completedBatchCount =
+    remainingActive === 0 && peakConcurrentRuns >= 2 ? peakConcurrentRuns : 0;
+  if (remainingActive === 0) {
+    peakConcurrentRuns = 0;
+  }
+
   if (failed) {
     toast.error(i18next.t("acp:session.taskFailedToast", { title }), {
       description: errorText ? truncateToastDetail(errorText) : undefined,
       action,
     });
+    if (completedBatchCount >= 2) {
+      toast.message(
+        i18next.t("acp:activity.allFinishedToast", { count: completedBatchCount }),
+        {
+          action: {
+            label: i18next.t("acp:activity.openTrayAction"),
+            onClick: () => openAcpActivityTray(),
+          },
+        },
+      );
+    }
     return;
   }
 
   const harnessName = session?.harness_name?.trim() || "";
   const description =
-    harnessName && !title.toLowerCase().includes(harnessName.toLowerCase())
+    session?.activity?.last_message_preview ||
+    (harnessName && !title.toLowerCase().includes(harnessName.toLowerCase())
       ? harnessName
-      : undefined;
+      : undefined);
   toast.success(i18next.t("acp:session.taskCompletedToast", { title }), {
     description,
     action,
   });
+  if (completedBatchCount >= 2) {
+    toast.success(
+      i18next.t("acp:activity.allFinishedToast", { count: completedBatchCount }),
+      {
+        action: {
+          label: i18next.t("acp:activity.openTrayAction"),
+          onClick: () => openAcpActivityTray(),
+        },
+      },
+    );
+  }
+}
+
+function notifyAcpAttentionRequested(
+  sessionId: string,
+  permission: PendingPermission,
+): void {
+  if (notifiedPermissionIds.has(permission.request_id)) return;
+  notifiedPermissionIds.add(permission.request_id);
+  if (notifiedPermissionIds.size > MAX_NOTIFIED_TURN_IDS) {
+    const oldest = notifiedPermissionIds.values().next().value;
+    if (oldest !== undefined) notifiedPermissionIds.delete(oldest);
+  }
+
+  const session =
+    state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
+  if (session?.selection_only && !openers?.isSessionOpen?.(sessionId)) return;
+  if (openers?.isSessionActive?.(sessionId)) return;
+
+  const title =
+    session?.title?.trim() || i18next.t("workbench:editorKinds.acpSession");
+  const isQuestion = Boolean(permission.question);
+  toast.warning(
+    i18next.t(
+      isQuestion ? "acp:activity.questionNeededToast" : "acp:activity.permissionNeededToast",
+      { title },
+    ),
+    {
+      description: compactPreview(permission.title, 120) ?? undefined,
+      action: {
+        label: i18next.t("acp:activity.handleNowAction"),
+        onClick: () => openAcpActivityTray(),
+      },
+    },
+  );
 }
 
 function withoutStreaming(
@@ -307,11 +545,13 @@ export function submitAcpPrompt(
   text: string,
   attachments: AcpPromptAttachment[] = [],
   selection?: AcpSelectionPrompt,
+  scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
+  markAcpSessionRead(sessionId);
   const localId = `acp-pending-${nextPendingPromptSeq++}`;
   setSessionPendingPrompts(sessionId, (current) => [
     ...current,
-    { localId, text, status: "sending" },
+    { localId, text, status: "sending", scheduledAt },
   ]);
 
   const previous = promptSendChains.get(sessionId) ?? Promise.resolve();
@@ -319,7 +559,7 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments, selection);
+        const res = await sendAcpPrompt(sessionId, text, attachments, selection, scheduledAt);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         setSessionPendingPrompts(sessionId, (current) => {
@@ -470,11 +710,21 @@ export async function steerAcpQueuedPrompt(
 // Workbench opener bridge (registered by editor-kinds.tsx)
 // ---------------------------------------------------------------------------
 
+export type SkillBrowserTarget = {
+  name: string;
+  destination?: string;
+  bundled?: boolean;
+  installationId?: string;
+  discoveryId?: string;
+  cwd?: string;
+  preset?: string;
+};
+
 type AcpOpeners = {
   openSession: (sessionId: string, title?: string) => void;
   openWorkspace?: (workspaceId: string) => void;
   openHarnesses: () => void;
-  openSkill?: (name: string, destination: string, bundled: boolean) => void;
+  openSkill?: (target?: SkillBrowserTarget) => void;
   openUsage?: () => void;
   closeSession: (sessionId: string) => void;
   isSessionActive?: (sessionId: string) => boolean;
@@ -488,6 +738,7 @@ export function registerAcpOpeners(impl: AcpOpeners): void {
 }
 
 export function openAcpSessionTab(sessionId: string, title?: string): void {
+  markAcpSessionRead(sessionId);
   openers?.openSession(sessionId, title);
 }
 
@@ -501,8 +752,8 @@ export function openAcpUsageSettings(): void {
   openers?.openUsage?.();
 }
 
-export function openAcpSkillTab(name: string, destination = "", bundled = false): void {
-  openers?.openSkill?.(name, destination, bundled);
+export function openAcpSkillBrowser(target?: SkillBrowserTarget): void {
+  openers?.openSkill?.(target);
 }
 
 export function openAcpHarnessesTab(): void {
@@ -529,13 +780,15 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         fetchAcpHarnesses(),
         fetchAcpSessions(),
       ]);
+      const nextSessions = Array.isArray(sessions) ? sessions : [];
+      updatePeakConcurrentRuns(nextSessions);
       emit({
         loaded: true,
         loading: false,
         error: null,
         presets: Array.isArray(presets) ? presets : [],
         harnesses: Array.isArray(harnesses) ? harnesses : [],
-        sessions: Array.isArray(sessions) ? sessions : [],
+        sessions: nextSessions,
       });
       // Session counts live on the workspace rows, so they follow the sessions.
       void refreshAcpWorkspaces();
@@ -644,12 +897,19 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
     const nextStreaming = isTerminalSessionStatus(detail.status)
       ? withoutStreaming(state.streaming, sessionId)
       : state.streaming;
+    const nextPendingPermissions = { ...state.pendingPermissions };
+    if (detail.pending_permissions.length > 0) {
+      nextPendingPermissions[sessionId] = detail.pending_permissions;
+    } else {
+      delete nextPendingPermissions[sessionId];
+    }
     emit({
       sessions: nextSessions,
       details: { ...state.details, [sessionId]: detail },
       detailLoading: { ...state.detailLoading, [sessionId]: false },
       streaming: nextStreaming,
       localErrors: nextLocalErrors,
+      pendingPermissions: nextPendingPermissions,
     });
     return detail;
   } catch {
@@ -662,10 +922,17 @@ export function cacheAcpSessionDetail(detail: SessionDetail): void {
   const nextStreaming = isTerminalSessionStatus(detail.status)
     ? withoutStreaming(state.streaming, detail.id)
     : state.streaming;
+  const nextPendingPermissions = { ...state.pendingPermissions };
+  if (detail.pending_permissions.length > 0) {
+    nextPendingPermissions[detail.id] = detail.pending_permissions;
+  } else {
+    delete nextPendingPermissions[detail.id];
+  }
   emit({
     sessions: upsertSummary(state.sessions, extractSummary(detail)),
     details: { ...state.details, [detail.id]: detail },
     streaming: nextStreaming,
+    pendingPermissions: nextPendingPermissions,
   });
 }
 
@@ -842,8 +1109,13 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "session_created":
     case "session_updated": {
-      const summary = event.session;
+      const prevSummary = state.sessions.find((s) => s.id === event.session.id);
+      const summary: SessionSummary =
+        event.session.activity || !prevSummary?.activity
+          ? event.session
+          : { ...event.session, activity: prevSummary.activity };
       const sessions = upsertSummary(state.sessions, summary);
+      updatePeakConcurrentRuns(sessions);
       const existing = state.details[summary.id];
       if (!summary.live && existing?.prompt_suggestion) {
         suggestionRevisions.set(summary.id, state.revision + 1);
@@ -861,7 +1133,26 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const streaming = isTerminalSessionStatus(summary.status)
         ? withoutStreaming(state.streaming, summary.id)
         : state.streaming;
-      emit({ sessions, details, streaming });
+      let nextPendingPermissions = state.pendingPermissions;
+      if (summary.pending_permissions_count === 0 && state.pendingPermissions[summary.id]) {
+        const { [summary.id]: _removedPerms, ...restPerms } = state.pendingPermissions;
+        nextPendingPermissions = restPerms;
+      }
+      let nextUnread = state.unreadCompletions;
+      if (
+        (summary.status === "running" || summary.status === "starting") &&
+        state.unreadCompletions[summary.id]
+      ) {
+        const { [summary.id]: _removedUnread, ...restUnread } = state.unreadCompletions;
+        nextUnread = restUnread;
+      }
+      emit({
+        sessions,
+        details,
+        streaming,
+        pendingPermissions: nextPendingPermissions,
+        unreadCompletions: nextUnread,
+      });
       if (isTerminalSessionStatus(summary.status)) {
         const completed = pendingTurnCompletions.get(summary.id);
         if (completed) {
@@ -882,12 +1173,18 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const { [event.session_id]: _removedStream, ...restStreaming } = state.streaming;
       const { [event.session_id]: _removedErrors, ...restLocalErrors } = state.localErrors;
       const { [event.session_id]: _removedPending, ...restPendingPrompts } = state.pendingPrompts;
+      const { [event.session_id]: _removedPerms, ...restPendingPermissions } =
+        state.pendingPermissions;
+      const { [event.session_id]: _removedUnread, ...restUnreadCompletions } =
+        state.unreadCompletions;
       emit({
         sessions,
         details: restDetails,
         streaming: restStreaming,
         localErrors: restLocalErrors,
         pendingPrompts: restPendingPrompts,
+        pendingPermissions: restPendingPermissions,
+        unreadCompletions: restUnreadCompletions,
       });
       return;
     }
@@ -901,12 +1198,18 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       const streaming = withoutStreaming(state.streaming, event.session_id);
       const { [event.session_id]: _removedErrors, ...restLocalErrors } = state.localErrors;
       const { [event.session_id]: _removedPending, ...restPendingPrompts } = state.pendingPrompts;
+      const { [event.session_id]: _removedPerms, ...restPendingPermissions } =
+        state.pendingPermissions;
+      const { [event.session_id]: _removedUnread, ...restUnreadCompletions } =
+        state.unreadCompletions;
       emit({
         sessions,
         details,
         streaming,
         localErrors: restLocalErrors,
         pendingPrompts: restPendingPrompts,
+        pendingPermissions: restPendingPermissions,
+        unreadCompletions: restUnreadCompletions,
       });
       return;
     }
@@ -1008,12 +1311,21 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
             thought: "",
             startedAt: Date.now(),
           };
+      const nextText = current.text + event.text;
+      const now = Date.now();
+      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+        ...act,
+        turn_started_at: act.turn_started_at ?? current.startedAt,
+        last_activity_at: now,
+        last_message_preview: compactPreview(nextText, 160) ?? act.last_message_preview,
+      }));
       emit({
+        sessions,
         streaming: {
           ...state.streaming,
           [event.session_id]: {
             turnId: event.turn_id || current.turnId,
-            text: current.text + event.text,
+            text: nextText,
             thought: current.thought,
             startedAt: current.startedAt,
           },
@@ -1038,13 +1350,23 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
             thought: "",
             startedAt: Date.now(),
           };
+      const nextThought = current.thought + event.text;
+      const now = Date.now();
+      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+        ...act,
+        turn_started_at: act.turn_started_at ?? current.startedAt,
+        last_activity_at: now,
+        last_message_preview:
+          act.last_message_preview ?? compactPreview(nextThought, 160),
+      }));
       emit({
+        sessions,
         streaming: {
           ...state.streaming,
           [event.session_id]: {
             turnId: event.turn_id || current.turnId,
             text: current.text,
-            thought: current.thought + event.text,
+            thought: nextThought,
             startedAt: current.startedAt,
           },
         },
@@ -1053,12 +1375,31 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "plan_updated": {
       const existing = state.details[event.session_id];
-      if (!existing) return;
+      const planSummary = summarizePlanActivity(event.entries);
+      const now = Date.now();
+      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+        ...act,
+        ...planSummary,
+        last_activity_at: now,
+      }));
       emit({
-        details: {
-          ...state.details,
-          [event.session_id]: { ...existing, plan: event.entries },
-        },
+        sessions,
+        ...(existing
+          ? {
+              details: {
+                ...state.details,
+                [event.session_id]: {
+                  ...existing,
+                  plan: event.entries,
+                  activity: {
+                    ...(existing.activity ?? defaultActivitySummary()),
+                    ...planSummary,
+                    last_activity_at: now,
+                  },
+                },
+              },
+            }
+          : {}),
       });
       return;
     }
@@ -1138,48 +1479,94 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     case "permission_requested": {
       questionRevisions.set(event.session_id, state.revision + 1);
       const existing = state.details[event.session_id];
-      if (!existing) {
-        emit({});
-        return;
-      }
-      const already = existing.pending_permissions.some(
-        (p) => p.request_id === event.permission.request_id,
+      const baseList =
+        existing?.pending_permissions ?? state.pendingPermissions[event.session_id] ?? [];
+      const already = baseList.some((p) => p.request_id === event.permission.request_id);
+      const pending_permissions = already ? baseList : [...baseList, event.permission];
+      const permSummary = summarizePendingPermissions(pending_permissions);
+      const now = Date.now();
+      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+        ...act,
+        ...permSummary,
+        last_activity_at: now,
+      })).map((s) =>
+        s.id === event.session_id
+          ? { ...s, pending_permissions_count: pending_permissions.length }
+          : s,
       );
-      const pending_permissions = already
-        ? existing.pending_permissions
-        : [...existing.pending_permissions, event.permission];
       emit({
-        details: {
-          ...state.details,
-          [event.session_id]: {
-            ...existing,
-            pending_permissions,
-            pending_permissions_count: pending_permissions.length,
-          },
+        sessions,
+        pendingPermissions: {
+          ...state.pendingPermissions,
+          [event.session_id]: pending_permissions,
         },
+        ...(existing
+          ? {
+              details: {
+                ...state.details,
+                [event.session_id]: {
+                  ...existing,
+                  pending_permissions,
+                  pending_permissions_count: pending_permissions.length,
+                  activity: {
+                    ...(existing.activity ?? defaultActivitySummary()),
+                    ...permSummary,
+                    last_activity_at: now,
+                  },
+                },
+              },
+            }
+          : {}),
       });
+      notifyAcpAttentionRequested(event.session_id, event.permission);
       return;
     }
     case "question_resolved":
     case "permission_resolved": {
       questionRevisions.set(event.session_id, state.revision + 1);
       const existing = state.details[event.session_id];
-      if (!existing) {
-        emit({});
-        return;
-      }
-      const pending_permissions = existing.pending_permissions.filter(
+      const baseList =
+        existing?.pending_permissions ?? state.pendingPermissions[event.session_id] ?? [];
+      const pending_permissions = baseList.filter(
         (p) => p.request_id !== event.request_id,
       );
+      const permSummary = summarizePendingPermissions(pending_permissions);
+      const now = Date.now();
+      const nextPendingPermissions = { ...state.pendingPermissions };
+      if (pending_permissions.length > 0) {
+        nextPendingPermissions[event.session_id] = pending_permissions;
+      } else {
+        delete nextPendingPermissions[event.session_id];
+      }
+      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+        ...act,
+        ...permSummary,
+        last_activity_at: now,
+      })).map((s) =>
+        s.id === event.session_id
+          ? { ...s, pending_permissions_count: pending_permissions.length }
+          : s,
+      );
       emit({
-        details: {
-          ...state.details,
-          [event.session_id]: {
-            ...existing,
-            pending_permissions,
-            pending_permissions_count: pending_permissions.length,
-          },
-        },
+        sessions,
+        pendingPermissions: nextPendingPermissions,
+        ...(existing
+          ? {
+              details: {
+                ...state.details,
+                [event.session_id]: {
+                  ...existing,
+                  pending_permissions,
+                  pending_permissions_count: pending_permissions.length,
+                  activity: {
+                    ...(existing.activity ?? defaultActivitySummary()),
+                    ...permSummary,
+                    last_activity_at: now,
+                  },
+                },
+              },
+            }
+          : {}),
       });
       return;
     }
@@ -1250,9 +1637,26 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       });
       return;
     }
-    case "tool_call":
-      // Persisted `session_event` carries the merged tool_call snapshot.
+    case "tool_call": {
+      // Keep summary activity fresh even when this session's transcript tab isn't open.
+      const raw = event.tool_call as Record<string, unknown> | null;
+      const title =
+        typeof raw?.title === "string" ? compactPreview(raw.title, 120) : null;
+      const kind = typeof raw?.kind === "string" ? raw.kind : null;
+      const status = typeof raw?.status === "string" ? raw.status : null;
+      const now = Date.now();
+      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+        ...act,
+        last_activity_at: now,
+        last_tool_title: title ?? act.last_tool_title,
+        last_tool_kind: kind ?? act.last_tool_kind,
+        last_tool_status: status ?? act.last_tool_status,
+      }));
+      if (sessions !== state.sessions) {
+        emit({ sessions });
+      }
       return;
+    }
     case "mcp_servers_changed":
       emit({ mcpRevision: state.mcpRevision + 1 });
       return;
@@ -1287,6 +1691,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     live: detail.live,
     pending_permissions_count: detail.pending_permissions_count,
     last_error: detail.last_error,
+    activity: detail.activity,
     linked_skill_roots: detail.linked_skill_roots,
     standing_instructions: detail.standing_instructions,
     tools_off: detail.tools_off,

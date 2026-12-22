@@ -1,5 +1,5 @@
 import { openSelectionAssistant, readContextImage, supportsContextImage, useContextCollector, type ContextResource } from "@/features/context";
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type PointerEvent, type ReactNode } from "react";
 import {
   ArrowUpRight, Circle, Copy, Download, Eraser, Hand, Highlighter, MessageSquarePlus, Minus, Pencil,
   Plus, Redo2, Square, Trash2, Type, Undo2, MessageCircleQuestion, Paperclip,
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { drawMarks, hitDrawing, markupSize, type ImageSize, type Mark, type Point } from "./drawing";
 import { moveNote, notePoints, NoteMarker, NotesPanel, removeMark } from "./notes";
 import { MarkupToolbar } from "./markup-toolbar";
-import { useImageZoom } from "./use-image-zoom";
+import { useImageZoom, type ImageViewportState } from "./use-image-zoom";
 
 const TOOLS = {
   pen: Pencil, highlight: Highlighter, arrow: ArrowUpRight, rectangle: Square,
@@ -42,7 +42,7 @@ type Gesture =
 export function ImageMarkupView({
   title, bytes, contentType, renderHeader, onCloseStateChange, onHistoryChange,
   initialHistory, initialTarget, initialNoteIndex, contextSource, testId, alt = title, src, wheelZoom = false, viewportClassName = "", initialMode = "grab",
-  onEditingChange, onCollect, noteOffset = 0, previousDescription,
+  onEditingChange, onCollect, noteOffset = 0, previousDescription, viewportRef,
 }: {
   title: string;
   bytes?: Uint8Array;
@@ -53,6 +53,7 @@ export function ImageMarkupView({
   initialMode?: Mode;
   noteOffset?: number;
   previousDescription?: string;
+  viewportRef?: MutableRefObject<ImageViewportState | null>;
   onEditingChange?: (editing: boolean) => void;
   onCollect?: (resource: ContextResource) => boolean;
   renderHeader: (controls: ReactNode) => ReactNode;
@@ -72,7 +73,7 @@ export function ImageMarkupView({
   const [source, setSource] = useState("");
   const [failed, setFailed] = useState(false);
   const [natural, setNatural] = useState<ImageSize>();
-  const { scroller, image, scale, zoom, changeZoom, resetZoom } = useImageZoom(natural, wheelZoom);
+  const { scroller, image, scale, zoom, changeZoom, resetZoom } = useImageZoom(natural, wheelZoom, viewportRef, failed);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [hovered, setHovered] = useState<number>();
   const [noteColor, setNoteColor] = useState("#305cdb");
@@ -92,6 +93,10 @@ export function ImageMarkupView({
   const root = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const gesture = useRef<Gesture | null>(null);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [bytes, contentType, src]);
 
   useEffect(() => {
     if (!bytes) return;

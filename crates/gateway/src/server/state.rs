@@ -24,6 +24,8 @@ pub struct GatewayState {
     /// Shared Research Information Layer MCP server (serves `/mcp` and the
     /// loopback ACP relay `/mcp-relay/builtin/autonomics-research/mcp`).
     pub mcp: McpServer,
+    pub(crate) lsp: Arc<autonomics_lsp::LspService>,
+    pub(crate) lsp_installs: Arc<super::workspace_lsp::install::LanguageServerInstalls>,
     pub config: Arc<autonomics_config::ConfigStore>,
     pub(crate) embedding_defaults: text_embedding::EmbeddingConfig,
     /// The bound API address, installed by the daemon after

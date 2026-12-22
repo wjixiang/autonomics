@@ -57,6 +57,7 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::library;
+mod side_question;
 mod skill_lifecycle;
 mod skill_trial;
 use crate::skills::install::managed::{
@@ -89,9 +90,9 @@ use crate::types::{
     HarnessConfig, HarnessHandoff, HarnessInput, HarnessPreset, McpAccessMode, PendingPermission,
     PermissionDecision, PermissionMode, PlanEntry, PresetAvailability, ProbeResult,
     PromptAttachment, QueuedPrompt, RegistryAgentEntry, RewindCheckpointReason,
-    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionDetail,
-    SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus,
-    SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
+    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionActivitySummary,
+    SessionDetail, SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState,
+    SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
     UpdateSessionRequest, UsageInfo,
 };
 use crate::types::{CreateSelectionSessionRequest, ResearchTask, SelectionIntent, SelectionPrompt};
@@ -118,6 +119,7 @@ fn supports_selection_profile(preset: &str) -> bool {
 
 enum PromptDispatch {
     Queue,
+    Schedule(i64),
     RejectIfBusy,
     Selection(SelectionPrompt),
 }
@@ -318,6 +320,7 @@ struct QueuedTurn {
     turn_id: String,
     text: String,
     created_at: i64,
+    schedule: Option<(i64, tokio_util::sync::DropGuard)>,
     /// ACP content blocks for the prompt's attachments, sent before the text.
     blocks: Vec<Value>,
     /// Attachment names recorded on the queued turn's `user_prompt` event.
@@ -360,12 +363,129 @@ struct LiveSessionState {
     compaction: Option<ActiveCompaction>,
     queued_turns: VecDeque<QueuedTurn>,
     last_error: Option<String>,
+    turn_started_at: Option<i64>,
+    last_activity_at: Option<i64>,
+    last_tool: Option<(String, Option<String>, Option<String>)>,
+    last_message_preview: Option<String>,
     assistant_buf: String,
     thought_buf: String,
     tool_calls: HashMap<String, Value>,
 }
 
+fn compact_activity_preview(text: &str, max_chars: usize) -> Option<String> {
+    let mut out = String::new();
+    let mut prev_space = true;
+    let mut count = 0usize;
+    let mut truncated = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if !prev_space {
+                if count >= max_chars {
+                    truncated = true;
+                    break;
+                }
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+        } else {
+            if count >= max_chars {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+            prev_space = false;
+        }
+    }
+    let trimmed = out.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if truncated {
+        Some(format!("{trimmed}…"))
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 impl LiveSessionState {
+    fn activity_summary(&self) -> Option<SessionActivitySummary> {
+        let plan_total = self.plan.len();
+        let plan_completed = self
+            .plan
+            .iter()
+            .filter(|entry| entry.status.eq_ignore_ascii_case("completed"))
+            .count();
+        let current_step = self
+            .plan
+            .iter()
+            .find(|entry| entry.status.eq_ignore_ascii_case("in_progress"))
+            .or_else(|| {
+                self.plan
+                    .iter()
+                    .find(|entry| entry.status.eq_ignore_ascii_case("pending"))
+            })
+            .and_then(|entry| compact_activity_preview(&entry.content, 120));
+
+        let pending_question_count = self
+            .pending_permissions
+            .values()
+            .filter(|entry| entry.info.question.is_some())
+            .count();
+        let pending_attention_title = self
+            .pending_permissions
+            .values()
+            .min_by_key(|entry| entry.info.created_at)
+            .and_then(|entry| compact_activity_preview(&entry.info.title, 120));
+
+        let (last_tool_title, last_tool_kind, last_tool_status) = match &self.last_tool {
+            Some((title, kind, status)) => (
+                compact_activity_preview(title, 120),
+                kind.clone(),
+                status.clone(),
+            ),
+            None => (None, None, None),
+        };
+
+        let last_message_preview = compact_activity_preview(&self.assistant_buf, 160)
+            .or_else(|| self.last_message_preview.clone())
+            .or_else(|| compact_activity_preview(&self.thought_buf, 160));
+
+        if self.turn_started_at.is_none()
+            && self.last_activity_at.is_none()
+            && plan_total == 0
+            && last_tool_title.is_none()
+            && last_message_preview.is_none()
+            && pending_attention_title.is_none()
+        {
+            return None;
+        }
+
+        Some(SessionActivitySummary {
+            turn_started_at: self.turn_started_at,
+            last_activity_at: self.last_activity_at,
+            plan_total,
+            plan_completed,
+            current_step,
+            last_tool_title,
+            last_tool_kind,
+            last_tool_status,
+            last_message_preview,
+            pending_question_count,
+            pending_attention_title,
+        })
+    }
+
+    fn pop_ready_prompt(&mut self) -> Option<QueuedTurn> {
+        let now = now_ms();
+        let index = self
+            .queued_turns
+            .iter()
+            .position(|entry| entry.schedule.as_ref().is_none_or(|(at, _)| *at <= now))?;
+        self.queued_turns.remove(index)
+    }
+
     fn queued_prompts_snapshot(&self) -> Vec<QueuedPrompt> {
         self.queued_turns
             .iter()
@@ -373,6 +493,7 @@ impl LiveSessionState {
                 id: entry.turn_id.clone(),
                 text: entry.text.clone(),
                 created_at: entry.created_at,
+                scheduled_at: entry.schedule.as_ref().map(|(at, _)| *at),
             })
             .collect()
     }
@@ -1541,14 +1662,19 @@ impl AcpManager {
             .await
     }
 
-    /// Create a session whose built-in research MCP grant is limited to citation verification.
+    /// Create a citation-verification session backed by the installed evidence skill.
+    /// When Research MCP is attached, it is constrained to read-only verification tools.
     pub async fn create_citation_verification_session(
         self: &Arc<Self>,
         mut req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.require_citation_mcp(req.attach_mcp != Some(false))?;
-        req.attach_mcp = Some(true);
-        req.mcp_access = Some(McpAccessMode::ReadOnly);
+        if req.attach_mcp == Some(true) {
+            self.require_citation_mcp(true)?;
+            req.mcp_access = Some(McpAccessMode::ReadOnly);
+        } else if req.attach_mcp.is_none() {
+            // Respect the harness default; when MCP is attached, constrain it to read-only.
+            req.mcp_access = Some(McpAccessMode::ReadOnly);
+        }
         self.create_session_with_profile(req, SessionProfile::CitationVerification)
             .await
     }
@@ -2732,13 +2858,17 @@ impl AcpManager {
     pub async fn session_research_mcp_policy(
         &self,
         session_id: &str,
-    ) -> Result<Option<(McpAccessMode, bool)>> {
+    ) -> Result<Option<crate::ResearchMcpSession>> {
         Ok(self
             .storage
             .get_session(session_id)
             .await?
             .filter(|row| row.attach_mcp && !row.selection_only)
-            .map(|row| (row.mcp_access, row.citation_verification)))
+            .map(|row| crate::ResearchMcpSession {
+                access: row.mcp_access,
+                citation_verification: row.citation_verification,
+                workspace_id: row.workspace_id,
+            }))
     }
 
     // ── Live Session Control ─────────────────────────────────────────
@@ -2750,6 +2880,91 @@ impl AcpManager {
         index: i64,
     ) -> Result<Option<(String, Vec<u8>)>> {
         self.storage.prompt_image(session_id, seq, index).await
+    }
+
+    pub async fn session_media(
+        &self,
+        session_id: &str,
+        media_id: &str,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        self.storage.session_media(session_id, media_id).await
+    }
+
+    /// Resolve and read a local image referenced inside a session (relative to
+    /// `cwd` / scratch dir, or an absolute / `file://` path passing Orca's
+    /// magic-byte and sensitive-path checks).
+    pub async fn read_session_image(
+        &self,
+        session_id: &str,
+        raw_path: &str,
+    ) -> Result<crate::media::LocalImagePayload> {
+        self.read_session_image_with_policy(session_id, raw_path, false)
+            .await
+    }
+
+    pub async fn read_session_image_with_policy(
+        &self,
+        session_id: &str,
+        raw_path: &str,
+        restrict_to_workspace: bool,
+    ) -> Result<crate::media::LocalImagePayload> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("Session `{session_id}` not found")))?;
+        let cwd = PathBuf::from(&row.cwd);
+        let scratch = crate::media::session_scratch_dir(&self.state_dir, session_id);
+        let raw_owned = raw_path.to_string();
+        tokio::task::spawn_blocking(move || {
+            let scratch_opt = scratch.is_dir().then_some(scratch.as_path());
+            crate::media::resolve_and_read_chat_image_with_policy(
+                &raw_owned,
+                &cwd,
+                scratch_opt,
+                crate::media::MAX_CHAT_IMAGE_BYTES,
+                restrict_to_workspace,
+            )
+        })
+        .await
+        .map_err(|err| AcpError::Storage(format!("Image reader task failed: {err}")))?
+    }
+
+    /// Read an inline HTML visual from the session's scratch directory and
+    /// inline any referenced local images as `data:` URIs.
+    pub async fn read_session_visual(
+        &self,
+        session_id: &str,
+        file: &str,
+    ) -> Result<crate::media::ResolvedSessionVisual> {
+        self.read_session_visual_with_policy(session_id, file, false)
+            .await
+    }
+
+    pub async fn read_session_visual_with_policy(
+        &self,
+        session_id: &str,
+        file: &str,
+        restrict_to_workspace: bool,
+    ) -> Result<crate::media::ResolvedSessionVisual> {
+        let row = self
+            .storage
+            .get_session(session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("Session `{session_id}` not found")))?;
+        let cwd = PathBuf::from(&row.cwd);
+        let scratch = crate::media::session_scratch_dir(&self.state_dir, session_id);
+        let file_owned = file.to_string();
+        tokio::task::spawn_blocking(move || {
+            crate::media::read_session_visual_with_policy(
+                &scratch,
+                &cwd,
+                &file_owned,
+                restrict_to_workspace,
+            )
+        })
+        .await
+        .map_err(|err| AcpError::Storage(format!("Visual reader task failed: {err}")))?
     }
 
     pub async fn send_prompt(self: &Arc<Self>, session_id: &str, text: String) -> Result<String> {
@@ -2782,6 +2997,30 @@ impl AcpManager {
             None,
             None,
             PromptDispatch::Queue,
+        )
+        .await
+    }
+
+    pub async fn schedule_prompt(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+        scheduled_at: i64,
+    ) -> Result<(String, bool)> {
+        // Keep the timestamp representable by the GUI's Date API.
+        if !(now_ms().saturating_add(1)..=8_640_000_000_000_000).contains(&scheduled_at) {
+            return Err(AcpError::InvalidConfig(
+                "expected a valid future scheduled send time".into(),
+            ));
+        }
+        self.send_prompt_internal(
+            session_id,
+            text,
+            attachments,
+            None,
+            None,
+            PromptDispatch::Schedule(scheduled_at),
         )
         .await
     }
@@ -3109,17 +3348,18 @@ impl AcpManager {
                 wire_prefix_parts.push(DEFAULT_SKILL_INSTRUCTIONS.to_owned());
             }
         }
-        let wiki_available = live.state.lock().await.skill_access.is_some();
+        // The gateway searches through the session's Research grant. A harness
+        // that filters out HTTP MCP can still receive the resulting references.
+        let has_wiki_tool = live.state.lock().await.skill_access.is_some();
         if config.wiki
             && !selection
             && !live.selection_only
             && !live.citation_verification
-            && wiki_available
             && let Some(recommendations) = self.recommend_wiki(live, turn_id, task).await
         {
             wire_prefix_parts.push(escape_context_commands(
                 live.harness_preset.as_deref(),
-                &recommendations.context(),
+                &recommendations.context(has_wiki_tool),
             ));
             if config.record_status {
                 let mut state = live.state.lock().await;
@@ -3265,7 +3505,10 @@ impl AcpManager {
             && selection.is_none()
             && !existing.selection_only
         {
-            let idle = existing.state.lock().await.active_turn.is_none();
+            let idle = {
+                let st = existing.state.lock().await;
+                st.active_turn.is_none() && st.queued_turns.is_empty()
+            };
             if idle {
                 let cwd = existing.state.lock().await.cwd.clone();
                 let preset = existing.harness_preset.as_deref().unwrap_or("");
@@ -3304,6 +3547,11 @@ impl AcpManager {
         }
 
         let live = self.ensure_live_session(session_id).await?;
+        if live.selection_only && matches!(dispatch, PromptDispatch::Schedule(_)) {
+            return Err(AcpError::InvalidConfig(
+                "scheduled prompts require a standard ACP session".into(),
+            ));
+        }
         if (live.selection_only || selection.is_some())
             && !attachments.is_empty()
             && (!live.capabilities.prompt_image || attachments.iter().any(|item| !item.is_image()))
@@ -3319,73 +3567,183 @@ impl AcpManager {
             || uuid::Uuid::new_v4().to_string(),
             |item| item.request_id.clone(),
         );
-        let cancel = CancellationToken::new();
-
-        let is_compact =
-            selection.is_none() && !live.selection_only && crate::dialect::is_compact_prompt(&text);
-        let (queued_snapshot, started_compaction_id) = {
+        let timer = match dispatch {
+            PromptDispatch::Schedule(at) => Some((at, CancellationToken::new())),
+            _ => None,
+        };
+        let entry = QueuedTurn {
+            turn_id: turn_id.clone(),
+            text,
+            created_at: now_ms(),
+            schedule: timer
+                .as_ref()
+                .map(|(at, token)| (*at, token.clone().drop_guard())),
+            blocks: resolved.blocks,
+            attachment_names: resolved.names,
+            images: resolved.images,
+            note: resolved.note,
+        };
+        let reservation = {
             let mut st = live.state.lock().await;
             if let Some(selection) = selection
                 && self
-                    .selection_prompt_exists(session_id, selection, &text)
+                    .selection_prompt_exists(session_id, selection, &entry.text)
                     .await?
             {
                 return Ok((turn_id, false));
             }
-            if st.active_turn.is_some() {
-                if !matches!(dispatch, PromptDispatch::Queue) {
+            if timer.is_some() || st.active_turn.is_some() {
+                if !matches!(
+                    dispatch,
+                    PromptDispatch::Queue | PromptDispatch::Schedule(_)
+                ) {
                     return Err(AcpError::Busy(
                         "another turn is already active in this ACP session".into(),
                     ));
                 }
-                st.queued_turns.push_back(QueuedTurn {
-                    turn_id: turn_id.clone(),
-                    text: text.clone(),
-                    created_at: now_ms(),
-                    blocks: resolved.blocks.clone(),
-                    attachment_names: resolved.names.clone(),
-                    images: resolved.images.clone(),
-                    note: resolved.note.clone(),
+                st.queued_turns.push_back(entry);
+                self.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: session_id.to_string(),
+                    queued_prompts: st.queued_prompts_snapshot(),
                 });
-                (Some(st.queued_prompts_snapshot()), None)
-            } else {
-                self.set_prompt_suggestion(&live, &mut st, None);
-                st.active_turn = Some(ActiveTurn {
-                    turn_id: turn_id.clone(),
-                    cancel: cancel.clone(),
-                    progress_tx,
-                    outcome_tx,
-                    assistant_segments: Vec::new(),
-                    tool_call_order: Vec::new(),
-                    recommendations: Recommendations::default(),
-                    skill_turn: Default::default(),
-                    wiki_recommendations: Default::default(),
-                });
-                let compaction_id = if is_compact {
-                    let entry = ActiveCompaction::manual(turn_id.clone(), now_ms());
-                    let id = entry.id.clone();
-                    st.compaction = Some(entry);
-                    Some(id)
-                } else {
-                    None
-                };
-                st.status = SessionStatus::Running;
-                st.last_error = None;
-                st.assistant_buf.clear();
-                st.thought_buf.clear();
-                st.tool_calls.clear();
-                (None, compaction_id)
+                if let Some((at, token)) = timer {
+                    self.wake_scheduled_queue(&live, at, token);
+                }
+                return Ok((turn_id, true));
             }
+            self.reserve_prompt(
+                &live,
+                &mut st,
+                &entry,
+                selection.is_none(),
+                progress_tx,
+                outcome_tx,
+            )
         };
+        self.start_reserved_prompt(live, entry, reservation, selection)
+            .await?;
+        Ok((turn_id, false))
+    }
 
-        if let Some(queued_prompts) = queued_snapshot {
-            self.emit(AcpGatewayEvent::QueueUpdated {
-                session_id: session_id.to_string(),
-                queued_prompts,
-            });
-            return Ok((turn_id, true));
-        }
+    fn reserve_prompt(
+        &self,
+        live: &LiveSession,
+        st: &mut LiveSessionState,
+        entry: &QueuedTurn,
+        allow_compaction: bool,
+        progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+        outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
+    ) -> (CancellationToken, Option<String>) {
+        let cancel = CancellationToken::new();
+        self.set_prompt_suggestion(live, st, None);
+        st.active_turn = Some(ActiveTurn {
+            turn_id: entry.turn_id.clone(),
+            cancel: cancel.clone(),
+            progress_tx,
+            outcome_tx,
+            assistant_segments: Vec::new(),
+            tool_call_order: Vec::new(),
+            recommendations: Recommendations::default(),
+            skill_turn: Default::default(),
+            wiki_recommendations: Default::default(),
+        });
+        let compaction_id = if allow_compaction
+            && !live.selection_only
+            && crate::dialect::is_compact_prompt(&entry.text)
+        {
+            let compaction = ActiveCompaction::manual(entry.turn_id.clone(), now_ms());
+            let id = compaction.id.clone();
+            st.compaction = Some(compaction);
+            Some(id)
+        } else {
+            None
+        };
+        let now = now_ms();
+        st.status = SessionStatus::Running;
+        st.last_error = None;
+        st.turn_started_at = Some(now);
+        st.last_activity_at = Some(now);
+        st.last_tool = None;
+        st.last_message_preview = None;
+        st.assistant_buf.clear();
+        st.thought_buf.clear();
+        st.tool_calls.clear();
+        (cancel, compaction_id)
+    }
 
+    fn wake_scheduled_queue(
+        self: &Arc<Self>,
+        live: &Arc<LiveSession>,
+        scheduled_at: i64,
+        token: CancellationToken,
+    ) {
+        let manager = Arc::downgrade(self);
+        let live = Arc::downgrade(live);
+        tokio::spawn(async move {
+            while scheduled_at > now_ms() {
+                let delay = scheduled_at.saturating_sub(now_ms()).clamp(1, 60_000);
+                tokio::select! {
+                    () = token.cancelled() => return,
+                    () = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
+                }
+            }
+            let (Some(manager), Some(live)) = (manager.upgrade(), live.upgrade()) else {
+                return;
+            };
+            let (entry, reservation) = {
+                let sessions = manager.live.read().await;
+                if token.is_cancelled()
+                    || !sessions
+                        .get(&live.session_id)
+                        .is_some_and(|current| Arc::ptr_eq(current, &live))
+                {
+                    return;
+                }
+                let mut st = live.state.lock().await;
+                if token.is_cancelled() || st.active_turn.is_some() {
+                    return;
+                }
+                let Some(entry) = st.pop_ready_prompt() else {
+                    return;
+                };
+                let reservation = manager.reserve_prompt(&live, &mut st, &entry, true, None, None);
+                manager.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: live.session_id.clone(),
+                    queued_prompts: st.queued_prompts_snapshot(),
+                });
+                (entry, reservation)
+            };
+            let session_id = live.session_id.clone();
+            let turn_id = entry.turn_id.clone();
+            if let Err(error) = manager
+                .start_reserved_prompt(live, entry, reservation, None)
+                .await
+            {
+                manager
+                    .append_session_error(&session_id, Some(&turn_id), &error.to_string())
+                    .await;
+            }
+        });
+    }
+
+    async fn start_reserved_prompt(
+        self: &Arc<Self>,
+        live: Arc<LiveSession>,
+        entry: QueuedTurn,
+        (cancel, started_compaction_id): (CancellationToken, Option<String>),
+        selection: Option<&SelectionPrompt>,
+    ) -> Result<()> {
+        let session_id = live.session_id.as_str();
+        let QueuedTurn {
+            turn_id,
+            text,
+            attachment_names,
+            images,
+            blocks,
+            note,
+            ..
+        } = entry;
+        let is_compact = started_compaction_id.is_some();
         // A portable fork or a harness switch starts a fresh native session;
         // the first ordinary prompt carries the earlier transcript as
         // background context. A compaction command is not that prompt.
@@ -3417,21 +3775,15 @@ impl AcpManager {
             .await;
 
         let mut payload = json!({
-            "text": text, "attachments": resolved.names,
-            "images": resolved.images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
+            "text": text, "attachments": attachment_names,
+            "images": images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
         });
         if let Some(selection) = selection {
             payload["selection"] = json!(selection);
         }
         let prompt_event = match self
             .storage
-            .append_event_with_images(
-                session_id,
-                Some(&turn_id),
-                "user_prompt",
-                &payload,
-                &resolved.images,
-            )
+            .append_event_with_images(session_id, Some(&turn_id), "user_prompt", &payload, &images)
             .await
         {
             Ok(ev) => ev,
@@ -3456,10 +3808,8 @@ impl AcpManager {
         // Dropping the HTTP request must not strand the active turn.
         let manager = Arc::clone(self);
         let session_id = session_id.to_string();
-        let active_turn_id = turn_id.clone();
         let selection_intent = selection.map(|item| item.intent);
         tokio::spawn(async move {
-            let turn_id = active_turn_id;
             let base_wire = manager
                 .prepare_wire_text(&live, &turn_id, &text, selection_intent.is_some())
                 .await;
@@ -3481,7 +3831,7 @@ impl AcpManager {
                 Some((_, context)) => format!("{context}\n\n{base_wire}"),
                 None => base_wire,
             };
-            if let Some(note) = &resolved.note {
+            if let Some(note) = &note {
                 wire_text = format!("{wire_text}\n\n{note}");
             }
             if selection_intent.is_none() && !live.selection_only && !is_compact {
@@ -3506,18 +3856,11 @@ impl AcpManager {
             manager.emit_session_summary(&session_id).await;
 
             manager
-                .execute_turn(
-                    session_id,
-                    turn_id,
-                    wire_text,
-                    resolved.blocks,
-                    live,
-                    cancel,
-                )
+                .execute_turn(session_id, turn_id, wire_text, blocks, live, cancel)
                 .await;
         });
 
-        Ok((turn_id, false))
+        Ok(())
     }
 
     async fn selection_prompt_exists(
@@ -3598,6 +3941,17 @@ impl AcpManager {
         mut cancel: CancellationToken,
     ) {
         loop {
+            let turn_cwd = live.state.lock().await.cwd.clone();
+            let before_image_snapshot = if !live.selection_only {
+                let cwd_path = PathBuf::from(&turn_cwd);
+                tokio::task::spawn_blocking(move || {
+                    crate::media::snapshot_workspace_images(&cwd_path)
+                })
+                .await
+                .ok()
+            } else {
+                None
+            };
             let mut prompt = blocks.clone();
             prompt.push(json!({ "type": "text", "text": wire_text }));
             let params = json!({
@@ -3754,35 +4108,10 @@ impl AcpManager {
                 // errors, clear the queue rather than cascading failures.
                 if !drop_live
                     && error_msg.is_none()
-                    && let Some(next) = st.queued_turns.pop_front()
+                    && let Some(next) = st.pop_ready_prompt()
                 {
-                    let next_cancel = CancellationToken::new();
-                    let next_compact_id =
-                        if !live.selection_only && crate::dialect::is_compact_prompt(&next.text) {
-                            let entry = ActiveCompaction::manual(next.turn_id.clone(), now_ms());
-                            let id = entry.id.clone();
-                            st.compaction = Some(entry);
-                            Some(id)
-                        } else {
-                            None
-                        };
-                    self.set_prompt_suggestion(&live, &mut st, None);
-                    st.active_turn = Some(ActiveTurn {
-                        turn_id: next.turn_id.clone(),
-                        cancel: next_cancel.clone(),
-                        progress_tx: None,
-                        outcome_tx: None,
-                        assistant_segments: Vec::new(),
-                        tool_call_order: Vec::new(),
-                        recommendations: Recommendations::default(),
-                        skill_turn: Default::default(),
-                        wiki_recommendations: Default::default(),
-                    });
-                    st.status = SessionStatus::Running;
-                    st.last_error = None;
-                    st.assistant_buf.clear();
-                    st.thought_buf.clear();
-                    st.tool_calls.clear();
+                    let (next_cancel, next_compact_id) =
+                        self.reserve_prompt(&live, &mut st, &next, true, None, None);
                     let snapshot = st.queued_prompts_snapshot();
                     (
                         outcome_tx,
@@ -3797,12 +4126,17 @@ impl AcpManager {
                     }
                     st.status = next_status;
                     st.last_error = error_msg.clone();
-                    let cleared = if st.queued_turns.is_empty() {
-                        None
-                    } else {
-                        st.queued_turns.clear();
-                        Some(Vec::new())
-                    };
+                    st.last_activity_at = Some(now_ms());
+                    if let Some(preview) = compact_activity_preview(&outcome.assistant_text, 160) {
+                        st.last_message_preview = Some(preview);
+                    }
+                    let cleared =
+                        if st.queued_turns.is_empty() || (!drop_live && error_msg.is_none()) {
+                            None
+                        } else {
+                            st.queued_turns.clear();
+                            Some(Vec::new())
+                        };
                     (outcome_tx, outcome, settled_compaction, None, cleared)
                 }
             };
@@ -3822,20 +4156,48 @@ impl AcpManager {
             if let Some(err_text) = &error_msg {
                 self.append_session_error(&session_id, Some(&turn_id), err_text)
                     .await;
-            } else if let Ok(ev) = self
-                .storage
-                .append_event(
-                    &session_id,
-                    Some(&turn_id),
-                    "turn_end",
-                    &json!({ "stop_reason": stop_reason }),
-                )
-                .await
-            {
-                self.emit(AcpGatewayEvent::SessionEvent {
-                    session_id: session_id.clone(),
-                    event: ev,
-                });
+            } else {
+                if let Some(before_snap) = before_image_snapshot {
+                    let cwd_path = PathBuf::from(&turn_cwd);
+                    if let Ok(disk_images) = tokio::task::spawn_blocking(move || {
+                        let after_snap = crate::media::snapshot_workspace_images(&cwd_path);
+                        crate::media::diff_workspace_images(&cwd_path, &before_snap, &after_snap)
+                    })
+                    .await
+                        && !disk_images.is_empty()
+                    {
+                        if let Ok(ev) = self
+                            .storage
+                            .append_event(
+                                &session_id,
+                                Some(&turn_id),
+                                "turn_media",
+                                &json!({ "disk_images": disk_images }),
+                            )
+                            .await
+                        {
+                            self.emit(AcpGatewayEvent::SessionEvent {
+                                session_id: session_id.clone(),
+                                event: ev,
+                            });
+                        }
+                    }
+                }
+                if let Ok(ev) = self
+                    .storage
+                    .append_event(
+                        &session_id,
+                        Some(&turn_id),
+                        "turn_end",
+                        &json!({ "stop_reason": stop_reason }),
+                    )
+                    .await
+                {
+                    self.emit(AcpGatewayEvent::SessionEvent {
+                        session_id: session_id.clone(),
+                        event: ev,
+                    });
+                }
             }
 
             if let Some(tx) = outcome_tx {
@@ -3850,10 +4212,11 @@ impl AcpManager {
             });
             self.refresh_usage_for_session(&session_id);
 
-            if let Some(queued_prompts) = queued_update {
+            if queued_update.is_some() {
+                let st = live.state.lock().await;
                 self.emit(AcpGatewayEvent::QueueUpdated {
                     session_id: session_id.clone(),
-                    queued_prompts,
+                    queued_prompts: st.queued_prompts_snapshot(),
                 });
             }
 
@@ -3948,10 +4311,14 @@ impl AcpManager {
                     .get(&session_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &live))
                 {
-                    let _ = self
-                        .storage
-                        .update_session_status(&session_id, next_status, error_msg.as_deref())
-                        .await;
+                    let st = live.state.lock().await;
+                    if st.active_turn.is_none() {
+                        let _ = self
+                            .storage
+                            .update_session_status(&session_id, next_status, error_msg.as_deref())
+                            .await;
+                    }
+                    drop(st);
                     if drop_live {
                         sessions.remove(&session_id);
                     }
@@ -4145,6 +4512,11 @@ impl AcpManager {
                         "queued prompt `{turn_id}` not found or already started"
                     ))
                 })?;
+            if st.queued_turns[pos].schedule.is_some() {
+                return Err(AcpError::InvalidConfig(
+                    "scheduled prompts cannot interrupt the active turn".into(),
+                ));
+            }
             let entry = st.queued_turns.remove(pos).expect("position valid");
             st.queued_turns.push_front(entry);
             let active_turn_id = st.active_turn.as_ref().map(|turn| {
@@ -4867,7 +5239,9 @@ impl AcpManager {
         row: &StoredSessionRow,
         harness: &HarnessConfig,
     ) -> Result<VerifiedSystemSkill> {
-        self.require_citation_mcp(row.attach_mcp)?;
+        if row.attach_mcp {
+            self.require_citation_mcp(true)?;
+        }
         if !harness.enabled {
             return Err(AcpError::InvalidConfig(format!(
                 "harness `{}` is disabled",
@@ -5020,7 +5394,7 @@ impl AcpManager {
             .map_err(|error| AcpError::Storage(error.to_string()))?
     }
 
-    /// An uninstalled bundled skill has only its embedded manifest.
+    /// An uninstalled bundled skill exposes its embedded files directly.
     pub async fn skill_inventory_file(
         &self,
         name: String,
@@ -5030,13 +5404,48 @@ impl AcpManager {
         let Some(revision) = revision else {
             return crate::skills::system::SYSTEM_SKILLS
                 .iter()
-                .find(|skill| skill.id == name && file == "SKILL.md")
-                .map(|skill| Some(skill.markdown.to_owned()))
+                .find(|skill| skill.id == name)
+                .and_then(|skill| skill.files.iter().find(|entry| entry.path == file))
+                .map(|entry| Some(entry.content.to_owned()))
                 .ok_or(AcpError::NotFound(file));
         };
         self.skill_management()
             .locked(move |ctx| ctx.inventory_file(&name, &revision, &file))
             .await
+    }
+
+    pub async fn discovered_skill_manifest(
+        &self,
+        id: String,
+        cwd: Option<PathBuf>,
+        preset: Option<String>,
+    ) -> Result<Option<String>> {
+        let scan = self
+            .scan_skills(
+                cwd.as_deref(),
+                Vec::new(),
+                preset.into_iter().collect(),
+                false,
+            )
+            .await;
+        let skill = scan
+            .skills
+            .into_iter()
+            .find(|skill| skill.id == id)
+            .ok_or(AcpError::NotFound(id))?;
+        let root = skill
+            .canonical_directory_path
+            .unwrap_or(skill.directory_path);
+        tokio::task::spawn_blocking(move || {
+            if !std::fs::canonicalize(skill.skill_file_path)
+                .is_ok_and(|path| path == root.join("SKILL.md"))
+            {
+                return Err(AcpError::NotFound(skill.id));
+            }
+            library::read_browser_file(&root, "SKILL.md")
+        })
+        .await
+        .map_err(|error| AcpError::Storage(error.to_string()))?
     }
 
     pub async fn resolve_skills(
@@ -5484,6 +5893,37 @@ impl AcpManager {
             combined_instructions.push_str(section);
         }
 
+        let has_required_instructions = !combined_instructions.is_empty();
+
+        // 0b-2. Per-session inline visuals scratch folder & instruction.
+        if !row.selection_only && !skill_trial {
+            match crate::media::ensure_session_scratch_dir(&self.state_dir, session_id) {
+                Ok(scratch_dir) => {
+                    let dir_str = scratch_dir.display().to_string();
+                    spawn_input
+                        .env
+                        .insert(crate::media::SCRATCH_DIR_ENV.to_string(), dir_str.clone());
+                    spawn_input
+                        .env
+                        .insert(crate::media::ORCA_SCRATCH_DIR_ENV.to_string(), dir_str);
+                    if !preset.is_empty() {
+                        if !combined_instructions.is_empty() {
+                            combined_instructions.push_str("\n\n");
+                        }
+                        combined_instructions
+                            .push_str(&crate::media::inline_visuals_instruction(&scratch_dir));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        session_id,
+                        error = %err,
+                        "Failed to prepare session scratch directory for inline visuals"
+                    );
+                }
+            }
+        }
+
         // 0c. Standing instructions delivery (native channel or prompt fallback).
         let mut instructions_launch: Option<InstructionsLaunch> = None;
         if !combined_instructions.is_empty() {
@@ -5522,9 +5962,17 @@ impl AcpManager {
                     prompt_prefix = Some(combined_instructions.clone());
                 }
                 Err(err) => {
-                    self.fail_session_startup(session_id, &err.to_string())
-                        .await;
-                    return Err(err);
+                    if has_required_instructions {
+                        self.fail_session_startup(session_id, &err.to_string())
+                            .await;
+                        return Err(err);
+                    }
+                    tracing::debug!(
+                        session_id,
+                        preset,
+                        error = %err,
+                        "Skipping optional inline visuals instruction because harness cannot deliver standing instructions"
+                    );
                 }
             }
         }
@@ -5577,6 +6025,23 @@ impl AcpManager {
             if !spawn_input.env_remove.contains(key) {
                 spawn_input.env_remove.push(key.clone());
             }
+        }
+        // Provide non-sensitive daemon discovery metadata for Daemon-API skills even when MCP is off.
+        // Never inject gateway.token into the harness environment.
+        if !row.selection_only
+            && !skill_trial
+            && let Some(origin) = self
+                .mcp
+                .as_ref()
+                .and_then(McpEndpointConfig::resolve_origin)
+        {
+            let proxy_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
+            for (k, v) in crate::mcp::delivery::loopback_no_proxy(&proxy_env) {
+                spawn_input.env.insert(k, v);
+            }
+            spawn_input
+                .env
+                .insert("AUTONOMICS_API_BASE_URL".to_string(), origin);
         }
 
         let (stderr_tx, stderr_rx) = mpsc::unbounded_channel();
@@ -5702,7 +6167,7 @@ impl AcpManager {
         {
             if antigravity_takes_system_prompt(initialize_meta.as_ref()) {
                 true
-            } else {
+            } else if has_required_instructions {
                 process.shutdown(None, false).await;
                 if let Some(launch) = &instructions_launch {
                     launch.release().await;
@@ -5714,6 +6179,12 @@ impl AcpManager {
                 self.fail_session_startup(session_id, &err.to_string())
                     .await;
                 return Err(err);
+            } else {
+                tracing::debug!(
+                    session_id,
+                    "Skipping optional inline visuals session _meta because Antigravity adapter does not advertise systemPrompt.append"
+                );
+                false
             }
         } else {
             true
@@ -5758,12 +6229,13 @@ impl AcpManager {
             .map(|normalize| relay_builtin_url(&research_origin, BUILTIN_RESEARCH, normalize));
         let has_research_mcp = research_mcp
             && mcp_servers.iter().any(|server| {
-                server["name"] == "autonomics"
-                    && server["url"]
-                        .as_str()
-                        .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
+                // Antigravity scopes MCP server names. The dedicated relay URL
+                // identifies Research MCP regardless of the adapter-facing name.
+                server["url"]
+                    .as_str()
+                    .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
             });
-        if row.citation_verification && !has_research_mcp {
+        if row.citation_verification && row.attach_mcp && !has_research_mcp {
             process.shutdown(None, false).await;
             if let Some(launch) = &instructions_launch {
                 launch.release().await;
@@ -6191,6 +6663,10 @@ impl AcpManager {
                 compaction: None,
                 queued_turns: VecDeque::new(),
                 last_error: None,
+                turn_started_at: None,
+                last_activity_at: None,
+                last_tool: None,
+                last_message_preview: None,
                 assistant_buf: String::new(),
                 thought_buf: String::new(),
                 tool_calls: HashMap::new(),
@@ -6570,6 +7046,7 @@ impl AcpManager {
                         true
                     } else {
                         st.assistant_buf.push_str(&text);
+                        st.last_activity_at = Some(now_ms());
                         false
                     }
                 };
@@ -6581,6 +7058,53 @@ impl AcpManager {
                     turn_id,
                     text,
                 });
+            }
+            ParsedSessionUpdate::AgentImageChunk(raw) => {
+                if suppress_replay {
+                    return;
+                }
+                if let Some((media, alt)) = crate::media::extract_agent_image_chunk(&raw) {
+                    self.flush_text_buffers(live, turn_id.as_deref()).await;
+                    let mut entry = json!({
+                        "media_id": media.media_id,
+                        "mime_type": media.mime_type,
+                        "byte_size": media.byte_size,
+                        "origin": "generated",
+                    });
+                    if let Some(w) = media.width {
+                        entry["width"] = json!(w);
+                    }
+                    if let Some(h) = media.height {
+                        entry["height"] = json!(h);
+                    }
+                    if let Some(alt) = alt {
+                        entry["alt"] = json!(alt);
+                    }
+                    if let Ok(ev) = self
+                        .storage
+                        .append_event(
+                            &live.session_id,
+                            turn_id.as_deref(),
+                            "turn_media",
+                            &json!({ "media_refs": [entry] }),
+                        )
+                        .await
+                    {
+                        let _ = self
+                            .storage
+                            .store_session_media(
+                                &live.session_id,
+                                ev.seq,
+                                turn_id.as_deref(),
+                                &[media],
+                            )
+                            .await;
+                        self.emit(AcpGatewayEvent::SessionEvent {
+                            session_id: live.session_id.clone(),
+                            event: ev,
+                        });
+                    }
+                }
             }
             ParsedSessionUpdate::AgentThoughtChunk(text) => {
                 if suppress_replay || text.is_empty() {
@@ -6598,6 +7122,7 @@ impl AcpManager {
                         true
                     } else {
                         st.thought_buf.push_str(&text);
+                        st.last_activity_at = Some(now_ms());
                         false
                     }
                 };
@@ -6610,11 +7135,13 @@ impl AcpManager {
                     text,
                 });
             }
-            ParsedSessionUpdate::ToolCall(raw) | ParsedSessionUpdate::ToolCallUpdate(raw) => {
+            ParsedSessionUpdate::ToolCall(mut raw)
+            | ParsedSessionUpdate::ToolCallUpdate(mut raw) => {
                 if suppress_replay {
                     return;
                 }
                 self.flush_text_buffers(live, turn_id.as_deref()).await;
+                let extracted_media = crate::media::extract_tool_call_images(&mut raw);
                 let (merged, progress_tx, skill_update, reads) = {
                     let mut st = live.state.lock().await;
                     let mut merged = merge_tool_call(&mut st.tool_calls, raw);
@@ -6657,6 +7184,13 @@ impl AcpManager {
                     } else {
                         None
                     };
+                    let digest = extract_tool_call_digest(&merged);
+                    st.last_tool = Some((
+                        digest.title.clone(),
+                        digest.kind.clone(),
+                        digest.status.clone(),
+                    ));
+                    st.last_activity_at = Some(now_ms());
                     let LiveSessionState {
                         cwd, active_turn, ..
                     } = &mut *st;
@@ -6686,6 +7220,17 @@ impl AcpManager {
                     .append_event(&live.session_id, turn_id.as_deref(), "tool_call", &merged)
                     .await
                 {
+                    if !extracted_media.is_empty() {
+                        let _ = self
+                            .storage
+                            .store_session_media(
+                                &live.session_id,
+                                ev.seq,
+                                turn_id.as_deref(),
+                                &extracted_media,
+                            )
+                            .await;
+                    }
                     self.emit(AcpGatewayEvent::SessionEvent {
                         session_id: live.session_id.clone(),
                         event: ev,
@@ -6723,6 +7268,7 @@ impl AcpManager {
                 let progress_tx = {
                     let mut st = live.state.lock().await;
                     st.plan = entries.clone();
+                    st.last_activity_at = Some(now_ms());
                     st.active_turn.as_ref().and_then(|t| t.progress_tx.clone())
                 };
                 if let Some(tx) = progress_tx {
@@ -7280,6 +7826,7 @@ impl AcpManager {
                     tx,
                 },
             );
+            st.last_activity_at = Some(now_ms());
             if foreground {
                 st.status = SessionStatus::WaitingPermission;
             }
@@ -7430,6 +7977,9 @@ impl AcpManager {
             let mut st = live.state.lock().await;
             let thought = std::mem::take(&mut st.thought_buf);
             let assistant = std::mem::take(&mut st.assistant_buf);
+            if let Some(preview) = compact_activity_preview(&assistant, 160) {
+                st.last_message_preview = Some(preview);
+            }
             if !assistant.is_empty()
                 && let Some(turn) = &mut st.active_turn
                 && turn_id.is_none_or(|tid| turn.turn_id == tid)
@@ -7781,6 +8331,7 @@ impl AcpManager {
                     live: true,
                     pending_permissions_count: st.pending_permissions.len(),
                     last_error: st.last_error.clone().or(row.last_error),
+                    activity: st.activity_summary(),
                     created_by_agent: row.created_by_agent,
                     wiki_entry_id: row.wiki_entry_id,
                     linked_skill_roots: row.linked_skill_roots,
@@ -7815,6 +8366,7 @@ impl AcpManager {
                 live: false,
                 pending_permissions_count: 0,
                 last_error: row.last_error,
+                activity: None,
                 created_by_agent: row.created_by_agent,
                 wiki_entry_id: row.wiki_entry_id,
                 linked_skill_roots: row.linked_skill_roots,
@@ -8443,7 +8995,8 @@ mod tests {
         let live = manager.ensure_live_session(&session).await.unwrap();
         let router = live.skill_router.as_ref().unwrap();
         for (access, expected) in [
-            (None, false),
+            // Daemon-API skills stay available even when MCP is not attached.
+            (None, true),
             (Some(McpAccessMode::ReadOnly), false),
             (Some(McpAccessMode::Curate), true),
         ] {
@@ -10039,6 +10592,52 @@ done
     }
 
     #[tokio::test]
+    async fn scheduled_prompt_waits_in_queue_and_dispatches_while_idle() {
+        let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
+        manager.ensure_live_session(&sid).await.unwrap();
+        let at = now_ms() + 1_500;
+        let (cancelled, _) = manager
+            .schedule_prompt(&sid, "cancel me".into(), vec![], at)
+            .await
+            .unwrap();
+        let (turn_id, queued) = manager
+            .schedule_prompt(&sid, "send later".into(), vec![png_attachment()], at)
+            .await
+            .unwrap();
+        assert!(queued);
+        let queue = manager
+            .delete_queued_prompt(&sid, &cancelled)
+            .await
+            .unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].id, turn_id);
+        assert_eq!(queue[0].scheduled_at, Some(at));
+        assert!(
+            manager
+                .storage
+                .turn_prompt(&sid, &turn_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        settle(&manager, &sid).await;
+        let events = manager.storage.list_events(&sid).await.unwrap();
+        let prompts: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == "user_prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].turn_id.as_deref(), Some(turn_id.as_str()));
+        assert!(prompts[0].created_at >= at);
+        assert_eq!(
+            read_capture(dir.path())["params"]["prompt"][0]["type"],
+            "image"
+        );
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn image_attachment_is_sent_as_native_prompt_block() {
         let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
         manager
@@ -10257,6 +10856,13 @@ done
         .await
         .expect("turn 1 should pause on permission gate");
 
+        let scheduled_at = now_ms() + 60_000;
+        let (scheduled_id, queued) = manager
+            .schedule_prompt(&sid, "scheduled prompt".into(), vec![], scheduled_at)
+            .await
+            .unwrap();
+        assert!(queued);
+
         let (t2, q2) = manager
             .send_prompt_enqueued(&sid, "second prompt".into())
             .await
@@ -10279,9 +10885,13 @@ done
 
         let mid = manager.get_session(&sid).await.unwrap();
         let queued_texts: Vec<&str> = mid.queued_prompts.iter().map(|q| q.text.as_str()).collect();
-        assert_eq!(queued_texts, vec!["second prompt", "third prompt"]);
-        assert_eq!(mid.queued_prompts[0].id, t2);
-        assert_eq!(mid.queued_prompts[1].id, t3);
+        assert_eq!(
+            queued_texts,
+            vec!["scheduled prompt", "second prompt", "third prompt"]
+        );
+        assert_eq!(mid.queued_prompts[0].scheduled_at, Some(scheduled_at));
+        assert_eq!(mid.queued_prompts[1].id, t2);
+        assert_eq!(mid.queued_prompts[2].id, t3);
 
         // Release turn 1 and wait for all three turns to finish in FIFO order.
         manager
@@ -10320,14 +10930,16 @@ done
         let final_detail = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 let d = manager.get_session(&sid).await.unwrap();
-                if d.summary.status == SessionStatus::Idle && d.queued_prompts.is_empty() {
+                if d.summary.status == SessionStatus::Idle {
                     return d;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
-        .expect("session should settle back to idle with an empty queue");
+        .expect("session should settle back to idle");
+        assert_eq!(final_detail.queued_prompts.len(), 1);
+        assert_eq!(final_detail.queued_prompts[0].id, scheduled_id);
 
         let prompts: Vec<&str> = final_detail
             .events
@@ -11839,5 +12451,290 @@ done
         assert!(prompt_lines[2].contains("revised second question"));
 
         manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[test]
+    fn activity_summary_projects_plan_tool_attention_and_preview() {
+        let mut st = LiveSessionState {
+            skill_guidance: false,
+            skill_access: None,
+            status: SessionStatus::Running,
+            permission_mode: PermissionMode::Ask,
+            cwd: "/tmp".into(),
+            additional_dirs: vec![],
+            read_only_dirs: vec![],
+            config_options: vec![],
+            modes: None,
+            models: None,
+            available_commands: vec![],
+            prompt_suggestion: None,
+            prompt_suggestion_child: None,
+            child_input_sessions: HashMap::new(),
+            plan: vec![],
+            usage: None,
+            pending_permissions: HashMap::new(),
+            active_turn: None,
+            compaction: None,
+            queued_turns: VecDeque::new(),
+            last_error: None,
+            turn_started_at: None,
+            last_activity_at: None,
+            last_tool: None,
+            last_message_preview: None,
+            assistant_buf: String::new(),
+            thought_buf: String::new(),
+            tool_calls: HashMap::new(),
+        };
+        assert_eq!(st.activity_summary(), None);
+
+        st.turn_started_at = Some(1000);
+        st.last_activity_at = Some(2500);
+        st.plan = vec![
+            PlanEntry {
+                content: "Load benchmark data".into(),
+                priority: None,
+                status: "completed".into(),
+            },
+            PlanEntry {
+                content: "Evaluate algorithm B   on held-out folds".into(),
+                priority: None,
+                status: "in_progress".into(),
+            },
+            PlanEntry {
+                content: "Write comparison summary".into(),
+                priority: None,
+                status: "pending".into(),
+            },
+        ];
+        st.last_tool = Some((
+            "pytest bench_algo_b.py".into(),
+            Some("execute".into()),
+            Some("in_progress".into()),
+        ));
+        st.assistant_buf = "  Fold 1 AUROC = 0.91\n  Fold 2 AUROC = 0.93  ".into();
+        let (tx, _rx) = oneshot::channel();
+        st.pending_permissions.insert(
+            "req-1".into(),
+            PendingPermissionEntry {
+                info: PendingPermission {
+                    request_id: "req-1".into(),
+                    session_id: "sess-1".into(),
+                    turn_id: Some("turn-1".into()),
+                    tool_call_id: None,
+                    title: "Approve GPU benchmark run".into(),
+                    kind: Some("execute".into()),
+                    locations: vec![],
+                    raw_input: None,
+                    options: vec![],
+                    question: None,
+                    question_source: None,
+                    created_at: 2400,
+                },
+                question_protocol: None,
+                tx,
+            },
+        );
+
+        let summary = st.activity_summary().expect("activity summary present");
+        assert_eq!(summary.turn_started_at, Some(1000));
+        assert_eq!(summary.last_activity_at, Some(2500));
+        assert_eq!(summary.plan_total, 3);
+        assert_eq!(summary.plan_completed, 1);
+        assert_eq!(
+            summary.current_step.as_deref(),
+            Some("Evaluate algorithm B on held-out folds")
+        );
+        assert_eq!(
+            summary.last_tool_title.as_deref(),
+            Some("pytest bench_algo_b.py")
+        );
+        assert_eq!(summary.last_tool_kind.as_deref(), Some("execute"));
+        assert_eq!(summary.last_tool_status.as_deref(), Some("in_progress"));
+        assert_eq!(
+            summary.last_message_preview.as_deref(),
+            Some("Fold 1 AUROC = 0.91 Fold 2 AUROC = 0.93")
+        );
+        assert_eq!(summary.pending_question_count, 0);
+        assert_eq!(
+            summary.pending_attention_title.as_deref(),
+            Some("Approve GPU benchmark run")
+        );
+        assert_eq!(compact_activity_preview("   \n\t ", 20), None);
+        assert_eq!(
+            compact_activity_preview("abcdef", 4).as_deref(),
+            Some("abcd…")
+        );
+    }
+
+    #[tokio::test]
+    async fn turn_media_captures_tool_images_disk_images_and_inline_visuals() {
+        use base64::Engine as _;
+
+        // Valid minimal 1x1 PNG bytes.
+        const PNG_BYTES: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE,
+        ];
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("work");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        // Mock harness that:
+        // 1) emits a tool_call_update containing a base64 PNG image;
+        // 2) writes a PNG file directly into cwd (simulating a plotting script);
+        // 3) writes an HTML visual referencing a local PNG into $AUTONOMICS_CHAT_SCRATCH_DIR.
+        let script = format!(
+            r#"
+            IFS= read -r init_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r new_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-media"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        mkdir -p figures
+                        printf '%s' '{b64}' | base64 -d > figures/plot.png
+                        printf '%s' '{b64}' | base64 -d > "$AUTONOMICS_CHAT_SCRATCH_DIR/shot.png"
+                        printf '%s' '<!doctype html><html><body><img src="shot.png"></body></html>' > "$AUTONOMICS_CHAT_SCRATCH_DIR/chart.html"
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-img","title":"Render chart","status":"completed","content":[{{"type":"content","content":{{"type":"image","data":"{b64}","mimeType":"image/png"}}}}]}}}}}}'
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Rendered plot and visual:\n\n::autonomics-visual{{file=\"chart.html\" title=\"Chart\"}}"}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            b64 = png_b64,
+        );
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Media Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowAll,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: harness.id.clone(),
+                title: Some("Media test".into()),
+                cwd: Some(ws_dir.display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowAll),
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id.clone();
+
+        let tracked = manager
+            .send_prompt_tracked(&sid, "plot it".into())
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(10), tracked.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.stop_reason, "end_turn");
+
+        let detail = manager.get_session(&sid).await.unwrap();
+        // 1) Tool call payload was slimmed to `autonomics_media_ref` and bytes stored in SQLite.
+        let tool_ev = detail
+            .events
+            .iter()
+            .find(|e| e.kind == "tool_call")
+            .expect("tool_call event persisted");
+        let media_id = tool_ev.payload["content"][0]["media_id"]
+            .as_str()
+            .expect("autonomics_media_ref media_id present");
+        assert_eq!(
+            tool_ev.payload["content"][0]["type"],
+            "autonomics_media_ref"
+        );
+        let (mime, bytes) = manager
+            .session_media(&sid, media_id)
+            .await
+            .unwrap()
+            .expect("session media persisted");
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, PNG_BYTES);
+
+        // 2) Turn workspace disk image delta captured `figures/plot.png`.
+        let turn_media_ev = detail
+            .events
+            .iter()
+            .find(|e| e.kind == "turn_media")
+            .expect("turn_media event emitted for disk image");
+        assert_eq!(
+            turn_media_ev.payload["disk_images"][0]["rel_path"],
+            "figures/plot.png"
+        );
+        let local_img = manager
+            .read_session_image(&sid, "figures/plot.png")
+            .await
+            .unwrap();
+        assert_eq!(local_img.mime_type, "image/png");
+        assert_eq!(local_img.bytes, PNG_BYTES);
+
+        // 3) Inline HTML visual resolved from scratch dir with local image inlined.
+        let visual = manager
+            .read_session_visual(&sid, "chart.html")
+            .await
+            .unwrap();
+        assert!(visual.has_local_images);
+        assert!(visual.html.contains("data:image/png;base64,"));
+
+        // 4) Fork copies persisted session media.
+        let last_assistant_seq = detail
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "assistant_message")
+            .unwrap()
+            .seq;
+        let forked = manager
+            .fork_session(
+                &sid,
+                ForkSessionRequest {
+                    through_seq: Some(last_assistant_seq),
+                    through_turn_id: None,
+                    title: Some("Media fork".into()),
+                },
+            )
+            .await
+            .unwrap();
+        let forked_media = manager
+            .session_media(&forked.summary.id, media_id)
+            .await
+            .unwrap()
+            .expect("fork inherits persisted session media");
+        assert_eq!(forked_media.1, PNG_BYTES);
     }
 }

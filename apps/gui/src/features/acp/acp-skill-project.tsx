@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, FileUp, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { applyAcpSkills } from "./acp-api";
 import { SkillWarning, type useSkillAction } from "./acp-skill-action";
-import { PlanReview } from "./acp-skill-library-sheet";
 import {
   checkProjectSkills, downloadSkillLock, importSkillSource, lockFile, lockFormat, previewProjectSkills, readProjectLock,
   writeProjectLock, type SkillCollection, type SkillProjectCheck, type SkillProjectFile, type SkillRestoreSource,
 } from "./acp-skill-portability";
 import { TargetOptions } from "./acp-skill-targets";
-import type { SkillChangeResult, SkillPlan, SkillProviderView } from "./acp-types";
+import type { SkillChangeResult, SkillProviderView } from "./acp-types";
 import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 
 export function AcpSkillProject({ actions, collections, initialId, providers, onApplied }: {
@@ -34,10 +34,8 @@ export function AcpSkillProject({ actions, collections, initialId, providers, on
   const [selected, setSelected] = useState(["codex"]);
   const [checks, setChecks] = useState<SkillProjectCheck[]>();
   const [checkError, setCheckError] = useState("");
-  const [plan, setPlan] = useState<SkillPlan>();
-  const [result, setResult] = useState<SkillChangeResult>();
   const filePicker = useRef<HTMLInputElement>(null);
-  const preview = useRef<AbortController | null>(null);
+  const pendingRestore = useRef<AbortController | null>(null);
   const collection = collections.find(item => item.id === sourceId);
   const source = sourceId === "upload" ? upload?.source
     : collection ? { lock: { format: lockFormat, skills: collection.skills } }
@@ -48,7 +46,7 @@ export function AcpSkillProject({ actions, collections, initialId, providers, on
 
   useEffect(() => {
     void ensureAcpWorkspacesLoaded();
-    return () => preview.current?.abort();
+    return () => pendingRestore.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -88,52 +86,47 @@ export function AcpSkillProject({ actions, collections, initialId, providers, on
     else proceed();
   }
 
-  function prepare() {
+  function restore() {
     if (!source) return;
     const abort = new AbortController();
-    preview.current = abort;
+    pendingRestore.current = abort;
     void run(async () => {
       try {
-        const next = await previewProjectSkills(workspaceId, source, selected, abort.signal);
-        if (!abort.signal.aborted) setPlan(next);
+        const nextPlan = await previewProjectSkills(workspaceId, source, selected, abort.signal);
+        if (abort.signal.aborted) return;
+        const applicable = nextPlan.items.filter(item => !item.conflicts.length).map(item => item.name);
+        const blocked: SkillChangeResult["items"] = nextPlan.items
+          .filter(item => item.conflicts.length)
+          .map(item => ({
+            name: item.name,
+            status: "failed",
+            error: item.conflicts.join("\n"),
+          }));
+        let appliedItems: SkillChangeResult["items"] = [];
+        if (applicable.length > 0) {
+          const outcome = await applyAcpSkills(nextPlan.plan_id, applicable);
+          appliedItems = outcome.items;
+          onApplied();
+        }
+        const allItems = [...appliedItems, ...blocked];
+        const failed = allItems.filter(entry => entry.status === "failed");
+        const applied = allItems.filter(entry => entry.status === "applied");
+        if (failed.length > 0) {
+          toast.error(failed.map(entry => `${entry.name}: ${entry.error ?? t("skills.library.failed")}`).join("\n"));
+          if (applied.length > 0) {
+            toast.success(`${t("skills.library.applied")} (${applied.length}/${allItems.length})`);
+          }
+        } else if (applied.length > 0) {
+          toast.success(`${t("skills.library.applied")} (${applied.length}/${allItems.length})`);
+        } else if (allItems.length > 0) {
+          toast.message(`${t("skills.library.unchanged")} (${allItems.length})`);
+        }
       } finally {
-        preview.current = null;
+        pendingRestore.current = null;
+        setReload(value => value + 1);
       }
     }, abort);
   }
-
-  function apply(names: string[]) {
-    if (!plan) return;
-    void run(async () => {
-      try {
-        const outcome = await applyAcpSkills(plan.plan_id, names);
-        setResult(outcome);
-        onApplied();
-      } finally {
-        setPlan(undefined);
-        setReload(value => value + 1);
-      }
-    });
-  }
-
-  if (plan || result) return (
-    <>
-      <div className="space-y-1 break-all">
-        <h4 className="font-semibold">{workspace?.name}</h4>
-        <code className="text-muted-foreground">{workspace?.root_path}</code>
-      </div>
-      {plan && <PlanReview plan={plan} changes={plan.items} installed={new Map()} harnesses={[]}
-        onBack={() => setPlan(undefined)} onApply={apply} />}
-      {result && <>
-        <h4 className="font-semibold">{t("skills.library.results")}</h4>
-        {result.items.map(item => <div key={item.name} className="break-all rounded-lg border p-3">
-          <span className="font-medium">{item.name}</span> · {t("skills.library." + item.status)}
-          {item.error && <p role="alert" className="text-destructive">{item.error}</p>}
-        </div>)}
-        <Button className="self-end" onClick={() => setResult(undefined)}>{t("skills.adoption.bulk.done")}</Button>
-      </>}
-    </>
-  );
 
   return (
     <>
@@ -212,7 +205,7 @@ export function AcpSkillProject({ actions, collections, initialId, providers, on
               <Download />{t("skills.collections.lock")}
             </Button>
             {sourceId && <Button size="sm" variant="outline" disabled={!checks || !project || saved} onClick={save}>{t("skills.project.save")}</Button>}
-            <Button size="sm" className="ml-auto" disabled={!checks || !selected.length} onClick={prepare}>{t("skills.project.preview")}</Button>
+            <Button size="sm" className="ml-auto" disabled={!checks || !selected.length} onClick={restore}>{t("skills.project.restore")}</Button>
           </div>
         </>}
       </>}

@@ -1,11 +1,17 @@
 // Read-only rendering path adapted from Orca v1.4.297 CsvGrid. See ORCA-LICENSE.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Button } from '@/components/ui/button'
 import { i18next } from '../i18n'
 import { CsvColumnResizeHandle } from './csv-column-resize-handle'
 import { CsvGridCell } from './csv-grid-cell'
 type CsvColumnWidths = Record<number, number>
+
+export type TableScrollState = {
+  top: number
+  left: number
+  windowStart: number
+}
 
 const ROW_HEIGHT = 28
 // Keep the scroll surface below Chromium's layout extent limit.
@@ -28,7 +34,8 @@ export function AttachmentTableGrid({
   onVisibleRows,
   getRowNumber,
   renderHeader,
-  sort
+  sort,
+  scrollStateRef
 }: {
   header: string[]
   rowCount: number
@@ -39,14 +46,18 @@ export function AttachmentTableGrid({
   getRowNumber?: (index: number) => number
   renderHeader?: (label: string, column: number) => React.ReactNode
   sort?: { column: number; direction: 'ascending' | 'descending' } | null
+  scrollStateRef?: MutableRefObject<TableScrollState | null>
 }): React.JSX.Element {
   const { t, language: intlLocale } = i18next
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [requestedWindowStart, setWindowStart] = useState(0)
+  const [requestedWindowStart, setWindowStart] = useState(() => scrollStateRef?.current?.windowStart ?? 0)
   const windowStart = Math.min(
     requestedWindowStart,
     Math.floor(Math.max(0, rowCount - 1) / SCROLL_WINDOW_ROWS) * SCROLL_WINDOW_ROWS
   )
+  const windowStartRef = useRef(windowStart)
+  windowStartRef.current = windowStart
+  const restoredRef = useRef(false)
   const [localWidths, setLocalWidths] = useState<CsvColumnWidths>({})
   const widthOverrides = localWidths
   const rowNumberWidth = Math.max(48, String(rowCount).length * 8 + 16)
@@ -77,6 +88,31 @@ export function AttachmentTableGrid({
     overscan: 2
   })
   useLayoutEffect(() => columns.measure(), [columns, widths])
+  useLayoutEffect(() => {
+    const element = scrollRef.current
+    const saved = scrollStateRef?.current
+    if (element && saved) {
+      const maxTop = Math.max(0, element.scrollHeight - element.clientHeight)
+      const maxLeft = Math.max(0, element.scrollWidth - element.clientWidth)
+      element.scrollTop = Math.min(Math.max(0, saved.top), maxTop)
+      element.scrollLeft = Math.min(Math.max(0, saved.left), maxLeft)
+    }
+    restoredRef.current = true
+  }, [scrollStateRef])
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element || !scrollStateRef) return
+    const handleScroll = () => {
+      if (!restoredRef.current) return
+      scrollStateRef.current = {
+        top: element.scrollTop,
+        left: element.scrollLeft,
+        windowStart: windowStartRef.current
+      }
+    }
+    element.addEventListener('scroll', handleScroll, { passive: true })
+    return () => element.removeEventListener('scroll', handleScroll)
+  }, [scrollStateRef])
   const virtualRows = rows.getVirtualItems()
   const virtualColumns = columns.getVirtualItems()
   const first = virtualRows[0]?.index
@@ -105,6 +141,13 @@ export function AttachmentTableGrid({
   const moveWindow = (start: number): void => {
     setWindowStart(start)
     scrollRef.current?.scrollTo({ top: 0 })
+    if (scrollStateRef) {
+      scrollStateRef.current = {
+        top: 0,
+        left: scrollRef.current?.scrollLeft ?? 0,
+        windowStart: start
+      }
+    }
   }
   return (
     <>

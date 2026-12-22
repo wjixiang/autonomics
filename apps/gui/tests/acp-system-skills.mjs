@@ -283,7 +283,15 @@ try {
       return route.fulfill({ json: [] });
     }
     if (path === "/acp/skills/system") {
-      return route.fulfill({ json: [{ id: skillId, version: "2.0.0", required_tools: ["wiki_search"] }] });
+      return route.fulfill({ json: [{
+        id: skillId,
+        version: "2.0.0",
+        integration: "daemon_api",
+        access: "read_only",
+        api_modules: ["wiki", "bib"],
+        file_paths: ["SKILL.md", "references/api-contract.md"],
+        required_tools: [],
+      }] });
     }
     if (path === "/acp/skills/system/preview") {
       const input = request.postDataJSON();
@@ -325,7 +333,7 @@ try {
 
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("nav").first().getByRole("button", { name: "Settings", exact: true }).click();
-  await page.locator("[data-settings-shell]").getByRole("tab", { name: "Skills", exact: true }).click();
+  await page.locator("[data-settings-shell]").getByRole("tab", { name: "Skill Browser", exact: true }).click();
   const search = page.getByPlaceholder("Search skills by name, description, or harness…");
   const table = page.getByRole("table", { name: "Global skills" });
   const pagination = page.getByRole("navigation", { name: "Skill pages" });
@@ -369,6 +377,7 @@ try {
   await search.fill("openclaude");
   await bundledRow.waitFor();
   await visibleTo.getByRole("button", { name: "Manage installation" }).click();
+  await page.getByTestId("acp-skill-editor").getByRole("tab", { name: "Installation", exact: true }).click();
   const panel = page.getByTestId("acp-system-skills");
   await panel.getByText("Global installation targets").waitFor();
   assert.equal(await panel.getByRole("button", { name: "Install in a workspace" }).count(), 0);
@@ -402,7 +411,8 @@ try {
   await claude.check();
   await panel.getByRole("button", { name: "Preview changes" }).click();
   await preview.getByText("A user skill occupies this path.").waitFor();
-  await preview.getByText("wiki_search", { exact: true }).waitFor();
+  await panel.getByText("Daemon HTTP API (no MCP)", { exact: true }).waitFor();
+  await preview.getByText("/api/v1/wiki, /api/v1/bib", { exact: true }).waitFor();
   assert.equal(await apply.isDisabled(), true);
   assert.equal(await preview.getByText("A user skill occupies this path.").count(), 1);
   assert.equal(writes.length, 0);
@@ -436,7 +446,7 @@ try {
   await preview.waitFor({ state: "hidden" });
   assert.deepEqual(writes[3].harness_ids, ["fixture-codex", "fixture-pi"]);
   assert.equal(await panel.getByText("Installed version 1.0.0").count(), 1);
-  await page.keyboard.press("Escape");
+  await page.locator('[role="tab"][data-context-tab-id^="config:"]').click();
   await panel.waitFor({ state: "hidden" });
   await search.fill("local-fixture-1");
   const external = table.getByRole("row", { name: /\blocal-fixture-1\b/ });

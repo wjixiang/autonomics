@@ -65,10 +65,28 @@ const gateway = await serve(async (request, response) => {
   }
 });
 const inlineIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2322c55e'/%3E%3C/svg%3E";
+const samplePdf = Buffer.from(
+  "%PDF-1.4\n" +
+  "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n" +
+  "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n" +
+  "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n" +
+  "4 0 obj << /Length 44 >> stream\nBT /F1 18 Tf 20 100 Td (Hello PDF!) Tj ET\nendstream endobj\n" +
+  "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n" +
+  "xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000335 00000 n \n" +
+  "trailer << /Size 6 /Root 1 0 R >>\nstartxref\n405\n%%EOF\n",
+);
 let hardReloadRequests = 0;
 const fixture = await serve((request, response) => {
   if (request.url === "/" && request.headers["cache-control"] === "no-cache") hardReloadRequests++;
   if (request.url === "/slow") return;
+  if (request.url.startsWith("/sample.pdf")) {
+    response.writeHead(200, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": 'inline; filename="sample.pdf"',
+    });
+    response.end(samplePdf);
+    return;
+  }
   if (request.url.startsWith("/download/")) {
     const slow = request.url === "/download/slow";
     response.writeHead(200, {
@@ -98,6 +116,9 @@ const fixture = await serve((request, response) => {
     "/memory": '<title>Memory fixture</title><input id="draft"><h1>Memory page</h1>',
     "/memory-other": "<title>Memory foreground</title><h1>Foreground page</h1>",
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
+    "/pdf-embed": '<title>Embedded PDF</title><iframe src="/sample.pdf" width="600" height="400"></iframe>',
+    "/pdf-blob": '<title>Blob PDF</title><script>fetch("/sample.pdf").then(r => r.blob()).then(b => { const f = document.createElement("iframe"); f.src = URL.createObjectURL(b); f.width = 600; f.height = 400; document.body.append(f); });</script>',
+    "/pdf-untrusted": '<title>Untrusted extension</title><iframe src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"></iframe><iframe src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/00000000-0000-0000-0000-000000000000"></iframe>',
   };
   response.end(pages[request.url]
     ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note" aria-label="Shared note"><input id="secret" aria-label="Password" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p><button id="ax-action" aria-label="Semantic action" onclick="this.dataset.clicked = &quot;yes&quot;">Press</button>');
@@ -870,7 +891,89 @@ try {
   await memoryTab.click();
   await restoredBrowser.getByLabel("Memory fixture").waitFor();
   assert.equal((await visibleGuest('document.querySelector("#draft").value')).value, "unsaved");
-  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation, viewport simulation and idle recovery");
+
+  // Built-in Chromium PDF viewer: direct PDF, embedded PDF, same-origin blob PDF, PDF download, and blocked untrusted extension iframe
+  const waitForPdfViewer = () => app.evaluate(async ({ BrowserWindow }) => {
+    const viewerUrl = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html";
+    const win = BrowserWindow.getAllWindows()[0];
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const page = win.contentView.children.find(view => view.getVisible())?.webContents;
+      const viewerFrame = page?.mainFrame?.framesInSubtree?.find(frame => frame.url === viewerUrl);
+      if (viewerFrame) {
+        const state = await viewerFrame.executeJavaScript(`(() => {
+          const viewer = document.querySelector("pdf-viewer");
+          const toolbar = viewer?.shadowRoot?.querySelector("viewer-toolbar");
+          const pageSelector = toolbar?.shadowRoot?.querySelector("viewer-page-selector");
+          return {
+            loadState: viewer?.loadState_ ?? null,
+            numPages: pageSelector?.docLength ?? 0,
+            docTitle: toolbar?.docTitle ?? "",
+          };
+        })()`).catch(() => null);
+        if (state?.loadState === "success" && state.numPages === 1) return state;
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error("Built-in PDF viewer did not finish loading the PDF document");
+  });
+  await foreground.click();
+  await foregroundBrowser.getByLabel("Memory foreground").waitFor();
+  const foregroundAddress = foregroundBrowser.getByRole("textbox", { name: "Address" });
+  await foregroundAddress.fill(fixture.origin + "/sample.pdf?token=signed#page=1");
+  await foregroundAddress.press("Enter");
+  const directPdf = await waitForPdfViewer();
+  assert.equal(directPdf.docTitle, "sample.pdf");
+
+  // Trigger the PDF viewer's Save button and verify the download completes without a manual gesture flag.
+  await app.evaluate(({ BrowserWindow }, directory) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    page.session.prependOnceListener("will-download", (_event, item) => {
+      const pickSaveLocation = item.setSaveDialogOptions.bind(item);
+      item.setSaveDialogOptions = options => {
+        pickSaveLocation(options);
+        item.setSavePath(directory + "/saved-sample.pdf");
+      };
+    });
+  }, stateDir);
+  await openBrowserTools(foregroundBrowser);
+  await foregroundBrowser.getByRole("button", { name: "Downloads", exact: true }).click();
+  const pdfDownloads = foregroundBrowser.getByRole("region", { name: "Downloads" });
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const viewerUrl = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html";
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    const viewerFrame = page.mainFrame.framesInSubtree.find(frame => frame.url === viewerUrl);
+    await viewerFrame.executeJavaScript(`(() => {
+      const viewer = document.querySelector("pdf-viewer");
+      const toolbar = viewer?.shadowRoot?.querySelector("viewer-toolbar");
+      const controls = toolbar?.shadowRoot?.querySelector("viewer-download-controls");
+      controls?.shadowRoot?.querySelector("#save")?.click();
+    })()`, true);
+  });
+  const savedPdfRow = pdfDownloads.getByRole("listitem").filter({ hasText: "saved-sample.pdf" });
+  await savedPdfRow.getByText("Completed", { exact: true }).waitFor();
+  assert.deepEqual(await readFile(join(stateDir, "saved-sample.pdf")), samplePdf);
+
+  await foregroundAddress.fill(fixture.origin + "/pdf-embed");
+  await foregroundAddress.press("Enter");
+  await foregroundBrowser.getByLabel("Embedded PDF").waitFor();
+  assert.equal((await waitForPdfViewer()).docTitle, "sample.pdf");
+
+  await foregroundAddress.fill(fixture.origin + "/pdf-blob");
+  await foregroundAddress.press("Enter");
+  await foregroundBrowser.getByLabel("Blob PDF").waitFor();
+  assert.equal((await waitForPdfViewer()).numPages, 1);
+
+  await foregroundAddress.fill(fixture.origin + "/pdf-untrusted");
+  await foregroundAddress.press("Enter");
+  await foregroundBrowser.getByLabel("Untrusted extension").waitFor();
+  const untrustedFrames = await app.evaluate(({ BrowserWindow }) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    return page.mainFrame.framesInSubtree.map(frame => frame.url);
+  });
+  assert.ok(!untrustedFrames.some(url => url.startsWith("chrome-extension://")), JSON.stringify(untrustedFrames));
+
+  console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation, viewport simulation, idle recovery and PDF viewing");
 } finally {
   await app?.close();
   gateway.server.close();

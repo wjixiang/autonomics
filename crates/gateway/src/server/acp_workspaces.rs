@@ -302,14 +302,16 @@ pub(crate) async fn update_workspace(
     State(state): State<GatewayState>,
     Json(req): Json<acp::UpdateWorkspaceInput>,
 ) -> GatewayResult<Json<acp::Workspace>> {
-    Ok(Json(
-        state
-            .acp
-            .workspaces()
-            .update(&id, &req)
-            .await
-            .map_err(acp_err)?,
-    ))
+    let workspace = state
+        .acp
+        .workspaces()
+        .update(&id, &req)
+        .await
+        .map_err(acp_err)?;
+    if workspace.archived || workspace.lsp_access == acp::WorkspaceLspAccess::Disabled {
+        state.lsp.stop_workspace(&id);
+    }
+    Ok(Json(workspace))
 }
 
 #[utoipa::path(
@@ -341,6 +343,7 @@ pub(crate) async fn delete_workspace(
         )
         .await
         .map_err(acp_err)?;
+    state.lsp.stop_workspace(&id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -775,6 +778,9 @@ pub(crate) async fn get_file(
     let mut response = Response::builder()
         .header(header::CONTENT_TYPE, content_type_of(&path))
         .header(header::CONTENT_LENGTH, len);
+    if state.lsp.supports_path(std::path::Path::new(&path)) {
+        response = response.header("x-workspace-lsp-definition", "true");
+    }
     // A name outside ASCII cannot go in this header without encoding; the
     // client already has the path.
     if let Some(name) = path.rsplit('/').next()

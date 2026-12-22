@@ -11,6 +11,30 @@
   --normal-border-hover: var(--ring);
 }
 
+.app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:has([data-close-button]) {
+  padding-right: 36px;
+}
+
+.app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button] {
+  left: unset;
+  right: 8px;
+  top: 8px;
+  transform: none;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:hover [data-close-button]:hover,
+.app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button]:hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--foreground);
+}
+
 .app-toaster [data-sonner-toast][data-type="success"] {
   --toast-accent: var(--success);
 }

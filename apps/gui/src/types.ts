@@ -51,6 +51,30 @@ export type ChatToolFileEdit = {
   changeKind?: "added" | "edited" | "deleted" | "renamed";
 };
 
+/** Provenance of an image surfaced within an agent turn. */
+export type ChatImageOrigin =
+  | "generated"
+  | "tool_output"
+  | "workspace_created"
+  | "markdown"
+  | "viewed";
+
+/** Unified image reference carried on transcript items and turn media summaries. */
+export type ChatImageRef = {
+  /** Stable deduplication key (`media:<id>`, `path:<normalized>`, or `url:<href>`). */
+  key: string;
+  /** Gateway-relative API path (`/acp/sessions/...`) or absolute URL (`https://...`, `data:...`). */
+  src: string;
+  /** Original workspace-relative or host filesystem path when backed by a file. */
+  path?: string;
+  alt?: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  origin: ChatImageOrigin;
+  sourceMessageId?: number;
+};
+
 export type ChatItem = {
   id: number;
   role: "user" | "assistant" | "thinking" | "tool" | "error" | "status" | "system";
@@ -68,6 +92,8 @@ export type ChatItem = {
   toolStatus?: "in_progress" | "completed" | "failed";
   /** Structured file edits reported directly by an ACP tool call. */
   fileEdits?: ChatToolFileEdit[];
+  /** Structured images produced or referenced by this item (tool output, generated image, disk artifact). */
+  images?: ChatImageRef[];
   /** Provenance kind of a system-side item — absent for user/assistant turns. */
   origin?: "system" | "agent";
   /** Authoring agent path when origin === "agent". */
@@ -102,6 +128,7 @@ export type QueuedMessage = {
   id: number | string;
   text: string;
   status: "sending" | "queued";
+  scheduledAt?: number;
   /** True when backed by a server-assigned ID that supports queue mutations
    *  (edit, reorder, steer, delete). Optimistic/local-only entries omit or set false. */
   mutable?: boolean;
@@ -145,6 +172,13 @@ export type StateSnapshot = {
     hide_tool_results?: boolean;
     hide_turn_diffs?: boolean;
     collapse_turn_diffs?: boolean;
+    hide_turn_images?: boolean;
+    hide_workspace_disk_images?: boolean;
+    hide_viewed_images?: boolean;
+    disable_markdown_local_images?: boolean;
+    disable_image_link_previews?: boolean;
+    disable_inline_visuals?: boolean;
+    restrict_images_to_workspace?: boolean;
   };
 };
 

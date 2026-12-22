@@ -5,7 +5,7 @@
 import i18next from "i18next";
 import { createElement, type ReactNode } from "react";
 import { parseContextMessage, serializeContext, type ContextResource } from "@/features/context";
-import type { ChatItem, ChatToolFileEdit, CompactionView } from "@/types";
+import type { ChatImageOrigin, ChatImageRef, ChatItem, ChatToolFileEdit, CompactionView } from "@/types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import type {
   HarnessConfig,
@@ -149,6 +149,40 @@ function formatLocations(locations: unknown): string[] | undefined {
   return formatted.length ? formatted : undefined;
 }
 
+/** Extract persisted `autonomics_media_ref` entries from an ACP tool call's content blocks. */
+function extractStructuredImages(
+  blocks: unknown,
+  sessionId: string,
+): ChatImageRef[] | undefined {
+  if (!Array.isArray(blocks)) return undefined;
+  const images: ChatImageRef[] = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") continue;
+    const item = block as Record<string, unknown>;
+    if (item.type !== "autonomics_media_ref") continue;
+    const mediaId = typeof item.media_id === "string" ? item.media_id.trim() : "";
+    if (!mediaId) continue;
+    const originRaw = typeof item.origin === "string" ? item.origin : "tool_output";
+    const origin: ChatImageOrigin =
+      originRaw === "generated" ||
+      originRaw === "tool_output" ||
+      originRaw === "workspace_created" ||
+      originRaw === "viewed"
+        ? originRaw
+        : "tool_output";
+    images.push({
+      key: `media:${mediaId}`,
+      src: `/acp/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(mediaId)}`,
+      alt: typeof item.alt === "string" && item.alt.trim() ? item.alt.trim() : undefined,
+      mimeType: typeof item.mime_type === "string" ? item.mime_type : undefined,
+      width: typeof item.width === "number" ? item.width : undefined,
+      height: typeof item.height === "number" ? item.height : undefined,
+      origin,
+    });
+  }
+  return images.length ? images : undefined;
+}
+
 /** Extract structured ACP `diff` content blocks for turn-level file-change summaries. */
 function extractStructuredDiffs(blocks: unknown): ChatToolFileEdit[] | undefined {
   if (!Array.isArray(blocks)) return undefined;
@@ -202,6 +236,7 @@ function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
   const status = typeof call.status === "string" ? call.status : "in_progress";
   const toolStatus = normalizeToolStatus(status);
   const fileEdits = extractStructuredDiffs(call.content);
+  const toolImages = extractStructuredImages(call.content, ev.session_id);
   const turnMeta = ev.turn_id ? { turnId: ev.turn_id } : {};
   const items: ChatItem[] = [{
     ...turnMeta,
@@ -212,6 +247,7 @@ function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
     label: title || name,
     toolStatus,
     ...(fileEdits ? { fileEdits } : {}),
+    ...(toolImages ? { images: toolImages } : {}),
     time: ev.created_at,
   }];
 
@@ -531,6 +567,53 @@ export function acpMessages(
       case "error":
         messages.push({ ...base, id: ev.seq * 4, role: "error", text: String(payload.message ?? "") });
         break;
+      case "turn_media": {
+        const turnImages: ChatImageRef[] = [];
+        if (Array.isArray(payload.media_refs)) {
+          for (const raw of payload.media_refs) {
+            if (!isPlainObject(raw)) continue;
+            const mediaId = typeof raw.media_id === "string" ? raw.media_id.trim() : "";
+            if (!mediaId) continue;
+            turnImages.push({
+              key: `media:${mediaId}`,
+              src: `/acp/sessions/${encodeURIComponent(ev.session_id)}/media/${encodeURIComponent(mediaId)}`,
+              alt: typeof raw.alt === "string" && raw.alt.trim() ? raw.alt.trim() : undefined,
+              mimeType: typeof raw.mime_type === "string" ? raw.mime_type : undefined,
+              width: typeof raw.width === "number" ? raw.width : undefined,
+              height: typeof raw.height === "number" ? raw.height : undefined,
+              origin: raw.origin === "tool_output" ? "tool_output" : "generated",
+            });
+          }
+        }
+        if (Array.isArray(payload.disk_images)) {
+          for (const raw of payload.disk_images) {
+            if (!isPlainObject(raw)) continue;
+            const relPath = typeof raw.rel_path === "string" ? raw.rel_path.trim() : "";
+            if (!relPath) continue;
+            const modifiedAt = typeof raw.modified_at === "number" ? String(raw.modified_at) : String(ev.seq);
+            turnImages.push({
+              key: `path:${relPath.toLowerCase()}`,
+              src: `/acp/sessions/${encodeURIComponent(ev.session_id)}/image?path=${encodeURIComponent(relPath)}&v=${encodeURIComponent(modifiedAt)}`,
+              path: relPath,
+              alt: relPath.split("/").pop() ?? relPath,
+              mimeType: typeof raw.mime_type === "string" ? raw.mime_type : undefined,
+              width: typeof raw.width === "number" ? raw.width : undefined,
+              height: typeof raw.height === "number" ? raw.height : undefined,
+              origin: "workspace_created",
+            });
+          }
+        }
+        if (turnImages.length > 0) {
+          messages.push({
+            ...base,
+            id: ev.seq * 4,
+            role: "status",
+            text: "",
+            images: turnImages,
+          });
+        }
+        break;
+      }
       case "turn_end": {
         const reason = String(payload.stop_reason ?? "end_turn");
         if (reason !== "end_turn") messages.push({ ...base, id: ev.seq * 4, role: "status", text: reason });

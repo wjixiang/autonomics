@@ -63,6 +63,7 @@ import {
   defaultNodeDimensions,
   expandBBox,
   gridSpacingForZoom,
+  groupLabelScaleForZoom,
   isLiveCellKind,
   MAX_ZOOM,
   MIN_NODE_HEIGHT,
@@ -2492,9 +2493,17 @@ export function WikiCanvas({
     );
     if (!union) return null;
     const topCenter = worldToScreenLocal({ x: (union.minX + union.maxX) / 2, y: union.minY });
+    const hasTopGroup = selectedCellsList.some((c) => {
+      if (c.kind !== "group") return false;
+      const r = nodeRects.get(c.id);
+      return r ? Math.abs(r.y - union.minY) < 1 : false;
+    });
+    const topOffset = hasTopGroup
+      ? Math.round(32 * Math.pow(2, viewport.zoom) * groupLabelScaleForZoom(viewport.zoom)) + 46
+      : 48;
     return {
       x: clamp(topCenter.x, 150, Math.max(150, wrapperSize.width - 150)),
-      y: clamp(topCenter.y - 48, 12, Math.max(12, wrapperSize.height - 64)),
+      y: clamp(topCenter.y - topOffset, 12, Math.max(12, wrapperSize.height - 64)),
     };
   }, [
     editingCellId,
@@ -2504,6 +2513,7 @@ export function WikiCanvas({
     nodeRects,
     selectedCellsList,
     selectedEdge,
+    viewport.zoom,
     worldToScreenLocal,
     wrapperSize.height,
     wrapperSize.width,
@@ -2514,6 +2524,7 @@ export function WikiCanvas({
   const zoomedOut = viewport.zoom <= ZOOM_BREAKPOINT;
   // Derived every frame so zoom-compensated UI (labels, LOD titles) scales smoothly during zoom animation.
   const zoomMultiplier = Math.sqrt(1 / Math.pow(2, viewport.zoom));
+  const groupLabelScale = groupLabelScaleForZoom(viewport.zoom);
   const gridSpacing = gridSpacingForZoom(viewport.zoom);
   const patternSize = gridSpacing * scale;
   const patternOffsetX = wrapperSize.width / 2 - (viewport.x % gridSpacing) * scale;
@@ -2683,7 +2694,10 @@ export function WikiCanvas({
       ]
         .filter(Boolean)
         .join(" ")}
-      style={{ "--wiki-zoom-multiplier": String(zoomMultiplier) } as React.CSSProperties}
+      style={{
+        "--wiki-zoom-multiplier": String(zoomMultiplier),
+        "--wiki-group-label-scale": String(groupLabelScale),
+      } as React.CSSProperties}
       onPointerEnter={() => {
         pointerInsideRef.current = true;
       }}

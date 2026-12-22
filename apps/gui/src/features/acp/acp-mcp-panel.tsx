@@ -429,6 +429,9 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
               </div>
             ))}
           </div>
+          <p className="border-t border-border/60 pt-2.5 text-[11px] leading-relaxed text-muted-foreground">
+            {t("mcp.dualIntegrationHint")}
+          </p>
         </section>
       )}
 

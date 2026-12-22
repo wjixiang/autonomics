@@ -1,14 +1,34 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import type { ImageSize } from "./drawing";
 
-export function useImageZoom(natural: ImageSize | undefined, wheelZoom: boolean) {
+export type ImageViewportState = {
+  zoom: number | null;
+  scrollLeft: number;
+  scrollTop: number;
+};
+
+export function useImageZoom(
+  natural: ImageSize | undefined,
+  wheelZoom: boolean,
+  viewportRef?: MutableRefObject<ImageViewportState | null>,
+  failed = false,
+) {
   const scroller = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const [viewport, setViewport] = useState<ImageSize>({ width: 0, height: 0 });
-  const [zoom, setZoom] = useState<number | null>(null);
+  const [zoom, setZoom] = useState<number | null>(() => viewportRef?.current?.zoom ?? null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const pendingRestoreRef = useRef(Boolean(viewportRef?.current));
   const anchor = useRef<{ x: number; y: number; u: number; v: number } | null>(null);
   const fit = natural ? Math.min(1, Math.max(1, viewport.width - 32) / natural.width, Math.max(1, viewport.height - 32) / natural.height) : 1;
   const scale = zoom ?? fit;
+
+  useEffect(() => {
+    if (failed && viewportRef?.current) {
+      pendingRestoreRef.current = true;
+    }
+  }, [failed, viewportRef]);
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -19,6 +39,34 @@ export function useImageZoom(natural: ImageSize | undefined, wheelZoom: boolean)
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  useLayoutEffect(() => {
+    if (!pendingRestoreRef.current || !natural || failed) return;
+    const element = scroller.current;
+    const saved = viewportRef?.current;
+    if (element && saved) {
+      const maxLeft = Math.max(0, element.scrollWidth - element.clientWidth);
+      const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
+      element.scrollLeft = Math.min(Math.max(0, saved.scrollLeft), maxLeft);
+      element.scrollTop = Math.min(Math.max(0, saved.scrollTop), maxTop);
+    }
+    pendingRestoreRef.current = false;
+  }, [natural, failed, scale, viewportRef]);
+
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || !viewportRef) return;
+    const recordScroll = () => {
+      if (pendingRestoreRef.current || !natural || failed) return;
+      viewportRef.current = {
+        zoom: zoomRef.current,
+        scrollLeft: element.scrollLeft,
+        scrollTop: element.scrollTop,
+      };
+    };
+    element.addEventListener("scroll", recordScroll, { passive: true });
+    return () => element.removeEventListener("scroll", recordScroll);
+  }, [natural, failed, viewportRef]);
 
   const changeZoom = useCallback((factor: number, clientX?: number, clientY?: number) => {
     const view = scroller.current?.getBoundingClientRect();
@@ -37,7 +85,14 @@ export function useImageZoom(natural: ImageSize | undefined, wheelZoom: boolean)
       scroller.current?.scrollBy(after.left + after.width * point.u - point.x, after.top + after.height * point.v - point.y);
     }
     anchor.current = null;
-  }, [scale]);
+    if (viewportRef && !pendingRestoreRef.current && natural && !failed && scroller.current) {
+      viewportRef.current = {
+        zoom: zoomRef.current,
+        scrollLeft: scroller.current.scrollLeft,
+        scrollTop: scroller.current.scrollTop,
+      };
+    }
+  }, [scale, natural, failed, viewportRef]);
 
   useLayoutEffect(() => {
     const element = scroller.current;

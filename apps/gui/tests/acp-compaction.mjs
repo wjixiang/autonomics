@@ -118,12 +118,26 @@ const mock = http.createServer((req, res) => {
     });
     return;
   }
+  if (['/api/v1/acp/skills/providers', '/api/v1/acp/skills/inventory', '/api/v1/acp/skills/system'].includes(path)) {
+    return json([]);
+  }
+  if (path === '/api/v1/acp/skills') {
+    return json({
+      skills: [{ id: 'scanpy-source', name: 'scanpy', directory_path: '/tmp/work/.agents/skills/scanpy', scope: 'workspace' }],
+      sources: [], scanned_at: Date.now(),
+    });
+  }
+  if (path === '/api/v1/acp/skills/discovered/manifest') {
+    assert.equal(url.searchParams.get('id'), 'scanpy-source');
+    assert.equal(url.searchParams.get('cwd'), session.cwd);
+    return json({ content: '# Scanpy workspace skill' });
+  }
   if (path === '/api/v1/acp/skills/history') {
     assert.equal(url.searchParams.get('session_id'), session.id);
     return json([{
       name: 'scanpy', kind: 'read', session_id: session.id, turn_id: 'quality', created_at: Date.now(),
       read: true, recommended: true, reason: 'task', scanned: true, reported: false, muted: mutedSkill,
-      harness_id: session.harness_id, digest: '1234567890abcdef', version: '1.2.3',
+      harness_id: session.harness_id, cwd: session.cwd, preset: 'antigravity', digest: '1234567890abcdef', version: '1.2.3',
     }]);
   }
   if (path === `/api/v1/acp/sessions/${session.id}/skills/scanpy` && req.method === 'PUT') {
@@ -413,7 +427,14 @@ try {
   assert.equal(await acpPane.locator('[data-skill-recommendations]').count(), 2);
   assert.equal(await laterSkills.getByText('Read unconfirmed').count(), 2);
 
+  const sessionTab = page.getByRole('tab', { name: session.title });
+  const skillTab = page.getByRole('tab', { name: 'scanpy', exact: true });
+  const skillPreview = page.getByTestId('acp-skill-editor');
   await recommendations.getByRole('button', { name: 'scanpy' }).click();
+  await skillTab.waitFor();
+  await skillPreview.locator('.view-lines').getByText('Scanpy workspace skill', { exact: false }).waitFor();
+  await sessionTab.click();
+  await page.getByRole('button', { name: 'Skills in this conversation' }).click();
   const activity = page.getByTestId('acp-session-skills');
   await activity.getByText('Found on disk').waitFor();
   await activity.getByText('1.2.3 · 1234567890ab').waitFor();
@@ -429,8 +450,13 @@ try {
     { session_id: session.id, turn_id: 'quality' },
     { session_id: session.id },
   ]);
-  await page.keyboard.press('Escape');
+  await activity.getByRole('button', { name: 'scanpy', exact: true }).click();
   await activity.waitFor({ state: 'hidden' });
+  await skillPreview.locator('.view-lines').getByText('Scanpy workspace skill', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Skill Browser', exact: true }).click();
+  await page.getByRole('tab', { name: 'Skill Browser', selected: true }).waitFor();
+  await page.getByRole('table', { name: 'Global skills' }).waitFor();
+  await sessionTab.click();
   const entryResponse = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/v1/wiki/entries/2' && response.ok());
   await wiki.getByRole('button', { name: 'Cell metrics', exact: true }).click();

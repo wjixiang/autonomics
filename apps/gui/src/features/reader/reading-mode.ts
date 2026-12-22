@@ -4,6 +4,7 @@ import { highlightNoteIndicator } from './highlight-note-indicator';
 import { defaultAnnotationColor } from '@/lib/annotation-colors';
 import { TextQuoteIndex, normalizeQuote, type ReadingTextRange } from './reading-text-range';
 import { ReadingImagePreview } from './reading-image-preview';
+import type { ResolvedCitationEntry } from './pdf-citations';
 import {
   renderSDT, PDFPositionMapper, getBlockNodeByRef,
   type StructuredDocumentText, type SDTPosition, type PDFPosition, type ContentBlockNode,
@@ -150,6 +151,47 @@ export class ReadingModeView {
       }
     }
     if (closest ?? first) this.scrollTo((closest ?? first)!);
+  }
+
+  scrollToElement(element: HTMLElement) {
+    this.scrollTo(element);
+  }
+
+  resolveCitationLink(link: HTMLAnchorElement): { entries: ResolvedCitationEntry[]; primaryTarget: HTMLElement } | null {
+    const refPaths = link.dataset.refs
+      ? link.dataset.refs.split(/\s+/).filter(Boolean)
+      : link.hash.startsWith('#sdt-')
+        ? [link.hash.slice('#sdt-'.length)]
+        : [];
+    if (!refPaths.length) return null;
+    const entries: ResolvedCitationEntry[] = [];
+    let primaryTarget: HTMLElement | null = null;
+    for (const refPath of refPaths) {
+      const target = this.article.querySelector<HTMLElement>(`#${CSS.escape(`sdt-${refPath}`)}`);
+      if (!target) continue;
+      if (!target.classList.contains('sdt-reference') && !target.classList.contains('sdt-note')) continue;
+      const rawText = target.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+      if (!rawText) continue;
+      primaryTarget ??= target;
+      const block = getBlockNodeByRef(this.structure.content, refPath.split('.').map(Number));
+      const firstRect = sourcePageRects(block)[0];
+      const page = firstRect ? firstRect[0] + 1 : 1;
+      const labelMatch = rawText.match(/^([\[［][\w+\-']+[\]］]|\d+[.)]|\(\d+\))\s+(.*)$/);
+      const text = labelMatch ? labelMatch[2] : rawText;
+      const label = labelMatch ? labelMatch[1] : undefined;
+      const doiMatch = text.match(/\b(10\.\d{4,9}\/[^\s,;)\]"']+)/i);
+      const urlMatch = text.match(/\b(https?:\/\/[^\s)\]"']+)/i);
+      entries.push({
+        id: `sdt-${refPath}`,
+        label,
+        text,
+        page,
+        pdfY: firstRect?.[4],
+        doi: doiMatch?.[1]?.replace(/[.)\].,;]+$/, ''),
+        url: urlMatch?.[1]?.replace(/[.)\].,;]+$/, ''),
+      });
+    }
+    return primaryTarget && entries.length ? { entries, primaryTarget } : null;
   }
 
   private scrollTo(element: HTMLElement) {

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::skills::system::{
-    SYSTEM_SKILLS, SystemPlacementAction, SystemSkillAction, SystemSkillChange,
-    SystemSkillPlacement, SystemSkillPreview, SystemSkillState, package_markdown,
+    SYSTEM_SKILLS, SystemPlacementAction, SystemSkillAction, SystemSkillChange, SystemSkillFile,
+    SystemSkillPlacement, SystemSkillPreview, SystemSkillState, package_files,
 };
 
 pub(crate) struct SystemSkillInstall {
@@ -77,7 +77,7 @@ impl SystemSkillInstall {
         }
         let version = state.version.ok_or_else(missing)?;
         let canonical = canonical_skills_root(&self.root).join(skill_id);
-        if package_markdown(skill_id, &version).is_none() {
+        if package_files(skill_id, &version).is_none() {
             return Err(repair(
                 &canonical,
                 "installed version is unavailable in this release",
@@ -220,6 +220,16 @@ impl SystemSkillInstall {
         change: &SystemSkillChange,
         providers: &[String],
     ) -> Result<Plan> {
+        self.plan_with_mode(ledger, change, providers, false)
+    }
+
+    fn plan_with_mode(
+        &self,
+        ledger: &Ledger,
+        change: &SystemSkillChange,
+        providers: &[String],
+        allow_unbound_install: bool,
+    ) -> Result<Plan> {
         let id = &change.skill_id;
         let skill = SYSTEM_SKILLS
             .iter()
@@ -241,7 +251,13 @@ impl SystemSkillInstall {
                     AcpError::Conflict("No previous system skill version is available.".into())
                 })?)
             }
-            SystemSkillAction::Set if harness_ids.is_empty() => None,
+            SystemSkillAction::Set if harness_ids.is_empty() && !allow_unbound_install => None,
+            SystemSkillAction::Set if allow_unbound_install => Some(
+                change
+                    .version
+                    .clone()
+                    .unwrap_or_else(|| skill.version.into()),
+            ),
             SystemSkillAction::Set => Some(
                 change
                     .version
@@ -250,10 +266,10 @@ impl SystemSkillInstall {
                     .unwrap_or_else(|| skill.version.into()),
             ),
         };
-        let markdown = version
+        let files = version
             .as_deref()
             .map(|version| {
-                package_markdown(id, version)
+                package_files(id, version)
                     .ok_or_else(|| invalid("skill-system-unknown-version", version))
             })
             .transpose()?;
@@ -368,7 +384,7 @@ impl SystemSkillInstall {
             destinations,
             removals,
             harness_ids,
-            markdown,
+            files,
         })
     }
 
@@ -417,8 +433,8 @@ impl SystemSkillInstall {
                     displace(&self.ledger_dir, &mut journal, path)?;
                 }
             }
-            let record = match (plan.markdown, plan.preview.version.as_ref()) {
-                (Some(markdown), Some(version)) => {
+            let record = match (plan.files, plan.preview.version.as_ref()) {
+                (Some(files), Some(version)) => {
                     let req = InstallSkillRequest {
                         source: SkillInstallSource::System {
                             id: id.clone(),
@@ -431,7 +447,7 @@ impl SystemSkillInstall {
                         ledger_dir: self.ledger_dir.clone(),
                         copies: false,
                     };
-                    let dir = stage_system_markdown(&self.ledger_dir, markdown)?;
+                    let dir = stage_system_files(&self.ledger_dir, files)?;
                     let digest = digest_tree(dir.path(), false, &SKILL_TREE_LIMITS)
                         .map_err(|err| storage("skill-system-digest", format!("{err:?}")))?
                         .digest;
@@ -487,7 +503,7 @@ impl SystemSkillInstall {
                 _ => current
                     .version
                     .clone()
-                    .filter(|version| package_markdown(id, version).is_some()),
+                    .filter(|version| package_files(id, version).is_some()),
             };
             let state = SystemSkillState {
                 skill_id: id.clone(),
@@ -507,6 +523,71 @@ impl SystemSkillInstall {
     }
 }
 
+/// Install or update a bundled system skill globally for the given provider IDs
+/// using the shared ledger and recovery journal, preserving any existing GUI
+/// harness bindings and placements for other providers.
+pub async fn install_bundled_skill_global(
+    home: PathBuf,
+    ledger_dir: PathBuf,
+    env: BTreeMap<String, String>,
+    skill_id: &str,
+    providers: &[String],
+) -> Result<(SystemSkillState, Vec<SystemSkillPlacement>)> {
+    let installer = SystemSkillInstall {
+        root: home.clone(),
+        ledger_dir,
+        provider_roots: resolve_environment_skill_provider_roots(&home, &env),
+    };
+    let guard = lock_ledger(&installer.ledger_dir).await?;
+    let skill_id = skill_id.to_owned();
+    let requested = providers.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let ledger = read_ledger(&installer.ledger_dir)?;
+        let current = installer.state(&ledger, &skill_id);
+        let identity = installer.identity();
+        let mut merged_providers = requested;
+        if let Some(existing) = ledger.installs.iter().find(|record| {
+            record.destination_identity == identity
+                && record.scope.is_global()
+                && record.name == skill_id
+                && matches!(&record.source, SkillInstallSource::System { .. })
+        }) {
+            for placement in &existing.placements {
+                if placement.mode != PlacementMode::Canonical
+                    && !merged_providers.iter().any(|p| p == &placement.provider)
+                {
+                    merged_providers.push(placement.provider.clone());
+                }
+            }
+        }
+        let change = SystemSkillChange {
+            skill_id,
+            harness_ids: current.harness_ids,
+            action: SystemSkillAction::Set,
+            version: None,
+        };
+        let plan = installer.plan_with_mode(&ledger, &change, &merged_providers, true)?;
+        if !plan.preview.conflicts.is_empty() {
+            return Err(AcpError::Conflict(plan.preview.conflicts.join("\n")));
+        }
+        let placements = plan.preview.placements.clone();
+        let state = if plan.preview.current.version == plan.preview.version
+            && placements
+                .iter()
+                .all(|placement| placement.action == SystemPlacementAction::Keep)
+        {
+            plan.preview.current
+        } else {
+            installer.publish(ledger, plan, SystemSkillAction::Set)?
+        };
+        crate::skills::discovery::clear_skill_scan_cache();
+        Ok((state, placements))
+    })
+    .await
+    .map_err(|error| storage("skill-system-cli-install", error))?
+}
+
 pub(crate) struct VerifiedSystemSkill {
     pub version: String,
     pub markdown_path: PathBuf,
@@ -519,7 +600,7 @@ struct Plan {
     destinations: Vec<SkillProviderDestination>,
     removals: Vec<PathBuf>,
     harness_ids: Vec<String>,
-    markdown: Option<&'static str>,
+    files: Option<&'static [SystemSkillFile]>,
 }
 
 fn push_placement(

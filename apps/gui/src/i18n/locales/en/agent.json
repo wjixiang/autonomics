@@ -94,6 +94,8 @@
     }
   },
   "message": {
+    "expandUserMessage": "Show full message",
+    "collapseUserMessage": "Collapse message",
     "attachedRefs": "References sent with the message ({{count}})",
     "copyRef": "Copy reference content",
     "copiedRef": "Reference copied",
@@ -165,6 +167,7 @@
     "storedGroup": "Stored agents (select to resume)"
   },
   "queued": {
+    "scheduledAt": "Send at {{time}}",
     "ariaLabel": "Pending messages",
     "title": "Pending messages",
     "messageN": "Message {{n}}",
@@ -220,6 +223,9 @@
     "collapseAll": "Collapse all providers"
   },
   "composer": {
+    "scheduleSend": "Schedule send",
+    "scheduleLocalTime": "Send at (local time)",
+    "scheduleFutureTime": "Choose a future send time.",
     "acceptSuggestion": "Use suggestion",
     "workspaceFiles": "Workspace files and folders",
     "workspaceFilesLoading": "Searching workspace files and folders…",
@@ -322,6 +328,9 @@
     "collapseToolResults": "Collapse tool results",
     "showTurnDiffs": "Show changed files",
     "collapseTurnDiffs": "Collapse changed files",
+    "showTurnImages": "Show turn images",
+    "autoPreviewImageLinks": "Auto-preview image links",
+    "renderInlineVisuals": "Render inline visuals",
     "actions": "Actions",
     "copy": "Copy",
     "refresh": "Refresh"
@@ -396,5 +405,24 @@
     "onGroup": "Group {{group}} · {{model}}",
     "groupTitle": "Group {{group}}, currently on {{model}}. {{reason}}",
     "switched": "Switched member: {{reason}}"
+  },
+  "media": {
+    "originGenerated": "Generated",
+    "originToolOutput": "Tool output",
+    "originWorkspaceCreated": "Output file",
+    "originMarkdown": "Inline",
+    "originViewed": "Viewed",
+    "inspectImage": "Inspect image",
+    "openFile": "Open file",
+    "previous": "Previous",
+    "next": "Next",
+    "viewedImagesCount_one": "Viewed {{count}} image",
+    "viewedImagesCount_other": "Viewed {{count}} images",
+    "loadingVisual": "Loading visual…",
+    "visualUnavailable": "Visualization unavailable",
+    "reloadVisual": "Reload visual",
+    "openVisualSource": "Open source file",
+    "retry": "Retry",
+    "visualDisabled": "Inline visual hidden: {{title}}"
   }
 }

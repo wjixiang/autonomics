@@ -25,9 +25,10 @@ import {
   Rss,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   Terminal,
 } from "lucide-react";
-import { AcpSkillEditor, AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
+import { AcpSkillBrowser, AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
@@ -501,13 +502,22 @@ let registered = false;
 /** Idempotent registration; imported by the shell for side effects. */
 const skillCloseStates = new Map<string, { dirty: boolean; saving: boolean }>();
 
-function AcpSkillEditorBody({ editor }: EditorContext) {
+function AcpSkillBrowserBody({ editor }: EditorContext) {
   const onCloseStateChange = useCallback((dirty: boolean, saving: boolean) => {
     if (dirty || saving) skillCloseStates.set(editor.id, { dirty, saving });
     else skillCloseStates.delete(editor.id);
   }, [editor.id]);
-  return <AcpSkillEditor editorId={editor.id} name={String(editor.params.name ?? "")}
-    destination={String(editor.params.destination ?? "")} bundled={editor.params.bundled === true}
+  const { name, destination, bundled, installationId, discoveryId, cwd, preset } = editor.params;
+  const target = typeof name === "string" && name ? {
+    name,
+    destination: typeof destination === "string" ? destination : undefined,
+    bundled: bundled === true,
+    installationId: typeof installationId === "string" ? installationId : undefined,
+    discoveryId: typeof discoveryId === "string" ? discoveryId : undefined,
+    cwd: typeof cwd === "string" ? cwd : undefined,
+    preset: typeof preset === "string" ? preset : undefined,
+  } : undefined;
+  return <AcpSkillBrowser editorId={editor.id} target={target}
     onClose={() => closeEditor(editor.id)} onCloseStateChange={onCloseStateChange} />;
 }
 
@@ -713,8 +723,8 @@ export function registerWorkbenchEditorKinds(): void {
     openHarnesses: () => {
       openConfigEditor("acp");
     },
-    openSkill: (name, destination, bundled) => {
-      openEditor({ kind: "acp-skill", params: { name, destination, bundled } });
+    openSkill: (target) => {
+      openEditor({ kind: "acp-skill", params: target });
     },
     openUsage: () => {
       openConfigEditor("acp-usage");
@@ -757,9 +767,9 @@ export function registerWorkbenchEditorKinds(): void {
 
   registerEditorKind({
     kind: "acp-skill",
-    title: (editor) => String(editor.params.name ?? ""),
-    icon: () => SlidersHorizontal,
-    body: AcpSkillEditorBody,
+    title: (editor) => String(editor.params.name ?? i18n.t("acp:skills.browser.title")),
+    icon: () => Sparkles,
+    body: AcpSkillBrowserBody,
     confirmLeave: ({ id }) => {
       const state = skillCloseStates.get(id);
       return Boolean(state?.saving || (state?.dirty && !window.confirm(i18n.t("acp:skills.studio.unsaved"))));

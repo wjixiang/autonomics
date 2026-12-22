@@ -90,6 +90,10 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/skills/installed", get(list_installed_skills))
         .route("/acp/skills/inventory", get(skill_inventory))
         .route("/acp/skills/inventory/file", get(skill_inventory_file))
+        .route(
+            "/acp/skills/discovered/manifest",
+            get(discovered_skill_manifest),
+        )
         .route("/acp/skills/resolve", post(resolve_skills))
         .route("/acp/skills/preview", post(preview_skill_changes))
         .route("/acp/skills/apply", post(apply_skill_changes))
@@ -666,6 +670,25 @@ pub(crate) async fn skill_inventory_file(
     let content = state
         .acp
         .skill_inventory_file(query.name, query.revision, query.file)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(InventoryFile { content }))
+}
+
+#[derive(Deserialize)]
+struct DiscoveredManifestQuery {
+    id: String,
+    cwd: Option<PathBuf>,
+    preset: Option<String>,
+}
+
+async fn discovered_skill_manifest(
+    State(state): State<GatewayState>,
+    Query(query): Query<DiscoveredManifestQuery>,
+) -> GatewayResult<Json<InventoryFile>> {
+    let content = state
+        .acp
+        .discovered_skill_manifest(query.id, query.cwd, query.preset)
         .await
         .map_err(map_err)?;
     Ok(Json(InventoryFile { content }))

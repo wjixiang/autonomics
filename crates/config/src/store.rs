@@ -17,13 +17,20 @@ pub const ENV_CONFIG_KEY_FILE: &str = "AUTONOMICS_CONFIG_KEY_FILE";
 /// File name of the sealing key beside the database.
 pub const KEY_FILE: &str = "config.key";
 /// Display keys stored in the `runtime.display` section.
-pub const DISPLAY_KEYS: [&str; 7] = [
+pub const DISPLAY_KEYS: [&str; 14] = [
     "collapse_thinking",
     "collapse_tool_calls",
     "collapse_tool_results",
     "hide_tool_results",
     "hide_turn_diffs",
     "collapse_turn_diffs",
+    "hide_turn_images",
+    "hide_workspace_disk_images",
+    "hide_viewed_images",
+    "disable_markdown_local_images",
+    "disable_image_link_previews",
+    "disable_inline_visuals",
+    "restrict_images_to_workspace",
     "chat_only",
 ];
 

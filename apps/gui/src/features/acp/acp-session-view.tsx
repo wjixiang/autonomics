@@ -3,17 +3,19 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, Puzzle, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
   combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
 } from "@/features/context";
 import type { ChatItem, QueuedMessage } from "@/types";
 import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { acpExternalApps } from "./acp-workspace-external";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
+  askAcpSideQuestion,
   cancelAcpTurn,
   handoffAcpSession,
   forkAcpSession,
@@ -40,9 +42,11 @@ import {
   deleteAcpQueuedPrompt,
   discoverAcpSessionCommands,
   ensureAcpLoaded,
+  getAcpSessionPendingPermissions,
   isAcpSessionWorking,
   loadAcpSessionDetail,
   openAcpSessionTab,
+  openAcpSkillBrowser,
   reorderAcpQueuedPrompts,
   steerAcpQueuedPrompt,
   submitAcpPrompt,
@@ -117,6 +121,36 @@ export function AcpSessionBody({
   const [rewinding, setRewinding] = useState(false);
   const rewindingRef = useRef(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  const [sideQuestion, setSideQuestion] = useState<{
+    sessionId: string;
+    question: string;
+    result?: { answer: string } | { error: string };
+  }>();
+  const sideRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => sideRequest.current?.abort(), [detail.id]);
+
+  const askSideQuestion = useCallback(async (question: string) => {
+    if (!question) {
+      toast.error(t("session.btwEmpty"));
+      return;
+    }
+    sideRequest.current?.abort();
+    const request = new AbortController();
+    sideRequest.current = request;
+    const pending = { sessionId: detail.id, question };
+    setSideQuestion(pending);
+    try {
+      const result = await askAcpSideQuestion(detail.id, question, request.signal);
+      if (!request.signal.aborted) setSideQuestion({ ...pending, result });
+    } catch (cause) {
+      if (!request.signal.aborted) {
+        setSideQuestion({ ...pending, result: { error: cause instanceof Error ? cause.message : String(cause) } });
+      }
+    } finally {
+      if (sideRequest.current === request) sideRequest.current = null;
+    }
+  }, [detail.id, t]);
 
   const runFork = useCallback(
     async (through?: { seq?: number; turnId?: string }) => {
@@ -206,8 +240,11 @@ export function AcpSessionBody({
     },
     [runFork],
   );
-  const [skillFocus, setSkillFocus] = useState<{ name?: string; turnId?: string } | null>(null);
-  const openSkill = useCallback((name: string, turnId?: string) => setSkillFocus({ name, turnId }), []);
+  const [skillHistoryOpen, setSkillHistoryOpen] = useState(false);
+  const skillPreset = acpState.harnesses.find(harness => harness.id === detail.harness_id)?.preset;
+  const openSkill = useCallback((name: string) => {
+    openAcpSkillBrowser({ name, cwd: detail.cwd, ...(skillPreset && { preset: skillPreset }) });
+  }, [detail.cwd, skillPreset]);
   const latestSkillEvent = useMemo(() => {
     for (let i = detail.events.length - 1; i >= 0; i -= 1) {
       const event = detail.events[i];
@@ -233,15 +270,29 @@ export function AcpSessionBody({
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
   // commands into the composer's Orca-style slash command catalog.
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
-    const items: SlashCommandItem[] = detail.available_commands.map((command) => ({
-      name: command.name,
-      kind: command.kind,
-      invokePrefix: command.invoke_prefix,
-      invokeName: command.invoke_name,
-      description: command.description,
-      inputHint: command.input_hint,
-      builtin: command.builtin,
-    }));
+    // `/rename` is always handled locally by Autonomics so it updates the
+    // stored session title directly without forwarding a turn to the harness
+    // (even when a harness such as Codex advertises its own `rename` command).
+    const items: SlashCommandItem[] = detail.available_commands
+      .filter((command) => !(command.kind !== "skill" && command.name.toLowerCase() === "rename"))
+      .map((command) => ({
+        name: command.name,
+        kind: command.kind,
+        invokePrefix: command.invoke_prefix,
+        invokeName: command.invoke_name,
+        description: command.description,
+        inputHint: command.input_hint,
+        builtin: command.builtin,
+      }));
+    items.unshift({
+      name: "btw",
+      kind: "command",
+      description: t("session.btwDescription"),
+      inputHint: t("session.btwHint"),
+      builtin: true,
+      independent: true,
+      onRun: askSideQuestion,
+    });
     const hasRestart = items.some((item) => item.name.toLowerCase() === "restart");
     if (!hasRestart) {
       items.push({
@@ -271,31 +322,29 @@ export function AcpSessionBody({
         },
       });
     }
-    const hasRename = items.some((item) => item.name.toLowerCase() === "rename");
-    if (!hasRename) {
-      items.push({
-        name: "rename",
-        kind: "command",
-        description: t("session.renameTitle"),
-        inputHint: t("session.renameInputHint"),
-        builtin: true,
-        onRun: async (args) => {
-          const title = args.trim();
-          if (!title) {
-            toast.error(t("session.renameEmptyError"));
-            return;
-          }
-          try {
-            await renameAcpSession(detail.id, title);
-            await loadAcpSessionDetail(detail.id);
-          } catch (cause) {
-            reportAcpSessionError(detail.id, cause);
-          }
-        },
-      });
-    }
+    items.push({
+      name: "rename",
+      kind: "command",
+      description: t("session.renameTitle"),
+      inputHint: t("session.renameInputHint"),
+      builtin: true,
+      independent: true,
+      onRun: async (args) => {
+        const title = args.trim();
+        if (!title) {
+          toast.error(t("session.renameEmptyError"));
+          return;
+        }
+        try {
+          await renameAcpSession(detail.id, title);
+          await loadAcpSessionDetail(detail.id);
+        } catch (cause) {
+          reportAcpSessionError(detail.id, cause);
+        }
+      },
+    });
     return items;
-  }, [detail.available_commands, detail.id, forking, runFork, t]);
+  }, [askSideQuestion, detail.available_commands, detail.id, forking, runFork, t]);
 
   const handleSlashOpen = () => {
     if (detail.live) return;
@@ -325,6 +374,7 @@ export function AcpSessionBody({
         text: item.text,
         status: "queued",
         mutable: true,
+        scheduledAt: item.scheduled_at,
       }));
     const serverIds = new Set(serverQueued.map((item) => String(item.id)));
     const localPending: QueuedMessage[] = (pendingPrompts ?? [])
@@ -336,6 +386,7 @@ export function AcpSessionBody({
         text: item.text,
         status: item.status,
         mutable: false,
+        scheduledAt: item.scheduledAt,
       }));
     return [...serverQueued, ...localPending];
   }, [detail.events, detail.queued_prompts, pendingPrompts]);
@@ -373,7 +424,7 @@ export function AcpSessionBody({
   const binding = useAgentContextBinding(`acp:${detail.id}`);
   const basket = useContextBasket()?.forScope(`acp:${detail.id}`, detail.title);
 
-  const handleSend = async (textOverride?: string) => {
+  const handleSend = async (textOverride?: string, scheduledAt?: number) => {
     if (rewindingRef.current) {
       toast.message(t("rewind.pending"));
       return;
@@ -397,7 +448,7 @@ export function AcpSessionBody({
     assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
-      await submitAcpPrompt(detail.id, body, attachments);
+      await submitAcpPrompt(detail.id, body, attachments, undefined, scheduledAt);
       basket?.clearSent(assigned);
     } catch (cause) {
       // A failed POST keeps the request, images included, for retry; the
@@ -688,6 +739,8 @@ export function AcpSessionBody({
       contextAttachments={<DraftContextAttachments resources={basket?.resources ?? []} onRemove={item => basket?.remove(item)}>{binding.attachments}</DraftContextAttachments>}
       onDraftChange={setDraft}
       onSend={(textOverride) => void handleSend(textOverride)}
+      onSchedule={detail.selection_only || harnessStarting || stoppingSessionId === detail.id
+        ? undefined : (scheduledAt) => void handleSend(undefined, scheduledAt)}
       onCancel={() =>
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
       }
@@ -756,7 +809,7 @@ export function AcpSessionBody({
         </span>
         {(headerActions || latestSkillEvent !== undefined) && <div className="ml-auto flex shrink-0 items-center gap-1">
           {latestSkillEvent !== undefined && <button type="button" title={t("skillHistory.session")} aria-label={t("skillHistory.session")}
-            onClick={() => setSkillFocus({})} className="rounded p-1 hover:bg-muted hover:text-foreground">
+            onClick={() => setSkillHistoryOpen(true)} className="rounded p-1 hover:bg-muted hover:text-foreground">
             <Puzzle className="size-3.5" />
           </button>}
           {headerActions}
@@ -796,9 +849,10 @@ export function AcpSessionBody({
 
       {/* Shared agent transcript: same message rows, trace grouping, work
           containers, markdown, code copy and scroll-to-bottom behavior. */}
-      {skillFocus && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} focus={skillFocus} latestEvent={latestSkillEvent}
-        onClose={() => setSkillFocus(null)} />}
+      {skillHistoryOpen && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} latestEvent={latestSkillEvent}
+        onClose={() => setSkillHistoryOpen(false)} />}
       <AgentTranscript
+        sessionId={detail.id}
         onOpenSkill={openSkill}
         messages={transcript.messages}
         historyLoading={false}
@@ -876,6 +930,24 @@ export function AcpSessionBody({
             {composer}
           </>
         ))}
+      <Dialog open={sideQuestion?.sessionId === detail.id} onOpenChange={(open) => {
+        if (!open) {
+          sideRequest.current?.abort();
+          setSideQuestion(undefined);
+        }
+      }}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogTitle>/btw</DialogTitle>
+          <p className="whitespace-pre-wrap break-words font-medium">{sideQuestion?.question}</p>
+          {!sideQuestion?.result ? (
+            <p role="status" className="text-muted-foreground">{t("session.btwWaiting")}</p>
+          ) : "error" in sideQuestion.result ? (
+            <p role="alert" className="break-words text-destructive">{sideQuestion.result.error}</p>
+          ) : (
+            <AssistantMarkdown text={sideQuestion.result.answer} streaming={false} />
+          )}
+        </DialogContent>
+      </Dialog>
       <AcpRewindDialog
         sessionId={detail.id}
         target={rewindTarget}
@@ -943,16 +1015,21 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
   const detail = acp.details[sessionId];
   const session = detail ?? acp.sessions.find((item) => item.id === sessionId);
   const pending = session?.pending_permissions_count ?? 0;
-  const requests = detail?.pending_permissions ?? [];
+  const requests = getAcpSessionPendingPermissions(acp, sessionId);
+  const unread = acp.unreadCompletions[sessionId];
   // A session summary reports the count before request details are available.
   const attention = pending === 0
     ? null
     : requests.length === pending && requests.every((request) => request.question)
       ? "question"
-      : "approval";
+      : (session?.activity?.pending_question_count ?? 0) >= pending && pending > 0
+        ? "question"
+        : "approval";
   const attentionLabel = attention === "question" ? t("question.waiting")
     : attention === "approval" ? t("status.waiting_permission")
-    : undefined;
+    : unread
+      ? t(unread.failed ? "activity.unreadFailed" : "activity.unreadDone")
+      : undefined;
   const AttentionIcon = attention === "question" ? MessageCircleQuestion : ShieldAlert;
   const streaming = Boolean(acp.streaming[sessionId]);
   const sending = Boolean(
@@ -1006,6 +1083,17 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
       )}
       {iconNode}
       {attention && <AttentionIcon className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
+      {!attention && !working && unread && (
+        <span
+          aria-hidden="true"
+          data-acp-tab-unread={unread.failed ? "error" : "done"}
+          className={
+            unread.failed
+              ? "size-1.5 shrink-0 rounded-full bg-destructive"
+              : "size-1.5 shrink-0 rounded-full bg-emerald-500"
+          }
+        />
+      )}
       <span role="status" className="sr-only">{attentionLabel}</span>
     </span>
   );

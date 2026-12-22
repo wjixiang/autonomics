@@ -1,0 +1,3772 @@
+{
+  "components": {
+    "schemas": {
+      "Artifact": {
+        "description": "What an agent produced for an entry or one of its plan steps. The item\nitself stays where it is; this records where to find it and who made it.",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "cell_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entry_id": {
+            "type": "string"
+          },
+          "flow_json": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "superseded_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "entry_id",
+          "kind",
+          "label",
+          "agent",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ArtifactCreatedResponse": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "ArtifactListResponse": {
+        "description": "`GET /artifacts` answers with a page of entry or cell artifacts.",
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/Artifact"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifacts"
+        ],
+        "type": "object"
+      },
+      "AttachmentListResponse": {
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentResponse"
+            },
+            "type": "array"
+          },
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "attachments"
+        ],
+        "type": "object"
+      },
+      "AttachmentResponse": {
+        "properties": {
+          "attachment_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Unix time (seconds).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entry_id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Hex sha256 of the content; also the ETag of the raw download.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Size in bytes.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attachment_id",
+          "entry_id",
+          "filename",
+          "mime",
+          "size",
+          "sha256",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AttachmentUpload": {
+        "properties": {
+          "file": {
+            "description": "Image bytes (maximum 50 MiB); the file name's extension picks the MIME type.",
+            "format": "binary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "CanvasEdge": {
+        "description": "画布中连接两个 cell 的有向/无向边及关系批注。",
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "from_cell_id": {
+            "type": "string"
+          },
+          "from_end": {
+            "type": "string"
+          },
+          "from_side": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "to_cell_id": {
+            "type": "string"
+          },
+          "to_end": {
+            "type": "string"
+          },
+          "to_side": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "from_cell_id",
+          "to_cell_id"
+        ],
+        "type": "object"
+      },
+      "CanvasEdgeInput": {
+        "description": "待写入的一条画布边;`id` 缺省时由服务端生成 UUID。",
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "from_cell_id": {
+            "type": "string"
+          },
+          "from_end": {
+            "type": "string"
+          },
+          "from_side": {
+            "type": "string"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "style": {
+            "type": "string"
+          },
+          "to_cell_id": {
+            "type": "string"
+          },
+          "to_end": {
+            "type": "string"
+          },
+          "to_side": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_cell_id",
+          "to_cell_id"
+        ],
+        "type": "object"
+      },
+      "CellBodyEdit": {
+        "description": "Optimistic edit of the typed cell body.",
+        "properties": {
+          "body": {},
+          "expected_body": {},
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "expected_body",
+          "body"
+        ],
+        "type": "object"
+      },
+      "CellBodyIn": {
+        "description": "A cell as the client sends it: an existing cell keeps its `id`, a new one\nhas none and is assigned one.",
+        "properties": {
+          "body": {},
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/CellLayout"
+          },
+          "stored": {
+            "description": "A stored cell belongs to the entry without being shown in its flow.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "body"
+        ],
+        "type": "object"
+      },
+      "CellHit": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "preview"
+        ],
+        "type": "object"
+      },
+      "CellLayout": {
+        "description": "画布上的 2D 几何与视觉属性。坐标为 `None` 表示尚未落位(前端按 `position` 懒排布)。",
+        "properties": {
+          "collapsed": {
+            "type": "boolean"
+          },
+          "color": {
+            "type": "string"
+          },
+          "height": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "width": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "x": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "y": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "z_index": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "CellLayoutPatch": {
+        "description": "单个 cell 的高频布局增量更新项。",
+        "properties": {
+          "clear_height": {
+            "type": "boolean"
+          },
+          "collapsed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "height": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "width": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "x": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "y": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "z_index": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "CellOut": {
+        "description": "One cell as the wire renders it: the typed body stays dynamic JSON.",
+        "properties": {
+          "body": {},
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/CellLayout"
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stored": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "id",
+          "position",
+          "kind",
+          "body",
+          "stored",
+          "layout"
+        ],
+        "type": "object"
+      },
+      "CellReference": {
+        "description": "An entry placement of a standalone cell.",
+        "properties": {
+          "entry_id": {
+            "type": "string"
+          },
+          "recycled": {
+            "type": "boolean"
+          },
+          "stored": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id",
+          "title",
+          "stored",
+          "recycled"
+        ],
+        "type": "object"
+      },
+      "CellsResponse": {
+        "description": "`GET`/`PUT /entries/{id}/cells` answers with the entry's cells and canvas edges.",
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CellOut"
+            },
+            "type": "array"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasEdge"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mtime": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "mtime",
+          "cells",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "CreateEntryBody": {
+        "properties": {
+          "alias": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "content": {
+            "description": "Markdown body.",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Unique title; trimmed, and a duplicate (including recycled entries) is a 409.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content"
+        ],
+        "type": "object"
+      },
+      "CreateEntryResponse": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "DeleteResponse": {
+        "properties": {
+          "deleted": {
+            "example": true,
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "type": "object"
+      },
+      "DemoAttachmentResponse": {
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AttachmentResponse"
+          },
+          "markdown": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachment",
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "DemoSourceResponse": {
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AttachmentResponse"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachment",
+          "markdown",
+          "source"
+        ],
+        "type": "object"
+      },
+      "DetachResponse": {
+        "properties": {
+          "attachment_id": {
+            "type": "string"
+          },
+          "detached": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "detached",
+          "attachment_id"
+        ],
+        "type": "object"
+      },
+      "EntryListItem": {
+        "description": "A summary when listing, or a full entry for an exact-title lookup.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ListEntrySummary"
+          },
+          {
+            "$ref": "#/components/schemas/KnowledgeEntryData"
+          }
+        ]
+      },
+      "EntryListResponse": {
+        "description": "`GET /entries` answers with a page of summaries, or when `title` is\ngiven with the one full entry having that title.",
+        "properties": {
+          "count": {
+            "description": "Number of returned summaries. Absent for an exact-title lookup.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryListItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "EntryRef": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "EntryVersionSummary": {
+        "description": "版本快照的元信息(不含正文)。",
+        "properties": {
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ExcalidrawAttachmentResponse": {
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AttachmentResponse"
+          },
+          "markdown": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachment",
+          "markdown"
+        ],
+        "type": "object"
+      },
+      "ExcalidrawSourceResponse": {
+        "properties": {
+          "attachment": {
+            "$ref": "#/components/schemas/AttachmentResponse"
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachment",
+          "markdown",
+          "source"
+        ],
+        "type": "object"
+      },
+      "GraphEdge": {
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
+      "GraphResponse": {
+        "properties": {
+          "edges": {
+            "description": "Outgoing links between the page's nodes, by entry id.",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "type": "array"
+          },
+          "next_offset": {
+            "description": "Offset of the next page; null when this is the last page.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "nodes": {
+            "description": "One page of entry summaries.",
+            "items": {
+              "$ref": "#/components/schemas/ListEntrySummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "KnowledgeEntryData": {
+        "description": "持久化形状的 wiki 词条。\n\n与服务层视图 [`crate::types::KnowledgeEntry`] 的分工:id 是 uuid 的\n字符串形式、时间戳是整数;链接(`in_links`/`out_links`)不在词条上,\n由 [`WikiIndexStorage`] 的邻接表派生;`tags` 落在独立标签表,读回时\n按字典序返回。",
+        "properties": {
+          "alias": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "type": "string"
+          },
+          "ctime": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mtime": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "alias",
+          "tags",
+          "content",
+          "ctime",
+          "mtime"
+        ],
+        "type": "object"
+      },
+      "LinksResponse": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/EntryRef"
+          },
+          "in_links": {
+            "description": "Entries linking to this one.",
+            "items": {
+              "$ref": "#/components/schemas/EntryRef"
+            },
+            "type": "array"
+          },
+          "out_links": {
+            "description": "Entries this one links to.",
+            "items": {
+              "$ref": "#/components/schemas/EntryRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry",
+          "out_links",
+          "in_links"
+        ],
+        "type": "object"
+      },
+      "ListEntrySummary": {
+        "description": "浏览清单里的词条摘要:除正文外的全部字段(标签按字典序)。",
+        "properties": {
+          "alias": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ctime": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mtime": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "alias",
+          "tags",
+          "ctime",
+          "mtime"
+        ],
+        "type": "object"
+      },
+      "MentionsResponse": {
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unlinked_mentions": {
+            "description": "Entries that name this one without linking it.",
+            "items": {
+              "$ref": "#/components/schemas/EntryRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "unlinked_mentions"
+        ],
+        "type": "object"
+      },
+      "NewArtifact": {
+        "properties": {
+          "cell_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "flow_json": {},
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry_id",
+          "kind",
+          "label"
+        ],
+        "type": "object"
+      },
+      "PatchCanvasBody": {
+        "properties": {
+          "cell_layouts": {
+            "items": {
+              "$ref": "#/components/schemas/CellLayoutPatch"
+            },
+            "type": "array"
+          },
+          "edge_ids_delete": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "edges_upsert": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasEdgeInput"
+            },
+            "type": "array"
+          },
+          "expected_mtime": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchCanvasResponse": {
+        "description": "`PATCH /entries/{id}/canvas` answers with the updated mtime and canvas edges.",
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasEdge"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mtime": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "mtime",
+          "edges"
+        ],
+        "type": "object"
+      },
+      "PurgeResponse": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "purged": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "purged",
+          "id"
+        ],
+        "type": "object"
+      },
+      "PutCellsBody": {
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CellBodyIn"
+            },
+            "type": "array"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasEdgeInput"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mtime": {
+            "description": "The `mtime` the caller read; a mismatch means someone else saved first.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mtime",
+          "cells"
+        ],
+        "type": "object"
+      },
+      "RecycleItem": {
+        "description": "回收站条目:软删除的词条与删除时刻(unix 秒)。",
+        "properties": {
+          "deleted_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/KnowledgeEntryData"
+          }
+        },
+        "required": [
+          "entry",
+          "deleted_at"
+        ],
+        "type": "object"
+      },
+      "RecycleResponse": {
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecycleItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "items"
+        ],
+        "type": "object"
+      },
+      "RenameCellBody": {
+        "properties": {
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "RestoreResponse": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "restored": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "restored",
+          "id"
+        ],
+        "type": "object"
+      },
+      "RollbackResponse": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "rolled_back_to": {
+            "description": "Version whose content is now current; the rollback itself is a new version.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rolled_back_to",
+          "id"
+        ],
+        "type": "object"
+      },
+      "SaveDemoBody": {
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "previous_attachment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "source"
+        ],
+        "type": "object"
+      },
+      "SaveExcalidrawBody": {
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "previous_attachment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "source"
+        ],
+        "type": "object"
+      },
+      "SearchBody": {
+        "properties": {
+          "limit": {
+            "description": "Maximum number of hits, clamped to 1-50 (default 10).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Query text.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Only entries modified at or after this unix time (seconds).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "An entry must carry all of these tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "Only entries modified at or before this unix time (seconds).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "SearchHit": {
+        "description": "一次检索命中:词条 id 与 BM25 得分。",
+        "properties": {
+          "entry_id": {
+            "type": "string"
+          },
+          "score": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "entry_id",
+          "score"
+        ],
+        "type": "object"
+      },
+      "SearchResponse": {
+        "properties": {
+          "results": {
+            "description": "Entry ids ranked by BM25 score.",
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "type": "object"
+      },
+      "StandaloneCell": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CellOut"
+          },
+          {
+            "properties": {
+              "markdown": {
+                "type": "string"
+              },
+              "references": {
+                "items": {
+                  "$ref": "#/components/schemas/CellReference"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "markdown",
+              "references"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "UpdateEntryBody": {
+        "properties": {
+          "alias": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "expected_mtime": {
+            "description": "乐观并发:调用方读到词条时的 `mtime`。与库中不符即 409,\n不写入 —— 编辑器据此发现 agent 等他方已改过本词条。",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "new_title": {
+            "description": "Rename the entry; `[[old title]]` links in other entries are rewritten.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateEntryResponse": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/KnowledgeEntryData"
+          },
+          "renamed_count": {
+            "description": "Number of referencing entries whose `[[links]]` were rewritten by a rename.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry",
+          "renamed_count"
+        ],
+        "type": "object"
+      },
+      "VersionListResponse": {
+        "properties": {
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/EntryVersionSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "versions"
+        ],
+        "type": "object"
+      },
+      "VersionResponse": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/KnowledgeEntryData"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "entry"
+        ],
+        "type": "object"
+      },
+      "WikiError": {
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Composable local HTTP API server hosted by the Autonomics gateway daemon.",
+    "license": {
+      "identifier": "MIT",
+      "name": "MIT"
+    },
+    "title": "Autonomics Wiki HTTP API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/wiki/artifacts": {
+      "get": {
+        "operationId": "wiki_list_artifacts",
+        "parameters": [
+          {
+            "description": "Only artifacts of this entry.",
+            "in": "query",
+            "name": "entry_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Only artifacts filed to this cell.",
+            "in": "query",
+            "name": "cell_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactListResponse"
+                }
+              }
+            },
+            "description": "Artifact list"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki artifact store unavailable"
+          }
+        },
+        "summary": "List artifacts",
+        "tags": [
+          "wiki-artifacts"
+        ]
+      },
+      "post": {
+        "operationId": "wiki_create_artifact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewArtifact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCreatedResponse"
+                }
+              }
+            },
+            "description": "Created artifact"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki artifact store unavailable"
+          }
+        },
+        "summary": "Create artifact",
+        "tags": [
+          "wiki-artifacts"
+        ]
+      }
+    },
+    "/api/v1/wiki/cells": {
+      "get": {
+        "operationId": "wiki_search_cells",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CellHit"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Page of matching cells"
+          }
+        },
+        "summary": "Search or browse standalone cells",
+        "tags": [
+          "wiki-cells"
+        ]
+      }
+    },
+    "/api/v1/wiki/cells/{id}": {
+      "get": {
+        "operationId": "wiki_get_cell",
+        "parameters": [
+          {
+            "description": "Cell ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneCell"
+                }
+              }
+            },
+            "description": "Standalone cell"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Cell not found"
+          }
+        },
+        "summary": "Read a standalone cell",
+        "tags": [
+          "wiki-cells"
+        ]
+      },
+      "patch": {
+        "operationId": "wiki_rename_cell",
+        "parameters": [
+          {
+            "description": "Cell ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameCellBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneCell"
+                }
+              }
+            },
+            "description": "Renamed cell"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Cell not found"
+          }
+        },
+        "summary": "Update the shared cell title",
+        "tags": [
+          "wiki-cells"
+        ]
+      },
+      "put": {
+        "operationId": "wiki_edit_cell_body",
+        "parameters": [
+          {
+            "description": "Cell ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CellBodyEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneCell"
+                }
+              }
+            },
+            "description": "Updated cell"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid cell body"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Cell not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Body changed or a plan step is in use"
+          }
+        },
+        "summary": "Edit the shared cell body and refresh its referencing entries",
+        "tags": [
+          "wiki-cells"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries": {
+      "get": {
+        "operationId": "wiki_list_entries",
+        "parameters": [
+          {
+            "description": "Exact title lookup. Returns that one full entry instead of a summary page.",
+            "in": "query",
+            "name": "title",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Comma-separated tags; an entry must carry all of them.",
+            "in": "query",
+            "name": "tags",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Only entries modified at or after this unix time (seconds).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Only entries modified at or before this unix time (seconds).",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Page size, 1-200 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Page offset (default 0).",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryListResponse"
+                }
+              }
+            },
+            "description": "Entry list"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "List entries, or look one up by exact title",
+        "tags": [
+          "wiki-entries"
+        ]
+      },
+      "post": {
+        "operationId": "wiki_create_entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEntryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateEntryResponse"
+                }
+              }
+            },
+            "description": "Created entry"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Duplicate title, stale expected_mtime, or attachment still referenced"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Create entry",
+        "tags": [
+          "wiki-entries"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{entry}/cell-references/{cell}": {
+      "put": {
+        "operationId": "wiki_reference_cell",
+        "parameters": [
+          {
+            "description": "Entry ID",
+            "in": "path",
+            "name": "entry",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cell ID",
+            "in": "path",
+            "name": "cell",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cell is referenced by the entry"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Cell or entry not found"
+          }
+        },
+        "summary": "Append a reference to an existing cell",
+        "tags": [
+          "wiki-cells"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}": {
+      "delete": {
+        "operationId": "wiki_delete_entry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            },
+            "description": "Deleted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Move entry to the recycle bin",
+        "tags": [
+          "wiki-entries"
+        ]
+      },
+      "get": {
+        "operationId": "wiki_get_entry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeEntryData"
+                }
+              }
+            },
+            "description": "Entry"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Get entry",
+        "tags": [
+          "wiki-entries"
+        ]
+      },
+      "put": {
+        "operationId": "wiki_update_entry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEntryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateEntryResponse"
+                }
+              }
+            },
+            "description": "Updated entry"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Duplicate title, stale expected_mtime, or attachment still referenced"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Update entry metadata (title, aliases, tags); renaming rewrites [[links]] in referencing entries",
+        "tags": [
+          "wiki-entries"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/attachments": {
+      "get": {
+        "operationId": "wiki_list_attachments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentListResponse"
+                }
+              }
+            },
+            "description": "Attachments"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "List image attachments",
+        "tags": [
+          "wiki-attachments"
+        ]
+      },
+      "post": {
+        "operationId": "wiki_upload_attachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            },
+            "description": "Attachment metadata"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Attachment exceeds 50 MiB"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Upload an image attachment (maximum 50 MiB)",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/attachments/{attachment_id}": {
+      "delete": {
+        "operationId": "wiki_detach_attachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetachResponse"
+                }
+              }
+            },
+            "description": "Detached"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Duplicate title, stale expected_mtime, or attachment still referenced"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Detach an image or demo attachment",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/demo": {
+      "get": {
+        "operationId": "wiki_read_demo",
+        "parameters": [
+          {
+            "description": "Entry UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Attachment UUID",
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSourceResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Read the stored source of a Wiki TSX demo",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/excalidraw": {
+      "get": {
+        "operationId": "wiki_read_excalidraw",
+        "parameters": [
+          {
+            "description": "Entry UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Attachment UUID",
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExcalidrawSourceResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Read the stored JSON scene of a Wiki Excalidraw drawing",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/attachments/{attachment_id}/raw": {
+      "get": {
+        "operationId": "wiki_download_attachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Attachment bytes"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Get attachment bytes; demo sources and drawing scenes download as inert files",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/canvas": {
+      "patch": {
+        "operationId": "wiki_patch_canvas",
+        "parameters": [
+          {
+            "description": "Entry id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCanvasBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatchCanvasResponse"
+                }
+              }
+            },
+            "description": "Updated canvas state"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Stale mtime; someone else saved first"
+          }
+        },
+        "summary": "Incrementally update 2D canvas layouts and edges",
+        "tags": [
+          "wiki-cells"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/cells": {
+      "get": {
+        "operationId": "wiki_get_cells",
+        "parameters": [
+          {
+            "description": "Entry id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CellsResponse"
+                }
+              }
+            },
+            "description": "Cells and canvas edges"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry not found"
+          }
+        },
+        "summary": "The cells and canvas edges of an entry",
+        "tags": [
+          "wiki-cells"
+        ]
+      },
+      "put": {
+        "operationId": "wiki_put_cells",
+        "parameters": [
+          {
+            "description": "Entry id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutCellsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CellsResponse"
+                }
+              }
+            },
+            "description": "Saved cells and canvas edges"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry or cell kind not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Stale mtime; someone else saved first"
+          }
+        },
+        "summary": "Replace every cell (and optionally every edge) of an entry",
+        "tags": [
+          "wiki-cells"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/demos": {
+      "post": {
+        "operationId": "wiki_save_demo",
+        "parameters": [
+          {
+            "description": "Entry UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDemoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoAttachmentResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Create a Wiki TSX demo attachment or save a new immutable revision",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/excalidraw": {
+      "post": {
+        "operationId": "wiki_save_excalidraw",
+        "parameters": [
+          {
+            "description": "Entry UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveExcalidrawBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExcalidrawAttachmentResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Create a Wiki Excalidraw drawing attachment or save a new immutable revision",
+        "tags": [
+          "wiki-attachments"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/links": {
+      "get": {
+        "operationId": "wiki_links",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinksResponse"
+                }
+              }
+            },
+            "description": "Links"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Outgoing and incoming wiki links",
+        "tags": [
+          "wiki-links"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/mentions": {
+      "get": {
+        "operationId": "wiki_mentions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MentionsResponse"
+                }
+              }
+            },
+            "description": "Mentions"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Entries naming this one without a link",
+        "tags": [
+          "wiki-links"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/purge": {
+      "delete": {
+        "operationId": "wiki_purge_entry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeResponse"
+                }
+              }
+            },
+            "description": "Purged"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Duplicate title, stale expected_mtime, or attachment still referenced"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Permanently delete a recycled entry",
+        "tags": [
+          "wiki-entries"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/restore": {
+      "post": {
+        "operationId": "wiki_restore_entry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreResponse"
+                }
+              }
+            },
+            "description": "Restored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Duplicate title, stale expected_mtime, or attachment still referenced"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Restore entry from the recycle bin",
+        "tags": [
+          "wiki-entries"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/versions": {
+      "get": {
+        "operationId": "wiki_list_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionListResponse"
+                }
+              }
+            },
+            "description": "Versions"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "List version snapshots",
+        "tags": [
+          "wiki-versions"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/versions/{version}": {
+      "get": {
+        "operationId": "wiki_get_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionResponse"
+                }
+              }
+            },
+            "description": "Snapshot"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Get a version snapshot",
+        "tags": [
+          "wiki-versions"
+        ]
+      }
+    },
+    "/api/v1/wiki/entries/{id}/versions/{version}/restore": {
+      "post": {
+        "operationId": "wiki_restore_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollbackResponse"
+                }
+              }
+            },
+            "description": "Rolled back"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Duplicate title, stale expected_mtime, or attachment still referenced"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Roll back to a version (appends a new version; history is kept)",
+        "tags": [
+          "wiki-versions"
+        ]
+      }
+    },
+    "/api/v1/wiki/graph": {
+      "get": {
+        "operationId": "wiki_graph",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphResponse"
+                }
+              }
+            },
+            "description": "Graph page"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Page through entries and their outgoing edges",
+        "tags": [
+          "wiki-links"
+        ]
+      }
+    },
+    "/api/v1/wiki/health": {
+      "get": {
+        "operationId": "wiki_health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Health"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "wiki"
+        ]
+      }
+    },
+    "/api/v1/wiki/recycle": {
+      "get": {
+        "operationId": "wiki_recycle",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecycleResponse"
+                }
+              }
+            },
+            "description": "Recycle bin"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry, version or attachment not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "List recycled entries",
+        "tags": [
+          "wiki-entries"
+        ]
+      }
+    },
+    "/api/v1/wiki/search": {
+      "get": {
+        "operationId": "wiki_search_get",
+        "parameters": [
+          {
+            "description": "Query text.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Maximum number of hits (default 10).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Comma-separated tags; an entry must carry all of them.",
+            "in": "query",
+            "name": "tags",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "description": "Search hits"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Search entries (BM25)",
+        "tags": [
+          "wiki-search"
+        ]
+      },
+      "post": {
+        "operationId": "wiki_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            },
+            "description": "Search hits"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid input (malformed UUID, empty title or invalid image)"
+          },
+          "401": {
+            "description": "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Wiki worker unavailable"
+          }
+        },
+        "summary": "Search entries with tag and mtime filters",
+        "tags": [
+          "wiki-search"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "description": "Wiki service health",
+      "name": "wiki"
+    },
+    {
+      "description": "Entries, metadata, content and the recycle bin",
+      "name": "wiki-entries"
+    },
+    {
+      "description": "Version snapshots and rollback",
+      "name": "wiki-versions"
+    },
+    {
+      "description": "BM25 search",
+      "name": "wiki-search"
+    },
+    {
+      "description": "Links, mentions and the entry graph",
+      "name": "wiki-links"
+    },
+    {
+      "description": "Image, TSX demo and Excalidraw drawing attachments",
+      "name": "wiki-attachments"
+    },
+    {
+      "description": "Entry and plan-step artifacts",
+      "name": "wiki-artifacts"
+    },
+    {
+      "description": "Structured entry cells",
+      "name": "wiki-cells"
+    }
+  ]
+}

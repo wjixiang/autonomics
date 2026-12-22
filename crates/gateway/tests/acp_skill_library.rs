@@ -88,6 +88,50 @@ fn package(dir: &Path, name: &str, version: &str) {
 async fn browse_skill_files_within_the_selected_installation() {
     let gateway = start_test_gateway().await;
     let api = Api::new(gateway.addr, &gateway.token);
+    let discovered_root = gateway.acp.home_dir().join(".agents/skills/local-sample");
+    package(&discovered_root, "local-sample", "1");
+    let scan: Value = api
+        .client
+        .get(&api.base)
+        .bearer_auth(&api.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let skill = scan["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["name"] == "local-sample")
+        .unwrap();
+    let read_discovered = |id: &str| {
+        api.client
+            .get(format!("{}/discovered/manifest", api.base))
+            .bearer_auth(&api.token)
+            .query(&[("id", id)])
+            .send()
+    };
+    let manifest: Value = read_discovered(skill["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        manifest["content"],
+        fs::read_to_string(discovered_root.join("SKILL.md")).unwrap()
+    );
+    assert_eq!(
+        read_discovered("unknown").await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
     let source = tempfile::tempdir().unwrap();
     package(source.path(), "sample", "1");
     fs::write(source.path().join("icon.bin"), b"x\0y").unwrap();
@@ -138,6 +182,24 @@ async fn browse_skill_files_within_the_selected_installation() {
             .as_str()
             .unwrap()
             .contains("autonomics-evidence")
+    );
+    let bib_endpoints = read("autonomics-bibliography", None, "references/endpoints.md")
+        .await
+        .unwrap();
+    assert!(
+        bib_endpoints.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/bib/citekeys/resolve")
+    );
+    let bib_openapi = read("autonomics-bibliography", None, "references/openapi.json")
+        .await
+        .unwrap();
+    assert!(
+        bib_openapi.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("\"openapi\"")
     );
     std::os::unix::fs::symlink(source.path(), root.join("outside")).unwrap();
     std::os::unix::fs::symlink(source.path().join("SKILL.md"), root.join("link")).unwrap();

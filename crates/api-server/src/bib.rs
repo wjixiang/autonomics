@@ -86,6 +86,7 @@ pub fn router(shared: BibShared) -> Router {
         )
         .route("/articles/unfiled", get(list_unfiled_articles))
         .route("/articles/import", post(import_article))
+        .route("/citekeys/resolve", post(resolve_citekeys))
         .route(
             "/articles/{id}",
             get(get_article).put(update_article).delete(delete_article),
@@ -974,6 +975,122 @@ fn parse_id_kind(value: &str) -> Option<IdKind> {
         "openalex" => Some(IdKind::OpenAlex),
         _ => None,
     }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct ResolveCitekeysRequest {
+    /// One or more stable citation keys (e.g. `smith2024a-k3x9`), maximum 200 per request.
+    citekeys: Vec<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct ResolvedCitekeyItem {
+    citekey: String,
+    found: bool,
+    article_id: Option<String>,
+    title: Option<String>,
+    authors: Vec<String>,
+    year: Option<u16>,
+    journal: Option<String>,
+    doi: Option<String>,
+    pmid: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct ResolveCitekeysResponse {
+    total: usize,
+    found: usize,
+    missing: usize,
+    results: Vec<ResolvedCitekeyItem>,
+}
+
+/// Resolve a batch of stable citation keys to local bibliography metadata.
+/// Read-only; unresolved keys return `found: false` instead of failing the batch.
+#[utoipa::path(method(post), path = "/api/v1/bib/citekeys/resolve", tag = "bibliography",
+    operation_id = "bib_resolve_citekeys",
+    summary = "Resolve stable citekeys to article metadata",
+    request_body(content = ResolveCitekeysRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Resolved citekeys", body = ResolveCitekeysResponse, content_type = "application/json"),
+        (status = 400, description = "Invalid input (empty or oversized citekey list)", body = ApiError, content_type = "application/json"),
+        (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set")
+    ),
+)]
+async fn resolve_citekeys(
+    State(shared): State<Arc<BibShared>>,
+    Json(body): Json<ResolveCitekeysRequest>,
+) -> ApiResult {
+    const MAX_CITEKEYS: usize = 200;
+    if body.citekeys.is_empty() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "at least one citekey is required",
+        ));
+    }
+    if body.citekeys.len() > MAX_CITEKEYS {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            format!("at most {MAX_CITEKEYS} citekeys may be resolved per request"),
+        ));
+    }
+    let mut results = Vec::with_capacity(body.citekeys.len());
+    let mut missing = 0usize;
+    for raw in body.citekeys {
+        let key = raw.trim();
+        if key.is_empty() {
+            missing += 1;
+            results.push(ResolvedCitekeyItem {
+                citekey: String::new(),
+                found: false,
+                article_id: None,
+                title: None,
+                authors: Vec::new(),
+                year: None,
+                journal: None,
+                doi: None,
+                pmid: None,
+            });
+            continue;
+        }
+        match shared.bib.find_by_citekey(key).await.map_err(internal)? {
+            Some(article) => {
+                let doi = article.doi().map(str::to_owned);
+                let pmid = article.pmid().map(str::to_owned);
+                results.push(ResolvedCitekeyItem {
+                    citekey: key.to_owned(),
+                    found: true,
+                    article_id: Some(article.id),
+                    title: Some(article.title),
+                    authors: article.authors.iter().map(Author::display_name).collect(),
+                    year: article.year,
+                    journal: article.journal,
+                    doi,
+                    pmid,
+                });
+            }
+            None => {
+                missing += 1;
+                results.push(ResolvedCitekeyItem {
+                    citekey: key.to_owned(),
+                    found: false,
+                    article_id: None,
+                    title: None,
+                    authors: Vec::new(),
+                    year: None,
+                    journal: None,
+                    doi: None,
+                    pmid: None,
+                });
+            }
+        }
+    }
+    let total = results.len();
+    Ok(Json(json!(ResolveCitekeysResponse {
+        total,
+        found: total - missing,
+        missing,
+        results,
+    })))
 }
 
 #[utoipa::path(method(get), path = "/api/v1/bib/articles/{id}", tag = "bibliography",

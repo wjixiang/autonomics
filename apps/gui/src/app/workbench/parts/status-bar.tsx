@@ -4,7 +4,7 @@
 
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import { AcpUsageStatusSegment } from "@/features/acp";
+import { AcpActivityStatusSegment, AcpUsageStatusSegment } from "@/features/acp";
 import { RssSyncStatus } from "@/features/discovery";
 import type { GatewayRuntime } from "../runtime-context";
 import { ContextTrayPopover } from "./context-tray-popover";
@@ -25,6 +25,7 @@ export function StatusBar({ runtime }: { runtime: GatewayRuntime }) {
       {editor && <span aria-label={t("workbench.statusbar.editor")} title={kind?.name?.(editor) ?? editor.id} className="min-w-0 truncate text-muted-foreground">{kind?.title(editor) ?? editor.kind}</span>}
       <span className="ml-auto flex min-w-0 items-center gap-3">
         <RssSyncStatus />
+        <AcpActivityStatusSegment />
         <ContextTrayPopover />
         <AcpUsageStatusSegment />
       </span>

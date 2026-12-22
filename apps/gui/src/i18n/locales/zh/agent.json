@@ -77,6 +77,8 @@
     }
   },
   "message": {
+    "expandUserMessage": "展开全文",
+    "collapseUserMessage": "收起消息",
     "attachedRefs": "随消息发送的引用（{{count}}）",
     "copyRef": "复制引用内容",
     "copiedRef": "已复制引用内容",
@@ -147,6 +149,7 @@
     "storedGroup": "已存储的 agent（选择即恢复）"
   },
   "queued": {
+    "scheduledAt": "计划发送 {{time}}",
     "ariaLabel": "待处理消息",
     "title": "待处理消息",
     "messageN": "消息 {{n}}",
@@ -202,6 +205,9 @@
     "collapseAll": "折叠全部服务商"
   },
   "composer": {
+    "scheduleSend": "定时发送",
+    "scheduleLocalTime": "发送时间（本地时间）",
+    "scheduleFutureTime": "请选择未来的发送时间。",
     "acceptSuggestion": "采用建议",
     "workspaceFiles": "工作区文件和文件夹",
     "workspaceFilesLoading": "正在搜索工作区文件和文件夹…",
@@ -304,6 +310,9 @@
     "collapseToolResults": "折叠工具结果",
     "showTurnDiffs": "显示文件变更摘要",
     "collapseTurnDiffs": "默认收起文件变更",
+    "showTurnImages": "显示轮次结果图片",
+    "autoPreviewImageLinks": "图片链接自动预览",
+    "renderInlineVisuals": "渲染内联 HTML 视图",
     "actions": "操作",
     "copy": "复制",
     "refresh": "刷新"
@@ -377,5 +386,23 @@
     "onGroup": "{{group}} · {{model}}",
     "groupTitle": "策略组 {{group}},当前使用 {{model}}。{{reason}}",
     "switched": "成员切换原因:{{reason}}"
+  },
+  "media": {
+    "originGenerated": "生成图像",
+    "originToolOutput": "工具输出",
+    "originWorkspaceCreated": "输出文件",
+    "originMarkdown": "内联图像",
+    "originViewed": "已查看",
+    "inspectImage": "查看大图与批注",
+    "openFile": "打开文件",
+    "previous": "上一张",
+    "next": "下一张",
+    "viewedImagesCount": "查看了 {{count}} 张图片",
+    "loadingVisual": "正在加载内联视图…",
+    "visualUnavailable": "可视化内容暂不可用",
+    "reloadVisual": "刷新视图",
+    "openVisualSource": "打开源文件",
+    "retry": "重试",
+    "visualDisabled": "已关闭内联视图显示：{{title}}"
   }
 }

@@ -28,6 +28,7 @@ pub(crate) mod remote_hosts;
 mod router;
 mod settings;
 pub(crate) mod state;
+pub(crate) mod workspace_lsp;
 
 pub use error::GatewayError;
 pub use router::{api_router, router_with_bib};

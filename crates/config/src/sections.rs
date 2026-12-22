@@ -226,6 +226,13 @@ pub struct RuntimeDisplayConfig {
     pub hide_tool_results: bool,
     pub hide_turn_diffs: bool,
     pub collapse_turn_diffs: bool,
+    pub hide_turn_images: bool,
+    pub hide_workspace_disk_images: bool,
+    pub hide_viewed_images: bool,
+    pub disable_markdown_local_images: bool,
+    pub disable_image_link_previews: bool,
+    pub disable_inline_visuals: bool,
+    pub restrict_images_to_workspace: bool,
     pub chat_only: bool,
 }
 
@@ -240,6 +247,13 @@ impl Section for RuntimeDisplayConfig {
             field("hide_tool_results", None, Kind::Bool),
             field("hide_turn_diffs", None, Kind::Bool),
             field("collapse_turn_diffs", None, Kind::Bool),
+            field("hide_turn_images", None, Kind::Bool),
+            field("hide_workspace_disk_images", None, Kind::Bool),
+            field("hide_viewed_images", None, Kind::Bool),
+            field("disable_markdown_local_images", None, Kind::Bool),
+            field("disable_image_link_previews", None, Kind::Bool),
+            field("disable_inline_visuals", None, Kind::Bool),
+            field("restrict_images_to_workspace", None, Kind::Bool),
             field("chat_only", None, Kind::Bool),
         ],
     };

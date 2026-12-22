@@ -65,8 +65,8 @@ export function AcpSkillSidebarLayout({ title, children, sidebar, sections, test
                 </div>
                 {available.map(({ id }) => (
                   <TabsContent key={id} value={id} keepMounted
-                    className="min-h-0 overflow-y-auto p-3 text-xs data-[hidden]:hidden">
-                    <div className="flex min-h-full flex-col gap-3">{sections?.[id]}</div>
+                    className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs data-[hidden]:hidden">
+                    {sections?.[id]}
                   </TabsContent>
                 ))}
               </Tabs>

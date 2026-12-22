@@ -143,13 +143,13 @@ try {
   const acpBlock = shell.locator('[data-settings-block="acp"]');
   await acpBlock.waitFor();
   assert.equal(await acpBlock.getByRole("button", { name: "MCP 服务", exact: true }).count(), 0);
-  assert.equal(await acpBlock.getByRole("button", { name: "Skills 技能", exact: true }).count(), 0);
+  assert.equal(await acpBlock.getByRole("button", { name: "技能浏览器", exact: true }).count(), 0);
 
   await shell.getByRole("tab", { name: "MCP 服务" }).click();
   await shell.locator('[data-settings-block="acp-mcp"]').waitFor();
   await shell.getByTestId("acp-mcp-panel").waitFor();
 
-  await shell.getByRole("tab", { name: "Skills 技能" }).click();
+  await shell.getByRole("tab", { name: "技能浏览器" }).click();
   await shell.locator('[data-settings-block="acp-skills"]').waitFor();
   await shell.getByTestId("acp-skills-panel").waitFor();
 

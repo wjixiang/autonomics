@@ -369,6 +369,20 @@ export type RewindSessionResponse = {
 
 export type ResearchTask = "verify_citations";
 
+export type SessionActivitySummary = {
+  turn_started_at?: number | null;
+  last_activity_at?: number | null;
+  plan_total: number;
+  plan_completed: number;
+  current_step?: string | null;
+  last_tool_title?: string | null;
+  last_tool_kind?: string | null;
+  last_tool_status?: string | null;
+  last_message_preview?: string | null;
+  pending_question_count: number;
+  pending_attention_title?: string | null;
+};
+
 export type SessionSummary = {
   research_task?: ResearchTask;
   id: string;
@@ -392,6 +406,7 @@ export type SessionSummary = {
   live: boolean;
   pending_permissions_count: number;
   last_error?: string | null;
+  activity?: SessionActivitySummary | null;
   linked_skill_roots?: string[];
   standing_instructions?: string | null;
   tools_off?: string | null;
@@ -429,6 +444,7 @@ export type QueuedPrompt = {
   id: string;
   text: string;
   created_at: number;
+  scheduled_at?: number;
 };
 
 export type SessionDetail = SessionSummary & {
@@ -512,6 +528,8 @@ export type AcpWorkspaceMount = {
 };
 
 /** One row of `acp_workspaces`: the directory harness sessions run in. */
+export type WorkspaceLspAccess = "disabled" | "editor" | "editor_and_agent";
+
 export type AcpWorkspace = {
   id: string;
   name: string;
@@ -528,6 +546,7 @@ export type AcpWorkspace = {
   wiki_entry_id?: string | null;
   target_location_id?: string | null;
   remote_root_path?: string | null;
+  lsp_access?: WorkspaceLspAccess;
   tags: string[];
   pinned: boolean;
   archived: boolean;
@@ -918,6 +937,10 @@ export type BulkSkillAdoptionResult = {
 export type AcpSystemSkill = {
   id: string;
   version: string;
+  integration: "daemon_api" | "mcp";
+  access: "read_only" | "read_write";
+  api_modules: string[];
+  file_paths: string[];
   required_tools: string[];
 };
 

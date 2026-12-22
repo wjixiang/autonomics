@@ -187,7 +187,7 @@ export function AcpSkillCollections({ installed, selection, providers, harnesses
         <Button className="self-end" disabled={!members.length} onClick={() => onAssign(members.map(item => ({
           name: item.name, revision: item.operation_id, action: "targets", ...targets, copies,
         })))}>
-          {t(hasSkillTargets(targets) ? "skills.system.preview" : "skills.library.disable")} ({members.length})
+          {t(hasSkillTargets(targets) ? "skills.library.action.targets" : "skills.library.disable")} ({members.length})
         </Button>
       </>
     );

@@ -20,6 +20,13 @@ export type DisplaySettings = {
   hide_tool_results?: boolean;
   hide_turn_diffs?: boolean;
   collapse_turn_diffs?: boolean;
+  hide_turn_images?: boolean;
+  hide_workspace_disk_images?: boolean;
+  hide_viewed_images?: boolean;
+  disable_markdown_local_images?: boolean;
+  disable_image_link_previews?: boolean;
+  disable_inline_visuals?: boolean;
+  restrict_images_to_workspace?: boolean;
 };
 
 export function preview(text: string) {

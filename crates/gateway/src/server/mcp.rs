@@ -60,6 +60,7 @@ pub enum McpDomain {
     Bibliography,
     DataLake,
     Browser,
+    CodeIntelligence,
     Acp,
 }
 
@@ -169,6 +170,7 @@ impl EffectiveMcpPolicy {
             McpDomain::Bibliography => self.enable_bib_write,
             McpDomain::DataLake => false,
             McpDomain::Browser => false,
+            McpDomain::CodeIntelligence => false,
             McpDomain::Acp => self.direct_acp_access,
         }
     }
@@ -219,6 +221,12 @@ const DESKTOP_BROWSER_META: McpToolMeta = McpToolMeta {
     domain: McpDomain::Browser,
     tier: McpTier::ReadOnly,
     annotations: McpToolAnnotations::new(false, false, false, true),
+};
+
+const CODE_INTEL_META: McpToolMeta = McpToolMeta {
+    domain: McpDomain::CodeIntelligence,
+    tier: McpTier::ReadOnly,
+    annotations: McpToolAnnotations::read_only(),
 };
 
 /// Shared MCP handler state built once at gateway startup from [`ResearchServices`].
@@ -412,19 +420,18 @@ impl McpServer {
         }
     }
 
-    /// Verify that the installed evidence workflow's required tools are registered and allowed.
+    /// Verify that the MCP citation-verification tools are registered and allowed.
     pub(crate) fn preflight_citation_verification(&self) -> Result<(), String> {
-        use acp::skills::system::{EVIDENCE_SKILL_ID, SYSTEM_SKILLS};
-
-        let evidence = SYSTEM_SKILLS
-            .iter()
-            .find(|skill| skill.id == EVIDENCE_SKILL_ID)
-            .ok_or_else(|| "Autonomics evidence skill is missing from the catalog".to_string())?;
+        const REQUIRED_MCP_TOOLS: &[&str] = &[
+            "wiki_search",
+            "wiki_get",
+            "bib_resolve_citekeys",
+            "bib_get_article",
+        ];
         let config = self.config_snapshot();
         let policy = EffectiveMcpPolicy::for_session(McpAccessMode::ReadOnly, &config)
             .restrict_to_citation_verification();
-        let missing: Vec<_> = evidence
-            .required_tools
+        let missing: Vec<_> = REQUIRED_MCP_TOOLS
             .iter()
             .copied()
             .filter(|&name| {
@@ -472,7 +479,18 @@ impl McpServer {
         policy: EffectiveMcpPolicy,
         caller_session_id: Option<&str>,
     ) -> Option<Value> {
-        self.dispatch_single(msg, policy, caller_session_id)
+        self.dispatch_session_rpc(msg, policy, caller_session_id, None)
+            .await
+    }
+
+    pub(super) async fn dispatch_session_rpc(
+        &self,
+        msg: Value,
+        policy: EffectiveMcpPolicy,
+        caller_session_id: Option<&str>,
+        code_intel: Option<ToolRegistration>,
+    ) -> Option<Value> {
+        self.dispatch_single(msg, policy, caller_session_id, code_intel)
             .await
             .map(|(resp, _)| resp)
     }
@@ -488,6 +506,7 @@ impl McpServer {
         msg: Value,
         policy: EffectiveMcpPolicy,
         caller_session_id: Option<&str>,
+        code_intel: Option<ToolRegistration>,
     ) -> Option<(Value, Option<String>)> {
         let browser = caller_session_id
             .filter(|sid| !sid.is_empty() && !sid.starts_with("probe:"))
@@ -497,6 +516,13 @@ impl McpServer {
                     agent: format!("acp:{sid}"),
                 })
             });
+        let session_tools = [
+            browser.map(|tool| (tool, DESKTOP_BROWSER_META)),
+            code_intel.map(|tool| (tool, CODE_INTEL_META)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
         let Some(obj) = msg.as_object() else {
             return Some((
                 rpc_error(Value::Null, -32600, "Invalid Request: expected JSON object"),
@@ -530,6 +556,15 @@ impl McpServer {
                     MCP_PROTOCOL_VERSION
                 };
                 let session_id = uuid::Uuid::new_v4().to_string();
+                let mut instructions = instructions_for_policy(policy);
+                if session_tools.iter().any(|(tool, meta)| {
+                    tool.definition.name == "code_intel"
+                        && policy.allows_tool(&tool.definition.name, *meta)
+                }) {
+                    instructions.push_str(
+                        " Use code_intel to inspect saved code in this ACP workspace. Search symbols by name or query a file for definitions, references, hover information, or diagnostics.",
+                    );
+                }
                 let result = json!({
                     "protocolVersion": negotiated,
                     "capabilities": {
@@ -539,7 +574,7 @@ impl McpServer {
                         "name": "autonomics-research-mcp",
                         "version": self.version,
                     },
-                    "instructions": instructions_for_policy(policy),
+                    "instructions": instructions,
                 });
                 Some((rpc_ok(req_id, result), Some(session_id)))
             }
@@ -551,12 +586,12 @@ impl McpServer {
                         .allows_tool(&def.name, tool_meta)
                         .then_some((def, tool_meta))
                 });
-                let browser_tools = browser
+                let scoped_tools = session_tools
                     .iter()
-                    .filter(|tool| policy.allows_tool(&tool.definition.name, DESKTOP_BROWSER_META))
-                    .map(|tool| (tool.definition.clone(), DESKTOP_BROWSER_META));
+                    .filter(|(tool, meta)| policy.allows_tool(&tool.definition.name, *meta))
+                    .map(|(tool, meta)| (tool.definition.clone(), *meta));
                 let tools: Vec<Value> = registry_tools
-                    .chain(browser_tools)
+                    .chain(scoped_tools)
                     .map(|(def, tool_meta)| {
                         json!({
                             "name": def.name,
@@ -581,7 +616,7 @@ impl McpServer {
                     .filter(|v| !v.is_null())
                     .unwrap_or_else(|| json!({}));
                 let call_result = self
-                    .call_tool(name, arguments, policy, caller_session_id, browser.as_ref())
+                    .call_tool(name, arguments, policy, caller_session_id, &session_tools)
                     .await;
                 Some((rpc_ok(req_id, call_result), None))
             }
@@ -598,27 +633,31 @@ impl McpServer {
         mut arguments: Value,
         policy: EffectiveMcpPolicy,
         caller_session_id: Option<&str>,
-        browser: Option<&ToolRegistration>,
+        session_tools: &[(ToolRegistration, McpToolMeta)],
     ) -> Value {
-        let browser_registration = browser.filter(|tool| tool.definition.name == name);
-        let Some(registration) = browser_registration.or_else(|| self.registry.get(name)) else {
+        let scoped = session_tools
+            .iter()
+            .find(|(tool, _)| tool.definition.name == name);
+        let Some(registration) = scoped
+            .map(|(tool, _)| tool)
+            .or_else(|| self.registry.get(name))
+        else {
             let mut available = self.allowed_tool_names(policy);
-            if let Some(tool) = browser
-                && policy.allows_tool(&tool.definition.name, DESKTOP_BROWSER_META)
-            {
-                available.push(tool.definition.name.clone());
-            }
+            available.extend(
+                session_tools
+                    .iter()
+                    .filter(|(tool, meta)| policy.allows_tool(&tool.definition.name, *meta))
+                    .map(|(tool, _)| tool.definition.name.clone()),
+            );
             return mcp_tool_error(format!(
                 "Unknown tool '{name}'. Available tools: {}",
                 available.join(", ")
             ));
         };
 
-        let tool_meta = if browser_registration.is_some() {
-            Some(DESKTOP_BROWSER_META)
-        } else {
-            self.meta.get(name).copied()
-        };
+        let tool_meta = scoped
+            .map(|(_, meta)| *meta)
+            .or_else(|| self.meta.get(name).copied());
         let Some(tool_meta) = tool_meta else {
             return mcp_tool_error(format!(
                 "Tool '{name}' is not authorized on this MCP surface."
@@ -808,6 +847,7 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
         McpDomain::Bibliography => ("Bibliography", "runtime.mcp.enable_bib_write"),
         McpDomain::DataLake => ("Data Lake", "runtime.mcp"),
         McpDomain::Browser => ("Desktop browser", "runtime.mcp"),
+        McpDomain::CodeIntelligence => ("Language services", "acp.workspace.lsp_access"),
         McpDomain::Acp => unreachable!("handled above"),
     };
     if !policy.domain_write_enabled(meta.domain) && meta.tier != McpTier::ReadOnly {
@@ -945,7 +985,9 @@ async fn handle_post(
             }
             let mut responses = Vec::new();
             for item in items {
-                if let Some((resp, new_sid)) = server.dispatch_single(item, policy, None).await {
+                if let Some((resp, new_sid)) =
+                    server.dispatch_single(item, policy, None, None).await
+                {
                     if let Some(sid) = new_sid {
                         session_header = Some(sid);
                     }
@@ -957,7 +999,7 @@ async fn handle_post(
             }
             build_json_response(Value::Array(responses), session_header)
         }
-        single => match server.dispatch_single(single, policy, None).await {
+        single => match server.dispatch_single(single, policy, None, None).await {
             Some((resp, new_sid)) => {
                 if let Some(sid) = new_sid {
                     session_header = Some(sid);

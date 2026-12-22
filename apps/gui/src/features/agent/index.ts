@@ -20,6 +20,18 @@ export {
 export { AgentTranscript, AssistantMarkdown, type TranscriptRewind } from "./agent-transcript";
 export { computeTurnDiffs, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff";
 export { TurnDiffCard } from "./turn-diff-card";
+export {
+  computeTurnMedia,
+  extractMarkdownImageTargets,
+  extractVisualDirectives,
+  isImagePath,
+  parseVisualDirectiveLine,
+  type TurnMediaSummary,
+  type VisualDirective,
+} from "./turn-media";
+export { TurnImageLightbox, TurnMediaStrip } from "./turn-media-strip";
+export { AgentVisualFrame, type ResolvedSessionVisual } from "./agent-visual-frame";
+export { AgentMediaContext, type AgentMediaContextValue } from "./agent-markdown";
 export type { AgentFileLink, AgentLinkAction } from "./agent-link-card";
 export { ToolPayloadView } from "./agent-json";
 export { QueuedMessages } from "./queued-messages";

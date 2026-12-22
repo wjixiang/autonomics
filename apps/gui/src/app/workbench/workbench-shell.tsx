@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NewAcpSessionDialog } from "@/features/acp";
+import { NewAcpSessionDialog, openAcpActivityTray } from "@/features/acp";
 import { setBrowserTabFavicon } from "@/features/browser";
 import { SelectionAssistant } from "@/features/selection-assistant";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
@@ -92,6 +92,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
     () =>
       registerCommands("shell-runtime", [
         { id: "acp.new", title: t("acp:sidebar.newSession"), category: "agent", keywords: "create start new ACP session", run: openSpawnDialog },
+        { id: "acp.activityTray", title: t("acp:activity.openCommand"), category: "agent", keywords: "agent tasks status progress inbox running approvals", run: openAcpActivityTray },
         { id: "view.thinking", title: t("commands.toggleThinking"), category: "view", keywords: "collapse fold reasoning", run: () => void runtime.toggleDisplay("collapse_thinking") },
         { id: "view.tool-calls", title: t("commands.toggleToolCalls"), category: "view", keywords: "collapse fold function call", run: () => void runtime.toggleDisplay("collapse_tool_calls") },
         { id: "view.tool-results", title: t("commands.toggleToolResults"), category: "view", keywords: "collapse fold output", run: () => void runtime.toggleDisplay("collapse_tool_results") },

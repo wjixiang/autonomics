@@ -6,11 +6,19 @@ import { lazy } from "react";
 import "./i18n";
 export { openPdfReader, type PdfReaderHandle } from "./open-pdf-reader";
 export { openTxtReader, type TxtReaderHandle } from "./txt-reader";
-export type { ReaderSearchTarget } from "./reader-target";
+export type { PdfViewportState, ReaderSearchTarget } from "./reader-target";
 export { registerReaderOpener, hasReaderOpener, openReaderEditor, type ReaderEditorSpec } from "./reader-opener";
 
 export { classifyAttachment, type ClassifiedAttachment } from "./attachment-kind";
-export { DelimitedFileViewer, LoadedFileViewer } from "./attachment-viewer";
+export {
+  DelimitedFileViewer,
+  LoadedFileViewer,
+  type LoadedFileViewportRefs,
+  type MediaViewportState,
+  type SpreadsheetViewportState,
+  type TextScrollState,
+} from "./attachment-viewer";
+export type { TableScrollState } from "./table-preview/attachment-table-grid";
 
 export const EmbeddedPdfReader = lazy(() => import("./embedded-pdf-reader"));
 

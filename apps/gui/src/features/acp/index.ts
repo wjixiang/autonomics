@@ -13,11 +13,12 @@ export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
-export { AcpSkillEditor } from "./acp-skill-editor";
-export { AcpSkillsPanel } from "./acp-skills-panel";
+export { AcpSkillBrowser } from "./acp-skill-browser";
+export { AcpSkillCatalog } from "./acp-skill-catalog";
 export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
 export { AcpSettingsSidebar } from "./acp-settings-sidebar";
 export { acpAgentStatus } from "./acp-transcript";
+export { AcpActivityStatusSegment } from "./acp-activity-status-segment";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
 export {
@@ -44,6 +45,9 @@ export {
   ensureAcpLoaded,
   isAcpSessionWorking,
   loadAcpSessionDetail,
+  markAcpSessionRead,
+  markAllAcpSessionsRead,
+  openAcpActivityTray,
   openAcpHarnessesTab,
   openAcpSessionTab,
   openAcpWorkspaceTab,
@@ -56,6 +60,8 @@ export {
   registerAcpOpeners,
   useAcpPendingPermissionCount,
   useAcpState,
+  useAcpUnreadCompletionCount,
+  type AcpUnreadCompletion,
 } from "./acp-store";
 export type {
   AcpGatewayEvent,
@@ -66,6 +72,7 @@ export type {
   PermissionMode,
   ProbeResult,
   ResearchTask,
+  SessionActivitySummary,
   SessionDetail,
   SessionStatus,
   SessionSummary,

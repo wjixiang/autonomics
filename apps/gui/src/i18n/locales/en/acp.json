@@ -18,7 +18,6 @@
     "scanned": "Found on disk",
     "mute": "Stop suggesting in this conversation",
     "resume": "Resume suggestions in this conversation",
-    "all": "All activity",
     "exportTurn": "Export this turn",
     "export": "Export conversation skill lock"
   },
@@ -453,6 +452,10 @@
     "taskCompletedAction": "View",
     "skillsGroup": "Skills",
     "commandsGroup": "Commands",
+    "btwDescription": "Ask a side question using this conversation",
+    "btwHint": "Your question",
+    "btwWaiting": "Waiting for an answer…",
+    "btwEmpty": "Enter a question after /btw.",
     "slashRestartDesc": "Restart the external ACP harness process",
     "slashForkDesc": "Fork a new session from the latest finished response",
     "handoffLabel": "Hand off to another harness",
@@ -519,7 +522,8 @@
     "showRecommendationStatusHint": "Record and show recommendation status for new turns.",
     "enableWikiWriteHint": "Permit Wiki creation, editing, canvas updates, and attachments when write mode is active.",
     "enableBibWrite": "Allow Bibliography writes",
-    "enableBibWriteHint": "Permit external literature search/import, collections, notes, and inline export when write mode is active."
+    "enableBibWriteHint": "Permit external literature search/import, collections, notes, and inline export when write mode is active.",
+    "dualIntegrationHint": "Dual integration: MCP (/mcp) and Daemon-API system skills work independently or together. When auto-attaching local MCP is turned off, agents can still use installed Autonomics skills to call the daemon HTTP API (/api/v1/bib and /api/v1/wiki) directly."
   },
   "mcpAccess": {
     "label": "Knowledge MCP access",
@@ -536,6 +540,12 @@
     }
   },
   "skills": {
+    "browser": {
+      "title": "Skill Browser",
+      "open": "Open in Skill Browser",
+      "chooseSource": "Choose a source for {{name}}.",
+      "unavailable": "This skill is unavailable in the current library."
+    },
     "editor": {
       "toggle": "Toggle skill sidebar",
       "files": "Files",
@@ -544,7 +554,8 @@
       "management": "Skill management",
       "details": "Skill details",
       "binary": "Binary files cannot be previewed in the text editor.",
-      "installed": "Installed · read-only"
+      "installed": "Installed · read-only",
+      "preview": "Preview"
     },
     "collections": {
       "title": "Collections & projects",
@@ -568,7 +579,7 @@
       "saveHint": "Saving captures current local versions. Deselect unavailable skills or replace them with installed alternatives.",
       "save": "Save collection",
       "exportHint": "Export selected local versions without saving a collection. Use an offline ZIP to include the files, especially for skills from local sources.",
-      "assignHint": "Preview replacing the targets for installed members with the selection below. Local versions will be used and missing members skipped.",
+      "assignHint": "Replace the targets for installed members with the selection below. Local versions will be used and missing members skipped.",
       "working": "Working…"
     },
     "project": {
@@ -587,6 +598,7 @@
       "saved": "Saved {{file}} in the project root.",
       "replace": "Replace project lock",
       "replaceHint": "Replace {{file}} in “{{name}}” with this lockfile?",
+      "restore": "Restore skills",
       "preview": "Preview restore",
       "shadow": "This project's {{name}} may take precedence over the global skill with the same name.",
       "status": {
@@ -676,8 +688,9 @@
       "duplicates": "Choose only one folder per skill name.",
       "limit": "Select up to {{count}} skills at a time.",
       "targets": "Choose targets",
+      "selectAll": "Select all",
       "libraryOnly": "Library only",
-      "shared": "Other agents may still read this skill from a shared directory. Preview the paths and possible readers before applying.",
+      "shared": "Other agents may still read this skill from a shared directory.",
       "stored": "The skill stays in your library with no active targets.",
       "copies": "Use copies instead of symlinks",
       "pin": "Pin this version",
@@ -690,7 +703,7 @@
       "results": "Results",
       "preparing": "Preparing preview…",
       "applying": "Applying changes…",
-      "retry": "Review failed items",
+      "retry": "Retry failed items",
       "locations": "Paths and digest",
       "inspect": "Inspect files and local changes",
       "inspecting": "Reading installed files…",
@@ -804,14 +817,19 @@
       "selectAllHarnesses": "Select all available targets",
       "noHarnesses": "No enabled harness in your configuration has a supported installation location.",
       "unavailableHarness": "{{name}} (unavailable)",
-      "globalVisibility": "Install once for the selected harnesses across workspaces. Harnesses that read the shared user skills directory may also load it. Use Preview to see the affected paths.",
+      "globalVisibility": "Install once for the selected harnesses across workspaces. Harnesses that read the shared user skills directory may also load it.",
       "preview": "Preview changes",
+      "updateTo": "Update to {{version}}",
+      "rollbackTo": "Roll back to {{version}}",
       "previewUpdate": "Preview update to {{version}}",
       "previewRollback": "Preview rollback to {{version}}",
       "previewVersion": "Target version {{version}}",
+      "daemonApiBadge": "Daemon HTTP API (no MCP)",
+      "mcpBadge": "Research MCP",
+      "daemonApiModules": "API endpoints",
       "requiredTools": "Required tools",
       "previewGlobalRemoval": "Remove the global installation",
-      "changed": "The skill installation changed. Review the latest settings and preview again.",
+      "changed": "The skill installation changed. Review the latest settings and try again.",
       "apply": "Apply changes",
       "applied": "System skill settings saved.",
       "placement": {
@@ -942,6 +960,32 @@
     "fileTooLarge": "This file is too large for this view.",
     "fileEditUnsupported": "Editing requires UTF-8 text with consistent line endings and no null bytes.",
     "fileDiscardPrompt": "Discard unsaved changes?",
+    "lsp": "Language services",
+    "lspDescription": "Use rust-analyzer installed on the Gateway host for code navigation, hover, completion and diagnostics in Rust files. Language servers can load project configuration. MCP-enabled sessions can query saved code when granted access.",
+    "lspInstall": "Install {{server}}",
+    "lspManage": "Manage {{server}}",
+    "lspInstalling": "Installing {{server}}…",
+    "lspInstallVersion": "Install version",
+    "lspVersion": "Release",
+    "lspRollback": "Restore {{version}}",
+    "lspNotInstalled": "Language server unavailable",
+    "lspManagedVersion": "Managed release {{version}}",
+    "lspSource_configured": "Configured executable",
+    "lspSource_managed": "Autonomics managed",
+    "lspSource_bundled": "Bundled with Autonomics",
+    "lspSource_system": "System PATH",
+    "lspDraft": "Draft",
+    "lspDiagnosticsPending": "Waiting for diagnostics",
+    "lspDiagnosticsCount_zero": "No diagnostics",
+    "lspDiagnosticsCount_one": "{{count}} diagnostic",
+    "lspDiagnosticsCount_other": "{{count}} diagnostics",
+    "lspUnversioned": "version unconfirmed",
+    "lspUnavailable": "Language service unavailable",
+    "lspAccess": {
+      "disabled": "Off",
+      "editor": "Editor",
+      "editor_and_agent": "Editor and AI agents"
+    },
     "title": "Workspace",
     "name": "Name",
     "namePlaceholder": "e.g. QC report",
@@ -1230,6 +1274,42 @@
       "unstageAll": "Unstage All Changes",
       "urlLabel": "URL",
       "pulling": "Pulling…"
+    }
+  },
+  "activity": {
+    "title": "Agent Activity",
+    "openCommand": "Open Agent Activity Tray",
+    "idleChip": "Agents",
+    "chipRunning": "{{count}} running",
+    "chipAttention": "{{count}} needs input",
+    "chipDone": "{{count}} done",
+    "markRead": "Mark read",
+    "markAllRead": "Mark all read",
+    "openSession": "Open session",
+    "close": "Close",
+    "justNow": "Active just now",
+    "activeAgo": "Active {{duration}} ago",
+    "quietFor": "Quiet for {{duration}}",
+    "waitingFor": "Waiting {{duration}}",
+    "finishedAgo": "Done {{duration}} ago",
+    "tookDuration": "Took {{duration}}",
+    "planProgress": "{{done}}/{{total}} steps completed",
+    "workingFallback": "Working in background…",
+    "loadingAttention": "Loading pending request…",
+    "emptyTitle": "No active background agents",
+    "emptyDesc": "Running progress, pending approvals, and completed results appear here across all views.",
+    "unreadDone": "Unread completed result",
+    "unreadFailed": "Background run failed",
+    "permissionNeededToast": "\"{{title}}\" needs approval",
+    "questionNeededToast": "\"{{title}}\" asked a question",
+    "handleNowAction": "Handle",
+    "allFinishedToast": "All {{count}} background agent runs finished",
+    "openTrayAction": "Review",
+    "sections": {
+      "attention": "Needs Attention",
+      "running": "Running",
+      "completed": "Completed",
+      "recent": "Recent Sessions"
     }
   }
 }

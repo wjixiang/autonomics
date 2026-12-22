@@ -8,15 +8,41 @@
  */
 import type { ContextLocation } from "@/features/context";
 import { ImageMarkupView } from "@/components/image-markup/image-markup-view";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ImageViewportState } from "@/components/image-markup/use-image-zoom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Download, File as FileIcon, Loader2, RotateCw, Table2 } from "lucide-react";
 import { i18next } from "./i18n";
 import "./attachment-viewer.css";
 import { downloadBibAttachment, fetchBibFulltextRaw, openBibAttachmentPreview } from "@/gateway";
 import { classifyAttachment, formatLabel, type ClassifiedAttachment } from "./attachment-kind";
 import { parseXls, parseXlsx, type TableSheet } from "./tabular";
-import { AttachmentTableGrid } from "./table-preview/attachment-table-grid";
+import { AttachmentTableGrid, type TableScrollState } from "./table-preview/attachment-table-grid";
 import { DelimitedFilePreview } from "./table-preview/delimited-file-preview";
+
+export type SpreadsheetViewportState = {
+  activeSheet: number;
+  activeSheetName?: string;
+  scrollBySheet: Record<number, TableScrollState>;
+};
+
+export type MediaViewportState = {
+  currentTime: number;
+  playbackRate: number;
+  muted: boolean;
+  volume: number;
+};
+
+export type TextScrollState = {
+  top: number;
+  left: number;
+};
+
+export type LoadedFileViewportRefs = {
+  image?: MutableRefObject<ImageViewportState | null>;
+  spreadsheet?: MutableRefObject<SpreadsheetViewportState | null>;
+  media?: MutableRefObject<MediaViewportState | null>;
+  text?: MutableRefObject<TextScrollState | null>;
+};
 
 const { t } = i18next;
 
@@ -104,10 +130,14 @@ function ViewerError({ message, onRetry }: { message: string; onRetry: () => voi
 // Image
 // ---------------------------------------------------------------------------
 
-function ImageViewer({ bytes, contentType, name, location }: { bytes: Uint8Array; contentType: string; name: string; location?: ContextLocation }) {
+function ImageViewer({ bytes, contentType, name, location, viewportRef }: {
+  bytes: Uint8Array; contentType: string; name: string; location?: ContextLocation;
+  viewportRef?: MutableRefObject<ImageViewportState | null>;
+}) {
   return (
     <div className="attachment-viewer">
       <ImageMarkupView title={name} bytes={bytes} contentType={contentType || "image/png"} wheelZoom
+        viewportRef={viewportRef}
         viewportClassName="attachment-viewer-checkerboard"
         contextSource={{ source: location?.uri ?? name, location: location ?? { uri: name } }}
         renderHeader={controls => (
@@ -125,9 +155,62 @@ function ImageViewer({ bytes, contentType, name, location }: { bytes: Uint8Array
 // Table
 // ---------------------------------------------------------------------------
 
-function TableView({ sheets }: { sheets: TableSheet[] }) {
-  const [active, setActive] = useState(0);
-  const sheet = sheets[Math.min(active, sheets.length - 1)];
+function TableView({ sheets, viewportRef }: {
+  sheets: TableSheet[];
+  viewportRef?: MutableRefObject<SpreadsheetViewportState | null>;
+}) {
+  const internalViewportRef = useRef<SpreadsheetViewportState | null>(null);
+  const stateRef = viewportRef ?? internalViewportRef;
+  const [active, setActive] = useState(() => stateRef.current?.activeSheet ?? 0);
+  const safeActive = sheets.length ? Math.min(active, sheets.length - 1) : 0;
+  const sheet = sheets[safeActive];
+
+  useEffect(() => {
+    if (!sheets.length) return;
+    const savedName = stateRef.current?.activeSheetName;
+    if (savedName && sheets[safeActive]?.name !== savedName) {
+      const matched = sheets.findIndex((item) => item.name === savedName);
+      if (matched >= 0) {
+        setActive(matched);
+        return;
+      }
+    }
+    if (safeActive !== active) setActive(safeActive);
+  }, [sheets, active, safeActive, stateRef]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    const current = stateRef.current ?? { activeSheet: safeActive, scrollBySheet: {} };
+    stateRef.current = {
+      ...current,
+      activeSheet: safeActive,
+      activeSheetName: sheet.name || undefined,
+    };
+  }, [safeActive, sheet, stateRef]);
+
+  const sheetScrollRef = useMemo<MutableRefObject<TableScrollState | null>>(() => ({
+    get current() {
+      return stateRef.current?.scrollBySheet[safeActive] ?? null;
+    },
+    set current(value) {
+      const current = stateRef.current ?? { activeSheet: safeActive, scrollBySheet: {} };
+      if (value) current.scrollBySheet[safeActive] = value;
+      else delete current.scrollBySheet[safeActive];
+      stateRef.current = current;
+    },
+  }), [safeActive, stateRef]);
+
+  const selectSheet = (index: number) => {
+    const nextSheet = sheets[index];
+    const current = stateRef.current ?? { activeSheet: index, scrollBySheet: {} };
+    stateRef.current = {
+      ...current,
+      activeSheet: index,
+      activeSheetName: nextSheet?.name || undefined,
+    };
+    setActive(index);
+  };
+
   if (!sheet) {
     return <Centered><Table2 className="size-8 opacity-40" />{t("reader:attachmentViewer.emptyTable")}</Centered>;
   }
@@ -136,8 +219,8 @@ function TableView({ sheets }: { sheets: TableSheet[] }) {
       {sheets.length > 1 && (
         <div className="attachment-viewer-toolbar attachment-viewer-tabs" role="tablist">
           {sheets.map((item, index) => (
-            <button key={`${item.name}-${index}`} type="button" role="tab" aria-selected={index === active}
-              className={index === active ? "is-active" : undefined} onClick={() => setActive(index)}>
+            <button key={`${item.name}-${index}`} type="button" role="tab" aria-selected={index === safeActive}
+              className={index === safeActive ? "is-active" : undefined} onClick={() => selectSheet(index)}>
               {item.name || `Sheet ${index + 1}`}
             </button>
           ))}
@@ -148,12 +231,13 @@ function TableView({ sheets }: { sheets: TableSheet[] }) {
         {sheet.truncated > 0 && <span className="text-amber-600 dark:text-amber-400">{t("reader:attachmentViewer.tableTruncated", { shown: sheet.rows.length, total: sheet.rows.length + sheet.truncated })}</span>}
       </div>
       <AttachmentTableGrid
-        key={active}
+        key={safeActive}
         header={sheet.header}
         sampleRows={sheet.rows}
         rowCount={sheet.rows.length}
         columnCount={sheet.columns}
         getRow={(row) => sheet.rows[row]}
+        scrollStateRef={sheetScrollRef}
       />
     </div>
   );
@@ -163,9 +247,27 @@ function TableView({ sheets }: { sheets: TableSheet[] }) {
 // Text / media / generic file
 // ---------------------------------------------------------------------------
 
-function TextViewer({ bytes, name, truncated }: { bytes: Uint8Array; name: string; truncated: boolean }) {
+function TextViewer({ bytes, name, truncated, scrollRef }: {
+  bytes: Uint8Array; name: string; truncated: boolean;
+  scrollRef?: MutableRefObject<TextScrollState | null>;
+}) {
   const text = useMemo(() => new TextDecoder("utf-8", { fatal: true }).decode(bytes), [bytes]);
   const lines = text.split(/\r?\n/).length;
+  const preRef = useRef<HTMLPreElement>(null);
+  const restoredRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const element = preRef.current;
+    const saved = scrollRef?.current;
+    if (element && saved) {
+      const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
+      const maxLeft = Math.max(0, element.scrollWidth - element.clientWidth);
+      element.scrollTop = Math.min(Math.max(0, saved.top), maxTop);
+      element.scrollLeft = Math.min(Math.max(0, saved.left), maxLeft);
+    }
+    restoredRef.current = true;
+  }, [scrollRef]);
+
   return (
     <div className="attachment-viewer">
       <div className="attachment-viewer-toolbar">
@@ -173,19 +275,54 @@ function TextViewer({ bytes, name, truncated }: { bytes: Uint8Array; name: strin
         <span className="attachment-viewer-meta">{t("reader:attachmentViewer.textShape", { lines, bytes: bytes.length })}</span>
         {truncated && <span className="text-amber-600 dark:text-amber-400">{t("reader:attachmentViewer.textTruncated")}</span>}
       </div>
-      <pre className="attachment-viewer-text">{text}</pre>
+      <pre
+        ref={preRef}
+        className="attachment-viewer-text"
+        onScroll={(event) => {
+          if (!restoredRef.current || !scrollRef) return;
+          scrollRef.current = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
+        }}
+      >{text}</pre>
     </div>
   );
 }
 
-function MediaViewer({ bytes, contentType, isAudio }: { bytes: Uint8Array; contentType: string; isAudio: boolean }) {
+function MediaViewer({ bytes, contentType, isAudio, viewportRef }: {
+  bytes: Uint8Array; contentType: string; isAudio: boolean;
+  viewportRef?: MutableRefObject<MediaViewportState | null>;
+}) {
+  const internalRef = useRef<MediaViewportState | null>(null);
+  const stateRef = viewportRef ?? internalRef;
   const url = useMemo(() => URL.createObjectURL(new Blob([bytes as BlobPart], { type: contentType })), [bytes, contentType]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  const recordState = (element: HTMLMediaElement) => {
+    stateRef.current = {
+      currentTime: element.currentTime,
+      playbackRate: element.playbackRate,
+      muted: element.muted,
+      volume: element.volume,
+    };
+  };
+  const restoreState = (element: HTMLMediaElement) => {
+    const saved = stateRef.current;
+    if (!saved) return;
+    element.playbackRate = saved.playbackRate;
+    element.muted = saved.muted;
+    element.volume = saved.volume;
+    const targetTime = Number.isFinite(element.duration)
+      ? Math.min(Math.max(0, saved.currentTime), element.duration)
+      : Math.max(0, saved.currentTime);
+    if (targetTime > 0) element.currentTime = targetTime;
+  };
   return (
     <div className="attachment-viewer attachment-viewer-center">
       {isAudio
-        ? <audio controls src={url} />
-        : <video controls src={url} className="max-h-full max-w-full" />}
+        ? <audio controls src={url} onLoadedMetadata={(e) => restoreState(e.currentTarget)}
+            onTimeUpdate={(e) => recordState(e.currentTarget)} onRateChange={(e) => recordState(e.currentTarget)}
+            onVolumeChange={(e) => recordState(e.currentTarget)} />
+        : <video controls src={url} className="max-h-full max-w-full" onLoadedMetadata={(e) => restoreState(e.currentTarget)}
+            onTimeUpdate={(e) => recordState(e.currentTarget)} onRateChange={(e) => recordState(e.currentTarget)}
+            onVolumeChange={(e) => recordState(e.currentTarget)} />}
       <p className="attachment-viewer-hint">{t("reader:attachmentViewer.mediaHint")}</p>
     </div>
   );
@@ -225,13 +362,20 @@ function FileViewer({ spec }: { spec: AttachmentViewerSpec }) {
 // Root
 // ---------------------------------------------------------------------------
 
-function SheetLoader({ bytes, extension }: { bytes: Uint8Array; extension: string }) {
+function SheetLoader({ bytes, extension, viewportRef }: {
+  bytes: Uint8Array; extension: string;
+  viewportRef?: MutableRefObject<SpreadsheetViewportState | null>;
+}) {
   const [sheets, setSheets] = useState<TableSheet[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const prevExtensionRef = useRef(extension);
   useEffect(() => {
     let disposed = false;
-    setSheets(null);
+    if (prevExtensionRef.current !== extension) {
+      prevExtensionRef.current = extension;
+      setSheets(null);
+    }
     setError(null);
     void (async () => {
       try {
@@ -246,7 +390,7 @@ function SheetLoader({ bytes, extension }: { bytes: Uint8Array; extension: strin
   }, [bytes, extension, attempt]);
   if (error) return <ViewerError message={error} onRetry={() => setAttempt((value) => value + 1)} />;
   if (!sheets) return <Centered><Loader2 className="size-8 animate-spin" /></Centered>;
-  return <TableView sheets={sheets} />;
+  return <TableView sheets={sheets} viewportRef={viewportRef} />;
 }
 
 export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
@@ -279,29 +423,30 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
 }
 
 export function DelimitedFileViewer(props: Pick<Parameters<typeof DelimitedFilePreview>[0],
-  "filename" | "contentType" | "openSource">) {
+  "filename" | "contentType" | "openSource" | "scrollStateRef">) {
   return <DelimitedFilePreview {...props}
     loading={<Centered><Loader2 className="size-8 animate-spin" /></Centered>}
     renderError={(message, retry) => <ViewerError message={message} onRetry={retry} />}
   />;
 }
 
-export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback, location }: {
+export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback, location, viewportRefs }: {
   location?: ContextLocation;
   classified: ClassifiedAttachment;
   filename: string;
   bytes: Uint8Array;
   contentType: string;
   fallback: ReactNode;
+  viewportRefs?: LoadedFileViewportRefs;
 }) {
   switch (classified.kind) {
     case "image":
-      return <ImageViewer bytes={bytes} contentType={contentType} name={filename} location={location} />;
+      return <ImageViewer bytes={bytes} contentType={contentType} name={filename} location={location} viewportRef={viewportRefs?.image} />;
     case "table":
-      return <SheetLoader bytes={bytes} extension={classified.extension} />;
+      return <SheetLoader bytes={bytes} extension={classified.extension} viewportRef={viewportRefs?.spreadsheet} />;
     case "media": {
       const isAudio = contentType.startsWith("audio/") || !contentType.startsWith("video/") && /^(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(classified.extension);
-      return <MediaViewer bytes={bytes} contentType={contentType} isAudio={isAudio} />;
+      return <MediaViewer bytes={bytes} contentType={contentType} isAudio={isAudio} viewportRef={viewportRefs?.media} />;
     }
     case "text": {
       const truncated = bytes.length > MAX_TEXT_PREVIEW_BYTES;
@@ -311,7 +456,7 @@ export function LoadedFileViewer({ classified, filename, bytes, contentType, fal
       const looksBinary = text.length > 0 && text.slice(0, 4096).includes(0);
       if (looksBinary) return fallback;
       try {
-        return <TextViewer bytes={text} name={filename} truncated={truncated} />;
+        return <TextViewer bytes={text} name={filename} truncated={truncated} scrollRef={viewportRefs?.text} />;
       } catch {
         return fallback;
       }

@@ -27,28 +27,42 @@ use super::mcp::{EffectiveMcpPolicy, MCP_MAX_BODY_HARD_LIMIT_BYTES, McpServer};
 pub struct BuiltinResearchMcp {
     pub mcp: McpServer,
     pub acp: Arc<AcpManager>,
+    pub lsp: Arc<autonomics_lsp::LspService>,
 }
 
 #[async_trait::async_trait]
 impl BuiltinMcp for BuiltinResearchMcp {
     async fn dispatch(&self, session_id: Option<&str>, request: &Value) -> Option<Value> {
         let cfg = self.mcp.config_snapshot();
+        let mut code_intel = None;
         let policy = match session_id {
             Some(sid) if sid.starts_with("probe:") => EffectiveMcpPolicy::from_config(&cfg),
             Some(sid) => {
-                let Ok(Some((mode, citation_verification))) =
-                    self.acp.session_research_mcp_policy(sid).await
-                else {
+                let Ok(Some(scope)) = self.acp.session_research_mcp_policy(sid).await else {
                     return request.get("id").map(|id| serde_json::json!({
                         "jsonrpc": "2.0",
                         "id": id,
                         "error": { "code": -32000, "message": "Research MCP session is unavailable" },
                     }));
                 };
-                let policy = EffectiveMcpPolicy::for_session(mode, &cfg);
-                if citation_verification {
+                let policy = EffectiveMcpPolicy::for_session(scope.access, &cfg);
+                if scope.citation_verification {
                     policy.restrict_to_citation_verification()
                 } else {
+                    let method = request["method"].as_str();
+                    if let Some(workspace_id) = scope.workspace_id.as_deref()
+                        && (matches!(method, Some("initialize" | "tools/list"))
+                            || (method == Some("tools/call")
+                                && request["params"]["name"] == "code_intel"))
+                    {
+                        code_intel = super::workspace_lsp::code_intel_registration(
+                            &self.acp,
+                            &self.lsp,
+                            sid,
+                            workspace_id,
+                        )
+                        .await;
+                    }
                     policy
                 }
             }
@@ -64,7 +78,7 @@ impl BuiltinMcp for BuiltinResearchMcp {
         };
         let response = self
             .mcp
-            .dispatch_rpc_with_policy(request.clone(), policy, session_id)
+            .dispatch_session_rpc(request.clone(), policy, session_id, code_intel)
             .await;
         if let (Some(sid), Some(turn), Some(response)) = (session_id, wiki_turn, response.as_ref())
             && response["result"]["isError"] == false

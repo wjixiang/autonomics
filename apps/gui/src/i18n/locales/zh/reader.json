@@ -203,6 +203,8 @@
     "highlightColor": "高亮颜色",
     "colorName": "颜色：{{color}}",
     "copyHighlighted": "复制高亮文本",
+    "editAnnotation": "编辑批注",
+    "contextMenuAria": "批注操作",
     "deleteAnnotation": "删除批注",
     "couldNotSave": "无法保存。",
     "couldNotCopy": "无法复制文本",
@@ -215,6 +217,13 @@
     "openHighlightNote": "打开高亮笔记",
     "note": "笔记",
     "clickToSelect": "点击选择批注"
+  },
+  "citation": {
+    "aria": "引文预览",
+    "page": "第 {{page}} 页",
+    "copy": "复制引文",
+    "copied": "已复制",
+    "jump": "跳转到参考文献"
   },
   "appearance": {
     "readingHeading": "阅读外观",

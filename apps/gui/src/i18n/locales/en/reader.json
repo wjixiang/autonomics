@@ -205,6 +205,8 @@
     "highlightColor": "Highlight color",
     "colorName": "Color {{color}}",
     "copyHighlighted": "Copy highlighted text",
+    "editAnnotation": "Edit annotation",
+    "contextMenuAria": "Annotation actions",
     "deleteAnnotation": "Delete annotation",
     "couldNotSave": "Could not save. ",
     "couldNotCopy": "Could not copy text",
@@ -217,6 +219,13 @@
     "openHighlightNote": "Open highlight note",
     "note": "Note",
     "clickToSelect": "Click to select annotation"
+  },
+  "citation": {
+    "aria": "Citation preview",
+    "page": "p. {{page}}",
+    "copy": "Copy citation",
+    "copied": "Copied",
+    "jump": "Jump to reference"
   },
   "appearance": {
     "readingHeading": "Reading appearance",

@@ -69,6 +69,7 @@ function registerShellCommands(): void {
     { id: "workbench.open-acp", title: i18n.t("workbench:commands.openAcp"), category: "go", keywords: "acp external harness sessions claude codex dsh", run: () => { openEditor({ kind: "acp" }); } },
     { id: "workbench.open-datalake", title: i18n.t("workbench:views.datalake"), category: "go", keywords: "data lake datalake assets replicas hpc ssh rsync 数据湖 数据资产 集群", run: () => { openEditor({ kind: "datalake" }); } },
     { id: "workbench.open-acp-harnesses", title: i18n.t("workbench:commands.openAcpHarnesses"), category: "go", keywords: "acp harness config probe claude-agent-acp codex dsh", run: () => openConfigEditor("acp") },
+    { id: "workbench.open-skill-browser", title: i18n.t("acp:skills.browser.title"), category: "go", keywords: "skills catalog install 技能 浏览器", run: () => { openEditor({ kind: "acp-skill" }); } },
     { id: "workbench.open-config", title: i18n.t("workbench:commands.openConfig"), category: "go", keywords: "config model provider acp harness preferences", run: () => openEditor({ kind: "config" }) },
     { id: "workbench.cycle-theme", title: i18n.t("workbench:commands.cycleTheme"), category: "view", keywords: "light dark system theme", run: () => { cycleThemeMode(); } },
   ]);

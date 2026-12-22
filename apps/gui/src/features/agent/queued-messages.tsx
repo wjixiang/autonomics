@@ -22,6 +22,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Clock,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -206,7 +207,7 @@ function QueuedRow({
   onMoveDown,
   onSteer,
 }: QueuedRowProps) {
-  const { t } = useTranslation("agent");
+  const { t, i18n } = useTranslation("agent");
   const parsed = parseContextMessage(message.text);
   const text = parsed?.text ?? message.text;
   const sending = message.status === "sending";
@@ -214,7 +215,7 @@ function QueuedRow({
   const canReorder = isMutable && mutableCount > 1 && Boolean(onMoveUp && onMoveDown) && !editing;
   const canEdit = isMutable && Boolean(onEdit);
   const canDelete = isMutable && Boolean(onDelete);
-  const canSteer = isMutable && Boolean(onSteer);
+  const canSteer = isMutable && message.scheduledAt == null && Boolean(onSteer);
 
   const [editDraft, setEditDraft] = useState(text);
   const [busyAction, setBusyAction] = useState<"edit" | "delete" | "steer" | null>(null);
@@ -352,6 +353,20 @@ function QueuedRow({
       ) : (
         <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
           <ListEnd className="size-3.5" aria-hidden="true" />
+        </span>
+      )}
+
+      {message.scheduledAt != null && (
+        <span className="flex shrink-0 items-center gap-1">
+          <Clock className="size-3" aria-hidden="true" />
+          <time dateTime={new Date(message.scheduledAt).toISOString()}>
+            {t("queued.scheduledAt", {
+              time: new Date(message.scheduledAt).toLocaleString(i18n.resolvedLanguage, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              }),
+            })}
+          </time>
         </span>
       )}
 

@@ -7,13 +7,14 @@ import { setEditorSelection, sourceRange } from "@/features/context";
 import { resolveEditorTitle } from "../editor-tab-api";
 import { classifyAttachment, type PdfReaderHandle } from "@/features/reader";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
-import { closeEditor, openEditor, patchEditorParams } from "../workbench-store";
+import { closeEditor, editorKey, getGroup, openEditor, patchEditorParams, useWorkbenchState } from "../workbench-store";
 
 const KIND = "acp-workspace-file";
 const closeStates = new Map<string, { dirty: boolean; saving: boolean }>();
 
-function WorkspaceFileBody({ editor }: EditorContext) {
+function WorkspaceFileBody({ editor, tab }: EditorContext) {
   const { workspaceId, path, writable, position } = editor.params as AcpWorkspaceFileSpec;
+  const { groups } = useWorkbenchState();
   const pdfReaderRef = useRef<PdfReaderHandle | null>(null);
   const isPdf = classifyAttachment({ filename: path }).kind === "pdf";
   useEditorSidebarToggle(isPdf ? editor.id : undefined, () => pdfReaderRef.current?.toggleSidebar());
@@ -29,16 +30,18 @@ function WorkspaceFileBody({ editor }: EditorContext) {
       path={path}
       writable={writable}
       position={position}
+      sourceEditorId={editor.id}
+      visible={tab?.active && getGroup(groups, groups.active)?.activeId === editor.id}
       pdfReaderRef={pdfReaderRef}
       onPdfClose={onPdfClose}
       onCloseStateChange={onCloseStateChange}
-      onSelectionChange={(text, lines, ranges) => setEditorSelection({
+      onSelectionChange={(text, lines, ranges, code) => setEditorSelection({
         editorId: editor.id,
         editorKind: editor.kind,
         editorTitle: resolveEditorTitle(editor),
         text,
         source: `acp:${workspaceId}/${path}${lines ? `#${lines}` : ""}`,
-        location: { ...acpFileLocation(workspaceId, path), ranges: ranges?.map(sourceRange) },
+        location: { ...acpFileLocation(workspaceId, path), ranges: ranges?.map(sourceRange), ...code },
         range: null,
       })}
     />
@@ -61,7 +64,9 @@ export function registerAcpWorkspaceFileEditorKind(): void {
   });
 
   registerAcpWorkspaceFileOpener(({ workspaceId, path, writable, position }, sourceEditorId) => {
-    const id = openEditor({ kind: KIND, params: { workspaceId, path }, besideEditorId: sourceEditorId });
+    const params = { workspaceId, path };
+    const hasDraft = closeStates.has(`${KIND}:${editorKey(params)}`);
+    const id = openEditor({ kind: KIND, params, besideEditorId: hasDraft ? undefined : sourceEditorId });
     patchEditorParams(id, { writable, position });
   });
 }
