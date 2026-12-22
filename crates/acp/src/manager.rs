@@ -2750,13 +2750,17 @@ impl AcpManager {
     pub async fn session_research_mcp_policy(
         &self,
         session_id: &str,
-    ) -> Result<Option<(McpAccessMode, bool)>> {
+    ) -> Result<Option<crate::ResearchMcpSession>> {
         Ok(self
             .storage
             .get_session(session_id)
             .await?
             .filter(|row| row.attach_mcp && !row.selection_only)
-            .map(|row| (row.mcp_access, row.citation_verification)))
+            .map(|row| crate::ResearchMcpSession {
+                access: row.mcp_access,
+                citation_verification: row.citation_verification,
+                workspace_id: row.workspace_id,
+            }))
     }
 
     // ── Live Session Control ─────────────────────────────────────────
@@ -3151,17 +3155,18 @@ impl AcpManager {
                 wire_prefix_parts.push(DEFAULT_SKILL_INSTRUCTIONS.to_owned());
             }
         }
-        let wiki_available = live.state.lock().await.skill_access.is_some();
+        // The gateway searches through the session's Research grant. A harness
+        // that filters out HTTP MCP can still receive the resulting references.
+        let has_wiki_tool = live.state.lock().await.skill_access.is_some();
         if config.wiki
             && !selection
             && !live.selection_only
             && !live.citation_verification
-            && wiki_available
             && let Some(recommendations) = self.recommend_wiki(live, turn_id, task).await
         {
             wire_prefix_parts.push(escape_context_commands(
                 live.harness_preset.as_deref(),
-                &recommendations.context(),
+                &recommendations.context(has_wiki_tool),
             ));
             if config.record_status {
                 let mut state = live.state.lock().await;
@@ -5938,10 +5943,11 @@ impl AcpManager {
             .map(|normalize| relay_builtin_url(&research_origin, BUILTIN_RESEARCH, normalize));
         let has_research_mcp = research_mcp
             && mcp_servers.iter().any(|server| {
-                server["name"] == "autonomics"
-                    && server["url"]
-                        .as_str()
-                        .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
+                // Antigravity scopes MCP server names. The dedicated relay URL
+                // identifies Research MCP regardless of the adapter-facing name.
+                server["url"]
+                    .as_str()
+                    .is_some_and(|url| research_urls.iter().any(|expected| expected == url))
             });
         if row.citation_verification && row.attach_mcp && !has_research_mcp {
             process.shutdown(None, false).await;

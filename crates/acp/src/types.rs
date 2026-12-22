@@ -60,6 +60,13 @@ impl PermissionMode {
     }
 }
 
+/// The persisted scope of a session eligible for the built-in MCP relay.
+pub struct ResearchMcpSession {
+    pub access: McpAccessMode,
+    pub citation_verification: bool,
+    pub workspace_id: Option<String>,
+}
+
 /// Access level granted to an external ACP harness or session on Autonomics's
 /// built-in Research Information Layer MCP server (`autonomics-research`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

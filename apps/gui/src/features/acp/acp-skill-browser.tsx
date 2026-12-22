@@ -29,17 +29,11 @@ export function AcpSkillBrowser({ editorId, target, onClose, onCloseStateChange 
   onClose: () => void;
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
 }) {
-  const { t } = useTranslation("acp");
   if (!target) return <div className="h-full overflow-auto p-4"><AcpSkillCatalog /></div>;
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="shrink-0 border-b px-2 py-1">
-        <Button size="sm" variant="ghost" onClick={() => openAcpSkillBrowser()}>{t("skills.browser.title")}</Button>
-      </header>
-      <AcpSkillSidebarProvider editorId={editorId}>
-        <SkillBrowserDetail target={target} onClose={onClose} onCloseStateChange={onCloseStateChange} />
-      </AcpSkillSidebarProvider>
-    </div>
+    <AcpSkillSidebarProvider editorId={editorId}>
+      <SkillBrowserDetail target={target} onClose={onClose} onCloseStateChange={onCloseStateChange} />
+    </AcpSkillSidebarProvider>
   );
 }
 
@@ -55,6 +49,7 @@ function SkillBrowserDetail({ target, onClose, onCloseStateChange }: {
   const [error, setError] = useState("");
   const [fork, setFork] = useState<SkillInventoryItem | null>(null);
   const [candidate, setCandidate] = useState<{ skill: SkillCandidate; manifest?: string | null } | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -95,7 +90,7 @@ function SkillBrowserDetail({ target, onClose, onCloseStateChange }: {
       if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
     });
     return () => abort.abort();
-  }, [name, destination, bundled, installationId, discoveryId, cwd, preset]);
+  }, [name, destination, bundled, installationId, discoveryId, cwd, preset, reload]);
 
   const selection = useMemo<SkillLibrarySelection | null>(() => data?.item ? {
     kind: "manage", item: data.item, visibleTo: data.item.visible_to ?? [],
@@ -134,7 +129,7 @@ function SkillBrowserDetail({ target, onClose, onCloseStateChange }: {
       <AcpSkillSidebarLayout title={name} testId="acp-skill-editor"
         sections={{
           files: <>
-            <AcpSkillFiles name={name} files={data.item?.files ?? data.system.file_paths} activePath={file} onOpen={setFile} />
+            <AcpSkillFiles name={name} files={data.item?.files ?? data.system.file_paths ?? ["SKILL.md"]} activePath={file} onOpen={setFile} />
             <p className="text-muted-foreground">{t("skills.system.manageDescription")}</p>
           </>,
           installation: <AcpBundledSkillSettings providers={data.providers} skill={data.system} />,
@@ -145,14 +140,15 @@ function SkillBrowserDetail({ target, onClose, onCloseStateChange }: {
   }
 
   const installed = new Map([[name, data.item]]);
+  const refresh = () => setReload(count => count + 1);
   return (
     <>
       {!fork && !installSelection && selection && <AcpSkillLibrarySheet inTab selection={selection} providers={data.providers}
-        harnesses={data.harnesses} installed={installed} onClose={onClose} onFork={setFork} />}
+        harnesses={data.harnesses} installed={installed} onClose={onClose} onApplied={refresh} onFork={setFork} />}
       {fork && <AcpSkillStudio inTab onCloseStateChange={onCloseStateChange} from={fork} harnesses={data.harnesses} onClose={() => setFork(null)}
         onInstall={(skill, manifest) => { setFork(null); setCandidate({ skill, manifest }); }} />}
       {installSelection && <AcpSkillLibrarySheet inTab previewManifest={candidate?.manifest} selection={installSelection} providers={data.providers}
-        harnesses={data.harnesses} installed={installed} onClose={() => setCandidate(null)} />}
+        harnesses={data.harnesses} installed={installed} onApplied={refresh} onClose={() => setCandidate(null)} />}
     </>
   );
 }

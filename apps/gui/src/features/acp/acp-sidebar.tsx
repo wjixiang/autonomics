@@ -238,6 +238,7 @@ export function AcpSidebar(props: {
                 <div role="list" aria-label={t("sidebar.sessionsSection")}>
                   {acp.sessions.map(session => (
                   <AcpSessionRow
+                    key={session.id}
                     session={session}
                     active={activeSessionId === session.id}
                     harnesses={acp.harnesses}

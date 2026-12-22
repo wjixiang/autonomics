@@ -29,6 +29,7 @@ function WorkspaceFileBody({ editor }: EditorContext) {
       path={path}
       writable={writable}
       position={position}
+      sourceEditorId={editor.id}
       pdfReaderRef={pdfReaderRef}
       onPdfClose={onPdfClose}
       onCloseStateChange={onCloseStateChange}

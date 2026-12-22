@@ -1,4 +1,5 @@
 import { clearSelectionAssistant, sourceRange, type SelectionSourceInfo, type SourceRange } from "@/features/context";
+import { registerWorkspaceDefinitions, type WorkspaceDefinitionSource } from "@/features/lsp";
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
 import * as monaco from "monaco-editor";
 import { useTheme } from "@/hooks/use-theme";
@@ -25,7 +26,7 @@ export function monacoLanguageForPath(path: string): string {
   return extensions.find(({ extension }) => name.endsWith(extension))?.id ?? "plaintext";
 }
 
-export function MonacoTextEditor({ path, initialText, position, appliedPositionRef, viewStateRef, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource }: {
+export function MonacoTextEditor({ path, initialText, position, appliedPositionRef, viewStateRef, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource, definitions }: {
   path: string;
   initialText: string;
   position?: monaco.IPosition;
@@ -37,6 +38,7 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
   onSave: () => void;
   onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[]) => void;
   selectionSource?: () => SelectionSourceInfo;
+  definitions?: WorkspaceDefinitionSource;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const callbacks = useRef({ onChange, onSave, onSelectionChange, ariaLabel, readOnly, selectionSource });
@@ -44,6 +46,8 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
   const { resolved } = useTheme();
   const language = useMemo(() => monacoLanguageForPath(path), [path]);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const definitionSource = useRef(definitions);
+  definitionSource.current = definitions;
   const sourceText = useRef(initialText);
   sourceText.current = initialText;
   const replacingText = useRef(false);
@@ -133,6 +137,14 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
       clearSelectionAssistant(element);
     };
   }, [language, path, viewStateRef]);
+  const hasDefinitions = Boolean(definitions);
+  useEffect(() => {
+    const model = editorRef.current?.getModel();
+    if (!hasDefinitions || !model) return;
+    const folder = model.uri.path.split("/").slice(0, 3).join("/");
+    const registration = registerWorkspaceDefinitions(model, `${folder}/**`, () => definitionSource.current);
+    return () => registration.dispose();
+  }, [hasDefinitions, language, path, viewStateRef]);
   useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, language, path, readOnly]);
 
   useEffect(() => {

@@ -554,7 +554,8 @@
       "management": "Skill management",
       "details": "Skill details",
       "binary": "Binary files cannot be previewed in the text editor.",
-      "installed": "Installed · read-only"
+      "installed": "Installed · read-only",
+      "preview": "Preview"
     },
     "collections": {
       "title": "Collections & projects",
@@ -578,7 +579,7 @@
       "saveHint": "Saving captures current local versions. Deselect unavailable skills or replace them with installed alternatives.",
       "save": "Save collection",
       "exportHint": "Export selected local versions without saving a collection. Use an offline ZIP to include the files, especially for skills from local sources.",
-      "assignHint": "Preview replacing the targets for installed members with the selection below. Local versions will be used and missing members skipped.",
+      "assignHint": "Replace the targets for installed members with the selection below. Local versions will be used and missing members skipped.",
       "working": "Working…"
     },
     "project": {
@@ -597,6 +598,7 @@
       "saved": "Saved {{file}} in the project root.",
       "replace": "Replace project lock",
       "replaceHint": "Replace {{file}} in “{{name}}” with this lockfile?",
+      "restore": "Restore skills",
       "preview": "Preview restore",
       "shadow": "This project's {{name}} may take precedence over the global skill with the same name.",
       "status": {
@@ -686,8 +688,9 @@
       "duplicates": "Choose only one folder per skill name.",
       "limit": "Select up to {{count}} skills at a time.",
       "targets": "Choose targets",
+      "selectAll": "Select all",
       "libraryOnly": "Library only",
-      "shared": "Other agents may still read this skill from a shared directory. Preview the paths and possible readers before applying.",
+      "shared": "Other agents may still read this skill from a shared directory.",
       "stored": "The skill stays in your library with no active targets.",
       "copies": "Use copies instead of symlinks",
       "pin": "Pin this version",
@@ -700,7 +703,7 @@
       "results": "Results",
       "preparing": "Preparing preview…",
       "applying": "Applying changes…",
-      "retry": "Review failed items",
+      "retry": "Retry failed items",
       "locations": "Paths and digest",
       "inspect": "Inspect files and local changes",
       "inspecting": "Reading installed files…",
@@ -814,8 +817,10 @@
       "selectAllHarnesses": "Select all available targets",
       "noHarnesses": "No enabled harness in your configuration has a supported installation location.",
       "unavailableHarness": "{{name}} (unavailable)",
-      "globalVisibility": "Install once for the selected harnesses across workspaces. Harnesses that read the shared user skills directory may also load it. Use Preview to see the affected paths.",
+      "globalVisibility": "Install once for the selected harnesses across workspaces. Harnesses that read the shared user skills directory may also load it.",
       "preview": "Preview changes",
+      "updateTo": "Update to {{version}}",
+      "rollbackTo": "Roll back to {{version}}",
       "previewUpdate": "Preview update to {{version}}",
       "previewRollback": "Preview rollback to {{version}}",
       "previewVersion": "Target version {{version}}",
@@ -824,7 +829,7 @@
       "daemonApiModules": "API endpoints",
       "requiredTools": "Required tools",
       "previewGlobalRemoval": "Remove the global installation",
-      "changed": "The skill installation changed. Review the latest settings and preview again.",
+      "changed": "The skill installation changed. Review the latest settings and try again.",
       "apply": "Apply changes",
       "applied": "System skill settings saved.",
       "placement": {
@@ -955,6 +960,14 @@
     "fileTooLarge": "This file is too large for this view.",
     "fileEditUnsupported": "Editing requires UTF-8 text with consistent line endings and no null bytes.",
     "fileDiscardPrompt": "Discard unsaved changes?",
+    "lsp": "Language services",
+    "lspDescription": "Use rust-analyzer installed on the Gateway host to find definitions in saved Rust files. Language servers can load project configuration. Agent access lets MCP-enabled sessions in this workspace make the same queries.",
+    "lspSaveBeforeDefinition": "Save this file before going to its definition.",
+    "lspAccess": {
+      "disabled": "Off",
+      "editor": "Editor",
+      "editor_and_agent": "Editor and AI agents"
+    },
     "title": "Workspace",
     "name": "Name",
     "namePlaceholder": "e.g. QC report",

@@ -82,6 +82,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .merge(super::acp_runners::routes())
         .merge(super::acp_native::routes())
         .merge(super::acp_workspaces::routes())
+        .merge(super::workspace_lsp::routes())
         .merge(super::acp_git::routes())
 }
 

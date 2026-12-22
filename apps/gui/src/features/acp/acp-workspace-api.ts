@@ -1,7 +1,7 @@
 // REST client for ACP workspaces (`/api/v1/acp/workspaces*`): the directories
 // harness sessions run in, their mounts, and the file panel inside one.
 import { gatewayBinaryRequest, gatewayRequest, webApiPath } from "@/gateway";
-import type { AcpWorkspace, AcpWorkspaceMount } from "./acp-types";
+import type { AcpWorkspace, AcpWorkspaceMount, WorkspaceLspAccess } from "./acp-types";
 
 export type AcpWorkspaceView = AcpWorkspace & { session_count: number };
 
@@ -32,6 +32,7 @@ export type AcpUpdateWorkspaceInput = {
   tags?: string[];
   pinned?: boolean;
   archived?: boolean;
+  lsp_access?: WorkspaceLspAccess;
 };
 
 export type AcpWorkspaceFile = {
@@ -254,14 +255,15 @@ export function subscribeAcpWorkspaceFiles(id: string, listener: WorkspaceFileLi
 /** A file's bytes, for preview and download. The caller bounds what it reads. */
 export async function fetchAcpWorkspaceFileBytes(
   id: string, path: string, maxBytes: number, signal?: AbortSignal,
-): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string; tooLarge: boolean }> {
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; contentType: string; supportsDefinition: boolean; tooLarge: boolean }> {
   const response = await gatewayBinaryRequest("GET", `${base}/${idPart(id)}/file?${fileQuery(path)}`, undefined, signal);
   const declared = response.headers.get("content-length");
   const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+  const metadata = { contentType, supportsDefinition: response.headers.get("x-workspace-lsp-definition") === "true" };
   // The length is known before any byte is read, so a large file is never buffered.
   if (declared && Number(declared) > maxBytes) {
     await response.body?.cancel();
-    return { bytes: new Uint8Array(new ArrayBuffer(0)), contentType, tooLarge: true };
+    return { ...metadata, bytes: new Uint8Array(new ArrayBuffer(0)), tooLarge: true };
   }
   if (response.body && Number.isFinite(maxBytes)) {
     const reader = response.body.getReader();
@@ -273,7 +275,7 @@ export async function fetchAcpWorkspaceFileBytes(
       size += value.length;
       if (size > maxBytes) {
         await reader.cancel();
-        return { bytes: new Uint8Array(0), contentType, tooLarge: true };
+        return { ...metadata, bytes: new Uint8Array(0), tooLarge: true };
       }
       chunks.push(value);
     }
@@ -283,10 +285,10 @@ export async function fetchAcpWorkspaceFileBytes(
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
-    return { bytes, contentType, tooLarge: false };
+    return { ...metadata, bytes, tooLarge: false };
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  return { bytes, contentType, tooLarge: bytes.byteLength > maxBytes };
+  return { ...metadata, bytes, tooLarge: bytes.byteLength > maxBytes };
 }
 
 /** The largest preview the panel reads into memory. */

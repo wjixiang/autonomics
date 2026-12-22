@@ -21,7 +21,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InspectorHeading } from "@/features/agent";
 import { cn } from "@/lib/utils";
-import type { AcpMountAccess, AcpWorkspace } from "./acp-types";
+import type { AcpMountAccess, AcpWorkspace, WorkspaceLspAccess } from "./acp-types";
+import { upsertAcpWorkspace } from "./acp-workspace-store";
 import {
   fetchDatalakeLocations,
   promoteToDatalake,
@@ -99,6 +100,8 @@ export function AcpWorkspacePanel(props: {
   const targetRoot = remoteTarget ? remoteRootPath.trim() || null : null;
   const targetChanged = targetLocationId !== (workspace.target_location_id ?? "") ||
     targetRoot !== (workspace.remote_root_path ?? null);
+  const lspOptions = (["disabled", "editor", "editor_and_agent"] satisfies WorkspaceLspAccess[])
+    .map((value) => ({ value, label: t(`workspace.lspAccess.${value}`) }));
 
   useEffect(() => {
     if (!showSettings) return;
@@ -254,6 +257,38 @@ export function AcpWorkspacePanel(props: {
               </div>
             </Card>
           </section>
+
+          {!workspace.archived && !workspace.remote_root_path && (
+            <section>
+              <InspectorHeading>{t("workspace.lsp")}</InspectorHeading>
+              <Card size="sm" className="gap-0 py-0">
+                <CardContent className="space-y-1.5 p-2.5 text-xs">
+                  <p className="text-muted-foreground" id={`lsp-description-${workspace.id}`}>
+                    {t("workspace.lspDescription")}
+                  </p>
+                  <Select
+                    disabled={busy}
+                    items={lspOptions}
+                    value={workspace.lsp_access ?? "disabled"}
+                    onValueChange={(value) => {
+                      if (value) void run(async () => {
+                        upsertAcpWorkspace(await updateAcpWorkspace(workspace.id, { lsp_access: value }));
+                      });
+                    }}
+                  >
+                    <SelectTrigger aria-label={t("workspace.lsp")} aria-describedby={`lsp-description-${workspace.id}`} className={selectClass}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {lspOptions.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </CardContent>
+              </Card>
+            </section>
+          )}
 
           <section data-testid="acp-workspace-target">
             <InspectorHeading><span className="inline-flex items-center gap-1"><Server className="size-3" />{t("workspace.target")}</span></InspectorHeading>

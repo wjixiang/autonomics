@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Eye, Folder, FolderInput, Link2, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, FolderInput, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/f
 import { cn } from "@/lib/utils";
 import { AcpAgentIcon } from "./acp-agent-icon";
 import { applyAcpSkillManagement, previewAcpSkillManagement } from "./acp-api";
-import type { SkillManagementPreview, SkillManagementRequest, SkillProviderView } from "./acp-types";
+import type { SkillManagementRequest, SkillProviderView } from "./acp-types";
 
 export type ManagedSkillSelection = {
   name: string;
@@ -27,18 +27,14 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
   const idPrefix = useId();
   const selectAllId = `${idPrefix}-select-all`;
   const [selectedProviders, setSelectedProviders] = useState<string[]>([]);
-  const [preview, setPreview] = useState<SkillManagementPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<"preview" | "apply" | null>(null);
-  const pending = pendingAction !== null;
+  const [pending, setPending] = useState(false);
   const request = { target: selection.target, providers: selectedProviders };
-  const providerDisplayNames = new Map(providers.map(provider => [provider.id, provider.display_name]));
   const availableIds = providers.map(provider => provider.id);
   const selectedAvailableCount = selectedProviders.filter(id => availableIds.includes(id)).length;
   const allAvailableSelected = availableIds.length > 0 && selectedAvailableCount === availableIds.length;
 
   function toggleProvider(id: string, checked: boolean) {
-    setPreview(null);
     setError(null);
     setSelectedProviders(previous => checked
       ? [...previous, id]
@@ -46,37 +42,26 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
   }
 
   function toggleAllAvailable(checked: boolean) {
-    setPreview(null);
     setError(null);
     setSelectedProviders(checked ? availableIds : []);
   }
 
-  async function previewChange() {
-    setPendingAction("preview");
-    setError(null);
-    setPreview(null);
-    try {
-      setPreview(await previewAcpSkillManagement(request));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setPendingAction(null);
-    }
-  }
-
   async function apply() {
-    if (!preview) return;
-    setPendingAction("apply");
+    setPending(true);
     setError(null);
     try {
-      await applyAcpSkillManagement(request, preview);
+      const plan = await previewAcpSkillManagement(request);
+      if (plan.conflicts.length > 0) {
+        setError(plan.conflicts.join("\n"));
+        return;
+      }
+      await applyAcpSkillManagement(request, plan);
       toast.success(t("skills.adoption.applied", { name: selection.name }));
       onApplied();
     } catch (cause) {
-      setPreview(null);
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setPendingAction(null);
+      setPending(false);
     }
   }
 
@@ -167,74 +152,7 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
             className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
           >
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            <p className="break-words">{error}</p>
-          </div>
-        )}
-
-        {preview && (
-          <div
-            className="space-y-3 rounded-xl border border-border/80 bg-muted/30 p-3.5 text-xs dark:bg-background/55"
-            aria-live="polite"
-          >
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                <Folder className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <p>{t("skills.adoption.canonicalPath")}</p>
-              </div>
-              <div className="rounded-lg border border-border/50 bg-card/70 px-2.5 py-2">
-                <code className="block break-all font-mono text-[11px] text-muted-foreground">
-                  {preview.canonical_path}
-                </code>
-              </div>
-            </div>
-
-            {preview.links.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Link2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  <p>{t("skills.adoption.linkPaths")}</p>
-                  <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px] font-medium">
-                    {preview.links.length}
-                  </Badge>
-                </div>
-                <ul className="space-y-1.5">
-                  {preview.links.map(link => (
-                    <li
-                      key={link.path}
-                      className="space-y-1 rounded-lg border border-border/50 bg-card/70 px-2.5 py-2"
-                    >
-                      {link.providers.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {link.providers.map(providerId => {
-                            const displayName = providerDisplayNames.get(providerId) ?? providerId;
-                            return (
-                              <Badge key={providerId} variant="secondary" className="h-4.5 gap-1 px-1.5 text-[10px]">
-                                <AcpAgentIcon preset={providerId} name={displayName} variant="inline" size={11} />
-                                {displayName}
-                              </Badge>
-                            );
-                          })}
-                        </div>
-                      )}
-                      <code className="block break-all font-mono text-[11px] text-muted-foreground">
-                        {link.path}
-                      </code>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {preview.conflicts.length > 0 && (
-              <ul className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-destructive">
-                {preview.conflicts.map(conflict => (
-                  <li key={conflict} className="flex items-start gap-1.5 break-all text-[11px]">
-                    <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-                    <span>{conflict}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <p className="whitespace-pre-wrap break-words">{error}</p>
           </div>
         )}
 
@@ -242,28 +160,14 @@ export function AcpManagedSkillDialog({ selection, providers, onClose, onApplied
           <Button
             type="button"
             size="sm"
-            variant={preview ? "outline" : "default"}
             disabled={pending}
-            onClick={() => void previewChange()}
+            onClick={() => void apply()}
           >
-            {pendingAction === "preview"
+            {pending
               ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              : <Eye className="size-3.5" aria-hidden="true" />}
-            {t("skills.system.preview")}
+              : <Check className="size-3.5" aria-hidden="true" />}
+            {t("skills.adoption.adopt")}
           </Button>
-          {preview && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={pending || preview.conflicts.length > 0}
-              onClick={() => void apply()}
-            >
-              {pendingAction === "apply"
-                ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                : <Check className="size-3.5" aria-hidden="true" />}
-              {t("skills.adoption.adopt")}
-            </Button>
-          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

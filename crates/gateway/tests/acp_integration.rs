@@ -10,6 +10,129 @@ use gateway::testing::{TEST_TIMEOUT, start_test_gateway};
 use serde_json::{Value, json};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recommends_skills_and_wiki_for_pi_and_antigravity() {
+    let daemon = start_test_gateway().await;
+    let workdir = tempfile::tempdir().unwrap();
+    let skill = daemon
+        .acp
+        .home_dir()
+        .join(".agents/skills/zirconium-calibration");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: zirconium-calibration\ndescription: Calibrate zirconium instruments.\n---\n",
+    )
+    .unwrap();
+
+    let wiki: Value = reqwest::Client::new()
+        .post(format!("http://{}/api/v1/wiki/entries", daemon.addr))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "title": "Zirconium calibration protocol",
+            "content": "Calibration reference details."
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let script = r#"
+        IFS= read -r init
+        printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":%s}}}}\n' "$1"
+        IFS= read -r new
+        printf '%s\n' "$new" > "$ACP_TEST_NEW"
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"recommendations"}}'
+        IFS= read -r prompt
+        printf '%s\n' "$prompt" > "$ACP_TEST_PROMPT"
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        cat >/dev/null
+    "#;
+    for (preset, http_mcp) in [("pi", "false"), ("antigravity", "true")] {
+        let input = serde_json::from_value(json!({
+            "name": preset, "preset": preset, "command": "sh",
+            "args": ["-c", script, "fixture", http_mcp],
+            "env": {
+                "ACP_TEST_NEW": workdir.path().join("new.json"),
+                "ACP_TEST_PROMPT": workdir.path().join("prompt.json")
+            }
+        }))
+        .unwrap();
+        let harness = daemon.acp.create_harness(&input).await.unwrap();
+        let session = daemon
+            .acp
+            .create_session(
+                serde_json::from_value(json!({
+                    "harness_id": harness.id, "cwd": workdir.path()
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let id = &session.summary.id;
+        let turn = daemon
+            .acp
+            .send_prompt_tracked(
+                id,
+                "Use zirconium-calibration for zirconium calibration.".into(),
+            )
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(TEST_TIMEOUT, turn.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            outcome.stop_reason, "end_turn",
+            "{preset}: {:?}",
+            outcome.error
+        );
+        let read_request = |file| {
+            let bytes = std::fs::read(workdir.path().join(file)).unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let new_session = read_request("new.json");
+        let servers = new_session["params"]["mcpServers"].as_array().unwrap();
+        let prompt = read_request("prompt.json");
+        let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains("zirconium-calibration/SKILL.md"), "{preset}");
+        assert!(text.contains("Zirconium calibration protocol"), "{preset}");
+        if preset == "antigravity" {
+            assert!(servers.iter().any(|server| {
+                server["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("autonomics_"))
+            }));
+            assert!(text.contains("use wiki_get"));
+        } else {
+            assert!(servers.is_empty());
+            assert!(text.contains("available Wiki-reading tool or skill"));
+        }
+        let events = daemon.acp.get_session(id).await.unwrap().events;
+        for (kind, entries, field, value) in [
+            (
+                "skill_recommendations",
+                "skills",
+                "name",
+                json!("zirconium-calibration"),
+            ),
+            ("wiki_recommendations", "entries", "id", wiki["id"].clone()),
+        ] {
+            assert!(
+                events.iter().any(|event| event.kind == kind
+                    && event.turn_id.as_deref() == Some(turn.turn_id.as_str())
+                    && event.payload[entries][0][field] == value),
+                "{preset}: missing {kind}"
+            );
+        }
+    }
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn acp_independent_rest_and_sse_lifecycle() {
     let daemon = start_test_gateway().await;
     let base = format!("http://{}/api/v1", daemon.addr);

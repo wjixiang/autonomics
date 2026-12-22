@@ -1,0 +1,12 @@
+[[servers]]
+id = "rust-analyzer"
+language = "rust"
+extensions = ["rs"]
+roots = ["Cargo.toml", "rust-project.json"]
+command = "rust-analyzer"
+
+[servers.configuration]
+checkOnSave = false
+cargo.buildScripts.enable = false
+procMacro.enable = false
+files.watcher = "server"

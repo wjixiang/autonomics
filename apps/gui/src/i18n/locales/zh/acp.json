@@ -554,7 +554,8 @@
       "management": "技能管理",
       "details": "技能详情",
       "binary": "二进制文件无法在文本编辑器中预览。",
-      "installed": "已安装 · 只读"
+      "installed": "已安装 · 只读",
+      "preview": "预览"
     },
     "collections": {
       "title": "集合与项目",
@@ -578,7 +579,7 @@
       "saveHint": "保存时会记录本机当前版本。请取消勾选缺失的技能，或选择已安装的替代项。",
       "save": "保存集合",
       "exportHint": "可直接导出所选的本机版本。离线包同时包含清单和文件，适合分享来自本地目录或压缩包的技能。",
-      "assignHint": "将按下方选择替换已安装成员的分配目标，可先预览。使用本机当前版本，跳过缺失成员。",
+      "assignHint": "将按下方选择替换已安装成员的分配目标。使用本机当前版本，跳过缺失成员。",
       "working": "处理中…"
     },
     "project": {
@@ -597,6 +598,7 @@
       "saved": "已在项目根目录保存 {{file}}。",
       "replace": "替换项目清单",
       "replaceHint": "用当前清单覆盖「{{name}}」中的 {{file}} 吗？",
+      "restore": "恢复技能",
       "preview": "预览恢复",
       "shadow": "项目中的 {{name}} 可能遮蔽同名全局技能。",
       "status": {
@@ -686,8 +688,9 @@
       "duplicates": "同名技能只能选择一个目录。",
       "limit": "每次最多可选 {{count}} 个技能。",
       "targets": "选择目标",
+      "selectAll": "全选",
       "libraryOnly": "仅存入库",
-      "shared": "其他 Agent 也可能通过共享目录读取此技能。确认前请查看实际路径和可见范围。",
+      "shared": "其他 Agent 也可能通过共享目录读取此技能。",
       "stored": "保留库中版本，不向任何目标发布。",
       "copies": "使用副本代替软链接",
       "pin": "固定当前版本",
@@ -700,7 +703,7 @@
       "results": "操作结果",
       "preparing": "正在生成预览…",
       "applying": "正在应用变更…",
-      "retry": "重新预览失败项",
+      "retry": "重试失败项",
       "locations": "路径与摘要",
       "inspect": "查看文件与本地修改",
       "inspecting": "正在读取已安装文件…",
@@ -814,8 +817,10 @@
       "selectAllHarnesses": "全选可用目标",
       "noHarnesses": "当前已启用的 harness 配置中，没有可用的技能安装位置。",
       "unavailableHarness": "{{name}}（不可用）",
-      "globalVisibility": "为选定的 harness 安装一次，即可跨工作区使用。读取用户共享技能目录的 harness 也可能加载此技能。实际修改的路径会在预览中列出。",
+      "globalVisibility": "为选定的 harness 安装一次，即可跨工作区使用。读取用户共享技能目录的 harness 也可能加载此技能。",
       "preview": "预览变更",
+      "updateTo": "更新到 {{version}}",
+      "rollbackTo": "回退到 {{version}}",
       "previewUpdate": "预览更新到 {{version}}",
       "previewRollback": "预览回退到 {{version}}",
       "previewVersion": "目标版本 {{version}}",
@@ -824,7 +829,7 @@
       "daemonApiModules": "API 路径",
       "requiredTools": "所需工具",
       "previewGlobalRemoval": "移除全局安装",
-      "changed": "技能安装设置已变更，请查看最新设置并重新预览。",
+      "changed": "技能安装设置已变更，请查看最新设置后重试。",
       "apply": "应用变更",
       "applied": "已保存系统技能设置。",
       "placement": {
@@ -955,6 +960,14 @@
     "fileTooLarge": "文件过大，无法在此视图中打开。",
     "fileEditUnsupported": "编辑仅支持换行格式一致且不含空字节的 UTF-8 文本。",
     "fileDiscardPrompt": "要放弃未保存的更改吗？",
+    "lsp": "语言服务",
+    "lspDescription": "使用网关主机上已安装的 rust-analyzer 查询已保存 Rust 文件中的定义。语言服务器可以加载项目配置。向智能体开放后，本工作区已挂载内置 MCP 的会话也可以查询。",
+    "lspSaveBeforeDefinition": "请先保存当前文件，再跳转到定义。",
+    "lspAccess": {
+      "disabled": "关闭",
+      "editor": "编辑器",
+      "editor_and_agent": "编辑器和智能体"
+    },
     "title": "工作区",
     "name": "名称",
     "namePlaceholder": "例如:QC 报告",

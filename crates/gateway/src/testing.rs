@@ -29,6 +29,7 @@ pub struct TestGateway {
     /// the process-global singleton other parallel setups swap.
     pub infra: ResearchServices,
     pub acp: Arc<acp::AcpManager>,
+    lsp: Arc<autonomics_lsp::LspService>,
 }
 
 impl TestGateway {
@@ -40,6 +41,7 @@ impl TestGateway {
     /// Graceful stop (HTTP shutdown and ACP harness teardown).
     pub async fn stop(self) {
         self.shutdown.cancel();
+        self.lsp.shutdown().await;
         self.acp.shutdown_all().await;
         let _ = self.server.shutdown().await;
     }
@@ -61,17 +63,22 @@ pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, stat
 
 pub async fn start_test_gateway() -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
-    start_gateway(dir, None).await
+    start_gateway(dir, None, None).await
 }
 
 pub async fn start_test_gateway_with_adapter_registry(registry: reqwest::Url) -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
-    start_gateway(dir, Some(registry)).await
+    start_gateway(dir, Some(registry), None).await
+}
+
+pub async fn start_test_gateway_with_lsp(catalog: &str) -> TestGateway {
+    start_gateway(tempfile::tempdir().unwrap(), None, Some(catalog)).await
 }
 
 async fn start_gateway(
     dir: tempfile::TempDir,
     adapter_registry: Option<reqwest::Url>,
+    lsp_catalog: Option<&str>,
 ) -> TestGateway {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -118,6 +125,12 @@ async fn start_gateway(
         initial_mcp_config,
         "test",
     );
+    let lsp = Arc::new(match lsp_catalog {
+        Some(catalog) => {
+            autonomics_lsp::LspService::from_catalog(catalog, shutdown.child_token()).unwrap()
+        }
+        None => autonomics_lsp::LspService::new(shutdown.child_token()),
+    });
     acp_manager
         .relay()
         .register_builtin(
@@ -125,6 +138,7 @@ async fn start_gateway(
             Arc::new(crate::server::mcp_relay::BuiltinResearchMcp {
                 mcp: mcp_server.clone(),
                 acp: acp_manager.clone(),
+                lsp: lsp.clone(),
             }),
         )
         .await;
@@ -144,6 +158,7 @@ async fn start_gateway(
                 .unwrap_or_default(),
         ),
         mcp: mcp_server,
+        lsp: lsp.clone(),
         infra: infra.clone(),
         config: config_store,
         embedding_defaults: config.embedding.clone(),
@@ -172,5 +187,6 @@ async fn start_gateway(
         _dir: dir,
         infra,
         acp: acp_manager,
+        lsp,
     }
 }

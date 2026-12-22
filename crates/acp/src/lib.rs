@@ -48,5 +48,5 @@ pub use workspace::git_ops::{
 pub use workspace::{
     CreateWorkspaceInput, CreateWorktreeInput, DataPoolMountInfo, DataPoolMountStatus,
     DeleteWorkspaceOptions, MountAccess, MountSource, ProducedOutput, UpdateWorkspaceInput,
-    Workspace, WorkspaceKind, WorkspaceMount, WorkspaceOutput,
+    Workspace, WorkspaceKind, WorkspaceLspAccess, WorkspaceMount, WorkspaceOutput,
 };

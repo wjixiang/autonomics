@@ -209,6 +209,7 @@ CREATE TABLE IF NOT EXISTS acp_workspaces (
     wiki_entry_id           TEXT,
     target_location_id      TEXT,
     remote_root_path        TEXT,
+    lsp_access              TEXT NOT NULL DEFAULT 'disabled',
     tags_json               TEXT NOT NULL DEFAULT '[]',
     pinned                  INTEGER NOT NULL DEFAULT 0,
     archived                INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +256,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN wiki_entry_id TEXT",
     "ALTER TABLE acp_workspaces ADD COLUMN target_location_id TEXT",
     "ALTER TABLE acp_workspaces ADD COLUMN remote_root_path TEXT",
+    "ALTER TABLE acp_workspaces ADD COLUMN lsp_access TEXT NOT NULL DEFAULT 'disabled'",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_delivered_json TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_resume_cursor TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN linked_skill_roots_json TEXT NOT NULL DEFAULT '[]'",
@@ -1867,7 +1869,7 @@ impl AcpStorage {
                         base_branch, mounts_json, default_harness_id,
                         default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
-                        created_at, updated_at, target_location_id, remote_root_path
+                        created_at, updated_at, target_location_id, remote_root_path, lsp_access
                  FROM acp_workspaces
                  WHERE ?1 OR archived = 0
                  ORDER BY pinned DESC, updated_at DESC, created_at DESC",
@@ -1890,7 +1892,7 @@ impl AcpStorage {
                         base_branch, mounts_json, default_harness_id,
                         default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
-                        created_at, updated_at, target_location_id, remote_root_path
+                        created_at, updated_at, target_location_id, remote_root_path, lsp_access
                  FROM acp_workspaces WHERE id = ?1",
                 [id],
             )
@@ -1910,7 +1912,7 @@ impl AcpStorage {
                         base_branch, mounts_json, default_harness_id,
                         default_permission_mode, standing_instructions,
                         wiki_entry_id, tags_json, pinned, archived, created_by_agent,
-                        created_at, updated_at, target_location_id, remote_root_path
+                        created_at, updated_at, target_location_id, remote_root_path, lsp_access
                  FROM acp_workspaces WHERE root_path = ?1",
                 [root_path],
             )
@@ -1948,6 +1950,7 @@ impl AcpStorage {
             SqlValue::Integer(ws.updated_at),
             opt_sql_text(ws.target_location_id.as_deref()),
             opt_sql_text(ws.remote_root_path.as_deref()),
+            SqlValue::Text(ws.lsp_access.as_str().to_owned()),
         ];
         let conn = self.conn.lock().await;
         conn.execute(
@@ -1956,9 +1959,9 @@ impl AcpStorage {
                 base_branch, mounts_json, default_harness_id, default_permission_mode,
                 standing_instructions, wiki_entry_id, tags_json,
                 pinned, archived, created_by_agent, created_at, updated_at,
-                target_location_id, remote_root_path
+                target_location_id, remote_root_path, lsp_access
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                       ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                       ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
             params,
         )
         .await
@@ -2508,6 +2511,7 @@ fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
         updated_at: col_i64(row, 18)?,
         target_location_id: col_opt_text(row, 19)?,
         remote_root_path: col_opt_text(row, 20)?,
+        lsp_access: crate::WorkspaceLspAccess::parse(&col_text(row, 21)?),
     })
 }
 

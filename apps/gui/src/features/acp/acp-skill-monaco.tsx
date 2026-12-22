@@ -60,7 +60,7 @@ export function AcpInstalledSkillSource({ item, bundledName, previewManifest, fi
         <span title={path} className="min-w-0 truncate font-mono">{path}</span>
         {diff && onFileChange && <button type="button" aria-pressed={!file} className="shrink-0 rounded px-2 py-1 aria-pressed:bg-muted"
           onClick={() => onFileChange(file ? null : "SKILL.md")}>{t("skills.library.localChanges")}</button>}
-        <span className="ml-auto shrink-0 text-muted-foreground">{t(item ? "skills.editor.installed" : "skills.system.preview")}</span>
+        <span className="ml-auto shrink-0 text-muted-foreground">{t(item ? "skills.editor.installed" : "skills.editor.preview")}</span>
       </div>
       {!file && diff ? <AcpSkillMonaco path="SKILL.diff" text={diff} />
         : path === "SKILL.md" && manifest != null ? <AcpSkillMonaco path={path} text={manifest} />

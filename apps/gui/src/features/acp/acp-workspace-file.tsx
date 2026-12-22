@@ -24,7 +24,8 @@ import { ACP_PREVIEW_TEXT_LIMIT, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceTex
 
 import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
-import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
+import { openAcpWorkspaceFile, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
+import { useAcpWorkspaces } from "./acp-workspace-store";
 
 const loadMonacoTextEditor = () => import("@/components/editor/monaco-text-editor");
 const MonacoTextEditor = lazy(() => loadMonacoTextEditor().then(module => ({ default: module.MonacoTextEditor })));
@@ -47,13 +48,17 @@ function editableText(bytes: Uint8Array) {
   }
 }
 
-export function AcpWorkspaceFile({ workspaceId, path, writable, position, onCloseStateChange, onSelectionChange, pdfReaderRef, onPdfClose }: AcpWorkspaceFileSpec & {
+export function AcpWorkspaceFile({ workspaceId, path, writable, position, sourceEditorId, onCloseStateChange, onSelectionChange, pdfReaderRef, onPdfClose }: AcpWorkspaceFileSpec & {
+  sourceEditorId?: string;
   pdfReaderRef: RefObject<PdfReaderHandle | null>;
   onPdfClose: () => void;
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
   onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[]) => void;
 }) {
   const { t } = useTranslation("acp");
+  const workspace = useAcpWorkspaces().workspaces?.find((item) => item.id === workspaceId);
+  const lspEnabled = workspace && !workspace.archived && !workspace.remote_root_path &&
+    (workspace.lsp_access === "editor" || workspace.lsp_access === "editor_and_agent");
   const location = acpFileLocation(workspaceId, path);
   const fileKey = `${workspaceId}\0${path}`;
   const prevFileKeyRef = useRef(fileKey);
@@ -160,6 +165,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
       setLoaded((previous) => previous &&
         previous.tooLarge === result.tooLarge &&
         previous.contentType === result.contentType &&
+        previous.supportsDefinition === result.supportsDefinition &&
         previous.bytes.length === result.bytes.length &&
         previous.bytes.every((byte, index) => byte === result.bytes[index])
         ? previous : result);
@@ -247,6 +253,12 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
             onChange={updateDraft}
             onSave={() => void save()}
             onSelectionChange={onSelectionChange}
+            definitions={lspEnabled && loaded.supportsDefinition ? {
+              workspaceId,
+              path,
+              isSaved: (text) => !savingRef.current && text === savedText && text === draftRef.current,
+              open: (path, writable, position) => openAcpWorkspaceFile({ workspaceId, path, writable, position }, sourceEditorId),
+            } : undefined}
             selectionSource={() => {
               const current = acpFileLocation(workspaceId, path);
               return { title: path.split("/").at(-1) ?? path, source: current.uri, location: current };

@@ -7,7 +7,7 @@ use super::{
     acp as acp_routes, acp_git as acp_git_routes, acp_mcp_skills, acp_native, acp_runners,
     acp_skill_lifecycle, acp_usage as acp_usage_routes, acp_versions,
     acp_workspaces as acp_workspace_routes, config, embedding, events, hydration, lifecycle,
-    settings,
+    settings, workspace_lsp,
 };
 use crate::proto::*;
 
@@ -158,6 +158,7 @@ use crate::proto::*;
         acp_workspace_routes::list_files,
         acp_workspace_routes::get_file,
         acp_workspace_routes::watch_files,
+        workspace_lsp::definition,
         acp_workspace_routes::save_text_file,
         acp_workspace_routes::upload_file,
         acp_workspace_routes::rename_file,
@@ -269,6 +270,10 @@ use crate::proto::*;
         acp::MountSource,
         acp::CreateWorkspaceInput,
         acp::UpdateWorkspaceInput,
+        acp::WorkspaceLspAccess,
+        autonomics_lsp::DefinitionQuery,
+        autonomics_lsp::Definition,
+        autonomics_lsp::DefinitionResult,
         acp::CreateWorktreeInput,
         acp::WorkspaceOutput,
         acp::ProducedOutput,

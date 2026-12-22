@@ -17,6 +17,7 @@ members = [
   "crates/headless",
   "crates/resource-downloader",
   "crates/gateway",
+  "crates/lsp",
   "crates/apply-patch",
 
   "crates/bib-types",

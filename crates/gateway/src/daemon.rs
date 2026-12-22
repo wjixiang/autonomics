@@ -174,6 +174,7 @@ pub async fn run_daemon(
         initial_mcp_config,
         GATEWAY_VERSION,
     );
+    let lsp = Arc::new(autonomics_lsp::LspService::new(shutdown.child_token()));
     acp_manager
         .relay()
         .register_builtin(
@@ -181,6 +182,7 @@ pub async fn run_daemon(
             Arc::new(crate::server::mcp_relay::BuiltinResearchMcp {
                 mcp: mcp_server.clone(),
                 acp: acp_manager.clone(),
+                lsp: lsp.clone(),
             }),
         )
         .await;
@@ -200,6 +202,7 @@ pub async fn run_daemon(
         acp: acp_manager.clone(),
         acp_adapter_releases: Arc::default(),
         mcp: mcp_server,
+        lsp: lsp.clone(),
         config: config_store,
         embedding_defaults: config.embedding.clone(),
         addr: addr_slot.clone(),
@@ -296,6 +299,7 @@ pub async fn run_daemon(
 
     shutdown.cancelled().await;
 
+    lsp.shutdown().await;
     if let Err(error) = server.shutdown().await {
         tracing::warn!(error = %error, "failed to shut down HTTP server");
     }

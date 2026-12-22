@@ -513,6 +513,8 @@ export type AcpWorkspaceMount = {
 };
 
 /** One row of `acp_workspaces`: the directory harness sessions run in. */
+export type WorkspaceLspAccess = "disabled" | "editor" | "editor_and_agent";
+
 export type AcpWorkspace = {
   id: string;
   name: string;
@@ -529,6 +531,7 @@ export type AcpWorkspace = {
   wiki_entry_id?: string | null;
   target_location_id?: string | null;
   remote_root_path?: string | null;
+  lsp_access?: WorkspaceLspAccess;
   tags: string[];
   pinned: boolean;
   archived: boolean;
