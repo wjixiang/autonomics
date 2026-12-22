@@ -37,7 +37,11 @@
     "missingLink": "Entry not found: {{target}}",
     "loading": "Loading cell…",
     "untitled": "Untitled cell",
-    "open": "Open cell in tab"
+    "open": "Open cell in tab",
+    "openReferenceShortcut": "Ctrl/Cmd+click to open cell",
+    "copyReference": "Copy Markdown reference",
+    "referenceCopied": "Cell reference copied",
+    "referenceCopyFailed": "Could not copy cell reference"
   },
   "common": {
     "noEntries": "No entries yet.",

@@ -14,7 +14,7 @@
  */
 import { openResourceLink } from "@/features/agent/resource-links";
 
-const RESOURCE_LINK = /^(?:wiki|bib):\/\//i;
+const RESOURCE_LINK = /^(?:wiki|bib|wiki-cell):\/\//i;
 
 /** The href if `text` is an internal resource link, else null. */
 export function resourceLinkHref(text: string): string | null {

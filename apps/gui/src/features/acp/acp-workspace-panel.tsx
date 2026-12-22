@@ -3,7 +3,7 @@
 // `outputs/`, and its Git changes.
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Database, FolderOpen, GitFork, Hammer, Link2, Lock, Pin, PinOff, Plus, Server, Trash2 } from "lucide-react";
+import { Copy, Database, FolderOpen, GitBranch, GitFork, Hammer, Link2, Lock, Pin, PinOff, Plus, Server, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,19 +28,23 @@ import {
   searchDatalakeAssets,
   type DatalakeAssetSummary,
   type DatalakeLocation,
-} from "@/features/datalake/datalake-api";
+} from "@/features/datalake";
 import { AcpHostPathInput } from "./acp-host-path-input";
 import { AcpWorkspaceFiles } from "./acp-workspace-files";
 import { AcpWorkspaceGit } from "./acp-workspace-git";
+import { initAcpGit } from "./git/git-api";
 import {
   cleanAcpWorkspace,
   deleteAcpWorkspace,
+  fetchAcpWorkspaceGit,
   fetchAcpWorkspaceOutputs,
   updateAcpWorkspace,
+  type AcpGitInfo,
   type AcpProducedOutput,
 } from "./acp-workspace-api";
 
-const selectClass = "h-7 w-full min-w-0 rounded-md px-1.5 text-[11px]";
+const selectClass = "w-full min-w-0 text-xs [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate";
+const inputClass = "text-xs md:text-xs";
 
 export function AcpWorkspacePanel(props: {
   workspace: AcpWorkspace;
@@ -64,7 +68,8 @@ export function AcpWorkspacePanel(props: {
   const [dir, setDir] = useState("");
   const [requestedPath, setRequestedPath] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<AcpProducedOutput[] | null>(null);
-  const [hasGit, setHasGit] = useState<boolean | null>(null);
+  const [gitInfo, setGitInfo] = useState<AcpGitInfo | null>();
+  const [gitRevision, setGitRevision] = useState(0);
   const [addingMount, setAddingMount] = useState(false);
   const [mountForm, setMountForm] = useState({ path: "", alias: "", access: "read_only" as AcpMountAccess, link_skills: false, description: "" });
   const [deleting, setDeleting] = useState<{ delete_files: boolean; force: boolean; delete_branch: boolean } | null>(null);
@@ -74,22 +79,35 @@ export function AcpWorkspacePanel(props: {
   const [dataAssets, setDataAssets] = useState<DatalakeAssetSummary[]>([]);
   const [mountKind, setMountKind] = useState<"external" | "data_pool">("external");
   const [poolAssetId, setPoolAssetId] = useState("");
-  const mountAccessItems = [
+  const [poolVersion, setPoolVersion] = useState("");
+  const mountAccessItems: { value: AcpMountAccess; label: string }[] = [
     { value: "read_only", label: t("workspace.access.read_only") },
     { value: "read_write", label: t("workspace.access.read_write") },
   ];
   const targetLocationItems = [
-    { value: "", label: "Local machine only" },
+    { value: "", label: t("workspace.targetLocal") },
     ...locations.map((loc) => ({
       value: loc.id,
       label: `${loc.name}${loc.network_zone ? ` · ${loc.network_zone}` : ""}${loc.ssh_host ? ` (${loc.ssh_host})` : ""}`,
     })),
   ];
   const dataAssetItems = [
-    { value: "", label: "Pick a data lake asset…" },
+    { value: "", label: t("workspace.mountAsset") },
     ...dataAssets.map((asset) => ({ value: asset.id, label: `${asset.title} (${asset.namespace}/${asset.slug})` })),
   ];
-  const [poolVersion, setPoolVersion] = useState("");
+  const remoteTarget = Boolean(targetLocationId && targetLocationId !== "local");
+  const targetRoot = remoteTarget ? remoteRootPath.trim() || null : null;
+  const targetChanged = targetLocationId !== (workspace.target_location_id ?? "") ||
+    targetRoot !== (workspace.remote_root_path ?? null);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    let active = true;
+    void fetchAcpWorkspaceGit(workspace.id)
+      .then((info) => { if (active) setGitInfo(info); })
+      .catch(() => { if (active) setGitInfo(undefined); });
+    return () => { active = false; };
+  }, [showSettings, workspace.id, props.reloadKey, gitRevision]);
 
   useEffect(() => {
     setTargetLocationId(workspace.target_location_id ?? "");
@@ -197,8 +215,23 @@ export function AcpWorkspacePanel(props: {
                     <Plus className="size-3" />{t("workspace.newSession")}
                   </Button>
                 )}
-                {props.onNewWorktree && (
-                  <Button size="xs" variant="secondary" disabled={busy || !hasGit} title={!hasGit ? t("workspace.worktreeNeedsGit") : undefined} onClick={() => props.onNewWorktree?.(workspace.id)}>
+                {gitInfo === null && workspace.kind !== "worktree" && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={busy}
+                    data-testid="acp-workspace-git-init"
+                    onClick={() => void run(() => initAcpGit(workspace.id), () => {
+                      setGitInfo(undefined);
+                      setGitRevision((revision) => revision + 1);
+                      toast.success(t("workspace.gitInitialized"));
+                    })}
+                  >
+                    <GitBranch className="size-3" />{t("workspace.initializeGit")}
+                  </Button>
+                )}
+                {props.onNewWorktree && gitInfo && (
+                  <Button size="xs" variant="secondary" disabled={busy || !gitInfo.head_short} title={!gitInfo.head_short ? t("workspace.worktreeNeedsCommit") : undefined} onClick={() => props.onNewWorktree?.(workspace.id)}>
                     <GitFork className="size-3" />{t("workspace.newWorktree")}
                   </Button>
                 )}
@@ -223,15 +256,16 @@ export function AcpWorkspacePanel(props: {
           </section>
 
           <section data-testid="acp-workspace-target">
-            <InspectorHeading><span className="inline-flex items-center gap-1"><Server className="size-3" />Remote target & data pool</span></InspectorHeading>
+            <InspectorHeading><span className="inline-flex items-center gap-1"><Server className="size-3" />{t("workspace.target")}</span></InspectorHeading>
             <Card size="sm" className="gap-0 py-0">
               <CardContent className="space-y-1.5 p-2.5 text-xs">
                 <Select
+                  disabled={busy}
                   items={targetLocationItems}
                   value={targetLocationId}
                   onValueChange={(value) => setTargetLocationId(value ?? "")}
                 >
-                  <SelectTrigger aria-label="Target data-lake location" className={selectClass}>
+                  <SelectTrigger aria-label={t("workspace.target")} className={selectClass}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -240,9 +274,11 @@ export function AcpWorkspacePanel(props: {
                     ))}
                   </SelectContent>
                 </Select>
-                {targetLocationId && targetLocationId !== "local" && (
+                {remoteTarget && (
                   <Input
-                    aria-label="Remote root path"
+                    aria-label={t("workspace.targetRoot")}
+                    className={inputClass}
+                    disabled={busy}
                     placeholder="/scratch/workspaces/..."
                     value={remoteRootPath}
                     onChange={(event) => setRemoteRootPath(event.target.value)}
@@ -252,28 +288,22 @@ export function AcpWorkspacePanel(props: {
                   size="xs"
                   variant="secondary"
                   className="w-full"
-                  disabled={busy}
+                  disabled={busy || !targetChanged}
                   onClick={() =>
                     void run(
                       () =>
                         updateAcpWorkspace(workspace.id, {
                           target_location_id: targetLocationId || null,
-                          remote_root_path: targetLocationId && targetLocationId !== "local" ? (remoteRootPath.trim() || null) : null,
+                          remote_root_path: targetRoot,
                         }),
                       () => {
-                        toast.success("Workspace target updated");
+                        toast.success(t("workspace.targetSaved"));
                       },
                     )
                   }
                 >
-                  Save target
+                  {t("workspace.targetSave")}
                 </Button>
-                {workspace.target_location_id && (
-                  <div className="text-[11px] text-muted-foreground">
-                    Target: <span className="font-mono">{workspace.target_location_id}</span>
-                    {workspace.remote_root_path && <> · <span className="font-mono">{workspace.remote_root_path}</span></>}
-                  </div>
-                )}
               </CardContent>
             </Card>
           </section>
@@ -282,7 +312,7 @@ export function AcpWorkspacePanel(props: {
             <InspectorHeading>{t("workspace.mounts")}</InspectorHeading>
             <Card size="sm" className="gap-0 py-0">
               <CardContent className="space-y-1.5 p-2.5 text-xs">
-                {workspace.mounts.length === 0 && <p className="text-[11px] text-muted-foreground">{t("workspace.mountsEmpty")}</p>}
+                {workspace.mounts.length === 0 && !addingMount && <p className="text-[11px] text-muted-foreground">{t("workspace.mountsEmpty")}</p>}
                 {workspace.mounts.map((mount) => (
                   <div key={`${mount.alias ?? ""}:${mount.path}`} className="flex items-center gap-1.5" data-testid="acp-workspace-mount">
                     {readOnly(mount) ? <Lock aria-hidden className="size-3 shrink-0 text-muted-foreground" /> : <FolderOpen aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
@@ -335,23 +365,28 @@ export function AcpWorkspacePanel(props: {
                 ))}
                 {!props.compact && (
                   addingMount ? (
-                    <div className="space-y-1.5 rounded-md border p-2" data-testid="acp-workspace-mount-form">
-                      <div className="flex gap-1">
-                        <Button size="xs" variant={mountKind === "external" ? "secondary" : "ghost"} onClick={() => setMountKind("external")}>Directory</Button>
-                        <Button size="xs" variant={mountKind === "data_pool" ? "secondary" : "ghost"} onClick={() => setMountKind("data_pool")}>Data lake asset</Button>
+                    <div className="min-w-0 space-y-2.5" data-testid="acp-workspace-mount-form">
+                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/50 p-1" role="group" aria-label={t("workspace.mountSource")}>
+                        <Button size="xs" aria-pressed={mountKind === "external"} disabled={busy} variant={mountKind === "external" ? "secondary" : "ghost"} onClick={() => setMountKind("external")}>
+                          {t("workspace.mountDirectory")}
+                        </Button>
+                        <Button size="xs" aria-pressed={mountKind === "data_pool"} disabled={busy} variant={mountKind === "data_pool" ? "secondary" : "ghost"} onClick={() => setMountKind("data_pool")}>
+                          {t("workspace.mountDataLake")}
+                        </Button>
                       </div>
                       {mountKind === "external" ? (
                         <AcpHostPathInput
                           ariaLabel={t("workspace.mountPath")}
                           placeholder={t("workspace.mountPathPlaceholder")}
                           value={mountForm.path}
+                          disabled={busy}
                           onChange={(path) => setMountForm({ ...mountForm, path })}
                           onSelectPath={(path) => setMountForm({ ...mountForm, path })}
                         />
                       ) : (
-                        <div className="space-y-1.5">
-                          <Select items={dataAssetItems} value={poolAssetId} onValueChange={(value) => setPoolAssetId(value ?? "")}>
-                            <SelectTrigger aria-label="Pick a data lake asset…" className={selectClass}>
+                        <div className="space-y-2">
+                          <Select disabled={busy} items={dataAssetItems} value={poolAssetId} onValueChange={(value) => setPoolAssetId(value ?? "")}>
+                            <SelectTrigger aria-label={t("workspace.mountAsset")} className={selectClass}>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -360,30 +395,43 @@ export function AcpWorkspacePanel(props: {
                               ))}
                             </SelectContent>
                           </Select>
-                          <Input placeholder="version or tag (e.g. v1 / paper-v1; empty = latest)" value={poolVersion} onChange={(event) => setPoolVersion(event.target.value)} />
+                          <Input className={inputClass} disabled={busy} aria-label={t("workspace.mountVersion")} placeholder={t("workspace.mountVersionPlaceholder")} value={poolVersion} onChange={(event) => setPoolVersion(event.target.value)} />
                         </div>
                       )}
-                      <div className="flex gap-1.5">
-                        <Input aria-label={t("workspace.mountAlias")} placeholder={t("workspace.mountAliasPlaceholder")} value={mountForm.alias} onChange={(event) => setMountForm({ ...mountForm, alias: event.target.value })} />
-                        <Select
-                          items={mountAccessItems}
-                          value={mountForm.access}
-                          onValueChange={(value) => setMountForm({ ...mountForm, access: value as AcpMountAccess })}
-                        >
-                          <SelectTrigger aria-label={t("workspace.mountAccess")} className={cn(selectClass, "shrink-0")}>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {mountAccessItems.map((access) => (
-                              <SelectItem key={access.value} value={access.value}>{access.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="min-w-0 space-y-1">
+                          <span className="block text-muted-foreground">{t("workspace.mountAliasLabel")}</span>
+                          <Input className={inputClass} disabled={busy} aria-label={t("workspace.mountAlias")} placeholder={t("workspace.mountAliasPlaceholder")} value={mountForm.alias} onChange={(event) => setMountForm({ ...mountForm, alias: event.target.value })} />
+                        </label>
+                        <div className="min-w-0 space-y-1">
+                          <span className="block text-muted-foreground">{t("workspace.mountAccess")}</span>
+                          {mountKind === "external" ? (
+                            <Select
+                              disabled={busy}
+                              items={mountAccessItems}
+                              value={mountForm.access}
+                              onValueChange={(value) => { if (value) setMountForm({ ...mountForm, access: value }); }}
+                            >
+                              <SelectTrigger aria-label={t("workspace.mountAccess")} className={selectClass}>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {mountAccessItems.map((access) => (
+                                  <SelectItem key={access.value} value={access.value}>{access.label}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <div className="flex h-8 items-center gap-1.5 text-muted-foreground">
+                              <Lock aria-hidden className="size-3" />{t("workspace.access.read_only")}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <Input aria-label={t("workspace.mountDescription")} placeholder={t("workspace.mountDescriptionPlaceholder")} value={mountForm.description} onChange={(event) => setMountForm({ ...mountForm, description: event.target.value })} />
-                      <label className="flex items-center gap-1.5 text-[11px]">
-                        <Checkbox checked={mountForm.link_skills} onCheckedChange={(checked) => setMountForm({ ...mountForm, link_skills: Boolean(checked) })} />
-                        {t("workspace.linkSkills")}
+                      <Input className={inputClass} disabled={busy} aria-label={t("workspace.mountDescription")} placeholder={t("workspace.mountDescriptionPlaceholder")} value={mountForm.description} onChange={(event) => setMountForm({ ...mountForm, description: event.target.value })} />
+                      <label className="flex items-center gap-1.5 text-xs">
+                        <Checkbox disabled={busy} checked={mountForm.link_skills} onCheckedChange={(checked) => setMountForm({ ...mountForm, link_skills: Boolean(checked) })} />
+                        {t("workspace.mountLinkSkills")}
                       </label>
                       <div className="flex justify-end gap-1.5">
                         <Button size="xs" variant="ghost" disabled={busy} onClick={() => setAddingMount(false)}>{t("workspace.cancel")}</Button>
@@ -516,7 +564,7 @@ export function AcpWorkspacePanel(props: {
       )}
 
       {props.includeGit !== false && (
-        <AcpWorkspaceGit workspaceId={workspace.id} reloadKey={props.reloadKey} onGitChange={setHasGit} />
+        <AcpWorkspaceGit key={gitRevision} workspaceId={workspace.id} reloadKey={props.reloadKey} />
       )}
 
       {showSettings && <Dialog open={deleting !== null} onOpenChange={(open) => { if (!open) setDeleting(null); }}>

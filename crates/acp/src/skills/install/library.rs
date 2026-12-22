@@ -241,6 +241,7 @@ enum Planned {
 
 struct Prepared {
     operation_id: String,
+    ledger_dir: PathBuf,
     change: Change,
     staged: Option<tempfile::TempDir>,
     expected: plan::Intent,
@@ -661,6 +662,7 @@ impl SkillManagement {
             }
             Ok(Prepared {
                 operation_id,
+                ledger_dir: ctx.ledger_dir,
                 change,
                 staged,
                 expected,
@@ -676,7 +678,12 @@ impl SkillManagement {
         request: PreviewRequest,
     ) -> Result<PreviewResult> {
         validate_count(request.items.len())?;
-        let ledger = Arc::new(read_ledger(&self.ledger_dir)?);
+        // Snapshot and backup destinations are relative to the resolved ledger root.
+        let ctx = Self {
+            ledger_dir: resolved_directory(&self.ledger_dir)?,
+            ..self.clone()
+        };
+        let ledger = Arc::new(read_ledger(&ctx.ledger_dir)?);
         let mut names = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
         for item in &request.items {
@@ -693,6 +700,7 @@ impl SkillManagement {
         let mut items = Vec::new();
         let mut tasks = stream::iter(request.items)
             .map(|change| {
+                let ctx = &ctx;
                 let ledger = ledger.clone();
                 let duplicate = duplicates.contains(&change.name);
                 async move {
@@ -701,7 +709,7 @@ impl SkillManagement {
                             "Select only one source per skill name.".into(),
                         ))
                     } else {
-                        self.prepare(change.clone(), ledger).await
+                        ctx.prepare(change.clone(), ledger).await
                     };
                     (change, result)
                 }
@@ -733,7 +741,7 @@ impl SkillManagement {
     }
 
     pub(crate) async fn apply_changes(
-        self,
+        mut self,
         plans: &SkillPlans,
         request: ApplyRequest,
         launch_guard: tokio::sync::OwnedRwLockWriteGuard<()>,
@@ -747,6 +755,9 @@ impl SkillManagement {
             }
         }
         let single = request.names.len() == 1;
+        if plan.workspace.is_none() {
+            self.ledger_dir = resolved_directory(&self.ledger_dir)?;
+        }
         let guard = lock_ledger(&self.ledger_dir).await?;
         tokio::task::spawn_blocking(move || {
             let (_guard, _launch) = (guard, launch_guard);
@@ -983,6 +994,77 @@ mod tests {
         assert!(same_version(Some(&current), &current.digest, &candidate));
         candidate.executable = Some(vec!["scripts/run.sh".into()]);
         assert!(!same_version(Some(&current), &current.digest, &candidate));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn batch_install_through_a_symlinked_state_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let real_state = root.join("state");
+        let state_alias = root.join("state-alias");
+        std::fs::create_dir(&real_state).unwrap();
+        std::os::unix::fs::symlink(&real_state, &state_alias).unwrap();
+        let ctx = SkillManagement {
+            home: root.join("home"),
+            root: root.join("managed"),
+            ledger_dir: state_alias.join("skills"),
+            provider_roots: BTreeMap::new(),
+            harnesses: BTreeMap::new(),
+        };
+        let names = vec!["orbit-fit".to_owned(), "orbit-plot".to_owned()];
+        let mut items = Vec::new();
+        for name in &names {
+            let path = root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(
+                path.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Orbit analysis\n---\n"),
+            )
+            .unwrap();
+            let candidate = sources::resolve(SkillInstallSource::LocalDir { path })
+                .await
+                .unwrap()
+                .remove(0);
+            items.push(Change {
+                name: name.clone(),
+                action: Action::Install,
+                revision: None,
+                candidate: Some(candidate),
+                providers: Some(vec!["codex".into()]),
+                harness_ids: None,
+                copies: Some(true),
+                pinned: None,
+                recommended: None,
+                backup: false,
+            });
+        }
+        let plans = SkillPlans::default();
+        let preview = ctx
+            .preview_changes(&plans, PreviewRequest { items })
+            .await
+            .unwrap();
+        assert!(preview.items.iter().all(|item| item.conflicts.is_empty()));
+        let guard = Arc::new(tokio::sync::RwLock::new(())).write_owned().await;
+        let result = ctx
+            .clone()
+            .apply_changes(
+                &plans,
+                ApplyRequest {
+                    plan_id: preview.plan_id,
+                    names: names.clone(),
+                },
+                guard,
+            )
+            .await
+            .unwrap();
+        assert!(
+            result.items.iter().all(|item| item.status == "applied"),
+            "{result:?}"
+        );
+        let inventory = ctx.inventory(None).unwrap();
+        assert_eq!(inventory.len(), names.len());
+        assert!(inventory.iter().all(|item| item.issues.is_empty()));
     }
 
     #[tokio::test]

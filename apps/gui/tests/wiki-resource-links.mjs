@@ -15,6 +15,8 @@ import { existsSync } from 'node:fs';
 import { switchMode } from './wiki-cell-helpers.mjs';
 
 const NEIGHBOR_ID = '3fbf46a8-6c4e-4847-8889-a1921686f902';
+const TARGET_CELL_ID = '469dfc1d-3372-40ca-a4ed-9b26806eec19';
+const CELL_REFERENCE = `[相关卡片](wiki-cell://${TARGET_CELL_ID})`;
 const TOKEN = 'test-token-123';
 const SESSION = 'session-abc-123';
 const origin = 'http://127.0.0.1:1428';
@@ -44,7 +46,7 @@ const ENTRY = {
     '',
     `相关 [[邻居词条]]、[另一个邻居](wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1)、[旧链接](wiki://${NEIGHBOR_ID}) 和外链 [DOI](https://doi.org/10.1000/smith)。`,
     '',
-    '行内代码 `[x](bib://art-inline)` 不是链接。',
+    `参见 ${CELL_REFERENCE}。行内代码 \`${CELL_REFERENCE}\` 和 \`[x](bib://art-inline)\` 保持原样。`,
     '',
   ].join('\n'),
 };
@@ -141,6 +143,17 @@ try {
       await route.fulfill({ json: state });
       return;
     }
+    if (path === '/api/v1/acp/usage') {
+      await route.fulfill({ json: {
+        providers: {},
+        preferences: { status_bar_mode: 'off', pinned_providers: [], enabled_providers: {}, status_bar_windows: {} },
+      } });
+      return;
+    }
+    if (/^\/api\/v1\/acp\/(presets|harnesses|workspaces|sessions)$/.test(path)) {
+      await route.fulfill({ json: [] });
+      return;
+    }
     if (path.endsWith('/events')) {
       // Keep the SSE stream pending forever: a finite body closes the
       // stream, and the app's reconnect cycle unmounts the workbench
@@ -157,6 +170,13 @@ try {
     const url = new URL(request.url());
     const path = url.pathname;
     const title = url.searchParams.get('title');
+    if (path === `/api/v1/wiki/cells/${TARGET_CELL_ID}` && request.method() === 'GET') {
+      await route.fulfill({ json: {
+        id: TARGET_CELL_ID, kind: 'md', title: '目标卡片', body: '目标卡片正文',
+        markdown: '目标卡片正文', references: [],
+      } });
+      return;
+    }
     if (path === '/api/v1/wiki/entries' && request.method() === 'GET') {
       if (title === '邻居词条') {
         await route.fulfill({ json: { entries: [NEIGHBOR] } });
@@ -277,6 +297,7 @@ try {
     '[第 3 页](bib://art-smith2024a-k3x9?page=3)',
     '[另一个邻居](wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1)',
     `[旧链接](wiki://${NEIGHBOR_ID})`,
+    CELL_REFERENCE,
   ];
   const inApp = async () => {
     const url = page.url();
@@ -297,6 +318,7 @@ try {
     ['md-resourcelink--bib', 'bib://art-smith2024a-k3x9?page=3', '第 3 页'],
     ['md-resourcelink--wiki', 'wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1', '另一个邻居'],
     ['md-resourcelink--wiki', `wiki://${NEIGHBOR_ID}`, '旧链接'],
+    ['md-resourcelink--wiki-cell', `wiki-cell://${TARGET_CELL_ID}`, '相关卡片'],
   ], 'resource links keep scheme, id and query through sanitizing, and are tagged');
   assert.equal(await wiki.locator('.md code a, .md code .md-resourcelink').count(), 0, 'inline code stays literal');
   const style = await wiki.locator('a.md-resourcelink--bib').first().evaluate((node) => {
@@ -314,6 +336,14 @@ try {
     await wikiTab().click();
     await wiki.locator('.md a.md-resourcelink--bib').first().waitFor();
   };
+
+  await wiki.getByRole('link', { name: '相关卡片', exact: true }).click();
+  await page.getByRole('tab', { name: '目标卡片', exact: true }).waitFor();
+  await visibleText('目标卡片正文').waitFor();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: '复制 Markdown 引用' }).click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `[目标卡片](wiki-cell://${TARGET_CELL_ID})`);
+  await backToWiki();
 
   // ── 阅读模式: wiki:// → entry ──
   await wiki.getByRole('link', { name: '另一个邻居' }).click();
@@ -385,6 +415,7 @@ try {
     ['wiki://%E9%82%BB%E5%B1%85%E8%AF%8D%E6%9D%A1', true],
     [`wiki://${NEIGHBOR_ID}`, true],
     ['https://doi.org/10.1000/smith', false],
+    [`wiki-cell://${TARGET_CELL_ID}`, true],
   ], 'editor keeps every resource link in its source and marks only those as openable');
   assert.equal(await editorBody.locator('code [data-type="a"], code a[href^="bib://"]').count(), 0, 'inline code stays literal in the editor');
   assert.equal(await editorSourceLinks.first().getAttribute('title'), '打开文献 · Ctrl/Cmd+点击打开');
@@ -403,6 +434,10 @@ try {
   assert.equal(recordLoads(), loadsBeforePlain + 1, 'Ctrl+click opens the record');
   await wikiTab().click();
 
+  const cellLink = editorSourceLinks.filter({ hasText: '相关卡片' });
+  await cellLink.locator('.cm-md-link-text').click({ modifiers: ['Control'] });
+  await visibleText('目标卡片正文').waitFor();
+  await wikiTab().click();
 
   // The Markdown behind the anchors keeps every link.
   const source = await cellDraft(page, 'entry-1');

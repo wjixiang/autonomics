@@ -215,6 +215,7 @@ export function AcpInspector(props: {
       return (
         <ScrollArea className="min-h-0 flex-1" contentClassName="space-y-4 p-3">
           <AcpWorkspacePanel
+            key={inspectedWorkspace.id}
             workspace={inspectedWorkspace}
             reloadKey={workspaceState.filesRevision[inspectedWorkspace.id] ?? 0}
             onNewSession={props.onNewSession}

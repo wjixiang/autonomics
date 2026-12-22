@@ -4,6 +4,9 @@ use plan::{Entry, Intent};
 /// A single item is committed by writing its ledger record and receipt together.
 /// A retry of that plan item must not repeat a rollback, return, or uninstall.
 pub(super) fn apply(ctx: &SkillManagement, item: &Prepared) -> Result<&'static str> {
+    if ctx.ledger_dir != item.ledger_dir {
+        return Err(stale());
+    }
     let mut ledger = read_ledger(&ctx.ledger_dir)?;
     let change = &item.change;
     let name = &change.name;

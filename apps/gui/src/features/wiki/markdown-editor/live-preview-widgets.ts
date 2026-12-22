@@ -461,6 +461,8 @@ export class LinkWidget extends WidgetType {
       span.className = "cm-md-link md-resourcelink-source";
       if (/^bib:/i.test(resource)) {
         span.title = "打开文献 · Ctrl/Cmd+点击打开";
+      } else if (/^wiki-cell:/i.test(resource)) {
+        span.title = i18n.t("wiki:cellLibrary.openReferenceShortcut");
       }
     } else {
       span.className = "cm-md-link";

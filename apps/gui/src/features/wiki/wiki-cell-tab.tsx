@@ -150,11 +150,24 @@ export function WikiCellTab({ id, onTitle }: { id: string; onTitle: (title: stri
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-medium">{t("cellLibrary.body")}</h2>
-            {!draft && (
-              <Button type="button" size="sm" variant="outline" onClick={startEdit}>
-                {t("cellLibrary.editBody")}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={async () => {
+                const label = displayTitle.replace(/\s+/g, " ").replace(/[\\[\]*_`<>|&]/g, "\\$&");
+                try {
+                  await navigator.clipboard.writeText(`[${label}](wiki-cell://${encodeURIComponent(cell.id)})`);
+                  toast.success(t("cellLibrary.referenceCopied"));
+                } catch {
+                  toast.error(t("cellLibrary.referenceCopyFailed"));
+                }
+              }}>
+                {t("cellLibrary.copyReference")}
               </Button>
-            )}
+              {!draft && (
+                <Button type="button" size="sm" variant="outline" onClick={startEdit}>
+                  {t("cellLibrary.editBody")}
+                </Button>
+              )}
+            </div>
           </div>
           {needsAttachmentEntry ? (
             <form className="space-y-2" onSubmit={async (event) => {
