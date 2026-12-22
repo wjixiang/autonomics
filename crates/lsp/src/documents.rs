@@ -4,7 +4,7 @@ use async_lsp::lsp_types::{Position, Range, Url};
 use local_fs::workspace::WorkspaceFiles;
 use sha2::{Digest, Sha256};
 
-use crate::{Definition, LspError};
+use crate::{Definition, LspError, SourceRange};
 
 const TEXT_LIMIT: u64 = 1024 * 1024;
 
@@ -49,6 +49,12 @@ impl DocumentPath {
         let absolute = tokio::fs::canonicalize(path)
             .await
             .map_err(|_| LspError::InvalidPath)?;
+        if !tokio::fs::metadata(&absolute)
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
+        {
+            return Err(LspError::InvalidPath);
+        }
         let relative = absolute
             .strip_prefix(files.store().root())
             .map_err(|_| LspError::InvalidPath)?;
@@ -74,6 +80,7 @@ pub(crate) struct Document {
     pub path: DocumentPath,
     pub text: std::sync::Arc<str>,
     pub revision: String,
+    pub draft: bool,
 }
 
 impl Document {
@@ -93,13 +100,20 @@ impl Document {
             return Err(LspError::InvalidText);
         }
         let text = std::str::from_utf8(&bytes).map_err(|_| LspError::InvalidText)?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        Self::from_text(path, text.strip_prefix('\u{feff}').unwrap_or(text), false)
+    }
+
+    pub fn from_text(path: DocumentPath, text: &str, draft: bool) -> Result<Self, LspError> {
+        if text.len() as u64 > TEXT_LIMIT || text.contains('\0') {
+            return Err(LspError::InvalidText);
+        }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let revision = format!("{:x}", Sha256::digest(text.as_bytes()));
         Ok(Self {
             path,
             text: text.into(),
             revision,
+            draft,
         })
     }
 
@@ -119,6 +133,19 @@ impl Document {
     }
 
     pub fn definition(&self, files: &WorkspaceFiles, range: Range) -> Option<Definition> {
+        let range = self.range(range)?;
+        Some(Definition {
+            path: self.path.relative.clone(),
+            line: range.line,
+            column: range.column,
+            end_line: range.end_line,
+            end_column: range.end_column,
+            revision: self.revision.clone(),
+            writable: files.check_writable(&self.path.relative).is_ok(),
+        })
+    }
+
+    pub fn range(&self, range: Range) -> Option<SourceRange> {
         let Range { start, end } = range;
         if (end.line, end.character) < (start.line, start.character)
             || !self.has_position(start.line, start.character)
@@ -126,14 +153,11 @@ impl Document {
         {
             return None;
         }
-        Some(Definition {
-            path: self.path.relative.clone(),
+        Some(SourceRange {
             line: start.line + 1,
             column: start.character + 1,
             end_line: end.line + 1,
             end_column: end.character + 1,
-            revision: self.revision.clone(),
-            writable: files.check_writable(&self.path.relative).is_ok(),
         })
     }
 
@@ -152,6 +176,25 @@ impl Document {
     }
 }
 
+pub(crate) async fn read_target(
+    files: &WorkspaceFiles,
+    uri: &Url,
+    source: &Document,
+    overlays: &[Document],
+) -> Result<Document, LspError> {
+    let path = DocumentPath::from_uri(files, uri).await?;
+    if path.absolute == source.path.absolute {
+        return Ok(source.clone());
+    }
+    if let Some(document) = overlays
+        .iter()
+        .find(|doc| doc.path.absolute == path.absolute)
+    {
+        return Ok(document.clone());
+    }
+    Document::read(files, path).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +210,9 @@ mod tests {
         assert_eq!(&*source.text, "中😀x\n");
         assert_eq!(source.position(1, 4).unwrap(), Position::new(0, 3));
         assert_eq!(source.position(2, 1).unwrap(), Position::new(1, 0));
+        let draft = Document::from_text(source.path.clone(), "\u{feff}中😀x\n", true).unwrap();
+        assert_eq!(&*draft.text, "\u{feff}中😀x\n");
+        assert_eq!(draft.position(1, 5).unwrap(), Position::new(0, 4));
         assert!(matches!(
             source.position(1, 3),
             Err(LspError::InvalidPosition)

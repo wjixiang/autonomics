@@ -205,6 +205,8 @@
     "highlightColor": "Highlight color",
     "colorName": "Color {{color}}",
     "copyHighlighted": "Copy highlighted text",
+    "editAnnotation": "Edit annotation",
+    "contextMenuAria": "Annotation actions",
     "deleteAnnotation": "Delete annotation",
     "couldNotSave": "Could not save. ",
     "couldNotCopy": "Could not copy text",

@@ -26,6 +26,7 @@ import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
 import { openAcpWorkspaceFile, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 import { useAcpWorkspaces } from "./acp-workspace-store";
+import type { DiagnosticStatus } from "@/features/lsp";
 
 const loadMonacoTextEditor = () => import("@/components/editor/monaco-text-editor");
 const MonacoTextEditor = lazy(() => loadMonacoTextEditor().then(module => ({ default: module.MonacoTextEditor })));
@@ -48,12 +49,15 @@ function editableText(bytes: Uint8Array) {
   }
 }
 
-export function AcpWorkspaceFile({ workspaceId, path, writable, position, sourceEditorId, onCloseStateChange, onSelectionChange, pdfReaderRef, onPdfClose }: AcpWorkspaceFileSpec & {
+type CodeSelection = { code_view: "saved" | "draft"; expected_revision?: string };
+
+export function AcpWorkspaceFile({ workspaceId, path, writable, position, sourceEditorId, visible = true, onCloseStateChange, onSelectionChange, pdfReaderRef, onPdfClose }: AcpWorkspaceFileSpec & {
   sourceEditorId?: string;
+  visible?: boolean;
   pdfReaderRef: RefObject<PdfReaderHandle | null>;
   onPdfClose: () => void;
   onCloseStateChange: (dirty: boolean, saving: boolean) => void;
-  onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[]) => void;
+  onSelectionChange: (text: string, lines?: string, ranges?: readonly SourceRange[], code?: CodeSelection) => void;
 }) {
   const { t } = useTranslation("acp");
   const workspace = useAcpWorkspaces().workspaces?.find((item) => item.id === workspaceId);
@@ -118,6 +122,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
   }), [workspaceId, path]);
   const [original, setOriginal] = useState("");
   const [savedText, setSavedText] = useState("");
+  const [diagnostics, setDiagnostics] = useState<{ text: string; status: DiagnosticStatus } | null>(null);
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
   const updateDraft = (value: string) => {
@@ -131,6 +136,15 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     ? editableText(loaded.bytes)
     : null, [showEditor, loaded]);
   const dirty = Boolean(content && savedText !== draft);
+  const codeSelection = (): CodeSelection | undefined => {
+    if (!loaded?.supportsDefinition) return;
+    if (draftRef.current !== savedText) return { code_view: "draft" };
+    return {
+      code_view: "saved",
+      expected_revision: diagnostics?.text === savedText && diagnostics.status.source !== "draft"
+        ? diagnostics.status.revision : undefined,
+    };
+  };
   const [imageDirty, setImageDirty] = useState(false);
   const imageDirtyRef = useRef(false);
   const handleImageCloseState = useCallback((isDirty: boolean) => {
@@ -204,11 +218,22 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
 
   const loading = <div className="grid flex-1 place-items-center" role="status" aria-label={t("workspace.loading")}><Loader2 className="size-5 animate-spin" /></div>;
   const fallback = <p className="p-4 text-muted-foreground">{t("workspace.noPreview")}</p>;
+  const diagnosticStatus = lspEnabled && diagnostics?.text === savedText &&
+    (!dirty || diagnostics.status.source === "draft") ? diagnostics.status : null;
+  const diagnosticLabel = diagnosticStatus?.state === "pending" ? t("workspace.lspDiagnosticsPending")
+    : diagnosticStatus?.state === "unavailable" ? t("workspace.lspUnavailable")
+    : diagnosticStatus?.state === "ready" ? t("workspace.lspDiagnosticsCount", { count: diagnosticStatus.count ?? 0 })
+    : "";
   const renderHeader = (controls?: ReactNode) => (
     <header className="tab-header flex items-center justify-between gap-2 border-b px-4">
       <h2 className={`truncate font-mono text-sm ${controls ? "min-w-20 flex-1" : "min-w-0"}`} title={path}>{path}</h2>
       {controls}
       <div className="flex shrink-0 items-center gap-2">
+        {diagnosticLabel && (
+          <span data-testid="workspace-diagnostics-status" role="status" className="text-xs text-muted-foreground" title={diagnosticStatus?.error}>
+            {diagnosticLabel}{diagnosticStatus?.source === "draft" && ` · ${t("workspace.lspDraft")}`}{diagnosticStatus?.version === "unversioned" && ` · ${t("workspace.lspUnversioned")}`}
+          </span>
+        )}
         {dirty && <span role="status" className="text-xs text-muted-foreground">{t("workspace.fileUnsaved")}</span>}
         {showEditor && writable && content && (
           <Button variant="ghost" size="icon-sm" aria-label={t("workspace.saveFile")} title={t("workspace.saveFile")} disabled={!dirty || saving} onClick={() => void save()}>
@@ -252,16 +277,23 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
             readOnly={!writable}
             onChange={updateDraft}
             onSave={() => void save()}
-            onSelectionChange={onSelectionChange}
-            definitions={lspEnabled && loaded.supportsDefinition ? {
+            onSelectionChange={(text, lines, ranges) => onSelectionChange(text, lines, ranges, codeSelection())}
+            languageService={lspEnabled && loaded.supportsDefinition ? {
               workspaceId,
               path,
-              isSaved: (text) => !savingRef.current && text === savedText && text === draftRef.current,
+              savedText,
+              saving,
+              visible,
+              preview: async (path, signal) => {
+                const result = await fetchAcpWorkspaceFileBytes(workspaceId, path, ACP_PREVIEW_TEXT_LIMIT, signal);
+                return result.tooLarge ? undefined : editableText(result.bytes)?.text;
+              },
               open: (path, writable, position) => openAcpWorkspaceFile({ workspaceId, path, writable, position }, sourceEditorId),
+              onDiagnostics: (status) => setDiagnostics(status ? { text: savedText, status } : null),
             } : undefined}
             selectionSource={() => {
               const current = acpFileLocation(workspaceId, path);
-              return { title: path.split("/").at(-1) ?? path, source: current.uri, location: current };
+              return { title: path.split("/").at(-1) ?? path, source: current.uri, location: { ...current, ...codeSelection() } };
             }}
           />
         </Suspense>

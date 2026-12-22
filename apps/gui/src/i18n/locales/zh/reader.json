@@ -203,6 +203,8 @@
     "highlightColor": "高亮颜色",
     "colorName": "颜色：{{color}}",
     "copyHighlighted": "复制高亮文本",
+    "editAnnotation": "编辑批注",
+    "contextMenuAria": "批注操作",
     "deleteAnnotation": "删除批注",
     "couldNotSave": "无法保存。",
     "couldNotCopy": "无法复制文本",

@@ -932,6 +932,61 @@
 .reader-annotation-colors button:hover { background: var(--annotation-color); outline: 2px solid var(--ring); }
 .reader-annotation-save-status { color: var(--muted-foreground); font-size: 10px; padding: 0 8px; }
 .reader-annotation-save-status:not(:empty) { padding: 4px 8px; border-top: 1px solid var(--border); }
+.reader-annotation-context-menu[hidden] { display: none; }
+.reader-annotation-context-menu {
+  position: fixed;
+  z-index: 190;
+  min-width: 156px;
+  padding: 5px;
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.reader-annotation-context-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+.reader-annotation-context-menu > button:hover,
+.reader-annotation-context-menu > button:focus-visible {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.reader-annotation-context-menu > button svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.reader-annotation-context-menu > button.destructive {
+  color: var(--destructive);
+}
+.reader-annotation-context-menu > button.destructive:hover,
+.reader-annotation-context-menu > button.destructive:focus-visible {
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+.reader-annotation-context-separator {
+  height: 1px;
+  margin: 4px -5px;
+  background: var(--border);
+}
 .reader-annotation-save-status button { color: var(--primary); padding: 0 4px; }
 .reader-sidebar-pane .reader-annotation-list-item[aria-pressed=true] {
   background: color-mix(in oklch, var(--primary) 16%, var(--accent));

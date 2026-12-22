@@ -65,6 +65,16 @@ const probedCommands = [
     builtin: false,
   },
   {
+    name: 'rename',
+    kind: 'command',
+    source: 'reported',
+    invoke_prefix: '/',
+    invoke_name: 'rename',
+    description: 'Rename the current session.',
+    input_hint: 'new name',
+    builtin: false,
+  },
+  {
     name: 'codex-skill',
     kind: 'skill',
     source: 'reported',
@@ -286,9 +296,17 @@ try {
   assert.equal(stats.acpPrompts.length, 3);
   assert.equal(stats.acpPrompts[2].text, '$codex-skill 检查公式');
 
-  // `/rename <title>` is a local ACP session command: PATCH the title and do
-  // not forward the command text to the external harness as a prompt.
-  await acpComposer.fill('/rename Renamed ACP chat');
+  // `/rename <title>` is a local ACP session command even when the harness
+  // (like Codex) advertises its own `rename` command: the picker shows a single
+  // `/rename` entry, and submitting PATCHes the title without sending a prompt
+  // to the external harness — including while the session is stopped or running.
+  await acpComposer.pressSequentially('/ren');
+  await acpMenu.waitFor({ state: 'visible' });
+  assert.equal(await acpMenu.locator('[role="option"]').count(), 1, 'harness rename must not duplicate local /rename');
+  await acpMenu.locator('[data-slash-option="/rename"]').click();
+  await acpMenu.waitFor({ state: 'detached' });
+  assert.equal(await acpComposer.getAttribute('data-composer-value'), '/rename ');
+  await acpComposer.pressSequentially('Renamed ACP chat');
   await acpComposer.press('Control+Enter');
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
@@ -296,6 +314,29 @@ try {
   assert.deepEqual(stats.acpRenames, [{ title: 'Renamed ACP chat' }]);
   assert.equal(stats.acpPrompts.length, 3, '/rename must not be sent to the harness');
   await acpPane.getByText('Renamed ACP chat', { exact: true }).first().waitFor({ state: 'visible' });
+
+  // `/rename` also works independently while the session is stopped or running.
+  for (const { live, status, title } of [
+    { live: false, status: 'stopped', title: 'Renamed while stopped' },
+    { live: true, status: 'running', title: 'Renamed while running' },
+  ]) {
+    await page.evaluate(async (detail) => {
+      const { cacheAcpSessionDetail } = await import('/src/features/acp/acp-store.ts');
+      cacheAcpSessionDetail(detail);
+    }, { ...acpSession, live, status });
+    await acpComposer.fill(`/rename ${title}`);
+    await acpPane.getByRole('button', { name: '发送', exact: true }).click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
+    );
+    await acpPane.getByText(title, { exact: true }).first().waitFor({ state: 'visible' });
+  }
+  assert.deepEqual(stats.acpRenames, [
+    { title: 'Renamed ACP chat' },
+    { title: 'Renamed while stopped' },
+    { title: 'Renamed while running' },
+  ]);
+  assert.equal(stats.acpPrompts.length, 3, 'independent /rename must never send a harness prompt');
 
   // Side questions use their own endpoint even while the main turn is active or stopped.
   for (const { live, status } of [{ live: true, status: 'running' }, { live: false, status: 'stopped' }]) {

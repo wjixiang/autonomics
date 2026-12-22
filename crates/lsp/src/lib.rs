@@ -1,19 +1,23 @@
-//! The shared, saved-file LSP client behind workbench and ACP queries.
+//! The workspace LSP client behind workbench and ACP queries.
 
+mod diagnostics;
 mod documents;
+mod locations;
+mod query;
 mod session;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use local_fs::workspace::WorkspaceFiles;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use documents::{Document, DocumentPath};
-use session::Session;
+pub use query::*;
+use session::{RawResult, Session};
 
 const DEFINITION_LIMIT: usize = 20;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -28,6 +32,22 @@ pub struct DefinitionQuery {
     /// One-based UTF-16 column.
     pub column: u32,
     pub expected_revision: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct DraftView {
+    pub id: String,
+    pub documents: Vec<DraftDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct DraftDocument {
+    pub path: String,
+    pub text: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,7 +79,9 @@ pub enum LspError {
     InvalidPath,
     #[error("The source must be a UTF-8 text file no larger than 1 MiB.")]
     InvalidText,
-    #[error("Line and column must address the saved file in one-based UTF-16 coordinates.")]
+    #[error("The draft view is invalid or exceeds its document limits.")]
+    InvalidDraft,
+    #[error("Line and column must address the source in one-based UTF-16 coordinates.")]
     InvalidPosition,
     #[error("No language server is configured for this file.")]
     UnsupportedLanguage,
@@ -69,13 +91,13 @@ pub enum LspError {
     ServerMissing(String),
     #[error("The language server could not start or has disconnected.")]
     ServerUnavailable,
-    #[error("The server does not provide UTF-16 go-to-definition support.")]
+    #[error("The language server does not support this query.")]
     UnsupportedCapability,
     #[error("The language server is still loading this project. Try again shortly.")]
     Indexing,
     #[error("The language server request timed out.")]
     Timeout,
-    #[error("The language server could not resolve the definition.")]
+    #[error("The language server could not complete this query.")]
     QueryFailed,
     #[error("The saved file changed. Reload the file and retry the query.")]
     StaleRevision,
@@ -88,6 +110,7 @@ impl LspError {
         match self {
             Self::InvalidPath => "invalid_path",
             Self::InvalidText => "invalid_text",
+            Self::InvalidDraft => "invalid_draft",
             Self::InvalidPosition => "invalid_position",
             Self::UnsupportedLanguage | Self::UnsupportedCapability => "unsupported",
             Self::ProjectNotFound => "project_not_found",
@@ -120,18 +143,26 @@ struct ServerConfig {
     configuration: serde_json::Value,
 }
 
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct SessionKey {
     workspace_id: String,
     root: PathBuf,
     server_id: String,
+    view: Option<String>,
 }
 
-/// One instance is shared by the two Gateway entry points. Each session
-/// receives only files read from disk through the same workspace scope.
+#[derive(Default)]
+struct Sessions {
+    live: HashMap<SessionKey, Session>,
+    starts: HashMap<SessionKey, Vec<Instant>>,
+    workspaces: HashMap<String, CancellationToken>,
+}
+
+/// The Agent shares saved sessions with clean editor windows. Each draft
+/// view has its own process and receives a complete overlay with each query.
 pub struct LspService {
     catalog: Catalog,
-    sessions: Mutex<HashMap<SessionKey, Session>>,
+    sessions: Mutex<Sessions>,
     shutdown: CancellationToken,
 }
 
@@ -152,7 +183,14 @@ impl LspService {
 
     /// Release a workspace's active projects after it is disabled or removed.
     pub fn stop_workspace(&self, workspace_id: &str) {
-        self.sessions.lock().unwrap().retain(|key, session| {
+        let mut sessions = self.sessions.lock().unwrap();
+        if let Some(scope) = sessions.workspaces.remove(workspace_id) {
+            scope.cancel();
+        }
+        sessions
+            .starts
+            .retain(|key, _| key.workspace_id != workspace_id);
+        sessions.live.retain(|key, session| {
             if key.workspace_id != workspace_id {
                 return true;
             }
@@ -163,7 +201,7 @@ impl LspService {
 
     pub async fn shutdown(&self) {
         self.shutdown.cancel();
-        let sessions = std::mem::take(&mut *self.sessions.lock().unwrap());
+        let sessions = std::mem::take(&mut self.sessions.lock().unwrap().live);
         futures::future::join_all(sessions.values().map(Session::wait)).await;
     }
 
@@ -187,95 +225,299 @@ impl LspService {
         files: &WorkspaceFiles,
         query: DefinitionQuery,
     ) -> Result<DefinitionResult, LspError> {
-        if self.shutdown.is_cancelled() {
+        let QueryResult::Locations(mut result) = self
+            .query(
+                workspace_id,
+                files,
+                FileQuery {
+                    path: query.path,
+                    expected_revision: query.expected_revision,
+                },
+                Query::Definition(Cursor {
+                    line: query.line,
+                    column: query.column,
+                }),
+            )
+            .await?
+        else {
+            unreachable!("definition returns locations")
+        };
+        result.truncated = result.items.len() > DEFINITION_LIMIT;
+        result.items.truncate(DEFINITION_LIMIT);
+        Ok(result)
+    }
+
+    pub async fn status(
+        &self,
+        workspace_id: &str,
+        files: &WorkspaceFiles,
+        path: &str,
+    ) -> Result<ServerStatus, LspError> {
+        let (_, server, key) = self.resolve_project(workspace_id, files, path).await?;
+        let session = self
+            .sessions
+            .lock()
+            .unwrap()
+            .live
+            .get(&key)
+            .filter(|session| !session.is_closed())
+            .cloned();
+        let installed = session.is_some() || program(server).is_some();
+        let capabilities = session.as_ref().and_then(Session::capabilities).cloned();
+        let state = match session {
+            Some(_) if capabilities.is_none() => "starting",
+            Some(session) if session.is_busy() => "indexing",
+            Some(_) => "ready",
+            None if installed => "not_started",
+            None => "server_missing",
+        };
+        Ok(ServerStatus {
+            state,
+            language: server.language.clone(),
+            server: server.id.clone(),
+            installed,
+            capabilities,
+        })
+    }
+
+    /// Capture before verifying workspace access. Revocation cancels even
+    /// requests that are still resolving project files.
+    pub fn workspace_scope(&self, workspace_id: &str) -> CancellationToken {
+        self.sessions
+            .lock()
+            .unwrap()
+            .workspaces
+            .entry(workspace_id.to_owned())
+            .or_insert_with(|| self.shutdown.child_token())
+            .clone()
+    }
+
+    pub async fn query(
+        &self,
+        workspace_id: &str,
+        files: &WorkspaceFiles,
+        file: FileQuery,
+        operation: Query,
+    ) -> Result<QueryResult, LspError> {
+        let scope = self.workspace_scope(workspace_id);
+        self.query_editor(workspace_id, files, file, operation, None, &scope)
+            .await
+    }
+
+    pub async fn query_editor(
+        &self,
+        workspace_id: &str,
+        files: &WorkspaceFiles,
+        file: FileQuery,
+        operation: Query,
+        draft: Option<DraftView>,
+        scope: &CancellationToken,
+    ) -> Result<QueryResult, LspError> {
+        if self.shutdown.is_cancelled() || scope.is_cancelled() {
             return Err(LspError::Cancelled);
         }
-        let path = DocumentPath::resolve(files, &query.path).await?;
-        let server = self
-            .server_for_path(&path.absolute)
-            .ok_or(LspError::UnsupportedLanguage)?;
-        let project_root =
-            project_root(files.store().root(), &path.absolute, &server.roots).await?;
-        let document = Document::read(files, path).await?;
-        if query
+        let (path, server, mut key) = self
+            .resolve_project(workspace_id, files, &file.path)
+            .await?;
+        let overlays = if let Some(draft) = draft {
+            let overlays = self.overlays(files, &key, &draft).await?;
+            if !overlays.is_empty() {
+                key.view = Some(draft.id);
+            }
+            overlays
+        } else {
+            Vec::new()
+        };
+        let document = match overlays.iter().find(|doc| doc.path.uri == path.uri) {
+            Some(document) => document.clone(),
+            None => Document::read(files, path).await?,
+        };
+        if file
             .expected_revision
             .is_some_and(|revision| revision != document.revision)
         {
             return Err(LspError::StaleRevision);
         }
-        let position = document.position(query.line, query.column)?;
-        let session = self.session(workspace_id, project_root, server)?;
-        let locations = session.definition(&document, position).await?;
-        let mut result = DefinitionResult {
-            state: "ready",
-            source: "saved",
-            revision: document.revision.clone(),
-            items: Vec::new(),
-            truncated: false,
-            outside_workspace: false,
-        };
-        let mut seen = std::collections::HashSet::new();
-        for (uri, range) in locations {
-            let Ok(path) = DocumentPath::from_uri(files, &uri).await else {
-                result.outside_workspace = true;
-                continue;
-            };
-            if !seen.insert((path.absolute.clone(), range)) {
-                continue;
-            }
-            if result.items.len() == DEFINITION_LIMIT {
-                result.truncated = true;
-                break;
-            }
-            if let Ok(target) = Document::read(files, path).await
-                && let Some(definition) = target.definition(files, range)
-            {
-                result.items.push(definition);
-            }
+        let position = operation.position(&document)?;
+        let sort_locations = matches!(operation, Query::References(..));
+        let mut session = self.session(&key, server, files, scope)?;
+        let overlays = std::sync::Arc::<[Document]>::from(overlays);
+        let mut response = session
+            .query(&document, &overlays, operation.clone(), position)
+            .await;
+        if matches!(response, Err(LspError::ServerUnavailable)) && session.is_closed() {
+            session = self.session(&key, server, files, scope)?;
+            response = session
+                .query(&document, &overlays, operation, position)
+                .await;
         }
-        if !document.is_current(files).await {
+        let response = response?;
+        let mut result = match response {
+            RawResult::Locations(items) => QueryResult::Locations(
+                locations::locations(files, &document, items, sort_locations, &overlays).await,
+            ),
+            RawResult::Hover(hover) => QueryResult::Hover(query::hover_result(&document, hover)),
+            RawResult::Symbols(symbols) => {
+                QueryResult::Symbols(locations::document_symbols(files, &document, symbols).await)
+            }
+            RawResult::SearchSymbols(symbols) => {
+                QueryResult::Symbols(locations::workspace_symbols(files, &document, symbols).await)
+            }
+            RawResult::Diagnostics(report) => QueryResult::Diagnostics(
+                diagnostics::result(
+                    files,
+                    &document,
+                    session
+                        .capabilities()
+                        .cloned()
+                        .expect("initialized session"),
+                    report,
+                    &overlays,
+                )
+                .await,
+            ),
+            RawResult::Completion(items) => {
+                QueryResult::Completion(query::completion_result(&document, items))
+            }
+        };
+        if !DocumentPath::resolve(files, &file.path)
+            .await
+            .is_ok_and(|path| path.uri == document.path.uri)
+            || (!document.draft && !document.is_current(files).await)
+        {
             return Err(LspError::StaleRevision);
         }
         if session.was_stopped() {
             return Err(LspError::Cancelled);
         }
+        if session.is_closed() {
+            return Err(LspError::ServerUnavailable);
+        }
+        if key.view.is_some() {
+            match &mut result {
+                QueryResult::Locations(result) => result.source = "draft",
+                QueryResult::Hover(result) => result.source = "draft",
+                QueryResult::Diagnostics(result) => result.source = "draft",
+                QueryResult::Symbols(result) => result.source = "draft",
+                QueryResult::Completion(_) => {}
+            }
+        }
         Ok(result)
     }
 
-    fn session(
+    async fn overlays(
+        &self,
+        files: &WorkspaceFiles,
+        key: &SessionKey,
+        draft: &DraftView,
+    ) -> Result<Vec<Document>, LspError> {
+        if draft.id.len() != 32
+            || !draft.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || draft.documents.len() > 16
+            || draft
+                .documents
+                .iter()
+                .map(|doc| doc.text.len())
+                .sum::<usize>()
+                > 1024 * 1024
+        {
+            return Err(LspError::InvalidDraft);
+        }
+        let mut overlays: Vec<Document> = Vec::new();
+        for entry in &draft.documents {
+            let (path, _, project) = match self
+                .resolve_project(&key.workspace_id, files, &entry.path)
+                .await
+            {
+                Ok(project) => project,
+                Err(LspError::UnsupportedLanguage | LspError::ProjectNotFound) => continue,
+                Err(error) => return Err(error),
+            };
+            if &project != key {
+                continue;
+            }
+            if overlays.iter().any(|doc| doc.path.uri == path.uri) {
+                return Err(LspError::InvalidDraft);
+            }
+            overlays.push(Document::from_text(path, &entry.text, true)?);
+        }
+        Ok(overlays)
+    }
+
+    async fn resolve_project(
         &self,
         workspace_id: &str,
-        root: PathBuf,
-        server: &ServerConfig,
-    ) -> Result<Session, LspError> {
-        let mut sessions = self.sessions.lock().unwrap();
-        if self.shutdown.is_cancelled() {
-            return Err(LspError::Cancelled);
-        }
-        sessions.retain(|_, session| !session.is_closed());
+        files: &WorkspaceFiles,
+        relative: &str,
+    ) -> Result<(DocumentPath, &ServerConfig, SessionKey), LspError> {
+        let path = DocumentPath::resolve(files, relative).await?;
+        let server = self
+            .server_for_path(&path.absolute)
+            .ok_or(LspError::UnsupportedLanguage)?;
+        let root = project_root(files.store().root(), &path.absolute, &server.roots).await?;
         let key = SessionKey {
             workspace_id: workspace_id.to_owned(),
             server_id: server.id.clone(),
             root,
+            view: None,
         };
-        if let Some(session) = sessions.get(&key) {
+        Ok((path, server, key))
+    }
+
+    fn session(
+        &self,
+        key: &SessionKey,
+        server: &ServerConfig,
+        files: &WorkspaceFiles,
+        scope: &CancellationToken,
+    ) -> Result<Session, LspError> {
+        let mut sessions = self.sessions.lock().unwrap();
+        if self.shutdown.is_cancelled() || scope.is_cancelled() {
+            return Err(LspError::Cancelled);
+        }
+        sessions.live.retain(|_, session| !session.is_closed());
+        if let Some(session) = sessions.live.get(key) {
             return Ok(session.clone());
         }
-        // Resolve against Gateway's absolute PATH entries before setting the
-        // child's current directory to the project. Preserve rustup's argv[0].
-        let program = which::which_all_global(&server.command)
-            .ok()
-            .and_then(|mut candidates| candidates.find(|path| path.is_absolute()))
-            .ok_or_else(|| LspError::ServerMissing(server.id.clone()))?;
+        let private = key.view.is_some();
+        if private
+            && sessions
+                .live
+                .keys()
+                .filter(|key| key.view.is_some())
+                .count()
+                >= 32
+        {
+            return Err(LspError::ServerUnavailable);
+        }
+        let program = program(server).ok_or_else(|| LspError::ServerMissing(server.id.clone()))?;
+        sessions.starts.retain(|_, times| {
+            times.retain(|time| time.elapsed() < Duration::from_secs(30));
+            !times.is_empty()
+        });
+        let starts = sessions.starts.entry(key.clone()).or_default();
+        if starts.len() >= 3 {
+            return Err(LspError::ServerUnavailable);
+        }
+        starts.push(Instant::now());
         let session = Session::spawn(
             &key.root,
             &program,
             server.clone(),
-            self.shutdown.child_token(),
+            files.clone(),
+            scope.child_token(),
+            private,
         )?;
-        sessions.insert(key, session.clone());
+        sessions.live.insert(key.clone(), session.clone());
         Ok(session)
     }
+}
+
+// Resolve against the Gateway PATH before setting the child's directory.
+fn program(server: &ServerConfig) -> Option<PathBuf> {
+    which::which_all_global(&server.command)
+        .ok()?
+        .find(|path| path.is_absolute())
 }
 
 async fn project_root(root: &Path, file: &Path, markers: &[String]) -> Result<PathBuf, LspError> {

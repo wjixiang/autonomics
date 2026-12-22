@@ -178,9 +178,22 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
   );
   const title = selection.kind === "batch" ? t("skills.library.applying")
     : item?.name ?? t("skills.library.add");
-  const fork = item && onFork && <Button variant="outline" size="sm" className="self-start" onClick={() => onFork(item)}>
+  const fork = item && onFork && <Button variant="outline" size="sm" onClick={() => onFork(item)}>
     <GitFork />{t("skills.studio.fork")}
   </Button>;
+  const recommend = item && (
+    <div className="shrink-0 space-y-2 border-t pt-3">
+      <label className="flex cursor-pointer items-center gap-2">
+        <Checkbox checked={recommended} disabled={pending} onCheckedChange={setRecommended} />{t("skills.library.recommend")}
+      </label>
+      <p className="text-muted-foreground">{t("skills.library.recommendHint")}</p>
+      {recommended !== item.recommended &&
+        <Button size="sm" disabled={pending} onClick={() => change("preferences", { pinned: adopted ? undefined : pinned, recommended })}>
+          {pending && <Loader2 className="animate-spin" />}
+          {t("skills.library.action.preferences")}
+        </Button>}
+    </div>
+  );
   const details = item && selection.kind === "manage" && (
     <div className="space-y-2 break-words rounded-lg border bg-muted/30 p-3">
       {item.description && <p>{item.description}</p>}
@@ -208,7 +221,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
   );
   const sections = item && selection.kind === "manage" ? {
     files: inTab ? <>
-      <AcpSkillFiles name={item.name} files={item.files ?? []} activePath={file} onOpen={setFile} actions={fork} />
+      <AcpSkillFiles name={item.name} files={item.files ?? []} activePath={file} onOpen={setFile} />
       <details className="shrink-0 space-y-2 border-t pt-3">
         <summary className="cursor-pointer font-medium">{t("skills.editor.details")}</summary>
         {details}
@@ -219,6 +232,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
       {item.issues.map(issue => <p className="break-all text-destructive" key={issue}>{issue}</p>)}
       {!current && !error && selection.update?.error && <p className="break-all text-destructive">{selection.update.error}</p>}
       <div className="flex flex-wrap items-center gap-2">
+        {fork}
         {!adopted && <Button size="sm" disabled={pending || item.pinned} onClick={() => change("update", { candidate: selection.update?.candidate ?? undefined })}>
           {pending ? <Loader2 className="animate-spin" /> : <ArrowUpCircle />}
           {t(selection.update?.candidate ? "skills.library.action.update" : "skills.library.check")}
@@ -236,11 +250,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
         {!adopted && <label className="flex cursor-pointer items-center gap-2">
           <Checkbox checked={pinned} disabled={pending} onCheckedChange={setPinned} />{t("skills.library.pin")}
         </label>}
-        <label className="flex cursor-pointer items-center gap-2">
-          <Checkbox checked={recommended} disabled={pending} onCheckedChange={setRecommended} />{t("skills.library.recommend")}
-        </label>
-        <p className="text-muted-foreground">{t("skills.library.recommendHint")}</p>
-        {(pinned !== item.pinned || recommended !== item.recommended) &&
+        {pinned !== item.pinned &&
           <Button size="sm" disabled={pending} onClick={() => change("preferences", { pinned: adopted ? undefined : pinned, recommended })}>
             {pending && <Loader2 className="animate-spin" />}
             {t("skills.library.action.preferences")}
@@ -253,6 +263,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
         <fieldset disabled={pending} className="contents">
           {targets}
         </fieldset>
+        {recommend}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
           {adopted
             ? <Button variant="outline" size="sm" disabled={pending} onClick={() => change("return")}>{t("skills.library.action.return")}</Button>
@@ -274,6 +285,7 @@ export function AcpSkillLibrarySheet({ selection, providers, harnesses, activeHa
             {t(hasSkillTargets(selected) ? "skills.library.action.targets" : "skills.library.disable")}
           </Button>
         </div>
+        {recommend}
         <div className="border-t pb-4 pt-3">
           {adopted
             ? <Button variant="outline" disabled={pending} onClick={() => change("return")}>{t("skills.library.action.return")}</Button>

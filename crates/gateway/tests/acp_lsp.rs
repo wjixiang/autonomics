@@ -1,16 +1,18 @@
-//! Saved Rust definitions through the authenticated workspace API and ACP relay.
+//! Saved Rust code queries through the authenticated workspace API and ACP relay.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use acp::mcp::relay::{BUILTIN_RESEARCH, RelayTarget};
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
 use gateway::testing::{TestGateway, start_test_gateway_with_lsp};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
 const SOURCE: &str = "mod math;\n\nfn main() {\n    /* 😀 */ math::double(21);\n}\n";
-const TARGET: &str = "// Math module\n\npub fn double(n: i32) -> i32 { n * 2 }\n";
+const TARGET: &str = "// Math module\n\npub fn double(n: i32) -> i32 { n * 2 }\npub fn indirect(n: i32) -> i32 { double(n) }\n";
 const COLUMN: u32 = 20;
 
 struct Fixture {
@@ -24,8 +26,16 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> Self {
+        Self::with_diagnostics(false).await
+    }
+
+    async fn with_diagnostics(pull: bool) -> Self {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp-server.mjs");
-        let arg = serde_json::to_string(&script.to_string_lossy()).unwrap();
+        let mut args = vec![script.to_string_lossy().into_owned()];
+        if pull {
+            args.push("--pull".into());
+        }
+        let args = serde_json::to_string(&args).unwrap();
         let catalog = format!(
             r#"
 [[servers]]
@@ -34,7 +44,7 @@ language = "rust"
 extensions = ["rs"]
 roots = ["Cargo.toml"]
 command = "node"
-args = [{arg}]
+args = {args}
 
 [servers.configuration]
 checkOnSave = false
@@ -168,11 +178,44 @@ checkOnSave = false
     async fn agent_definition(&self, query: &Value) -> Value {
         let mut arguments = query.clone();
         arguments["action"] = json!("definition");
+        self.agent(arguments).await
+    }
+
+    async fn agent(&self, arguments: Value) -> Value {
         self.rpc(
             "tools/call",
             json!({"name": "code_intel", "arguments": arguments}),
         )
         .await
+    }
+
+    async fn editor(&self, arguments: Value) -> Value {
+        self.client
+            .post(format!("{}/lsp/query", self.workspace_url()))
+            .bearer_auth(&self.daemon.token)
+            .json(&arguments)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    async fn save_main(&self, text: &str) {
+        let original = std::fs::read_to_string(self.project.join("src/main.rs")).unwrap();
+        let response = self
+            .client
+            .put(format!("{}/file", self.workspace_url()))
+            .query(&[("path", "src/main.rs")])
+            .bearer_auth(&self.daemon.token)
+            .json(&json!({"original": original, "text": text}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
 
     fn events(&self, method: &str) -> Vec<Value> {
@@ -225,7 +268,15 @@ async fn scoped_agent_and_editor_reuse_a_server_and_resolve_the_same_saved_defin
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     assert_eq!(
         tool["inputSchema"]["properties"]["action"]["enum"],
-        json!(["definition"])
+        json!([
+            "status",
+            "symbols",
+            "search_symbols",
+            "definition",
+            "references",
+            "hover",
+            "diagnostics"
+        ])
     );
     let direct = fixture
         .rpc_at("/mcp", &fixture.daemon.token, "tools/list", json!({}))
@@ -319,6 +370,436 @@ async fn scoped_agent_and_editor_reuse_a_server_and_resolve_the_same_saved_defin
     fixture.stop().await;
 }
 
+#[tokio::test]
+async fn code_intel_reports_capabilities_and_queries_symbols_references_hover_and_diagnostics() {
+    let fixture = Fixture::start().await;
+    fixture.set_access("editor_and_agent").await;
+    let status = tool_result(
+        &fixture
+            .agent(json!({"action": "status", "path": "src/main.rs"}))
+            .await,
+    );
+    assert_eq!(status["state"], "not_started");
+    assert_eq!(status["installed"], true);
+    assert_eq!(status["language"], "rust");
+    assert!(fixture.events("initialize").is_empty());
+
+    let symbols = tool_result(
+        &fixture
+            .agent(json!({"action": "symbols", "path": "src/main.rs"}))
+            .await,
+    );
+    assert_eq!(symbols["items"][0]["kind"], "function");
+    assert_eq!(symbols["items"][0]["container"], "main");
+    let search = tool_result(
+        &fixture
+            .agent(json!({"action": "search_symbols", "path": "src/main.rs", "query": "double"}))
+            .await,
+    );
+    assert_eq!(search["items"][0]["path"], "src/math.rs");
+    assert_eq!(search["items"].as_array().unwrap().len(), 1);
+    assert_eq!(search["outside_workspace"], true);
+    let empty = tool_result(
+        &fixture
+            .agent(json!({"action": "search_symbols", "path": "src/main.rs", "query": "absent"}))
+            .await,
+    );
+    assert_eq!(empty["state"], "ready");
+    assert_eq!(empty["items"], json!([]));
+    let mut hover_query = source_query();
+    hover_query["action"] = json!("hover");
+    let hover = tool_result(&fixture.agent(hover_query.clone()).await);
+    assert_eq!(hover, fixture.editor(hover_query).await);
+    assert_eq!(hover["range"]["column"], COLUMN);
+    assert_eq!(
+        hover["text"],
+        "fn double(n: i32) -> i32\n\nDouble a number."
+    );
+
+    let mut references = source_query();
+    references["action"] = json!("references");
+    let calls = tool_result(&fixture.agent(references.clone()).await);
+    assert_eq!(calls["items"].as_array().unwrap().len(), 2);
+    references["include_declaration"] = json!(true);
+    references["limit"] = json!(1);
+    let first = tool_result(&fixture.agent(references.clone()).await);
+    assert_eq!(first["items"][0]["path"], "src/main.rs");
+    assert_eq!(first["truncated"], true);
+    references["cursor"] = first["next_cursor"].clone();
+    references["limit"] = json!(2);
+    let second = tool_result(&fixture.agent(references.clone()).await);
+    assert_eq!(second["items"][0]["path"], "src/math.rs");
+    assert!(second["next_cursor"].is_null());
+    let mut different = references.clone();
+    different["include_declaration"] = json!(false);
+    assert_eq!(
+        tool_error_state(&fixture.agent(different).await),
+        "stale_cursor"
+    );
+
+    let response = fixture
+        .client
+        .get(format!("{}/lsp/diagnostic-events", fixture.workspace_url()))
+        .bearer_auth(&fixture.daemon.token)
+        .query(&[("path", "src/main.rs")])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut snapshots = response
+        .bytes_stream()
+        .eventsource()
+        .map(|event| serde_json::from_str::<Value>(&event.unwrap().data).unwrap());
+    let before = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(snapshot) = snapshots.next().await {
+            if snapshot["state"] == "ready" {
+                return snapshot;
+            }
+        }
+        panic!("diagnostic stream ended");
+    })
+    .await
+    .unwrap();
+    assert_eq!(before["version"], "versioned");
+    assert_eq!(before["items"].as_array().unwrap().len(), 2);
+    let mut diagnostics = json!({"action": "diagnostics", "path": "src/main.rs"});
+    assert_eq!(
+        tool_result(&fixture.agent(diagnostics.clone()).await),
+        before
+    );
+    diagnostics["severity"] = json!("error");
+    let errors = tool_result(&fixture.agent(diagnostics.clone()).await);
+    assert_eq!(errors["items"].as_array().unwrap().len(), 1);
+    assert_eq!(errors["items"][0]["related"].as_array().unwrap().len(), 1);
+    assert_eq!(errors["outside_workspace"], true);
+
+    let changed = format!("{SOURCE}// fixed\n");
+    fixture.save_main(&changed).await;
+    assert_eq!(
+        tool_error_state(&fixture.agent(references).await),
+        "stale_cursor"
+    );
+    let updated = tokio::time::timeout(Duration::from_secs(6), async {
+        while let Some(snapshot) = snapshots.next().await {
+            if snapshot["state"] == "ready" && snapshot["revision"] != before["revision"] {
+                return snapshot;
+            }
+        }
+        panic!("diagnostic stream ended");
+    })
+    .await
+    .unwrap();
+    assert_eq!(updated["items"], json!([]));
+    assert_eq!(updated["version"], "versioned");
+    assert_eq!(fixture.events("save").len(), 1);
+    drop(snapshots);
+
+    for filename in ["waiting.rs", "unversioned.rs"] {
+        std::fs::write(fixture.project.join("src").join(filename), SOURCE).unwrap();
+    }
+    let waiting = tool_result(
+        &fixture
+            .agent(json!({"action": "diagnostics", "path": "src/waiting.rs"}))
+            .await,
+    );
+    assert_eq!(waiting["state"], "pending");
+    assert_eq!(waiting["items"], json!([]));
+    assert_eq!(waiting["retry_after_ms"], 500);
+    let unversioned = tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let report = tool_result(
+                &fixture
+                    .agent(json!({"action": "diagnostics", "path": "src/unversioned.rs"}))
+                    .await,
+            );
+            if report["version"] == "unversioned" {
+                break report;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(unversioned["items"].as_array().unwrap().len(), 2);
+    assert_eq!(fixture.events("initialize").len(), 1);
+    fixture.stop().await;
+}
+
+fn tool_error_state(response: &Value) -> String {
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    let value: Value =
+        serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    value["state"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn pulls_diagnostics_and_reuses_the_report_until_it_is_invalidated() {
+    let fixture = Fixture::with_diagnostics(true).await;
+    fixture.set_access("editor_and_agent").await;
+    let query = json!({"action": "diagnostics", "path": "src/main.rs"});
+    let report = tool_result(&fixture.agent(query.clone()).await);
+    assert_eq!(report["version"], "versioned");
+    assert_eq!(report["capabilities"]["pull_diagnostics"], true);
+    assert_eq!(fixture.events("diagnostic").len(), 1);
+    assert_eq!(tool_result(&fixture.agent(query.clone()).await), report);
+    assert_eq!(fixture.events("diagnostic").len(), 1);
+    fixture.save_main(&format!("{SOURCE}// fixed\n")).await;
+    let updated = tool_result(&fixture.agent(query).await);
+    assert_eq!(updated["items"], json!([]));
+    assert_eq!(updated["version"], "versioned");
+    assert_eq!(fixture.events("diagnostic").len(), 2);
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn a_stalled_query_returns_a_timeout_to_the_agent() {
+    let fixture = Fixture::start().await;
+    fixture.set_access("editor_and_agent").await;
+    let mut query = source_query();
+    query["column"] = json!(COLUMN + 1);
+    let response = tokio::time::timeout(Duration::from_secs(14), fixture.agent_definition(&query))
+        .await
+        .unwrap();
+    assert_eq!(tool_error_state(&response), "timeout");
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn draft_views_isolate_queries_and_replay_after_server_exit() {
+    let fixture = Fixture::start().await;
+    fixture.set_access("editor_and_agent").await;
+
+    let mut hover = source_query();
+    hover["action"] = json!("hover");
+    let view = |id: &str, marker: &str| {
+        let mut query = hover.clone();
+        query["draft"] = json!({"id": id, "documents": [
+            {"path": "src/main.rs", "text": format!("{SOURCE}// fixed\n")},
+            {"path": "src/math.rs", "text": format!("{TARGET}// view: {marker}\n")},
+        ]});
+        query
+    };
+    let first = view(&"a".repeat(32), "first");
+    let second = view(&"b".repeat(32), "second");
+    let (first_hover, second_hover, saved) = tokio::join!(
+        fixture.editor(first.clone()),
+        fixture.editor(second.clone()),
+        fixture.agent(hover.clone()),
+    );
+    let saved = tool_result(&saved);
+    assert_eq!(first_hover["source"], "draft");
+    assert_eq!(second_hover["source"], "draft");
+    assert_eq!(saved["source"], "saved");
+    assert!(
+        first_hover["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("View: first.")
+    );
+    assert!(
+        second_hover["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("View: second.")
+    );
+    assert!(!saved["text"].as_str().unwrap().contains("View:"));
+    assert_eq!(fixture.events("initialize").len(), 3);
+
+    let mut clean_source = first.clone();
+    clean_source["draft"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    let cross_file = fixture.editor(clean_source).await;
+    assert!(
+        cross_file["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("View: first.")
+    );
+
+    let root = &fixture.project;
+    std::fs::write(root.join(".lsp-test-crash"), []).unwrap();
+    assert_eq!(fixture.editor(first.clone()).await, first_hover);
+    assert_eq!(fixture.events("crash").len(), 1);
+    assert_eq!(fixture.events("initialize").len(), 4);
+    assert_eq!(fixture.editor(second.clone()).await, second_hover);
+
+    let mut diagnostics = first.clone();
+    diagnostics["action"] = json!("diagnostics");
+    let report = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let report = fixture.editor(diagnostics.clone()).await;
+            if report["state"] == "ready" {
+                break report;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(report["source"], "draft");
+    assert_eq!(report["items"], json!([]));
+
+    let mut dropped = first.clone();
+    dropped["draft"]["documents"].as_array_mut().unwrap().pop();
+    let without_math_draft = fixture.editor(dropped).await;
+    assert!(
+        !without_math_draft["text"]
+            .as_str()
+            .unwrap()
+            .contains("View:")
+    );
+    assert!(fixture.events("save").is_empty());
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/math.rs")).unwrap(),
+        TARGET
+    );
+
+    // Keep the saved math document open in the server's diagnostic cache.
+    let _ = tool_result(
+        &fixture
+            .agent(json!({
+                "action": "diagnostics", "path": "src/math.rs",
+            }))
+            .await,
+    );
+
+    // A concurrent disk edit still uses the existing conditional-save contract.
+    std::fs::write(
+        root.join("src/math.rs"),
+        format!("{TARGET}// view: external\n"),
+    )
+    .unwrap();
+    let conflict = fixture
+        .client
+        .put(format!("{}/file", fixture.workspace_url()))
+        .query(&[("path", "src/math.rs")])
+        .bearer_auth(&fixture.daemon.token)
+        .json(&json!({"original": TARGET, "text": format!("{TARGET}// view: first\n")}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), StatusCode::PRECONDITION_FAILED);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(fixture.editor(first.clone()).await, first_hover);
+    assert!(
+        tool_result(&fixture.agent(hover.clone()).await)["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("View: external.")
+    );
+
+    let save = fixture
+        .client
+        .put(format!("{}/file", fixture.workspace_url()))
+        .query(&[("path", "src/math.rs")])
+        .bearer_auth(&fixture.daemon.token)
+        .json(&json!({
+            "original": format!("{TARGET}// view: external\n"),
+            "text": format!("{TARGET}// view: first\n"),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(save.status(), StatusCode::NO_CONTENT);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert!(
+        tool_result(&fixture.agent(hover.clone()).await)["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("View: first.")
+    );
+    assert_eq!(fixture.editor(hover).await["source"], "saved");
+    assert_eq!(fixture.editor(second).await, second_hover);
+
+    let mut invalid = first.clone();
+    invalid["draft"]["documents"][1]["path"] = json!("../outside.rs");
+    let post = |query: &Value| {
+        fixture
+            .client
+            .post(format!("{}/lsp/query", fixture.workspace_url()))
+            .json(query)
+    };
+    assert_eq!(
+        post(&first).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post(&invalid)
+            .bearer_auth(&fixture.daemon.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    fixture.set_access("disabled").await;
+    assert_eq!(
+        post(&first)
+            .bearer_auth(&fixture.daemon.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while fixture.events("exit").len() < 3 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn crash_loops_are_bounded_and_private_processes_expire() {
+    let fixture = Fixture::start().await;
+    fixture.set_access("editor_and_agent").await;
+    let post = |query: &Value| {
+        fixture
+            .client
+            .post(format!("{}/lsp/query", fixture.workspace_url()))
+            .bearer_auth(&fixture.daemon.token)
+            .json(query)
+    };
+    let mut hover = source_query();
+    hover["action"] = json!("hover");
+    let crash = fixture.project.join(".lsp-test-crash-always");
+    std::fs::write(&crash, []).unwrap();
+    for _ in 0..3 {
+        let response = post(&hover).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["code"],
+            "server_unavailable"
+        );
+    }
+    assert_eq!(fixture.events("initialize").len(), 3);
+    std::fs::remove_file(crash).unwrap();
+
+    hover["draft"] = json!({"id": "c".repeat(32), "documents": [
+        {"path": "src/math.rs", "text": format!("{TARGET}// view: private\n")},
+    ]});
+    assert_eq!(fixture.editor(hover).await["source"], "draft");
+    let process = fixture.events("initialize").last().unwrap()["pid"].clone();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !fixture
+            .events("exit")
+            .iter()
+            .any(|event| event["pid"] == process)
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires the built GUI and Playwright Chromium"]
 async fn monaco_f12_and_acp_agent_share_one_process() {
@@ -336,12 +817,23 @@ async fn monaco_f12_and_acp_agent_share_one_process() {
         .kill_on_drop(true);
     let result = tokio::time::timeout(Duration::from_secs(90), browser.status()).await;
     assert!(result.unwrap().unwrap().success());
-    assert_eq!(fixture.events("initialize").len(), 1);
-    assert_eq!(fixture.events("definition").len(), 2);
+    assert_eq!(fixture.events("initialize").len(), 2);
+    assert_eq!(fixture.events("definition").len(), 3);
+    let completions = fixture.events("completion");
+    assert!(!completions.is_empty());
+    assert!(
+        completions
+            .iter()
+            .all(|query| query["position"] == json!({"line": 1, "character": 3}))
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.project.join("src/math.rs")).unwrap(),
+        TARGET
+    );
     assert_eq!(
         tool_result(&fixture.agent_definition(&source_query()).await),
         agent
     );
-    assert_eq!(fixture.events("initialize").len(), 1);
+    assert_eq!(fixture.events("initialize").len(), 2);
     fixture.stop().await;
 }

@@ -17,7 +17,9 @@ export type AnnotationPatch = { comment?: string; tags?: string[]; color?: strin
 export class AnnotationInspector {
   private annotations = new Map<string, ReaderAnnotation>();
   private selected: string | null = null;
+  private contextTarget: string | null = null;
   private popup = document.createElement('div');
+  private contextMenu = document.createElement('div');
   private outline = document.createElement('div');
   private hoverCard: AnnotationHoverCard;
   private commitTagInput: (() => void) | null = null;
@@ -41,12 +43,36 @@ export class AnnotationInspector {
     private onReference?: (annotation: ReaderAnnotation) => void,
   ) {
     this.popup.className = 'reader-annotation-editor';
+    this.contextMenu.className = 'reader-annotation-context-menu';
+    this.contextMenu.setAttribute('role', 'menu');
+    this.contextMenu.setAttribute('data-context-menu', 'custom');
+    this.contextMenu.hidden = true;
     this.outline.className = 'reader-annotation-outline'; this.outline.hidden = true;
-    root.append(this.outline);
+    root.append(this.outline, this.contextMenu);
     this.hoverCard = new AnnotationHoverCard(root, this.popup, () => this.close());
     const { signal } = this.events;
+    document.addEventListener('pointerdown', event => {
+      if (this.contextTarget && !(event.target instanceof Element && event.target.closest('.reader-annotation-context-menu'))) {
+        this.closeContextMenu();
+      }
+    }, { signal, capture: true });
+    root.addEventListener('contextmenu', event => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest('.reader-annotation-popup,.reader-annotation-context-menu')) return;
+      const directId = target.closest<HTMLElement>('.reader-annotation-list-item,.reader-highlight-note-indicator')?.dataset.annotationId ?? null;
+      let id = directId;
+      if (!id && target.closest('.reader-page-area,.reader-reflow')) {
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+        id = this.annotationIdAt(event.clientX, event.clientY);
+      }
+      if (!id || !this.annotations.has(id)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.openContextMenu(id, event.clientX, event.clientY);
+    }, { signal });
     root.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('.reader-annotation-popup')) return;
+      if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('.reader-annotation-popup,.reader-annotation-context-menu')) return;
       if (root.dataset.annotationTool === 'highlight' || root.dataset.annotationTool === 'note') { this.down = null; this.close(); return; }
       if (!(event.target as Element).closest('.reader-page-area,.reader-reflow')) { this.close(); return; }
       if (root.dataset.annotationTool && root.dataset.annotationTool !== 'pointer') {
@@ -64,12 +90,17 @@ export class AnnotationInspector {
     root.addEventListener('pointercancel', () => { this.down = null; }, { signal });
     document.addEventListener('pointerup', () => { this.down = null; }, { signal });
     document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && this.contextTarget) {
+        event.preventDefault(); event.stopPropagation(); this.closeContextMenu();
+        return;
+      }
       if (event.key === 'Escape' && this.selected) {
         event.preventDefault(); event.stopPropagation(); this.close();
       }
     }, { signal, capture: true });
-    root.addEventListener('scroll', () => this.scheduleLayout(), { signal, capture: true });
-    window.addEventListener('resize', () => this.scheduleLayout(), { signal });
+    root.addEventListener('scroll', () => { this.closeContextMenu(); this.scheduleLayout(); }, { signal, capture: true });
+    window.addEventListener('resize', () => { this.closeContextMenu(); this.scheduleLayout(); }, { signal });
+    window.addEventListener('blur', () => this.closeContextMenu(), { signal });
     this.mutations = new MutationObserver(() => this.scheduleLayout());
     this.mutations.observe(root, { childList: true, subtree: true });
     this.resize = new ResizeObserver(() => this.scheduleLayout());
@@ -79,6 +110,7 @@ export class AnnotationInspector {
   setAnnotations(annotations: ReaderAnnotation[]) {
     this.annotations = new Map(annotations.map(annotation => [annotation.id, annotation]));
     if (this.selected && !this.annotations.has(this.selected)) this.close();
+    if (this.contextTarget && !this.annotations.has(this.contextTarget)) this.closeContextMenu();
     this.scheduleLayout();
   }
 
@@ -102,11 +134,92 @@ export class AnnotationInspector {
   select(id: string, _point?: { x: number; y: number }) {
     const annotation = this.annotations.get(id);
     if (!annotation) return;
+    this.closeContextMenu();
     this.commitTagInput?.();
     if (this.selected !== id) this.flush();
     this.selected = id;
     this.clearTextSelection();
     this.render(annotation);
+    this.scheduleLayout();
+  }
+
+  private openContextMenu(id: string, clientX: number, clientY: number) {
+    const annotation = this.annotations.get(id);
+    if (!annotation) return;
+    this.close();
+    this.contextTarget = id;
+    const hasContent = annotation.content.trim().length > 0;
+    this.contextMenu.setAttribute('aria-label', i18next.t('reader:inspector.contextMenuAria'));
+    this.contextMenu.dataset.annotationId = id;
+    this.contextMenu.innerHTML = `
+      <button type="button" role="menuitem" data-annotation-context-action="edit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        <span>${escapeHtml(i18next.t('reader:inspector.editAnnotation'))}</span>
+      </button>
+      ${hasContent ? `
+      <button type="button" role="menuitem" data-annotation-context-action="copy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+        <span>${escapeHtml(i18next.t('reader:inspector.copyHighlighted'))}</span>
+      </button>` : ''}
+      ${this.onReference && hasContent ? `
+      <button type="button" role="menuitem" data-annotation-context-action="reference">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+        <span>${escapeHtml(i18next.t('reader:inspector.sendToAgent'))}</span>
+      </button>` : ''}
+      <div role="separator" class="reader-annotation-context-separator"></div>
+      <button type="button" role="menuitem" class="destructive" data-annotation-context-action="delete">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+        <span>${escapeHtml(i18next.t('reader:inspector.deleteAnnotation'))}</span>
+      </button>`;
+
+    const items = [...this.contextMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    this.contextMenu.onkeydown = event => {
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        items[(index + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        items[(index - 1 + items.length) % items.length]?.focus();
+      }
+    };
+    this.contextMenu.querySelector('[data-annotation-context-action="edit"]')?.addEventListener('click', () => {
+      this.closeContextMenu();
+      this.select(id);
+    });
+    this.contextMenu.querySelector('[data-annotation-context-action="copy"]')?.addEventListener('click', () => {
+      this.closeContextMenu();
+      void navigator.clipboard.writeText(annotation.content).catch(() => {});
+    });
+    this.contextMenu.querySelector('[data-annotation-context-action="reference"]')?.addEventListener('click', () => {
+      this.closeContextMenu();
+      this.onReference?.({ ...annotation, comment: this.drafts.get(annotation.id)?.comment ?? annotation.comment });
+    });
+    this.contextMenu.querySelector('[data-annotation-context-action="delete"]')?.addEventListener('click', () => {
+      this.closeContextMenu();
+      this.flush();
+      void this.queue.then(() => this.remove(id)).catch(() => {});
+    });
+
+    this.contextMenu.hidden = false;
+    this.contextMenu.style.left = `${clientX}px`;
+    this.contextMenu.style.top = `${clientY}px`;
+    const rect = this.contextMenu.getBoundingClientRect();
+    const clampedLeft = Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8));
+    const clampedTop = Math.max(8, Math.min(clientY, window.innerHeight - rect.height - 8));
+    this.contextMenu.style.left = `${clampedLeft}px`;
+    this.contextMenu.style.top = `${clampedTop}px`;
+    this.scheduleLayout();
+    items[0]?.focus({ preventScroll: true });
+  }
+
+  private closeContextMenu() {
+    if (!this.contextTarget && this.contextMenu.hidden) return;
+    this.contextTarget = null;
+    this.contextMenu.hidden = true;
+    this.contextMenu.replaceChildren();
+    delete this.contextMenu.dataset.annotationId;
     this.scheduleLayout();
   }
 
@@ -244,7 +357,8 @@ export class AnnotationInspector {
 
   private layout() {
     this.root.querySelectorAll<HTMLElement>('.reader-annotation-list-item').forEach(item => item.setAttribute('aria-pressed', String(item.dataset.annotationId === this.selected)));
-    const marks = this.selected ? this.marks(this.selected) : [];
+    const activeId = this.selected ?? this.contextTarget;
+    const marks = activeId ? this.marks(activeId) : [];
     const rects = marks.map(mark => mark.getBoundingClientRect());
     if (!rects.length) { this.hoverCard.hide(); this.outline.hidden = true; return; }
     const area = marks[0].closest('.reader-page-area,.reader-reflow')!.getBoundingClientRect();
@@ -255,20 +369,26 @@ export class AnnotationInspector {
     if (bottom <= top || right <= left) { this.hoverCard.hide(); this.outline.hidden = true; return; }
     this.outline.hidden = false;
     Object.assign(this.outline.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
-    this.hoverCard.show({ left, top, width: right - left, height: bottom - top });
+    if (this.selected) {
+      this.hoverCard.show({ left, top, width: right - left, height: bottom - top });
+    } else {
+      this.hoverCard.hide();
+    }
   }
 
   close() {
     this.commitTagInput?.(); this.commitTagInput = null;
     this.flush(); this.selected = null;
-    this.hoverCard.hide(); this.outline.hidden = true;
+    this.hoverCard.hide();
+    if (!this.contextTarget) this.outline.hidden = true;
     this.root.querySelectorAll('.reader-annotation-list-item[aria-pressed=true]').forEach(item => item.setAttribute('aria-pressed', 'false'));
   }
 
   destroy() {
+    this.closeContextMenu();
     this.close(); this.disposed = true; this.events.abort();
     this.mutations.disconnect(); this.resize.disconnect();
     if (this.frame) cancelAnimationFrame(this.frame);
-    this.hoverCard.destroy(); this.popup.remove(); this.outline.remove();
+    this.hoverCard.destroy(); this.popup.remove(); this.contextMenu.remove(); this.outline.remove();
   }
 }

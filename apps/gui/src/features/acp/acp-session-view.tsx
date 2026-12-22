@@ -270,15 +270,20 @@ export function AcpSessionBody({
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
   // commands into the composer's Orca-style slash command catalog.
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
-    const items: SlashCommandItem[] = detail.available_commands.map((command) => ({
-      name: command.name,
-      kind: command.kind,
-      invokePrefix: command.invoke_prefix,
-      invokeName: command.invoke_name,
-      description: command.description,
-      inputHint: command.input_hint,
-      builtin: command.builtin,
-    }));
+    // `/rename` is always handled locally by Autonomics so it updates the
+    // stored session title directly without forwarding a turn to the harness
+    // (even when a harness such as Codex advertises its own `rename` command).
+    const items: SlashCommandItem[] = detail.available_commands
+      .filter((command) => !(command.kind !== "skill" && command.name.toLowerCase() === "rename"))
+      .map((command) => ({
+        name: command.name,
+        kind: command.kind,
+        invokePrefix: command.invoke_prefix,
+        invokeName: command.invoke_name,
+        description: command.description,
+        inputHint: command.input_hint,
+        builtin: command.builtin,
+      }));
     items.unshift({
       name: "btw",
       kind: "command",
@@ -317,29 +322,27 @@ export function AcpSessionBody({
         },
       });
     }
-    const hasRename = items.some((item) => item.name.toLowerCase() === "rename");
-    if (!hasRename) {
-      items.push({
-        name: "rename",
-        kind: "command",
-        description: t("session.renameTitle"),
-        inputHint: t("session.renameInputHint"),
-        builtin: true,
-        onRun: async (args) => {
-          const title = args.trim();
-          if (!title) {
-            toast.error(t("session.renameEmptyError"));
-            return;
-          }
-          try {
-            await renameAcpSession(detail.id, title);
-            await loadAcpSessionDetail(detail.id);
-          } catch (cause) {
-            reportAcpSessionError(detail.id, cause);
-          }
-        },
-      });
-    }
+    items.push({
+      name: "rename",
+      kind: "command",
+      description: t("session.renameTitle"),
+      inputHint: t("session.renameInputHint"),
+      builtin: true,
+      independent: true,
+      onRun: async (args) => {
+        const title = args.trim();
+        if (!title) {
+          toast.error(t("session.renameEmptyError"));
+          return;
+        }
+        try {
+          await renameAcpSession(detail.id, title);
+          await loadAcpSessionDetail(detail.id);
+        } catch (cause) {
+          reportAcpSessionError(detail.id, cause);
+        }
+      },
+    });
     return items;
   }, [askSideQuestion, detail.available_commands, detail.id, forking, runFork, t]);
 

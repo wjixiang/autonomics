@@ -562,7 +562,7 @@ impl McpServer {
                         && policy.allows_tool(&tool.definition.name, *meta)
                 }) {
                     instructions.push_str(
-                        " Use code_intel to find definitions in the saved source files of this ACP workspace.",
+                        " Use code_intel to inspect saved code in this ACP workspace. Search symbols by name or query a file for definitions, references, hover information, or diagnostics.",
                     );
                 }
                 let result = json!({

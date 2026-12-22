@@ -219,14 +219,27 @@ pub fn parse_compaction_reply_tokens(_preset: Option<&str>, reply: &str) -> Opti
     Some((before, after))
 }
 
-/// What precedes a command's name to invoke it: `$` for Codex, `/` elsewhere.
+/// What precedes a skill's name to invoke it: `$` for Codex, `/` elsewhere.
 pub fn invoke_prefix(preset: Option<&str>) -> &'static str {
     if preset == Some("codex") { "$" } else { "/" }
 }
 
-/// What follows the prefix to invoke `name`: the name as reported, with the
-/// `skill:` form added where the harness expands only that one.
+/// What precedes an invocation of `kind`: skills follow [`invoke_prefix`]
+/// (`$` for Codex, `/` elsewhere), while slash commands always use `/`.
+pub fn command_invoke_prefix(preset: Option<&str>, kind: CommandKind) -> &'static str {
+    match kind {
+        CommandKind::Skill => invoke_prefix(preset),
+        CommandKind::Command => "/",
+    }
+}
+
+/// What follows the prefix to invoke `name`: the name as reported, stripping
+/// Codex's leading `$` on skills and adding the `skill:` form where the
+/// harness expands only that one.
 pub fn invoke_name(preset: Option<&str>, name: &str, kind: CommandKind) -> String {
+    if kind == CommandKind::Skill && preset == Some("codex") {
+        return name.strip_prefix('$').unwrap_or(name).to_string();
+    }
     if kind == CommandKind::Skill
         && preset.is_some_and(|preset| SKILL_NAME_PREFIX_AGENTS.contains(&preset))
         && !name.starts_with("skill:")
@@ -252,6 +265,10 @@ fn skill_description(preset: Option<&str>, item: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
     match preset {
+        // Codex advertises skills as `$<name>`; built-in slash commands keep bare names.
+        Some("codex") if name.starts_with('$') && name.len() > 1 => {
+            Some(description.unwrap_or_default())
+        }
         // Pi and OMP advertise native skill commands as `skill:<name>`.
         Some("pi" | "omp") if name.starts_with("skill:") && name.len() > "skill:".len() => {
             Some(description.unwrap_or_default())
@@ -355,12 +372,17 @@ pub fn classify_available_command(preset: Option<&str>, item: &Value) -> Option<
     } else {
         CommandKind::Command
     };
+    let canonical_name = if preset == Some("codex") && kind == CommandKind::Skill {
+        name.strip_prefix('$').unwrap_or(name)
+    } else {
+        name
+    };
     Some(AvailableCommand {
-        name: name.to_string(),
+        name: canonical_name.to_string(),
         kind,
         source: CommandSource::Reported,
-        invoke_prefix: invoke_prefix(preset).to_string(),
-        invoke_name: invoke_name(preset, name, kind),
+        invoke_prefix: command_invoke_prefix(preset, kind).to_string(),
+        invoke_name: invoke_name(preset, canonical_name, kind),
         description: skill.or_else(|| {
             item.get("description")
                 .and_then(Value::as_str)
@@ -626,7 +648,28 @@ mod tests {
             CommandKind::Skill
         );
 
-        // Claude and Codex report no skills as commands.
+        // Codex advertises skills as `$<name>` and slash commands as bare names.
+        let codex_skill = row(
+            "codex",
+            json!({"name": "$adaptyv", "description": "Protein assay"}),
+        );
+        assert_eq!(codex_skill.kind, CommandKind::Skill);
+        assert_eq!(codex_skill.name, "adaptyv");
+        assert_eq!(codex_skill.description.as_deref(), Some("Protein assay"));
+        assert_eq!(
+            row(
+                "codex",
+                json!({"name": "rename", "description": "Rename the current session."})
+            )
+            .kind,
+            CommandKind::Command
+        );
+        assert_eq!(
+            row("codex", json!({"name": "$"})).kind,
+            CommandKind::Command
+        );
+
+        // Claude reports no skills as commands.
         assert_eq!(
             row(
                 "claude-code",
@@ -644,8 +687,10 @@ mod tests {
         let aug = row("aug", json!({"name": "probe", "description": "d"}));
         // Auggie reports no skills; a row is only ever a command.
         assert_eq!(aug.invocation(), "/probe");
-        let codex = row("codex", json!({"name": "probe", "description": "d"}));
-        assert_eq!(codex.invocation(), "$probe");
+        let codex_skill = row("codex", json!({"name": "$probe", "description": "d"}));
+        assert_eq!(codex_skill.invocation(), "$probe");
+        let codex_cmd = row("codex", json!({"name": "compact", "description": "d"}));
+        assert_eq!(codex_cmd.invocation(), "/compact");
         let claude = row("claude-code", json!({"name": "compact"}));
         assert_eq!(claude.invocation(), "/compact");
         assert!(classify_available_command(Some("codex"), &json!({"description": "x"})).is_none());

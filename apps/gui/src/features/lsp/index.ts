@@ -1,1 +1,1 @@
-export { registerWorkspaceDefinitions, type WorkspaceDefinitionSource } from "./workspace-definitions";
+export { registerWorkspaceIntelligence, type DiagnosticStatus, type WorkspaceLanguageSource } from "./workspace-intelligence";
