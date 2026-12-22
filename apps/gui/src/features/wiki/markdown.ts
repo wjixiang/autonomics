@@ -178,7 +178,7 @@ export async function renderWikiMarkdown(text: string, entryId?: string): Promis
 
 // ── resource links ────────────────────────────────────────────────────
 
-const RESOURCE_LINK_RE = /<a ([^>]*?)href="((?:wiki|bib):\/\/[^"]*)"/gi;
+const RESOURCE_LINK_RE = /<a ([^>]*?)href="((wiki|bib|wiki-cell):\/\/[^"]*)"/gi;
 
 /**
  * Marks internal resource links emitted as ordinary markdown links
@@ -187,9 +187,10 @@ const RESOURCE_LINK_RE = /<a ([^>]*?)href="((?:wiki|bib):\/\/[^"]*)"/gi;
  * values are entity-escaped, so the quoted href cannot contain a quote.
  */
 export function tagResourceLinks(html: string): string {
-  return html.replace(RESOURCE_LINK_RE, (_match, before: string, href: string) => {
-    const bib = /^bib:/i.test(href);
-    return `<a ${before}class="${bib ? "md-resourcelink md-resourcelink--bib" : "md-resourcelink md-resourcelink--wiki"}" href="${href}" title="${bib ? "打开文献" : "打开词条"}"`;
+  return html.replace(RESOURCE_LINK_RE, (_match, before: string, href: string, protocol: string) => {
+    const scheme = protocol.toLowerCase();
+    const title = scheme === "bib" ? "打开文献" : scheme === "wiki" ? "打开词条" : i18n.t("wiki:cellLibrary.open");
+    return `<a ${before}class="md-resourcelink md-resourcelink--${scheme}" href="${href}" title="${escapeHtml(title)}"`;
   });
 }
 

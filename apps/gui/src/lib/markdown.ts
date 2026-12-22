@@ -268,7 +268,7 @@ export function wikiLexer(content: string): Tokens.Generic[] {
 export { SANITIZE };
 
 /** DOMPurify's default safe URI rules, extended only for the app's internal
- *  resource links (`wiki://ENTRY_ID`, `bib://ARTICLE_ID`). Routed in-app by
+ *  resource links (`wiki://ENTRY_ID`, `bib://ARTICLE_ID`, `wiki-cell://CELL_ID`). Routed in-app by
  *  `openResourceLink`; without this the sanitizer drops the href. */
 export const RESOURCE_LINK_URI_REGEXP =
-  /^(?:(?:wiki|bib):\/\/|(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i;
+  /^(?:(?:wiki|bib|wiki-cell):\/\/|(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i;

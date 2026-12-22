@@ -135,6 +135,7 @@ try {
   let imagePrompt;
   let historyReads = 0;
 
+  let repoInitialized = false;
   await page.route(`${origin}/api/session`, (r) => r.fulfill({ json: {} }));
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request();
@@ -318,7 +319,16 @@ try {
       }
       return route.fulfill({ json: [file('README.md', false, true, 40), file('.git', true, false), file('src', true)] });
     }
-    if (path === '/acp/workspaces/ws-2/git' && method === 'GET') return route.fulfill({ json: null });
+    if (path === '/acp/workspaces/ws-2/git/init' && method === 'POST') {
+      repoInitialized = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/acp/workspaces/ws-2/git' && method === 'GET') {
+      return route.fulfill({ json: repoInitialized ? {
+        repo_root: '/data/repo', branch: 'main', head_short: '', dirty_count: 0,
+        ahead: null, behind: null, is_worktree: false,
+      } : null });
+    }
     if (/^\/acp\/workspaces\/[^/]+\/(outputs|git)$/.test(path)) return route.fulfill({ json: null });
     if (/^\/acp\/workspaces\/[^/]+\/files$/.test(path) && method === 'GET') return route.fulfill({ json: [] });
     return route.fulfill({ status: 404, json: { error: 'Not mocked: ' + method + ' ' + path } });
@@ -514,6 +524,28 @@ try {
   await repoWorkspace.click();
   const repoPanel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]');
   await repoPanel.waitFor();
+  await repoPanel.getByRole('button', { name: 'Add mount', exact: true }).click();
+  const mountForm = repoPanel.getByTestId('acp-workspace-mount-form');
+  const alias = mountForm.getByRole('textbox', { name: 'Name under inputs/' });
+  const access = mountForm.getByRole('combobox', { name: 'Access' });
+  await alias.fill('raw-data');
+  const [formBox, aliasBox, accessBox] = await Promise.all(
+    [mountForm, alias, access].map((element) => element.boundingBox()),
+  );
+  assert.ok(aliasBox.width > 60 && aliasBox.x + aliasBox.width <= accessBox.x);
+  assert.ok(accessBox.x + accessBox.width <= formBox.x + formBox.width + 1);
+  await mountForm.getByRole('button', { name: 'Data lake asset', exact: true }).click();
+  await mountForm.getByText('read-only', { exact: true }).waitFor();
+  assert.equal(await access.count(), 0);
+  await mountForm.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const initialize = repoPanel.getByTestId('acp-workspace-git-init');
+  await initialize.click();
+  await repoPanel.getByRole('button', { name: 'New worktree', exact: true }).waitFor();
+  assert.equal(repoInitialized, true);
+  assert.equal(await initialize.count(), 0);
+  assert.equal(await repoPanel.getByRole('button', { name: 'New worktree', exact: true }).isDisabled(), true);
+
   const repoTree = repoPanel.getByTestId('file-manager');
   // `.git` is listed but protected: right-clicking offers no context menu write controls.
   const gitRow = repoTree.locator('[data-file-row=".git"]');

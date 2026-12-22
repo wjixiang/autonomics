@@ -40,6 +40,12 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
         ],
         markdown: include_str!("../../managed-skills/autonomics-curation/SKILL.md"),
     },
+    SystemSkill {
+        id: "wiki-demo",
+        version: "1.0.0",
+        required_tools: &["wiki_get", "wiki_attach_demo", "wiki_write_cell"],
+        markdown: include_str!("../../managed-skills/wiki-demo/SKILL.md"),
+    },
 ];
 
 /// Request to change an installation's harness bindings or restore its last version.

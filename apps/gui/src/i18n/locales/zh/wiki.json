@@ -37,7 +37,11 @@
     "missingLink": "找不到词条「{{target}}」",
     "loading": "正在加载卡片…",
     "untitled": "未命名卡片",
-    "open": "在独立标签页打开卡片"
+    "open": "在独立标签页打开卡片",
+    "openReferenceShortcut": "Ctrl/Cmd+点击打开卡片",
+    "copyReference": "复制 Markdown 引用",
+    "referenceCopied": "已复制卡片引用",
+    "referenceCopyFailed": "无法复制卡片引用"
   },
   "common": {
     "noEntries": "还没有词条。",

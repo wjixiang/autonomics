@@ -512,7 +512,9 @@ fn catalog(
         if let Some(package) = SYSTEM_SKILLS.iter().find(|p| p.id == skill.name)
             && (access.is_none()
                 || (access == Some(McpAccessMode::ReadOnly)
-                    && package.required_tools.contains(&"wiki_edit")))
+                    && package.required_tools.iter().any(|tool| {
+                        matches!(*tool, "wiki_edit" | "wiki_attach_demo" | "wiki_write_cell")
+                    })))
         {
             return false;
         }

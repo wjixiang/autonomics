@@ -91,15 +91,10 @@ export function AcpWorkspaceGit(props: {
   enabled?: boolean;
   /** Changes whenever the workspace's files may have changed. */
   reloadKey?: unknown;
-  /** Reports whether the workspace is inside a Git repository. */
-  onGitChange?: (hasGit: boolean) => void;
 }) {
   const { workspaceId } = props;
   const repo = useGitRepository(workspaceId, props.reloadKey, props.enabled ?? true);
   const { t } = repo;
-  useEffect(() => {
-    if (repo.info !== undefined) props.onGitChange?.(repo.info !== null);
-  }, [repo.info, props.onGitChange]);
   const question = useGitQuestion();
   const [filterQuery, setFilterQuery] = useState("");
   const [filterExpanded, setFilterExpanded] = useState(false);

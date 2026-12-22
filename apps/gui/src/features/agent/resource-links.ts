@@ -1,7 +1,7 @@
 import { toast } from "sonner";
 import i18n from "@/i18n";
 import { findEntryByReference } from "@/features/wiki/wiki-api";
-import { openWikiEntry } from "@/features/wiki/wiki-state";
+import { openWikiCell, openWikiEntry } from "@/features/wiki";
 import { openReaderEditor } from "@/features/reader/reader-opener";
 import { openBibRecordEditor } from "@/features/bibliography/bib-record-opener";
 
@@ -14,13 +14,15 @@ function openWikiReference(target: string): void {
 
 /** Resource identifiers are case-sensitive and have no URL hostname semantics. */
 export function openResourceLink(href: string, title: string): boolean {
-  const match = /^(wiki|bib):\/\/([^/?#]+)(?:\?([^#]*))?$/i.exec(href);
+  const match = /^(wiki|bib|wiki-cell):\/\/([^/?#]+)(?:\?([^#]*))?$/i.exec(href);
   if (!match) return false;
   try {
     const id = decodeURIComponent(match[2]);
     if (!id.trim() || /[\u0000-\u001f]/.test(id)) return false;
     const params = new URLSearchParams(match[3] ?? "");
-    if (match[1].toLowerCase() === "wiki") openWikiReference(id);
+    const scheme = match[1].toLowerCase();
+    if (scheme === "wiki-cell") openWikiCell(id, title);
+    else if (scheme === "wiki") openWikiReference(id);
     else {
       const pageText = params.get("page");
       const page = pageText && /^[1-9]\d*$/.test(pageText) && Number.isSafeInteger(Number(pageText)) ? Number(pageText) : undefined;
