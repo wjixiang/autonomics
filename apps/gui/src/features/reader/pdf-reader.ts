@@ -4,7 +4,7 @@ import { openPdfPageMarkupDialog } from "./pdf-page-markup-dialog";
 import { registerContextDragSource } from "@/features/context";
 import { readerSelectionReference } from "./reader-reference";
 import { readerSelectionAnchor } from "./reader-selection-anchor";
-import { annotationPath, structurePath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
+import { annotationPath, structurePath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type PdfViewportState, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
 import { i18next } from "./i18n";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
@@ -159,18 +159,27 @@ export async function openPdfDocument(
   return readerHandle(reader);
 }
 
+export type StandalonePdfReaderHandle = PdfReaderHandle & {
+  getViewportState: () => PdfViewportState;
+  reload: (bytes: Uint8Array, signal?: AbortSignal) => Promise<void>;
+};
+
 export async function openStandalonePdf(
   bytes: Uint8Array,
   title: string,
   workspace: ReaderWorkspaceOptions,
   signal: AbortSignal,
-): Promise<PdfReaderHandle> {
+): Promise<StandalonePdfReaderHandle> {
   signal.throwIfAborted();
   const token = beginReaderSession({ supersede: false });
   const reader = await ZoteroStylePdfReader.open(
     null, title, null, { bytes: bytes.slice() }, undefined, undefined, token, workspace, signal,
   );
-  return readerHandle(reader);
+  return {
+    ...readerHandle(reader),
+    getViewportState: () => reader.getViewportState(),
+    reload: (nextBytes, reloadSignal) => reader.reload(nextBytes, reloadSignal),
+  };
 }
 
 function readerHandle(reader: ZoteroStylePdfReader): PdfReaderHandle {
@@ -193,10 +202,15 @@ class ZoteroStylePdfReader {
   private fitMode: FitMode = "width";
   private destroyed = false;
   private pageObserver: IntersectionObserver | null = null;
+  private thumbnailObserver: IntersectionObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private rootResizeObserver: ResizeObserver | null = null;
+  private lastPageAreaSize: { width: number; height: number } | null = null;
   private relayoutTimer: number | null = null;
   private layoutGeneration = 0;
+  private reloadGeneration = 0;
+  private restoringViewport = false;
+  private lastViewport: PdfViewportState | null = null;
   private wheelZoomFactor = 1;
   private wheelZoomAnchor: { x: number; y: number } | null = null;
   private wheelZoomRunning = false;
@@ -471,7 +485,14 @@ class ZoteroStylePdfReader {
     if (Number.isFinite(savedWidth) && savedWidth >= 230) {
       this.root.style.setProperty("--reader-sidebar-width", `${Math.min(savedWidth, 560)}px`);
     }
-    if (window.localStorage.getItem(READER_SIDEBAR_OPEN_KEY) === "0") {
+    if (workspace.initialViewport) {
+      this.fitMode = workspace.initialViewport.fitMode;
+      this.zoom = Math.min(Math.max(workspace.initialViewport.zoom, 0.2), 6);
+      this.rotation = ((workspace.initialViewport.rotation % 360) + 360) % 360;
+      this.sidebarOpen = workspace.initialViewport.sidebarOpen;
+      this.root.classList.toggle("sidebar-closed", !this.sidebarOpen);
+      this.selectPane(workspace.initialViewport.activePane, false);
+    } else if (window.localStorage.getItem(READER_SIDEBAR_OPEN_KEY) === "0") {
       this.sidebarOpen = false;
       this.root.classList.add("sidebar-closed");
     }
@@ -486,7 +507,7 @@ class ZoteroStylePdfReader {
       const isDrawer = width < 768;
       const wasDrawer = this.root.dataset.sidebarMode === "drawer";
       this.root.dataset.sidebarMode = isDrawer ? "drawer" : "push";
-      if ((initial || !wasDrawer) && isDrawer && this.sidebarOpen) {
+      if ((initial || !wasDrawer) && isDrawer && this.sidebarOpen && !(initial && this.workspace.initialViewport)) {
         this.setSidebarOpen(false, false);
       }
     };
@@ -514,7 +535,7 @@ class ZoteroStylePdfReader {
       if (reader.destroyed) return reader;
       await reader.load(fulltext.bytes);
       if (!isReaderSession(sessionToken) || reader.destroyed) throw new DOMException("Reader closed", "AbortError");
-      reader.root.focus({preventScroll:true});
+      if (workspace.autoFocus !== false) reader.root.focus({preventScroll:true});
       if (initialSearch) await reader.revealSearch(initialSearch);
       return reader;
     } catch (error) {
@@ -978,7 +999,9 @@ class ZoteroStylePdfReader {
     });
 
     this.pageArea.addEventListener("scroll", () => {
+      if (this.restoringViewport) return;
       this.updateCurrentFromScroll();
+      this.emitViewportChange();
       if (this.chromeVisible && Date.now() >= this.programmaticScrollUntil) this.setChromeVisible(false);
     });
     this.readingArea.addEventListener("scroll", () => {
@@ -1146,6 +1169,7 @@ class ZoteroStylePdfReader {
           : oldRatioY;
         this.pageArea.scrollLeft = focusRatioX * newScrollWidth - pointer.x;
         this.pageArea.scrollTop = focusRatioY * newScrollHeight - pointer.y;
+        this.emitViewportChange();
       }
     } finally {
       this.wheelZoomRunning = false;
@@ -1196,6 +1220,92 @@ class ZoteroStylePdfReader {
     this.statusElement.textContent = text;
   }
 
+  getViewportState(): PdfViewportState {
+    if ((this.destroyed || !this.pageArea.isConnected) && this.lastViewport) {
+      return this.lastViewport;
+    }
+    const state: PdfViewportState = {
+      page: this.currentPage,
+      scrollTop: this.pageArea.scrollTop,
+      scrollLeft: this.pageArea.scrollLeft,
+      fitMode: this.fitMode,
+      zoom: this.zoom,
+      rotation: this.rotation,
+      sidebarOpen: this.sidebarOpen,
+      activePane: this.activePane,
+    };
+    if (!this.destroyed && this.pageArea.isConnected && !this.restoringViewport) {
+      this.lastViewport = state;
+    }
+    return state;
+  }
+
+  private emitViewportChange() {
+    if (this.destroyed || this.restoringViewport || !this.document) return;
+    this.workspace.onViewportChange?.(this.getViewportState());
+  }
+
+  async reload(bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
+    if (this.destroyed) return;
+    signal?.throwIfAborted();
+    const reloadGeneration = ++this.reloadGeneration;
+    const nextTask = pdfjs.getDocument({
+      data: bytes.slice(),
+      useSystemFonts: true,
+      ...bundledPdfAssets,
+      verbosity: pdfjs.VerbosityLevel.ERRORS,
+    });
+    const abort = () => { void nextTask.destroy().catch(() => undefined); };
+    signal?.addEventListener("abort", abort, { once: true });
+    let nextDocument: PDFDocumentProxy;
+    try {
+      nextDocument = await nextTask.promise;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
+    if (this.destroyed || signal?.aborted || reloadGeneration !== this.reloadGeneration) {
+      void nextTask.destroy().catch(() => undefined);
+      return;
+    }
+
+    const viewport = this.getViewportState();
+    const previousTask = this.documentTask;
+    this.documentTask = nextTask;
+    this.document = nextDocument;
+    void previousTask?.destroy().catch(() => undefined);
+
+    this.restoringViewport = true;
+    for (const view of this.pageViews.values()) {
+      this.cancelRender(view);
+      view.text.replaceChildren();
+    }
+    this.pageObserver?.disconnect();
+    this.thumbnailObserver?.disconnect();
+    this.thumbnailObserver = null;
+    this.pageViews.clear();
+    this.pageInfos.clear();
+    this.thumbnails.clear();
+    this.textCache.clear();
+    this.searchResults = [];
+    this.textSelection.clear();
+    this.hideSelectionPopup();
+
+    this.pageCount = this.document.numPages;
+    const source = this.articleId === null
+      ? ["file", this.workspace.markupSource]
+      : ["article", this.articleId, this.attachmentKey];
+    this.pageMarkupPrefix = `autonomics.pdf.pageMarkup.${JSON.stringify([source, this.document.fingerprints])}:`;
+    this.loadPageMarkup();
+    this.pageCountElement.textContent = `/ ${this.pageCount.toLocaleString()}`;
+    this.pageNumberInput.max = String(this.pageCount);
+    this.pageSlider.max = String(this.pageCount);
+
+    this.createPageViews();
+    await Promise.all([this.loadThumbnails(), this.loadOutline(), this.loadAnnotations()]);
+    if (this.destroyed || signal?.aborted || reloadGeneration !== this.reloadGeneration) return;
+    await this.refit(viewport);
+  }
+
   private async load(bytes: Uint8Array) {
     this.setStatus(i18next.t("reader:status.parsing"));
     this.documentTask = pdfjs.getDocument({
@@ -1224,16 +1334,24 @@ class ZoteroStylePdfReader {
     this.pageSlider.max = String(this.pageCount);
     this.mobilePageLabel.textContent = `1 / ${this.pageCount.toLocaleString()}`;
     this.currentPage = 1;
+    const initialViewport = this.workspace.initialViewport ?? undefined;
+    this.restoringViewport = Boolean(initialViewport);
 
     this.pageObserver = new IntersectionObserver((entries) => {
+      if (this.restoringViewport) return;
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         void this.renderPage(Number((entry.target as HTMLElement).dataset.page));
       }
       this.updateCurrentFromScroll();
     }, { root: this.pageArea, rootMargin: "600px 300px" });
+    this.lastPageAreaSize = { width: this.pageArea.clientWidth, height: this.pageArea.clientHeight };
     this.resizeObserver = new ResizeObserver(() => {
       if (this.destroyed || this.readingEnabled || this.fitMode === "custom") return;
+      const width = this.pageArea.clientWidth;
+      const height = this.pageArea.clientHeight;
+      if (this.lastPageAreaSize && this.lastPageAreaSize.width === width && this.lastPageAreaSize.height === height) return;
+      this.lastPageAreaSize = { width, height };
       if (this.relayoutTimer !== null) window.clearTimeout(this.relayoutTimer);
       this.relayoutTimer = window.setTimeout(() => {
         this.relayoutTimer = null;
@@ -1244,7 +1362,7 @@ class ZoteroStylePdfReader {
 
     this.createPageViews();
     await Promise.all([this.loadThumbnails(), this.loadOutline(), this.loadAnnotations()]);
-    await this.refit();
+    await this.refit(initialViewport);
     if (this.articleId === null) return;
     try {
       const saved = JSON.parse(localStorage.getItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
@@ -1285,6 +1403,7 @@ class ZoteroStylePdfReader {
       this.thumbnailsPane.append(button);
     }
 
+    this.thumbnailObserver?.disconnect();
     const observer = new IntersectionObserver((entries, thumbnailObserver) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
@@ -1293,6 +1412,7 @@ class ZoteroStylePdfReader {
         void this.renderThumbnail(button, Number(button.dataset.page));
       }
     }, { root: this.thumbnailsPane, rootMargin: "300px" });
+    this.thumbnailObserver = observer;
     this.thumbnailsPane
       .querySelectorAll<HTMLButtonElement>(".reader-thumbnail")
       .forEach((button) => observer.observe(button));
@@ -1896,7 +2016,7 @@ class ZoteroStylePdfReader {
     }
   }
 
-  private selectPane(name: string) {
+  private selectPane(name: string, emit = true) {
     const pane = name as ReaderPane;
     this.activePane = pane;
     this.root.querySelectorAll<HTMLButtonElement>(".reader-rail-button").forEach((button) => {
@@ -1908,6 +2028,7 @@ class ZoteroStylePdfReader {
     this.infoPane.hidden = name !== "info";
     this.tagsPane.hidden = name !== "tags";
     this.searchPane.hidden = name !== "search";
+    if (emit) this.emitViewportChange();
   }
 
   toggleSidebar() {
@@ -1920,6 +2041,7 @@ class ZoteroStylePdfReader {
     if (persist) {
       window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
     }
+    this.emitViewportChange();
     window.setTimeout(() => void this.refit(), 170);
   }
 
@@ -1962,7 +2084,7 @@ class ZoteroStylePdfReader {
     void this.renderPage(target);
   }
 
-  private setCurrentPage(page: number, updateInput = true) {
+  private setCurrentPage(page: number, updateInput = true, instant = false) {
     this.currentPage = page;
     if (updateInput) this.pageNumberInput.value = String(page);
     this.pageSlider.value = String(page);
@@ -1971,13 +2093,13 @@ class ZoteroStylePdfReader {
       .querySelectorAll<HTMLButtonElement>(".reader-thumbnail")
       .forEach((button) => {
         button.classList.toggle("active", Number(button.dataset.page) === page);
-        if (Number(button.dataset.page) === page) {
-          button.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        if (Number(button.dataset.page) === page && this.sidebarOpen && !this.thumbnailsPane.hidden) {
+          button.scrollIntoView({ block: "nearest", behavior: instant ? "auto" : "smooth" });
         }
       });
   }
 
-  private updateCurrentFromScroll() {
+  private updateCurrentFromScroll(force = false) {
     if (!this.pageCount) return;
     const center = this.pageArea.scrollTop + this.pageArea.clientHeight / 2;
     let current = 1;
@@ -1987,7 +2109,7 @@ class ZoteroStylePdfReader {
       if (view.wrapper.offsetTop <= center) current = page;
       if (view.wrapper.offsetTop + view.wrapper.offsetHeight > center) break;
     }
-    if (current !== this.currentPage) this.setCurrentPage(current, true);
+    if (force || current !== this.currentPage) this.setCurrentPage(current, true, force);
   }
 
   private async setZoom(zoom: number) {
@@ -2009,7 +2131,7 @@ class ZoteroStylePdfReader {
     }
   }
 
-  private async refit() {
+  private async refit(restoreViewport?: PdfViewportState) {
     this.updateFitButtons();
     if (!this.document || this.destroyed || this.readingEnabled) return;
     if (this.fitMode !== "custom") {
@@ -2022,12 +2144,12 @@ class ZoteroStylePdfReader {
       this.zoom = this.fitMode === "page"
         ? Math.min(availableWidth / base.width, availableHeight / base.height)
         : availableWidth / base.width;
-      this.zoomLabel.textContent = `${Math.round(this.zoom * 100)}%`;
     }
-    await this.relayout();
+    this.zoomLabel.textContent = `${Math.round(this.zoom * 100)}%`;
+    await this.relayout(restoreViewport);
   }
 
-  private async relayout() {
+  private async relayout(restoreViewport?: PdfViewportState) {
     if (!this.document || this.destroyed) return;
     const layoutGeneration = ++this.layoutGeneration;
     this.textSelection.clear();
@@ -2062,6 +2184,16 @@ class ZoteroStylePdfReader {
       view.wrapper.classList.add("rendering");
     }
 
+    if (restoreViewport) {
+      const maxTop = Math.max(0, this.pageArea.scrollHeight - this.pageArea.clientHeight);
+      const maxLeft = Math.max(0, this.pageArea.scrollWidth - this.pageArea.clientWidth);
+      this.programmaticScrollUntil = Date.now() + 600;
+      this.pageArea.scrollTop = Math.min(Math.max(0, restoreViewport.scrollTop), maxTop);
+      this.pageArea.scrollLeft = Math.min(Math.max(0, restoreViewport.scrollLeft), maxLeft);
+    }
+    this.restoringViewport = false;
+    this.updateCurrentFromScroll(Boolean(restoreViewport));
+    this.emitViewportChange();
     this.renderVisiblePages();
   }
 
@@ -2337,7 +2469,7 @@ class ZoteroStylePdfReader {
     if (this.readingSaveTimer !== null) clearTimeout(this.readingSaveTimer);
     this.annotationInspector.destroy();
     this.readingView?.destroy();
-    restoreReaderFocus(this.returnFocus);
+    if (notify || this.root.contains(document.activeElement)) restoreReaderFocus(this.returnFocus);
     if (this.relayoutTimer !== null) window.clearTimeout(this.relayoutTimer);
     this.root.removeEventListener("wheel", this.handleWheelZoom);
     document.removeEventListener("keydown", this.handleToolEscape);
@@ -2348,6 +2480,7 @@ class ZoteroStylePdfReader {
     this.resizeObserver?.disconnect();
     this.rootResizeObserver?.disconnect();
     this.pageObserver?.disconnect();
+    this.thumbnailObserver?.disconnect();
     for (const view of this.pageViews.values()) {
       this.cancelRender(view);
       view.text.replaceChildren();

@@ -37,7 +37,7 @@ import { setThemeMode, type ThemeMode } from "@/lib/theme";
 import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
-import { AcpHarnessesView, AcpMcpPanel, AcpSkillsPanel, AcpUsageSettings } from "@/features/acp";
+import { AcpHarnessesView, AcpMcpPanel, AcpSkillCatalog, AcpUsageSettings } from "@/features/acp";
 import { SelectionHarnessSettings, SelectionShortcutSettings } from "@/features/selection-assistant";
 import { RemoteHostsPanel } from "./remote-hosts-panel";
 import { ExternalResourcesPanel } from "./external-resources-panel";
@@ -1016,7 +1016,7 @@ export function ConfigView({
             heading={t("config.tabs.acpSkills")}
             description={t("config.acpSkillsHint")}
           >
-            <AcpSkillsPanel />
+            <AcpSkillCatalog />
           </SettingsSection>
         </div>
       )}

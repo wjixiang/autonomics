@@ -27,6 +27,8 @@ export type SlashCommandItem = {
   /** Optional local client-side handler. When omitted, the command text is sent
    *  to the active backend/harness as a prompt. */
   onRun?: (args: string) => void | Promise<void>;
+  /** Runs independently of the main harness lifecycle and draft attachments. */
+  independent?: boolean;
 };
 
 export type ActiveSlashCommandQuery = {

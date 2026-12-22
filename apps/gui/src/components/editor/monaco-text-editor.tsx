@@ -1,5 +1,5 @@
 import { clearSelectionAssistant, sourceRange, type SelectionSourceInfo, type SourceRange } from "@/features/context";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
 import * as monaco from "monaco-editor";
 import { useTheme } from "@/hooks/use-theme";
 import "./monaco-workers";
@@ -25,10 +25,12 @@ export function monacoLanguageForPath(path: string): string {
   return extensions.find(({ extension }) => name.endsWith(extension))?.id ?? "plaintext";
 }
 
-export function MonacoTextEditor({ path, initialText, position, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource }: {
+export function MonacoTextEditor({ path, initialText, position, appliedPositionRef, viewStateRef, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource }: {
   path: string;
   initialText: string;
   position?: monaco.IPosition;
+  appliedPositionRef?: MutableRefObject<monaco.IPosition | undefined>;
+  viewStateRef?: MutableRefObject<monaco.editor.ICodeEditorViewState | null>;
   ariaLabel: string;
   readOnly: boolean;
   onChange: (text: string) => void;
@@ -48,6 +50,11 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
 
   useMonacoSystemTheme(resolved === "dark");
   useEffect(() => watchMonacoSystemTheme(), []);
+  useLayoutEffect(() => () => {
+    if (viewStateRef && editorRef.current && host.current?.isConnected) {
+      viewStateRef.current = editorRef.current.saveViewState();
+    }
+  }, [viewStateRef]);
   useEffect(() => {
     const element = host.current;
     if (!element) return;
@@ -57,8 +64,8 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
 
     const configure = () => {
       const previous = editorRef.current;
-      const state = previous?.saveViewState();
-      const focus = !previous || previous.hasTextFocus();
+      const state = previous?.saveViewState() ?? viewStateRef?.current ?? null;
+      const focus = previous ? previous.hasTextFocus() : !viewStateRef?.current;
       previous?.dispose();
 
       const options = structuredClone(getMonacoPreferences());
@@ -86,7 +93,17 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       editor.setModel(model);
       if (state) editor.restoreViewState(state);
       const selectionModel = model;
+      editor.onDidScrollChange((event) => {
+        if (replacingText.current || !viewStateRef) return;
+        if (event.scrollWidthChanged && event.scrollLeft === 0 && (viewStateRef.current?.viewState?.scrollLeft ?? 0) > 0) {
+          return;
+        }
+        viewStateRef.current = editor.saveViewState();
+      });
       editor.onDidChangeCursorSelection(({ selection, secondarySelections }) => {
+        if (!replacingText.current && viewStateRef) {
+          viewStateRef.current = editor.saveViewState();
+        }
         const ranges = [selection, ...secondarySelections].filter(range => !range.isEmpty());
         const text = ranges.map(range => selectionModel.getValueInRange(range, monaco.editor.EndOfLinePreference.LF)).join("\n");
         const lines = ranges.map(range => `L${range.startLineNumber}-L${range.endLineNumber}`).join(", ");
@@ -105,6 +122,9 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
     const stop = subscribeMonacoPreferences(configure);
     return () => {
       stop();
+      if (viewStateRef && editorRef.current && element.isConnected) {
+        viewStateRef.current = editorRef.current.saveViewState();
+      }
       change?.dispose();
       editorRef.current?.dispose();
       editorRef.current = null;
@@ -112,14 +132,14 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
       callbacks.current.onSelectionChange("");
       clearSelectionAssistant(element);
     };
-  }, [language, path]);
+  }, [language, path, viewStateRef]);
   useEffect(() => editorRef.current?.updateOptions({ ariaLabel, readOnly, domReadOnly: readOnly }), [ariaLabel, language, path, readOnly]);
 
   useEffect(() => {
     const editor = editorRef.current;
     const model = editor?.getModel();
     if (!editor || !model || model.getValue(monaco.editor.EndOfLinePreference.LF) === initialText) return;
-    const viewState = editor.saveViewState();
+    const viewState = editor.saveViewState() ?? viewStateRef?.current ?? null;
     replacingText.current = true;
     try {
       model.setValue(initialText);
@@ -127,16 +147,26 @@ export function MonacoTextEditor({ path, initialText, position, ariaLabel, readO
     } finally {
       replacingText.current = false;
     }
-  }, [initialText]);
+    if (viewStateRef) {
+      const next = editor.saveViewState();
+      if (next && viewState?.viewState?.scrollLeft && next.viewState.scrollLeft === 0) {
+        next.viewState.scrollLeft = viewState.viewState.scrollLeft;
+      }
+      viewStateRef.current = next;
+    }
+  }, [initialText, viewStateRef]);
 
   useEffect(() => {
     const editor = editorRef.current;
     const model = editor?.getModel();
     if (!position || !editor || !model) return;
+    if (appliedPositionRef && appliedPositionRef.current === position) return;
+    if (appliedPositionRef) appliedPositionRef.current = position;
     const target = model.validatePosition(position);
     editor.setPosition(target);
     editor.revealPositionInCenter(target);
-  }, [language, path, position]);
+    if (viewStateRef) viewStateRef.current = editor.saveViewState();
+  }, [language, path, position, appliedPositionRef, viewStateRef]);
 
   return <div ref={host} className="min-h-0 flex-1" data-editor-model-selection="" data-testid="monaco-text-editor" />;
 }

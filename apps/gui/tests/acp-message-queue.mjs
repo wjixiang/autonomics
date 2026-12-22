@@ -124,7 +124,9 @@ const mock = http.createServer((req, res) => {
       const turnId = `t${nextTurnSeq++}`;
       receivedPrompts.push({ turnId, text: parsed.text });
       const complete = () => {
-        sessionDetail.queued_prompts.push({ id: turnId, text: parsed.text, created_at: Date.now() });
+        sessionDetail.queued_prompts.push({
+          id: turnId, text: parsed.text, created_at: Date.now(), scheduled_at: parsed.scheduled_at,
+        });
         sendFrame({
           event: 'acp',
           data: {
@@ -432,6 +434,54 @@ try {
   await sessionPane.getByText('Queue send failed for test', { exact: false }).waitFor({ state: 'visible' });
   assert.equal(await queue.count(), 0, 'failed prompt must not linger in queue');
   assert.equal(await composer.getAttribute('data-composer-value'), 'Failed follow-up', 'failed prompt restores draft');
+
+  await composer.fill('Scheduled follow-up');
+  const sendGroup = sessionPane.locator('[data-composer-send-group]');
+  assert.equal(await sendGroup.locator('button[type="submit"]').count(), 1);
+  await sendGroup.getByRole('button', { name: '定时发送', exact: true }).click();
+  const scheduleDialog = page.getByRole('dialog', { name: '定时发送' });
+  const timeInput = scheduleDialog.getByLabel('发送时间（本地时间）');
+  await timeInput.fill('2000-01-01T10:00');
+  await scheduleDialog.getByRole('button', { name: '定时发送', exact: true }).click();
+  await scheduleDialog.getByRole('alert').getByText('请选择未来的发送时间。').waitFor();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Scheduled follow-up');
+  const localTime = await page.evaluate(() => {
+    const future = new Date(Date.now() + 3_600_000);
+    return new Date(future.getTime() - future.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  await timeInput.fill(localTime);
+  await scheduleDialog.getByRole('button', { name: '定时发送', exact: true }).click();
+  await scheduleDialog.waitFor({ state: 'hidden' });
+  const scheduledRow = queue.locator('ol > li').filter({ hasText: 'Scheduled follow-up' });
+  await scheduledRow.locator('time').waitFor({ state: 'visible' });
+  const scheduledAt = await page.evaluate((value) => new Date(value).getTime(), localTime);
+  assert.equal(sessionDetail.queued_prompts[0].scheduled_at, scheduledAt);
+  assert.equal(await scheduledRow.locator('time').getAttribute('datetime'), new Date(scheduledAt).toISOString());
+  assert.equal(await scheduledRow.getByRole('button', { name: 'Steer' }).count(), 0);
+  assert.equal(await composer.getAttribute('data-composer-value'), '');
+
+  const longPrompt = Array.from({ length: 20 }, (_, index) => `Long prompt line ${index + 1}`).join('\n');
+  sendFrame({
+    event: 'acp',
+    data: {
+      kind: 'session_event',
+      session_id: 'sess-queue',
+      event: { seq: 5, session_id: 'sess-queue', turn_id: 'long', kind: 'user_prompt', payload: { text: longPrompt }, created_at: 1700000005 },
+    },
+  });
+  const expand = sessionPane.getByRole('button', { name: '展开全文', exact: true });
+  await expand.waitFor({ state: 'visible' });
+  assert.equal(await expand.count(), 1, 'short user messages have no expand button');
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+  const textId = await expand.getAttribute('aria-controls');
+  const messageText = page.locator(`[id="${textId}"]`);
+  const collapsedHeight = await messageText.evaluate((element) => element.clientHeight);
+  await expand.click();
+  const collapse = sessionPane.getByRole('button', { name: '收起消息', exact: true });
+  assert.equal(await collapse.getAttribute('aria-expanded'), 'true');
+  assert.ok(await messageText.evaluate((element) => element.clientHeight) > collapsedHeight);
+  await collapse.click();
+  assert.equal(await messageText.evaluate((element) => element.clientHeight), collapsedHeight);
 
   assert.deepEqual(errors, []);
   console.log('acp-message-queue: all assertions passed');

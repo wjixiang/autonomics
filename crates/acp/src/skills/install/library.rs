@@ -16,6 +16,49 @@ pub(super) use publish::place_tree;
 const MAX_BATCH: usize = 256;
 const PLAN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 
+pub(crate) fn read_browser_file(root: &Path, file: &str) -> Result<Option<String>> {
+    let path = root.join(file);
+    let meta = match inspect_path(&path) {
+        PathState::Present(meta) if meta.is_file() => meta,
+        PathState::Missing => return Err(AcpError::NotFound(file.into())),
+        _ => return Err(invalid("skill-file", "Expected a regular file.")),
+    };
+    if meta.len() > SKILL_PACKAGE_MAX_SINGLE_FILE_BYTES {
+        return Err(invalid(
+            "skill-file",
+            "File exceeds the package size limit.",
+        ));
+    }
+    if !std::fs::canonicalize(&path).is_ok_and(|resolved| resolved == path) {
+        return Err(stale());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let handle = options.open(&path).map_err(|_| stale())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = handle.metadata().map_err(|_| stale())?;
+        if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) {
+            return Err(stale());
+        }
+    }
+    let mut bytes = Vec::new();
+    handle
+        .take(SKILL_PACKAGE_MAX_SINGLE_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| storage("skill-file", e))?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(stale());
+    }
+    Ok(String::from_utf8(bytes).ok().filter(|s| !s.contains('\0')))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Snapshot {
     id: String,
@@ -501,47 +544,7 @@ impl SkillManagement {
             .iter()
             .find(|row| row.scope.is_global() && row.name == name && row.operation_id == revision)
             .ok_or_else(stale)?;
-        let root = &record.canonical_path;
-        let path = root.join(file);
-        let meta = match inspect_path(&path) {
-            PathState::Present(meta) if meta.is_file() => meta,
-            PathState::Missing => return Err(AcpError::NotFound(file.into())),
-            _ => return Err(invalid("skill-file", "Expected a regular file.")),
-        };
-        if meta.len() > SKILL_PACKAGE_MAX_SINGLE_FILE_BYTES {
-            return Err(invalid(
-                "skill-file",
-                "File exceeds the package size limit.",
-            ));
-        }
-        if !std::fs::canonicalize(&path).is_ok_and(|resolved| resolved == path) {
-            return Err(stale());
-        }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let handle = options.open(&path).map_err(|_| stale())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let opened = handle.metadata().map_err(|_| stale())?;
-            if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) {
-                return Err(stale());
-            }
-        }
-        let mut bytes = Vec::new();
-        handle
-            .take(SKILL_PACKAGE_MAX_SINGLE_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| storage("skill-file", e))?;
-        if bytes.len() as u64 != meta.len() {
-            return Err(stale());
-        }
-        Ok(String::from_utf8(bytes).ok().filter(|s| !s.contains('\0')))
+        read_browser_file(&record.canonical_path, file)
     }
 
     pub(crate) async fn resolve(&self, request: ResolveRequest) -> Result<ResolveResult> {

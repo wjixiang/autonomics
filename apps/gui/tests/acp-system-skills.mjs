@@ -325,7 +325,7 @@ try {
 
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("nav").first().getByRole("button", { name: "Settings", exact: true }).click();
-  await page.locator("[data-settings-shell]").getByRole("tab", { name: "Skills", exact: true }).click();
+  await page.locator("[data-settings-shell]").getByRole("tab", { name: "Skill Browser", exact: true }).click();
   const search = page.getByPlaceholder("Search skills by name, description, or harness…");
   const table = page.getByRole("table", { name: "Global skills" });
   const pagination = page.getByRole("navigation", { name: "Skill pages" });
@@ -369,6 +369,7 @@ try {
   await search.fill("openclaude");
   await bundledRow.waitFor();
   await visibleTo.getByRole("button", { name: "Manage installation" }).click();
+  await page.getByTestId("acp-skill-editor").getByRole("tab", { name: "Installation", exact: true }).click();
   const panel = page.getByTestId("acp-system-skills");
   await panel.getByText("Global installation targets").waitFor();
   assert.equal(await panel.getByRole("button", { name: "Install in a workspace" }).count(), 0);
@@ -436,7 +437,7 @@ try {
   await preview.waitFor({ state: "hidden" });
   assert.deepEqual(writes[3].harness_ids, ["fixture-codex", "fixture-pi"]);
   assert.equal(await panel.getByText("Installed version 1.0.0").count(), 1);
-  await page.keyboard.press("Escape");
+  await page.locator('[role="tab"][data-context-tab-id^="config:"]').click();
   await panel.waitFor({ state: "hidden" });
   await search.fill("local-fixture-1");
   const external = table.getByRole("row", { name: /\blocal-fixture-1\b/ });

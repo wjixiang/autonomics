@@ -33,6 +33,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
+        .route("/acp/sessions/{id}/btw", post(answer_side_question))
         .route("/acp/sessions/{id}/handoff", post(handoff_session))
         .route(
             "/acp/sessions/{id}/rewind-checkpoint",
@@ -480,6 +481,37 @@ pub(crate) async fn start_session(
     Ok(Json(detail))
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct SideQuestionRequest {
+    question: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub(crate) struct SideQuestionResponse {
+    answer: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/btw",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP session ID")),
+    request_body = SideQuestionRequest,
+    responses((status = 200, body = SideQuestionResponse))
+)]
+pub(crate) async fn answer_side_question(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<SideQuestionRequest>,
+) -> GatewayResult<Json<SideQuestionResponse>> {
+    let answer = state
+        .acp
+        .answer_side_question(&id, &req.question)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(SideQuestionResponse { answer }))
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/acp/sessions/{id}/fork",
@@ -572,8 +604,13 @@ pub(crate) async fn send_prompt(
     Path(id): Path<String>,
     Json(req): Json<acp::PromptRequest>,
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
-    let result = match req.selection {
-        Some(selection) => {
+    let result = match (req.selection, req.scheduled_at) {
+        (Some(_), Some(_)) => {
+            return Err(map_err(acp::AcpError::InvalidConfig(
+                "selection prompts cannot be scheduled".into(),
+            )));
+        }
+        (Some(selection), None) => {
             // A dropped HTTP connection must not abort a turn between
             // reservation, recording the prompt and starting the harness.
             tokio::spawn(async move {
@@ -587,7 +624,13 @@ pub(crate) async fn send_prompt(
                 GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
             })?
         }
-        None => {
+        (None, Some(at)) => {
+            state
+                .acp
+                .schedule_prompt(&id, req.text, req.attachments, at)
+                .await
+        }
+        (None, None) => {
             state
                 .acp
                 .send_prompt_enqueued_with(&id, req.text, req.attachments)

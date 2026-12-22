@@ -57,6 +57,7 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::library;
+mod side_question;
 mod skill_lifecycle;
 mod skill_trial;
 use crate::skills::install::managed::{
@@ -118,6 +119,7 @@ fn supports_selection_profile(preset: &str) -> bool {
 
 enum PromptDispatch {
     Queue,
+    Schedule(i64),
     RejectIfBusy,
     Selection(SelectionPrompt),
 }
@@ -318,6 +320,7 @@ struct QueuedTurn {
     turn_id: String,
     text: String,
     created_at: i64,
+    schedule: Option<(i64, tokio_util::sync::DropGuard)>,
     /// ACP content blocks for the prompt's attachments, sent before the text.
     blocks: Vec<Value>,
     /// Attachment names recorded on the queued turn's `user_prompt` event.
@@ -366,6 +369,15 @@ struct LiveSessionState {
 }
 
 impl LiveSessionState {
+    fn pop_ready_prompt(&mut self) -> Option<QueuedTurn> {
+        let now = now_ms();
+        let index = self
+            .queued_turns
+            .iter()
+            .position(|entry| entry.schedule.as_ref().is_none_or(|(at, _)| *at <= now))?;
+        self.queued_turns.remove(index)
+    }
+
     fn queued_prompts_snapshot(&self) -> Vec<QueuedPrompt> {
         self.queued_turns
             .iter()
@@ -373,6 +385,7 @@ impl LiveSessionState {
                 id: entry.turn_id.clone(),
                 text: entry.text.clone(),
                 created_at: entry.created_at,
+                scheduled_at: entry.schedule.as_ref().map(|(at, _)| *at),
             })
             .collect()
     }
@@ -2786,6 +2799,30 @@ impl AcpManager {
         .await
     }
 
+    pub async fn schedule_prompt(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+        scheduled_at: i64,
+    ) -> Result<(String, bool)> {
+        // Keep the timestamp representable by the GUI's Date API.
+        if !(now_ms().saturating_add(1)..=8_640_000_000_000_000).contains(&scheduled_at) {
+            return Err(AcpError::InvalidConfig(
+                "expected a valid future scheduled send time".into(),
+            ));
+        }
+        self.send_prompt_internal(
+            session_id,
+            text,
+            attachments,
+            None,
+            None,
+            PromptDispatch::Schedule(scheduled_at),
+        )
+        .await
+    }
+
     pub async fn send_selection_prompt(
         self: &Arc<Self>,
         session_id: &str,
@@ -3265,7 +3302,10 @@ impl AcpManager {
             && selection.is_none()
             && !existing.selection_only
         {
-            let idle = existing.state.lock().await.active_turn.is_none();
+            let idle = {
+                let st = existing.state.lock().await;
+                st.active_turn.is_none() && st.queued_turns.is_empty()
+            };
             if idle {
                 let cwd = existing.state.lock().await.cwd.clone();
                 let preset = existing.harness_preset.as_deref().unwrap_or("");
@@ -3304,6 +3344,11 @@ impl AcpManager {
         }
 
         let live = self.ensure_live_session(session_id).await?;
+        if live.selection_only && matches!(dispatch, PromptDispatch::Schedule(_)) {
+            return Err(AcpError::InvalidConfig(
+                "scheduled prompts require a standard ACP session".into(),
+            ));
+        }
         if (live.selection_only || selection.is_some())
             && !attachments.is_empty()
             && (!live.capabilities.prompt_image || attachments.iter().any(|item| !item.is_image()))
@@ -3319,73 +3364,178 @@ impl AcpManager {
             || uuid::Uuid::new_v4().to_string(),
             |item| item.request_id.clone(),
         );
-        let cancel = CancellationToken::new();
-
-        let is_compact =
-            selection.is_none() && !live.selection_only && crate::dialect::is_compact_prompt(&text);
-        let (queued_snapshot, started_compaction_id) = {
+        let timer = match dispatch {
+            PromptDispatch::Schedule(at) => Some((at, CancellationToken::new())),
+            _ => None,
+        };
+        let entry = QueuedTurn {
+            turn_id: turn_id.clone(),
+            text,
+            created_at: now_ms(),
+            schedule: timer
+                .as_ref()
+                .map(|(at, token)| (*at, token.clone().drop_guard())),
+            blocks: resolved.blocks,
+            attachment_names: resolved.names,
+            images: resolved.images,
+            note: resolved.note,
+        };
+        let reservation = {
             let mut st = live.state.lock().await;
             if let Some(selection) = selection
                 && self
-                    .selection_prompt_exists(session_id, selection, &text)
+                    .selection_prompt_exists(session_id, selection, &entry.text)
                     .await?
             {
                 return Ok((turn_id, false));
             }
-            if st.active_turn.is_some() {
-                if !matches!(dispatch, PromptDispatch::Queue) {
+            if timer.is_some() || st.active_turn.is_some() {
+                if !matches!(
+                    dispatch,
+                    PromptDispatch::Queue | PromptDispatch::Schedule(_)
+                ) {
                     return Err(AcpError::Busy(
                         "another turn is already active in this ACP session".into(),
                     ));
                 }
-                st.queued_turns.push_back(QueuedTurn {
-                    turn_id: turn_id.clone(),
-                    text: text.clone(),
-                    created_at: now_ms(),
-                    blocks: resolved.blocks.clone(),
-                    attachment_names: resolved.names.clone(),
-                    images: resolved.images.clone(),
-                    note: resolved.note.clone(),
+                st.queued_turns.push_back(entry);
+                self.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: session_id.to_string(),
+                    queued_prompts: st.queued_prompts_snapshot(),
                 });
-                (Some(st.queued_prompts_snapshot()), None)
-            } else {
-                self.set_prompt_suggestion(&live, &mut st, None);
-                st.active_turn = Some(ActiveTurn {
-                    turn_id: turn_id.clone(),
-                    cancel: cancel.clone(),
-                    progress_tx,
-                    outcome_tx,
-                    assistant_segments: Vec::new(),
-                    tool_call_order: Vec::new(),
-                    recommendations: Recommendations::default(),
-                    skill_turn: Default::default(),
-                    wiki_recommendations: Default::default(),
-                });
-                let compaction_id = if is_compact {
-                    let entry = ActiveCompaction::manual(turn_id.clone(), now_ms());
-                    let id = entry.id.clone();
-                    st.compaction = Some(entry);
-                    Some(id)
-                } else {
-                    None
-                };
-                st.status = SessionStatus::Running;
-                st.last_error = None;
-                st.assistant_buf.clear();
-                st.thought_buf.clear();
-                st.tool_calls.clear();
-                (None, compaction_id)
+                if let Some((at, token)) = timer {
+                    self.wake_scheduled_queue(&live, at, token);
+                }
+                return Ok((turn_id, true));
             }
+            self.reserve_prompt(
+                &live,
+                &mut st,
+                &entry,
+                selection.is_none(),
+                progress_tx,
+                outcome_tx,
+            )
         };
+        self.start_reserved_prompt(live, entry, reservation, selection)
+            .await?;
+        Ok((turn_id, false))
+    }
 
-        if let Some(queued_prompts) = queued_snapshot {
-            self.emit(AcpGatewayEvent::QueueUpdated {
-                session_id: session_id.to_string(),
-                queued_prompts,
-            });
-            return Ok((turn_id, true));
-        }
+    fn reserve_prompt(
+        &self,
+        live: &LiveSession,
+        st: &mut LiveSessionState,
+        entry: &QueuedTurn,
+        allow_compaction: bool,
+        progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
+        outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
+    ) -> (CancellationToken, Option<String>) {
+        let cancel = CancellationToken::new();
+        self.set_prompt_suggestion(live, st, None);
+        st.active_turn = Some(ActiveTurn {
+            turn_id: entry.turn_id.clone(),
+            cancel: cancel.clone(),
+            progress_tx,
+            outcome_tx,
+            assistant_segments: Vec::new(),
+            tool_call_order: Vec::new(),
+            recommendations: Recommendations::default(),
+            skill_turn: Default::default(),
+            wiki_recommendations: Default::default(),
+        });
+        let compaction_id = if allow_compaction
+            && !live.selection_only
+            && crate::dialect::is_compact_prompt(&entry.text)
+        {
+            let compaction = ActiveCompaction::manual(entry.turn_id.clone(), now_ms());
+            let id = compaction.id.clone();
+            st.compaction = Some(compaction);
+            Some(id)
+        } else {
+            None
+        };
+        st.status = SessionStatus::Running;
+        st.last_error = None;
+        st.assistant_buf.clear();
+        st.thought_buf.clear();
+        st.tool_calls.clear();
+        (cancel, compaction_id)
+    }
 
+    fn wake_scheduled_queue(
+        self: &Arc<Self>,
+        live: &Arc<LiveSession>,
+        scheduled_at: i64,
+        token: CancellationToken,
+    ) {
+        let manager = Arc::downgrade(self);
+        let live = Arc::downgrade(live);
+        tokio::spawn(async move {
+            while scheduled_at > now_ms() {
+                let delay = scheduled_at.saturating_sub(now_ms()).clamp(1, 60_000);
+                tokio::select! {
+                    () = token.cancelled() => return,
+                    () = tokio::time::sleep(Duration::from_millis(delay as u64)) => {}
+                }
+            }
+            let (Some(manager), Some(live)) = (manager.upgrade(), live.upgrade()) else {
+                return;
+            };
+            let (entry, reservation) = {
+                let sessions = manager.live.read().await;
+                if token.is_cancelled()
+                    || !sessions
+                        .get(&live.session_id)
+                        .is_some_and(|current| Arc::ptr_eq(current, &live))
+                {
+                    return;
+                }
+                let mut st = live.state.lock().await;
+                if token.is_cancelled() || st.active_turn.is_some() {
+                    return;
+                }
+                let Some(entry) = st.pop_ready_prompt() else {
+                    return;
+                };
+                let reservation = manager.reserve_prompt(&live, &mut st, &entry, true, None, None);
+                manager.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: live.session_id.clone(),
+                    queued_prompts: st.queued_prompts_snapshot(),
+                });
+                (entry, reservation)
+            };
+            let session_id = live.session_id.clone();
+            let turn_id = entry.turn_id.clone();
+            if let Err(error) = manager
+                .start_reserved_prompt(live, entry, reservation, None)
+                .await
+            {
+                manager
+                    .append_session_error(&session_id, Some(&turn_id), &error.to_string())
+                    .await;
+            }
+        });
+    }
+
+    async fn start_reserved_prompt(
+        self: &Arc<Self>,
+        live: Arc<LiveSession>,
+        entry: QueuedTurn,
+        (cancel, started_compaction_id): (CancellationToken, Option<String>),
+        selection: Option<&SelectionPrompt>,
+    ) -> Result<()> {
+        let session_id = live.session_id.as_str();
+        let QueuedTurn {
+            turn_id,
+            text,
+            attachment_names,
+            images,
+            blocks,
+            note,
+            ..
+        } = entry;
+        let is_compact = started_compaction_id.is_some();
         // A portable fork or a harness switch starts a fresh native session;
         // the first ordinary prompt carries the earlier transcript as
         // background context. A compaction command is not that prompt.
@@ -3417,21 +3567,15 @@ impl AcpManager {
             .await;
 
         let mut payload = json!({
-            "text": text, "attachments": resolved.names,
-            "images": resolved.images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
+            "text": text, "attachments": attachment_names,
+            "images": images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
         });
         if let Some(selection) = selection {
             payload["selection"] = json!(selection);
         }
         let prompt_event = match self
             .storage
-            .append_event_with_images(
-                session_id,
-                Some(&turn_id),
-                "user_prompt",
-                &payload,
-                &resolved.images,
-            )
+            .append_event_with_images(session_id, Some(&turn_id), "user_prompt", &payload, &images)
             .await
         {
             Ok(ev) => ev,
@@ -3456,10 +3600,8 @@ impl AcpManager {
         // Dropping the HTTP request must not strand the active turn.
         let manager = Arc::clone(self);
         let session_id = session_id.to_string();
-        let active_turn_id = turn_id.clone();
         let selection_intent = selection.map(|item| item.intent);
         tokio::spawn(async move {
-            let turn_id = active_turn_id;
             let base_wire = manager
                 .prepare_wire_text(&live, &turn_id, &text, selection_intent.is_some())
                 .await;
@@ -3481,7 +3623,7 @@ impl AcpManager {
                 Some((_, context)) => format!("{context}\n\n{base_wire}"),
                 None => base_wire,
             };
-            if let Some(note) = &resolved.note {
+            if let Some(note) = &note {
                 wire_text = format!("{wire_text}\n\n{note}");
             }
             if selection_intent.is_none() && !live.selection_only && !is_compact {
@@ -3506,18 +3648,11 @@ impl AcpManager {
             manager.emit_session_summary(&session_id).await;
 
             manager
-                .execute_turn(
-                    session_id,
-                    turn_id,
-                    wire_text,
-                    resolved.blocks,
-                    live,
-                    cancel,
-                )
+                .execute_turn(session_id, turn_id, wire_text, blocks, live, cancel)
                 .await;
         });
 
-        Ok((turn_id, false))
+        Ok(())
     }
 
     async fn selection_prompt_exists(
@@ -3754,35 +3889,10 @@ impl AcpManager {
                 // errors, clear the queue rather than cascading failures.
                 if !drop_live
                     && error_msg.is_none()
-                    && let Some(next) = st.queued_turns.pop_front()
+                    && let Some(next) = st.pop_ready_prompt()
                 {
-                    let next_cancel = CancellationToken::new();
-                    let next_compact_id =
-                        if !live.selection_only && crate::dialect::is_compact_prompt(&next.text) {
-                            let entry = ActiveCompaction::manual(next.turn_id.clone(), now_ms());
-                            let id = entry.id.clone();
-                            st.compaction = Some(entry);
-                            Some(id)
-                        } else {
-                            None
-                        };
-                    self.set_prompt_suggestion(&live, &mut st, None);
-                    st.active_turn = Some(ActiveTurn {
-                        turn_id: next.turn_id.clone(),
-                        cancel: next_cancel.clone(),
-                        progress_tx: None,
-                        outcome_tx: None,
-                        assistant_segments: Vec::new(),
-                        tool_call_order: Vec::new(),
-                        recommendations: Recommendations::default(),
-                        skill_turn: Default::default(),
-                        wiki_recommendations: Default::default(),
-                    });
-                    st.status = SessionStatus::Running;
-                    st.last_error = None;
-                    st.assistant_buf.clear();
-                    st.thought_buf.clear();
-                    st.tool_calls.clear();
+                    let (next_cancel, next_compact_id) =
+                        self.reserve_prompt(&live, &mut st, &next, true, None, None);
                     let snapshot = st.queued_prompts_snapshot();
                     (
                         outcome_tx,
@@ -3797,12 +3907,13 @@ impl AcpManager {
                     }
                     st.status = next_status;
                     st.last_error = error_msg.clone();
-                    let cleared = if st.queued_turns.is_empty() {
-                        None
-                    } else {
-                        st.queued_turns.clear();
-                        Some(Vec::new())
-                    };
+                    let cleared =
+                        if st.queued_turns.is_empty() || (!drop_live && error_msg.is_none()) {
+                            None
+                        } else {
+                            st.queued_turns.clear();
+                            Some(Vec::new())
+                        };
                     (outcome_tx, outcome, settled_compaction, None, cleared)
                 }
             };
@@ -3850,10 +3961,11 @@ impl AcpManager {
             });
             self.refresh_usage_for_session(&session_id);
 
-            if let Some(queued_prompts) = queued_update {
+            if queued_update.is_some() {
+                let st = live.state.lock().await;
                 self.emit(AcpGatewayEvent::QueueUpdated {
                     session_id: session_id.clone(),
-                    queued_prompts,
+                    queued_prompts: st.queued_prompts_snapshot(),
                 });
             }
 
@@ -3948,10 +4060,14 @@ impl AcpManager {
                     .get(&session_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &live))
                 {
-                    let _ = self
-                        .storage
-                        .update_session_status(&session_id, next_status, error_msg.as_deref())
-                        .await;
+                    let st = live.state.lock().await;
+                    if st.active_turn.is_none() {
+                        let _ = self
+                            .storage
+                            .update_session_status(&session_id, next_status, error_msg.as_deref())
+                            .await;
+                    }
+                    drop(st);
                     if drop_live {
                         sessions.remove(&session_id);
                     }
@@ -4145,6 +4261,11 @@ impl AcpManager {
                         "queued prompt `{turn_id}` not found or already started"
                     ))
                 })?;
+            if st.queued_turns[pos].schedule.is_some() {
+                return Err(AcpError::InvalidConfig(
+                    "scheduled prompts cannot interrupt the active turn".into(),
+                ));
+            }
             let entry = st.queued_turns.remove(pos).expect("position valid");
             st.queued_turns.push_front(entry);
             let active_turn_id = st.active_turn.as_ref().map(|turn| {
@@ -5037,6 +5158,40 @@ impl AcpManager {
         self.skill_management()
             .locked(move |ctx| ctx.inventory_file(&name, &revision, &file))
             .await
+    }
+
+    pub async fn discovered_skill_manifest(
+        &self,
+        id: String,
+        cwd: Option<PathBuf>,
+        preset: Option<String>,
+    ) -> Result<Option<String>> {
+        let scan = self
+            .scan_skills(
+                cwd.as_deref(),
+                Vec::new(),
+                preset.into_iter().collect(),
+                false,
+            )
+            .await;
+        let skill = scan
+            .skills
+            .into_iter()
+            .find(|skill| skill.id == id)
+            .ok_or(AcpError::NotFound(id))?;
+        let root = skill
+            .canonical_directory_path
+            .unwrap_or(skill.directory_path);
+        tokio::task::spawn_blocking(move || {
+            if !std::fs::canonicalize(skill.skill_file_path)
+                .is_ok_and(|path| path == root.join("SKILL.md"))
+            {
+                return Err(AcpError::NotFound(skill.id));
+            }
+            library::read_browser_file(&root, "SKILL.md")
+        })
+        .await
+        .map_err(|error| AcpError::Storage(error.to_string()))?
     }
 
     pub async fn resolve_skills(
@@ -10039,6 +10194,52 @@ done
     }
 
     #[tokio::test]
+    async fn scheduled_prompt_waits_in_queue_and_dispatches_while_idle() {
+        let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
+        manager.ensure_live_session(&sid).await.unwrap();
+        let at = now_ms() + 1_500;
+        let (cancelled, _) = manager
+            .schedule_prompt(&sid, "cancel me".into(), vec![], at)
+            .await
+            .unwrap();
+        let (turn_id, queued) = manager
+            .schedule_prompt(&sid, "send later".into(), vec![png_attachment()], at)
+            .await
+            .unwrap();
+        assert!(queued);
+        let queue = manager
+            .delete_queued_prompt(&sid, &cancelled)
+            .await
+            .unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].id, turn_id);
+        assert_eq!(queue[0].scheduled_at, Some(at));
+        assert!(
+            manager
+                .storage
+                .turn_prompt(&sid, &turn_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        settle(&manager, &sid).await;
+        let events = manager.storage.list_events(&sid).await.unwrap();
+        let prompts: Vec<_> = events
+            .iter()
+            .filter(|event| event.kind == "user_prompt")
+            .collect();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].turn_id.as_deref(), Some(turn_id.as_str()));
+        assert!(prompts[0].created_at >= at);
+        assert_eq!(
+            read_capture(dir.path())["params"]["prompt"][0]["type"],
+            "image"
+        );
+        manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn image_attachment_is_sent_as_native_prompt_block() {
         let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
         manager
@@ -10257,6 +10458,13 @@ done
         .await
         .expect("turn 1 should pause on permission gate");
 
+        let scheduled_at = now_ms() + 60_000;
+        let (scheduled_id, queued) = manager
+            .schedule_prompt(&sid, "scheduled prompt".into(), vec![], scheduled_at)
+            .await
+            .unwrap();
+        assert!(queued);
+
         let (t2, q2) = manager
             .send_prompt_enqueued(&sid, "second prompt".into())
             .await
@@ -10279,9 +10487,13 @@ done
 
         let mid = manager.get_session(&sid).await.unwrap();
         let queued_texts: Vec<&str> = mid.queued_prompts.iter().map(|q| q.text.as_str()).collect();
-        assert_eq!(queued_texts, vec!["second prompt", "third prompt"]);
-        assert_eq!(mid.queued_prompts[0].id, t2);
-        assert_eq!(mid.queued_prompts[1].id, t3);
+        assert_eq!(
+            queued_texts,
+            vec!["scheduled prompt", "second prompt", "third prompt"]
+        );
+        assert_eq!(mid.queued_prompts[0].scheduled_at, Some(scheduled_at));
+        assert_eq!(mid.queued_prompts[1].id, t2);
+        assert_eq!(mid.queued_prompts[2].id, t3);
 
         // Release turn 1 and wait for all three turns to finish in FIFO order.
         manager
@@ -10320,14 +10532,16 @@ done
         let final_detail = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 let d = manager.get_session(&sid).await.unwrap();
-                if d.summary.status == SessionStatus::Idle && d.queued_prompts.is_empty() {
+                if d.summary.status == SessionStatus::Idle {
                     return d;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
-        .expect("session should settle back to idle with an empty queue");
+        .expect("session should settle back to idle");
+        assert_eq!(final_detail.queued_prompts.len(), 1);
+        assert_eq!(final_detail.queued_prompts[0].id, scheduled_id);
 
         let prompts: Vec<&str> = final_detail
             .events

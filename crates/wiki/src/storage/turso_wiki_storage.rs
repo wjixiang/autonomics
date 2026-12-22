@@ -605,6 +605,11 @@ impl WikiEntryStorage for TursoWikiStorage {
                     turso::params![id.clone()],
                 )
                 .await?;
+                conn.execute(
+                    "DELETE FROM wiki_artifacts WHERE entry_id = ?1 AND kind = ?2",
+                    turso::params![id.clone(), crate::artifacts::MANUSCRIPT_KIND],
+                )
+                .await?;
                 conn.execute("DELETE FROM entries WHERE id = ?1", turso::params![id])
                     .await?;
                 Ok(())

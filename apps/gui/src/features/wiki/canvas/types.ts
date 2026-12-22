@@ -54,6 +54,16 @@ export function gridSpacingForZoom(zoom: number): number {
   return 20;
 }
 
+/** World-space scale factor for group labels so they stay legible across all zoom scales. */
+export function groupLabelScaleForZoom(zoom: number): number {
+  const scale = Math.pow(2, clamp(zoom, MIN_ZOOM, MAX_ZOOM));
+  // Keep a steady, readable screen size when zoomed out and grow gently when zoomed in.
+  if (scale <= 1) {
+    return 1 / scale;
+  }
+  return Math.pow(scale, -0.65);
+}
+
 /** Kinds whose card hosts a live session (`agent`, `acp`) or a mounted iframe
  *  (`demo`): never virtualized away and laid out to fill a fullscreen/tile. */
 export function isLiveCellKind(kind: string): boolean {

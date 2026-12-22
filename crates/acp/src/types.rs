@@ -817,6 +817,8 @@ pub struct QueuedPrompt {
     pub id: String,
     pub text: String,
     pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -933,6 +935,9 @@ pub struct PromptRequest {
     pub attachments: Vec<PromptAttachment>,
     #[serde(default)]
     pub selection: Option<SelectionPrompt>,
+    /// Earliest send time as Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Brain,
   Clock,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Copy,
   GitFork,
@@ -265,6 +266,57 @@ function ThinkingTrace({
   );
 }
 
+const USER_MESSAGE_PREVIEW_LINES = 8;
+
+function UserMessageText({ text, expanded, onToggle }: {
+  text: string;
+  expanded: boolean;
+  onToggle: (expanded: boolean) => void;
+}) {
+  const { t } = useTranslation("agent");
+  const textId = useId();
+  const textRef = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+
+  useLayoutEffect(() => {
+    const element = textRef.current;
+    if (!element) return;
+    const measure = () => {
+      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+      setOverflows(element.getBoundingClientRect().height > lineHeight * USER_MESSAGE_PREVIEW_LINES + 0.5);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text]);
+
+  if (!text) return null;
+  return (
+    <>
+      <div
+        id={textId}
+        style={expanded ? undefined : { maxHeight: `${USER_MESSAGE_PREVIEW_LINES}lh`, overflow: "hidden" }}
+      >
+        <div ref={textRef}>{text}</div>
+      </div>
+      {overflows && (
+        <button
+          type="button"
+          aria-controls={textId}
+          aria-expanded={expanded}
+          onClick={() => onToggle(!expanded)}
+          className="mt-1 inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronDown aria-hidden className={cn("size-3.5", expanded && "rotate-180")} />
+          {t(expanded ? "message.collapseUserMessage" : "message.expandUserMessage")}
+        </button>
+      )}
+    </>
+  );
+}
+
 /** Memoized per-row: streaming deltas change only the one streaming item's
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
@@ -368,7 +420,11 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
           {message.selectionIntent && <p className="mb-1 text-xs font-medium text-muted-foreground">
             {t(message.selectionIntent === "rewrite" ? "context:assistant.modeRewrite" : "context:assistant.modeAsk")}
           </p>}
-          {attached?.text ?? message.text}
+          <UserMessageText
+            text={attached?.text ?? message.text}
+            expanded={expanded[message.id] ?? false}
+            onToggle={(open) => onToggle(message.id, open)}
+          />
           {attached && (
             <AttachedReferences
               resources={attached.resources}

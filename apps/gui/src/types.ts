@@ -102,6 +102,7 @@ export type QueuedMessage = {
   id: number | string;
   text: string;
   status: "sending" | "queued";
+  scheduledAt?: number;
   /** True when backed by a server-assigned ID that supports queue mutations
    *  (edit, reorder, steer, delete). Optimistic/local-only entries omit or set false. */
   mutable?: boolean;

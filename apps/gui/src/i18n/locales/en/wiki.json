@@ -337,5 +337,37 @@
   },
   "citationSuggest": {
     "aria": "Literature suggestions"
+  },
+  "manuscript": {
+    "title": "Manuscript",
+    "description": "Review evidence and freeze a version of {{title}}. Exports use saved Markdown cells and Wiki image references.",
+    "retry": "Retry",
+    "loading": "Loading manuscript…",
+    "evidence": "Evidence bindings",
+    "cell": "Markdown cell",
+    "cellNumber": "Markdown cell {{number}}",
+    "selectText": "Select a passage in the saved Markdown.",
+    "ambiguous": "This passage cannot be uniquely located. Select more context.",
+    "saveFirst": "Save the Wiki edit before binding the selection, or use the saved text above.",
+    "source": "Evidence link",
+    "locator": "Source location",
+    "locatorExample": "Page 6, Table 2",
+    "replace": "Save new binding",
+    "bind": "Bind evidence",
+    "noMarkdown": "Add a Markdown cell to start a manuscript.",
+    "stale": "Needs rebinding",
+    "verified": "Verified",
+    "unverified": "Needs verification",
+    "openEvidence": "Open source",
+    "confirm": "Confirm evidence supports this passage",
+    "rebind": "Rebind",
+    "confirmRemove": "Confirm removal",
+    "remove": "Remove binding",
+    "versions": "Frozen versions",
+    "freeze": "Freeze saved version",
+    "finishReview": "Resolve outstanding evidence checks before freezing.",
+    "changed": "The Wiki or evidence bindings changed. Review the latest state and try again.",
+    "missingCitations": "Unresolved citation keys: {{keys}}",
+    "frozen": "Manuscript version frozen"
   }
 }

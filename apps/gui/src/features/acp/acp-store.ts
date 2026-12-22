@@ -61,6 +61,7 @@ export type AcpPendingPrompt = {
   text: string;
   status: "sending" | "queued";
   turnId?: string;
+  scheduledAt?: number;
 };
 
 export type AcpStoreState = {
@@ -307,11 +308,12 @@ export function submitAcpPrompt(
   text: string,
   attachments: AcpPromptAttachment[] = [],
   selection?: AcpSelectionPrompt,
+  scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
   const localId = `acp-pending-${nextPendingPromptSeq++}`;
   setSessionPendingPrompts(sessionId, (current) => [
     ...current,
-    { localId, text, status: "sending" },
+    { localId, text, status: "sending", scheduledAt },
   ]);
 
   const previous = promptSendChains.get(sessionId) ?? Promise.resolve();
@@ -319,7 +321,7 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments, selection);
+        const res = await sendAcpPrompt(sessionId, text, attachments, selection, scheduledAt);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         setSessionPendingPrompts(sessionId, (current) => {
@@ -470,11 +472,21 @@ export async function steerAcpQueuedPrompt(
 // Workbench opener bridge (registered by editor-kinds.tsx)
 // ---------------------------------------------------------------------------
 
+export type SkillBrowserTarget = {
+  name: string;
+  destination?: string;
+  bundled?: boolean;
+  installationId?: string;
+  discoveryId?: string;
+  cwd?: string;
+  preset?: string;
+};
+
 type AcpOpeners = {
   openSession: (sessionId: string, title?: string) => void;
   openWorkspace?: (workspaceId: string) => void;
   openHarnesses: () => void;
-  openSkill?: (name: string, destination: string, bundled: boolean) => void;
+  openSkill?: (target?: SkillBrowserTarget) => void;
   openUsage?: () => void;
   closeSession: (sessionId: string) => void;
   isSessionActive?: (sessionId: string) => boolean;
@@ -501,8 +513,8 @@ export function openAcpUsageSettings(): void {
   openers?.openUsage?.();
 }
 
-export function openAcpSkillTab(name: string, destination = "", bundled = false): void {
-  openers?.openSkill?.(name, destination, bundled);
+export function openAcpSkillBrowser(target?: SkillBrowserTarget): void {
+  openers?.openSkill?.(target);
 }
 
 export function openAcpHarnessesTab(): void {

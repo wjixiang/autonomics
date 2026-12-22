@@ -35,6 +35,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -136,6 +138,7 @@ export type AgentComposerProps = {
   onChangeEffort?: (path: string, effort: string) => Promise<void>;
   onDraftChange: (value: string) => void;
   onSend: (textOverride?: string) => void;
+  onSchedule?: (scheduledAt: number) => void;
   inputLabel?: string;
   placeholder?: string;
   focusInput?: boolean;
@@ -198,6 +201,10 @@ export function AgentComposer(props: AgentComposerProps) {
   // instead of an empty-state that would read as "no models exist".
   const [modelPickerError, setModelPickerError] = useState<string | null>(null);
 
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleTime, setScheduleTime] = useState("");
+  const [scheduleError, setScheduleError] = useState(false);
+  const scheduleTimeId = useId();
   const editorRef = useRef<ComposerEditorHandle | null>(null);
   const slashMenuRef = useRef<HTMLDivElement | null>(null);
   const dismissedSlashRef = useRef<{ start: number; prefix: string; query: string } | null>(null);
@@ -226,9 +233,6 @@ export function AgentComposer(props: AgentComposerProps) {
   const compacting = compactRequestPending || lifecycle === "compacting" || Boolean(props.compacting);
   const turnActive =
     busy === "send" || streamingActive || !TERMINAL_LIFECYCLE.has(lifecycle);
-  const primaryAction = activation ?? (
-    !turnActive && !draft && !hasContent && !pasting ? props.emptyDraftAction : undefined
-  );
   const tone = agentStatusTone(status);
   const running = statusLabel(status);
   const currentModelShort = props.currentModelName ?? null;
@@ -332,6 +336,18 @@ export function AgentComposer(props: AgentComposerProps) {
     }
     return mergeSlashCommands(props.slashCommands ?? [], builtins);
   }, [props.slashCommands, showCompact, showModel, showEffort, props.agentEffort, turnActive, t]);
+
+  const submittedSlash = useMemo(
+    () => matchSubmittedSlashCommand(visibleDraft, allSlashCommands),
+    [visibleDraft, allSlashCommands],
+  );
+  const independentSlash = Boolean(submittedSlash?.command.independent && submittedSlash.command.onRun);
+  const primaryAction = independentSlash ? undefined : activation ?? (
+    !turnActive && !draft && !hasContent && !pasting ? props.emptyDraftAction : undefined
+  );
+  const sendBlocked = !independentSlash && (props.sendDisabled || busy === "send");
+  const canSchedule = Boolean(props.onSchedule && !sendBlocked && hasContent && !pasting &&
+    !submittedSlash?.command.onRun);
 
   const supportsDollarSlash = useMemo(
     () => allSlashCommands.some((command) => slashCommandInvokePrefix(command) === "$"),
@@ -490,25 +506,20 @@ export function AgentComposer(props: AgentComposerProps) {
   };
 
   const submitComposer = () => {
-    if (activation) {
+    if (!independentSlash && activation) {
       if ("onActivate" in activation && hasContent && !pasting) activation.onActivate();
       return;
     }
-    if (props.sendDisabled || pasting || busy === "send" || !hasContent) return;
+    if (sendBlocked || pasting || !hasContent) return;
     setFileQuery(null);
-    const hasImages = Boolean(props.hasAssignedContext || attachedDraft?.resources.some((item) => item.kind === "image"));
-    if (!hasImages) {
-      const matched = matchSubmittedSlashCommand(visibleDraft, allSlashCommands);
-      if (matched?.command.onRun) {
-        setSlashQuery(null);
-        setWikiQuery(null);
-        props.onDraftChange(serializeContext(attachedDraft?.resources ?? []));
-        void matched.command.onRun(matched.args);
-        return;
-      }
-    }
     setSlashQuery(null);
     setWikiQuery(null);
+    const hasImages = Boolean(props.hasAssignedContext || attachedDraft?.resources.some((item) => item.kind === "image"));
+    if (submittedSlash?.command.onRun && (independentSlash || !hasImages)) {
+      props.onDraftChange(serializeContext(attachedDraft?.resources ?? []));
+      void submittedSlash.command.onRun(submittedSlash.args);
+      return;
+    }
     props.onSend();
   };
 
@@ -806,6 +817,81 @@ export function AgentComposer(props: AgentComposerProps) {
     </>
   );
 
+  const renderSendButton = (size: "icon" | "icon-sm", className?: string) => {
+    const button = (
+      <Button
+        type="submit"
+        size={size}
+        className={cn("rounded-full", props.onSchedule ? "rounded-e-none" : className)}
+        disabled={sendBlocked || !hasContent || pasting}
+        aria-label={t("composer.send")}
+        title={t("composer.sendTitle")}
+      >
+        <ArrowUp />
+      </Button>
+    );
+    if (!props.onSchedule) return button;
+    return (
+      <div data-composer-send-group="" className={cn("inline-flex shrink-0 items-center", className)}>
+        {button}
+        <Dialog open={scheduleOpen} onOpenChange={(open) => {
+          setScheduleOpen(open);
+          if (open) {
+            setScheduleTime("");
+            setScheduleError(false);
+          }
+        }}>
+          <DialogTrigger render={
+            <Button
+              type="button"
+              size={size}
+              className="w-5 rounded-full rounded-s-none border-s-primary-foreground/25"
+              disabled={!canSchedule}
+              aria-label={t("composer.scheduleSend")}
+              title={t("composer.scheduleSend")}
+            >
+              <ChevronDown className="size-3" />
+            </Button>
+          } />
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{t("composer.scheduleSend")}</DialogTitle>
+            </DialogHeader>
+            <form className="grid gap-3" onSubmit={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!canSchedule) return;
+              const at = new Date(scheduleTime).getTime();
+              if (!Number.isFinite(at) || at <= Date.now()) {
+                setScheduleError(true);
+                return;
+              }
+              props.onSchedule?.(at);
+              setScheduleOpen(false);
+            }}>
+              <label htmlFor={scheduleTimeId}>{t("composer.scheduleLocalTime")}</label>
+              <Input
+                id={scheduleTimeId}
+                type="datetime-local"
+                required
+                value={scheduleTime}
+                aria-invalid={scheduleError}
+                onChange={(event) => {
+                  setScheduleTime(event.target.value);
+                  setScheduleError(false);
+                }}
+              />
+              {scheduleError && <p role="alert" className="text-sm text-destructive">{t("composer.scheduleFutureTime")}</p>}
+              <DialogFooter>
+                <Button type="submit" disabled={!canSchedule}>{t("composer.scheduleSend")}</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      </div>
+    );
+  };
+
   return (
     <form
       className="agent-content-width relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
@@ -1061,18 +1147,7 @@ export function AgentComposer(props: AgentComposerProps) {
             </Button>
           ) : turnActive && !(props.replaceCancelWithSend && hasContent) ? (
             <div className="mb-0.5 flex shrink-0 items-center gap-1.5">
-              {hasContent && (
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="shrink-0 rounded-full"
-                  disabled={props.sendDisabled || pasting || busy === "send"}
-                  aria-label={t("composer.send")}
-                  title={t("composer.sendTitle")}
-                >
-                  <ArrowUp />
-                </Button>
-              )}
+              {hasContent && renderSendButton("icon")}
               <span className="relative flex shrink-0">
                 <span
                   aria-hidden
@@ -1096,16 +1171,7 @@ export function AgentComposer(props: AgentComposerProps) {
               </span>
             </div>
           ) : (
-            <Button
-              type="submit"
-              size="icon"
-              className="mb-0.5 shrink-0 rounded-full"
-              disabled={props.sendDisabled || !hasContent || pasting || busy === "send"}
-              aria-label={t("composer.send")}
-              title={t("composer.sendTitle")}
-            >
-              <ArrowUp />
-            </Button>
+            renderSendButton("icon", "mb-0.5")
           ))}
         </div>
         {Boolean(showToolbar) && <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 pt-1 text-xs text-muted-foreground md:text-[11px]">
@@ -1243,18 +1309,7 @@ export function AgentComposer(props: AgentComposerProps) {
               /* 回合进行中:保留终止键(外圈虚线环旋转,颜色跟随生命周期状态);
                * 用户输入了新内容时同时展示发送键,便于鼠标/移动端直接入队。 */
               <div className="flex shrink-0 items-center gap-1.5">
-                {hasContent && (
-                  <Button
-                    type="submit"
-                    size="icon-sm"
-                    className="shrink-0 rounded-full"
-                    disabled={props.sendDisabled || pasting || busy === "send"}
-                    aria-label={t("composer.send")}
-                    title={t("composer.sendTitle")}
-                  >
-                    <ArrowUp />
-                  </Button>
-                )}
+                {hasContent && renderSendButton("icon-sm")}
                 <span className="relative flex shrink-0">
                   <span
                     aria-hidden
@@ -1278,16 +1333,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 </span>
               </div>
             ) : (
-              <Button
-                type="submit"
-                size="icon-sm"
-                className="shrink-0 rounded-full"
-                disabled={props.sendDisabled || !hasContent || pasting || busy === "send"}
-                aria-label={t("composer.send")}
-                title={t("composer.sendTitle")}
-              >
-                <ArrowUp />
-              </Button>
+              renderSendButton("icon-sm")
             )}
           </div>
         </div>}

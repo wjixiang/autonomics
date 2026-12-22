@@ -109,6 +109,7 @@ const stats = {
   acpCommandProbes: 0,
   acpPrompts: [],
   acpRenames: [],
+  sideQuestions: [],
 };
 
 const mock = http.createServer((req, res) => {
@@ -165,6 +166,15 @@ const mock = http.createServer((req, res) => {
     acpSession.available_commands = probedCommands;
     return json(probedCommands);
   }
+  if (path === '/api/v1/acp/sessions/sess-1/btw' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      stats.sideQuestions.push(JSON.parse(body));
+      json({ answer: 'A **side answer**.' });
+    });
+    return;
+  }
   if (path === '/api/v1/acp/sessions/sess-1/prompt' && req.method === 'POST') {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
@@ -220,6 +230,8 @@ try {
   await acpMenu.locator('[data-slash-option="/compact"]').waitFor({ state: 'visible' });
   await acpMenu.locator('[data-slash-option="/skill:probe"]').waitFor({ state: 'visible' });
   assert.equal(stats.acpCommandProbes, 1, 'dormant ACP session lazily probed commands once');
+
+  await acpMenu.locator('[data-slash-option="/btw"]').waitFor({ state: 'visible' });
 
   // Exact match `/compact` ranks ahead of `/compact-all`; clicking option completes `/compact ` without sending
   await acpComposer.pressSequentially('compact');
@@ -285,6 +297,25 @@ try {
   assert.equal(stats.acpPrompts.length, 3, '/rename must not be sent to the harness');
   await acpPane.getByText('Renamed ACP chat', { exact: true }).first().waitFor({ state: 'visible' });
 
+  // Side questions use their own endpoint even while the main turn is active or stopped.
+  for (const { live, status } of [{ live: true, status: 'running' }, { live: false, status: 'stopped' }]) {
+    await page.evaluate(async (detail) => {
+      const { cacheAcpSessionDetail } = await import('/src/features/acp/acp-store.ts');
+      cacheAcpSessionDetail(detail);
+    }, { ...acpSession, live, status });
+    await acpComposer.fill(`/btw Question while ${status}?`);
+    await acpPane.getByRole('button', { name: '发送', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '/btw' });
+    await dialog.getByText('side answer', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await acpPane.getByText('side answer', { exact: true }).count(), 0);
+  }
+  assert.deepEqual(stats.sideQuestions, [
+    { question: 'Question while running?' },
+    { question: 'Question while stopped?' },
+  ]);
+  assert.equal(stats.acpPrompts.length, 3);
   assert.deepEqual(errors, []);
   console.log('composer-slash-commands: all assertions passed');
 } finally {

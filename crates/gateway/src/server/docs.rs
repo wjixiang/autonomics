@@ -62,6 +62,7 @@ use crate::proto::*;
         acp_routes::delete_session,
         acp_routes::start_session,
         acp_routes::fork_session,
+        acp_routes::answer_side_question,
         acp_routes::handoff_session,
         acp_routes::check_rewind_checkpoint,
         acp_routes::rewind_session,

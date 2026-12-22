@@ -2,6 +2,7 @@
 
 .wiki-canvas-wrapper {
   --wiki-zoom-multiplier: 1;
+  --wiki-group-label-scale: 1;
   --wiki-resizer-size: 16px;
   --wiki-canvas-dot: color-mix(in oklab, var(--foreground) 16%, transparent);
   --wiki-canvas-edge: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
@@ -383,10 +384,10 @@
 .wiki-canvas-group-label {
   position: absolute;
   left: 0;
-  top: calc(-6px * var(--wiki-zoom-multiplier));
-  transform: translateY(-100%) scale(var(--wiki-zoom-multiplier));
+  top: calc(-6px * var(--wiki-group-label-scale));
+  transform: translateY(-100%) scale(var(--wiki-group-label-scale));
   transform-origin: bottom left;
-  max-width: calc(100% / var(--wiki-zoom-multiplier));
+  max-width: max(calc(100% / var(--wiki-group-label-scale)), 64px);
   pointer-events: auto;
   padding: 3px 10px;
   border-radius: 6px;
@@ -399,6 +400,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.wiki-canvas-group-label.is-editing {
+  max-width: none;
+  cursor: text;
 }
 
 .wiki-canvas-group-label-input {

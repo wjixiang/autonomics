@@ -77,6 +77,8 @@
     }
   },
   "message": {
+    "expandUserMessage": "展开全文",
+    "collapseUserMessage": "收起消息",
     "attachedRefs": "随消息发送的引用（{{count}}）",
     "copyRef": "复制引用内容",
     "copiedRef": "已复制引用内容",
@@ -147,6 +149,7 @@
     "storedGroup": "已存储的 agent（选择即恢复）"
   },
   "queued": {
+    "scheduledAt": "计划发送 {{time}}",
     "ariaLabel": "待处理消息",
     "title": "待处理消息",
     "messageN": "消息 {{n}}",
@@ -202,6 +205,9 @@
     "collapseAll": "折叠全部服务商"
   },
   "composer": {
+    "scheduleSend": "定时发送",
+    "scheduleLocalTime": "发送时间（本地时间）",
+    "scheduleFutureTime": "请选择未来的发送时间。",
     "acceptSuggestion": "采用建议",
     "workspaceFiles": "工作区文件和文件夹",
     "workspaceFilesLoading": "正在搜索工作区文件和文件夹…",

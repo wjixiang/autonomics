@@ -429,6 +429,7 @@ export type QueuedPrompt = {
   id: string;
   text: string;
   created_at: number;
+  scheduled_at?: number;
 };
 
 export type SessionDetail = SessionSummary & {

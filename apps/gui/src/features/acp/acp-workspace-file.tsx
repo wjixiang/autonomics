@@ -1,11 +1,24 @@
 import { acpFileLocation } from "./acp-file-context";
 import type { SourceRange } from "@/features/context";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Loader2, Pencil, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { DelimitedFileViewer, LoadedFileViewer, EmbeddedPdfReader, classifyAttachment, type PdfReaderHandle } from "@/features/reader";
+import type { ImageViewportState } from "@/components/image-markup/use-image-zoom";
+import {
+  DelimitedFileViewer,
+  LoadedFileViewer,
+  EmbeddedPdfReader,
+  classifyAttachment,
+  type LoadedFileViewportRefs,
+  type MediaViewportState,
+  type PdfReaderHandle,
+  type PdfViewportState,
+  type SpreadsheetViewportState,
+  type TableScrollState,
+  type TextScrollState,
+} from "@/features/reader";
 import { GatewayHttpError } from "@/gateway";
 import { ACP_PREVIEW_TEXT_LIMIT, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText, subscribeAcpWorkspaceFiles } from "./acp-workspace-api";
 
@@ -15,6 +28,7 @@ import type { AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
 
 const loadMonacoTextEditor = () => import("@/components/editor/monaco-text-editor");
 const MonacoTextEditor = lazy(() => loadMonacoTextEditor().then(module => ({ default: module.MonacoTextEditor })));
+type MonacoViewState = Parameters<NonNullable<ComponentProps<typeof MonacoTextEditor>["viewStateRef"]>["current"] extends infer T ? (value: T) => void : never>[0];
 
 const FILE_VIEW_LIMIT = 32 * 1024 * 1024;
 
@@ -41,6 +55,33 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
 }) {
   const { t } = useTranslation("acp");
   const location = acpFileLocation(workspaceId, path);
+  const fileKey = `${workspaceId}\0${path}`;
+  const prevFileKeyRef = useRef(fileKey);
+  const monacoViewStateRef = useRef<MonacoViewState>(null);
+  const appliedPositionRef = useRef<AcpWorkspaceFileSpec["position"]>(undefined);
+  const pdfViewportRef = useRef<PdfViewportState | null>(null);
+  const imageViewportRef = useRef<ImageViewportState | null>(null);
+  const delimitedScrollRef = useRef<TableScrollState | null>(null);
+  const spreadsheetViewportRef = useRef<SpreadsheetViewportState | null>(null);
+  const mediaViewportRef = useRef<MediaViewportState | null>(null);
+  const textScrollRef = useRef<TextScrollState | null>(null);
+  if (prevFileKeyRef.current !== fileKey) {
+    prevFileKeyRef.current = fileKey;
+    monacoViewStateRef.current = null;
+    appliedPositionRef.current = undefined;
+    pdfViewportRef.current = null;
+    imageViewportRef.current = null;
+    delimitedScrollRef.current = null;
+    spreadsheetViewportRef.current = null;
+    mediaViewportRef.current = null;
+    textScrollRef.current = null;
+  }
+  const loadedViewportRefs = useMemo<LoadedFileViewportRefs>(() => ({
+    image: imageViewportRef,
+    spreadsheet: spreadsheetViewportRef,
+    media: mediaViewportRef,
+    text: textScrollRef,
+  }), []);
   const file = useMemo(() => classifyAttachment({ filename: path }), [path]);
   const [languageCheck, setLanguageCheck] = useState<{ path: string; isText: boolean }>();
   useEffect(() => {
@@ -182,7 +223,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
   if (classified.kind === "file") {
     body = languageCheck?.path === path ? fallback : loading;
   } else if (delimited && !showEditor) {
-    body = <DelimitedFileViewer filename={path} openSource={openSource} />;
+    body = <DelimitedFileViewer filename={path} openSource={openSource} scrollStateRef={delimitedScrollRef} />;
   } else if (loadError) {
     body = <div className="space-y-3 p-4">
       <p role="alert" className="text-destructive">{loadError}</p>
@@ -199,6 +240,8 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
             path={path}
             initialText={content.text}
             position={position}
+            appliedPositionRef={appliedPositionRef}
+            viewStateRef={monacoViewStateRef}
             ariaLabel={writable ? t("workspace.editFile") : path}
             readOnly={!writable}
             onChange={updateDraft}
@@ -213,16 +256,19 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, onClos
       : <p className="p-4 text-muted-foreground">{t("workspace.fileEditUnsupported")}</p>;
   } else if (classified.kind === "image") {
     body = <AcpWorkspaceImage workspaceId={workspaceId} path={path} bytes={loaded.bytes}
-      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={handleImageCloseState} />;
+      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={handleImageCloseState}
+      viewportRef={imageViewportRef} />;
   } else if (classified.kind === "pdf") {
     body = (
       <Suspense fallback={loading}>
         <EmbeddedPdfReader bytes={loaded.bytes} title={path.split("/").at(-1) ?? path}
-          markupSource={acpFileLocation(workspaceId, path).uri} readerRef={pdfReaderRef} onClose={onPdfClose} />
+          markupSource={acpFileLocation(workspaceId, path).uri} readerRef={pdfReaderRef}
+          viewportRef={pdfViewportRef} onClose={onPdfClose} />
       </Suspense>
     );
   } else {
-    body = <LoadedFileViewer classified={classified} filename={path} bytes={loaded.bytes} contentType={loaded.contentType} fallback={fallback} />;
+    body = <LoadedFileViewer classified={classified} filename={path} bytes={loaded.bytes} contentType={loaded.contentType}
+      fallback={fallback} viewportRefs={loadedViewportRefs} />;
   }
 
   return (

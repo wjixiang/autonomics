@@ -18,7 +18,6 @@
     "scanned": "目录扫描发现",
     "mute": "本次对话不再推荐",
     "resume": "恢复本次对话推荐",
-    "all": "全部记录",
     "exportTurn": "导出本轮锁定清单",
     "export": "导出本次对话技能锁定清单"
   },
@@ -453,6 +452,10 @@
     "taskCompletedAction": "查看",
     "skillsGroup": "技能 (Skills)",
     "commandsGroup": "斜杠命令",
+    "btwDescription": "根据当前会话回答一个临时问题",
+    "btwHint": "输入问题",
+    "btwWaiting": "正在等待回答…",
+    "btwEmpty": "请在 /btw 后输入问题。",
     "slashRestartDesc": "重启外部 ACP Harness 进程",
     "slashForkDesc": "从最新完成的回复创建分支会话",
     "handoffLabel": "转交给其他 Harness",
@@ -536,6 +539,12 @@
     }
   },
   "skills": {
+    "browser": {
+      "title": "技能浏览器",
+      "open": "在技能浏览器中打开",
+      "chooseSource": "请选择 {{name}} 的来源。",
+      "unavailable": "当前技能库中找不到该技能。"
+    },
     "editor": {
       "toggle": "切换技能侧栏",
       "files": "文件",

@@ -259,13 +259,20 @@ export function rewindAcpSession(
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/rewind`, req);
 }
 
+export function askAcpSideQuestion(
+  sessionId: string, question: string, signal: AbortSignal,
+): Promise<{ answer: string }> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(sessionId)}/btw`, { question }, { signal });
+}
+
 export function sendAcpPrompt(
   id: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
   selection?: AcpSelectionPrompt,
+  scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, selection });
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, selection, scheduled_at: scheduledAt });
 }
 
 export function updateAcpQueuedPromptApi(
@@ -557,6 +564,13 @@ export function fetchAcpSkillFile(name: string, revision: string | undefined, fi
   const query = new URLSearchParams({ name, file });
   if (revision) query.set("revision", revision);
   return gatewayRequest("GET", "/acp/skills/inventory/file?" + query, undefined, { signal });
+}
+
+export function fetchAcpDiscoveredSkillManifest(id: string, context: { cwd?: string; preset?: string }, signal: AbortSignal): Promise<{ content: string | null }> {
+  const query = new URLSearchParams({ id });
+  if (context.cwd) query.set("cwd", context.cwd);
+  if (context.preset) query.set("preset", context.preset);
+  return gatewayRequest("GET", "/acp/skills/discovered/manifest?" + query, undefined, { signal });
 }
 
 export function resolveAcpSkills(source: SkillInstallSource, signal: AbortSignal): Promise<SkillCandidate[]> {

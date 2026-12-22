@@ -94,6 +94,8 @@
     }
   },
   "message": {
+    "expandUserMessage": "Show full message",
+    "collapseUserMessage": "Collapse message",
     "attachedRefs": "References sent with the message ({{count}})",
     "copyRef": "Copy reference content",
     "copiedRef": "Reference copied",
@@ -165,6 +167,7 @@
     "storedGroup": "Stored agents (select to resume)"
   },
   "queued": {
+    "scheduledAt": "Send at {{time}}",
     "ariaLabel": "Pending messages",
     "title": "Pending messages",
     "messageN": "Message {{n}}",
@@ -220,6 +223,9 @@
     "collapseAll": "Collapse all providers"
   },
   "composer": {
+    "scheduleSend": "Schedule send",
+    "scheduleLocalTime": "Send at (local time)",
+    "scheduleFutureTime": "Choose a future send time.",
     "acceptSuggestion": "Use suggestion",
     "workspaceFiles": "Workspace files and folders",
     "workspaceFilesLoading": "Searching workspace files and folders…",

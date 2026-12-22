@@ -308,7 +308,8 @@ export function CanvasNodeShell({
       {/* Floating label above group or card kind header (explicit sibling drag handle) */}
       {isGroup ? (
         <div
-          className="wiki-canvas-group-label"
+          className={`wiki-canvas-group-label ${editingGroupLabel ? "is-editing" : ""}`}
+          title={editingGroupLabel ? undefined : (groupLabel || "未命名分组")}
           onMouseDown={(e) => {
             if (!editingGroupLabel) e.preventDefault();
           }}

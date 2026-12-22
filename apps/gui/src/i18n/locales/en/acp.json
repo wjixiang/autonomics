@@ -18,7 +18,6 @@
     "scanned": "Found on disk",
     "mute": "Stop suggesting in this conversation",
     "resume": "Resume suggestions in this conversation",
-    "all": "All activity",
     "exportTurn": "Export this turn",
     "export": "Export conversation skill lock"
   },
@@ -453,6 +452,10 @@
     "taskCompletedAction": "View",
     "skillsGroup": "Skills",
     "commandsGroup": "Commands",
+    "btwDescription": "Ask a side question using this conversation",
+    "btwHint": "Your question",
+    "btwWaiting": "Waiting for an answer…",
+    "btwEmpty": "Enter a question after /btw.",
     "slashRestartDesc": "Restart the external ACP harness process",
     "slashForkDesc": "Fork a new session from the latest finished response",
     "handoffLabel": "Hand off to another harness",
@@ -536,6 +539,12 @@
     }
   },
   "skills": {
+    "browser": {
+      "title": "Skill Browser",
+      "open": "Open in Skill Browser",
+      "chooseSource": "Choose a source for {{name}}.",
+      "unavailable": "This skill is unavailable in the current library."
+    },
     "editor": {
       "toggle": "Toggle skill sidebar",
       "files": "Files",

@@ -16,7 +16,7 @@ import {
   fetchAcpSystemSkills,
   fetchAcpSkills,
 } from "./acp-api";
-import { ensureAcpLoaded, openAcpSkillTab, useAcpState } from "./acp-store";
+import { ensureAcpLoaded, openAcpSkillBrowser, useAcpState } from "./acp-store";
 import { AcpBulkSkillAdoptionDialog } from "./acp-bulk-skill-adoption-dialog";
 import { AcpManagedSkillDialog, type ManagedSkillSelection } from "./acp-managed-skill-dialog";
 import { AcpSkillLibrarySheet, type SkillLibrarySelection } from "./acp-skill-library-sheet";
@@ -104,7 +104,7 @@ function updatable(item: SkillInventoryItem) {
   return item.source && !("system" in item.source) && !("adopted" in item.source) && !item.pinned;
 }
 
-export function AcpSkillsPanel() {
+export function AcpSkillCatalog() {
   const { t } = useTranslation("acp");
   const { skillsRevision, sessions, harnesses } = useAcpState();
   const { editor } = useActiveEditorContext();
@@ -336,8 +336,9 @@ export function AcpSkillsPanel() {
               const assigned = record?.providers?.filter(id => visibleTo.includes(id)) ?? [];
               const shown = (assigned.length && visibleTo.length > 4 ? assigned : visibleTo).slice(0, 4);
               const open = () => {
-                if (system) openAcpSkillTab(system.id, "", true);
-                else if (record) openAcpSkillTab(record.name, record.destination_identity);
+                if (system) openAcpSkillBrowser({ name: system.id, destination: "", bundled: true });
+                else if (record) openAcpSkillBrowser({ name: record.name, destination: record.destination_identity, bundled: false });
+                else if (discovered) openAcpSkillBrowser({ name, discoveryId: discovered.id });
               };
               return (
                 <TableRow key={key}>
@@ -355,9 +356,7 @@ export function AcpSkillsPanel() {
                           }} />
                       )}
                       <div className="min-w-0 space-y-1">
-                        {record || system
-                          ? <button className="break-all text-left font-semibold hover:text-primary hover:underline" onClick={open}>{name}</button>
-                          : <span className="break-all font-medium">{name}</span>}
+                        <button type="button" className="break-all text-left font-semibold hover:text-primary hover:underline" onClick={open}>{name}</button>
                         {description && <p className="line-clamp-2 break-words text-muted-foreground" title={description}>{description}</p>}
                         {record && (
                           <div className="flex flex-wrap items-center gap-1.5">

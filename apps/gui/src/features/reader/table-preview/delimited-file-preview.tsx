@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { i18next } from "../i18n";
-import { AttachmentTableGrid } from "./attachment-table-grid";
+import { AttachmentTableGrid, type TableScrollState } from "./attachment-table-grid";
 import { CSV_MAX_COLUMNS, CSV_RECORD_BYTES, type CsvIndex } from "./csv-byte-index";
 import { detectCsvDelimiter } from "./csv-delimiter-detection";
 import { parseCsv } from "./csv-parse";
@@ -20,15 +20,20 @@ type Props = {
   contentType?: string | null;
   loading: ReactNode;
   renderError: (error: string, retry: () => void) => ReactNode;
+  scrollStateRef?: MutableRefObject<TableScrollState | null>;
 };
 
 export function DelimitedFilePreview({
-  openSource, filename, contentType, loading, renderError,
+  openSource, filename, contentType, loading, renderError, scrollStateRef,
 }: Props) {
   const [opened, setOpened] = useState<Opened>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState("auto");
+  const internalScrollRef = useRef<TableScrollState | null>(null);
+  const activeScrollRef = scrollStateRef ?? internalScrollRef;
+  const fileKey = `${filename}\0${contentType ?? ""}`;
+  const prevFileKeyRef = useRef(fileKey);
   const delimiterItems = [
     { value: "auto", label: t("reader:attachmentViewer.delimiterAuto") },
     ...([ [",", "delimiterComma"], [";", "delimiterSemicolon"], ["\t", "delimiterTab"], ["|", "delimiterPipe"] ] as const).map(([value, label]) => ({ value, label: t(`reader:attachmentViewer.${label}`) })),
@@ -37,7 +42,12 @@ export function DelimitedFilePreview({
 
   useEffect(() => {
     const controller = new AbortController();
-    setOpened(undefined);
+    const fileChanged = prevFileKeyRef.current !== fileKey;
+    prevFileKeyRef.current = fileKey;
+    if (fileChanged) {
+      setOpened(undefined);
+      activeScrollRef.current = null;
+    }
     setError(undefined);
     void (async () => {
       const source = await openSource(controller.signal);
@@ -48,13 +58,21 @@ export function DelimitedFilePreview({
       const detectionName = /^text\/tab-separated-values(?:;|$)/i.test(contentType ?? "") ? "attachment.tsv" : filename;
       const detected = detectCsvDelimiter(detectionName, prefix, { truncated: length < source.size });
       if (!controller.signal.aborted) {
-        setOpened({ source, detected, text: length === source.size ? prefix : null });
+        const nextText = length === source.size ? prefix : null;
+        setOpened((previous) => (
+          previous &&
+          nextText !== null &&
+          previous.text === nextText &&
+          previous.detected === detected
+            ? previous
+            : { source, detected, text: nextText }
+        ));
       }
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted) setError(String(cause));
     });
     return () => controller.abort();
-  }, [openSource, filename, contentType, attempt]);
+  }, [openSource, filename, contentType, fileKey, attempt, activeScrollRef]);
 
   if (error) return renderError(error, retry);
   if (!opened) return loading;
@@ -83,8 +101,8 @@ export function DelimitedFilePreview({
   return (
     <div className="attachment-viewer">
       {opened.text === null
-        ? <PagedTable key={delimiter} source={opened.source} delimiter={delimiter} renderError={renderError} retry={retry} footer={footer} />
-        : <SmallTable key={delimiter} text={opened.text} delimiter={delimiter} renderError={renderError} retry={retry} footer={footer} />}
+        ? <PagedTable key={delimiter} source={opened.source} delimiter={delimiter} renderError={renderError} retry={retry} footer={footer} scrollStateRef={activeScrollRef} />
+        : <SmallTable key={delimiter} text={opened.text} delimiter={delimiter} renderError={renderError} retry={retry} footer={footer} scrollStateRef={activeScrollRef} />}
     </div>
   );
 }
@@ -95,8 +113,9 @@ function TableStatus({ children }: { children: ReactNode }) {
   return <div role="status" className="flex flex-1 items-center justify-center p-4 text-sm text-muted-foreground">{children}</div>;
 }
 
-function SmallTable({ text, delimiter, renderError, retry, footer }: {
+function SmallTable({ text, delimiter, renderError, retry, footer, scrollStateRef }: {
   text: string; delimiter: string; renderError: Props["renderError"]; retry: () => void; footer: TableFooter;
+  scrollStateRef: MutableRefObject<TableScrollState | null>;
 }) {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<Sort | null>(null);
@@ -146,6 +165,7 @@ function SmallTable({ text, delimiter, renderError, retry, footer }: {
         getRow={(row) => body[row]?.cells}
         getRowNumber={(row) => body[row]?.number ?? row + 1}
         sort={sort}
+        scrollStateRef={scrollStateRef}
         renderHeader={(label, column) => (
           <button
             type="button"
@@ -161,42 +181,64 @@ function SmallTable({ text, delimiter, renderError, retry, footer }: {
   );
 }
 
-function PagedTable({ source, delimiter, renderError, retry, footer }: {
+function PagedTable({ source, delimiter, renderError, retry, footer, scrollStateRef }: {
   source: Source; delimiter: string; renderError: Props["renderError"]; retry: () => void; footer: TableFooter;
+  scrollStateRef: MutableRefObject<TableScrollState | null>;
 }) {
   const [ready, setReady] = useState<{ preview: CsvPagedPreview; index: CsvIndex; header: string[]; sampleRows: string[][] }>();
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string>();
   const [visible, setVisible] = useState<{ first: number; last: number }>();
   const [rows, setRows] = useState<Map<number, string[]>>();
+  const activePreviewRef = useRef<CsvPagedPreview | null>(null);
 
   const showRows = useCallback((first: number, last: number) => {
     setVisible((previous) => previous?.first === first && previous.last === last ? previous : { first, last });
   }, []);
 
+  useEffect(() => () => {
+    activePreviewRef.current?.close();
+    activePreviewRef.current = null;
+  }, []);
+
   useEffect(() => {
     let preview: CsvPagedPreview | undefined;
+    let committed = false;
     let disposed = false;
+    setError(undefined);
     void (async () => {
       preview = new CsvPagedPreview(source);
       const index = await preview.buildIndex(delimiter, (bytes) => {
         if (!disposed) setProgress(Math.floor(bytes / source.size * 100));
       });
       const [header = [], ...sampleRows] = await preview.firstRows(index);
-      if (!disposed) setReady({ preview, index, header, sampleRows });
+      if (!disposed) {
+        committed = true;
+        const previousPreview = activePreviewRef.current;
+        activePreviewRef.current = preview;
+        setReady({ preview, index, header, sampleRows });
+        if (previousPreview && previousPreview !== preview) previousPreview.close();
+      }
     })().catch((cause: unknown) => {
       if (!disposed) setError(String(cause));
     });
     return () => {
       disposed = true;
-      preview?.close();
+      if (!committed) preview?.close();
     };
   }, [source, delimiter]);
 
   useEffect(() => {
     if (!ready || !visible) return;
+    const maxRow = ready.index.rowCount - 2;
+    if (maxRow < 0) {
+      setRows(new Map());
+      return;
+    }
+    const first = Math.min(Math.max(0, visible.first), maxRow);
+    const last = Math.min(Math.max(first, visible.last), maxRow);
     let stale = false;
-    void ready.preview.rows(ready.index, visible.first, visible.last, () => stale)
+    void ready.preview.rows(ready.index, first, last, () => stale)
       .then((loaded) => { if (!stale && loaded) setRows(loaded); })
       .catch((cause: unknown) => { if (!stale) setError(String(cause)); });
     return () => { stale = true; };
@@ -216,6 +258,7 @@ function PagedTable({ source, delimiter, renderError, retry, footer }: {
         columnCount={index.columnCount}
         getRow={(row) => rows?.get(row)}
         onVisibleRows={showRows}
+        scrollStateRef={scrollStateRef}
       />
       {footer(rowCount, index.columnCount)}
     </>

@@ -133,6 +133,9 @@ async fn commit(
 struct RenderInput {
     article_ids: Vec<String>,
     format: String,
+    /// Render BibTeX with the keys stored in the library, as used by Wiki citations.
+    #[serde(default)]
+    use_stored_citekeys: bool,
 }
 #[utoipa::path(method(post), path = "/api/v1/bib/citations/render", tag = "bibliography-import-export",
     operation_id = "bib_bib_transfer_render",
@@ -169,7 +172,18 @@ async fn render(
         }
     }
     let items: Vec<_> = articles.iter().map(bib_base::to_csl_json).collect();
-    let output = bib_base::render_all(&articles, format);
+    let output = if input.use_stored_citekeys && matches!(format, ExportFormat::Bibtex) {
+        articles
+            .iter()
+            .map(|article| match article.citekey.as_deref() {
+                Some(key) if !key.is_empty() => bib_base::to_bibtex_with_key(article, key),
+                _ => bib_base::to_bibtex(article),
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        bib_base::render_all(&articles, format)
+    };
     Ok(Json(json!({"export":output,"items":items})))
 }
 fn normalized_title(article: &Article) -> String {
