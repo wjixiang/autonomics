@@ -20,6 +20,9 @@ import type {
   ManagedSkillInstall,
   McpAccessMode,
   McpHostList,
+  McpInstallRequest,
+  McpInstallStarted,
+  McpInstallStatus,
   McpProbeReport,
   McpServerDetails,
   McpServerInput,
@@ -185,8 +188,11 @@ export function probeAcpDraft(input: HarnessInput): Promise<ProbeResult> {
   return gatewayRequest("POST", "/acp/probe", input);
 }
 
-export function fetchAcpSessions(): Promise<SessionSummary[]> {
-  return gatewayRequest("GET", "/acp/sessions");
+export function fetchAcpSessions(includeArchived = false): Promise<SessionSummary[]> {
+  return gatewayRequest(
+    "GET",
+    includeArchived ? "/acp/sessions?include_archived=true" : "/acp/sessions",
+  );
 }
 
 export function createAcpSession(req: CreateSessionRequest): Promise<SessionDetail> {
@@ -203,6 +209,10 @@ export function updateAcpSession(id: string, req: UpdateSessionRequest): Promise
 
 export function renameAcpSession(id: string, title: string): Promise<SessionSummary> {
   return updateAcpSession(id, { title });
+}
+
+export function archiveAcpSession(id: string, archived: boolean): Promise<SessionSummary> {
+  return updateAcpSession(id, { archived });
 }
 
 export function deleteAcpSession(id: string): Promise<void> {
@@ -408,6 +418,7 @@ export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {
     access_mode,
     enable_wiki_write: Boolean(section.values.enable_wiki_write ?? true),
     enable_bib_write: Boolean(section.values.enable_bib_write ?? true),
+    enable_host_mcp_write: Boolean(section.values.enable_host_mcp_write ?? false),
     max_body_mb: Number(section.values.max_body_mb ?? 64),
     recommend_skills: Boolean(section.values.recommend_skills ?? true),
     recommend_wiki: Boolean(section.values.recommend_wiki ?? true),
@@ -436,6 +447,14 @@ export function importAcpMcpPaste(text: string, name?: string): Promise<McpServe
     text,
     ...(name ? { name } : {}),
   });
+}
+
+export function startAcpMcpInstall(req: McpInstallRequest): Promise<McpInstallStarted> {
+  return gatewayRequest("POST", "/acp/mcp/install-via-acp", req);
+}
+
+export function fetchAcpMcpInstallStatus(sessionId: string): Promise<McpInstallStatus> {
+  return gatewayRequest("GET", `/acp/mcp/install-sessions/${encodeURIComponent(sessionId)}`);
 }
 
 export function fetchDiscoveredAcpMcpServers(): Promise<DiscoveredMcpServer[]> {

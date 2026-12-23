@@ -905,3 +905,86 @@ async fn acp_manage_workspace_registers_a_repository_and_derives_a_worktree() {
         refused.text_content()
     );
 }
+
+#[tokio::test]
+async fn acp_control_session_archives_and_unarchives_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = acp::AcpStorage::open_in_memory().await.unwrap();
+    let manager = acp::AcpManager::new(storage, dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
+    let harness = manager
+        .create_harness(&acp::HarnessInput {
+            name: "Dummy".into(),
+            preset: None,
+            command: "true".into(),
+            args: vec![],
+            env: BTreeMap::new(),
+            env_remove: vec![],
+            default_cwd: Some(dir.path().display().to_string()),
+            auth_method: None,
+            permission_mode: acp::PermissionMode::Ask,
+            description: None,
+            tags: vec![],
+            attach_mcp: false,
+            mcp_access: acp::McpAccessMode::ReadOnly,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    let session = manager
+        .create_session(acp::CreateSessionRequest {
+            harness_id: harness.id,
+            title: Some("Analysis".into()),
+            cwd: Some(dir.path().display().to_string()),
+            additional_dirs: vec![],
+            permission_mode: None,
+            attach_mcp: Some(false),
+            mcp_access: None,
+            created_by_agent: Some("/root/researcher".into()),
+            wiki_entry_id: None,
+            linked_skill_roots: vec![],
+            standing_instructions: None,
+            workspace_id: None,
+            auto_start: false,
+        })
+        .await
+        .unwrap();
+    let tools = acp_tools(Some(manager.clone()), "/root/researcher");
+    let list = find_tool(&tools, "acp_list_sessions");
+    let control = find_tool(&tools, "acp_control_session");
+
+    let archived = parse_tool_json(
+        &control
+            .implementation
+            .execute(json!({ "session_id": session.summary.id, "action": "archive" }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(archived["summary"]["archived"], true);
+
+    let active_only = parse_tool_json(&list.implementation.execute(json!({})).await.unwrap());
+    assert_eq!(active_only["total_matched"], 0);
+
+    let with_archived = parse_tool_json(
+        &list
+            .implementation
+            .execute(json!({ "include_archived": true }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(with_archived["total_matched"], 1);
+    assert_eq!(with_archived["sessions"][0]["archived"], true);
+
+    let restored = parse_tool_json(
+        &control
+            .implementation
+            .execute(json!({ "session_id": session.summary.id, "action": "unarchive" }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(restored["summary"]["archived"], false);
+
+    let active_after = parse_tool_json(&list.implementation.execute(json!({})).await.unwrap());
+    assert_eq!(active_after["total_matched"], 1);
+}

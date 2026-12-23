@@ -24,7 +24,10 @@ pub use bib::{
     BibAction, BibArgs, ExportArgs, InfoArgs, ListArgs, ReextractArgs, RequestsArgs, UploadArgs,
 };
 pub use config::{ConfigAction, ConfigArgs, Format};
-pub use mcp::{McpAction, McpArgs, McpConnectArgs, McpStdioBridgeArgs};
+pub use mcp::{
+    McpAction, McpAddArgs, McpArgs, McpConnectArgs, McpImportPasteArgs, McpListArgs,
+    McpServerTargetArgs, McpStdioBridgeArgs,
+};
 pub use run::RunArgs;
 pub use serve::{ServeAction, ServeArgs};
 pub use skill::{SkillAction, SkillArgs, SkillExportArgs, SkillInstallArgs, SkillListArgs};
@@ -53,8 +56,8 @@ pub enum Command {
     /// (`<state_dir>/config.db`): show, get, set, unset, export, import.
     Config(ConfigArgs),
 
-    /// MCP stdio bridge subcommands (`connect` and `stdio-bridge`) used by
-    /// external ACP harnesses.
+    /// Manage host-managed MCP servers (`list`, `add`, `import-paste`, `probe`,
+    /// `remove`) and run MCP stdio bridges (`connect`, `stdio-bridge`).
     Mcp(McpArgs),
 
     /// Manage bundled Autonomics Daemon-API system skills (`list`, `export`,

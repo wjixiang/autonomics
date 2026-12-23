@@ -958,3 +958,251 @@ async fn host_directories_are_listed_for_the_folder_browser() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     daemon.stop().await;
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn workspace_session_archive_stops_process_filters_listing_and_auto_unarchives_on_prompt() {
+    let daemon = start_test_gateway().await;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", daemon.addr),
+        auth: format!("Bearer {}", daemon.token),
+    };
+
+    let ws = api
+        .request(reqwest::Method::POST, "/acp/workspaces")
+        .json(&json!({ "name": "Archive Study" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let ws_id = ws["id"].as_str().unwrap().to_owned();
+
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"archive-mock","title":"Archive Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-arch-1"}}'
+        while IFS= read -r line; do
+            case "$line" in
+                *'"method":"session/prompt"'*)
+                    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-arch-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Restored reply."}}}}'
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                    ;;
+            esac
+        done
+    "#;
+    let harness = api
+        .request(reqwest::Method::POST, "/acp/harnesses")
+        .json(&json!({
+            "name": "Archive Mock",
+            "command": "sh",
+            "args": ["-c", script],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap().to_owned();
+
+    let session = api
+        .request(reqwest::Method::POST, "/acp/sessions")
+        .json(&json!({
+            "harness_id": harness_id,
+            "workspace_id": ws_id,
+            "title": "Experiment 1"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap().to_owned();
+    assert_eq!(session["archived"], false);
+
+    // Start the harness so archiving proves it shuts down a live process.
+    let started = api
+        .request(
+            reqwest::Method::POST,
+            format!("/acp/sessions/{session_id}/start"),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(started["live"], true);
+
+    // Archive the session.
+    let archived = api
+        .request(
+            reqwest::Method::PATCH,
+            format!("/acp/sessions/{session_id}"),
+        )
+        .json(&json!({ "archived": true }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(archived["archived"], true);
+    assert_eq!(archived["live"], false);
+    assert_eq!(archived["status"], "stopped");
+
+    // Default session listing hides it; include_archived=true returns it.
+    let active_sessions: Vec<Value> = api
+        .ok(reqwest::Method::GET, "/acp/sessions")
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(active_sessions.is_empty());
+    let all_sessions: Vec<Value> = api
+        .ok(reqwest::Method::GET, "/acp/sessions?include_archived=true")
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(all_sessions.len(), 1);
+    assert_eq!(all_sessions[0]["archived"], true);
+
+    // Workspace active session count excludes archived sessions.
+    let workspaces: Vec<Value> = api
+        .ok(reqwest::Method::GET, "/acp/workspaces")
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    let ws_view = workspaces
+        .iter()
+        .find(|item| item["id"].as_str() == Some(ws_id.as_str()))
+        .unwrap();
+    assert_eq!(ws_view["session_count"], 0);
+
+    // Direct GET still returns the archived session history.
+    let detail = api
+        .ok(reqwest::Method::GET, &format!("/acp/sessions/{session_id}"))
+        .await;
+    assert_eq!(detail["archived"], true);
+
+    // Sending a prompt automatically unarchives the session.
+    let prompt_resp = api
+        .request(
+            reqwest::Method::POST,
+            format!("/acp/sessions/{session_id}/prompt"),
+        )
+        .json(&json!({ "text": "Continue analysis" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prompt_resp.status(), StatusCode::ACCEPTED);
+
+    let restored = api
+        .ok(reqwest::Method::GET, &format!("/acp/sessions/{session_id}"))
+        .await;
+    assert_eq!(restored["archived"], false);
+    let active_after: Vec<Value> = api
+        .ok(reqwest::Method::GET, "/acp/sessions")
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(active_after.len(), 1);
+
+    let workspaces_after: Vec<Value> = api
+        .ok(reqwest::Method::GET, "/acp/workspaces")
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    let ws_view_after = workspaces_after
+        .iter()
+        .find(|item| item["id"].as_str() == Some(ws_id.as_str()))
+        .unwrap();
+    assert_eq!(ws_view_after["session_count"], 1);
+
+    // Explicit archive + start auto-unarchive, then explicit archive + PATCH unarchive.
+    let re_archived = api
+        .request(
+            reqwest::Method::PATCH,
+            format!("/acp/sessions/{session_id}"),
+        )
+        .json(&json!({ "archived": true }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(re_archived["archived"], true);
+    let woken = api
+        .request(
+            reqwest::Method::POST,
+            format!("/acp/sessions/{session_id}/start"),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(woken["archived"], false);
+    assert_eq!(woken["live"], true);
+
+    let archived_again = api
+        .request(
+            reqwest::Method::PATCH,
+            format!("/acp/sessions/{session_id}"),
+        )
+        .json(&json!({ "archived": true }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(archived_again["archived"], true);
+    let unarchived = api
+        .request(
+            reqwest::Method::PATCH,
+            format!("/acp/sessions/{session_id}"),
+        )
+        .json(&json!({ "archived": false }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(unarchived["archived"], false);
+
+    daemon.stop().await;
+}

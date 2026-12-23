@@ -454,7 +454,32 @@ impl GatewayClient {
     }
 
     pub async fn acp_sessions(&self) -> Result<Vec<acp::SessionSummary>> {
-        self.get("/acp/sessions").await
+        self.acp_sessions_with_archived(false).await
+    }
+
+    pub async fn acp_sessions_with_archived(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<acp::SessionSummary>> {
+        let path = if include_archived {
+            "/acp/sessions?include_archived=true"
+        } else {
+            "/acp/sessions"
+        };
+        self.get(path).await
+    }
+
+    pub async fn acp_update_session(
+        &self,
+        id: &str,
+        req: &acp::UpdateSessionRequest,
+    ) -> Result<acp::SessionSummary> {
+        self.request(
+            reqwest::Method::PATCH,
+            &format!("/acp/sessions/{id}"),
+            Some(req),
+        )
+        .await
     }
 
     pub async fn acp_create_session(

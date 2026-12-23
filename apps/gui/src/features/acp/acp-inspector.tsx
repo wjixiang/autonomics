@@ -3,7 +3,7 @@
 // right session-settings sidebar, built from the same agent components.
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Server, Square, Terminal } from "lucide-react";
+import { Archive, ArchiveRestore, RefreshCw, Server, Square, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentPlan, InspectorHeading, InspectorViewToggles } from "@/features/agent";
 import {
+  archiveAcpSession,
   fetchAcpSessionMcp,
   restartAcpSession,
   setAcpConfigOption,
@@ -24,7 +25,13 @@ import {
   updateAcpSession,
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
-import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
+import {
+  applyAcpEvent,
+  loadAcpSessionDetail,
+  recordAcpSessionError,
+  refreshAcpOverview,
+  useAcpState,
+} from "./acp-store";
 import { AcpRemoteTargets } from "./acp-remote-targets";
 import { AcpWorkspacePanel } from "./acp-workspace-panel";
 import { useAcpWorkspaces } from "./acp-workspace-store";
@@ -469,6 +476,22 @@ export function AcpInspector(props: {
                 <Button size="xs" variant="secondary" onClick={() => setDiagOpen(true)}>
                   <Terminal />{t("session.diagnostics")}
                   {detail.stderr.length > 0 && <span className="tabular-nums text-muted-foreground">{detail.stderr.length}</span>}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={busy}
+                  data-testid="acp-session-archive"
+                  onClick={() =>
+                    void run(async () => {
+                      const updated = await archiveAcpSession(detail.id, !detail.archived);
+                      applyAcpEvent({ kind: "session_updated", session: updated });
+                      void refreshAcpOverview({ silent: true });
+                    })
+                  }
+                >
+                  {detail.archived ? <ArchiveRestore /> : <Archive />}
+                  {detail.archived ? t("session.unarchive") : t("session.archive")}
                 </Button>
                 {detail.live && (
                   <Button size="xs" variant="secondary" disabled={busy} onClick={() => void run(() => stopAcpSession(detail.id))}>

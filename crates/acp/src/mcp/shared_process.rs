@@ -61,6 +61,9 @@ pub struct HostEnvironment {
     /// The daemon's own environment, which the child inherits.
     pub inherited: std::collections::BTreeMap<String, String>,
     pub home_dir: Option<PathBuf>,
+    /// Additional executable directories (e.g. Autonomics-managed package
+    /// runners) searched when a bare command is not on the inherited `PATH`.
+    pub extra_bin_dirs: Vec<PathBuf>,
 }
 
 /// Environment variables that name Autonomics's own plumbing and must not
@@ -93,6 +96,23 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
+/// Standard user-level installation directories checked as a fallback when a
+/// bare MCP server command (such as newly installed `uvx` or `npx`) is missing
+/// from the daemon's inherited `PATH`.
+fn standard_user_bin_dirs(home_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = home_dir {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".cargo").join("bin"));
+    }
+    #[cfg(unix)]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    dirs
+}
+
 /// Resolve a bare command on the child's own `PATH` (each relative entry read
 /// from `cwd`), with `~/` and relative paths read from `cwd`.
 pub fn resolve_launch_program(
@@ -100,6 +120,19 @@ pub fn resolve_launch_program(
     env: &std::collections::BTreeMap<String, String>,
     cwd: &Path,
     home_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    resolve_launch_program_with_extras(command, env, cwd, home_dir, &[])
+}
+
+/// Like [`resolve_launch_program`], also searching `extra_bin_dirs` and
+/// standard user bin directories (`~/.local/bin`, `~/.cargo/bin`, etc.) when
+/// a bare command is not found on `PATH`.
+pub fn resolve_launch_program_with_extras(
+    command: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &Path,
+    home_dir: Option<&Path>,
+    extra_bin_dirs: &[PathBuf],
 ) -> Option<PathBuf> {
     let expanded = if let Some(rest) = command.strip_prefix("~/") {
         home_dir.map(|home| home.join(rest))?
@@ -115,14 +148,17 @@ pub fn resolve_launch_program(
         return is_executable_file(&resolved).then_some(resolved);
     }
     let name = expanded.file_name()?.to_string_lossy().into_owned();
-    let path_key = env
+    let path_dirs: Vec<PathBuf> = env
         .keys()
         .find(|key| key.eq_ignore_ascii_case("PATH"))
-        .cloned()?;
-    for dir in env
-        .get(&path_key)
-        .map(|value| value.split(':').map(PathBuf::from).collect::<Vec<_>>())
-        .unwrap_or_default()
+        .and_then(|key| env.get(key))
+        .map(|value| std::env::split_paths(value).collect())
+        .unwrap_or_default();
+
+    for dir in path_dirs
+        .into_iter()
+        .chain(extra_bin_dirs.iter().cloned())
+        .chain(standard_user_bin_dirs(home_dir))
     {
         let dir = if dir.is_absolute() {
             dir
@@ -133,8 +169,36 @@ pub fn resolve_launch_program(
         if is_executable_file(&candidate) {
             return Some(candidate);
         }
+        #[cfg(windows)]
+        for ext in [".exe", ".cmd", ".bat"] {
+            let with_ext = dir.join(format!("{name}{ext}"));
+            if is_executable_file(&with_ext) {
+                return Some(with_ext);
+            }
+        }
     }
     None
+}
+
+fn prepend_path_dir(env: &mut std::collections::BTreeMap<String, String>, dir: &Path) {
+    let path_key = env
+        .keys()
+        .find(|key| key.eq_ignore_ascii_case("PATH"))
+        .cloned()
+        .unwrap_or_else(|| "PATH".to_string());
+    let mut existing: Vec<PathBuf> = env
+        .get(&path_key)
+        .map(|value| std::env::split_paths(value).collect())
+        .unwrap_or_default();
+    if existing.iter().any(|entry| entry == dir) {
+        return;
+    }
+    existing.insert(0, dir.to_path_buf());
+    if let Ok(joined) = std::env::join_paths(existing)
+        && let Ok(text) = joined.into_string()
+    {
+        env.insert(path_key, text);
+    }
 }
 
 /// The environment a shared server runs with: the daemon's own, with the
@@ -163,8 +227,17 @@ pub fn prepare_mcp_command_launch(
         env.insert(key.clone(), value.clone());
     }
     let command = server.command.clone().unwrap_or_default();
-    let program = resolve_launch_program(&command, &env, &cwd, host.home_dir.as_deref())
-        .ok_or_else(|| AcpError::Process(format!("{command} wasn't found on this computer")))?;
+    let program = resolve_launch_program_with_extras(
+        &command,
+        &env,
+        &cwd,
+        host.home_dir.as_deref(),
+        &host.extra_bin_dirs,
+    )
+    .ok_or_else(|| AcpError::Process(format!("{command} wasn't found on this computer")))?;
+    if let Some(parent) = program.parent() {
+        prepend_path_dir(&mut env, parent);
+    }
     Ok(SharedMcpLaunch {
         program,
         args: server.args.clone(),
@@ -1179,6 +1252,7 @@ for line in sys.stdin:
         HostEnvironment {
             inherited,
             home_dir: Some(dir.to_path_buf()),
+            extra_bin_dirs: Vec::new(),
         }
     }
 
@@ -1493,5 +1567,43 @@ for line in sys.stdin:
         other = record.clone();
         other.name = "renamed".into();
         assert_eq!(first, launch_fingerprint(&other));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bare_command_falls_back_to_extra_and_user_local_bin_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let local_bin = dir.path().join(".local").join("bin");
+        let runner_bin = dir.path().join("managed-runner-bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        std::fs::create_dir_all(&runner_bin).unwrap();
+
+        let local_tool = local_bin.join("mock-uvx-tool");
+        std::fs::write(&local_tool, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&local_tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let runner_tool = runner_bin.join("mock-runner-tool");
+        std::fs::write(&runner_tool, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&runner_tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let env = HostEnvironment {
+            inherited: BTreeMap::from([("PATH".into(), "/nonexistent-only".into())]),
+            home_dir: Some(dir.path().to_path_buf()),
+            extra_bin_dirs: vec![runner_bin.clone()],
+        };
+
+        let mut rec = server(dir.path(), 1);
+        rec.command = Some("mock-uvx-tool".into());
+        rec.args = vec![];
+        let launch_local = prepare_mcp_command_launch(&rec, &env).unwrap();
+        assert_eq!(launch_local.program, local_tool);
+        assert!(launch_local.env["PATH"].contains(&local_bin.display().to_string()));
+
+        rec.command = Some("mock-runner-tool".into());
+        let launch_runner = prepare_mcp_command_launch(&rec, &env).unwrap();
+        assert_eq!(launch_runner.program, runner_tool);
+        assert!(launch_runner.env["PATH"].contains(&runner_bin.display().to_string()));
     }
 }

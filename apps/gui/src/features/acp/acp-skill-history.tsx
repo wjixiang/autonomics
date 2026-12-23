@@ -4,7 +4,6 @@ import { ArrowUpRight, Download } from "lucide-react";
 import { toast } from "sonner";
 import { gatewayRequest } from "@/gateway";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { openAcpSessionTab, openAcpSkillBrowser } from "./acp-store";
 import { AcpSkillInspection } from "./acp-skill-inspection";
 import { exportSessionSkillLock } from "./acp-skill-portability";
@@ -115,10 +114,10 @@ export function AcpSkillHistory({ item, onJump }: { item: SkillInventoryItem; on
   );
 }
 
-export function AcpSessionSkillHistory({ sessionId, onClose, latestEvent }: {
+// Session skill evidence, hosted as a tab of the session tab's right-hand sidebar.
+export function AcpSessionSkillHistory({ sessionId, latestEvent }: {
   sessionId: string;
   latestEvent?: number;
-  onClose: () => void;
 }) {
   const { t } = useTranslation("acp");
   const { items, error, setItems } = useHistory(new URLSearchParams({ session_id: sessionId }).toString(), latestEvent);
@@ -142,58 +141,50 @@ export function AcpSessionSkillHistory({ sessionId, onClose, latestEvent }: {
   }
 
   return (
-    <Sheet open onOpenChange={open => { if (!open) onClose(); }}>
-      <SheetContent className="w-full max-w-md gap-4 overflow-y-auto text-xs" data-testid="acp-session-skills">
-        <SheetHeader className="border-b pb-3">
-          <SheetTitle className="break-all text-base font-semibold tracking-normal text-foreground normal-case">
-            {t("skillHistory.session")}
-          </SheetTitle>
-          <SheetDescription className="text-xs">{t("skillHistory.hint")}</SheetDescription>
-        </SheetHeader>
-        {error ? <p role="alert" className="break-words text-destructive">{error}</p>
-          : !items ? <p role="status">{t("skillHistory.loading")}</p>
-          : !items.length && <p className="text-muted-foreground">{t("skillHistory.empty")}</p>}
-        {items?.map((event, index) => (
-          <section key={index} className="space-y-2 border-b pb-4">
-            <h3 className="text-sm font-semibold">
-              <button type="button" className="inline-flex items-center gap-1 break-all text-left text-primary hover:underline"
-                title={t("skills.browser.open")} onClick={() => {
-                  if (event.source && "system" in event.source) {
-                    openAcpSkillBrowser({ name: event.source.system.id, destination: "", bundled: true });
-                  } else if (event.installation_id && event.scope === "global") {
-                    openAcpSkillBrowser({ name: event.name, installationId: event.installation_id });
-                  } else {
-                    openAcpSkillBrowser({ name: event.name, ...(event.cwd && { cwd: event.cwd }), ...(event.preset && { preset: event.preset }) });
-                  }
-                  onClose();
-                }}>
-                {event.name}<ArrowUpRight aria-hidden className="size-3 shrink-0" />
-              </button>
-            </h3>
-            <EvidenceSummary event={event} />
-            {event.reason && <p>{t(event.reason === "name" ? "skillHistory.byName" : "skillHistory.byTask")}</p>}
-            {(event.reported || event.scanned) && <p className="text-muted-foreground">
-              {[event.reported && t("skillHistory.reported"), event.scanned && t("skillHistory.scanned")].filter(Boolean).join(" · ")}
-            </p>}
-            {event.scope === "global" && event.revision && <AcpSkillInspection item={{ name: event.name, operation_id: event.revision }} />}
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(() => toggle(event))}>
-                {t(event.muted ? "skillHistory.resume" : "skillHistory.mute")}
-              </Button>
-              {hasPortableRead(event) && <Button size="sm" variant="ghost" disabled={pending}
-                onClick={() => void run(() => exportSessionSkillLock(sessionId, event.turn_id))}>
-                <Download className="size-3.5" />{t("skillHistory.exportTurn")}
-              </Button>}
-            </div>
-          </section>
-        ))}
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={pending || !items?.some(hasPortableRead)}
-            onClick={() => void run(() => exportSessionSkillLock(sessionId))}>
-            <Download className="size-3.5" />{t("skillHistory.export")}
-          </Button>
-        </div>
-      </SheetContent>
-    </Sheet>
+    <div className="space-y-4 p-3 text-xs" data-testid="acp-session-skills">
+      <p className="text-muted-foreground">{t("skillHistory.hint")}</p>
+      {error ? <p role="alert" className="break-words text-destructive">{error}</p>
+        : !items ? <p role="status">{t("skillHistory.loading")}</p>
+        : !items.length && <p className="text-muted-foreground">{t("skillHistory.empty")}</p>}
+      {items?.map((event, index) => (
+        <section key={index} className="space-y-2 border-b pb-4">
+          <h3 className="text-sm font-semibold">
+            <button type="button" className="inline-flex max-w-full items-center gap-1 break-all text-left text-primary hover:underline"
+              title={t("skills.browser.open")} onClick={() => {
+                if (event.source && "system" in event.source) {
+                  openAcpSkillBrowser({ name: event.source.system.id, destination: "", bundled: true });
+                } else if (event.installation_id && event.scope === "global") {
+                  openAcpSkillBrowser({ name: event.name, installationId: event.installation_id });
+                } else {
+                  openAcpSkillBrowser({ name: event.name, ...(event.cwd && { cwd: event.cwd }), ...(event.preset && { preset: event.preset }) });
+                }
+              }}>
+              {event.name}<ArrowUpRight aria-hidden className="size-3 shrink-0" />
+            </button>
+          </h3>
+          <EvidenceSummary event={event} />
+          {event.reason && <p>{t(event.reason === "name" ? "skillHistory.byName" : "skillHistory.byTask")}</p>}
+          {(event.reported || event.scanned) && <p className="text-muted-foreground">
+            {[event.reported && t("skillHistory.reported"), event.scanned && t("skillHistory.scanned")].filter(Boolean).join(" · ")}
+          </p>}
+          {event.scope === "global" && event.revision && <AcpSkillInspection item={{ name: event.name, operation_id: event.revision }} />}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(() => toggle(event))}>
+              {t(event.muted ? "skillHistory.resume" : "skillHistory.mute")}
+            </Button>
+            {hasPortableRead(event) && <Button size="sm" variant="ghost" disabled={pending}
+              onClick={() => void run(() => exportSessionSkillLock(sessionId, event.turn_id))}>
+              <Download className="size-3.5" />{t("skillHistory.exportTurn")}
+            </Button>}
+          </div>
+        </section>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={pending || !items?.some(hasPortableRead)}
+          onClick={() => void run(() => exportSessionSkillLock(sessionId))}>
+          <Download className="size-3.5" />{t("skillHistory.export")}
+        </Button>
+      </div>
+    </div>
   );
 }

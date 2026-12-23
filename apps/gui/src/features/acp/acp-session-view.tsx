@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, Puzzle, ShieldAlert } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
@@ -15,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { acpExternalApps } from "./acp-workspace-external";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
+  archiveAcpSession,
   askAcpSideQuestion,
   cancelAcpTurn,
   handoffAcpSession,
@@ -33,7 +36,6 @@ import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
-import { AcpSessionSkillHistory } from "./acp-skill-history";
 import { AcpRewindDialog, type AcpRewindTarget } from "./acp-rewind-dialog";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
@@ -47,6 +49,7 @@ import {
   loadAcpSessionDetail,
   openAcpSessionTab,
   openAcpSkillBrowser,
+  refreshAcpOverview,
   reorderAcpQueuedPrompts,
   steerAcpQueuedPrompt,
   submitAcpPrompt,
@@ -120,7 +123,22 @@ export function AcpSessionBody({
   const [rewindTarget, setRewindTarget] = useState<AcpRewindTarget | null>(null);
   const [rewinding, setRewinding] = useState(false);
   const rewindingRef = useRef(false);
+  const [archiving, setArchiving] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  const handleToggleArchived = useCallback(async () => {
+    if (archiving) return;
+    setArchiving(true);
+    try {
+      const updated = await archiveAcpSession(detail.id, !detail.archived);
+      applyAcpEvent({ kind: "session_updated", session: updated });
+      void refreshAcpOverview({ silent: true });
+    } catch (cause) {
+      reportAcpSessionError(detail.id, cause);
+    } finally {
+      setArchiving(false);
+    }
+  }, [archiving, detail.archived, detail.id]);
 
   const [sideQuestion, setSideQuestion] = useState<{
     sessionId: string;
@@ -240,17 +258,10 @@ export function AcpSessionBody({
     },
     [runFork],
   );
-  const [skillHistoryOpen, setSkillHistoryOpen] = useState(false);
   const skillPreset = acpState.harnesses.find(harness => harness.id === detail.harness_id)?.preset;
   const openSkill = useCallback((name: string) => {
     openAcpSkillBrowser({ name, cwd: detail.cwd, ...(skillPreset && { preset: skillPreset }) });
   }, [detail.cwd, skillPreset]);
-  const latestSkillEvent = useMemo(() => {
-    for (let i = detail.events.length - 1; i >= 0; i -= 1) {
-      const event = detail.events[i];
-      if (event.kind === "skill_recommendations" || event.kind === "skill_observation") return event.seq;
-    }
-  }, [detail.events]);
   const handleOpenForkSource = useCallback((sourceId: string) => {
     openAcpSessionTab(sourceId);
   }, []);
@@ -777,6 +788,12 @@ export function AcpSessionBody({
           />
         )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+        {detail.archived && (
+          <Badge variant="secondary" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]" data-acp-session-archived-badge="">
+            <Archive className="size-2.5" />
+            {t("session.archivedBadge")}
+          </Badge>
+        )}
         {detail.selection_only && <span className="shrink-0 rounded bg-primary/10 px-1.5 text-[10px] text-primary">
           {t("context:assistant.restricted")}
         </span>}
@@ -807,14 +824,30 @@ export function AcpSessionBody({
             ? t("question.waiting")
             : t(`status.${detail.status}`)}
         </span>
-        {(headerActions || latestSkillEvent !== undefined) && <div className="ml-auto flex shrink-0 items-center gap-1">
-          {latestSkillEvent !== undefined && <button type="button" title={t("skillHistory.session")} aria-label={t("skillHistory.session")}
-            onClick={() => setSkillHistoryOpen(true)} className="rounded p-1 hover:bg-muted hover:text-foreground">
-            <Puzzle className="size-3.5" />
-          </button>}
-          {headerActions}
-        </div>}
+        {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
+
+      {detail.archived && (
+        <div
+          data-acp-session-archived-banner=""
+          className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Archive className="size-3.5 shrink-0" />
+            <span className="truncate">{t("session.archivedBanner")}</span>
+          </span>
+          <Button
+            size="xs"
+            variant="secondary"
+            disabled={archiving}
+            data-acp-session-unarchive-btn=""
+            onClick={() => void handleToggleArchived()}
+          >
+            <ArchiveRestore className="size-3" />
+            {t("session.unarchive")}
+          </Button>
+        </div>
+      )}
 
       <DropdownMenu open={fileLinkMenu !== null} onOpenChange={(open) => { if (!open) setFileLinkMenu(null); }}>
         {fileLinkMenu && <DropdownMenuContent
@@ -849,8 +882,6 @@ export function AcpSessionBody({
 
       {/* Shared agent transcript: same message rows, trace grouping, work
           containers, markdown, code copy and scroll-to-bottom behavior. */}
-      {skillHistoryOpen && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} latestEvent={latestSkillEvent}
-        onClose={() => setSkillHistoryOpen(false)} />}
       <AgentTranscript
         sessionId={detail.id}
         onOpenSkill={openSkill}

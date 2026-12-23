@@ -43,6 +43,7 @@ const CONCEPTS: &[&str] = &[
     "代码审查|代码评审|code review|review code",
     "单元测试|unit test|unit tests|unit testing",
     "翻译|translate|translation",
+    "编排|多代理|多智能体|跨harness|acp调度|调度harness|调度代理|代理任务|其他harness|另一个harness|另一个agent|不同harness|委派|分派|交接|切换harness|并行代理|工作树|orchestrate|orchestration|cross harness|multi agent|acp harness|acp harnesses|another harness|other harness|different harness|delegate|delegated|delegation|dispatch|handoff|hand off|second opinion|worktree|worktrees|fan out",
 ];
 
 // Actions alone are too general to trigger a topic match.
@@ -464,6 +465,44 @@ mod tests {
             ),
             ["a", "b", "c"]
         );
+    }
+
+    #[test]
+    fn orchestration_prompts_match_across_chinese_and_english() {
+        let candidates = [
+            (
+                "autonomics-orchestration",
+                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses via the local daemon HTTP API.",
+            ),
+            (
+                "autonomics-wiki",
+                "Interact with the local Autonomics Wiki daemon HTTP API.",
+            ),
+            ("scanpy", "Single-cell QC, PCA/UMAP and clustering"),
+        ];
+        for prompt in [
+            "请委派另一个 harness 帮我评审这个架构方案",
+            "把当前任务拆成多个工作树并行处理，通过 ACP 调度不同 harness",
+            "把会话交接给其他 harness 继续推进",
+            "Delegate this subtask to another harness and get a second opinion",
+            "Orchestrate a multi-agent cross-harness discussion across worktrees",
+        ] {
+            assert_eq!(
+                rank(prompt, &candidates),
+                ["autonomics-orchestration"],
+                "{prompt}"
+            );
+        }
+        for unrelated in [
+            "请帮我修改这个函数的返回值",
+            "Refactor this helper function locally",
+            "请帮我做代码审查",
+        ] {
+            assert!(
+                !rank(unrelated, &candidates).contains(&"autonomics-orchestration".to_string()),
+                "should not match unrelated prompt: {unrelated}"
+            );
+        }
     }
 
     #[test]

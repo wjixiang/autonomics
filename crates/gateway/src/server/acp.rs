@@ -100,6 +100,12 @@ pub(crate) struct RegistryQuery {
     pub refresh: bool,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ListSessionsQuery {
+    #[serde(default)]
+    pub include_archived: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct HarnessUpdateQuery {
     revision: Option<i64>,
@@ -473,12 +479,18 @@ pub(crate) async fn probe_draft(
     get,
     path = "/api/v1/acp/sessions",
     tag = "acp",
+    params(("include_archived" = Option<bool>, Query, description = "Also return archived sessions")),
     responses((status = 200, body = Vec<acp::SessionSummary>))
 )]
 pub(crate) async fn list_sessions(
     State(state): State<GatewayState>,
+    Query(query): Query<ListSessionsQuery>,
 ) -> GatewayResult<Json<Vec<acp::SessionSummary>>> {
-    let sessions = state.acp.list_sessions().await.map_err(map_err)?;
+    let sessions = state
+        .acp
+        .list_sessions_filtered(query.include_archived)
+        .await
+        .map_err(map_err)?;
     Ok(Json(sessions))
 }
 

@@ -62,6 +62,7 @@ pub enum McpDomain {
     Browser,
     CodeIntelligence,
     Acp,
+    HostMcp,
 }
 
 /// Minimum access tier required to list and invoke a tool.
@@ -130,6 +131,7 @@ pub struct EffectiveMcpPolicy {
     pub mode: McpAccessMode,
     pub enable_wiki_write: bool,
     pub enable_bib_write: bool,
+    pub enable_host_mcp_write: bool,
     citation_verification: bool,
     direct_acp_access: bool,
 }
@@ -140,6 +142,7 @@ impl EffectiveMcpPolicy {
             mode: McpAccessMode::parse(&cfg.access_mode),
             enable_wiki_write: cfg.enable_wiki_write,
             enable_bib_write: cfg.enable_bib_write,
+            enable_host_mcp_write: cfg.enable_host_mcp_write,
             citation_verification: false,
             direct_acp_access: false,
         }
@@ -150,6 +153,7 @@ impl EffectiveMcpPolicy {
             mode: session_mode,
             enable_wiki_write: cfg.enable_wiki_write,
             enable_bib_write: cfg.enable_bib_write,
+            enable_host_mcp_write: cfg.enable_host_mcp_write,
             citation_verification: false,
             direct_acp_access: false,
         }
@@ -172,6 +176,7 @@ impl EffectiveMcpPolicy {
             McpDomain::Browser => false,
             McpDomain::CodeIntelligence => false,
             McpDomain::Acp => self.direct_acp_access,
+            McpDomain::HostMcp => self.enable_host_mcp_write,
         }
     }
 
@@ -190,6 +195,9 @@ impl EffectiveMcpPolicy {
                 );
         }
         if meta.domain == McpDomain::Acp && !self.direct_acp_access {
+            return false;
+        }
+        if meta.domain == McpDomain::HostMcp && !self.enable_host_mcp_write {
             return false;
         }
         match meta.tier {
@@ -213,6 +221,7 @@ impl EffectiveMcpPolicy {
             && self.mode.rank() >= McpAccessMode::Curate.rank()
             && (self.enable_wiki_write
                 || self.enable_bib_write
+                || self.enable_host_mcp_write
                 || (self.direct_acp_access && self.mode == McpAccessMode::Full))
     }
 }
@@ -328,6 +337,23 @@ impl McpServer {
             ),
             McpDomain::DataLake,
             McpTier::ReadOnly,
+        );
+
+        // Host-managed MCP registry tools (gated by runtime.mcp.enable_host_mcp_write).
+        push_group(
+            super::mcp_host_tools::host_mcp_read_registrations(Arc::clone(&acp)),
+            McpDomain::HostMcp,
+            McpTier::ReadOnly,
+        );
+        push_group(
+            super::mcp_host_tools::host_mcp_curate_registrations(Arc::clone(&acp)),
+            McpDomain::HostMcp,
+            McpTier::Curate,
+        );
+        push_group(
+            super::mcp_host_tools::host_mcp_destructive_registrations(Arc::clone(&acp)),
+            McpDomain::HostMcp,
+            McpTier::Full,
         );
 
         let caller = "/root/acp_mcp";
@@ -819,6 +845,12 @@ fn annotations_for_tool(name: &str, tier: McpTier) -> McpToolAnnotations {
         "bib_export" => McpToolAnnotations::new(true, false, true, false),
         // Bibliography destructive
         "bib_empty_trash" => McpToolAnnotations::new(false, true, true, false),
+        // Host MCP registry management
+        "host_mcp_probe" => McpToolAnnotations::new(true, false, true, true),
+        "host_mcp_add" | "host_mcp_import_paste" => {
+            McpToolAnnotations::new(false, false, false, true)
+        }
+        "host_mcp_remove" => McpToolAnnotations::new(false, true, true, false),
         // Default for all ReadOnly tools
         _ if tier == McpTier::ReadOnly => McpToolAnnotations::read_only(),
         _ if tier == McpTier::Full => McpToolAnnotations::new(false, true, true, false),
@@ -849,10 +881,13 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
         McpDomain::Browser => ("Desktop browser", "runtime.mcp"),
         McpDomain::CodeIntelligence => ("Language services", "acp.workspace.lsp_access"),
         McpDomain::Acp => unreachable!("handled above"),
+        McpDomain::HostMcp => ("Host MCP registry", "runtime.mcp.enable_host_mcp_write"),
     };
-    if !policy.domain_write_enabled(meta.domain) && meta.tier != McpTier::ReadOnly {
+    if !policy.domain_write_enabled(meta.domain)
+        && (meta.tier != McpTier::ReadOnly || meta.domain == McpDomain::HostMcp)
+    {
         format!(
-            "Tool '{name}' is disabled because {} MCP writes are turned off ({}).",
+            "Tool '{name}' is disabled because {} MCP management is turned off ({}).",
             domain_label.0, domain_label.1
         )
     } else {
@@ -911,7 +946,18 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
                 .to_string(),
         );
     }
-    if policy.mode == McpAccessMode::Full && (policy.enable_wiki_write || policy.enable_bib_write) {
+    if policy.enable_host_mcp_write {
+        parts.push(
+            "Host MCP registry management is enabled: use host_mcp_list, host_mcp_add, \
+             host_mcp_import_paste, and host_mcp_probe to install and verify MCP servers \
+             in Autonomics's managed host registry (instead of editing client-specific \
+             MCP config files)."
+                .to_string(),
+        );
+    }
+    if policy.mode == McpAccessMode::Full
+        && (policy.enable_wiki_write || policy.enable_bib_write || policy.enable_host_mcp_write)
+    {
         parts.push(
             "Full maintenance mode is active: destructive cleanup tools (wiki_purge, wiki_detach, \
              bib_empty_trash, bib_manage_collection erase) are unlocked — double-check scope \

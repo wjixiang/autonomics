@@ -227,6 +227,21 @@ impl RunnerManager {
             })
     }
 
+    /// Parent directories of currently active Gateway-managed package runners
+    /// (`npx`, `uvx`), suitable for prepending to child `PATH`s or command lookup.
+    pub fn active_bin_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        for runner in RUNNERS {
+            if let Some(install) = self.active(runner)
+                && let Some(parent) = install.program.parent()
+                && !dirs.iter().any(|existing: &PathBuf| existing == parent)
+            {
+                dirs.push(parent.to_path_buf());
+            }
+        }
+        dirs
+    }
+
     pub async fn ensure_node(&self) -> Result<PathBuf> {
         if let Some(program) = self.node_program() {
             return Ok(program);

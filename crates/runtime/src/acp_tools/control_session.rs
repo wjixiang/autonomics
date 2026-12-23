@@ -11,6 +11,8 @@ use serde_json::json;
 enum ControlAction {
     CancelTurn,
     Stop,
+    Archive,
+    Unarchive,
     SetModel,
     SetMode,
     SetConfigOption,
@@ -21,6 +23,8 @@ enum ControlAction {
     description = "Control an external ACP session's lifecycle or runtime configuration: \
                    `cancel_turn` interrupts the active turn without stopping the harness, \
                    `stop` shuts down the external child process cleanly while keeping history, \
+                   `archive` stops any running process and hides the session from default lists, \
+                   `unarchive` restores an archived session to active lists, \
                    and `set_model` / `set_mode` / `set_config_option` adjust live session \
                    options advertised by `acp_get_session`. Permission approval is reserved \
                    for the human user and is not controllable via this tool."
@@ -28,7 +32,7 @@ enum ControlAction {
 pub(super) struct AcpControlSessionInput {
     /// Target ACP session ID.
     session_id: String,
-    /// Action to perform: cancel_turn, stop, set_model, set_mode, or set_config_option.
+    /// Action to perform: cancel_turn, stop, archive, unarchive, set_model, set_mode, or set_config_option.
     action: ControlAction,
     /// Model ID when `action == "set_model"`.
     #[serde(default)]
@@ -79,6 +83,30 @@ impl ToolFunction for AcpControlSessionTool {
                     "Failed to stop ACP session `{session_id}`: {err}"
                 ))),
             },
+            ControlAction::Archive | ControlAction::Unarchive => {
+                let archive = matches!(input.action, ControlAction::Archive);
+                let action_name = if archive { "archive" } else { "unarchive" };
+                match self
+                    .acp
+                    .update_session(
+                        session_id,
+                        acp::UpdateSessionRequest {
+                            archived: Some(archive),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                {
+                    Ok(summary) => Ok(ToolResult::success_json(json!({
+                        "session_id": session_id,
+                        "action": action_name,
+                        "summary": summary,
+                    }))),
+                    Err(err) => Ok(ToolResult::error(format!(
+                        "Failed to {action_name} ACP session `{session_id}`: {err}"
+                    ))),
+                }
+            }
             ControlAction::SetModel => {
                 let Some(model_id) = input
                     .model_id

@@ -821,7 +821,8 @@ try {
   await workspaceRow.click();
   await dialog.waitFor({ state: "detached" });
   await page.getByRole("tab", { name: /外部 ACP/ }).waitFor();
-  await page.locator('[data-testid="acp-workspace-panel"]').getByText("Autonomics GUI").waitFor();
+  // The settings page names the workspace in its heading and its delete row.
+  await page.locator('[data-testid="acp-workspace-panel"]').getByText("Autonomics GUI").first().waitFor();
 
   // Selecting a harness opens its configuration tab.
   await page.keyboard.press("Control+k");

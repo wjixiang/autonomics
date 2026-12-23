@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     fork_context_pending   INTEGER NOT NULL DEFAULT 0,
     rewind_context_pending INTEGER NOT NULL DEFAULT 0,
     handoff_json         TEXT,
+    archived             INTEGER NOT NULL DEFAULT 0,
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
 );
@@ -292,6 +293,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN selection_read_tools INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN citation_verification INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN rewind_context_pending INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Persisted workspace file snapshot captured right before a user turn ran.
@@ -360,6 +362,8 @@ pub struct StoredSessionRow {
     pub rewind_context_pending: bool,
     /// Pending state of an in-chat harness switch, if any.
     pub handoff: Option<HarnessHandoff>,
+    /// Whether this session is archived (hidden from active lists by default).
+    pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -798,6 +802,14 @@ impl AcpStorage {
     // ── Sessions ─────────────────────────────────────────────────────
 
     pub async fn list_sessions(&self) -> Result<Vec<StoredSessionRow>> {
+        self.list_sessions_filtered(true).await
+    }
+
+    /// List persisted sessions, optionally including archived ones.
+    pub async fn list_sessions_filtered(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<StoredSessionRow>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
@@ -809,10 +821,11 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance, archived
                  FROM acp_sessions
+                 WHERE ?1 OR archived = 0
                  ORDER BY updated_at DESC, created_at DESC",
-                (),
+                [i64::from(include_archived)],
             )
             .await
             .map_err(storage_err)?;
@@ -835,7 +848,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
+                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance, archived
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -944,6 +957,7 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(row.citation_verification)),
             SqlValue::Integer(bool_i64(row.rewind_context_pending)),
             SqlValue::Integer(bool_i64(row.skill_guidance)),
+            SqlValue::Integer(bool_i64(row.archived)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -957,8 +971,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
+                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance, archived
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
             params,
         )
         .await
@@ -1346,6 +1360,7 @@ impl AcpStorage {
         permission_mode: Option<PermissionMode>,
         attach_mcp: Option<bool>,
         mcp_access: Option<McpAccessMode>,
+        archived: Option<bool>,
     ) -> Result<StoredSessionRow> {
         let mut current = self
             .get_session(id)
@@ -1369,17 +1384,21 @@ impl AcpStorage {
         if let Some(access) = mcp_access {
             current.mcp_access = access;
         }
+        if let Some(flag) = archived {
+            current.archived = flag;
+        }
         current.updated_at = now_ms();
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE acp_sessions
-             SET title = ?1, permission_mode = ?2, attach_mcp = ?3, mcp_access = ?4, updated_at = ?5
-             WHERE id = ?6",
+             SET title = ?1, permission_mode = ?2, attach_mcp = ?3, mcp_access = ?4, archived = ?5, updated_at = ?6
+             WHERE id = ?7",
             (
                 current.title.as_str(),
                 current.permission_mode.as_str(),
                 bool_i64(current.attach_mcp),
                 current.mcp_access.as_str(),
+                bool_i64(current.archived),
                 current.updated_at,
                 id,
             ),
@@ -2017,13 +2036,13 @@ impl AcpStorage {
         Ok(n > 0)
     }
 
-    /// How many sessions each workspace has.
+    /// How many active (non-archived) sessions each workspace has.
     pub async fn sessions_per_workspace(&self) -> Result<BTreeMap<String, usize>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT workspace_id, COUNT(*) FROM acp_sessions
-                 WHERE workspace_id IS NOT NULL
+                 WHERE workspace_id IS NOT NULL AND archived = 0
                  GROUP BY workspace_id",
                 (),
             )
@@ -2567,6 +2586,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
             .map(|raw| serde_json::from_str(&raw))
             .transpose()
             .map_err(storage_err)?,
+        archived: col_i64(row, 37)? != 0,
     })
 }
 
@@ -2948,6 +2968,7 @@ mod tests {
             fork_context_pending: false,
             rewind_context_pending: false,
             handoff: None,
+            archived: false,
             created_at: now,
             updated_at: now,
         };
@@ -3020,6 +3041,89 @@ mod tests {
 
         store.delete_session("sess-1").await.unwrap();
         assert!(store.get_session("sess-1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn session_archive_filtering_and_workspace_counts() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let now = now_ms();
+        let make_row = |id: &str, ws: Option<&str>| StoredSessionRow {
+            selection_only: false,
+            selection_read_tools: false,
+            citation_verification: false,
+            id: id.into(),
+            harness_id: "h-1".into(),
+            harness_name: "Harness".into(),
+            title: id.into(),
+            cwd: "/tmp".into(),
+            additional_dirs: vec![],
+            workspace_id: ws.map(ToOwned::to_owned),
+            read_only_dirs: vec![],
+            external_session_id: None,
+            permission_mode: PermissionMode::Ask,
+            attach_mcp: false,
+            mcp_access: McpAccessMode::ReadOnly,
+            status: SessionStatus::Stopped,
+            agent_info: None,
+            capabilities: None,
+            config_options: vec![],
+            modes: None,
+            models: None,
+            last_error: None,
+            created_by_agent: None,
+            wiki_entry_id: None,
+            mcp_delivered: None,
+            mcp_resume_cursor: None,
+            linked_skill_roots: vec![],
+            standing_instructions: None,
+            skill_guidance: true,
+            forked_from_session_id: None,
+            forked_from_event_seq: None,
+            fork_kind: None,
+            fork_context_pending: false,
+            rewind_context_pending: false,
+            handoff: None,
+            archived: false,
+            created_at: now,
+            updated_at: now,
+        };
+        store
+            .insert_session(&make_row("s-1", Some("ws-1")))
+            .await
+            .unwrap();
+        store
+            .insert_session(&make_row("s-2", Some("ws-1")))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.sessions_per_workspace().await.unwrap().get("ws-1"),
+            Some(&2)
+        );
+        assert_eq!(store.list_sessions_filtered(false).await.unwrap().len(), 2);
+
+        let updated = store
+            .update_session_metadata("s-1", None, None, None, None, Some(true))
+            .await
+            .unwrap();
+        assert!(updated.archived);
+        assert_eq!(store.list_sessions_filtered(false).await.unwrap().len(), 1);
+        assert_eq!(store.list_sessions_filtered(true).await.unwrap().len(), 2);
+        assert_eq!(store.list_sessions().await.unwrap().len(), 2);
+        assert_eq!(
+            store.sessions_per_workspace().await.unwrap().get("ws-1"),
+            Some(&1)
+        );
+
+        let restored = store
+            .update_session_metadata("s-1", None, None, None, None, Some(false))
+            .await
+            .unwrap();
+        assert!(!restored.archived);
+        assert_eq!(store.list_sessions_filtered(false).await.unwrap().len(), 2);
+        assert_eq!(
+            store.sessions_per_workspace().await.unwrap().get("ws-1"),
+            Some(&2)
+        );
     }
 
     #[tokio::test]

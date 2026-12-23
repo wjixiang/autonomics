@@ -414,6 +414,10 @@ pub struct RuntimeMcpConfig {
     /// Allow Bibliography discovery/curation/maintenance write tools when the
     /// caller's access mode permits writes.
     pub enable_bib_write: bool,
+    /// Expose host-managed MCP registry tools (`host_mcp_*`) on the built-in
+    /// MCP server so agents can inspect, add, probe, and manage Autonomics
+    /// hosted MCP servers. Disabled by default.
+    pub enable_host_mcp_write: bool,
     /// Maximum JSON-RPC request body size in MiB (1..=128, default 64 to
     /// accommodate base64-encoded Wiki image attachments).
     pub max_body_mb: u64,
@@ -428,6 +432,7 @@ impl Default for RuntimeMcpConfig {
             access_mode: "curate".to_string(),
             enable_wiki_write: true,
             enable_bib_write: true,
+            enable_host_mcp_write: false,
             max_body_mb: 64,
             recommend_skills: true,
             recommend_wiki: true,
@@ -450,6 +455,11 @@ impl Section for RuntimeMcpConfig {
             field(
                 "enable_bib_write",
                 Some("AUTONOMICS_MCP_ENABLE_BIB_WRITE"),
+                Kind::Bool,
+            ),
+            field(
+                "enable_host_mcp_write",
+                Some("AUTONOMICS_MCP_ENABLE_HOST_MCP_WRITE"),
                 Kind::Bool,
             ),
             field("recommend_skills", None, Kind::Bool),
@@ -900,12 +910,15 @@ mod tests {
             ("access_mode", Value::String("curate".into())),
             ("enable_wiki_write", Value::Bool(true)),
             ("enable_bib_write", Value::Bool(false)),
+            ("enable_host_mcp_write", Value::Bool(true)),
             ("max_body_mb", Value::from(32)),
         ]);
         let parsed = validate::<RuntimeMcpConfig>(&valid).unwrap();
         assert_eq!(parsed.access_mode, "curate");
         assert!(parsed.enable_wiki_write);
         assert!(!parsed.enable_bib_write);
+        assert!(parsed.enable_host_mcp_write);
+        assert!(!RuntimeMcpConfig::default().enable_host_mcp_write);
         assert_eq!(parsed.max_body_mb, 32);
     }
 }

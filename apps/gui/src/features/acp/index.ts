@@ -22,6 +22,7 @@ export { AcpActivityStatusSegment } from "./acp-activity-status-segment";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
 export {
+  archiveAcpSession,
   cancelAcpSelectionTurn,
   createAcpSelectionSession,
   createAcpSession,
@@ -30,11 +31,13 @@ export {
 } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
+export { NewAcpWorktreeDialog } from "./acp-workspace-dialogs";
 export {
   ensureAcpWorkspacesLoaded,
   refreshAcpWorkspaces,
   useAcpWorkspaces,
 } from "./acp-workspace-store";
+export type { AcpWorkspace } from "./acp-types";
 export { reportAcpError, reportAcpSessionError } from "./acp-inspector";
 export {
   applyAcpEvent,

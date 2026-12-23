@@ -22,6 +22,7 @@ mod gui;
 mod hydration;
 mod lifecycle;
 pub(crate) mod mcp;
+mod mcp_host_tools;
 pub(crate) mod mcp_relay;
 #[cfg(unix)]
 pub(crate) mod remote_hosts;

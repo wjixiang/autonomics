@@ -57,6 +57,7 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::library;
+mod mcp_install;
 mod side_question;
 mod skill_lifecycle;
 mod skill_trial;
@@ -100,6 +101,7 @@ use crate::usage::AccountUsageMonitor;
 use crate::vendor_native::{NativeCliOffer, VendorNativeClient};
 use crate::version::VersionCache;
 use crate::workspace::{Workspace, WorkspaceService, session_scope};
+pub use mcp_install::{McpInstallRequest, McpInstallStarted, McpInstallStatus};
 
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
 const INIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -708,6 +710,7 @@ impl AcpManager {
         let _ = std::fs::create_dir_all(&skills_dir);
         let _ = recover_stale_staging(&skills_dir);
 
+        let runners = RunnerManager::new(state_dir.join("package-runners"))?;
         let vault = Arc::new(CredentialVault::open(&mcp_dir)?);
         let host_mcp = HostMcp::new(
             Arc::clone(&storage),
@@ -717,7 +720,11 @@ impl AcpManager {
         );
         let relay = Arc::new(Relay::new(
             host_mcp.clone(),
-            SharedMcpProcesses::new(HostEnvironment::default()),
+            SharedMcpProcesses::new(HostEnvironment {
+                inherited: std::env::vars().collect(),
+                home_dir: Some(home_dir.clone()),
+                extra_bin_dirs: runners.active_bin_dirs(),
+            }),
         ));
         host_mcp.attach_relay(Arc::clone(&relay)).await;
 
@@ -749,7 +756,7 @@ impl AcpManager {
         Ok(Arc::new(Self {
             storage,
             registry: AcpRegistryClient::default(),
-            runners: RunnerManager::new(state_dir.join("package-runners"))?,
+            runners,
             vendor_native: VendorNativeClient::new()?,
             default_cwd,
             state_dir: state_dir.clone(),
@@ -1636,7 +1643,17 @@ impl AcpManager {
     }
 
     pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
-        let rows = self.storage.list_sessions().await?;
+        self.list_sessions_filtered(false).await
+    }
+
+    pub async fn list_sessions_filtered(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<SessionSummary>> {
+        let rows = self
+            .storage
+            .list_sessions_filtered(include_archived)
+            .await?;
         let live_map = self.live.read().await;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -1857,6 +1874,7 @@ impl AcpManager {
             fork_context_pending: false,
             rewind_context_pending: false,
             handoff: None,
+            archived: false,
             created_at: now,
             updated_at: now,
         };
@@ -1882,11 +1900,28 @@ impl AcpManager {
         });
     }
 
+    /// Unarchive a session when the user starts it or sends a new prompt.
+    async fn unarchive_if_needed(&self, session_id: &str) -> Result<()> {
+        if let Some(row) = self.storage.get_session(session_id).await?
+            && row.archived
+        {
+            let unarchived = self
+                .storage
+                .update_session_metadata(session_id, None, None, None, None, Some(false))
+                .await?;
+            let live_sess = self.live.read().await.get(session_id).cloned();
+            let summary = self.build_summary(unarchived, live_sess.as_deref()).await;
+            self.emit(AcpGatewayEvent::SessionUpdated { session: summary });
+        }
+        Ok(())
+    }
+
     /// Ensure the session's harness process is running (idempotent) and return
     /// its hydrated [`SessionDetail`] including discovered models and config
     /// options.
     pub async fn start_session(self: &Arc<Self>, session_id: &str) -> Result<SessionDetail> {
         let _ = self.ensure_live_session(session_id).await?;
+        self.unarchive_if_needed(session_id).await?;
         self.get_session(session_id).await
     }
 
@@ -2073,6 +2108,7 @@ impl AcpManager {
             fork_context_pending: kind == SessionForkKind::Portable,
             rewind_context_pending: false,
             handoff: None,
+            archived: false,
             created_at: now,
             updated_at: now,
         };
@@ -2750,20 +2786,30 @@ impl AcpManager {
         id: &str,
         req: UpdateSessionRequest,
     ) -> Result<SessionSummary> {
+        let existing = self
+            .storage
+            .get_session(id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))?;
         if (req.permission_mode.is_some()
             || req.attach_mcp.is_some()
             || req.mcp_access.is_some()
             || req.linked_skill_roots.is_some()
             || req.standing_instructions.is_some())
-            && self
-                .storage
-                .get_session(id)
-                .await?
-                .is_some_and(|row| row.selection_only)
+            && existing.selection_only
         {
             return Err(AcpError::InvalidConfig(
                 "this selection-only session has a fixed tool policy".into(),
             ));
+        }
+        if req.archived == Some(true) {
+            let cleared_queue = self.stop_session_internal(id, false).await?;
+            if cleared_queue {
+                self.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: id.to_string(),
+                    queued_prompts: Vec::new(),
+                });
+            }
         }
         let mut updated = self
             .storage
@@ -2773,6 +2819,7 @@ impl AcpManager {
                 req.permission_mode,
                 req.attach_mcp,
                 req.mcp_access,
+                req.archived,
             )
             .await?;
         if let Some(roots) = req.linked_skill_roots {
@@ -2819,6 +2866,7 @@ impl AcpManager {
         let _ = self.stop_session_internal(id, false).await;
         self.relay.grants.revoke(id).await;
         let trial = self.skill_trial_dir(id).await;
+        let mcp_install = self.mcp_install_dir(id).await;
         let checkpoint_refs: Vec<(String, String)> = self
             .storage
             .list_rewind_checkpoints(id)
@@ -2833,6 +2881,9 @@ impl AcpManager {
         self.storage.delete_session(id).await?;
         if let Some(dir) = trial {
             self.cleanup_skill_trial(id, &dir).await;
+        }
+        if let Some(dir) = mcp_install {
+            self.cleanup_mcp_install_dir(id, &dir).await;
         }
         if !checkpoint_refs.is_empty() {
             tokio::spawn(async move {
@@ -3497,6 +3548,9 @@ impl AcpManager {
                 .await;
             return Err(err);
         }
+
+        // Sending a prompt to an archived session automatically restores it.
+        self.unarchive_if_needed(session_id).await?;
 
         // Check host MCP drift on an idle live session: restart it cleanly so
         // the next turn sees the updated host MCP set.
@@ -4545,7 +4599,7 @@ impl AcpManager {
         Ok(self.build_summary(row, None).await)
     }
 
-    async fn stop_session_internal(&self, session_id: &str, emit_update: bool) -> Result<()> {
+    async fn stop_session_internal(&self, session_id: &str, emit_update: bool) -> Result<bool> {
         let removed = self.live.write().await.remove(session_id);
         let mut cleared_queue = false;
         if let Some(live) = removed {
@@ -4584,7 +4638,7 @@ impl AcpManager {
             }
             self.emit_session_summary(session_id).await;
         }
-        Ok(())
+        Ok(cleared_queue)
     }
 
     pub async fn respond_permission(
@@ -6026,22 +6080,79 @@ impl AcpManager {
                 spawn_input.env_remove.push(key.clone());
             }
         }
-        // Provide non-sensitive daemon discovery metadata for Daemon-API skills even when MCP is off.
-        // Never inject gateway.token into the harness environment.
-        if !row.selection_only
-            && !skill_trial
-            && let Some(origin) = self
+        // Provide non-sensitive daemon discovery and session identity metadata for Daemon-API
+        // skills even when MCP is off. Never inject gateway.token into the harness environment.
+        if !row.selection_only && !skill_trial {
+            spawn_input
+                .env
+                .insert("AUTONOMICS_SESSION_ID".to_string(), row.id.clone());
+            spawn_input
+                .env
+                .insert("AUTONOMICS_HARNESS_ID".to_string(), row.harness_id.clone());
+            if let Some(workspace_id) = &row.workspace_id {
+                spawn_input
+                    .env
+                    .insert("AUTONOMICS_WORKSPACE_ID".to_string(), workspace_id.clone());
+            } else {
+                spawn_input.env.remove("AUTONOMICS_WORKSPACE_ID");
+                if !spawn_input
+                    .env_remove
+                    .iter()
+                    .any(|key| key == "AUTONOMICS_WORKSPACE_ID")
+                {
+                    spawn_input
+                        .env_remove
+                        .push("AUTONOMICS_WORKSPACE_ID".to_string());
+                }
+            }
+            if let Some(launcher) = self.host_mcp.instance().launcher {
+                spawn_input
+                    .env
+                    .insert("AUTONOMICS_BIN".to_string(), launcher.display().to_string());
+                if mcp_install::is_mcp_install_session_dir(&self.state_dir, cwd_path) {
+                    let mut extra_dirs = Vec::new();
+                    if let Some(parent) = launcher.parent() {
+                        extra_dirs.push(parent.to_path_buf());
+                    }
+                    extra_dirs.extend(self.runners.active_bin_dirs());
+                    if !extra_dirs.is_empty() {
+                        let effective =
+                            build_effective_env(&spawn_input.env, &spawn_input.env_remove);
+                        let path_key = effective
+                            .keys()
+                            .find(|k| k.eq_ignore_ascii_case("PATH"))
+                            .cloned()
+                            .unwrap_or_else(|| "PATH".to_string());
+                        let mut paths: Vec<PathBuf> = effective
+                            .get(&path_key)
+                            .map(|val| std::env::split_paths(val).collect())
+                            .unwrap_or_default();
+                        for dir in extra_dirs.into_iter().rev() {
+                            if !paths.iter().any(|existing| existing == &dir) {
+                                paths.insert(0, dir);
+                            }
+                        }
+                        if let Ok(joined) = std::env::join_paths(paths)
+                            && let Ok(text) = joined.into_string()
+                        {
+                            spawn_input.env.insert(path_key, text);
+                        }
+                    }
+                }
+            }
+            if let Some(origin) = self
                 .mcp
                 .as_ref()
                 .and_then(McpEndpointConfig::resolve_origin)
-        {
-            let proxy_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
-            for (k, v) in crate::mcp::delivery::loopback_no_proxy(&proxy_env) {
-                spawn_input.env.insert(k, v);
+            {
+                let proxy_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
+                for (k, v) in crate::mcp::delivery::loopback_no_proxy(&proxy_env) {
+                    spawn_input.env.insert(k, v);
+                }
+                spawn_input
+                    .env
+                    .insert("AUTONOMICS_API_BASE_URL".to_string(), origin);
             }
-            spawn_input
-                .env
-                .insert("AUTONOMICS_API_BASE_URL".to_string(), origin);
         }
 
         let (stderr_tx, stderr_rx) = mpsc::unbounded_channel();
@@ -8339,6 +8450,7 @@ impl AcpManager {
                     tools_off: live.tools_off.clone(),
                     forked_from: forked_from.clone(),
                     handoff: row.handoff,
+                    archived: row.archived,
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                 }
@@ -8374,6 +8486,7 @@ impl AcpManager {
                 tools_off: None,
                 forked_from,
                 handoff: row.handoff,
+                archived: row.archived,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
             },
@@ -12736,5 +12849,140 @@ done
             .unwrap()
             .expect("fork inherits persisted session media");
         assert_eq!(forked_media.1, PNG_BYTES);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn standard_sessions_inject_non_sensitive_identity_env_without_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let addr_slot = Arc::new(ArcSwapOption::from(Some(Arc::new(
+            "127.0.0.1:8765".to_string(),
+        ))));
+        let secret_token = "super-secret-gateway-token";
+        let manager = AcpManager::new(
+            storage,
+            dir.path().to_path_buf(),
+            Some(McpEndpointConfig {
+                addr: addr_slot,
+                bearer_token: secret_token.to_string(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        let dump_file = dir.path().join("env.txt");
+        let script = format!(
+            r#"
+            IFS= read -r init_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r new_line
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-env"}}}}'
+            printf 'SESSION=%s\nHARNESS=%s\nWORKSPACE=%s\nBASE=%s\nTOKEN=%s\n' \
+                "$AUTONOMICS_SESSION_ID" \
+                "$AUTONOMICS_HARNESS_ID" \
+                "${{AUTONOMICS_WORKSPACE_ID:-<unset>}}" \
+                "$AUTONOMICS_API_BASE_URL" \
+                "${{AUTONOMICS_HTTP_API_TOKEN:-<unset>}}" > "{dump}"
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            dump = dump_file.display(),
+        );
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Env Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: Some(dir.path().to_string_lossy().into_owned()),
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let ws = manager
+            .workspaces()
+            .create(&crate::workspace::CreateWorkspaceInput {
+                name: "Orchestration WS".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        // Session bound to a workspace receives session, harness, workspace, and API base URL.
+        let ws_session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("With workspace".into()),
+                cwd: None,
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                workspace_id: Some(ws.id.clone()),
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        manager.start_session(&ws_session.summary.id).await.unwrap();
+        let captured = std::fs::read_to_string(&dump_file).unwrap();
+        assert!(captured.contains(&format!("SESSION={}", ws_session.summary.id)));
+        assert!(captured.contains(&format!("HARNESS={}", harness.id)));
+        assert!(captured.contains(&format!("WORKSPACE={}", ws.id)));
+        assert!(captured.contains("BASE=http://127.0.0.1:8765"));
+        assert!(!captured.contains(secret_token));
+        manager.stop_session(&ws_session.summary.id).await.unwrap();
+
+        // Session without a workspace unsets AUTONOMICS_WORKSPACE_ID.
+        let plain_session = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("No workspace".into()),
+                cwd: Some(dir.path().to_string_lossy().into_owned()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                workspace_id: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        manager
+            .start_session(&plain_session.summary.id)
+            .await
+            .unwrap();
+        let captured = std::fs::read_to_string(&dump_file).unwrap();
+        assert!(captured.contains(&format!("SESSION={}", plain_session.summary.id)));
+        assert!(captured.contains("WORKSPACE=<unset>"));
+        assert!(!captured.contains(secret_token));
+        manager
+            .stop_session(&plain_session.summary.id)
+            .await
+            .unwrap();
     }
 }

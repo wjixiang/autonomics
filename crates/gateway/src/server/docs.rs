@@ -79,6 +79,8 @@ use crate::proto::*;
         acp_routes::set_config_option,
         acp_routes::set_mode,
         acp_routes::set_model,
+        acp_mcp_skills::install_mcp_via_acp,
+        acp_mcp_skills::get_mcp_install_status,
         acp_mcp_skills::skill_inventory,
         acp_mcp_skills::skill_inventory_file,
         super::acp_skill_history::skill_history,

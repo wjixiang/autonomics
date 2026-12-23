@@ -206,7 +206,7 @@ function summarizePendingPermissions(
 function countVisibleWorkingSessions(sessions: SessionSummary[]): number {
   let count = 0;
   for (const session of sessions) {
-    if (session.selection_only) continue;
+    if (session.selection_only || session.archived) continue;
     if (
       session.status === "running" ||
       session.status === "starting" ||
@@ -520,7 +520,7 @@ export function useAcpState(): AcpStoreState {
 export function useAcpPendingPermissionCount(): number {
   const snap = useAcpState();
   return Array.isArray(snap.sessions)
-    ? snap.sessions.reduce((sum, s) => sum + (s.pending_permissions_count || 0), 0)
+    ? snap.sessions.reduce((sum, s) => sum + (s.archived ? 0 : s.pending_permissions_count || 0), 0)
     : 0;
 }
 
@@ -562,6 +562,25 @@ export function submitAcpPrompt(
         const res = await sendAcpPrompt(sessionId, text, attachments, selection, scheduledAt);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
+        // Sending a prompt to an archived session automatically unarchives it
+        // on the backend; mirror that immediately in local store state.
+        const currentSummary = state.sessions.find((s) => s.id === sessionId);
+        const currentDetail = state.details[sessionId];
+        if (currentSummary?.archived || currentDetail?.archived) {
+          emit({
+            sessions: state.sessions.map((s) =>
+              s.id === sessionId ? { ...s, archived: false } : s,
+            ),
+            ...(currentDetail
+              ? {
+                  details: {
+                    ...state.details,
+                    [sessionId]: { ...currentDetail, archived: false },
+                  },
+                }
+              : {}),
+          });
+        }
         setSessionPendingPrompts(sessionId, (current) => {
           const detail = state.details[sessionId];
           const alreadyStarted = Boolean(
@@ -778,7 +797,7 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
       const [presets, harnesses, sessions] = await Promise.all([
         fetchAcpPresets(),
         fetchAcpHarnesses(),
-        fetchAcpSessions(),
+        fetchAcpSessions(true),
       ]);
       const nextSessions = Array.isArray(sessions) ? sessions : [];
       updatePeakConcurrentRuns(nextSessions);
@@ -1140,7 +1159,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       }
       let nextUnread = state.unreadCompletions;
       if (
-        (summary.status === "running" || summary.status === "starting") &&
+        (summary.archived || summary.status === "running" || summary.status === "starting") &&
         state.unreadCompletions[summary.id]
       ) {
         const { [summary.id]: _removedUnread, ...restUnread } = state.unreadCompletions;
@@ -1697,6 +1716,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     tools_off: detail.tools_off,
     forked_from: detail.forked_from,
     handoff: detail.handoff,
+    archived: detail.archived,
     created_at: detail.created_at,
     updated_at: detail.updated_at,
   };

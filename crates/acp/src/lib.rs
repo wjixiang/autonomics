@@ -34,7 +34,10 @@ mod wiki_recommendations;
 pub mod workspace;
 
 pub use error::{AcpError, Result};
-pub use manager::{AcpManager, McpEndpointConfig, RecommendationConfig, TrackedTurn};
+pub use manager::{
+    AcpManager, McpEndpointConfig, McpInstallRequest, McpInstallStarted, McpInstallStatus,
+    RecommendationConfig, TrackedTurn,
+};
 pub use media::{LocalImagePayload, ResolvedSessionVisual, TurnDiskImage};
 pub use storage::AcpStorage;
 pub use types::*;

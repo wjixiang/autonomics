@@ -576,7 +576,9 @@ function CommandPaletteContent({
     let order = 0;
 
     const sortedSessions = [...sessions].sort(
-      (a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0),
+      (a, b) =>
+        Number(Boolean(a.archived)) - Number(Boolean(b.archived)) ||
+        (b.updated_at ?? 0) - (a.updated_at ?? 0),
     );
     for (const session of sortedSessions) {
       const workspace = session.workspace_id
@@ -586,8 +588,9 @@ function CommandPaletteContent({
       const statusLabel = t(`acp:status.${session.status}`, {
         defaultValue: session.status,
       });
+      const archivedLabel = session.archived ? t("acp:session.archivedBadge") : "";
       const location = workspace?.name || session.cwd || "";
-      const subtitle = [statusLabel, session.harness_name, location]
+      const subtitle = [archivedLabel, statusLabel, session.harness_name, location]
         .filter(Boolean)
         .join(" · ");
       const keywords = [
@@ -603,6 +606,7 @@ function CommandPaletteContent({
         statusLabel,
         session.permission_mode,
         session.pending_permissions_count > 0 ? "permission pending" : "",
+        session.archived ? "archived" : "",
       ]
         .filter(Boolean)
         .join(" ");

@@ -201,6 +201,37 @@ async fn browse_skill_files_within_the_selected_installation() {
             .unwrap()
             .contains("\"openapi\"")
     );
+    let orch_skill = read("autonomics-orchestration", None, "SKILL.md")
+        .await
+        .unwrap();
+    assert!(
+        orch_skill.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("autonomics-orchestration")
+    );
+    let orch_contract = read(
+        "autonomics-orchestration",
+        None,
+        "references/api-contract.md",
+    )
+    .await
+    .unwrap();
+    assert!(
+        orch_contract.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/acp/sessions")
+    );
+    let orch_patterns = read("autonomics-orchestration", None, "references/patterns.md")
+        .await
+        .unwrap();
+    assert!(
+        orch_patterns.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("wait_turn")
+    );
     std::os::unix::fs::symlink(source.path(), root.join("outside")).unwrap();
     std::os::unix::fs::symlink(source.path().join("SKILL.md"), root.join("link")).unwrap();
     for file in [

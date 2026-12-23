@@ -10,12 +10,19 @@ use acp::mcp::antigravity::decode_stdio_target_env;
 use acp::mcp::delivery::DIRECT_MCP_AGENT_ENV;
 use acp::mcp::file_entry::MCP_STDIO_TARGET_ENV;
 use acp::mcp::normalize::normalize_tools_list_result;
+use acp::mcp::types::{
+    McpHostList, McpProbeReport, McpSecretRow, McpServerDetails, McpServerInput, McpServerView,
+    McpTransport,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use crate::cli::{McpAction, McpArgs, McpConnectArgs, McpStdioBridgeArgs};
+use crate::cli::{
+    McpAction, McpAddArgs, McpArgs, McpConnectArgs, McpImportPasteArgs, McpListArgs,
+    McpServerTargetArgs, McpStdioBridgeArgs,
+};
 
 #[derive(Debug, Deserialize)]
 struct StdioTarget {
@@ -51,6 +58,11 @@ pub fn run_mcp(args: McpArgs) -> color_eyre::Result<()> {
         .build()?;
     let code = runtime.block_on(async move {
         match args.action {
+            McpAction::List(list) => run_list(list).await,
+            McpAction::Add(add) => run_add(add).await,
+            McpAction::ImportPaste(paste) => run_import_paste(paste).await,
+            McpAction::Probe(target) => run_probe(target).await,
+            McpAction::Remove(target) => run_remove(target).await,
             McpAction::StdioBridge(bridge) => run_stdio_bridge(bridge).await,
             McpAction::Connect(connect) => run_connect(connect).await,
         }
@@ -59,6 +71,674 @@ pub fn run_mcp(args: McpArgs) -> color_eyre::Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+
+/// Resolve the local Autonomics gateway base URL, preferring `AUTONOMICS_API_BASE_URL`
+/// (auto-injected into ACP sessions), then `AUTONOMICS_HTTP_API_ADDR`, then
+/// `<state_dir>/gateway.addr`, and finally `gateway::daemon::env_addr()`.
+pub(crate) fn resolve_gateway_base_url() -> String {
+    let normalize_origin = |raw: &str| -> String {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            let host_port = trimmed
+                .strip_prefix("0.0.0.0:")
+                .map(|port| format!("127.0.0.1:{port}"))
+                .unwrap_or_else(|| trimmed.to_string());
+            format!("http://{host_port}")
+        }
+    };
+    if let Ok(base) = std::env::var("AUTONOMICS_API_BASE_URL")
+        && !base.trim().is_empty()
+    {
+        return normalize_origin(&base);
+    }
+    if let Ok(addr) = std::env::var("AUTONOMICS_HTTP_API_ADDR")
+        && !addr.trim().is_empty()
+    {
+        return normalize_origin(&addr);
+    }
+    let addr_file = autonomics_config::state_dir().join("gateway.addr");
+    if let Ok(raw) = std::fs::read_to_string(&addr_file)
+        && !raw.trim().is_empty()
+    {
+        return normalize_origin(&raw);
+    }
+    normalize_origin(&gateway::daemon::env_addr())
+}
+
+fn build_daemon_client() -> Result<(reqwest::Client, String, Option<String>), String> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .map_err(|err| format!("http client error: {err}"))?;
+    let base = resolve_gateway_base_url();
+    let token = gateway::manager::read_token();
+    Ok((client, base, token))
+}
+
+fn with_auth(req: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::RequestBuilder {
+    match token {
+        Some(tok) if !tok.is_empty() => req.bearer_auth(tok),
+        _ => req,
+    }
+}
+
+async fn fetch_host_list(
+    client: &reqwest::Client,
+    base: &str,
+    token: Option<&str>,
+) -> Result<McpHostList, String> {
+    let url = format!("{base}/api/v1/acp/mcp/servers");
+    let resp = with_auth(client.get(&url), token)
+        .send()
+        .await
+        .map_err(|err| format!("Autonomics daemon unreachable at {base}: {err}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("daemon returned {status}: {}", body.trim()));
+    }
+    resp.json::<McpHostList>()
+        .await
+        .map_err(|err| format!("invalid daemon response: {err}"))
+}
+
+async fn resolve_server_target(
+    client: &reqwest::Client,
+    base: &str,
+    token: Option<&str>,
+    target: &str,
+) -> Result<McpServerView, String> {
+    let key = target.trim();
+    let list = fetch_host_list(client, base, token).await?;
+    list.servers
+        .into_iter()
+        .find(|server| server.id == key || server.name == key)
+        .ok_or_else(|| format!("no host-managed MCP server matches `{key}`"))
+}
+
+fn parse_header_pair(raw: &str) -> Result<McpSecretRow, String> {
+    let Some((key, value)) = raw.split_once(':') else {
+        return Err(format!(
+            "invalid --header `{raw}`: expected `Header-Name: value`"
+        ));
+    };
+    let key = key.trim();
+    let value = value.trim();
+    if key.is_empty() || value.is_empty() {
+        return Err(format!(
+            "invalid --header `{raw}`: header name and value must not be empty"
+        ));
+    }
+    Ok(McpSecretRow {
+        key: key.to_string(),
+        value: Some(value.to_string()),
+        keep: None,
+    })
+}
+
+fn parse_header_from_env(raw: &str) -> Result<McpSecretRow, String> {
+    let Some((header_name, env_var)) = raw.split_once('=') else {
+        return Err(format!(
+            "invalid --header-from-env `{raw}`: expected `Header-Name=ENV_VAR`"
+        ));
+    };
+    let header_name = header_name.trim();
+    let env_var = env_var.trim();
+    if header_name.is_empty() || env_var.is_empty() {
+        return Err(format!(
+            "invalid --header-from-env `{raw}`: header name and env var must not be empty"
+        ));
+    }
+    let value = std::env::var(env_var).map_err(|_| {
+        format!("environment variable `{env_var}` is not set for header `{header_name}`")
+    })?;
+    Ok(McpSecretRow {
+        key: header_name.to_string(),
+        value: Some(value),
+        keep: None,
+    })
+}
+
+fn parse_env_pair(raw: &str) -> Result<McpSecretRow, String> {
+    let Some((key, value)) = raw.split_once('=') else {
+        return Err(format!("invalid --env `{raw}`: expected `KEY=VALUE`"));
+    };
+    let key = key.trim();
+    if key.is_empty() || value.is_empty() {
+        return Err(format!(
+            "invalid --env `{raw}`: key and value must not be empty"
+        ));
+    }
+    Ok(McpSecretRow {
+        key: key.to_string(),
+        value: Some(value.to_string()),
+        keep: None,
+    })
+}
+
+fn parse_env_from_env(raw: &str) -> Result<McpSecretRow, String> {
+    let (target_key, source_var) = match raw.split_once('=') {
+        Some((k, src)) => (k.trim(), src.trim()),
+        None => (raw.trim(), raw.trim()),
+    };
+    if target_key.is_empty() || source_var.is_empty() {
+        return Err(format!(
+            "invalid --env-from-env `{raw}`: expected `KEY` or `KEY=SOURCE_VAR`"
+        ));
+    }
+    let value = std::env::var(source_var).map_err(|_| {
+        format!("environment variable `{source_var}` is not set for `{target_key}`")
+    })?;
+    Ok(McpSecretRow {
+        key: target_key.to_string(),
+        value: Some(value),
+        keep: None,
+    })
+}
+
+fn build_add_server_input(args: &McpAddArgs) -> Result<McpServerInput, String> {
+    let name = args.name.trim().to_string();
+    if let Some(url) = &args.url {
+        if !args.trailing_command.is_empty()
+            || !args.args.is_empty()
+            || !args.env.is_empty()
+            || !args.env_from_env.is_empty()
+        {
+            return Err("command/args/env flags cannot be combined with --url".into());
+        }
+        let mut headers = Vec::new();
+        for item in &args.headers {
+            headers.push(parse_header_pair(item)?);
+        }
+        for item in &args.headers_from_env {
+            headers.push(parse_header_from_env(item)?);
+        }
+        return Ok(McpServerInput::Http {
+            name,
+            url: url.trim().to_string(),
+            headers,
+        });
+    }
+
+    if !args.headers.is_empty() || !args.headers_from_env.is_empty() {
+        return Err("--header/--header-from-env can only be used with --url".into());
+    }
+
+    let (command, cmd_args) = if let Some(cmd) = &args.command {
+        let mut combined = args.args.clone();
+        combined.extend(args.trailing_command.iter().cloned());
+        (cmd.trim().to_string(), combined)
+    } else if let Some((first, rest)) = args.trailing_command.split_first() {
+        let mut combined = args.args.clone();
+        combined.extend(rest.iter().cloned());
+        (first.trim().to_string(), combined)
+    } else {
+        return Err("specify either --url <URL>, --command <CMD>, or `-- <CMD> [ARGS...]`".into());
+    };
+
+    let mut env = Vec::new();
+    for item in &args.env {
+        env.push(parse_env_pair(item)?);
+    }
+    for item in &args.env_from_env {
+        env.push(parse_env_from_env(item)?);
+    }
+
+    Ok(McpServerInput::Command {
+        name,
+        command,
+        args: cmd_args,
+        env,
+    })
+}
+
+async fn run_list(args: McpListArgs) -> i32 {
+    let (client, base, token) = match build_daemon_client() {
+        Ok(tuple) => tuple,
+        Err(err) => {
+            eprintln!("autonomics mcp list: {err}");
+            return 1;
+        }
+    };
+    let list = match fetch_host_list(&client, &base, token.as_deref()).await {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!("autonomics mcp list: {err}");
+            return 1;
+        }
+    };
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list).unwrap_or_else(|_| "{}".into())
+        );
+        return 0;
+    }
+    if list.servers.is_empty() {
+        println!("No host-managed MCP servers configured.");
+        return 0;
+    }
+    for server in &list.servers {
+        let state = if server.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let shared = if server.shared_process {
+            "shared"
+        } else {
+            "per-session"
+        };
+        let auth = server
+            .sign_in
+            .as_ref()
+            .map(|s| format!("{:?}", s.state))
+            .unwrap_or_else(|| "-".into());
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            server.id,
+            server.name,
+            server.transport.as_str(),
+            state,
+            shared,
+            auth,
+            server.detail
+        );
+    }
+    0
+}
+
+async fn run_add(args: McpAddArgs) -> i32 {
+    let input = match build_add_server_input(&args) {
+        Ok(input) => input,
+        Err(err) => {
+            eprintln!("autonomics mcp add: {err}");
+            return 2;
+        }
+    };
+    let (client, base, token) = match build_daemon_client() {
+        Ok(tuple) => tuple,
+        Err(err) => {
+            eprintln!("autonomics mcp add: {err}");
+            return 1;
+        }
+    };
+
+    let existing = if args.upsert {
+        match fetch_host_list(&client, &base, token.as_deref()).await {
+            Ok(list) => list
+                .servers
+                .into_iter()
+                .find(|server| server.name == input.name()),
+            Err(err) => {
+                eprintln!("autonomics mcp add: {err}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+
+    let (mut server, action) = if let Some(existing) = existing {
+        let details_url = format!("{base}/api/v1/acp/mcp/servers/{}", existing.id);
+        let details_resp = match with_auth(client.get(&details_url), token.as_deref())
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.json::<McpServerDetails>().await {
+                Ok(d) => d,
+                Err(err) => {
+                    eprintln!("autonomics mcp add: invalid details response: {err}");
+                    return 1;
+                }
+            },
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!(
+                    "autonomics mcp add: daemon returned {status}: {}",
+                    body.trim()
+                );
+                return 1;
+            }
+            Err(err) => {
+                eprintln!("autonomics mcp add: daemon unreachable: {err}");
+                return 1;
+            }
+        };
+        let put_resp = match with_auth(client.put(&details_url), token.as_deref())
+            .json(&json!({ "version": details_resp.version, "input": input }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.json::<McpServerView>().await {
+                Ok(view) => view,
+                Err(err) => {
+                    eprintln!("autonomics mcp add: invalid update response: {err}");
+                    return 1;
+                }
+            },
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!(
+                    "autonomics mcp add: daemon returned {status}: {}",
+                    body.trim()
+                );
+                return 1;
+            }
+            Err(err) => {
+                eprintln!("autonomics mcp add: daemon unreachable: {err}");
+                return 1;
+            }
+        };
+        (put_resp, "updated")
+    } else {
+        let post_url = format!("{base}/api/v1/acp/mcp/servers");
+        let resp = match with_auth(client.post(&post_url), token.as_deref())
+            .json(&json!({ "servers": [input], "name_given": true }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.json::<Vec<McpServerView>>().await
+            {
+                Ok(mut views) => match views.pop() {
+                    Some(view) => view,
+                    None => {
+                        eprintln!("autonomics mcp add: daemon created no server");
+                        return 1;
+                    }
+                },
+                Err(err) => {
+                    eprintln!("autonomics mcp add: invalid add response: {err}");
+                    return 1;
+                }
+            },
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!(
+                    "autonomics mcp add: daemon returned {status}: {}",
+                    body.trim()
+                );
+                return 1;
+            }
+            Err(err) => {
+                eprintln!("autonomics mcp add: daemon unreachable at {base}: {err}");
+                return 1;
+            }
+        };
+        (resp, "created")
+    };
+
+    if args.shared_process && server.transport == McpTransport::Stdio && !server.shared_process {
+        let url = format!("{base}/api/v1/acp/mcp/servers/{}/shared-process", server.id);
+        match with_auth(client.put(&url), token.as_deref())
+            .json(&json!({ "enabled": true }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(updated) = resp.json::<McpServerView>().await {
+                    server = updated;
+                }
+            }
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!(
+                    "autonomics mcp add: failed to enable shared-process ({status}): {}",
+                    body.trim()
+                );
+                return 1;
+            }
+            Err(err) => {
+                eprintln!("autonomics mcp add: failed to enable shared-process: {err}");
+                return 1;
+            }
+        }
+    }
+
+    if args.disabled && server.enabled {
+        let url = format!("{base}/api/v1/acp/mcp/servers/{}/enabled", server.id);
+        match with_auth(client.put(&url), token.as_deref())
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(updated) = resp.json::<McpServerView>().await {
+                    server = updated;
+                }
+            }
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                eprintln!(
+                    "autonomics mcp add: failed to disable server ({status}): {}",
+                    body.trim()
+                );
+                return 1;
+            }
+            Err(err) => {
+                eprintln!("autonomics mcp add: failed to disable server: {err}");
+                return 1;
+            }
+        }
+    }
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "action": action, "server": server }))
+                .unwrap_or_else(|_| "{}".into())
+        );
+    } else {
+        println!(
+            "{action} MCP server `{}` (id: {}, transport: {}, detail: {})",
+            server.name,
+            server.id,
+            server.transport.as_str(),
+            server.detail
+        );
+        if let Some(sign_in) = &server.sign_in {
+            println!("  sign-in status: {:?}", sign_in.state);
+        }
+    }
+    0
+}
+
+async fn run_import_paste(args: McpImportPasteArgs) -> i32 {
+    let text = if args.stdin {
+        let mut buf = String::new();
+        if let Err(err) = tokio::io::stdin().read_to_string(&mut buf).await {
+            eprintln!("autonomics mcp import-paste: failed to read stdin: {err}");
+            return 1;
+        }
+        buf
+    } else {
+        args.text.join(" ")
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        eprintln!("autonomics mcp import-paste: provide configuration text or pass --stdin");
+        return 2;
+    }
+
+    let (client, base, token) = match build_daemon_client() {
+        Ok(tuple) => tuple,
+        Err(err) => {
+            eprintln!("autonomics mcp import-paste: {err}");
+            return 1;
+        }
+    };
+    let url = format!("{base}/api/v1/acp/mcp/servers/import-paste");
+    let resp = match with_auth(client.post(&url), token.as_deref())
+        .json(&json!({ "text": text, "name": args.name }))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => match resp.json::<Vec<McpServerView>>().await {
+            Ok(views) => views,
+            Err(err) => {
+                eprintln!("autonomics mcp import-paste: invalid response: {err}");
+                return 1;
+            }
+        },
+        Ok(resp) => {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            eprintln!(
+                "autonomics mcp import-paste: daemon returned {status}: {}",
+                body.trim()
+            );
+            return 1;
+        }
+        Err(err) => {
+            eprintln!("autonomics mcp import-paste: daemon unreachable at {base}: {err}");
+            return 1;
+        }
+    };
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_else(|_| "[]".into())
+        );
+    } else {
+        for server in &resp {
+            println!(
+                "imported MCP server `{}` (id: {}, transport: {}, detail: {})",
+                server.name,
+                server.id,
+                server.transport.as_str(),
+                server.detail
+            );
+        }
+    }
+    0
+}
+
+async fn run_probe(args: McpServerTargetArgs) -> i32 {
+    let (client, base, token) = match build_daemon_client() {
+        Ok(tuple) => tuple,
+        Err(err) => {
+            eprintln!("autonomics mcp probe: {err}");
+            return 1;
+        }
+    };
+    let target = match resolve_server_target(&client, &base, token.as_deref(), &args.server).await {
+        Ok(server) => server,
+        Err(err) => {
+            eprintln!("autonomics mcp probe: {err}");
+            return 1;
+        }
+    };
+    let url = format!("{base}/api/v1/acp/mcp/servers/{}/probe", target.id);
+    let report = match with_auth(client.post(&url), token.as_deref()).send().await {
+        Ok(resp) if resp.status().is_success() => match resp.json::<McpProbeReport>().await {
+            Ok(report) => report,
+            Err(err) => {
+                eprintln!("autonomics mcp probe: invalid response: {err}");
+                return 1;
+            }
+        },
+        Ok(resp) => {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            eprintln!(
+                "autonomics mcp probe: daemon returned {status}: {}",
+                body.trim()
+            );
+            return 1;
+        }
+        Err(err) => {
+            eprintln!("autonomics mcp probe: daemon unreachable at {base}: {err}");
+            return 1;
+        }
+    };
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "id": target.id,
+                "name": target.name,
+                "report": report,
+            }))
+            .unwrap_or_else(|_| "{}".into())
+        );
+    } else if report.ok {
+        let count = report.tool_count.unwrap_or(report.tools.len() as u64);
+        println!(
+            "OK: `{}` ({} tools, {} ms)",
+            target.name, count, report.latency_ms
+        );
+        if !report.tools.is_empty() {
+            println!("  tools: {}", report.tools.join(", "));
+        }
+    } else {
+        eprintln!(
+            "FAILED: `{}` ({} ms): {}",
+            target.name,
+            report.latency_ms,
+            report.error.as_deref().unwrap_or("unknown error")
+        );
+    }
+    if report.ok { 0 } else { 1 }
+}
+
+async fn run_remove(args: McpServerTargetArgs) -> i32 {
+    let (client, base, token) = match build_daemon_client() {
+        Ok(tuple) => tuple,
+        Err(err) => {
+            eprintln!("autonomics mcp remove: {err}");
+            return 1;
+        }
+    };
+    let target = match resolve_server_target(&client, &base, token.as_deref(), &args.server).await {
+        Ok(server) => server,
+        Err(err) => {
+            eprintln!("autonomics mcp remove: {err}");
+            return 1;
+        }
+    };
+    let url = format!("{base}/api/v1/acp/mcp/servers/{}", target.id);
+    match with_auth(client.delete(&url), token.as_deref())
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "removed": true,
+                        "id": target.id,
+                        "name": target.name,
+                    }))
+                    .unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                println!("removed MCP server `{}` (id: {})", target.name, target.id);
+            }
+            0
+        }
+        Ok(resp) => {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            eprintln!(
+                "autonomics mcp remove: daemon returned {status}: {}",
+                body.trim()
+            );
+            1
+        }
+        Err(err) => {
+            eprintln!("autonomics mcp remove: daemon unreachable at {base}: {err}");
+            1
+        }
+    }
 }
 
 async fn run_stdio_bridge(args: McpStdioBridgeArgs) -> i32 {
@@ -97,7 +777,7 @@ async fn run_connect(args: McpConnectArgs) -> i32 {
         return run_empty_mcp_server().await;
     }
 
-    let addr = gateway::daemon::env_addr();
+    let base = resolve_gateway_base_url();
     let token = gateway::manager::read_token();
     let workspace_key = args.workspace.or_else(|| {
         std::env::current_dir()
@@ -105,11 +785,6 @@ async fn run_connect(args: McpConnectArgs) -> i32 {
             .map(|p| p.display().to_string())
     });
 
-    let base = if addr.starts_with("http://") || addr.starts_with("https://") {
-        addr.trim_end_matches('/').to_string()
-    } else {
-        format!("http://{}", addr.trim_end_matches('/'))
-    };
     let url = format!("{base}/api/v1/acp/mcp/servers/{}/connect", args.server_id);
 
     let client = match reqwest::Client::builder().no_proxy().build() {

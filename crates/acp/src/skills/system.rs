@@ -45,6 +45,7 @@ pub struct SystemSkill {
 }
 
 pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
+pub const ORCHESTRATION_SKILL_ID: &str = "autonomics-orchestration";
 
 const BIBLIOGRAPHY_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
@@ -114,6 +115,25 @@ const WIKI_DEMO_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "references/api-contract.md",
         content: include_str!("../../managed-skills/wiki-demo/references/api-contract.md"),
+    },
+];
+
+const ORCHESTRATION_FILES: &[SystemSkillFile] = &[
+    SystemSkillFile {
+        path: "SKILL.md",
+        content: include_str!("../../managed-skills/autonomics-orchestration/SKILL.md"),
+    },
+    SystemSkillFile {
+        path: "references/api-contract.md",
+        content: include_str!(
+            "../../managed-skills/autonomics-orchestration/references/api-contract.md"
+        ),
+    },
+    SystemSkillFile {
+        path: "references/patterns.md",
+        content: include_str!(
+            "../../managed-skills/autonomics-orchestration/references/patterns.md"
+        ),
     },
 ];
 
@@ -204,6 +224,20 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
         file_paths: &["SKILL.md", "references/api-contract.md"],
         required_tools: &[],
         files: WIKI_DEMO_FILES,
+    },
+    SystemSkill {
+        id: ORCHESTRATION_SKILL_ID,
+        version: "1.0.0",
+        integration: SystemSkillIntegration::DaemonApi,
+        access: SystemSkillAccess::ReadWrite,
+        api_modules: &["acp"],
+        file_paths: &[
+            "SKILL.md",
+            "references/api-contract.md",
+            "references/patterns.md",
+        ],
+        required_tools: &[],
+        files: ORCHESTRATION_FILES,
     },
 ];
 

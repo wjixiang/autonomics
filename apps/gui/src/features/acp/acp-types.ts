@@ -6,6 +6,7 @@ export type RuntimeMcpConfig = {
   access_mode: McpAccessMode;
   enable_wiki_write: boolean;
   enable_bib_write: boolean;
+  enable_host_mcp_write: boolean;
   max_body_mb: number;
   recommend_skills: boolean;
   recommend_wiki: boolean;
@@ -413,6 +414,7 @@ export type SessionSummary = {
   forked_from?: SessionForkedFrom | null;
   /** Set once the chat has been switched from another harness. */
   handoff?: HarnessHandoff | null;
+  archived?: boolean;
   created_at: number;
   updated_at: number;
 };
@@ -487,6 +489,7 @@ export type UpdateSessionRequest = {
   mcp_access?: McpAccessMode;
   linked_skill_roots?: string[];
   standing_instructions?: string;
+  archived?: boolean;
 };
 
 export type AcpWorkspaceKind = "managed" | "local" | "worktree";
@@ -618,6 +621,27 @@ export type McpServerInput =
     };
 
 export type McpSignInState = "signed_out" | "signed_in" | "expired" | "unreadable";
+
+export type McpInstallRequest = {
+  prompt: string;
+  harness_id: string;
+  preferred_name?: string;
+  permission_mode?: PermissionMode;
+  shared_process?: boolean;
+};
+
+export type McpInstallStarted = {
+  session: SessionDetail;
+  turn_id: string;
+  baseline_server_ids: string[];
+  baseline_discovered_keys: string[];
+};
+
+export type McpInstallStatus = {
+  session_id: string;
+  added_servers: McpServerView[];
+  new_discovered: DiscoveredMcpServer[];
+};
 
 export type McpSignInStatus = {
   state: McpSignInState;

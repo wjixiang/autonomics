@@ -824,6 +824,8 @@ pub struct SessionSummary {
     /// This chat was switched from another harness: what it still owes that switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<HarnessHandoff>,
+    #[serde(default)]
+    pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -970,6 +972,8 @@ pub struct UpdateSessionRequest {
     pub linked_skill_roots: Option<Vec<String>>,
     #[serde(default)]
     pub standing_instructions: Option<String>,
+    #[serde(default)]
+    pub archived: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
