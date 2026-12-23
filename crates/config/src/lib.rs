@@ -44,8 +44,8 @@ pub use secret::{REDACTED, SecretBox, is_sealed};
 pub use sections::{
     ConfigSource, ExternalResourcesConfig, FieldOrigin, FieldSpec, Kind, Resolved,
     RuntimeDisplayConfig, RuntimeGatewayConfig, RuntimeHttpConfig, RuntimeMcpConfig, SECTIONS,
-    Section, SectionSpec, WikiPreferencesConfig, resolve, resolve_values, spec, validate,
-    validate_values,
+    Section, SectionSpec, WikiDistillationConfig, WikiPreferencesConfig, resolve, resolve_values,
+    spec, validate, validate_values,
 };
 pub use store::{ConfigStore, DISPLAY_KEYS, ENV_CONFIG_KEY_FILE, KEY_FILE, is_redacted, scope};
 

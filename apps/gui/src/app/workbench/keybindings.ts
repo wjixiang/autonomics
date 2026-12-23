@@ -4,7 +4,6 @@
  */
 
 import { useEffect } from "react";
-import { handleSelectionShortcut } from "@/features/selection-assistant";
 import { openPalette, togglePalette } from "./command-registry";
 import { toggleActiveEditorSidebar } from "./sidebar-toggle-registry";
 
@@ -61,15 +60,8 @@ export function useWorkbenchKeybindings(): void {
         toggleActiveEditorSidebar();
       }
     };
-    const onSelectionShortcut = (event: KeyboardEvent) => {
-      if (!handleSelectionShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    window.addEventListener("keydown", onSelectionShortcut, true);
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onSelectionShortcut, true);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);

@@ -26,6 +26,23 @@
     "unconfirmed": "Read unconfirmed",
     "noReadRecord": "ARE received no verifiable record of this skill file being read during this turn."
   },
+  "distillation": {
+    "status": {
+      "running": "Distilling experience to Wiki…",
+      "completed": "Experience distilled to Wiki",
+      "skipped": "Distillation checked (no new Wiki entry needed)",
+      "failed": "Wiki experience distillation failed"
+    },
+    "trigger": {
+      "idle": "Auto (idle)",
+      "manual": "Manual"
+    },
+    "action": {
+      "created": "created",
+      "updated": "updated"
+    },
+    "openFork": "View fork"
+  },
   "thinking": {
     "streaming": "Thinking…",
     "done": "Thought process"

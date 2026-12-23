@@ -15,8 +15,7 @@ import type { ReaderSearchTarget, ReaderSelection } from "@/features/reader/read
 import { gatewayRequest } from "@/gateway";
 import type { BibArticle } from "@/types";
 import {
-  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, useContextBasket, useContextCollector,
-  type SelectionAssistantSource,
+  clearSelectionCapture, publishSelectionCapture, useContextBasket, useContextCollector,
 } from "@/features/context";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
@@ -77,14 +76,12 @@ function ReaderEditorBody({ editor }: EditorContext) {
           search: params.search ?? undefined,
           host,
           onCollectMarkup,
-          onSelectionAssist: (owner, anchor, selection) => {
-            const source: SelectionAssistantSource = {
-              owner, anchor, hasToolbar: true,
-              focus: () => owner.focus({ preventScroll: true }),
-              resource: selectionReference(selection),
-            };
-            publishSelectionAssistant(source);
-            return { open: () => openSelectionAssistant(source), clear: () => clearSelectionAssistant(owner) };
+          onSelectionCapture: (owner, selection) => {
+            if (!selection) {
+              clearSelectionCapture(owner);
+              return;
+            }
+            publishSelectionCapture({ owner, resource: selectionReference(selection) });
           },
           onReference: (selection) => {
             const current = basketRef.current;

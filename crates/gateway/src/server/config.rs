@@ -127,6 +127,21 @@ pub(crate) async fn put_config_section(
     }))
 }
 
+pub(crate) fn apply_distillation_config(
+    acp: &acp::AcpManager,
+    cfg: &autonomics_config::WikiDistillationConfig,
+) {
+    acp.set_distillation_config(acp::DistillationConfig {
+        enabled: cfg.enabled,
+        idle_threshold_secs: cfg.idle_threshold_secs,
+        min_turns_since_last: cfg.min_turns_since_last,
+        cooldown_secs: cfg.cooldown_secs,
+        max_concurrent: cfg.max_concurrent,
+        default_tags: cfg.parsed_tags(),
+        prompt_template: cfg.prompt_template.clone(),
+    });
+}
+
 /// Apply what can take effect without a restart.
 fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_config::ConfigError> {
     match namespace {
@@ -136,6 +151,12 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_co
                 .config
                 .section_typed::<autonomics_config::ExternalResourcesConfig>()?;
             state.infra.apply_external_resources(&ext);
+        }
+        "wiki.distillation" => {
+            let distill = state
+                .config
+                .section_typed::<autonomics_config::WikiDistillationConfig>()?;
+            apply_distillation_config(&state.acp, &distill);
         }
         "runtime.mcp" => {
             let mcp = state

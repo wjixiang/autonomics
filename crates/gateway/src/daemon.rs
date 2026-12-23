@@ -195,9 +195,15 @@ pub async fn run_daemon(
             }),
         )
         .await;
+    let initial_distillation_config = config_store
+        .section_typed::<autonomics_config::WikiDistillationConfig>()
+        .unwrap_or_default();
+    crate::server::config::apply_distillation_config(&acp_manager, &initial_distillation_config);
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     // Poll external harness account quotas until the daemon stops.
     acp_manager.start_usage_monitor(shutdown.clone());
+    // Watch idle ACP turns for automatic Wiki experience distillation.
+    acp_manager.start_distillation_monitor(shutdown.clone());
     #[cfg(unix)]
     let remote_hosts = crate::server::remote_hosts::RemoteHosts::load(&config.state_dir)
         .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?;

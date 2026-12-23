@@ -5,7 +5,7 @@ import { useContextBasket } from "./context-basket";
 import { activateContextDropTarget, contextDropTargetAt } from "./context-drag";
 import type { ContextResource } from "./context-model";
 import { findDomEditorSelection } from "./editor-selection";
-import { findSelectionCaptureSource, selectionResource, SELECTION_ASSISTANT_MAX_CHARS } from "./selection-assistant-source";
+import { findSelectionCaptureSource, selectionResource, SELECTION_CAPTURE_MAX_CHARS } from "./selection-capture";
 
 type DragSource = (x: number, y: number, target: Element) => ContextResource | undefined;
 const dragSources = new WeakMap<Element, { resource: DragSource; onDragChange?: (active: boolean) => void }>();
@@ -164,8 +164,8 @@ export function useSelectionTrayDrop(enabled: boolean, workbenchResource: (targe
         return;
       }
       const content = resource.content;
-      const snapshot = resource.kind !== "editor" && resource.kind !== "article" && content.length > SELECTION_ASSISTANT_MAX_CHARS
-        ? { ...resource, content: `${content.slice(0, SELECTION_ASSISTANT_MAX_CHARS)}…` }
+      const snapshot = resource.kind !== "editor" && resource.kind !== "article" && content.length > SELECTION_CAPTURE_MAX_CHARS
+        ? { ...resource, content: `${content.slice(0, SELECTION_CAPTURE_MAX_CHARS)}…` }
         : resource;
       if (agentTarget && agentScope) {
         current.forScope(agentScope, "").addMany([snapshot]);

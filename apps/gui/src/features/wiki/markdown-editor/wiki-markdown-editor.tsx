@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Annotation, Compartment, EditorState } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap, placeholder as cmPlaceholder } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { wikiImageMarkdown } from "@/lib/wiki-attachment-ref";
 import { getResolvedTheme, subscribeTheme } from "@/lib/theme";
 import {
-  clearEditorSelection, clearSelectionAssistant, publishSelectionAssistant, selectionResource, setEditorSelection,
+  clearEditorSelection, clearSelectionCapture, publishSelectionCapture, selectionResource, setEditorSelection,
 } from "@/features/context";
 import { attachCitationHoverCards } from "../citation-hover-card";
 import { attachWikilinkHoverCards } from "../wikilink-hover-card";
@@ -346,7 +346,6 @@ export function WikiMarkdownEditor({
     const initialPrefs = getWikiPreferences();
     const startMode = editingModeRef.current;
 
-    const changes = new EventTarget();
     const selectionId = `wiki:${entryId}/${cellId}`;
     let selectionVersion = 0;
     const state = EditorState.create({
@@ -385,7 +384,6 @@ export function WikiMarkdownEditor({
           if (disposed) return;
           if (update.docChanged) {
             selectionVersion++;
-            changes.dispatchEvent(new Event("change"));
             const isExternal = update.transactions.some((tr) =>
               tr.annotation(externalSyncAnnotation),
             );
@@ -407,15 +405,10 @@ export function WikiMarkdownEditor({
             const text = ranges.map(range => current.sliceDoc(range.from, range.to)).join("\n\n");
             if (!text.trim()) {
               clearEditorSelection(selectionId);
-              clearSelectionAssistant(mount);
+              clearSelectionCapture(mount);
               return;
             }
-            const point = current.selection.main.head;
-            const range = ranges.length === 1 ? ranges[0] : undefined;
             const version = selectionVersion;
-            const isCurrent = () => Boolean(range && !disposed && viewRef.current === update.view &&
-              mount.isConnected && !update.view.state.readOnly && selectionVersion === version &&
-              update.view.state.sliceDoc(range.from, range.to) === text);
             const uri = `wiki:${entryId}`;
             const resource = selectionResource({
               title: titleRef.current, source: uri,
@@ -425,41 +418,14 @@ export function WikiMarkdownEditor({
               editorId: selectionId, editorKind: "wiki-entry", editorTitle: resource.title,
               source: uri, location: resource.location, text, range: null,
             });
-            publishSelectionAssistant({
+            publishSelectionCapture({
               owner: mount,
               resource,
-              anchor: () => {
-                if (disposed || point > update.view.state.doc.length) return null;
-                const rect = update.view.coordsAtPos(point);
-                return rect ? DOMRect.fromRect({ x: rect.left, y: rect.top, width: 1, height: rect.bottom - rect.top }) : null;
-              },
               containsPoint: (x, y) => {
                 if (disposed || selectionVersion !== version || !current.selection.eq(update.view.state.selection)) return false;
                 const position = update.view.posAtCoords({ x, y });
                 return position !== null && ranges.some(({ from, to }) => from <= position && position <= to);
               },
-              focus: () => { if (!disposed) update.view.focus(); },
-              edit: range && !current.readOnly ? {
-                isCurrent,
-                currentText: () => {
-                  if (disposed || viewRef.current !== update.view) return null;
-                  const state = update.view.state;
-                  return state.sliceDoc(Math.min(state.doc.length, range.from), Math.min(state.doc.length, range.to));
-                },
-                subscribe: notify => {
-                  changes.addEventListener("change", notify);
-                  return () => changes.removeEventListener("change", notify);
-                },
-                normalize: replacement => replacement.replace(/\r\n|\r/g, "\n"),
-                apply: replacement => {
-                  if (!isCurrent()) return false;
-                  update.view.dispatch({
-                    changes: { from: range.from, to: range.to, insert: replacement },
-                    annotations: isolateHistory.of("full"),
-                  });
-                  return true;
-                },
-              } : undefined,
             });
           }
         }),
@@ -539,7 +505,7 @@ export function WikiMarkdownEditor({
       if (cleaned !== current) callbacksRef.current.onChange(cleaned);
       callbacksRef.current.onUploadsChange?.(false);
       clearEditorSelection(selectionId);
-      clearSelectionAssistant(mount);
+      clearSelectionCapture(mount);
       view.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

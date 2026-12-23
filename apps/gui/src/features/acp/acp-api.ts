@@ -2,7 +2,6 @@ import { gatewayRequest } from "@/gateway";
 import type {
   AcpPromptAttachment,
   AcpPromptReceipt,
-  AcpSelectionPrompt,
   AcpSystemSkill,
   AcpSystemSkillPreview,
   AcpSystemSkillRequest,
@@ -20,6 +19,9 @@ import type {
   ManagedSkillInstall,
   McpAccessMode,
   McpHostList,
+  McpInstallRequest,
+  McpInstallStarted,
+  McpInstallStatus,
   McpProbeReport,
   McpServerDetails,
   McpServerInput,
@@ -64,6 +66,8 @@ import type {
   SaveUsageCredentialFields,
   UpdateUsagePreferencesRequest,
   UsageProviderId,
+  WikiDistillationConfig,
+  WikiDistillationRecord,
 } from "./acp-types";
 
 export function fetchAcpRunners(): Promise<RunnerStatus[]> {
@@ -185,8 +189,11 @@ export function probeAcpDraft(input: HarnessInput): Promise<ProbeResult> {
   return gatewayRequest("POST", "/acp/probe", input);
 }
 
-export function fetchAcpSessions(): Promise<SessionSummary[]> {
-  return gatewayRequest("GET", "/acp/sessions");
+export function fetchAcpSessions(includeArchived = false): Promise<SessionSummary[]> {
+  return gatewayRequest(
+    "GET",
+    includeArchived ? "/acp/sessions?include_archived=true" : "/acp/sessions",
+  );
 }
 
 export function createAcpSession(req: CreateSessionRequest): Promise<SessionDetail> {
@@ -205,6 +212,10 @@ export function renameAcpSession(id: string, title: string): Promise<SessionSumm
   return updateAcpSession(id, { title });
 }
 
+export function archiveAcpSession(id: string, archived: boolean): Promise<SessionSummary> {
+  return updateAcpSession(id, { archived });
+}
+
 export function deleteAcpSession(id: string): Promise<void> {
   return gatewayRequest("DELETE", `/acp/sessions/${encodeURIComponent(id)}`);
 }
@@ -218,6 +229,39 @@ export function forkAcpSession(
   req: ForkSessionRequest = {},
 ): Promise<SessionDetail> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/fork`, req);
+}
+
+export function distillAcpSession(
+  id: string,
+  force = false,
+): Promise<WikiDistillationRecord> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/distill`, { force });
+}
+
+export function fetchAcpSessionDistillations(id: string): Promise<WikiDistillationRecord[]> {
+  return gatewayRequest("GET", `/acp/sessions/${encodeURIComponent(id)}/distillations`);
+}
+
+export async function fetchWikiDistillationConfig(): Promise<WikiDistillationConfig> {
+  const section = (await gatewayRequest("GET", "/config/wiki.distillation")) as {
+    values: Record<string, unknown>;
+  };
+  return {
+    enabled: Boolean(section.values.enabled ?? true),
+    idle_threshold_secs: Number(section.values.idle_threshold_secs ?? 600),
+    min_turns_since_last: Number(section.values.min_turns_since_last ?? 1),
+    cooldown_secs: Number(section.values.cooldown_secs ?? 300),
+    max_concurrent: Number(section.values.max_concurrent ?? 1),
+    default_tags: String(section.values.default_tags ?? "experience,distilled"),
+    prompt_template: String(section.values.prompt_template ?? ""),
+  };
+}
+
+export async function updateWikiDistillationConfig(
+  patch: Partial<WikiDistillationConfig>,
+): Promise<WikiDistillationConfig> {
+  await gatewayRequest("PUT", "/config/wiki.distillation", patch);
+  return fetchWikiDistillationConfig();
 }
 
 /** Switch a chat to another harness. The transcript stays; the incoming
@@ -269,10 +313,9 @@ export function sendAcpPrompt(
   id: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
-  selection?: AcpSelectionPrompt,
   scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, selection, scheduled_at: scheduledAt });
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, scheduled_at: scheduledAt });
 }
 
 export function updateAcpQueuedPromptApi(
@@ -320,14 +363,6 @@ export function steerAcpQueuedPromptApi(
 
 export function cancelAcpTurn(id: string): Promise<void> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/cancel`);
-}
-
-export function cancelAcpSelectionTurn(id: string, turnId: string): Promise<void> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/cancel`);
-}
-
-export function createAcpSelectionSession(request: Pick<CreateSessionRequest, "workspace_id" | "harness_id" | "title"> & { selection_read_tools?: boolean }): Promise<SessionDetail> {
-  return gatewayRequest("POST", "/acp/sessions/selection", request);
 }
 
 export function stopAcpSession(id: string): Promise<SessionSummary> {
@@ -408,6 +443,7 @@ export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {
     access_mode,
     enable_wiki_write: Boolean(section.values.enable_wiki_write ?? true),
     enable_bib_write: Boolean(section.values.enable_bib_write ?? true),
+    enable_host_mcp_write: Boolean(section.values.enable_host_mcp_write ?? false),
     max_body_mb: Number(section.values.max_body_mb ?? 64),
     recommend_skills: Boolean(section.values.recommend_skills ?? true),
     recommend_wiki: Boolean(section.values.recommend_wiki ?? true),
@@ -436,6 +472,14 @@ export function importAcpMcpPaste(text: string, name?: string): Promise<McpServe
     text,
     ...(name ? { name } : {}),
   });
+}
+
+export function startAcpMcpInstall(req: McpInstallRequest): Promise<McpInstallStarted> {
+  return gatewayRequest("POST", "/acp/mcp/install-via-acp", req);
+}
+
+export function fetchAcpMcpInstallStatus(sessionId: string): Promise<McpInstallStatus> {
+  return gatewayRequest("GET", `/acp/mcp/install-sessions/${encodeURIComponent(sessionId)}`);
 }
 
 export function fetchDiscoveredAcpMcpServers(): Promise<DiscoveredMcpServer[]> {

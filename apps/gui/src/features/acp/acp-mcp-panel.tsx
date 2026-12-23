@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Server,
   Share2,
+  Sparkles,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -38,10 +39,11 @@ import {
   setAcpMcpFileSyncConsent,
   setAcpMcpSharedProcess,
   signOutAcpMcpServer,
+  startAcpMcpInstall,
   startAcpMcpSignIn,
   updateRuntimeMcpConfig,
 } from "./acp-api";
-import { ensureAcpLoaded, useAcpState } from "./acp-store";
+import { cacheAcpSessionDetail, ensureAcpLoaded, openAcpSessionTab, useAcpState } from "./acp-store";
 import type {
   DiscoveredMcpServer,
   McpAccessMode,
@@ -60,6 +62,17 @@ const FILE_SYNC_AGENTS: { id: string; label: string }[] = [
 ];
 
 type SecretDraftRow = { key: string; value: string };
+
+function looksLikeInstallPrompt(raw: string): boolean {
+  const text = raw.trim();
+  if (!text) return false;
+  if (text.startsWith("{") || text.startsWith("[")) return false;
+  if (/^(claude|codex)\s+mcp\s+(add|add-json)\b/i.test(text)) return false;
+  if (/^https?:\/\/\S+$/i.test(text)) return false;
+  const hasUrl = /https?:\/\/\S+/i.test(text);
+  const hasSetupWords = /\b(read|setup|set\s+up|install|configure|guide|skill\.md|setup\.md)\b|安装|配置|帮我/i.test(text);
+  return hasSetupWords && (hasUrl || text.split(/\s+/).length >= 5);
+}
 
 export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation("acp");
@@ -82,12 +95,19 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const [discovered, setDiscovered] = useState<DiscoveredMcpServer[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
-  const [addMode, setAddMode] = useState<"paste" | "http" | "command">("paste");
+  const [addMode, setAddMode] = useState<"paste" | "acp_prompt" | "http" | "command">("paste");
 
   // Paste import state
   const [pasteText, setPasteText] = useState("");
   const [pasteName, setPasteName] = useState("");
+  const [pasteFailed, setPasteFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // ACP prompt install state
+  const [installPrompt, setInstallPrompt] = useState("");
+  const [installHarnessId, setInstallHarnessId] = useState("");
+  const [installPreferredName, setInstallPreferredName] = useState("");
+  const [installSharedProcess, setInstallSharedProcess] = useState(false);
 
   // Structured add state
   const [name, setName] = useState("");
@@ -143,9 +163,17 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
     void load();
   }, [load, acp.mcpRevision]);
 
+  const enabledHarnesses = acp.harnesses.filter((h) => h.enabled);
+  const selectedInstallHarnessId =
+    enabledHarnesses.find((h) => h.id === installHarnessId)?.id ?? enabledHarnesses[0]?.id ?? "";
+
   const resetAddForm = () => {
     setPasteText("");
     setPasteName("");
+    setPasteFailed(false);
+    setInstallPrompt("");
+    setInstallPreferredName("");
+    setInstallSharedProcess(false);
     setName("");
     setUrl("");
     setCommand("");
@@ -153,13 +181,50 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
     setSecrets([]);
   };
 
+  const switchPasteToAcpInstall = () => {
+    setInstallPrompt(pasteText.trim());
+    if (pasteName.trim()) setInstallPreferredName(pasteName.trim());
+    setPasteFailed(false);
+    setAddMode("acp_prompt");
+  };
+
   const handleAdd = async () => {
     if (saving) return;
     setSaving(true);
     try {
+      if (addMode === "acp_prompt") {
+        const prompt = installPrompt.trim();
+        if (!prompt) {
+          toast.error(t("mcp.acpPromptRequired"));
+          return;
+        }
+        if (!selectedInstallHarnessId) {
+          toast.error(t("mcp.noEnabledHarness"));
+          return;
+        }
+        const started = await startAcpMcpInstall({
+          prompt,
+          harness_id: selectedInstallHarnessId,
+          ...(installPreferredName.trim() ? { preferred_name: installPreferredName.trim() } : {}),
+          permission_mode: "ask",
+          shared_process: installSharedProcess,
+        });
+        cacheAcpSessionDetail(started.session);
+        openAcpSessionTab(started.session.id, started.session.title);
+        toast.success(t("mcp.acpInstallStarted"));
+        resetAddForm();
+        setShowAdd(false);
+        return;
+      }
       if (addMode === "paste") {
-        const created = await importAcpMcpPaste(pasteText.trim(), pasteName.trim() || undefined);
-        toast.success(t("mcp.addedCount", { count: created.length }));
+        setPasteFailed(false);
+        try {
+          const created = await importAcpMcpPaste(pasteText.trim(), pasteName.trim() || undefined);
+          toast.success(t("mcp.addedCount", { count: created.length }));
+        } catch (cause) {
+          setPasteFailed(true);
+          throw cause;
+        }
       } else {
         const cleanSecrets = secrets
           .map((row) => ({ key: row.key.trim(), value: row.value }))
@@ -409,6 +474,24 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
                 }
               />
             </div>
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{t("mcp.enableHostMcpWrite")}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("mcp.enableHostMcpWriteHint")}
+                </p>
+              </div>
+              <Switch
+                size="sm"
+                aria-label={t("mcp.enableHostMcpWrite")}
+                data-testid="toggle-host-mcp-write"
+                disabled={savingPolicy}
+                checked={builtinMcp.enable_host_mcp_write}
+                onCheckedChange={(checked) =>
+                  void handleUpdateBuiltinMcp({ enable_host_mcp_write: Boolean(checked) })
+                }
+              />
+            </div>
             {([
               ["recommend_skills", "recommendSkills"],
               ["recommend_wiki", "recommendWiki"],
@@ -470,15 +553,17 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
       {showAdd && (
         <section className="space-y-3 rounded-xl border bg-card p-4">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(["paste", "http", "command"] as const).map((mode) => (
+            {(["paste", "acp_prompt", "http", "command"] as const).map((mode) => (
               <Button
                 key={mode}
                 type="button"
                 size="xs"
                 variant={addMode === mode ? "default" : "outline"}
+                data-testid={`mcp-add-mode-${mode}`}
                 onClick={() => setAddMode(mode)}
               >
                 {mode === "paste" && <ClipboardPaste className="size-3" />}
+                {mode === "acp_prompt" && <Sparkles className="size-3" />}
                 {t(`mcp.addMode.${mode}`)}
               </Button>
             ))}
@@ -495,10 +580,80 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
               <Textarea
                 rows={4}
                 value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
+                onChange={(e) => {
+                  setPasteText(e.target.value);
+                  if (pasteFailed) setPasteFailed(false);
+                }}
                 placeholder={t("mcp.pastePlaceholder")}
                 className="font-mono text-xs"
               />
+              {(looksLikeInstallPrompt(pasteText) || (pasteFailed && pasteText.trim().length > 0)) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-[11px]">
+                  <span className="text-muted-foreground">{t("mcp.pastePromptDetected")}</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    data-testid="mcp-switch-to-acp-install"
+                    onClick={switchPasteToAcpInstall}
+                  >
+                    <Sparkles className="size-3" />
+                    {t("mcp.switchToAcpInstall")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : addMode === "acp_prompt" ? (
+            <div className="space-y-2.5" data-testid="mcp-acp-install-form">
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t("mcp.acpPromptHint")}
+              </p>
+              {enabledHarnesses.length === 0 ? (
+                <div className="rounded-lg border border-dashed px-3 py-2 text-[11px] text-muted-foreground">
+                  {t("mcp.noEnabledHarness")}
+                </div>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Select
+                    items={enabledHarnesses.map((h) => ({ value: h.id, label: h.name }))}
+                    value={selectedInstallHarnessId}
+                    onValueChange={(value) => setInstallHarnessId(value as string)}
+                  >
+                    <SelectTrigger size="sm" aria-label={t("mcp.acpHarnessLabel")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {enabledHarnesses.map((h) => (
+                        <SelectItem key={h.id} value={h.id}>
+                          {h.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    value={installPreferredName}
+                    onChange={(e) => setInstallPreferredName(e.target.value)}
+                    placeholder={t("mcp.acpPreferredNamePlaceholder")}
+                    className="h-8 text-xs"
+                  />
+                </div>
+              )}
+              <Textarea
+                rows={4}
+                value={installPrompt}
+                onChange={(e) => setInstallPrompt(e.target.value)}
+                placeholder={t("mcp.acpPromptPlaceholder")}
+                data-testid="mcp-acp-prompt-input"
+                className="text-xs"
+              />
+              <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <Switch
+                  size="sm"
+                  checked={installSharedProcess}
+                  onCheckedChange={(checked) => setInstallSharedProcess(Boolean(checked))}
+                />
+                <span>{t("mcp.shareAcrossSessions")}</span>
+              </label>
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -598,8 +753,18 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
             >
               {t("harnesses.cancel")}
             </Button>
-            <Button type="button" size="xs" disabled={saving} onClick={() => void handleAdd()}>
-              {saving ? t("harnesses.saving") : t("harnesses.save")}
+            <Button
+              type="button"
+              size="xs"
+              disabled={saving || (addMode === "acp_prompt" && enabledHarnesses.length === 0)}
+              data-testid="mcp-add-submit"
+              onClick={() => void handleAdd()}
+            >
+              {saving
+                ? t("harnesses.saving")
+                : addMode === "acp_prompt"
+                  ? t("mcp.startAcpInstall")
+                  : t("harnesses.save")}
             </Button>
           </div>
         </section>

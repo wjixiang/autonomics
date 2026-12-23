@@ -15,7 +15,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NewAcpSessionDialog, openAcpActivityTray } from "@/features/acp";
 import { setBrowserTabFavicon } from "@/features/browser";
-import { SelectionAssistant } from "@/features/selection-assistant";
 import { registerWikiSearchOpener } from "@/features/wiki/wiki-state";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useTheme } from "@/hooks/use-theme";
@@ -32,10 +31,8 @@ import { WorkbenchRuntimeContext, type GatewayRuntime } from "./runtime-context"
 import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
-  getGroup,
   openBrowserTab,
   syncBrowserEditorState,
-  useWorkbenchState,
 } from "./workbench-store";
 
 // Editor kinds and wiki search bridge register once at module load.
@@ -46,7 +43,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   const { t, i18n } = useTranslation(["workbench", "acp"]);
   const { mode } = useTheme();
   useEffect(() => window.autonomicsBrowser?.setTheme?.(mode), [mode]);
-  const state = useWorkbenchState();
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   const sheets = useMobileSheets();
@@ -112,7 +108,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
           data-mobile={mobile || undefined}
           className="relative grid h-full w-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] bg-background text-foreground"
         >
-          <SelectionAssistant viewKey={getGroup(state.groups, state.groups.active)?.activeId ?? ""} />
           <div className={cn("flex min-h-0 min-w-0", mobile && "flex-col")}>
             {mobile ? (
               <MobileAppBar onOpenTabs={() => sheets.setTabsOpen(true)} />

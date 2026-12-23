@@ -526,17 +526,6 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
             .contains("autonomics-evidence")
     );
 
-    let selection = expect_json(
-        post("/sessions/selection").json(&task),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-    assert!(
-        selection["error"]
-            .as_str()
-            .unwrap()
-            .contains("/api/v1/acp/sessions")
-    );
     let no_http_script = script.replace(r#""http":true"#, r#""http":false"#).replace(
         "IFS= read -r open",
         "IFS= read -r open || exit 0\n        touch citation-unexpected-open",
@@ -731,4 +720,254 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
         .await
         .unwrap();
     assert!(revoked["error"].is_object());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn builtin_host_mcp_tools_respect_settings_toggle_and_manage_registry() {
+    use reqwest::StatusCode;
+
+    let daemon = start_test_gateway().await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mcp_url = format!("http://{}/mcp", daemon.addr);
+
+    let rpc = |method: &str, params: Value| {
+        client
+            .post(&mcp_url)
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": method,
+                "params": params,
+            }))
+    };
+
+    // Disabled by default: host_mcp_* tools are hidden and refused.
+    let listed_off: Value = rpc("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names_off: Vec<&str> = listed_off["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!names_off.contains(&"host_mcp_add"));
+    assert!(!names_off.contains(&"host_mcp_list"));
+
+    let denied: Value = rpc(
+        "tools/call",
+        json!({
+            "name": "host_mcp_add",
+            "arguments": {
+                "name": "blocked-srv",
+                "kind": "command",
+                "command": "echo"
+            }
+        }),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(denied["result"]["isError"], true);
+    assert!(
+        denied["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("enable_host_mcp_write")
+    );
+
+    // Enable runtime.mcp.enable_host_mcp_write live via config API.
+    expect_json(
+        client
+            .put(format!("http://{}/api/v1/config/runtime.mcp", daemon.addr))
+            .bearer_auth(&daemon.token)
+            .json(&json!({ "enable_host_mcp_write": true, "access_mode": "curate" })),
+        StatusCode::OK,
+    )
+    .await;
+
+    let listed_curate: Value = rpc("tools/list", json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names_curate: Vec<&str> = listed_curate["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names_curate.contains(&"host_mcp_list"));
+    assert!(names_curate.contains(&"host_mcp_probe"));
+    assert!(names_curate.contains(&"host_mcp_add"));
+    assert!(names_curate.contains(&"host_mcp_import_paste"));
+    assert!(!names_curate.contains(&"host_mcp_remove"));
+
+    // Register a command server via host_mcp_add.
+    let added: Value = rpc(
+        "tools/call",
+        json!({
+            "name": "host_mcp_add",
+            "arguments": {
+                "name": "tooluniverse",
+                "kind": "command",
+                "command": "uvx",
+                "args": ["tooluniverse"],
+                "shared_process": true
+            }
+        }),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(added["result"]["isError"], false, "{added}");
+
+    let host_list = expect_json(
+        client
+            .get(format!("http://{}/api/v1/acp/mcp/servers", daemon.addr))
+            .bearer_auth(&daemon.token),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(host_list["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(host_list["servers"][0]["name"], "tooluniverse");
+    assert_eq!(host_list["servers"][0]["shared_process"], true);
+
+    // Switch to full mode and verify host_mcp_remove unlocks and removes it.
+    expect_json(
+        client
+            .put(format!("http://{}/api/v1/config/runtime.mcp", daemon.addr))
+            .bearer_auth(&daemon.token)
+            .json(&json!({ "access_mode": "full" })),
+        StatusCode::OK,
+    )
+    .await;
+    let removed: Value = rpc(
+        "tools/call",
+        json!({
+            "name": "host_mcp_remove",
+            "arguments": { "server": "tooluniverse" }
+        }),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(removed["result"]["isError"], false, "{removed}");
+
+    let host_list_after = expect_json(
+        client
+            .get(format!("http://{}/api/v1/acp/mcp/servers", daemon.addr))
+            .bearer_auth(&daemon.token),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(host_list_after["servers"].as_array().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn install_mcp_via_acp_route_defaults_to_ask_and_reports_added_servers() {
+    use reqwest::StatusCode;
+
+    let daemon = start_test_gateway().await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let script = r#"
+        IFS= read -r _init
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"mcp-installer-mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r _new
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-mcp-install"}}'
+        IFS= read -r _prompt
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-mcp-install","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Installing ToolUniverse into Autonomics."}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        IFS= read -r _close
+        printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}'
+    "#;
+    let harness = expect_json(
+        client
+            .post(format!("http://{}/api/v1/acp/harnesses", daemon.addr))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "name": "MCP Installer Mock",
+                "preset": "codex",
+                "command": "sh",
+                "args": ["-c", script],
+                "permission_mode": "auto_allow_all",
+                "attach_mcp": true,
+                "mcp_access": "full",
+                "enabled": true,
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let harness_id = harness["id"].as_str().unwrap();
+
+    let started = expect_json(
+        client
+            .post(format!(
+                "http://{}/api/v1/acp/mcp/install-via-acp",
+                daemon.addr
+            ))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "prompt": "Read https://aiscientist.tools/setup.md and setup tooluniverse for me.",
+                "harness_id": harness_id,
+                "preferred_name": "tooluniverse",
+                "shared_process": true
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let session_id = started["session"]["id"].as_str().unwrap();
+    assert_eq!(started["session"]["permission_mode"], "ask");
+    assert_eq!(started["session"]["title"], "MCP Install · tooluniverse");
+
+    // Register the MCP server via Host MCP API (as `autonomics mcp add` would).
+    expect_json(
+        client
+            .post(format!("http://{}/api/v1/acp/mcp/servers", daemon.addr))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "servers": [{
+                    "kind": "command",
+                    "name": "tooluniverse",
+                    "command": "uvx",
+                    "args": ["tooluniverse"],
+                    "env": []
+                }],
+                "name_given": true
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+
+    let status = expect_json(
+        client
+            .get(format!(
+                "http://{}/api/v1/acp/mcp/install-sessions/{session_id}",
+                daemon.addr
+            ))
+            .bearer_auth(&daemon.token),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(status["session_id"], session_id);
+    assert_eq!(status["added_servers"].as_array().unwrap().len(), 1);
+    assert_eq!(status["added_servers"][0]["name"], "tooluniverse");
 }

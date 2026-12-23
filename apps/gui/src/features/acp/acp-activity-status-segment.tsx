@@ -505,7 +505,7 @@ export function AcpActivityStatusSegment() {
     hasUnreadFailure,
     allAttentionAreQuestions,
   } = useMemo(() => {
-    const visible = acp.sessions.filter((s) => !s.selection_only);
+    const visible = acp.sessions.filter((s) => !s.archived);
     const attention: SessionSummary[] = [];
     const running: SessionSummary[] = [];
     const attentionIds = new Set<string>();

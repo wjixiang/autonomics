@@ -22,19 +22,24 @@ export { AcpActivityStatusSegment } from "./acp-activity-status-segment";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
 export {
-  cancelAcpSelectionTurn,
-  createAcpSelectionSession,
+  archiveAcpSession,
   createAcpSession,
   deleteAcpSession,
+  distillAcpSession,
   fetchAcpGlobalSystemSkillInstallations,
+  fetchAcpSessionDistillations,
+  fetchWikiDistillationConfig,
+  updateWikiDistillationConfig,
 } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
+export { NewAcpWorktreeDialog } from "./acp-workspace-dialogs";
 export {
   ensureAcpWorkspacesLoaded,
   refreshAcpWorkspaces,
   useAcpWorkspaces,
 } from "./acp-workspace-store";
+export type { AcpWorkspace } from "./acp-types";
 export { reportAcpError, reportAcpSessionError } from "./acp-inspector";
 export {
   applyAcpEvent,
@@ -45,6 +50,7 @@ export {
   ensureAcpLoaded,
   isAcpSessionWorking,
   loadAcpSessionDetail,
+  loadAcpSessionDistillations,
   markAcpSessionRead,
   markAllAcpSessionsRead,
   openAcpActivityTray,
@@ -76,10 +82,10 @@ export type {
   SessionDetail,
   SessionStatus,
   SessionSummary,
-  SelectionIntent,
+  WikiDistillationConfig,
+  WikiDistillationRecord,
 } from "./acp-types";
 
 export { acpFileLocation, acpFileReference } from "./acp-file-context";
 export { AcpWorkspaceFile } from "./acp-workspace-file";
 export { registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
-export { configureAcpSessionModel, discoverAcpModels } from "./acp-model-selection";

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, Puzzle, ShieldAlert } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, LoaderCircle, MessageCircleQuestion, ShieldAlert, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
@@ -9,14 +11,15 @@ import {
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
 } from "@/features/context";
 import type { ChatItem, QueuedMessage } from "@/types";
-import { useAgentContextBinding } from "@/app/workbench/agent-context-binding";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { acpExternalApps } from "./acp-workspace-external";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
+  archiveAcpSession,
   askAcpSideQuestion,
   cancelAcpTurn,
+  distillAcpSession,
   handoffAcpSession,
   forkAcpSession,
   restartAcpSession,
@@ -33,7 +36,6 @@ import { AcpHandOffMenu, type HandOffPoint } from "./acp-hand-off-menu";
 import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-inspector";
 import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
-import { AcpSessionSkillHistory } from "./acp-skill-history";
 import { AcpRewindDialog, type AcpRewindTarget } from "./acp-rewind-dialog";
 import { acpAgentStatus, acpMessages } from "./acp-transcript";
 import {
@@ -45,8 +47,10 @@ import {
   getAcpSessionPendingPermissions,
   isAcpSessionWorking,
   loadAcpSessionDetail,
+  loadAcpSessionDistillations,
   openAcpSessionTab,
   openAcpSkillBrowser,
+  refreshAcpOverview,
   reorderAcpQueuedPrompts,
   steerAcpQueuedPrompt,
   submitAcpPrompt,
@@ -120,7 +124,45 @@ export function AcpSessionBody({
   const [rewindTarget, setRewindTarget] = useState<AcpRewindTarget | null>(null);
   const [rewinding, setRewinding] = useState(false);
   const rewindingRef = useRef(false);
+  const [archiving, setArchiving] = useState(false);
+  const [distilling, setDistilling] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const distillations = acpState.distillations[detail.id] ?? [];
+  const canDistill =
+    detail.research_task !== "experience_distillation" &&
+    detail.research_task !== "verify_citations";
+  const hasDistillableHistory = useMemo(
+    () => detail.events.some((event) => event.kind === "assistant_message"),
+    [detail.events],
+  );
+  const distillRunning =
+    distilling || distillations.some((item) => item.status === "running");
+  const distillDisabled = distillRunning || !hasDistillableHistory;
+  const distillLabel = distillRunning
+    ? t("session.distilling")
+    : !hasDistillableHistory
+      ? t("session.distillEmpty")
+      : t("session.distillNow");
+
+  useEffect(() => {
+    if (canDistill && acpState.distillations[detail.id] === undefined) {
+      void loadAcpSessionDistillations(detail.id);
+    }
+  }, [acpState.distillations, canDistill, detail.id]);
+
+  const handleToggleArchived = useCallback(async () => {
+    if (archiving) return;
+    setArchiving(true);
+    try {
+      const updated = await archiveAcpSession(detail.id, !detail.archived);
+      applyAcpEvent({ kind: "session_updated", session: updated });
+      void refreshAcpOverview({ silent: true });
+    } catch (cause) {
+      reportAcpSessionError(detail.id, cause);
+    } finally {
+      setArchiving(false);
+    }
+  }, [archiving, detail.archived, detail.id]);
 
   const [sideQuestion, setSideQuestion] = useState<{
     sessionId: string;
@@ -240,17 +282,10 @@ export function AcpSessionBody({
     },
     [runFork],
   );
-  const [skillHistoryOpen, setSkillHistoryOpen] = useState(false);
   const skillPreset = acpState.harnesses.find(harness => harness.id === detail.harness_id)?.preset;
   const openSkill = useCallback((name: string) => {
     openAcpSkillBrowser({ name, cwd: detail.cwd, ...(skillPreset && { preset: skillPreset }) });
   }, [detail.cwd, skillPreset]);
-  const latestSkillEvent = useMemo(() => {
-    for (let i = detail.events.length - 1; i >= 0; i -= 1) {
-      const event = detail.events[i];
-      if (event.kind === "skill_recommendations" || event.kind === "skill_observation") return event.seq;
-    }
-  }, [detail.events]);
   const handleOpenForkSource = useCallback((sourceId: string) => {
     openAcpSessionTab(sourceId);
   }, []);
@@ -420,8 +455,6 @@ export function AcpSessionBody({
     [acpState.harnesses, detail],
   );
 
-  // Resolve the document binding at send time so it reflects live editor state.
-  const binding = useAgentContextBinding(`acp:${detail.id}`);
   const basket = useContextBasket()?.forScope(`acp:${detail.id}`, detail.title);
 
   const handleSend = async (textOverride?: string, scheduledAt?: number) => {
@@ -432,8 +465,7 @@ export function AcpSessionBody({
     const sent = textOverride ?? draft;
     const assigned = (basket?.resources ?? []).filter(item => !inFlightAttachments.current.has(item));
     const parsed = parseContextMessage(sent);
-    const bound = binding.getResource();
-    const resources = combineResources(combineResources(parsed?.resources ?? [], assigned), bound ? [bound] : []);
+    const resources = combineResources(parsed?.resources ?? [], assigned);
     const { attachments, references } = splitContextImages(resources);
     if (attachments.length !== resources.filter(item => item.kind === "image").length) {
       reportAcpSessionError(detail.id, t("agent:image.unsupported"));
@@ -448,11 +480,10 @@ export function AcpSessionBody({
     assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
-      await submitAcpPrompt(detail.id, body, attachments, undefined, scheduledAt);
+      await submitAcpPrompt(detail.id, body, attachments, scheduledAt);
       basket?.clearSent(assigned);
     } catch (cause) {
-      // A failed POST keeps the request, images included, for retry; the
-      // the bound document will be resolved again on retry.
+      // A failed POST keeps the request, images included, for retry.
       setDraft((current) =>
         current.trim() ? restoreFailedContextDraft(current, sent) : sent,
       );
@@ -640,7 +671,7 @@ export function AcpSessionBody({
   );
 
   const transcriptRewind = useMemo<TranscriptRewind | undefined>(() => {
-    if (detail.selection_only || !showComposer) return undefined;
+    if (!showComposer) return undefined;
     return {
       disabledReason: rewindDisabledReason,
       canRewind: (message) => message.role === "user" && message.sourceSeq !== undefined,
@@ -649,7 +680,7 @@ export function AcpSessionBody({
         setRewindTarget({ seq: message.sourceSeq });
       },
     };
-  }, [detail.selection_only, rewindDisabledReason, showComposer]);
+  }, [rewindDisabledReason, showComposer]);
 
   const harnessActivation = harnessStarting
     ? { label: t("session.harnessStarting", { name: detail.harness_name }), pending: true as const }
@@ -712,12 +743,12 @@ export function AcpSessionBody({
         );
       }}
       showEffort={Boolean(effort)}
-      permission={detail.selection_only ? undefined : {
+      permission={{
         value: detail.permission_mode,
         label: t(`permissions.${detail.permission_mode}`),
         icon: <PermissionModeIcon mode={detail.permission_mode} />,
       }}
-      permissionOptions={detail.selection_only ? [] : PERMISSION_MODES.map((mode) => ({
+      permissionOptions={PERMISSION_MODES.map((mode) => ({
         value: mode,
         label: t(`permissions.${mode}`),
         description: t(PERMISSION_DESCRIPTION_KEYS[mode]),
@@ -732,14 +763,44 @@ export function AcpSessionBody({
           reportAcpSessionError(id, cause);
         }
       }}
-      showCompact={!detail.selection_only && detail.available_commands.some((command) => command.name === "compact")}
+      showCompact={detail.available_commands.some((command) => command.name === "compact")}
       // Pasted images go out as native ACP image blocks (saved to a file and
       // referenced by path when the harness lacks `promptCapabilities.image`).
-      contextControl={binding.control}
-      contextAttachments={<DraftContextAttachments resources={basket?.resources ?? []} onRemove={item => basket?.remove(item)}>{binding.attachments}</DraftContextAttachments>}
+      contextControl={
+        canDistill ? (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            disabled={distillDisabled}
+            data-testid="acp-session-distill"
+            aria-label={distillLabel}
+            title={distillLabel}
+            className="size-7 shrink-0 rounded-md pointer-coarse:size-11"
+            onClick={() => {
+              if (distillDisabled) return;
+              setDistilling(true);
+              void distillAcpSession(detail.id, true)
+                .then((record) => {
+                  applyAcpEvent({ kind: "wiki_distillation_updated", record });
+                  toast.success(t("session.distillStarted"));
+                })
+                .catch((cause) => reportAcpSessionError(detail.id, cause))
+                .finally(() => setDistilling(false));
+            }}
+          >
+            {distillRunning ? (
+              <LoaderCircle className="size-3.5 animate-spin text-primary" />
+            ) : (
+              <Sparkles className="size-3.5" />
+            )}
+          </Button>
+        ) : null
+      }
+      contextAttachments={<DraftContextAttachments resources={basket?.resources ?? []} onRemove={item => basket?.remove(item)} />}
       onDraftChange={setDraft}
       onSend={(textOverride) => void handleSend(textOverride)}
-      onSchedule={detail.selection_only || harnessStarting || stoppingSessionId === detail.id
+      onSchedule={harnessStarting || stoppingSessionId === detail.id
         ? undefined : (scheduledAt) => void handleSend(undefined, scheduledAt)}
       onCancel={() =>
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
@@ -777,9 +838,18 @@ export function AcpSessionBody({
           />
         )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
-        {detail.selection_only && <span className="shrink-0 rounded bg-primary/10 px-1.5 text-[10px] text-primary">
-          {t("context:assistant.restricted")}
-        </span>}
+        {detail.research_task === "experience_distillation" && (
+          <Badge variant="outline" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]" data-acp-session-distill-badge="">
+            <Sparkles className="size-2.5 text-primary" />
+            {t("session.distillBadge")}
+          </Badge>
+        )}
+        {detail.archived && (
+          <Badge variant="secondary" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]" data-acp-session-archived-badge="">
+            <Archive className="size-2.5" />
+            {t("session.archivedBadge")}
+          </Badge>
+        )}
         <span className="shrink-0">·</span>
         <span
           className="inline-flex max-w-36 shrink-0 items-center gap-1.5 sm:max-w-none"
@@ -807,14 +877,30 @@ export function AcpSessionBody({
             ? t("question.waiting")
             : t(`status.${detail.status}`)}
         </span>
-        {(headerActions || latestSkillEvent !== undefined) && <div className="ml-auto flex shrink-0 items-center gap-1">
-          {latestSkillEvent !== undefined && <button type="button" title={t("skillHistory.session")} aria-label={t("skillHistory.session")}
-            onClick={() => setSkillHistoryOpen(true)} className="rounded p-1 hover:bg-muted hover:text-foreground">
-            <Puzzle className="size-3.5" />
-          </button>}
-          {headerActions}
-        </div>}
+        {headerActions && <div className="ml-auto flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
+
+      {detail.archived && (
+        <div
+          data-acp-session-archived-banner=""
+          className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Archive className="size-3.5 shrink-0" />
+            <span className="truncate">{t("session.archivedBanner")}</span>
+          </span>
+          <Button
+            size="xs"
+            variant="secondary"
+            disabled={archiving}
+            data-acp-session-unarchive-btn=""
+            onClick={() => void handleToggleArchived()}
+          >
+            <ArchiveRestore className="size-3" />
+            {t("session.unarchive")}
+          </Button>
+        </div>
+      )}
 
       <DropdownMenu open={fileLinkMenu !== null} onOpenChange={(open) => { if (!open) setFileLinkMenu(null); }}>
         {fileLinkMenu && <DropdownMenuContent
@@ -849,8 +935,6 @@ export function AcpSessionBody({
 
       {/* Shared agent transcript: same message rows, trace grouping, work
           containers, markdown, code copy and scroll-to-bottom behavior. */}
-      {skillHistoryOpen && <AcpSessionSkillHistory key={detail.id} sessionId={detail.id} latestEvent={latestSkillEvent}
-        onClose={() => setSkillHistoryOpen(false)} />}
       <AgentTranscript
         sessionId={detail.id}
         onOpenSkill={openSkill}
@@ -862,7 +946,7 @@ export function AcpSessionBody({
         status={status}
         onFork={handleForkResponse}
         rewind={transcriptRewind}
-        renderHandOff={detail.selection_only ? undefined : renderHandOff}
+        renderHandOff={renderHandOff}
         onOpenForkSource={handleOpenForkSource}
         resolveFileLink={describeFileLink}
         onFileLinkContextMenu={showFileLinkMenu}

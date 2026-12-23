@@ -14,8 +14,7 @@ import type { Layout } from "react-resizable-panels";
 import { editorKind } from "../editor-registry";
 import { openPalette } from "../command-registry";
 import {
-  clearEditorSelection, clearSelectionAssistant, publishSelectionAssistant, renderedTextOffset,
-  selectionRangeAnchor, selectionResource, setEditorSelection, setEditorSelectionPreserved,
+  clearEditorSelection, renderedTextOffset, setEditorSelection, setEditorSelectionPreserved,
 } from "@/features/context";
 import { clearEditorTitleOverride, createEditorTabApi, EditorTabProvider, resolveEditorTitle } from "../editor-tab-api";
 import {
@@ -229,10 +228,6 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
   // For agent tabs, selections inside message content are preserved even when
   // the user clicks into the composer input or toolbar.
   useLayoutEffect(() => {
-    const isEditableTarget = (node: Node | null): boolean => {
-      const el = node instanceof Element ? node : node?.parentElement ?? null;
-      return Boolean(el?.closest('textarea, input, [contenteditable="true"], [data-agent-context-binding]'));
-    };
     const isModelSelectionTarget = (node: Node) => {
       const el = node instanceof Element ? node : node.parentElement;
       return Boolean(el?.closest("[data-editor-model-selection]"));
@@ -249,7 +244,6 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
     const onSelectionChange = () => {
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) {
-        if (pointerInsideContent) clearSelectionAssistant(host);
         if (pointerInsideContent || host.contains(document.activeElement)) {
           clearEditorSelection(editor.id, true);
         } else {
@@ -261,12 +255,10 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       const inside = host.contains(range.startContainer) && host.contains(range.endContainer);
       if (inside && (isModelSelectionTarget(range.startContainer) || isModelSelectionTarget(range.endContainer))) return;
       if (!inside) {
-        if (pointerInsideContent) clearSelectionAssistant(host);
         setEditorSelectionPreserved(editor.id, true);
         return;
       }
       if (sel.isCollapsed) {
-        if (pointerInsideContent) clearSelectionAssistant(host);
         if (pointerInsideContent) {
           clearEditorSelection(editor.id, true);
         }
@@ -274,7 +266,6 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       }
       const text = sel.toString();
       if (!text.trim()) {
-        if (pointerInsideContent) clearSelectionAssistant(host);
         if (pointerInsideContent) {
           clearEditorSelection(editor.id, true);
         }
@@ -314,15 +305,6 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
         text,
         range: snapshot,
       });
-      const hasOwnToolbar = (element: Element | null) => element?.closest("[data-selection-assistant-native]");
-      if (editor.kind !== "acp-session" &&
-        !isEditableTarget(start) && !isEditableTarget(end) && !hasOwnToolbar(start) && !hasOwnToolbar(end)) {
-        publishSelectionAssistant({
-          owner: host,
-          resource: selectionResource({ title, source: source.uri, location }, text),
-          anchor: () => selectionRangeAnchor(snapshot),
-        });
-      }
     };
     document.addEventListener("pointerdown", onGlobalPointerDown, true);
     document.addEventListener("selectionchange", onSelectionChange);
@@ -331,7 +313,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       document.removeEventListener("selectionchange", onSelectionChange);
     };
   }, [editor, host]);
-  useLayoutEffect(() => () => { clearEditorSelection(editor.id); clearSelectionAssistant(host); clearEditorTitleOverride(editor.id); host.remove(); registry.hosts.delete(editor.id); registry.scrollPositions.delete(editor.id); }, [host, editor.id, registry]);
+  useLayoutEffect(() => () => { clearEditorSelection(editor.id); clearEditorTitleOverride(editor.id); host.remove(); registry.hosts.delete(editor.id); registry.scrollPositions.delete(editor.id); }, [host, editor.id, registry]);
   const kind = editorKind(editor.kind);
   if (!kind || (kind.mount === "ephemeral" && !active)) return null;
   return createPortal(<EditorBody editor={editor} active={active} />, host);

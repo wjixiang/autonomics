@@ -8,7 +8,7 @@
 // 3. The status-row toggle and the panel's collapse button close/reopen it.
 // 4. Narrow (split) containers switch it to an overlay drawer that does not
 //    squish the transcript; Escape dismisses it.
-// 5. The ACP workspace tab keeps its overview inspector tab.
+// 5. The ACP workspace tab shows workspace settings in its main area.
 // Run with: node tests/acp-settings-sidebar.mjs
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
@@ -24,6 +24,7 @@ const server = spawn(
 
 let output = '';
 let browser;
+let deleted = false;
 const errors = [];
 server.stdout.on('data', (chunk) => { output += chunk; });
 server.stderr.on('data', (chunk) => { output += chunk; });
@@ -119,7 +120,12 @@ try {
     if (path === '/acp/presets') return route.fulfill({ json: [] });
     if (path === '/acp/harnesses' && method === 'GET') return route.fulfill({ json: [harness] });
     if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: [summary, looseSummary] });
-    if (path === '/acp/workspaces') return route.fulfill({ json: [workspace] });
+    if (path === '/acp/workspaces/ws-1' && method === 'DELETE') {
+      deleted = true;
+      calls.push({ method, path });
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/acp/workspaces') return route.fulfill({ json: deleted ? [] : [workspace] });
     if (path === '/acp/workspaces/ws-1/files') {
       const entries = {
         '': [{ path: 'notes', is_dir: true }, { path: 'work', is_dir: true }, { path: 'clean.txt', is_dir: false }],
@@ -676,16 +682,27 @@ try {
     return el?.getAttribute('data-sidebar-mode') === 'push';
   });
 
-  // 5. The workspace tab keeps its overview inspector tab (workspace inspection).
+  // 5. The workspace tab keeps only navigation in its left sidebar; picking a
+  //    workspace shows its settings in the main area, laid out like Settings.
   await page.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
     store.openEditor({ kind: 'acp' });
   });
   // The split auto-collapsed this sidebar; reopen it like a user would.
-  if ((await page.locator('[data-acp-sidebar-tab="overview"]:visible').count()) === 0) {
+  if ((await page.locator('[data-acp-sidebar-tab="workspaces"]:visible').count()) === 0) {
     await page.keyboard.press('Control+b');
   }
-  await page.locator('[data-acp-sidebar-tab="overview"]:visible').waitFor();
+  const acpNav = page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible');
+  assert.equal(await acpNav.locator('[data-acp-sidebar-tab="overview"]').count(), 0);
+  assert.equal(await page.getByTestId('acp-workspace-panel').count(), 0, 'nothing is selected at first');
+  await acpNav.locator('[data-acp-workspace-open="ws-1"]').click();
+  const workspacePage = page.getByTestId('acp-workspace-panel');
+  await workspacePage.waitFor();
+  assert.equal(await page.locator('aside').getByTestId('acp-workspace-panel').count(), 0, 'settings left the sidebar');
+  await workspacePage.getByRole('button', { name: 'Delete workspace', exact: true }).waitFor();
+  assert.equal(await workspacePage.getByRole('button', { name: 'Delete workspace', exact: true }).isEnabled(), true);
+  await workspacePage.getByTestId('acp-workspace-target').waitFor();
+  await workspacePage.getByTestId('acp-workspace-files').waitFor();
 
   // 6. A session without a workspace still exposes every tab; Files and Git
   //    show an explicit empty state instead of leaving unresponsive tabs.
@@ -701,6 +718,24 @@ try {
   await looseSidebar.getByRole('tab', { name: 'Git changes' }).click();
   await looseSidebar.locator('[role="tabpanel"]:visible').getByText('This session is not bound to a workspace, so there are no files to browse.').waitFor();
 
+  // 7. A workspace can be removed from the sidebar's context menu, after the
+  //    same confirmation the workspace panel's Delete button shows.
+  await page.evaluate(async () => {
+    const store = await import('/src/app/workbench/workbench-store.ts');
+    store.openEditor({ kind: 'acp' });
+  });
+  const treeRow = page.locator('[data-acp-workspace-row="ws-1"]:visible');
+  await treeRow.waitFor();
+  await treeRow.locator('[data-acp-workspace-open="ws-1"]').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete workspace' }).click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Delete this workspace?' });
+  await deleteDialog.getByRole('button', { name: 'Cancel' }).click();
+  await deleteDialog.waitFor({ state: 'hidden' });
+  assert.equal(deleted, false, 'cancel removes nothing');
+  await treeRow.locator('[data-acp-workspace-open="ws-1"]').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete workspace' }).click();
+  await deleteDialog.getByRole('button', { name: 'Delete workspace' }).click();
+  await page.locator('[data-acp-workspace-row="ws-1"]').waitFor({ state: 'hidden' });
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-settings-sidebar.mjs');
 } finally {

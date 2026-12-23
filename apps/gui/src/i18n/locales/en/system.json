@@ -429,7 +429,24 @@
       "hoverPreview": "Wikilink hover preview",
       "hoverPreviewHint": "Show a rich preview popover when hovering over [[wikilinks]].",
       "showProperties": "Expand entry properties by default",
-      "showPropertiesHint": "Show tags and aliases expanded in the entry info panel."
+      "showPropertiesHint": "Show tags and aliases expanded in the entry info panel.",
+      "distillationSection": "Automatic Experience Distillation",
+      "distillationSectionHint": "When an ACP session stays idle after completing a turn, automatically fork it to extract reusable knowledge into curated Wiki entries, then archive the fork.",
+      "distillEnabled": "Enable idle experience distillation",
+      "distillEnabledHint": "Automatically trigger Wiki distillation forks once a session's turn idle time reaches the threshold.",
+      "distillIdleSecs": "Idle threshold (seconds)",
+      "distillIdleSecsHint": "Seconds of inactivity after the last completed turn before waking a fork (30–86400).",
+      "distillMinTurns": "Minimum new turns",
+      "distillMinTurnsHint": "Minimum completed turns since the previous distillation before auto-triggering (1–50).",
+      "distillCooldown": "Cooldown (seconds)",
+      "distillCooldownHint": "Minimum interval between automatic distillation attempts on the same session (0–86400).",
+      "distillMaxConcurrent": "Max concurrent runs",
+      "distillMaxConcurrentHint": "Maximum number of background distillation forks allowed to run simultaneously (1–4).",
+      "distillTags": "Default Wiki tags",
+      "distillTagsHint": "Comma-separated tags applied to distilled experience entries.",
+      "distillPrompt": "Additional instructions (optional)",
+      "distillPromptHint": "Extra guidance appended to the built-in Wiki distillation prompt.",
+      "distillPromptPlaceholder": "e.g. Prioritize reproducible analysis recipes, parameter choices, and debugging pitfalls."
     },
     "acpUsageHint": "Quota of the external harness accounts on this machine: which to track, what the status bar shows, how often it refreshes, and optional credentials."
   }

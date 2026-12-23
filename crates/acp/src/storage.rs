@@ -12,9 +12,10 @@ use crate::adapter_version::{AdapterVerification, managed_adapter, stable_versio
 use crate::error::{AcpError, Result};
 use crate::mcp::types::{HostServerDef, McpTransport, McpWorkspaces};
 use crate::types::{
-    AgentCapabilitiesView, AgentInfo, ConfigOption, HarnessConfig, HarnessHandoff, HarnessInput,
-    McpAccessMode, PermissionMode, SessionForkKind, SessionModelsState, SessionModesState,
-    SessionStatus, StoredSessionEvent,
+    AgentCapabilitiesView, AgentInfo, ConfigOption, DistillationStatus, DistillationTriggerKind,
+    DistilledWikiEntry, HarnessConfig, HarnessHandoff, HarnessInput, McpAccessMode, PermissionMode,
+    SessionForkKind, SessionModelsState, SessionModesState, SessionStatus, StoredSessionEvent,
+    WikiDistillationRecord,
 };
 use crate::usage::types::{AccountUsagePreferences, ProviderUsageSnapshot, UsageProviderId};
 use crate::workspace::{Workspace, WorkspaceKind, WorkspaceMount};
@@ -111,6 +112,9 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     fork_context_pending   INTEGER NOT NULL DEFAULT 0,
     rewind_context_pending INTEGER NOT NULL DEFAULT 0,
     handoff_json         TEXT,
+    archived             INTEGER NOT NULL DEFAULT 0,
+    distillation_opt_out INTEGER NOT NULL DEFAULT 0,
+    experience_distillation INTEGER NOT NULL DEFAULT 0,
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
 );
@@ -257,6 +261,23 @@ CREATE TABLE IF NOT EXISTS acp_rewind_checkpoints (
 
 CREATE INDEX IF NOT EXISTS idx_acp_rewind_checkpoints_session
     ON acp_rewind_checkpoints(session_id, captured_at ASC);
+
+CREATE TABLE IF NOT EXISTS acp_wiki_distillations (
+    id                 TEXT PRIMARY KEY NOT NULL,
+    source_session_id  TEXT NOT NULL,
+    source_through_seq INTEGER NOT NULL,
+    fork_session_id    TEXT,
+    trigger_kind       TEXT NOT NULL,
+    status             TEXT NOT NULL,
+    wiki_entries_json  TEXT NOT NULL DEFAULT '[]',
+    summary            TEXT,
+    error              TEXT,
+    created_at         INTEGER NOT NULL,
+    finished_at        INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_acp_wiki_distillations_source
+    ON acp_wiki_distillations(source_session_id, created_at DESC);
 ";
 
 const MIGRATION_ALTERS: &[&str] = &[
@@ -288,10 +309,11 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN fork_kind TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN fork_context_pending INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN handoff_json TEXT",
-    "ALTER TABLE acp_sessions ADD COLUMN selection_only INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE acp_sessions ADD COLUMN selection_read_tools INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN citation_verification INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE acp_sessions ADD COLUMN rewind_context_pending INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN distillation_opt_out INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE acp_sessions ADD COLUMN experience_distillation INTEGER NOT NULL DEFAULT 0",
 ];
 
 /// Persisted workspace file snapshot captured right before a user turn ran.
@@ -311,8 +333,6 @@ pub struct StoredRewindCheckpoint {
 #[derive(Debug, Clone)]
 pub struct StoredSessionRow {
     pub id: String,
-    pub selection_only: bool,
-    pub selection_read_tools: bool,
     pub citation_verification: bool,
     pub harness_id: String,
     pub harness_name: String,
@@ -360,6 +380,12 @@ pub struct StoredSessionRow {
     pub rewind_context_pending: bool,
     /// Pending state of an in-chat harness switch, if any.
     pub handoff: Option<HarnessHandoff>,
+    /// Whether this session is archived (hidden from active lists by default).
+    pub archived: bool,
+    /// Whether automatic idle distillation is disabled for this session.
+    pub distillation_opt_out: bool,
+    /// Whether this session is a background Wiki experience distillation fork.
+    pub experience_distillation: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -438,11 +464,22 @@ impl AcpStorage {
     /// Mark sessions left in live/transient statuses from a prior daemon run as
     /// `stopped` on startup.
     pub async fn reset_transient_statuses(&self) -> Result<()> {
+        let now = now_ms();
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE acp_sessions SET status = 'stopped'
              WHERE status IN ('starting', 'idle', 'running', 'waiting_permission')",
             (),
+        )
+        .await
+        .map_err(storage_err)?;
+        conn.execute(
+            "UPDATE acp_wiki_distillations
+             SET status = 'failed',
+                 error = COALESCE(error, 'Interrupted by daemon restart'),
+                 finished_at = COALESCE(finished_at, ?1)
+             WHERE status = 'running'",
+            [now],
         )
         .await
         .map_err(storage_err)?;
@@ -798,6 +835,14 @@ impl AcpStorage {
     // ── Sessions ─────────────────────────────────────────────────────
 
     pub async fn list_sessions(&self) -> Result<Vec<StoredSessionRow>> {
+        self.list_sessions_filtered(true).await
+    }
+
+    /// List persisted sessions, optionally including archived ones.
+    pub async fn list_sessions_filtered(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<StoredSessionRow>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
@@ -809,10 +854,11 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
+                        fork_kind, fork_context_pending, handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation
                  FROM acp_sessions
+                 WHERE ?1 OR archived = 0
                  ORDER BY updated_at DESC, created_at DESC",
-                (),
+                [i64::from(include_archived)],
             )
             .await
             .map_err(storage_err)?;
@@ -835,7 +881,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
+                        fork_kind, fork_context_pending, handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -939,11 +985,12 @@ impl AcpStorage {
                     .map_err(storage_err)?
                     .as_deref(),
             ),
-            SqlValue::Integer(bool_i64(row.selection_only)),
-            SqlValue::Integer(bool_i64(row.selection_read_tools)),
             SqlValue::Integer(bool_i64(row.citation_verification)),
             SqlValue::Integer(bool_i64(row.rewind_context_pending)),
             SqlValue::Integer(bool_i64(row.skill_guidance)),
+            SqlValue::Integer(bool_i64(row.archived)),
+            SqlValue::Integer(bool_i64(row.distillation_opt_out)),
+            SqlValue::Integer(bool_i64(row.experience_distillation)),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -957,8 +1004,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, selection_only, selection_read_tools, citation_verification, rewind_context_pending, skill_guidance
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
+                handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
             params,
         )
         .await
@@ -1339,6 +1386,7 @@ impl AcpStorage {
         Ok(to_remove)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_session_metadata(
         &self,
         id: &str,
@@ -1346,6 +1394,8 @@ impl AcpStorage {
         permission_mode: Option<PermissionMode>,
         attach_mcp: Option<bool>,
         mcp_access: Option<McpAccessMode>,
+        archived: Option<bool>,
+        distillation_opt_out: Option<bool>,
     ) -> Result<StoredSessionRow> {
         let mut current = self
             .get_session(id)
@@ -1369,17 +1419,25 @@ impl AcpStorage {
         if let Some(access) = mcp_access {
             current.mcp_access = access;
         }
+        if let Some(flag) = archived {
+            current.archived = flag;
+        }
+        if let Some(opt_out) = distillation_opt_out {
+            current.distillation_opt_out = opt_out;
+        }
         current.updated_at = now_ms();
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE acp_sessions
-             SET title = ?1, permission_mode = ?2, attach_mcp = ?3, mcp_access = ?4, updated_at = ?5
-             WHERE id = ?6",
+             SET title = ?1, permission_mode = ?2, attach_mcp = ?3, mcp_access = ?4, archived = ?5, distillation_opt_out = ?6, updated_at = ?7
+             WHERE id = ?8",
             (
                 current.title.as_str(),
                 current.permission_mode.as_str(),
                 bool_i64(current.attach_mcp),
                 current.mcp_access.as_str(),
+                bool_i64(current.archived),
+                bool_i64(current.distillation_opt_out),
                 current.updated_at,
                 id,
             ),
@@ -1528,6 +1586,12 @@ impl AcpStorage {
             conn.execute("DELETE FROM acp_skill_mutes WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
+            conn.execute(
+                "DELETE FROM acp_wiki_distillations WHERE source_session_id = ?1",
+                [id],
+            )
+            .await
+            .map_err(storage_err)?;
             conn.execute("DELETE FROM acp_events WHERE session_id = ?1", [id])
                 .await
                 .map_err(storage_err)?;
@@ -2017,13 +2081,150 @@ impl AcpStorage {
         Ok(n > 0)
     }
 
-    /// How many sessions each workspace has.
+    // ── Wiki experience distillations ────────────────────────────────
+
+    pub async fn insert_distillation(&self, record: &WikiDistillationRecord) -> Result<()> {
+        let wiki_entries_json = serde_json::to_string(&record.wiki_entries).map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO acp_wiki_distillations (
+                id, source_session_id, source_through_seq, fork_session_id,
+                trigger_kind, status, wiki_entries_json, summary, error,
+                created_at, finished_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            (
+                record.id.as_str(),
+                record.source_session_id.as_str(),
+                record.source_through_seq,
+                record.fork_session_id.as_deref(),
+                record.trigger_kind.as_str(),
+                record.status.as_str(),
+                wiki_entries_json.as_str(),
+                record.summary.as_deref(),
+                record.error.as_deref(),
+                record.created_at,
+                record.finished_at,
+            ),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub async fn update_distillation(&self, record: &WikiDistillationRecord) -> Result<()> {
+        let wiki_entries_json = serde_json::to_string(&record.wiki_entries).map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE acp_wiki_distillations
+             SET fork_session_id = ?1, status = ?2, wiki_entries_json = ?3,
+                 summary = ?4, error = ?5, finished_at = ?6
+             WHERE id = ?7",
+            (
+                record.fork_session_id.as_deref(),
+                record.status.as_str(),
+                wiki_entries_json.as_str(),
+                record.summary.as_deref(),
+                record.error.as_deref(),
+                record.finished_at,
+                record.id.as_str(),
+            ),
+        )
+        .await
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub async fn list_distillations_for_session(
+        &self,
+        source_session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WikiDistillationRecord>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, source_session_id, source_through_seq, fork_session_id,
+                        trigger_kind, status, wiki_entries_json, summary, error,
+                        created_at, finished_at
+                 FROM acp_wiki_distillations
+                 WHERE source_session_id = ?1
+                 ORDER BY created_at DESC
+                 LIMIT ?2",
+                (source_session_id, limit as i64),
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            out.push(decode_distillation(&row)?);
+        }
+        Ok(out)
+    }
+
+    pub async fn latest_distillation_for_session(
+        &self,
+        source_session_id: &str,
+    ) -> Result<Option<WikiDistillationRecord>> {
+        Ok(self
+            .list_distillations_for_session(source_session_id, 1)
+            .await?
+            .into_iter()
+            .next())
+    }
+
+    /// Highest `source_through_seq` already settled (`completed` or `skipped`)
+    /// for a source session, or `0` if it has never been distilled.
+    pub async fn latest_settled_distillation_seq(&self, source_session_id: &str) -> Result<i64> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT MAX(source_through_seq) FROM acp_wiki_distillations
+                 WHERE source_session_id = ?1 AND status IN ('completed', 'skipped')",
+                [source_session_id],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => Ok(col_opt_i64(&row, 0)?.unwrap_or(0)),
+            None => Ok(0),
+        }
+    }
+
+    /// Count completed turns (`turn_end`) with `seq > after_seq` and return the
+    /// timestamp (unix ms) of the session's most recent `turn_end` event.
+    pub async fn session_turn_end_stats(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+    ) -> Result<(usize, Option<i64>)> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT
+                    SUM(CASE WHEN seq > ?2 THEN 1 ELSE 0 END),
+                    MAX(created_at)
+                 FROM acp_events
+                 WHERE session_id = ?1 AND kind = 'turn_end'",
+                (session_id, after_seq),
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => {
+                let count = col_opt_i64(&row, 0)?.unwrap_or(0).max(0) as usize;
+                let last_at = col_opt_i64(&row, 1)?;
+                Ok((count, last_at))
+            }
+            None => Ok((0, None)),
+        }
+    }
+
+    /// How many active (non-archived) sessions each workspace has.
     pub async fn sessions_per_workspace(&self) -> Result<BTreeMap<String, usize>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT workspace_id, COUNT(*) FROM acp_sessions
-                 WHERE workspace_id IS NOT NULL
+                 WHERE workspace_id IS NOT NULL AND archived = 0
                  GROUP BY workspace_id",
                 (),
             )
@@ -2348,6 +2549,7 @@ impl AcpStorage {
         Ok(out)
     }
 
+    #[cfg(test)]
     pub(crate) async fn turn_prompt(
         &self,
         session_id: &str,
@@ -2520,9 +2722,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
     let standing_instructions = col_opt_text(row, 23)?;
     Ok(StoredSessionRow {
         id: col_text(row, 0)?,
-        selection_only: col_i64(row, 32)? != 0,
-        selection_read_tools: col_i64(row, 33)? != 0,
-        citation_verification: col_i64(row, 34)? != 0,
+        citation_verification: col_i64(row, 32)? != 0,
         harness_id: col_text(row, 1)?,
         harness_name: col_text(row, 2)?,
         title: col_text(row, 3)?,
@@ -2552,7 +2752,7 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
             .unwrap_or_default(),
         // Sessions predating skill guidance use the current default.
         // Explicit choices saved in the dedicated column still take precedence.
-        skill_guidance: col_opt_i64(row, 36)?.is_none_or(|enabled| enabled != 0),
+        skill_guidance: col_opt_i64(row, 34)?.is_none_or(|enabled| enabled != 0),
         standing_instructions,
         workspace_id: col_opt_text(row, 25)?,
         read_only_dirs: col_opt_text(row, 26)?
@@ -2562,11 +2762,32 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         forked_from_event_seq: col_opt_i64(row, 28)?,
         fork_kind: col_opt_text(row, 29)?.map(|s| SessionForkKind::parse(&s)),
         fork_context_pending: col_i64(row, 30)? != 0,
-        rewind_context_pending: col_i64(row, 35)? != 0,
+        rewind_context_pending: col_i64(row, 33)? != 0,
         handoff: col_opt_text(row, 31)?
             .map(|raw| serde_json::from_str(&raw))
             .transpose()
             .map_err(storage_err)?,
+        archived: col_i64(row, 35)? != 0,
+        distillation_opt_out: col_i64(row, 36)? != 0,
+        experience_distillation: col_i64(row, 37)? != 0,
+    })
+}
+
+fn decode_distillation(row: &turso::Row) -> Result<WikiDistillationRecord> {
+    let wiki_entries: Vec<DistilledWikiEntry> =
+        serde_json::from_str(&col_text(row, 6)?).unwrap_or_default();
+    Ok(WikiDistillationRecord {
+        id: col_text(row, 0)?,
+        source_session_id: col_text(row, 1)?,
+        source_through_seq: col_i64(row, 2)?,
+        fork_session_id: col_opt_text(row, 3)?,
+        trigger_kind: DistillationTriggerKind::parse(&col_text(row, 4)?),
+        status: DistillationStatus::parse(&col_text(row, 5)?),
+        wiki_entries,
+        summary: col_opt_text(row, 7)?,
+        error: col_opt_text(row, 8)?,
+        created_at: col_i64(row, 9)?,
+        finished_at: col_opt_i64(row, 10)?,
     })
 }
 
@@ -2913,8 +3134,6 @@ mod tests {
 
         let now = now_ms();
         let sess = StoredSessionRow {
-            selection_only: false,
-            selection_read_tools: false,
             citation_verification: false,
             id: "sess-1".into(),
             harness_id: created.id.clone(),
@@ -2948,6 +3167,9 @@ mod tests {
             fork_context_pending: false,
             rewind_context_pending: false,
             handoff: None,
+            archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
             created_at: now,
             updated_at: now,
         };
@@ -3020,6 +3242,89 @@ mod tests {
 
         store.delete_session("sess-1").await.unwrap();
         assert!(store.get_session("sess-1").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn session_archive_filtering_and_workspace_counts() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let now = now_ms();
+        let make_row = |id: &str, ws: Option<&str>| StoredSessionRow {
+            citation_verification: false,
+            id: id.into(),
+            harness_id: "h-1".into(),
+            harness_name: "Harness".into(),
+            title: id.into(),
+            cwd: "/tmp".into(),
+            additional_dirs: vec![],
+            workspace_id: ws.map(ToOwned::to_owned),
+            read_only_dirs: vec![],
+            external_session_id: None,
+            permission_mode: PermissionMode::Ask,
+            attach_mcp: false,
+            mcp_access: McpAccessMode::ReadOnly,
+            status: SessionStatus::Stopped,
+            agent_info: None,
+            capabilities: None,
+            config_options: vec![],
+            modes: None,
+            models: None,
+            last_error: None,
+            created_by_agent: None,
+            wiki_entry_id: None,
+            mcp_delivered: None,
+            mcp_resume_cursor: None,
+            linked_skill_roots: vec![],
+            standing_instructions: None,
+            skill_guidance: true,
+            forked_from_session_id: None,
+            forked_from_event_seq: None,
+            fork_kind: None,
+            fork_context_pending: false,
+            rewind_context_pending: false,
+            handoff: None,
+            archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
+            created_at: now,
+            updated_at: now,
+        };
+        store
+            .insert_session(&make_row("s-1", Some("ws-1")))
+            .await
+            .unwrap();
+        store
+            .insert_session(&make_row("s-2", Some("ws-1")))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.sessions_per_workspace().await.unwrap().get("ws-1"),
+            Some(&2)
+        );
+        assert_eq!(store.list_sessions_filtered(false).await.unwrap().len(), 2);
+
+        let updated = store
+            .update_session_metadata("s-1", None, None, None, None, Some(true), None)
+            .await
+            .unwrap();
+        assert!(updated.archived);
+        assert_eq!(store.list_sessions_filtered(false).await.unwrap().len(), 1);
+        assert_eq!(store.list_sessions_filtered(true).await.unwrap().len(), 2);
+        assert_eq!(store.list_sessions().await.unwrap().len(), 2);
+        assert_eq!(
+            store.sessions_per_workspace().await.unwrap().get("ws-1"),
+            Some(&1)
+        );
+
+        let restored = store
+            .update_session_metadata("s-1", None, None, None, None, Some(false), None)
+            .await
+            .unwrap();
+        assert!(!restored.archived);
+        assert_eq!(store.list_sessions_filtered(false).await.unwrap().len(), 2);
+        assert_eq!(
+            store.sessions_per_workspace().await.unwrap().get("ws-1"),
+            Some(&2)
+        );
     }
 
     #[tokio::test]

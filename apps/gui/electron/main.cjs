@@ -12,7 +12,6 @@ const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.c
 const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { openWorkspaceApp, workspaceApps } = require("./workspace-apps.cjs");
 const { startAgentBrowser } = require("./agent-browser.cjs");
-const { captureBrowserSelection } = require("./browser-selection.cjs");
 const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
@@ -352,12 +351,6 @@ app.whenReady().then(async () => {
     }
   }
 
-  async function selectedText(tab, frame, point) {
-    if (!tab || tab.destroyed || tab.page.isDestroyed() || !tab.view.getVisible()
-      || !frame || !allowedPage(tab.page.getURL()) || !allowedPage(frame.url)) return null;
-    return captureBrowserSelection(tab.page, frame, point, tab.viewportScale).catch(() => null);
-  }
-
   function stopFind(tab) {
     if (tab.findRequestId === null) return;
     tab.findRequestId = null;
@@ -382,7 +375,7 @@ app.whenReady().then(async () => {
     };
   }
 
-  async function pickBrowserElement(tab, forMarkup = false) {
+  async function pickBrowserElementForMarkup(tab) {
     const { page } = tab;
     const pageUrl = page.getURL();
     if (tab.picker !== null || !tab.view.getVisible() || !allowedPage(pageUrl) || page.isLoadingMainFrame()) return;
@@ -397,28 +390,17 @@ app.whenReady().then(async () => {
       const zoom = page.getZoomFactor() * tab.viewportScale;
       const screenshot = await page.capturePage().catch(() => null);
       if (!current()) return;
-      const { point, ...details } = element;
+      const { point: _point, ...details } = element;
       shellContents.focus();
-      if (forMarkup) {
-        // The picker reports CSS pixels while the image can be HiDPI.
-        // Clip to the visible guest and hand off fractions of the capture.
-        const view = tab.view.getBounds();
-        const { x, y, width, height } = details.bounds;
-        const fraction = (value, size) => Math.max(0, Math.min(1, value * zoom / size));
-        return pageSnapshot(tab, screenshot, {
-          selector: details.selector,
-          left: fraction(x, view.width), right: fraction(x + width, view.width),
-          top: fraction(y, view.height), bottom: fraction(y + height, view.height),
-        });
-      }
-      shellContents.send("browser:selection-opened", tab.id, {
-        kind: "element",
-        title: page.getTitle(),
-        pageUrl,
-        frameUrl: pageUrl,
-        element: details,
-        anchor: { x: point.x * zoom, y: point.y * zoom, height: 1 },
-        preview: screenshot && !screenshot.isEmpty() ? screenshot.toDataURL() : null,
+      // The picker reports CSS pixels while the image can be HiDPI.
+      // Clip to the visible guest and hand off fractions of the capture.
+      const view = tab.view.getBounds();
+      const { x, y, width, height } = details.bounds;
+      const fraction = (value, size) => Math.max(0, Math.min(1, value * zoom / size));
+      return pageSnapshot(tab, screenshot, {
+        selector: details.selector,
+        left: fraction(x, view.width), right: fraction(x + width, view.width),
+        top: fraction(y, view.height), bottom: fraction(y + height, view.height),
       });
     } finally {
       if (tab.picker === picker) cancelElementPick(tab);
@@ -548,16 +530,7 @@ app.whenReady().then(async () => {
       }
       if (params.selectionText.trim() && !params.isEditable) {
         if (items.length) items.push({ type: "separator" });
-        items.push(
-          { role: "copy" },
-          {
-            label: isZh ? "询问网页选区" : "Ask about page selection",
-            click: async () => {
-              const selection = await selectedText(tab, params.frame ?? page.mainFrame, { x: params.x, y: params.y, height: 1 });
-              if (selection && !shellContents.isDestroyed()) shellContents.send("browser:selection-opened", tab.id, selection);
-            },
-          },
-        );
+        items.push({ role: "copy" });
       }
       if (!items.length) return;
       Menu.buildFromTemplate(items).popup({ window });
@@ -748,16 +721,9 @@ app.whenReady().then(async () => {
     const current = () => tabs.get(tabId) === tab && tab.active && !tab.destroyed && !page.isDestroyed()
       && view.getVisible() && !page.isLoadingMainFrame() && page.getURL() === url && tab.picker === null;
     if (!allowedPage(url) || !current()) return null;
-    if (pickElement === true) return (await pickBrowserElement(tab, true)) ?? null;
+    if (pickElement === true) return (await pickBrowserElementForMarkup(tab)) ?? null;
     const image = await page.capturePage();
     return current() ? pageSnapshot(tab, image) : null;
-  });
-
-  ipcMain.handle("browser:selection", (event, tabId) => {
-    if (!fromWorkbench(event)) throw new Error("Unknown browser selection sender");
-    const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
-    if (!tab) return null;
-    return selectedText(tab, tab.page.focusedFrame ?? tab.page.mainFrame);
   });
 
   ipcMain.on("browser:theme", (event, mode) => {
@@ -851,14 +817,10 @@ app.whenReady().then(async () => {
       if (tab && !tab.page.isDestroyed()) stopFind(tab);
       return tabState(tab);
     }
-    if (action === "pick-element" || action === "cancel-element-pick") {
+    if (action === "cancel-element-pick") {
       const tab = tabs.get(tabId);
       if (tab && !tab.page.isDestroyed()) {
-        if (action === "pick-element") {
-          void pickBrowserElement(tab).catch(console.error);
-        } else {
-          cancelElementPick(tab);
-        }
+        cancelElementPick(tab);
       }
       return tabState(tab);
     }
@@ -1032,7 +994,6 @@ app.whenReady().then(async () => {
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
     ipcMain.removeHandler("browser:snapshot");
-    ipcMain.removeHandler("browser:selection");
     ipcMain.removeHandler("browser:profiles");
     ipcMain.removeHandler("browser:downloads");
     ipcMain.removeHandler("desktop:open-external-link");

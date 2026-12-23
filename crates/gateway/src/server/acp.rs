@@ -26,7 +26,6 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/harnesses/{id}/probe", post(probe_harness))
         .route("/acp/sessions", get(list_sessions).post(create_session))
-        .route("/acp/sessions/selection", post(create_selection_session))
         .route(
             "/acp/sessions/{id}",
             get(get_session)
@@ -35,6 +34,11 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
+        .route("/acp/sessions/{id}/distill", post(distill_session))
+        .route(
+            "/acp/sessions/{id}/distillations",
+            get(list_session_distillations),
+        )
         .route("/acp/sessions/{id}/btw", post(answer_side_question))
         .route("/acp/sessions/{id}/handoff", post(handoff_session))
         .route(
@@ -70,10 +74,6 @@ pub(super) fn routes() -> Router<GatewayState> {
             post(steer_queued_prompt),
         )
         .route("/acp/sessions/{id}/cancel", post(cancel_turn))
-        .route(
-            "/acp/sessions/{id}/turns/{turn_id}/cancel",
-            post(cancel_selection_turn),
-        )
         .route("/acp/sessions/{id}/stop", post(stop_session))
         .route(
             "/acp/sessions/{id}/permissions/{request_id}",
@@ -98,6 +98,12 @@ pub(super) fn routes() -> Router<GatewayState> {
 pub(crate) struct RegistryQuery {
     #[serde(default)]
     pub refresh: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ListSessionsQuery {
+    #[serde(default)]
+    pub include_archived: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -473,12 +479,18 @@ pub(crate) async fn probe_draft(
     get,
     path = "/api/v1/acp/sessions",
     tag = "acp",
+    params(("include_archived" = Option<bool>, Query, description = "Also return archived sessions")),
     responses((status = 200, body = Vec<acp::SessionSummary>))
 )]
 pub(crate) async fn list_sessions(
     State(state): State<GatewayState>,
+    Query(query): Query<ListSessionsQuery>,
 ) -> GatewayResult<Json<Vec<acp::SessionSummary>>> {
-    let sessions = state.acp.list_sessions().await.map_err(map_err)?;
+    let sessions = state
+        .acp
+        .list_sessions_filtered(query.include_archived)
+        .await
+        .map_err(map_err)?;
     Ok(Json(sessions))
 }
 
@@ -532,6 +544,12 @@ pub(crate) async fn create_session(
                 .acp
                 .create_citation_verification_session(req.session)
                 .await
+        }
+        Some(acp::ResearchTask::ExperienceDistillation) => {
+            return Err(map_err(acp::AcpError::InvalidConfig(
+                "Use POST /api/v1/acp/sessions/{id}/distill to start experience distillation"
+                    .into(),
+            )));
         }
         None => {
             let mode = acp::McpAccessMode::parse(&state.mcp.config_snapshot().access_mode);
@@ -657,6 +675,51 @@ pub(crate) async fn fork_session(
 
 #[utoipa::path(
     post,
+    path = "/api/v1/acp/sessions/{id}/distill",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP Session ID")),
+    request_body = acp::DistillSessionRequest,
+    responses(
+        (status = 202, body = acp::WikiDistillationRecord),
+        (status = 400, description = "Session cannot be distilled or has no finished response"),
+        (status = 404, description = "ACP session not found"),
+        (status = 409, description = "Distillation is already running for this session")
+    )
+)]
+pub(crate) async fn distill_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    req: Option<Json<acp::DistillSessionRequest>>,
+) -> GatewayResult<(StatusCode, Json<acp::WikiDistillationRecord>)> {
+    let force = req.map(|Json(body)| body.force).unwrap_or(false);
+    let record = state
+        .acp
+        .trigger_distillation(&id, acp::DistillationTriggerKind::Manual, force)
+        .await
+        .map_err(map_err)?;
+    Ok((StatusCode::ACCEPTED, Json(record)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions/{id}/distillations",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP Session ID")),
+    responses(
+        (status = 200, body = Vec<acp::WikiDistillationRecord>),
+        (status = 404, description = "ACP session not found")
+    )
+)]
+pub(crate) async fn list_session_distillations(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<Vec<acp::WikiDistillationRecord>>> {
+    let records = state.acp.list_distillations(&id).await.map_err(map_err)?;
+    Ok(Json(records))
+}
+
+#[utoipa::path(
+    post,
     path = "/api/v1/acp/sessions/{id}/handoff",
     tag = "acp",
     params(("id" = String, Path, description = "ACP Session ID")),
@@ -730,33 +793,14 @@ pub(crate) async fn send_prompt(
     Path(id): Path<String>,
     Json(req): Json<acp::PromptRequest>,
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
-    let result = match (req.selection, req.scheduled_at) {
-        (Some(_), Some(_)) => {
-            return Err(map_err(acp::AcpError::InvalidConfig(
-                "selection prompts cannot be scheduled".into(),
-            )));
-        }
-        (Some(selection), None) => {
-            // A dropped HTTP connection must not abort a turn between
-            // reservation, recording the prompt and starting the harness.
-            tokio::spawn(async move {
-                state
-                    .acp
-                    .send_selection_prompt(&id, req.text, req.attachments, selection)
-                    .await
-            })
-            .await
-            .map_err(|error| {
-                GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
-            })?
-        }
-        (None, Some(at)) => {
+    let result = match req.scheduled_at {
+        Some(at) => {
             state
                 .acp
                 .schedule_prompt(&id, req.text, req.attachments, at)
                 .await
         }
-        (None, None) => {
+        None => {
             state
                 .acp
                 .send_prompt_enqueued_with(&id, req.text, req.attachments)
@@ -768,61 +812,6 @@ pub(crate) async fn send_prompt(
         StatusCode::ACCEPTED,
         Json(PromptAcceptedResponse { turn_id, queued }),
     ))
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct CreateAcpSelectionSessionRequest {
-    #[serde(flatten)]
-    selection: acp::CreateSelectionSessionRequest,
-    #[serde(flatten)]
-    extra: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/acp/sessions/selection",
-    tag = "acp",
-    request_body = acp::CreateSelectionSessionRequest,
-    responses(
-        (status = 201, body = acp::SessionDetail),
-        (status = 400, description = "Research tasks require a standard ACP session")
-    )
-)]
-pub(crate) async fn create_selection_session(
-    State(state): State<GatewayState>,
-    Json(req): Json<CreateAcpSelectionSessionRequest>,
-) -> GatewayResult<(StatusCode, Json<acp::SessionDetail>)> {
-    if req.extra.contains_key("research_task") {
-        return Err(map_err(acp::AcpError::InvalidConfig(
-            "Use /api/v1/acp/sessions for research tasks".into(),
-        )));
-    }
-    let detail = state
-        .acp
-        .create_selection_session(req.selection)
-        .await
-        .map_err(map_err)?;
-    Ok((StatusCode::CREATED, Json(detail)))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/acp/sessions/{id}/turns/{turn_id}/cancel",
-    tag = "acp",
-    params(("id" = String, Path), ("turn_id" = String, Path)),
-    responses((status = 204, description = "Cancellation signaled"), (status = 409, description = "Turn is no longer active"))
-)]
-pub(crate) async fn cancel_selection_turn(
-    State(state): State<GatewayState>,
-    Path((id, turn_id)): Path<(String, String)>,
-) -> GatewayResult<StatusCode> {
-    if state.acp.cancel_turn_if_current(&id, &turn_id).await {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(map_err(acp::AcpError::Conflict(
-            "the requested ACP turn is no longer active".into(),
-        )))
-    }
 }
 
 #[utoipa::path(

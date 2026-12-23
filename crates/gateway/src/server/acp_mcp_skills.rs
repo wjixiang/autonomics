@@ -45,6 +45,11 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(list_mcp_servers).post(add_mcp_servers),
         )
         .route("/acp/mcp/servers/import-paste", post(import_mcp_paste))
+        .route("/acp/mcp/install-via-acp", post(install_mcp_via_acp))
+        .route(
+            "/acp/mcp/install-sessions/{id}",
+            get(get_mcp_install_status),
+        )
         .route("/acp/mcp/servers/discovered", get(list_discovered_mcp))
         .route(
             "/acp/mcp/servers/import-discovered",
@@ -283,6 +288,48 @@ async fn import_mcp_paste(
         .map_err(map_err)?;
     state.acp.emit_mcp_servers_changed();
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/mcp/install-via-acp",
+    tag = "acp",
+    request_body = acp::McpInstallRequest,
+    responses(
+        (status = 201, description = "Started interactive ACP session to install MCP server(s) into Autonomics", body = acp::McpInstallStarted),
+        (status = 400, description = "Invalid prompt, preferred server name, or disabled harness"),
+        (status = 404, description = "Harness not found")
+    )
+)]
+pub(crate) async fn install_mcp_via_acp(
+    State(state): State<GatewayState>,
+    Json(req): Json<acp::McpInstallRequest>,
+) -> GatewayResult<(StatusCode, Json<acp::McpInstallStarted>)> {
+    let builtin_host_mcp_enabled = state.mcp.config_snapshot().enable_host_mcp_write;
+    let started = state
+        .acp
+        .start_mcp_install_session(req, builtin_host_mcp_enabled)
+        .await
+        .map_err(map_err)?;
+    Ok((StatusCode::CREATED, Json(started)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/mcp/install-sessions/{id}",
+    tag = "acp",
+    params(("id" = String, Path, description = "MCP-install ACP session ID")),
+    responses(
+        (status = 200, description = "Servers added to HostMcp and unmanaged discovered configs since session start", body = acp::McpInstallStatus),
+        (status = 404, description = "Session not found or not an MCP installation session")
+    )
+)]
+pub(crate) async fn get_mcp_install_status(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<acp::McpInstallStatus>> {
+    let status = state.acp.mcp_install_status(&id).await.map_err(map_err)?;
+    Ok(Json(status))
 }
 
 async fn list_discovered_mcp(State(state): State<GatewayState>) -> Json<Vec<DiscoveredMcpServer>> {

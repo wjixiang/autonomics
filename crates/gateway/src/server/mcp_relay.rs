@@ -68,13 +68,26 @@ impl BuiltinMcp for BuiltinResearchMcp {
             }
             None => EffectiveMcpPolicy::for_session(acp::McpAccessMode::ReadOnly, &cfg),
         };
-        let wiki_turn = if request["method"] == "tools/call"
-            && request["params"]["name"] == "wiki_get"
+        let tool_name = (request["method"] == "tools/call")
+            .then(|| request["params"]["name"].as_str())
+            .flatten();
+        let wiki_turn = if tool_name == Some("wiki_get")
             && let Some(sid) = session_id
         {
             self.acp.wiki_recommendation_turn(sid).await
         } else {
             None
+        };
+        let distillation_write_action = match tool_name {
+            Some("wiki_create") => Some("created"),
+            Some("wiki_edit" | "wiki_patch" | "wiki_update" | "wiki_write_cell") => Some("updated"),
+            _ => None,
+        };
+        let observe_distillation = match (distillation_write_action, session_id) {
+            (Some(action), Some(sid)) if self.acp.is_distillation_session(sid).await => {
+                Some((sid, action))
+            }
+            _ => None,
         };
         let response = self
             .mcp
@@ -89,6 +102,36 @@ impl BuiltinMcp for BuiltinResearchMcp {
                 .and_then(|id| uuid::Uuid::parse_str(id).ok())
         {
             self.acp.confirm_wiki_read(sid, &turn, id).await;
+        }
+        if let (Some((sid, action)), Some(response)) = (observe_distillation, response.as_ref())
+            && response["result"]["isError"] == false
+            && let Some(text) = response["result"]["content"][0]["text"].as_str()
+            && let Ok(payload) = serde_json::from_str::<Value>(text)
+        {
+            let entry_id = payload["id"]
+                .as_str()
+                .or_else(|| payload["entry_id"].as_str())
+                .or_else(|| request["params"]["arguments"]["id"].as_str())
+                .or_else(|| request["params"]["arguments"]["entry_id"].as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let title = payload["title"]
+                .as_str()
+                .or_else(|| request["params"]["arguments"]["title"].as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !entry_id.is_empty() || !title.is_empty() {
+                self.acp.record_distillation_wiki_write(
+                    sid,
+                    acp::DistilledWikiEntry {
+                        id: entry_id,
+                        title,
+                        action: action.to_string(),
+                    },
+                );
+            }
         }
         response
     }

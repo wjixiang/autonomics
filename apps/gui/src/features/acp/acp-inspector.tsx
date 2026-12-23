@@ -3,7 +3,7 @@
 // right session-settings sidebar, built from the same agent components.
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Server, Square, Terminal } from "lucide-react";
+import { Archive, ArchiveRestore, BookOpen, GitFork, RefreshCw, Server, Square, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentPlan, InspectorHeading, InspectorViewToggles } from "@/features/agent";
+import { openWikiEntry } from "@/features/wiki";
 import {
+  archiveAcpSession,
   fetchAcpSessionMcp,
   restartAcpSession,
   setAcpConfigOption,
@@ -24,7 +26,15 @@ import {
   updateAcpSession,
 } from "./acp-api";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
-import { loadAcpSessionDetail, recordAcpSessionError, useAcpState } from "./acp-store";
+import {
+  applyAcpEvent,
+  loadAcpSessionDetail,
+  loadAcpSessionDistillations,
+  openAcpSessionTab,
+  recordAcpSessionError,
+  refreshAcpOverview,
+  useAcpState,
+} from "./acp-store";
 import { AcpRemoteTargets } from "./acp-remote-targets";
 import { AcpWorkspacePanel } from "./acp-workspace-panel";
 import { useAcpWorkspaces } from "./acp-workspace-store";
@@ -181,6 +191,7 @@ export function AcpInspector(props: {
     : undefined;
   const runtime = useWorkbenchRuntime();
   const detail = sessionId ? acp.details[sessionId] : undefined;
+  const distillations = sessionId ? (acp.distillations[sessionId] ?? []) : [];
   const [busy, setBusy] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [mcpView, setMcpView] = useState<SessionMcpView | null>(null);
@@ -190,6 +201,11 @@ export function AcpInspector(props: {
   useEffect(() => {
     if (sessionId && !hasDetail) void loadAcpSessionDetail(sessionId);
   }, [sessionId, hasDetail]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    void loadAcpSessionDistillations(sessionId);
+  }, [sessionId, acp.distillationsRevision]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -390,6 +406,26 @@ export function AcpInspector(props: {
                 ]}
               />
               )}
+              {detail.research_task !== "experience_distillation" &&
+                detail.research_task !== "verify_citations" && (
+                  <SettingRow label={t("inspector.autoDistill")}>
+                    <Switch
+                      size="sm"
+                      aria-label={t("inspector.autoDistill")}
+                      data-testid="acp-session-distill-opt-out"
+                      checked={!detail.distillation_opt_out}
+                      disabled={busy}
+                      onCheckedChange={(checked) =>
+                        void run(async () => {
+                          const updated = await updateAcpSession(detail.id, {
+                            distillation_opt_out: !Boolean(checked),
+                          });
+                          applyAcpEvent({ kind: "session_updated", session: updated });
+                        })
+                      }
+                    />
+                  </SettingRow>
+                )}
             </CardContent>
           </Card>
         </section>
@@ -470,6 +506,22 @@ export function AcpInspector(props: {
                   <Terminal />{t("session.diagnostics")}
                   {detail.stderr.length > 0 && <span className="tabular-nums text-muted-foreground">{detail.stderr.length}</span>}
                 </Button>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={busy}
+                  data-testid="acp-session-archive"
+                  onClick={() =>
+                    void run(async () => {
+                      const updated = await archiveAcpSession(detail.id, !detail.archived);
+                      applyAcpEvent({ kind: "session_updated", session: updated });
+                      void refreshAcpOverview({ silent: true });
+                    })
+                  }
+                >
+                  {detail.archived ? <ArchiveRestore /> : <Archive />}
+                  {detail.archived ? t("session.unarchive") : t("session.archive")}
+                </Button>
                 {detail.live && (
                   <Button size="xs" variant="secondary" disabled={busy} onClick={() => void run(() => stopAcpSession(detail.id))}>
                     <Square />{t("session.stop")}
@@ -479,6 +531,67 @@ export function AcpInspector(props: {
             </CardContent>
           </Card>
         </section>
+
+        {distillations.length > 0 && (
+          <section data-testid="acp-session-distillations">
+            <InspectorHeading>{t("inspector.distillations")}</InspectorHeading>
+            <Card size="sm" className="gap-0 py-0">
+              <CardContent className="space-y-2 p-2.5 text-xs">
+                {distillations.slice(0, 5).map((item) => (
+                  <div
+                    key={item.id}
+                    data-distillation-record={item.id}
+                    className="space-y-1 border-b border-border/50 pb-2 last:border-b-0 last:pb-0"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <Badge
+                        variant={item.status === "failed" ? "destructive" : "outline"}
+                        className="px-1 py-0 text-[9px]"
+                      >
+                        {t(`agent:distillation.status.${item.status}`)}
+                      </Badge>
+                      {item.fork_session_id && (
+                        <button
+                          type="button"
+                          onClick={() => openAcpSessionTab(item.fork_session_id!)}
+                          className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline"
+                        >
+                          <GitFork className="size-2.5" />
+                          {t("agent:distillation.openFork")}
+                        </button>
+                      )}
+                    </div>
+                    {item.summary && (
+                      <p className="line-clamp-2 text-[11px] text-muted-foreground">
+                        {item.summary}
+                      </p>
+                    )}
+                    {item.error && (
+                      <p className="line-clamp-2 text-[11px] text-destructive">{item.error}</p>
+                    )}
+                    {item.wiki_entries.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {item.wiki_entries.map((entry) =>
+                          entry.id ? (
+                            <button
+                              key={`${entry.id}:${entry.action}`}
+                              type="button"
+                              onClick={() => openWikiEntry(entry.id, { title: entry.title })}
+                              className="inline-flex max-w-full items-center gap-1 rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-accent"
+                            >
+                              <BookOpen className="size-2.5 shrink-0 text-primary" />
+                              <span className="truncate">{entry.title || entry.id}</span>
+                            </button>
+                          ) : null,
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </section>
+        )}
       </ScrollArea>
       <DiagnosticsDialog detail={detail} open={diagOpen} onOpenChange={setDiagOpen} />
     </>

@@ -19,16 +19,10 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
     return () => ipcRenderer.removeListener("browser:open-find", receive);
   },
   snapshot: (tabId, pickElement) => ipcRenderer.invoke("browser:snapshot", tabId, pickElement),
-  selection: (tabId) => ipcRenderer.invoke("browser:selection", tabId),
   onOpen: (listener) => {
     const receive = (_event, request) => listener(request);
     ipcRenderer.on("browser:open", receive);
     return () => ipcRenderer.removeListener("browser:open", receive);
-  },
-  onSelectionOpened: (listener) => {
-    const receive = (_event, tabId, selection) => listener(tabId, selection);
-    ipcRenderer.on("browser:selection-opened", receive);
-    return () => ipcRenderer.removeListener("browser:selection-opened", receive);
   },
   subscribe: (listener) => {
     const receive = (_event, tabId, state) => listener(tabId, state);

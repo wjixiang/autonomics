@@ -28,7 +28,20 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
-import { AcpSkillBrowser, AcpSessionTabIcon, AcpSessionView, AcpSettingsSidebar, AcpSidebar, openAcpHarnessesTab, registerAcpOpeners } from "@/features/acp";
+import {
+  AcpSidebar,
+  AcpSkillBrowser,
+  AcpSessionTabIcon,
+  AcpSessionView,
+  AcpSettingsSidebar,
+  AcpWorkspacePanel,
+  NewAcpSessionDialog,
+  NewAcpWorktreeDialog,
+  openAcpHarnessesTab,
+  registerAcpOpeners,
+  useAcpWorkspaces,
+  type AcpWorkspace,
+} from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
@@ -128,6 +141,9 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
 // ACP workspace & session tabs
 // ---------------------------------------------------------------------------
 
+// The ACP tab's main area: one workspace's settings, laid out like the
+// Settings screen. The left sidebar only navigates; picking a workspace there
+// (or from the palette) selects what this area shows.
 function AcpWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -135,9 +151,20 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
   const focusWorkspaceId =
     typeof editor.params.workspaceId === "string" ? editor.params.workspaceId : null;
   const focusWorkspaceNonce = Number(editor.params.focusNonce ?? 0) || 0;
+  // The selection lives in the editor state, so it survives tab switches.
+  const selectedWorkspaceId = (editor.state as { workspaceId?: string } | null)?.workspaceId ?? null;
+  const selectWorkspace = useCallback(
+    (workspaceId: string) => patchEditorState(editor.id, { workspaceId }),
+    [editor.id],
+  );
   useEffect(() => {
-    if (focusWorkspaceNonce > 0) setSidebarOpen(true);
-  }, [focusWorkspaceNonce]);
+    if (focusWorkspaceNonce > 0) {
+      setSidebarOpen(true);
+      if (focusWorkspaceId) selectWorkspace(focusWorkspaceId);
+    }
+  }, [focusWorkspaceId, focusWorkspaceNonce, selectWorkspace]);
+  const workspaces = useAcpWorkspaces().workspaces ?? [];
+  const workspace = workspaces.find((item) => item.id === selectedWorkspaceId);
   return (
     <ContainerSidebarLayout
       open={sidebarOpen}
@@ -148,8 +175,8 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
       openInitiallyAsDrawer
       sidebar={
         <AcpSidebar
-          focusWorkspaceId={focusWorkspaceId}
-          focusWorkspaceNonce={focusWorkspaceNonce}
+          selectedWorkspaceId={selectedWorkspaceId}
+          onSelectWorkspace={selectWorkspace}
         />
       }
     >
@@ -164,20 +191,59 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
           <PanelLeft />
         </Button>
         <Terminal className="size-4 text-muted-foreground" />
-        <span className="text-xs font-medium">{t("workbench:views.acp")}</span>
+        <span className="min-w-0 truncate text-xs font-medium">
+          {workspace ? workspace.name : t("workbench:views.acp")}
+        </span>
         <span className="flex-1" />
         <Button size="sm" variant="outline" onClick={openAcpHarnessesTab}>
           <SlidersHorizontal className="size-3.5" />
           {t("acp:sidebar.manageHarnesses")}
         </Button>
       </div>
-      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-        <div className="max-w-sm space-y-2">
-          <p className="text-sm font-medium">{t("acp:sidebar.title")}</p>
-          <p className="text-xs text-muted-foreground">{t("acp:sidebar.noSessionsDesc")}</p>
+      {workspace ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-[900px] flex-col px-4 py-6 sm:px-8">
+            <AcpWorkspacePage key={workspace.id} workspace={workspace} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+          <div className="max-w-sm space-y-2">
+            <p className="text-sm font-medium">{t("acp:sidebar.title")}</p>
+            <p className="text-xs text-muted-foreground">{t("acp:workspace.selectPrompt")}</p>
+            <p className="text-xs text-muted-foreground">{t("acp:sidebar.noSessionsDesc")}</p>
+          </div>
+        </div>
+      )}
     </ContainerSidebarLayout>
+  );
+}
+
+/** The workspace's settings plus the dialogs its actions open. */
+function AcpWorkspacePage({ workspace }: { workspace: AcpWorkspace }) {
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [worktreeParent, setWorktreeParent] = useState<AcpWorkspace | null>(null);
+  const filesRevision = useAcpWorkspaces().filesRevision[workspace.id] ?? 0;
+  return (
+    <>
+      <AcpWorkspacePanel
+        layout="page"
+        workspace={workspace}
+        reloadKey={filesRevision}
+        onNewSession={() => setNewSessionOpen(true)}
+        onNewWorktree={() => setWorktreeParent(workspace)}
+      />
+      <NewAcpSessionDialog
+        open={newSessionOpen}
+        onOpenChange={setNewSessionOpen}
+        initialWorkspaceId={workspace.id}
+      />
+      <NewAcpWorktreeDialog
+        open={worktreeParent !== null}
+        parent={worktreeParent}
+        onOpenChange={(open) => { if (!open) setWorktreeParent(null); }}
+      />
+    </>
   );
 }
 

@@ -84,6 +84,16 @@ export type ChatItem = {
   /** Per-turn ARE suggestions. Only a confirmed file read receives the read status. */
   wikiRecommendations?: { id: string; title: string; status: "recommended" | "read" | "unconfirmed" }[];
   skillRecommendations?: { name: string; status: "recommended" | "read" | "unconfirmed" }[];
+  /** Status card for a background/manual Wiki experience distillation fork. */
+  wikiDistillation?: {
+    id: string;
+    triggerKind: "idle" | "manual";
+    status: "running" | "completed" | "skipped" | "failed";
+    forkSessionId?: string | null;
+    entries: { id: string; title: string; action: string }[];
+    summary?: string | null;
+    error?: string | null;
+  };
   kind?: "thinking" | "tool_call" | "tool_result";
   /** Human-readable title for a `tool_call` row; the text's leading `name:`
    *  still drives tool classification and summaries. */
@@ -104,7 +114,6 @@ export type ChatItem = {
   sourceSeq?: number;
   /** ACP turn id backing this row. */
   turnId?: string;
-  selectionIntent?: "ask" | "rewrite";
   /** True when this assistant response is the finished last reply of its turn and can be forked. */
   forkable?: boolean;
   /** Present on the divider row where the chat switched from one harness to

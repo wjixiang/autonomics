@@ -13,8 +13,8 @@ import i18n from "@/i18n";
 import { wikiTitleHref } from "@/lib/wiki-reference";
 import { toast } from "sonner";
 import {
-  clearSelectionAssistant, openSelectionAssistant, publishSelectionAssistant, renderedTextOffset,
-  selectionRangeAnchor, useContextBasket, type ContextResource, type SelectionAssistantSource,
+  clearSelectionCapture, publishSelectionCapture, renderedTextOffset,
+  useContextBasket, type ContextResource,
 } from "@/features/context";
 import type { WikiEntry } from "./wiki-types";
 
@@ -93,7 +93,6 @@ export function attachSelectionSend(
   basket: ReturnType<typeof useContextBasket>,
 ): () => void {
   // Keep the actions outside the selectable body so they can use its snapshot.
-  container.dataset.selectionAssistantNative = "";
   const popup = document.createElement("div");
   popup.className = "wiki-selection-send";
   popup.setAttribute("role", "toolbar");
@@ -104,38 +103,27 @@ export function attachSelectionSend(
   button.className = "wiki-selection-send-action";
   button.textContent = i18n.t("context:tray.add");
   button.title = button.textContent;
-  const ask = document.createElement("button");
-  ask.type = "button";
-  ask.className = "wiki-selection-send-action";
-  ask.dataset.selectionAssistantTrigger = "";
-  ask.textContent = i18n.t("context:assistant.ask");
-  ask.addEventListener("mousedown", event => event.preventDefault());
-  popup.append(button, ask);
+  popup.append(button);
   document.body.append(popup);
 
   let passage: Passage | null = null;
-  let assistant: SelectionAssistantSource | null = null;
   let pointerDown = false;
   let frame = 0;
 
   const hide = () => {
     cancelAnimationFrame(frame);
     passage = null;
-    assistant = null;
-    clearSelectionAssistant(container);
+    clearSelectionCapture(container);
     popup.hidden = true;
   };
   const show = () => {
     const next = readSelection(container);
     if (!next) { hide(); return; }
     passage = next;
-    assistant = {
+    publishSelectionCapture({
       owner: container,
-      hasToolbar: true,
       resource: toResource(next, next.text),
-      anchor: () => selectionRangeAnchor(next.range),
-    };
-    publishSelectionAssistant(assistant);
+    });
     // Measure before placing: the button's width decides the clamping.
     popup.hidden = false;
     const { left, bottom, right } = next.rect;
@@ -180,13 +168,6 @@ export function attachSelectionSend(
     hide();
   };
   button.addEventListener("click", send);
-  ask.addEventListener("click", () => {
-    const source = assistant;
-    if (source) {
-      hide();
-      openSelectionAssistant(source);
-    }
-  });
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return;
@@ -196,7 +177,7 @@ export function attachSelectionSend(
   const onPointerUp = (event: PointerEvent) => {
     if (event.button !== 0) return;
     pointerDown = false;
-    if (event.target instanceof Element && event.target.closest("[data-selection-assistant], .wiki-selection-send")) return;
+    if (event.target instanceof Element && event.target.closest(".wiki-selection-send")) return;
     refresh();
   };
   const onScroll = (event: Event) => {
@@ -215,8 +196,7 @@ export function attachSelectionSend(
   window.addEventListener("resize", hide);
   window.addEventListener("scroll", onScroll, true);
   return () => {
-    delete container.dataset.selectionAssistantNative;
-    clearSelectionAssistant(container);
+    clearSelectionCapture(container);
     cancelAnimationFrame(frame);
     container.removeEventListener("pointerdown", onPointerDown);
     document.removeEventListener("pointerup", onPointerUp);

@@ -592,7 +592,6 @@ try {
   await firstSourceFile.waitFor({ state: 'detached' });
 
   // 3. The managed workspace: outputs are highlighted, the manifest and inputs are locked.
-  await page.locator('[data-acp-sidebar-tab="overview"]').waitFor();
   await backToList();
   await tree.locator('[data-acp-workspace-open="ws-1"]').click();
   const panel = page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');

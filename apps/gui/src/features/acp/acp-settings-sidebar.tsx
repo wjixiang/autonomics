@@ -1,23 +1,25 @@
 // Right-hand sidebar of the ACP session tab. Session settings, the workspace
-// file browser and Git changes live in separate icon tabs; the left sidebar
+// file browser, Git changes and session skill history live in separate icon tabs; the left sidebar
 // stays navigation-only (workspace tree + session list).
-import { useContext, useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderTree, GitBranch, SlidersHorizontal } from "lucide-react";
+import { FolderTree, GitBranch, Puzzle, SlidersHorizontal } from "lucide-react";
 import { SidebarHostActiveContext, useContainerSidebar } from "@/components/ui/container-sidebar";
 import { cn } from "@/lib/utils";
 import { AcpInspector } from "./acp-inspector";
+import { AcpSessionSkillHistory } from "./acp-skill-history";
 import { useAcpState } from "./acp-store";
 import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 import { AcpWorkspaceGit } from "./acp-workspace-git";
 import { AcpWorkspacePanel } from "./acp-workspace-panel";
 
-type SettingsTab = "settings" | "files" | "git";
+type SettingsTab = "settings" | "skills" | "files" | "git";
 
 const SETTINGS_TABS = [
   { id: "settings", labelKey: "rightSidebar.tabs.settings", icon: SlidersHorizontal },
   { id: "files", labelKey: "rightSidebar.tabs.files", icon: FolderTree },
   { id: "git", labelKey: "rightSidebar.tabs.git", icon: GitBranch },
+  { id: "skills", labelKey: "rightSidebar.tabs.skills", icon: Puzzle },
 ] as const;
 
 export function AcpSettingsSidebar({ sessionId, sourceEditorId }: { sessionId: string; sourceEditorId?: string }) {
@@ -28,7 +30,16 @@ export function AcpSettingsSidebar({ sessionId, sourceEditorId }: { sessionId: s
   const workspaceState = useAcpWorkspaces();
   const [selected, setSelected] = useState<SettingsTab>("files");
   const panelId = `acp-settings-${useId().replaceAll(":", "")}`;
+  // The panel reloads when a recommendation or observation lands, like the
+  // former header button, which only appeared once such an event existed.
   const detail = acp.details[sessionId];
+  const latestSkillEvent = useMemo(() => {
+    for (let i = (detail?.events.length ?? 0) - 1; i >= 0; i--) {
+      const event = detail?.events[i];
+      if (event?.kind === "skill_recommendations" || event?.kind === "skill_observation") return event.seq;
+    }
+    return undefined;
+  }, [detail?.events]);
   const workspace = detail?.workspace_id
     ? (workspaceState.workspaces ?? []).find((item) => item.id === detail.workspace_id)
     : undefined;
@@ -98,6 +109,16 @@ export function AcpSettingsSidebar({ sessionId, sourceEditorId }: { sessionId: s
         className={cn("min-h-0 flex-1 flex-col overflow-hidden", activeTab === "settings" ? "flex" : "hidden")}
       >
         <AcpInspector sessionId={sessionId} workspacePanelSection="settings" />
+      </div>
+
+      <div
+        id={`${panelId}-panel-skills`}
+        role="tabpanel"
+        aria-labelledby={`${panelId}-tab-skills`}
+        hidden={activeTab !== "skills"}
+        className={cn("min-h-0 flex-1 flex-col overflow-y-auto", activeTab === "skills" ? "flex" : "hidden")}
+      >
+        <AcpSessionSkillHistory key={sessionId} sessionId={sessionId} latestEvent={latestSkillEvent} />
       </div>
 
       <div

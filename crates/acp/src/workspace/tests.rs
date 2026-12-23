@@ -70,8 +70,6 @@ async fn stored_session(
     let now = 1;
     storage
         .insert_session(&StoredSessionRow {
-            selection_only: false,
-            selection_read_tools: false,
             citation_verification: false,
             id: id.to_owned(),
             harness_id: "h".into(),
@@ -105,6 +103,9 @@ async fn stored_session(
             fork_context_pending: false,
             rewind_context_pending: false,
             handoff: None,
+            archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
             created_at: now,
             updated_at: now,
         })
@@ -1179,4 +1180,237 @@ fn update_input_distinguishes_missing_null_and_value() {
     let set: UpdateWorkspaceInput =
         serde_json::from_value(serde_json::json!({ "target_location_id": "hpc-a" })).unwrap();
     assert_eq!(set.target_location_id, Some(Some("hpc-a".into())));
+}
+
+#[tokio::test]
+async fn startup_backfill_runs_once_and_does_not_resurrect_deleted_workspaces() {
+    let fx = Fixture::new().await;
+    let repo_a = fx.host_dir("repo-a");
+    let repo_b = fx.host_dir("repo-b");
+    stored_session(
+        &fx.storage,
+        "s-a",
+        &repo_a.display().to_string(),
+        &[],
+        &[],
+        None,
+    )
+    .await;
+    stored_session(
+        &fx.storage,
+        "s-b",
+        &repo_b.display().to_string(),
+        &[],
+        &[],
+        None,
+    )
+    .await;
+
+    // First startup on a legacy database with no workspaces backfills once.
+    assert_eq!(fx.service.backfill_sessions_once().await.unwrap(), 2);
+    let all = fx.service.list(true).await.unwrap();
+    assert_eq!(all.len(), 2);
+
+    // Deleting one workspace detaches its sessions, and restarting does not recreate it.
+    let ws_a = all.iter().find(|ws| ws.name == "repo-a").unwrap().clone();
+    let ws_b = all.iter().find(|ws| ws.name == "repo-b").unwrap().clone();
+    fx.service
+        .delete(&ws_a.id, &Default::default(), &[])
+        .await
+        .unwrap();
+    assert_eq!(fx.service.backfill_sessions_once().await.unwrap(), 0);
+    let remaining = fx.service.list(true).await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, ws_b.id);
+    assert!(
+        fx.storage
+            .get_session("s-a")
+            .await
+            .unwrap()
+            .unwrap()
+            .workspace_id
+            .is_none()
+    );
+
+    // Even when every workspace is deleted, restarting still keeps the list empty.
+    fx.service
+        .delete(&ws_b.id, &Default::default(), &[])
+        .await
+        .unwrap();
+    assert_eq!(fx.service.backfill_sessions_once().await.unwrap(), 0);
+    assert!(fx.service.list(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn upgrade_backfill_skips_detached_sessions_when_workspaces_already_exist() {
+    let fx = Fixture::new().await;
+    let kept = fx.host_dir("kept");
+    let deleted = fx.host_dir("deleted");
+    let kept_ws = fx
+        .service
+        .create(&CreateWorkspaceInput {
+            name: "Kept".to_owned(),
+            kind: WorkspaceKind::Local,
+            root_path: Some(kept.display().to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    // Simulate a database upgraded before the marker existed, where a workspace
+    // was already deleted leaving detached sessions with `workspace_id = NULL`.
+    stored_session(
+        &fx.storage,
+        "s-detached",
+        &deleted.display().to_string(),
+        &[],
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(fx.service.backfill_sessions_once().await.unwrap(), 0);
+    let listed = fx.service.list(true).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, kept_ws.id);
+    assert!(
+        fx.storage
+            .get_session("s-detached")
+            .await
+            .unwrap()
+            .unwrap()
+            .workspace_id
+            .is_none()
+    );
+
+    // Deleting the last workspace afterwards also persists across restarts.
+    fx.service
+        .delete(&kept_ws.id, &Default::default(), &[])
+        .await
+        .unwrap();
+    assert_eq!(fx.service.backfill_sessions_once().await.unwrap(), 0);
+    assert!(fx.service.list(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn deleted_workspace_stays_deleted_across_manager_restart() {
+    let state = tempfile::tempdir().unwrap();
+    let host = tempfile::tempdir().unwrap();
+    let db_path = state.path().join("acp.db");
+    let default_cwd = host.path().join("default");
+    std::fs::create_dir_all(&default_cwd).unwrap();
+
+    let (ws_id, session_id) = {
+        let storage = AcpStorage::open(&db_path).await.unwrap();
+        let harness = storage
+            .create_harness(&HarnessInput {
+                name: "H".to_owned(),
+                preset: None,
+                command: "true".to_owned(),
+                args: vec![],
+                env: Default::default(),
+                env_remove: vec![],
+                default_cwd: Some(default_cwd.display().to_string()),
+                auth_method: None,
+                permission_mode: PermissionMode::Ask,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let manager = crate::manager::AcpManager::with_state_dir(
+            storage,
+            default_cwd.clone(),
+            state.path().to_path_buf(),
+            None,
+        )
+        .await
+        .unwrap();
+        let ws = manager
+            .workspaces()
+            .create(&CreateWorkspaceInput {
+                name: "Ephemeral".to_owned(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let created = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: Some(ws.id.clone()),
+                harness_id: harness.id,
+                title: None,
+                cwd: None,
+                additional_dirs: vec![],
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            created.summary.workspace_id.as_deref(),
+            Some(ws.id.as_str())
+        );
+
+        manager
+            .delete_workspace(
+                &ws.id,
+                &DeleteWorkspaceOptions {
+                    delete_files: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(manager.workspaces().list(true).await.unwrap().is_empty());
+        (ws.id, created.summary.id)
+    };
+
+    // Reopen the database and construct a fresh manager (simulating daemon restart).
+    let storage = AcpStorage::open(&db_path).await.unwrap();
+    let restarted = crate::manager::AcpManager::with_state_dir(
+        storage,
+        default_cwd,
+        state.path().to_path_buf(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        restarted.workspaces().list(true).await.unwrap().is_empty(),
+        "deleted workspace `{ws_id}` was recreated on restart"
+    );
+    let session = restarted.get_session(&session_id).await.unwrap();
+    assert!(session.summary.workspace_id.is_none());
+}
+
+#[tokio::test]
+async fn deleting_managed_workspace_with_delete_files_tolerates_missing_directory() {
+    let fx = Fixture::new().await;
+    let ws = fx
+        .service
+        .create(&fx.managed_input("AlreadyGone"))
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&ws.root_path).unwrap();
+
+    fx.service
+        .delete(
+            &ws.id,
+            &DeleteWorkspaceOptions {
+                delete_files: true,
+                ..Default::default()
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(fx.service.list(true).await.unwrap().is_empty());
 }

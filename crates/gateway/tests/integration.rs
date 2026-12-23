@@ -168,7 +168,10 @@ async fn swagger_docs_expose_the_gateway_api() {
                 && !path.starts_with("/api/v1/agents/")
                 && !matches!(
                     path.as_str(),
-                    "/api/v1/profiles" | "/api/v1/agents" | "/api/v1/selection/rewrite"
+                    "/api/v1/profiles"
+                        | "/api/v1/agents"
+                        | "/api/v1/selection/rewrite"
+                        | "/api/v1/acp/sessions/selection"
                 )),
         "retired endpoints must not be advertised"
     );

@@ -64,6 +64,10 @@
   color: var(--primary-foreground);
 }
 
+.app-toaster [data-sonner-toast]:has(.toast-card-action) {
+  cursor: pointer;
+}
+
 .app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button][data-cancel] {
   background: var(--secondary);
   color: var(--secondary-foreground);

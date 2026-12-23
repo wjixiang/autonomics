@@ -30,10 +30,7 @@ export type ReaderWorkspaceOptions = {
   onViewportChange?: (viewport: PdfViewportState) => void;
   onCollectMarkup?: (resource: ContextResource) => boolean;
   onReference?: (selection: ReaderSelection) => void;
-  onSelectionAssist?: (owner: HTMLElement, anchor: () => DOMRect | null, selection: ReaderSelection) => {
-    open: () => void;
-    clear: () => void;
-  };
+  onSelectionCapture?: (owner: HTMLElement, selection: ReaderSelection | null) => void;
   /** Fires once when the reader is destroyed for any reason (own close
    *  button, superseded by another reader). Hosts that survive the destroy
    *  use it to react — the workbench editor closes its tab. */

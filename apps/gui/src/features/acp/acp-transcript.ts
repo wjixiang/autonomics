@@ -39,6 +39,7 @@ export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEven
   const toolIndex = new Map<string, number>();
   const compactionIndex = new Map<string, number>();
   const recommendationIndex = new Map<string, number>();
+  const distillationIndex = new Map<string, number>();
 
   for (const ev of events) {
     if (
@@ -62,6 +63,17 @@ export function compactTimeline(events: StoredSessionEvent[]): StoredSessionEven
         continue;
       }
       recommendationIndex.set(key, out.length);
+    }
+    if (ev.kind === "wiki_distillation") {
+      const id = ev.payload?.distillation_id;
+      if (typeof id === "string" && id.length > 0) {
+        const existingIdx = distillationIndex.get(id);
+        if (existingIdx !== undefined) {
+          out[existingIdx] = { ...out[existingIdx], payload: ev.payload };
+          continue;
+        }
+        distillationIndex.set(id, out.length);
+      }
     }
     if (ev.kind === "tool_call") {
       const id = ev.payload?.toolCallId;
@@ -364,13 +376,10 @@ export function acpMessages(
     };
   };
   const settledTurns = new Set<string>();
-  const selectionIntents = new Map<string, "ask" | "rewrite">();
   const lastAssistantSeqByTurn = new Map<string, number>();
   let latestPromptTurn: string | null | undefined;
   for (const ev of events) {
     if (ev.kind === "user_prompt") latestPromptTurn = ev.turn_id;
-    const intent = ev.kind === "user_prompt" ? ev.payload?.selection?.intent : undefined;
-    if (ev.turn_id && (intent === "ask" || intent === "rewrite")) selectionIntents.set(ev.turn_id, intent);
     if ((ev.kind === "turn_end" || ev.kind === "error") && ev.turn_id) {
       settledTurns.add(ev.turn_id);
     }
@@ -430,7 +439,7 @@ export function acpMessages(
       time: ev.created_at,
       fromHistory: true,
       sourceSeq: ev.seq,
-      ...(ev.turn_id ? { turnId: ev.turn_id, selectionIntent: selectionIntents.get(ev.turn_id) } : {}),
+      ...(ev.turn_id ? { turnId: ev.turn_id } : {}),
     };
     switch (ev.kind) {
       case "user_prompt": {
@@ -464,6 +473,49 @@ export function acpMessages(
           role: "user",
           text: (parsed?.text ?? raw) + serializeContext(resources),
           historyImagePaths,
+        });
+        break;
+      }
+      case "wiki_distillation": {
+        const id = typeof payload.distillation_id === "string" ? payload.distillation_id : String(ev.seq);
+        const statusRaw = typeof payload.status === "string" ? payload.status : "running";
+        const status =
+          statusRaw === "completed" || statusRaw === "skipped" || statusRaw === "failed"
+            ? statusRaw
+            : "running";
+        const triggerKind = payload.trigger_kind === "manual" ? "manual" : "idle";
+        const forkSessionId =
+          typeof payload.fork_session_id === "string" && payload.fork_session_id
+            ? payload.fork_session_id
+            : null;
+        const entries: NonNullable<ChatItem["wikiDistillation"]>["entries"] = [];
+        if (Array.isArray(payload.entries)) {
+          for (const raw of payload.entries) {
+            if (!isPlainObject(raw)) continue;
+            const entryId = typeof raw.id === "string" ? raw.id.trim() : "";
+            const title = typeof raw.title === "string" ? raw.title.trim() : "";
+            if (!entryId && !title) continue;
+            entries.push({
+              id: entryId,
+              title: title || entryId,
+              action: typeof raw.action === "string" ? raw.action : "updated",
+            });
+          }
+        }
+        messages.push({
+          ...base,
+          id: ev.seq * 4,
+          role: "status",
+          text: "",
+          wikiDistillation: {
+            id,
+            triggerKind,
+            status,
+            forkSessionId,
+            entries,
+            summary: typeof payload.summary === "string" ? payload.summary : null,
+            error: typeof payload.error === "string" ? payload.error : null,
+          },
         });
         break;
       }

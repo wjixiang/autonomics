@@ -722,6 +722,106 @@ pub struct SessionForkedFrom {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum ResearchTask {
     VerifyCitations,
+    ExperienceDistillation,
+}
+
+/// What triggered a Wiki experience distillation run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum DistillationTriggerKind {
+    #[default]
+    Idle,
+    Manual,
+}
+
+impl DistillationTriggerKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Manual => "manual",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "manual" => Self::Manual,
+            _ => Self::Idle,
+        }
+    }
+}
+
+/// Lifecycle state of one Wiki experience distillation run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum DistillationStatus {
+    #[default]
+    Running,
+    Completed,
+    Skipped,
+    Failed,
+}
+
+impl DistillationStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Skipped => "skipped",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "completed" => Self::Completed,
+            "skipped" => Self::Skipped,
+            "failed" => Self::Failed,
+            _ => Self::Running,
+        }
+    }
+}
+
+/// One Wiki entry created or updated during a distillation run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct DistilledWikiEntry {
+    pub id: String,
+    pub title: String,
+    /// `"created"` or `"updated"`.
+    pub action: String,
+}
+
+/// Persisted record of one Wiki experience distillation run forked from a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct WikiDistillationRecord {
+    pub id: String,
+    pub source_session_id: String,
+    pub source_through_seq: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_session_id: Option<String>,
+    pub trigger_kind: DistillationTriggerKind,
+    pub status: DistillationStatus,
+    #[serde(default)]
+    pub wiki_entries: Vec<DistilledWikiEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
+}
+
+/// Request payload for manually triggering Wiki experience distillation.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct DistillSessionRequest {
+    /// Distill even when no new turns arrived since the previous distillation.
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// Live progress snapshot projected onto [`SessionSummary`] so global status UIs
@@ -774,10 +874,6 @@ pub struct SessionSummary {
     pub harness_id: String,
     pub harness_name: String,
     pub title: String,
-    #[serde(default)]
-    pub selection_only: bool,
-    #[serde(default)]
-    pub selection_read_tools: bool,
     pub cwd: String,
     #[serde(default)]
     pub additional_dirs: Vec<String>,
@@ -824,6 +920,11 @@ pub struct SessionSummary {
     /// This chat was switched from another harness: what it still owes that switch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<HarnessHandoff>,
+    #[serde(default)]
+    pub archived: bool,
+    /// When true, the idle distillation monitor skips this session.
+    #[serde(default)]
+    pub distillation_opt_out: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -970,6 +1071,10 @@ pub struct UpdateSessionRequest {
     pub linked_skill_roots: Option<Vec<String>>,
     #[serde(default)]
     pub standing_instructions: Option<String>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+    #[serde(default)]
+    pub distillation_opt_out: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -984,38 +1089,9 @@ pub struct PromptRequest {
     /// harness can open with its own tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<PromptAttachment>,
-    #[serde(default)]
-    pub selection: Option<SelectionPrompt>,
     /// Earliest send time as Unix milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SelectionIntent {
-    Ask,
-    Rewrite,
-}
-
-/// A selection prompt never queues behind unrelated work. Its request ID is
-/// also the turn ID, so a lost acknowledgement can be reconciled with history.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct SelectionPrompt {
-    pub request_id: String,
-    pub intent: SelectionIntent,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct CreateSelectionSessionRequest {
-    pub harness_id: String,
-    #[serde(default)]
-    pub selection_read_tools: bool,
-    pub title: Option<String>,
-    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1256,6 +1332,10 @@ pub enum AcpGatewayEvent {
     },
     McpServersChanged,
     SkillsChanged,
+    /// A Wiki experience distillation run started or finished.
+    WikiDistillationUpdated {
+        record: WikiDistillationRecord,
+    },
 }
 
 /// Compact summary of one tool call executed by an external ACP harness during a turn.

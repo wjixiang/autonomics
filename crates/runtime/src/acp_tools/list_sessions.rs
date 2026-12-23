@@ -28,6 +28,9 @@ pub(super) struct AcpListSessionsInput {
     /// When true, return only sessions created by this built-in agent.
     #[serde(default)]
     only_mine: Option<bool>,
+    /// Include archived sessions (default: false).
+    #[serde(default)]
+    include_archived: Option<bool>,
     /// Maximum number of sessions to return (default: 20, max: 100).
     #[serde(default)]
     limit: Option<usize>,
@@ -43,7 +46,8 @@ impl ToolFunction for AcpListSessionsTool {
     type Input = AcpListSessionsInput;
 
     async fn run(&self, input: AcpListSessionsInput) -> Result<ToolResult, ToolError> {
-        let sessions = match self.acp.list_sessions().await {
+        let include_archived = input.include_archived.unwrap_or(false);
+        let sessions = match self.acp.list_sessions_filtered(include_archived).await {
             Ok(list) => list,
             Err(err) => {
                 return Ok(ToolResult::error(format!(

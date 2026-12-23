@@ -137,6 +137,89 @@ fn skill_subcommands_parse() {
 }
 
 #[test]
+fn mcp_management_subcommands_parse() {
+    let Command::Mcp(args) = parse(&["mcp", "list", "--json"]).unwrap().command.unwrap() else {
+        panic!("mcp list subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::McpAction::List(ref list) if list.json
+    ));
+
+    let Command::Mcp(args) = parse(&[
+        "mcp",
+        "add",
+        "tooluniverse",
+        "--shared-process",
+        "--upsert",
+        "--json",
+        "--",
+        "uvx",
+        "tooluniverse",
+    ])
+    .unwrap()
+    .command
+    .unwrap() else {
+        panic!("mcp add command subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::McpAction::Add(ref add)
+            if add.name == "tooluniverse"
+                && add.shared_process
+                && add.upsert
+                && add.json
+                && add.trailing_command == vec!["uvx", "tooluniverse"]
+    ));
+
+    let Command::Mcp(args) = parse(&[
+        "mcp",
+        "add",
+        "linear",
+        "--url",
+        "https://mcp.linear.app/mcp",
+        "-H",
+        "Authorization: Bearer test",
+    ])
+    .unwrap()
+    .command
+    .unwrap() else {
+        panic!("mcp add url subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::McpAction::Add(ref add)
+            if add.name == "linear"
+                && add.url.as_deref() == Some("https://mcp.linear.app/mcp")
+                && add.headers == vec!["Authorization: Bearer test"]
+    ));
+
+    let Command::Mcp(args) = parse(&["mcp", "probe", "tooluniverse", "--json"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("mcp probe subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::McpAction::Probe(ref target) if target.server == "tooluniverse" && target.json
+    ));
+
+    let Command::Mcp(args) = parse(&["mcp", "remove", "tooluniverse"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("mcp remove subcommand");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::McpAction::Remove(ref target) if target.server == "tooluniverse" && !target.json
+    ));
+}
+
+#[test]
 fn clap_metadata_is_self_consistent() {
     // Panics on command-name collisions, missing helps, or invalid
     // argument syntax — the debug assertions clap builds for tests.

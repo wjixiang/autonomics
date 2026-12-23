@@ -1,6 +1,20 @@
-const { elementSelector } = require("./browser-selection.cjs");
-
 const PICKER_WORLD = 141;
+
+function elementSelector(element) {
+  const path = [];
+  for (let current = element; current; current = current.parentElement) {
+    if (current.id && document.getElementById(current.id) === current) {
+      path.unshift("#" + CSS.escape(current.id));
+      break;
+    }
+    let index = 1;
+    for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      if (sibling.localName === current.localName) index++;
+    }
+    path.unshift(CSS.escape(current.localName) + ":nth-of-type(" + index + ")");
+  }
+  return path.join(" > ");
+}
 
 function pickElement(elementSelector, requestId) {
   const excluded = "input, textarea, select, [contenteditable], [hidden], [inert], script, style, template, noscript, iframe, frame, object, embed";

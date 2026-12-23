@@ -42,6 +42,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         "autonomics-evidence",
         "autonomics-curation",
         "wiki-demo",
+        "autonomics-orchestration",
     ] {
         assert!(
             ids.contains(&expected),
@@ -75,6 +76,23 @@ async fn bundled_skill_preview_bindings_and_rollback() {
             "SKILL.md",
             "references/endpoints.md",
             "references/openapi.json"
+        ])
+    );
+    let orchestration_skill = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["id"] == "autonomics-orchestration")
+        .unwrap();
+    assert_eq!(orchestration_skill["integration"], "daemon_api");
+    assert_eq!(orchestration_skill["access"], "read_write");
+    assert_eq!(orchestration_skill["api_modules"], json!(["acp"]));
+    assert_eq!(
+        orchestration_skill["file_paths"],
+        json!([
+            "SKILL.md",
+            "references/api-contract.md",
+            "references/patterns.md"
         ])
     );
     let current_version = skill["version"].as_str().unwrap();

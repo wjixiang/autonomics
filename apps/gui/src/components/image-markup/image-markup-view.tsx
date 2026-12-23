@@ -1,8 +1,8 @@
-import { openSelectionAssistant, readContextImage, supportsContextImage, useContextCollector, type ContextResource } from "@/features/context";
+import { readContextImage, supportsContextImage, useContextCollector, type ContextResource } from "@/features/context";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type PointerEvent, type ReactNode } from "react";
 import {
   ArrowUpRight, Circle, Copy, Download, Eraser, Hand, Highlighter, MessageSquarePlus, Minus, Pencil,
-  Plus, Redo2, Square, Trash2, Type, Undo2, MessageCircleQuestion, Paperclip,
+  Plus, Redo2, Square, Trash2, Type, Undo2, Paperclip,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -320,7 +320,7 @@ export function ImageMarkupView({
     return canvas;
   }
 
-  async function collect(target?: HTMLElement) {
+  async function collect() {
     if (!contextSource) return;
     setCollecting(true);
     try {
@@ -334,16 +334,11 @@ export function ImageMarkupView({
         content,
         description: describeMarks(),
       };
-      const owner = root.current;
-      if (target && owner) {
-        openSelectionAssistant({ owner, resource, anchor: () => target.isConnected ? target.getBoundingClientRect() : null });
-      } else if (!target) {
-        if (!add?.(resource)) {
-          toast.error(contextText("workbench:reader.selectAgentFirst"));
-          return;
-        }
-        toast.success(contextText("tray.collected"));
+      if (!add?.(resource)) {
+        toast.error(contextText("workbench:reader.selectAgentFirst"));
+        return;
       }
+      toast.success(contextText("tray.collected"));
     } catch {
       toast.error(t("exportFailed"));
     } finally {
@@ -487,9 +482,6 @@ export function ImageMarkupView({
             {toolButton(t("download"), Download, download, { disabled: !natural || busy })}
             {contextSource && add && toolButton(contextText("tray.add"), Paperclip, () => void collect(),
               { disabled: !natural || collecting || busy })}
-            {contextSource && !onCollect && !src && <Button size="icon-sm" variant="ghost" data-selection-assistant-trigger
-              title={contextText("assistant.modeAsk")} aria-label={contextText("assistant.modeAsk")}
-              disabled={!natural || collecting || busy} onClick={event => void collect(event.currentTarget)}><MessageCircleQuestion /></Button>}
           </MarkupToolbar>
         </div>
         {mode === "annotate" && <NotesPanel marks={marks} active={active} draft={draft}

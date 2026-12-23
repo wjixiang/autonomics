@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import i18next from "i18next";
-import { toast } from "sonner";
+import { toast, toastCardAction } from "@/components/ui/sonner";
 import {
   deleteAcpQueuedPromptApi,
   fetchAcpAccountUsage,
@@ -16,6 +16,7 @@ import {
   fetchAcpPresets,
   fetchAcpSession,
   fetchAcpSessionCommands,
+  fetchAcpSessionDistillations,
   fetchAcpSessions,
   reorderAcpQueuedPromptsApi,
   sendAcpPrompt,
@@ -40,9 +41,9 @@ import type {
   SessionSummary,
   UpdateUsagePreferencesRequest,
   UsageProviderId,
+  WikiDistillationRecord,
   AcpPromptAttachment,
   AcpPromptReceipt,
-  AcpSelectionPrompt,
 } from "./acp-types";
 
 export type AcpStreamingBuffer = {
@@ -81,6 +82,7 @@ export type AcpStoreState = {
   revision: number;
   mcpRevision: number;
   skillsRevision: number;
+  distillationsRevision: number;
   loaded: boolean;
   loading: boolean;
   error: string | null;
@@ -89,6 +91,7 @@ export type AcpStoreState = {
   sessions: SessionSummary[];
   details: Record<string, SessionDetail>;
   detailLoading: Record<string, boolean>;
+  distillations: Record<string, WikiDistillationRecord[]>;
   streaming: Record<string, AcpStreamingBuffer>;
   localErrors: Record<string, AcpLocalError[]>;
   pendingPrompts: Record<string, AcpPendingPrompt[]>;
@@ -104,6 +107,7 @@ let state: AcpStoreState = {
   revision: 0,
   mcpRevision: 0,
   skillsRevision: 0,
+  distillationsRevision: 0,
   loaded: false,
   loading: false,
   error: null,
@@ -112,6 +116,7 @@ let state: AcpStoreState = {
   sessions: [],
   details: {},
   detailLoading: {},
+  distillations: {},
   streaming: {},
   localErrors: {},
   pendingPrompts: {},
@@ -206,7 +211,7 @@ function summarizePendingPermissions(
 function countVisibleWorkingSessions(sessions: SessionSummary[]): number {
   let count = 0;
   for (const session of sessions) {
-    if (session.selection_only) continue;
+    if (session.archived) continue;
     if (
       session.status === "running" ||
       session.status === "starting" ||
@@ -301,7 +306,6 @@ function notifyAcpTurnCompleted(
 
   const session =
     state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
-  if (session?.selection_only && !openers?.isSessionOpen?.(sessionId)) return;
 
   const normalizedReason = completion.stopReason.trim().toLowerCase();
   const errorText = completion.error?.trim() || "";
@@ -339,10 +343,10 @@ function notifyAcpTurnCompleted(
 
   const action = isActive
     ? undefined
-    : {
-        label: i18next.t("acp:session.taskCompletedAction"),
-        onClick: () => openAcpSessionTab(sessionId, title),
-      };
+    : toastCardAction(i18next.t("acp:session.taskCompletedAction"), () =>
+        openAcpSessionTab(sessionId, title),
+      );
+  const toastId = `${failed ? "failed" : "completed"}-${sessionId}`;
 
   const remainingActive = countVisibleWorkingSessions(state.sessions);
   const completedBatchCount =
@@ -353,6 +357,7 @@ function notifyAcpTurnCompleted(
 
   if (failed) {
     toast.error(i18next.t("acp:session.taskFailedToast", { title }), {
+      id: toastId,
       description: errorText ? truncateToastDetail(errorText) : undefined,
       action,
     });
@@ -367,6 +372,7 @@ function notifyAcpTurnCompleted(
         },
       );
     }
+    if (!isActive) toast.dismiss(toastId);
     return;
   }
 
@@ -377,9 +383,11 @@ function notifyAcpTurnCompleted(
       ? harnessName
       : undefined);
   toast.success(i18next.t("acp:session.taskCompletedToast", { title }), {
+    id: toastId,
     description,
     action,
   });
+  if (!isActive) toast.dismiss(toastId);
   if (completedBatchCount >= 2) {
     toast.success(
       i18next.t("acp:activity.allFinishedToast", { count: completedBatchCount }),
@@ -406,7 +414,6 @@ function notifyAcpAttentionRequested(
 
   const session =
     state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
-  if (session?.selection_only && !openers?.isSessionOpen?.(sessionId)) return;
   if (openers?.isSessionActive?.(sessionId)) return;
 
   const title =
@@ -520,7 +527,7 @@ export function useAcpState(): AcpStoreState {
 export function useAcpPendingPermissionCount(): number {
   const snap = useAcpState();
   return Array.isArray(snap.sessions)
-    ? snap.sessions.reduce((sum, s) => sum + (s.pending_permissions_count || 0), 0)
+    ? snap.sessions.reduce((sum, s) => sum + (s.archived ? 0 : s.pending_permissions_count || 0), 0)
     : 0;
 }
 
@@ -544,7 +551,6 @@ export function submitAcpPrompt(
   sessionId: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
-  selection?: AcpSelectionPrompt,
   scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
   markAcpSessionRead(sessionId);
@@ -559,9 +565,28 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments, selection, scheduledAt);
+        const res = await sendAcpPrompt(sessionId, text, attachments, scheduledAt);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
+        // Sending a prompt to an archived session automatically unarchives it
+        // on the backend; mirror that immediately in local store state.
+        const currentSummary = state.sessions.find((s) => s.id === sessionId);
+        const currentDetail = state.details[sessionId];
+        if (currentSummary?.archived || currentDetail?.archived) {
+          emit({
+            sessions: state.sessions.map((s) =>
+              s.id === sessionId ? { ...s, archived: false } : s,
+            ),
+            ...(currentDetail
+              ? {
+                  details: {
+                    ...state.details,
+                    [sessionId]: { ...currentDetail, archived: false },
+                  },
+                }
+              : {}),
+          });
+        }
         setSessionPendingPrompts(sessionId, (current) => {
           const detail = state.details[sessionId];
           const alreadyStarted = Boolean(
@@ -778,7 +803,7 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
       const [presets, harnesses, sessions] = await Promise.all([
         fetchAcpPresets(),
         fetchAcpHarnesses(),
-        fetchAcpSessions(),
+        fetchAcpSessions(true),
       ]);
       const nextSessions = Array.isArray(sessions) ? sessions : [];
       updatePeakConcurrentRuns(nextSessions);
@@ -915,6 +940,23 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
   } catch {
     emit({ detailLoading: { ...state.detailLoading, [sessionId]: false } });
     return null;
+  }
+}
+
+export async function loadAcpSessionDistillations(
+  sessionId: string,
+): Promise<WikiDistillationRecord[]> {
+  try {
+    const records = await fetchAcpSessionDistillations(sessionId);
+    emit({
+      distillations: {
+        ...state.distillations,
+        [sessionId]: Array.isArray(records) ? records : [],
+      },
+    });
+    return Array.isArray(records) ? records : [];
+  } catch {
+    return state.distillations[sessionId] ?? [];
   }
 }
 
@@ -1140,7 +1182,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       }
       let nextUnread = state.unreadCompletions;
       if (
-        (summary.status === "running" || summary.status === "starting") &&
+        (summary.archived || summary.status === "running" || summary.status === "starting") &&
         state.unreadCompletions[summary.id]
       ) {
         const { [summary.id]: _removedUnread, ...restUnread } = state.unreadCompletions;
@@ -1177,6 +1219,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         state.pendingPermissions;
       const { [event.session_id]: _removedUnread, ...restUnreadCompletions } =
         state.unreadCompletions;
+      const { [event.session_id]: _removedDistill, ...restDistillations } = state.distillations;
       emit({
         sessions,
         details: restDetails,
@@ -1185,6 +1228,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         pendingPrompts: restPendingPrompts,
         pendingPermissions: restPendingPermissions,
         unreadCompletions: restUnreadCompletions,
+        distillations: restDistillations,
       });
       return;
     }
@@ -1663,6 +1707,22 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     case "skills_changed":
       emit({ skillsRevision: state.skillsRevision + 1 });
       return;
+    case "wiki_distillation_updated": {
+      const record = event.record;
+      const existingList = state.distillations[record.source_session_id] ?? [];
+      const nextList = [
+        record,
+        ...existingList.filter((item) => item.id !== record.id),
+      ].sort((a, b) => b.created_at - a.created_at);
+      emit({
+        distillationsRevision: state.distillationsRevision + 1,
+        distillations: {
+          ...state.distillations,
+          [record.source_session_id]: nextList,
+        },
+      });
+      return;
+    }
     case "account_usage_updated":
       if (event.state && typeof event.state === "object") {
         emit({ accountUsage: applyPendingUsagePatches(event.state) });
@@ -1673,6 +1733,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
 
 function extractSummary(detail: SessionDetail): SessionSummary {
   return {
+    research_task: detail.research_task,
     id: detail.id,
     harness_id: detail.harness_id,
     harness_name: detail.harness_name,
@@ -1683,7 +1744,6 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     read_only_dirs: detail.read_only_dirs,
     external_session_id: detail.external_session_id,
     permission_mode: detail.permission_mode,
-    selection_only: detail.selection_only,
     attach_mcp: detail.attach_mcp,
     mcp_access: detail.mcp_access ?? "curate",
     mcp_attached: detail.mcp_attached,
@@ -1697,6 +1757,8 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     tools_off: detail.tools_off,
     forked_from: detail.forked_from,
     handoff: detail.handoff,
+    archived: detail.archived,
+    distillation_opt_out: detail.distillation_opt_out,
     created_at: detail.created_at,
     updated_at: detail.updated_at,
   };

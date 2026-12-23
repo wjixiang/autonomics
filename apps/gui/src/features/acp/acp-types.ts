@@ -6,6 +6,7 @@ export type RuntimeMcpConfig = {
   access_mode: McpAccessMode;
   enable_wiki_write: boolean;
   enable_bib_write: boolean;
+  enable_host_mcp_write: boolean;
   max_body_mb: number;
   recommend_skills: boolean;
   recommend_wiki: boolean;
@@ -367,7 +368,40 @@ export type RewindSessionResponse = {
   files_rollback_incomplete?: boolean;
 };
 
-export type ResearchTask = "verify_citations";
+export type ResearchTask = "verify_citations" | "experience_distillation";
+
+export type DistillationTriggerKind = "idle" | "manual";
+export type DistillationStatus = "running" | "completed" | "skipped" | "failed";
+
+export type DistilledWikiEntry = {
+  id: string;
+  title: string;
+  action: "created" | "updated" | string;
+};
+
+export type WikiDistillationRecord = {
+  id: string;
+  source_session_id: string;
+  source_through_seq: number;
+  fork_session_id?: string | null;
+  trigger_kind: DistillationTriggerKind;
+  status: DistillationStatus;
+  wiki_entries: DistilledWikiEntry[];
+  summary?: string | null;
+  error?: string | null;
+  created_at: number;
+  finished_at?: number | null;
+};
+
+export type WikiDistillationConfig = {
+  enabled: boolean;
+  idle_threshold_secs: number;
+  min_turns_since_last: number;
+  cooldown_secs: number;
+  max_concurrent: number;
+  default_tags: string;
+  prompt_template: string;
+};
 
 export type SessionActivitySummary = {
   turn_started_at?: number | null;
@@ -389,8 +423,6 @@ export type SessionSummary = {
   harness_id: string;
   harness_name: string;
   title: string;
-  selection_only?: boolean;
-  selection_read_tools?: boolean;
   cwd: string;
   additional_dirs: string[];
   /** The workspace the session was opened in, if any. */
@@ -413,6 +445,8 @@ export type SessionSummary = {
   forked_from?: SessionForkedFrom | null;
   /** Set once the chat has been switched from another harness. */
   handoff?: HarnessHandoff | null;
+  archived?: boolean;
+  distillation_opt_out?: boolean;
   created_at: number;
   updated_at: number;
 };
@@ -436,8 +470,6 @@ export type AcpPromptAttachment = {
   data: string;
 };
 
-export type SelectionIntent = "ask" | "rewrite";
-export type AcpSelectionPrompt = { request_id: string; intent: SelectionIntent };
 export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 
 export type QueuedPrompt = {
@@ -487,6 +519,8 @@ export type UpdateSessionRequest = {
   mcp_access?: McpAccessMode;
   linked_skill_roots?: string[];
   standing_instructions?: string;
+  archived?: boolean;
+  distillation_opt_out?: boolean;
 };
 
 export type AcpWorkspaceKind = "managed" | "local" | "worktree";
@@ -582,6 +616,7 @@ export type AcpGatewayEvent =
   | { kind: "queue_updated"; session_id: string; queued_prompts: QueuedPrompt[] }
   | { kind: "mcp_servers_changed" }
   | { kind: "skills_changed" }
+  | { kind: "wiki_distillation_updated"; record: WikiDistillationRecord }
   | { kind: "account_usage_updated"; state: AccountUsageState };
 
 // ---------------------------------------------------------------------------
@@ -618,6 +653,27 @@ export type McpServerInput =
     };
 
 export type McpSignInState = "signed_out" | "signed_in" | "expired" | "unreadable";
+
+export type McpInstallRequest = {
+  prompt: string;
+  harness_id: string;
+  preferred_name?: string;
+  permission_mode?: PermissionMode;
+  shared_process?: boolean;
+};
+
+export type McpInstallStarted = {
+  session: SessionDetail;
+  turn_id: string;
+  baseline_server_ids: string[];
+  baseline_discovered_keys: string[];
+};
+
+export type McpInstallStatus = {
+  session_id: string;
+  added_servers: McpServerView[];
+  new_discovered: DiscoveredMcpServer[];
+};
 
 export type McpSignInStatus = {
   state: McpSignInState;

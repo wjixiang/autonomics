@@ -434,7 +434,9 @@ try {
   await skillTab.waitFor();
   await skillPreview.locator('.view-lines').getByText('Scanpy workspace skill', { exact: false }).waitFor();
   await sessionTab.click();
-  await page.getByRole('button', { name: 'Skills in this conversation' }).click();
+  // The session skill history is a tab of the right-hand settings sidebar.
+  await page.getByRole('button', { name: 'Toggle session settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Session skills', exact: true }).click();
   const activity = page.getByTestId('acp-session-skills');
   await activity.getByText('Found on disk').waitFor();
   await activity.getByText('1.2.3 · 1234567890ab').waitFor();

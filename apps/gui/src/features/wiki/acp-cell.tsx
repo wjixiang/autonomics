@@ -84,9 +84,11 @@ function AcpSessionPicker({
           <CommandInput autoFocus placeholder="搜索现有 ACP 会话，或选择 Harness 快速新建…" />
           <CommandList className="min-h-0 flex-1 max-h-none overflow-y-auto px-0 py-1 [scrollbar-gutter:stable]">
             <CommandEmpty>未找到匹配的 ACP 会话或 Harness</CommandEmpty>
-            {acp.sessions.length > 0 && (
+            {acp.sessions.some((s) => !s.archived || s.id === currentSessionId) && (
               <CommandGroup heading="现有 ACP 会话">
-                {acp.sessions.map((session) => (
+                {acp.sessions
+                  .filter((session) => !session.archived || session.id === currentSessionId)
+                  .map((session) => (
                   <CommandItem
                     key={session.id}
                     disabled={busy}

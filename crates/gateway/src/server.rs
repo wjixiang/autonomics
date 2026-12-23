@@ -12,7 +12,7 @@ mod acp_usage;
 pub(crate) mod acp_versions;
 mod acp_workspaces;
 mod auth;
-mod config;
+pub(crate) mod config;
 mod datalake;
 mod docs;
 mod embedding;
@@ -22,6 +22,7 @@ mod gui;
 mod hydration;
 mod lifecycle;
 pub(crate) mod mcp;
+mod mcp_host_tools;
 pub(crate) mod mcp_relay;
 #[cfg(unix)]
 pub(crate) mod remote_hosts;
