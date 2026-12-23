@@ -131,8 +131,18 @@ export function AcpSessionBody({
   const canDistill =
     detail.research_task !== "experience_distillation" &&
     detail.research_task !== "verify_citations";
+  const hasDistillableHistory = useMemo(
+    () => detail.events.some((event) => event.kind === "assistant_message"),
+    [detail.events],
+  );
   const distillRunning =
     distilling || distillations.some((item) => item.status === "running");
+  const distillDisabled = distillRunning || !hasDistillableHistory;
+  const distillLabel = distillRunning
+    ? t("session.distilling")
+    : !hasDistillableHistory
+      ? t("session.distillEmpty")
+      : t("session.distillNow");
 
   useEffect(() => {
     if (canDistill && acpState.distillations[detail.id] === undefined) {
@@ -762,12 +772,13 @@ export function AcpSessionBody({
             type="button"
             size="icon-xs"
             variant="ghost"
-            disabled={distillRunning}
+            disabled={distillDisabled}
             data-testid="acp-session-distill"
-            aria-label={distillRunning ? t("session.distilling") : t("session.distillNow")}
-            title={distillRunning ? t("session.distilling") : t("session.distillNow")}
+            aria-label={distillLabel}
+            title={distillLabel}
             className="size-7 shrink-0 rounded-md pointer-coarse:size-11"
             onClick={() => {
+              if (distillDisabled) return;
               setDistilling(true);
               void distillAcpSession(detail.id, true)
                 .then((record) => {

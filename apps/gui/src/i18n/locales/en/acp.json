@@ -435,6 +435,7 @@
     "distillBadge": "Distillation",
     "distillNow": "Distill to Wiki",
     "distilling": "Distilling…",
+    "distillEmpty": "No conversation to distill yet",
     "distillStarted": "Started Wiki experience distillation in a forked session.",
     "diagnostics": "Stderr",
     "diagnosticsTitle": "Harness stderr diagnostics",

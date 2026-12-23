@@ -435,6 +435,7 @@
     "distillBadge": "经验蒸馏",
     "distillNow": "立即蒸馏到 Wiki",
     "distilling": "蒸馏中…",
+    "distillEmpty": "暂无可蒸馏的对话内容",
     "distillStarted": "已通过 Fork 启动 Wiki 经验蒸馏。",
     "diagnostics": "诊断日志",
     "diagnosticsTitle": "Harness Stderr 诊断输出",

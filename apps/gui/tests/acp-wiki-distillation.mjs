@@ -62,6 +62,12 @@ try {
     mcp_attached: true, status: 'idle', live: false, pending_permissions_count: 0,
     archived: false, distillation_opt_out: false, created_at: now - 5000, updated_at: now - 1000,
   };
+  const emptySession = {
+    ...sourceSession,
+    id: 's-empty',
+    title: 'Fresh Session',
+    updated_at: now - 500,
+  };
   const forkSession = {
     ...sourceSession,
     id: 'fork-1',
@@ -150,8 +156,8 @@ try {
     }
     if (path === '/acp/presets') return route.fulfill({ json: [] });
     if (path === '/acp/harnesses' && method === 'GET') return route.fulfill({ json: [harness] });
-    if (path === '/acp/workspaces' && method === 'GET') return route.fulfill({ json: [{ ...workspace, session_count: 1 }] });
-    if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: [sourceSession, forkSession] });
+    if (path === '/acp/workspaces' && method === 'GET') return route.fulfill({ json: [{ ...workspace, session_count: 2 }] });
+    if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: [sourceSession, emptySession, forkSession] });
     if (path === '/acp/sessions/s1' && method === 'GET') {
       return route.fulfill({
         json: {
@@ -159,6 +165,17 @@ try {
           pending_permissions: [], queued_prompts: [], stderr: [], events,
         },
       });
+    }
+    if (path === '/acp/sessions/s-empty' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          ...emptySession, config_options: [], available_commands: [], plan: [],
+          pending_permissions: [], queued_prompts: [], stderr: [], events: [],
+        },
+      });
+    }
+    if (path === '/acp/sessions/s-empty/distillations' && method === 'GET') {
+      return route.fulfill({ json: [] });
     }
     if (path === '/acp/sessions/fork-1' && method === 'GET') {
       return route.fulfill({
@@ -207,9 +224,16 @@ try {
   await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.locator('main[data-workbench]').waitFor({ timeout: 30000 });
 
-  // 1. Open External ACP, open source session s1, verify timeline distillation card + fork link.
+  // 1. Open External ACP, verify empty session disables the Distill button.
   await page.locator('nav').first().getByRole('button', { name: 'External ACP', exact: true }).click();
   const tree = page.locator('[data-testid="acp-workspace-tree"]:visible');
+  await tree.locator('[data-acp-session-row="s-empty"]').click();
+  const emptyDistillBtn = page.locator('[data-acp-session="s-empty"] [data-testid="acp-session-distill"]');
+  await emptyDistillBtn.waitFor({ state: 'visible' });
+  assert.equal(await emptyDistillBtn.isDisabled(), true, 'distill button disabled on empty session');
+
+  // Return to External ACP tree and open source session s1, verify timeline distillation card + fork link.
+  await page.locator('nav').first().getByRole('button', { name: 'External ACP', exact: true }).click();
   await tree.locator('[data-acp-session-row="s1"]').click();
 
   const distillCard = page.locator('[data-wiki-distillation="dist-1"]');
