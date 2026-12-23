@@ -42,6 +42,8 @@ pub const WORK_DIR: &str = "work";
 pub const OUTPUTS_DIR: &str = "outputs";
 /// The machine-readable description of a managed workspace.
 pub const MANIFEST_FILE: &str = "AUTONOMICS_MANIFEST.json";
+/// Meta-counter key recording that the one-time legacy session backfill has completed.
+const WORKSPACE_BACKFILL_MARKER_KEY: &str = "workspace_backfill_v1";
 
 /// How a workspace's directory came to be.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -645,12 +647,45 @@ impl WorkspaceService {
         })
     }
 
+    /// One-time startup migration: assign workspaces to sessions created before
+    /// workspaces existed.
+    ///
+    /// Once recorded in `acp_meta_counters` (or if the database already has
+    /// workspaces), subsequent startups skip backfilling so deleted workspaces
+    /// are never recreated from their detached sessions.
+    pub async fn backfill_sessions_once(&self) -> Result<usize> {
+        let _guard = self.dir_lock.lock().await;
+        if self
+            .storage
+            .read_counter(WORKSPACE_BACKFILL_MARKER_KEY)
+            .await?
+            > 0
+        {
+            return Ok(0);
+        }
+        if !self.storage.list_workspaces(true).await?.is_empty() {
+            self.storage
+                .bump_counter(WORKSPACE_BACKFILL_MARKER_KEY)
+                .await?;
+            return Ok(0);
+        }
+        let assigned = self.backfill_sessions_locked().await?;
+        self.storage
+            .bump_counter(WORKSPACE_BACKFILL_MARKER_KEY)
+            .await?;
+        Ok(assigned)
+    }
+
     /// Give each ordinary session that has none the workspace its working directory
     /// belongs to. A session under the managed directory joins that
     /// workspace; any other joins a local workspace for its directory.
     /// Returns how many sessions were assigned.
     pub async fn backfill_sessions(&self) -> Result<usize> {
         let _guard = self.dir_lock.lock().await;
+        self.backfill_sessions_locked().await
+    }
+
+    async fn backfill_sessions_locked(&self) -> Result<usize> {
         let managed_root = self
             .workspaces_dir()
             .canonicalize()
@@ -1019,23 +1054,29 @@ impl WorkspaceService {
         match workspace.kind {
             WorkspaceKind::Local => {}
             WorkspaceKind::Managed if options.delete_files => {
-                let base = self.workspaces_dir();
-                let (root, base) = (canonical_dir(&workspace.root_path, "workspace")?, base);
-                let base = base.canonicalize().unwrap_or(base);
-                let inside = root
-                    .strip_prefix(&base)
-                    .ok()
-                    .is_some_and(|rest| rest.components().count() == 1 && root != base);
-                if !inside {
-                    return Err(AcpError::InvalidConfig(format!(
-                        "refusing to remove {}: not a managed workspace directory",
-                        root.display()
-                    )));
+                let missing = matches!(
+                    std::fs::symlink_metadata(&root),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound
+                );
+                if !missing {
+                    let base = self.workspaces_dir();
+                    let (root, base) = (canonical_dir(&workspace.root_path, "workspace")?, base);
+                    let base = base.canonicalize().unwrap_or(base);
+                    let inside = root
+                        .strip_prefix(&base)
+                        .ok()
+                        .is_some_and(|rest| rest.components().count() == 1 && root != base);
+                    if !inside {
+                        return Err(AcpError::InvalidConfig(format!(
+                            "refusing to remove {}: not a managed workspace directory",
+                            root.display()
+                        )));
+                    }
+                    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(root))
+                        .await
+                        .map_err(|e| AcpError::Storage(format!("remove workspace: {e}")))?
+                        .map_err(|e| AcpError::Storage(format!("remove workspace: {e}")))?;
                 }
-                tokio::task::spawn_blocking(move || std::fs::remove_dir_all(root))
-                    .await
-                    .map_err(|e| AcpError::Storage(format!("remove workspace: {e}")))?
-                    .map_err(|e| AcpError::Storage(format!("remove workspace: {e}")))?;
             }
             WorkspaceKind::Managed => {}
             WorkspaceKind::Worktree => {

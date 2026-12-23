@@ -685,7 +685,7 @@ impl AcpManager {
             default_cwd.join("workspaces"),
             events.clone(),
         );
-        workspaces.backfill_sessions().await?;
+        workspaces.backfill_sessions_once().await?;
 
         Ok(Arc::new(Self {
             storage,
