@@ -26,7 +26,7 @@ pub struct DistillationConfig {
 impl Default for DistillationConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             idle_threshold_secs: 600,
             min_turns_since_last: 1,
             cooldown_secs: 300,

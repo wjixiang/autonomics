@@ -247,7 +247,7 @@ export async function fetchWikiDistillationConfig(): Promise<WikiDistillationCon
     values: Record<string, unknown>;
   };
   return {
-    enabled: Boolean(section.values.enabled ?? false),
+    enabled: Boolean(section.values.enabled ?? true),
     idle_threshold_secs: Number(section.values.idle_threshold_secs ?? 600),
     min_turns_since_last: Number(section.values.min_turns_since_last ?? 1),
     cooldown_secs: Number(section.values.cooldown_secs ?? 300),

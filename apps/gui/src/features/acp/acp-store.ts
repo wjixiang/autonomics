@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import i18next from "i18next";
-import { toast } from "sonner";
+import { toast, toastCardAction } from "@/components/ui/sonner";
 import {
   deleteAcpQueuedPromptApi,
   fetchAcpAccountUsage,
@@ -343,10 +343,10 @@ function notifyAcpTurnCompleted(
 
   const action = isActive
     ? undefined
-    : {
-        label: i18next.t("acp:session.taskCompletedAction"),
-        onClick: () => openAcpSessionTab(sessionId, title),
-      };
+    : toastCardAction(i18next.t("acp:session.taskCompletedAction"), () =>
+        openAcpSessionTab(sessionId, title),
+      );
+  const toastId = `${failed ? "failed" : "completed"}-${sessionId}`;
 
   const remainingActive = countVisibleWorkingSessions(state.sessions);
   const completedBatchCount =
@@ -357,6 +357,7 @@ function notifyAcpTurnCompleted(
 
   if (failed) {
     toast.error(i18next.t("acp:session.taskFailedToast", { title }), {
+      id: toastId,
       description: errorText ? truncateToastDetail(errorText) : undefined,
       action,
     });
@@ -371,6 +372,7 @@ function notifyAcpTurnCompleted(
         },
       );
     }
+    if (!isActive) toast.dismiss(toastId);
     return;
   }
 
@@ -381,9 +383,11 @@ function notifyAcpTurnCompleted(
       ? harnessName
       : undefined);
   toast.success(i18next.t("acp:session.taskCompletedToast", { title }), {
+    id: toastId,
     description,
     action,
   });
+  if (!isActive) toast.dismiss(toastId);
   if (completedBatchCount >= 2) {
     toast.success(
       i18next.t("acp:activity.allFinishedToast", { count: completedBatchCount }),
