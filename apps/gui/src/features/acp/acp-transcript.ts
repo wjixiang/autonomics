@@ -376,13 +376,10 @@ export function acpMessages(
     };
   };
   const settledTurns = new Set<string>();
-  const selectionIntents = new Map<string, "ask" | "rewrite">();
   const lastAssistantSeqByTurn = new Map<string, number>();
   let latestPromptTurn: string | null | undefined;
   for (const ev of events) {
     if (ev.kind === "user_prompt") latestPromptTurn = ev.turn_id;
-    const intent = ev.kind === "user_prompt" ? ev.payload?.selection?.intent : undefined;
-    if (ev.turn_id && (intent === "ask" || intent === "rewrite")) selectionIntents.set(ev.turn_id, intent);
     if ((ev.kind === "turn_end" || ev.kind === "error") && ev.turn_id) {
       settledTurns.add(ev.turn_id);
     }
@@ -442,7 +439,7 @@ export function acpMessages(
       time: ev.created_at,
       fromHistory: true,
       sourceSeq: ev.seq,
-      ...(ev.turn_id ? { turnId: ev.turn_id, selectionIntent: selectionIntents.get(ev.turn_id) } : {}),
+      ...(ev.turn_id ? { turnId: ev.turn_id } : {}),
     };
     switch (ev.kind) {
       case "user_prompt": {

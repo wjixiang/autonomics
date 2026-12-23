@@ -44,7 +44,6 @@ import type {
   WikiDistillationRecord,
   AcpPromptAttachment,
   AcpPromptReceipt,
-  AcpSelectionPrompt,
 } from "./acp-types";
 
 export type AcpStreamingBuffer = {
@@ -212,7 +211,7 @@ function summarizePendingPermissions(
 function countVisibleWorkingSessions(sessions: SessionSummary[]): number {
   let count = 0;
   for (const session of sessions) {
-    if (session.selection_only || session.archived) continue;
+    if (session.archived) continue;
     if (
       session.status === "running" ||
       session.status === "starting" ||
@@ -307,7 +306,6 @@ function notifyAcpTurnCompleted(
 
   const session =
     state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
-  if (session?.selection_only && !openers?.isSessionOpen?.(sessionId)) return;
 
   const normalizedReason = completion.stopReason.trim().toLowerCase();
   const errorText = completion.error?.trim() || "";
@@ -412,7 +410,6 @@ function notifyAcpAttentionRequested(
 
   const session =
     state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
-  if (session?.selection_only && !openers?.isSessionOpen?.(sessionId)) return;
   if (openers?.isSessionActive?.(sessionId)) return;
 
   const title =
@@ -550,7 +547,6 @@ export function submitAcpPrompt(
   sessionId: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
-  selection?: AcpSelectionPrompt,
   scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
   markAcpSessionRead(sessionId);
@@ -565,7 +561,7 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments, selection, scheduledAt);
+        const res = await sendAcpPrompt(sessionId, text, attachments, scheduledAt);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         // Sending a prompt to an archived session automatically unarchives it
@@ -1744,7 +1740,6 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     read_only_dirs: detail.read_only_dirs,
     external_session_id: detail.external_session_id,
     permission_mode: detail.permission_mode,
-    selection_only: detail.selection_only,
     attach_mcp: detail.attach_mcp,
     mcp_access: detail.mcp_access ?? "curate",
     mcp_attached: detail.mcp_attached,

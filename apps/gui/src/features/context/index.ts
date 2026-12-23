@@ -9,13 +9,10 @@ export { ContextPreview } from "./context-preview";
 export { articleContext, contextKindLabel } from "./context-labels";
 export { renderedTextOffset, sourceRange, type ContextLocation, type SourceRange } from "./context-location";
 export { readContextImage, splitContextImages, supportsContextImage } from "./context-image";
-export { parseSelectionReplacement } from "./selection-replacement";
 export {
-  SELECTION_ASSISTANT_MAX_CHARS, clearSelectionAssistant, openCurrentSelectionAssistant,
-  openSelectionAssistant, publishSelectionAssistant, selectionRangeAnchor, selectionResource,
-  takeSelectionAssistantRequest, useSelectionAssistantSource,
-  type SelectionAssistantSource, type SelectionSourceInfo,
-} from "./selection-assistant-source";
+  SELECTION_CAPTURE_MAX_CHARS, clearSelectionCapture, publishSelectionCapture, selectionResource,
+  type SelectionCaptureSource, type SelectionSourceInfo,
+} from "./selection-capture";
 export { registerContextDragSource, useSelectionTrayDrop } from "./selection-tray-drop";
 
 export { ContextResourceIcon } from "./context-resource-icon";

@@ -1,6 +1,7 @@
 use super::*;
 use crate::distillation::{
-    DistillationConfig, build_distillation_prompt, parse_distillation_result,
+    DistillationConfig, SourceModelSelection, build_distillation_prompt, extract_source_model,
+    parse_distillation_result, resolve_full_access_wire_write,
 };
 
 const DISTILLATION_TURN_TIMEOUT: Duration = Duration::from_secs(600);
@@ -173,7 +174,6 @@ impl AcpManager {
                 break;
             }
             if row.archived
-                || row.selection_only
                 || row.citation_verification
                 || row.experience_distillation
                 || row.distillation_opt_out
@@ -279,11 +279,6 @@ impl AcpManager {
             .ok_or_else(|| {
                 AcpError::NotFound(format!("session `{source_session_id}` not found"))
             })?;
-        if source.selection_only {
-            return Err(AcpError::InvalidConfig(
-                "selection-only sessions cannot be distilled to Wiki".into(),
-            ));
-        }
         if source.experience_distillation {
             return Err(AcpError::InvalidConfig(
                 "cannot distill a Wiki distillation fork session".into(),
@@ -421,6 +416,8 @@ impl AcpManager {
         source: &StoredSessionRow,
         boundary: ForkBoundary,
         copied: &[StoredSessionEvent],
+        source_config_options: Vec<ConfigOption>,
+        source_models: Option<SessionModelsState>,
     ) -> Result<String> {
         let mut kind = SessionForkKind::Portable;
         let mut external_session_id = None;
@@ -434,8 +431,6 @@ impl AcpManager {
         let id = uuid::Uuid::new_v4().to_string();
         let row = StoredSessionRow {
             id: id.clone(),
-            selection_only: false,
-            selection_read_tools: false,
             citation_verification: false,
             harness_id: source.harness_id.clone(),
             harness_name: source.harness_name.clone(),
@@ -443,20 +438,22 @@ impl AcpManager {
             cwd: source.cwd.clone(),
             additional_dirs: source.additional_dirs.clone(),
             external_session_id,
-            permission_mode: PermissionMode::AutoAllowWorkspace,
+            permission_mode: PermissionMode::AutoAllowAll,
             attach_mcp: true,
             mcp_access: McpAccessMode::Curate,
             status: SessionStatus::Stopped,
             agent_info: source.agent_info.clone(),
             capabilities: source.capabilities.clone(),
-            config_options: source.config_options.clone(),
+            config_options: source_config_options,
             modes: source.modes.clone(),
-            models: source.models.clone(),
+            models: source_models,
             last_error: None,
             created_by_agent: Some("wiki-distillation".into()),
             wiki_entry_id: source.wiki_entry_id.clone(),
             mcp_delivered: None,
-            mcp_resume_cursor: None,
+            mcp_resume_cursor: (kind == SessionForkKind::Native)
+                .then(|| source.mcp_resume_cursor.clone())
+                .flatten(),
             linked_skill_roots: source.linked_skill_roots.clone(),
             standing_instructions: source.standing_instructions.clone(),
             skill_guidance: false,
@@ -482,6 +479,92 @@ impl AcpManager {
         Ok(id)
     }
 
+    async fn sync_distillation_model(
+        self: &Arc<Self>,
+        live: &Arc<LiveSession>,
+        fork_id: &str,
+        desired: &SourceModelSelection,
+    ) {
+        let (live_options, live_models) = {
+            let st = live.state.lock().await;
+            (st.config_options.clone(), st.models.clone())
+        };
+        let desired_value = match desired {
+            SourceModelSelection::ConfigOption { value, .. } => value.as_str(),
+            SourceModelSelection::LegacyModel { model_id } => model_id.as_str(),
+        };
+
+        if let Some(opt) = live_options
+            .iter()
+            .find(|opt| opt.category.as_deref() == Some("model") || opt.id == "model")
+        {
+            if opt.current_value != desired_value
+                && (opt.options.is_empty() || opt.options.iter().any(|c| c.value == desired_value))
+                && let Err(err) = self
+                    .apply_config_option(live, opt.id.clone(), desired_value.to_string())
+                    .await
+            {
+                tracing::debug!(
+                    session_id = %fork_id,
+                    model = %desired_value,
+                    %err,
+                    "distillation fork model config_option sync skipped"
+                );
+            }
+            return;
+        }
+
+        let needs_legacy_switch = match &live_models {
+            Some(models) => {
+                models.current_model_id != desired_value
+                    && (models.available_models.is_empty()
+                        || models
+                            .available_models
+                            .iter()
+                            .any(|m| m.model_id == desired_value))
+            }
+            None => matches!(desired, SourceModelSelection::LegacyModel { .. }),
+        };
+        if needs_legacy_switch
+            && let Err(err) = self.set_model(fork_id, desired_value.to_string()).await
+        {
+            tracing::debug!(
+                session_id = %fork_id,
+                model = %desired_value,
+                %err,
+                "distillation fork legacy set_model sync skipped"
+            );
+        }
+    }
+
+    async fn sync_distillation_full_access_mode(&self, live: &Arc<LiveSession>) {
+        let write = {
+            let st = live.state.lock().await;
+            resolve_full_access_wire_write(&st.config_options, st.modes.as_ref())
+        };
+        match write {
+            Some(PermissionWireWrite::ConfigOption { config_id, value }) => {
+                if let Err(err) = self.apply_config_option(live, config_id, value).await {
+                    tracing::debug!(
+                        session_id = %live.session_id,
+                        %err,
+                        "distillation fork full-access config option sync skipped"
+                    );
+                }
+            }
+            Some(PermissionWireWrite::Mode { mode_id }) => {
+                if let Err(err) = self.apply_mode(live, mode_id).await {
+                    tracing::debug!(
+                        session_id = %live.session_id,
+                        %err,
+                        "distillation fork full-access mode sync skipped"
+                    );
+                }
+            }
+            None => {}
+        }
+    }
+
     async fn run_distillation_job(
         self: Arc<Self>,
         guard: DistillationInFlightGuard,
@@ -491,7 +574,33 @@ impl AcpManager {
         mut record: WikiDistillationRecord,
         scope_previous_seq: i64,
     ) {
-        let fork_id = match self.fork_for_distillation(&source, boundary, &copied).await {
+        // Snapshot the source session's latest live model state if running,
+        // falling back to its persisted options so the fork mirrors the exact model.
+        let (source_config_options, source_models) =
+            if let Some(live_source) = self.live.read().await.get(&source.id).cloned() {
+                let st = live_source.state.lock().await;
+                let opts = if st.config_options.is_empty() {
+                    source.config_options.clone()
+                } else {
+                    st.config_options.clone()
+                };
+                let models = st.models.clone().or_else(|| source.models.clone());
+                (opts, models)
+            } else {
+                (source.config_options.clone(), source.models.clone())
+            };
+        let source_model = extract_source_model(&source_config_options, source_models.as_ref());
+
+        let fork_id = match self
+            .fork_for_distillation(
+                &source,
+                boundary,
+                &copied,
+                source_config_options,
+                source_models,
+            )
+            .await
+        {
             Ok(id) => id,
             Err(err) => {
                 record.status = DistillationStatus::Failed;
@@ -522,18 +631,31 @@ impl AcpManager {
             &config.prompt_template,
         );
 
-        let turn_result = match self.send_prompt_tracked(&fork_id, prompt).await {
-            Ok(tracked) => {
-                match tokio::time::timeout(DISTILLATION_TURN_TIMEOUT, tracked.outcome).await {
-                    Ok(Ok(outcome)) => Ok(outcome),
-                    Ok(Err(_)) => Err("Distillation turn channel closed unexpectedly".to_string()),
-                    Err(_) => {
-                        let _ = self.cancel_turn(&fork_id).await;
-                        Err(format!(
-                            "Distillation timed out after {} seconds",
-                            DISTILLATION_TURN_TIMEOUT.as_secs()
-                        ))
+        let turn_result = match self.ensure_live_session(&fork_id).await {
+            Ok(live_fork) => {
+                if let Some(desired_model) = &source_model {
+                    self.sync_distillation_model(&live_fork, &fork_id, desired_model)
+                        .await;
+                }
+                self.sync_distillation_full_access_mode(&live_fork).await;
+                match self.send_prompt_tracked(&fork_id, prompt).await {
+                    Ok(tracked) => {
+                        match tokio::time::timeout(DISTILLATION_TURN_TIMEOUT, tracked.outcome).await
+                        {
+                            Ok(Ok(outcome)) => Ok(outcome),
+                            Ok(Err(_)) => {
+                                Err("Distillation turn channel closed unexpectedly".to_string())
+                            }
+                            Err(_) => {
+                                let _ = self.cancel_turn(&fork_id).await;
+                                Err(format!(
+                                    "Distillation timed out after {} seconds",
+                                    DISTILLATION_TURN_TIMEOUT.as_secs()
+                                ))
+                            }
+                        }
                     }
+                    Err(err) => Err(err.to_string()),
                 }
             }
             Err(err) => Err(err.to_string()),

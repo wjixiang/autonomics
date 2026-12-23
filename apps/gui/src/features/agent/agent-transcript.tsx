@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import i18next from "@/i18n";
-import { parseContextMessage, parseSelectionReplacement } from "@/features/context";
+import { parseContextMessage } from "@/features/context";
 import { AttachedReferences } from "./attached-references";
 import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
@@ -507,9 +507,6 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
     return (
       <div {...{ [MESSAGE_ATTR]: message.id }} className="group flex flex-col items-end">
         <div className="max-w-[88%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words sm:max-w-[75%]">
-          {message.selectionIntent && <p className="mb-1 text-xs font-medium text-muted-foreground">
-            {t(message.selectionIntent === "rewrite" ? "context:assistant.modeRewrite" : "context:assistant.modeAsk")}
-          </p>}
           <UserMessageText
             text={attached?.text ?? message.text}
             expanded={expanded[message.id] ?? false}
@@ -534,8 +531,6 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
 
   if (message.role === "assistant") {
     const generating = isStreaming && !backgroundWaitLabel;
-    const replacement = message.selectionIntent === "rewrite" && !isStreaming
-      ? parseSelectionReplacement(message.text) : null;
     return (
       <div {...{ [MESSAGE_ATTR]: message.id }} className="group min-w-0">
         <div className="mb-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -544,12 +539,8 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
           <span>{formatTime(message.time)}</span>
           {message.usage && <span className="truncate">{message.usage}</span>}
         </div>
-        {replacement === null
-          ? <IntelligentResponse text={message.text} streaming={generating} turnId={message.turnId} fallback={<AssistantMarkdown text={message.text} streaming={generating} turnId={message.turnId} />} />
-          : <pre className="whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 text-xs">
-            {replacement || t("context:assistant.delete")}
-          </pre>}
-        {message.text.trim() && <MessageActions copyLabel={t("message.copyReply")} onCopy={() => onCopy(replacement ?? message.text)}
+        <IntelligentResponse text={message.text} streaming={generating} turnId={message.turnId} fallback={<AssistantMarkdown text={message.text} streaming={generating} turnId={message.turnId} />} />
+        {message.text.trim() && <MessageActions copyLabel={t("message.copyReply")} onCopy={() => onCopy(message.text)}
           onBranch={isStreaming || !onBranch ? undefined : () => onBranch("assistant", message.text)}
           onFork={isStreaming || !onFork || !message.forkable ? undefined : () => onFork(message)}
           handOff={isStreaming ? undefined : renderHandOff?.(message)} />}

@@ -1,4 +1,4 @@
-import { clearSelectionAssistant, sourceRange, type SelectionSourceInfo, type SourceRange } from "@/features/context";
+import { clearSelectionCapture, publishSelectionCapture, selectionResource, sourceRange, type SelectionSourceInfo, type SourceRange } from "@/features/context";
 import { registerWorkspaceIntelligence, type WorkspaceLanguageSource } from "@/features/lsp";
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
 import * as monaco from "monaco-editor";
@@ -6,7 +6,6 @@ import { useTheme } from "@/hooks/use-theme";
 import "./monaco-workers";
 import { MONACO_SYSTEM_THEME, useMonacoSystemTheme, watchMonacoSystemTheme } from "./monaco-theme";
 import { getMonacoPreferences, MONACO_DEFAULT_OPTIONS, subscribeMonacoPreferences } from "./monaco-preferences";
-import { publishMonacoSelection } from "./monaco-selection-assistant";
 
 let nextModelId = 0;
 
@@ -114,10 +113,29 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
         const lines = ranges.map(range => `L${range.startLineNumber}-L${range.endLineNumber}`).join(", ");
         callbacks.current.onSelectionChange(text, lines || undefined, ranges);
         if (callbacks.current.selectionSource && editor.hasTextFocus()) {
-          const source = callbacks.current.selectionSource();
-          publishMonacoSelection(element, () => editorRef.current, selectionModel, selection, secondarySelections, {
-            ...source, location: { ...source.location, ranges: ranges.map(sourceRange) },
-          });
+          const captureText = ranges.map(range => selectionModel.getValueInRange(range)).join("\n\n");
+          if (!captureText.trim()) {
+            clearSelectionCapture(element);
+          } else {
+            const source = callbacks.current.selectionSource();
+            const version = selectionModel.getVersionId();
+            publishSelectionCapture({
+              owner: element,
+              resource: selectionResource({
+                ...source, location: { ...source.location, ranges: ranges.map(sourceRange) },
+              }, captureText),
+              containsPoint: (x, y) => {
+                const currentEditor = editorRef.current;
+                if (!currentEditor || currentEditor.getModel() !== selectionModel || selectionModel.getVersionId() !== version) return false;
+                const target = currentEditor.getTargetAtClientPoint(x, y);
+                const currentRanges = currentEditor.getSelections()?.filter(sel => !sel.isEmpty());
+                return target?.type === monaco.editor.MouseTargetType.CONTENT_TEXT &&
+                  currentRanges?.length === ranges.length &&
+                  ranges.every(range => currentRanges.some(current => current.equalsRange(range))) &&
+                  ranges.some(range => range.containsPosition(target.position));
+              },
+            });
+          }
         }
       });
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callbacks.current.onSave());
@@ -135,7 +153,7 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
       editorRef.current = null;
       model?.dispose();
       callbacks.current.onSelectionChange("");
-      clearSelectionAssistant(element);
+      clearSelectionCapture(element);
     };
   }, [language, path, viewStateRef]);
   const hasLanguageService = Boolean(languageService);

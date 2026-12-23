@@ -3,7 +3,7 @@
 // right session-settings sidebar, built from the same agent components.
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, ArchiveRestore, BookOpen, GitFork, LoaderCircle, RefreshCw, Server, Sparkles, Square, Terminal } from "lucide-react";
+import { Archive, ArchiveRestore, BookOpen, GitFork, RefreshCw, Server, Square, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,6 @@ import { AgentPlan, InspectorHeading, InspectorViewToggles } from "@/features/ag
 import { openWikiEntry } from "@/features/wiki";
 import {
   archiveAcpSession,
-  distillAcpSession,
   fetchAcpSessionMcp,
   restartAcpSession,
   setAcpConfigOption,
@@ -194,7 +193,6 @@ export function AcpInspector(props: {
   const detail = sessionId ? acp.details[sessionId] : undefined;
   const distillations = sessionId ? (acp.distillations[sessionId] ?? []) : [];
   const [busy, setBusy] = useState(false);
-  const [distilling, setDistilling] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [mcpView, setMcpView] = useState<SessionMcpView | null>(null);
 
@@ -408,8 +406,7 @@ export function AcpInspector(props: {
                 ]}
               />
               )}
-              {!detail.selection_only &&
-                detail.research_task !== "experience_distillation" &&
+              {detail.research_task !== "experience_distillation" &&
                 detail.research_task !== "verify_citations" && (
                   <SettingRow label={t("inspector.autoDistill")}>
                     <Switch
@@ -525,33 +522,6 @@ export function AcpInspector(props: {
                   {detail.archived ? <ArchiveRestore /> : <Archive />}
                   {detail.archived ? t("session.unarchive") : t("session.archive")}
                 </Button>
-                {!detail.selection_only &&
-                  detail.research_task !== "experience_distillation" &&
-                  detail.research_task !== "verify_citations" && (() => {
-                    const running =
-                      distilling || distillations.some((item) => item.status === "running");
-                    return (
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        disabled={busy || running}
-                        data-testid="acp-session-distill"
-                        onClick={() => {
-                          setDistilling(true);
-                          void distillAcpSession(detail.id, true)
-                            .then((record) => {
-                              applyAcpEvent({ kind: "wiki_distillation_updated", record });
-                              toast.success(t("session.distillStarted"));
-                            })
-                            .catch((cause) => reportAcpSessionError(detail.id, cause))
-                            .finally(() => setDistilling(false));
-                        }}
-                      >
-                        {running ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-                        {running ? t("session.distilling") : t("session.distillNow")}
-                      </Button>
-                    );
-                  })()}
                 {detail.live && (
                   <Button size="xs" variant="secondary" disabled={busy} onClick={() => void run(() => stopAcpSession(detail.id))}>
                     <Square />{t("session.stop")}

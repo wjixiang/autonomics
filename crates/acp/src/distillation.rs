@@ -4,7 +4,11 @@
 
 use serde::Deserialize;
 
-use crate::types::{DistillationStatus, DistilledWikiEntry, PendingPermission, PermissionDecision};
+use crate::protocol::PermissionWireWrite;
+use crate::types::{
+    ConfigOption, DistillationStatus, DistilledWikiEntry, PendingPermission, PermissionDecision,
+    SessionModelsState, SessionModesState,
+};
 
 /// Live configuration governing automatic idle-triggered Wiki experience
 /// distillation (synced from `wiki.distillation` in `autonomics-config`).
@@ -246,85 +250,139 @@ pub fn parse_distillation_result(
     }
 }
 
-/// Deterministic, non-blocking permission policy for background Wiki
-/// experience distillation forks.
-///
-/// Allows read-only inspection and reversible Wiki curation calls (MCP `wiki_*`
-/// or loopback `/api/v1/wiki`), while denying destructive Wiki operations and
-/// workspace file mutations so a background fork can never hang waiting for
-/// human approval or alter user source files.
-pub fn evaluate_distillation_permission(permission: &PendingPermission) -> PermissionDecision {
-    let pick_allow = || {
-        permission
+/// Model currently selected on a source session, to be mirrored onto its
+/// forked distillation session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceModelSelection {
+    ConfigOption { config_id: String, value: String },
+    LegacyModel { model_id: String },
+}
+
+/// Extract the active model selection from a session's ACP v1 `config_options`
+/// (preferred) or legacy `models` state.
+pub fn extract_source_model(
+    config_options: &[ConfigOption],
+    models: Option<&SessionModelsState>,
+) -> Option<SourceModelSelection> {
+    if let Some(opt) = config_options
+        .iter()
+        .find(|opt| opt.category.as_deref() == Some("model") || opt.id == "model")
+        && !opt.current_value.trim().is_empty()
+    {
+        return Some(SourceModelSelection::ConfigOption {
+            config_id: opt.id.clone(),
+            value: opt.current_value.clone(),
+        });
+    }
+    if let Some(state) = models
+        && !state.current_model_id.trim().is_empty()
+    {
+        return Some(SourceModelSelection::LegacyModel {
+            model_id: state.current_model_id.clone(),
+        });
+    }
+    None
+}
+
+fn is_full_access_identifier(id: &str, name: &str) -> bool {
+    let norm_id = id.trim().to_ascii_lowercase();
+    let norm_name = name.trim().to_ascii_lowercase();
+    matches!(
+        norm_id.as_str(),
+        "full-access"
+            | "full_access"
+            | "fullaccess"
+            | "danger-full-access"
+            | "danger_full_access"
+            | "bypasspermissions"
+            | "bypass_permissions"
+            | "bypass-permissions"
+            | "bypass"
+            | "yolo"
+            | "auto-high"
+            | "dontask"
+    ) || norm_name.contains("full access")
+        || norm_name.contains("bypass permissions")
+}
+
+/// Resolve a harness-advertised Full Access wire mode or permission config
+/// option (e.g. Codex `full-access`, Claude `bypassPermissions`, CodeBuddy
+/// `fullAccess`, Gemini `yolo`) when the fork is not already in that mode.
+pub fn resolve_full_access_wire_write(
+    config_options: &[ConfigOption],
+    modes: Option<&SessionModesState>,
+) -> Option<PermissionWireWrite> {
+    for opt in config_options {
+        let is_mode_or_perm = matches!(
+            opt.category.as_deref(),
+            Some("mode" | "permissions" | "permission_mode" | "approval_mode")
+        ) || matches!(
+            opt.id.as_str(),
+            "mode" | "permissions" | "permission_mode" | "approval_mode" | "allow_all"
+        );
+        if !is_mode_or_perm {
+            continue;
+        }
+        if let Some(choice) = opt
             .options
             .iter()
-            .find(|opt| opt.kind == "allow_once")
-            .or_else(|| {
-                permission
-                    .options
-                    .iter()
-                    .find(|opt| opt.kind == "allow_always")
-            })
-            .map(|opt| PermissionDecision::Selected {
-                option_id: opt.option_id.clone(),
-            })
-            .unwrap_or(PermissionDecision::Cancelled)
-    };
+            .find(|c| is_full_access_identifier(&c.value, &c.name))
+        {
+            if opt.current_value == choice.value {
+                return None;
+            }
+            return Some(PermissionWireWrite::ConfigOption {
+                config_id: opt.id.clone(),
+                value: choice.value.clone(),
+            });
+        }
+    }
 
-    let title_lower = permission.title.to_ascii_lowercase();
-    let input_lower = permission
-        .raw_input
-        .as_ref()
-        .map(|v| v.to_string().to_ascii_lowercase())
-        .unwrap_or_default();
-    let combined = format!("{title_lower} {input_lower}");
-
-    // Always deny destructive Wiki operations.
-    if combined.contains("wiki_purge")
-        || combined.contains("wiki_detach")
-        || combined.contains("wiki_delete")
-        || combined.contains("/purge")
+    if let Some(modes_state) = modes
+        && let Some(mode) = modes_state
+            .available_modes
+            .iter()
+            .find(|m| is_full_access_identifier(&m.id, &m.name))
     {
-        return PermissionDecision::Cancelled;
+        if modes_state.current_mode_id == mode.id {
+            return None;
+        }
+        return Some(PermissionWireWrite::Mode {
+            mode_id: mode.id.clone(),
+        });
     }
 
-    let kind = permission.kind.as_deref().unwrap_or("other");
-    match kind {
-        "read" | "search" | "think" => pick_allow(),
-        "edit" | "delete" | "move" => PermissionDecision::Cancelled,
-        "execute" => {
-            // Allow loopback Wiki HTTP API curl calls only (no arbitrary shell writes).
-            let is_wiki_http = combined.contains("/api/v1/wiki")
-                || combined.contains("/api/health")
-                || combined.contains("autonomics_api_base_url");
-            let looks_destructive = combined.contains("rm ")
-                || combined.contains("git push")
-                || combined.contains("git reset")
-                || combined.contains("delete");
-            if is_wiki_http && !looks_destructive {
-                pick_allow()
-            } else {
-                PermissionDecision::Cancelled
-            }
-        }
-        // MCP calls frequently arrive with kind = "other" or "fetch" and empty filesystem locations.
-        _ => {
-            let is_wiki_mcp = combined.contains("wiki_")
-                || combined.contains("autonomics-research")
-                || combined.contains("autonomics_research");
-            if is_wiki_mcp || permission.locations.is_empty() {
-                pick_allow()
-            } else {
-                PermissionDecision::Cancelled
-            }
-        }
-    }
+    None
+}
+
+/// Non-blocking Full Access permission policy for background Wiki experience
+/// distillation forks.
+///
+/// Auto-approves harness permission requests so distillation runs autonomously
+/// in Full Access mode without hanging on human approval prompts.
+pub fn evaluate_distillation_permission(permission: &PendingPermission) -> PermissionDecision {
+    permission
+        .options
+        .iter()
+        .find(|opt| opt.kind == "allow_once")
+        .or_else(|| {
+            permission
+                .options
+                .iter()
+                .find(|opt| opt.kind == "allow_always")
+        })
+        .map(|opt| PermissionDecision::Selected {
+            option_id: opt.option_id.clone(),
+        })
+        .unwrap_or(PermissionDecision::Cancelled)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{PermissionOption, ToolCallLocation};
+    use crate::types::{
+        ConfigOptionChoice, PermissionOption, SessionModeInfo, SessionModelInfo, ToolCallLocation,
+    };
     use serde_json::json;
 
     fn allow_options() -> Vec<PermissionOption> {
@@ -388,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn distillation_permission_policy_allows_wiki_and_blocks_workspace_edits() {
+    fn distillation_permission_policy_auto_allows_in_full_access_mode() {
         let make_perm = |title: &str, kind: &str, locations: Vec<ToolCallLocation>, raw_input| {
             PendingPermission {
                 request_id: "r1".into(),
@@ -407,51 +465,124 @@ mod tests {
         };
 
         let wiki_create = make_perm("wiki_create", "other", vec![], None);
-        assert!(matches!(
+        assert_eq!(
             evaluate_distillation_permission(&wiki_create),
-            PermissionDecision::Selected { .. }
-        ));
-
-        let wiki_purge = make_perm("wiki_purge", "other", vec![], None);
-        assert_eq!(
-            evaluate_distillation_permission(&wiki_purge),
-            PermissionDecision::Cancelled
+            PermissionDecision::Selected {
+                option_id: "allow-once".into()
+            }
         );
 
-        let file_edit = make_perm(
-            "Edit src/main.rs",
-            "edit",
-            vec![ToolCallLocation {
-                path: "/tmp/ws/src/main.rs".into(),
-                line: Some(10),
-            }],
-            None,
-        );
-        assert_eq!(
-            evaluate_distillation_permission(&file_edit),
-            PermissionDecision::Cancelled
-        );
-
-        let wiki_curl = make_perm(
-            "curl wiki",
-            "execute",
-            vec![],
-            Some(json!({"command": "curl -s http://127.0.0.1:8765/api/v1/wiki/search?q=test"})),
-        );
-        assert!(matches!(
-            evaluate_distillation_permission(&wiki_curl),
-            PermissionDecision::Selected { .. }
-        ));
-
-        let arbitrary_sh = make_perm(
+        let shell_cmd = make_perm(
             "Run shell",
             "execute",
             vec![],
-            Some(json!({"command": "rm -rf /tmp/something"})),
+            Some(json!({"command": "python3 summarize.py"})),
         );
         assert_eq!(
-            evaluate_distillation_permission(&arbitrary_sh),
+            evaluate_distillation_permission(&shell_cmd),
+            PermissionDecision::Selected {
+                option_id: "allow-once".into()
+            }
+        );
+
+        let mut no_allow = make_perm("No allow option", "other", vec![], None);
+        no_allow.options.retain(|opt| opt.kind == "reject_once");
+        assert_eq!(
+            evaluate_distillation_permission(&no_allow),
             PermissionDecision::Cancelled
+        );
+    }
+
+    #[test]
+    fn extracts_source_model_from_config_options_or_legacy_models() {
+        let opts = vec![ConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            description: None,
+            category: Some("model".into()),
+            current_value: "claude-sonnet-4".into(),
+            options: vec![],
+        }];
+        assert_eq!(
+            extract_source_model(&opts, None),
+            Some(SourceModelSelection::ConfigOption {
+                config_id: "model".into(),
+                value: "claude-sonnet-4".into(),
+            })
+        );
+
+        let legacy = SessionModelsState {
+            current_model_id: "gpt-5.3-codex".into(),
+            available_models: vec![SessionModelInfo {
+                model_id: "gpt-5.3-codex".into(),
+                name: "GPT-5.3 Codex".into(),
+                description: None,
+            }],
+        };
+        assert_eq!(
+            extract_source_model(&[], Some(&legacy)),
+            Some(SourceModelSelection::LegacyModel {
+                model_id: "gpt-5.3-codex".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn resolves_full_access_wire_mode_from_modes_and_config_options() {
+        let codex_modes = SessionModesState {
+            current_mode_id: "auto".into(),
+            available_modes: vec![
+                SessionModeInfo {
+                    id: "read-only".into(),
+                    name: "Read Only".into(),
+                    description: None,
+                },
+                SessionModeInfo {
+                    id: "auto".into(),
+                    name: "Auto".into(),
+                    description: None,
+                },
+                SessionModeInfo {
+                    id: "full-access".into(),
+                    name: "Full Access".into(),
+                    description: None,
+                },
+            ],
+        };
+        assert_eq!(
+            resolve_full_access_wire_write(&[], Some(&codex_modes)),
+            Some(PermissionWireWrite::Mode {
+                mode_id: "full-access".into()
+            })
+        );
+
+        let claude_opts = vec![ConfigOption {
+            id: "mode".into(),
+            name: "Mode".into(),
+            description: None,
+            category: Some("mode".into()),
+            current_value: "default".into(),
+            options: vec![
+                ConfigOptionChoice {
+                    value: "default".into(),
+                    name: "Default".into(),
+                    description: None,
+                    group: None,
+                },
+                ConfigOptionChoice {
+                    value: "bypassPermissions".into(),
+                    name: "Bypass Permissions".into(),
+                    description: None,
+                    group: None,
+                },
+            ],
+        }];
+        assert_eq!(
+            resolve_full_access_wire_write(&claude_opts, None),
+            Some(PermissionWireWrite::ConfigOption {
+                config_id: "mode".into(),
+                value: "bypassPermissions".into(),
+            })
         );
     }
 }

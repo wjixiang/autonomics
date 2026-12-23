@@ -1248,16 +1248,26 @@ async fn idle_and_manual_wiki_distillation_forks_session_and_auto_archives() {
         .unwrap();
     let wiki_entry_id = wiki_entry["id"].as_str().unwrap().to_owned();
 
-    // Mock ACP harness: normal prompts get a normal answer; distillation prompts
-    // return a structured wiki-distillation-result footer.
+    // Mock ACP harness: advertises selectable models (`model-a` default, `model-b`)
+    // and modes (`auto` default, `full-access`), handles set_config_option / set_mode,
+    // and returns a structured wiki-distillation-result footer on distillation prompts.
     let script = format!(
         r#"
         IFS= read -r init_line
         printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"distill-mock","title":"Distill Mock","version":"1.0"}},"agentCapabilities":{{"sessionCapabilities":{{"close":{{}}}}}},"authMethods":[]}}}}'
         IFS= read -r new_line
-        printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-distill-1"}}}}'
+        printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-distill-1","configOptions":[{{"id":"model","name":"Model","category":"model","currentValue":"model-a","options":[{{"value":"model-a","name":"Model A"}},{{"value":"model-b","name":"Model B"}}]}}],"modes":{{"currentModeId":"auto","availableModes":[{{"id":"read-only","name":"Read Only"}},{{"id":"auto","name":"Auto"}},{{"id":"full-access","name":"Full Access"}}]}}}}}}'
         while IFS= read -r line; do
             case "$line" in
+                *'"method":"session/set_config_option"'*)
+                    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                    val=$(printf '%s' "$line" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+                    printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[{{"id":"model","name":"Model","category":"model","currentValue":"%s","options":[{{"value":"model-a","name":"Model A"}},{{"value":"model-b","name":"Model B"}}]}}]}}}}\n' "$id" "$val"
+                    ;;
+                *'"method":"session/set_mode"'*)
+                    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                    printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"
+                    ;;
                 *'"method":"session/prompt"'*)
                     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                     case "$line" in
@@ -1310,6 +1320,19 @@ async fn idle_and_manual_wiki_distillation_forks_session_and_auto_archives() {
         .await
         .unwrap();
     let session_id = session["id"].as_str().unwrap().to_owned();
+
+    // Select a non-default model (`model-b`) on the source session before running a turn
+    // so we prove the distillation fork mirrors the source session's model and runs in full-access mode.
+    api.request(
+        reqwest::Method::PUT,
+        format!("/acp/sessions/{session_id}/config"),
+    )
+    .json(&json!({ "config_id": "model", "value": "model-b" }))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
 
     // Run one real turn on the source session so there is completed history to fork.
     let tracked = daemon
@@ -1372,6 +1395,9 @@ async fn idle_and_manual_wiki_distillation_forks_session_and_auto_archives() {
         if fork["archived"] == true && fork["live"] == false {
             assert_eq!(fork["research_task"], "experience_distillation");
             assert_eq!(fork["forked_from"]["session_id"], session_id);
+            assert_eq!(fork["permission_mode"], "auto_allow_all");
+            assert_eq!(fork["modes"]["current_mode_id"], "full-access");
+            assert_eq!(fork["config_options"][0]["current_value"], "model-b");
             fork_archived = true;
             break;
         }
@@ -1433,6 +1459,139 @@ async fn idle_and_manual_wiki_distillation_forks_session_and_auto_archives() {
     assert_eq!(manual_resp.status(), StatusCode::ACCEPTED);
     let manual_body: Value = manual_resp.json().await.unwrap();
     assert_eq!(manual_body["trigger_kind"], "manual");
+
+    daemon.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn distillation_native_fork_fallback_to_session_new_still_delivers_transcript() {
+    let daemon = start_test_gateway().await;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", daemon.addr),
+        auth: format!("Bearer {}", daemon.token),
+    };
+
+    // Mock harness advertises `fork` + `resume`, succeeds on `session/fork`,
+    // then rejects `session/resume` so the fork falls back to a fresh `session/new`.
+    // On the distillation prompt, it asserts `<forked-transcript>` and the source
+    // conversation text were delivered before reporting `completed`.
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"fallback-mock","title":"Fallback Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{},"fork":{},"resume":{}}},"authMethods":[]}}'
+        sid=""
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            case "$line" in
+                *'"method":"session/new"'*)
+                    sid="ext-new-$id"
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"%s"}}\n' "$id" "$sid"
+                    ;;
+                *'"method":"session/fork"'*)
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ext-fork-%s"}}\n' "$id" "$id"
+                    ;;
+                *'"method":"session/resume"'*)
+                    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"cannot resume forked session"}}\n' "$id"
+                    ;;
+                *'"method":"session/prompt"'*)
+                    case "$line" in
+                        *'wiki-distillation-result'*)
+                            case "$line" in
+                                *'forked-transcript'*'UNIQUE_SOURCE_FINDING_42'*)
+                                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Received full transcript.\\n```wiki-distillation-result\\n{\\"status\\":\\"completed\\",\\"summary\\":\\"Distilled UNIQUE_SOURCE_FINDING_42\\",\\"entries\\":[]}\\n```"}}}}\n' "$sid"
+                                    ;;
+                                *)
+                                    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Missing transcript.\\n```wiki-distillation-result\\n{\\"status\\":\\"skipped\\",\\"summary\\":\\"No prior history received\\",\\"entries\\":[]}\\n```"}}}}\n' "$sid"
+                                    ;;
+                            esac
+                            ;;
+                        *)
+                            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Confirmed UNIQUE_SOURCE_FINDING_42."}}}}\n' "$sid"
+                            ;;
+                    esac
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                    ;;
+            esac
+        done
+    "#;
+
+    let harness = api
+        .request(reqwest::Method::POST, "/acp/harnesses")
+        .json(&json!({
+            "name": "Fallback Mock",
+            "command": "sh",
+            "args": ["-c", script],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap().to_owned();
+
+    let session = api
+        .request(reqwest::Method::POST, "/acp/sessions")
+        .json(&json!({
+            "harness_id": harness_id,
+            "title": "Native Fallback Study"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap().to_owned();
+
+    let tracked = daemon
+        .acp
+        .send_prompt_tracked(&session_id, "Investigate UNIQUE_SOURCE_FINDING_42".into())
+        .await
+        .unwrap();
+    let outcome = tracked.outcome.await.unwrap();
+    assert_eq!(outcome.stop_reason, "end_turn");
+
+    let resp = api
+        .request(
+            reqwest::Method::POST,
+            format!("/acp/sessions/{session_id}/distill"),
+        )
+        .json(&json!({ "force": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+    let mut settled: Option<Value> = None;
+    for _ in 0..100 {
+        let list: Vec<Value> = api
+            .ok(
+                reqwest::Method::GET,
+                &format!("/acp/sessions/{session_id}/distillations"),
+            )
+            .await
+            .as_array()
+            .unwrap()
+            .clone();
+        if let Some(first) = list.first()
+            && first["status"] != "running"
+        {
+            settled = Some(first.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let rec = settled.expect("distillation should settle");
+    assert_eq!(rec["status"], "completed");
+    assert_eq!(rec["summary"], "Distilled UNIQUE_SOURCE_FINDING_42");
 
     daemon.stop().await;
 }

@@ -5,7 +5,6 @@
  */
 
 import i18n from "@/i18n";
-import { openCurrentSelectionAssistant } from "@/features/context";
 import { createWikiEntry } from "@/features/wiki";
 import { cycleThemeMode } from "@/lib/theme";
 import { openPalette, registerCommands } from "./command-registry";
@@ -42,8 +41,6 @@ function registerShellCommands(): void {
     }] : []),
     { id: "workbench.quick-open", title: i18n.t("workbench:commands.quickOpen"), category: "view", keywords: "quick open switcher palette search find ctrl k 快速切换 命令面板 搜索 检索", shortcut: "Ctrl + K", run: () => openPalette("all") },
     { id: "workbench.open-command-palette", title: i18n.t("workbench:commands.openCommandPalette"), category: "view", keywords: "命令面板 commands action", shortcut: "Ctrl + Shift + P", run: () => openPalette("commands") },
-    { id: "workbench.selection-ask", title: i18n.t("context:assistant.modeAsk"), category: "view", keywords: "selection ACP 提问", run: () => openCurrentSelectionAssistant("ask") },
-    { id: "workbench.selection-rewrite", title: i18n.t("context:assistant.modeRewrite"), category: "view", keywords: "selection ACP diff 改写", run: () => openCurrentSelectionAssistant("rewrite") },
     { id: "workbench.wiki-search", title: i18n.t("workbench:commands.wikiSearch"), category: "go", keywords: "search find fulltext wiki tags 检索 搜索 全文 知识库", run: () => openPalette("wiki") },
     { id: "workbench.literature-search", title: i18n.t("workbench:commands.literatureSearch"), category: "go", keywords: "search find literature library articles papers citekey 检索 搜索 文献 文献库 论文", run: () => openPalette("literature") },
     { id: "workbench.toggle-sidebar", title: i18n.t("workbench:commands.toggleSidebar"), category: "view", keywords: "ctrl b sidebar visibility", shortcut: "Ctrl + B", run: () => { toggleActiveEditorSidebar(); } },

@@ -2,7 +2,6 @@ import { gatewayRequest } from "@/gateway";
 import type {
   AcpPromptAttachment,
   AcpPromptReceipt,
-  AcpSelectionPrompt,
   AcpSystemSkill,
   AcpSystemSkillPreview,
   AcpSystemSkillRequest,
@@ -314,10 +313,9 @@ export function sendAcpPrompt(
   id: string,
   text: string,
   attachments: AcpPromptAttachment[] = [],
-  selection?: AcpSelectionPrompt,
   scheduledAt?: number,
 ): Promise<AcpPromptReceipt> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, selection, scheduled_at: scheduledAt });
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, scheduled_at: scheduledAt });
 }
 
 export function updateAcpQueuedPromptApi(
@@ -365,14 +363,6 @@ export function steerAcpQueuedPromptApi(
 
 export function cancelAcpTurn(id: string): Promise<void> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/cancel`);
-}
-
-export function cancelAcpSelectionTurn(id: string, turnId: string): Promise<void> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/cancel`);
-}
-
-export function createAcpSelectionSession(request: Pick<CreateSessionRequest, "workspace_id" | "harness_id" | "title"> & { selection_read_tools?: boolean }): Promise<SessionDetail> {
-  return gatewayRequest("POST", "/acp/sessions/selection", request);
 }
 
 export function stopAcpSession(id: string): Promise<SessionSummary> {

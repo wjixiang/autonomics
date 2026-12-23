@@ -86,6 +86,7 @@ use crate::skills::types::SkillDiscoveryResult;
 use crate::storage::{
     AcpStorage, StoredRewindCheckpoint, StoredSessionRow, validate_harness_input,
 };
+use crate::types::ResearchTask;
 use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
     CreateSessionRequest, DiscoverHarnessesResult, DistillationStatus, DistillationTriggerKind,
@@ -98,7 +99,6 @@ use crate::types::{
     StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
     WikiDistillationRecord,
 };
-use crate::types::{CreateSelectionSessionRequest, ResearchTask, SelectionIntent, SelectionPrompt};
 use crate::usage::AccountUsageMonitor;
 use crate::vendor_native::{NativeCliOffer, VendorNativeClient};
 use crate::version::VersionCache;
@@ -112,79 +112,11 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(8);
 const LEGACY_SKILL_INSTRUCTIONS: &str = "开始任务前，检查当前可用 skills 的描述。若有 skill 与任务直接匹配，主动读取其 `SKILL.md` 并按其中的流程执行，无需等待用户点名。没有匹配项时，按常规流程处理。";
 const DEFAULT_SKILL_INSTRUCTIONS: &str = "开始任务前检查可用技能。若有直接匹配且允许自动使用的技能，先读取其 SKILL.md，在现有权限和用户要求内按流程执行。没有合适的技能时直接处理任务。";
-const CLAUDE_SELECTION_MIN_VERSION: &str = "0.115.1";
-
-const PI_ACP_SELECTION_MIN_VERSION: &str = "0.0.36";
-const PI_SELECTION_MIN_VERSION: &str = "1.10.0";
-
-fn supports_selection_profile(preset: &str) -> bool {
-    preset == "claude-code" || (cfg!(unix) && preset == "pi")
-}
 
 enum PromptDispatch {
     Queue,
     Schedule(i64),
     RejectIfBusy,
-    Selection(SelectionPrompt),
-}
-
-fn selection_session_meta(read_tools: bool) -> Value {
-    // Give the SDK an explicit allowlist and ignore user/project tool config on startup and resume.
-    let tools = if read_tools {
-        vec!["Read", "Glob", "Grep"]
-    } else {
-        vec![]
-    };
-    let deny = if read_tools { vec![] } else { vec!["*"] };
-    json!({ "claudeCode": { "options": {
-        "tools": tools,
-        "settingSources": [],
-        "strictMcpConfig": true,
-        "mcpServers": {},
-        "plugins": [],
-        "skills": [],
-        "allowDangerouslySkipPermissions": false,
-        "settings": {
-            "disableAllHooks": true,
-            "permissions": { "deny": deny }
-        }
-    } } })
-}
-
-async fn write_pi_selection_wrapper(path: &Path, read_tools: bool) -> Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let tools = if read_tools {
-            "--tools read,grep,find,ls"
-        } else {
-            "--no-tools"
-        };
-        const SCRIPT: &str = concat!(
-            "#!/bin/sh\n",
-            "case \"$#:$*\" in\n",
-            "  '1:--version') exec \"$AUTONOMICS_SELECTION_PI\" --version ;;\n",
-            "  '3:--mode rpc --no-themes') ;;\n",
-            "  *) printf '%s\\n' 'Unsupported Pi ACP selection launch arguments' >&2; exit 64 ;;\n",
-            "esac\n",
-            "exec \"$AUTONOMICS_SELECTION_PI\" @TOOLS@ --no-extensions --no-mcp ",
-            "--no-skills --no-prompt-templates --no-context-files --no-approve --no-session --mode rpc --no-themes\n",
-        );
-        tokio::fs::write(path, SCRIPT.replace("@TOOLS@", tools))
-            .await
-            .map_err(|err| AcpError::Process(err.to_string()))?;
-        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-            .await
-            .map_err(|err| AcpError::Process(err.to_string()))?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, read_tools);
-        Err(AcpError::InvalidConfig(
-            "Pi text-only selection sessions require a Unix gateway".into(),
-        ))
-    }
 }
 
 /// Configuration allowing ACP sessions to attach Autonomics's local Streamable
@@ -508,9 +440,6 @@ enum SessionProfile {
     Standard {
         default_mcp_access: Option<McpAccessMode>,
     },
-    Selection {
-        read_tools: bool,
-    },
     CitationVerification,
 }
 
@@ -520,8 +449,6 @@ struct LiveSession {
     citation_verification: bool,
     experience_distillation: bool,
     session_id: String,
-    selection_only: bool,
-    selection_read_tools: bool,
     harness_preset: Option<String>,
     external_session_id: String,
     process: Arc<AcpProcess>,
@@ -1709,41 +1636,11 @@ impl AcpManager {
             .await
     }
 
-    pub async fn create_selection_session(
-        self: &Arc<Self>,
-        req: CreateSelectionSessionRequest,
-    ) -> Result<SessionDetail> {
-        self.create_session_with_profile(
-            CreateSessionRequest {
-                harness_id: req.harness_id,
-                title: req.title,
-                workspace_id: req.workspace_id,
-                cwd: None,
-                additional_dirs: vec![],
-                permission_mode: Some(PermissionMode::Ask),
-                attach_mcp: Some(false),
-                mcp_access: Some(McpAccessMode::ReadOnly),
-                created_by_agent: None,
-                wiki_entry_id: None,
-                linked_skill_roots: vec![],
-                standing_instructions: None,
-                auto_start: false,
-            },
-            SessionProfile::Selection {
-                read_tools: req.selection_read_tools,
-            },
-        )
-        .await
-    }
-
     async fn create_session_with_profile(
         self: &Arc<Self>,
         req: CreateSessionRequest,
         profile: SessionProfile,
     ) -> Result<SessionDetail> {
-        let selection_only = matches!(profile, SessionProfile::Selection { .. });
-        let selection_read_tools =
-            matches!(profile, SessionProfile::Selection { read_tools: true });
         let citation_verification = matches!(profile, SessionProfile::CitationVerification);
         let workspace = match req.workspace_id.as_deref().and_then(non_empty) {
             Some(id) => {
@@ -1777,11 +1674,6 @@ impl AcpManager {
             None => req.harness_id.clone(),
         };
         let harness = self.get_harness(&harness_id).await?;
-        if selection_only && !supports_selection_profile(harness.preset.as_deref().unwrap_or("")) {
-            return Err(AcpError::InvalidConfig(
-                "this ACP adapter does not support text-only selection sessions".into(),
-            ));
-        }
         if !harness.enabled {
             return Err(AcpError::InvalidConfig(format!(
                 "harness `{}` is disabled",
@@ -1807,11 +1699,7 @@ impl AcpManager {
             &additional_dirs,
             &skill_roots,
             req.standing_instructions.as_deref(),
-            if selection_only {
-                None
-            } else {
-                workspace.as_ref()
-            },
+            workspace.as_ref(),
         );
         let skill_guidance = matches!(profile, SessionProfile::Standard { .. })
             && req
@@ -1830,8 +1718,6 @@ impl AcpManager {
 
         let row = StoredSessionRow {
             id: id.clone(),
-            selection_only,
-            selection_read_tools,
             citation_verification,
             harness_id: harness.id.clone(),
             harness_name: harness.name.clone(),
@@ -2057,7 +1943,6 @@ impl AcpManager {
         let mut kind = SessionForkKind::Portable;
         let mut external_session_id = None;
         if target.is_none()
-            && !source.selection_only
             && boundary.latest
             && let Some(forked_external) = self.native_fork_session(&source).await
         {
@@ -2089,8 +1974,6 @@ impl AcpManager {
             .unwrap_or_else(|| source.title.clone());
         let row = StoredSessionRow {
             id: id.clone(),
-            selection_only: source.selection_only,
-            selection_read_tools: source.selection_read_tools,
             citation_verification: source.citation_verification,
             harness_id: source.harness_id.clone(),
             harness_name: source.harness_name.clone(),
@@ -2111,7 +1994,9 @@ impl AcpManager {
             created_by_agent: source.created_by_agent.clone(),
             wiki_entry_id: source.wiki_entry_id.clone(),
             mcp_delivered: None,
-            mcp_resume_cursor: None,
+            mcp_resume_cursor: (kind == SessionForkKind::Native)
+                .then(|| source.mcp_resume_cursor.clone())
+                .flatten(),
             linked_skill_roots: source.linked_skill_roots.clone(),
             standing_instructions: source.standing_instructions.clone(),
             skill_guidance: source.skill_guidance,
@@ -2212,11 +2097,6 @@ impl AcpManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
-        if row.selection_only {
-            return Err(AcpError::InvalidConfig(
-                "cannot switch harness in a selection-only session".into(),
-            ));
-        }
         let target = self.find_harness(&req.harness_id).await?;
         if !target.enabled {
             return Err(AcpError::InvalidConfig(format!(
@@ -2518,12 +2398,6 @@ impl AcpManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
-        if row.selection_only {
-            return Ok(RewindCheckpointStatus {
-                can_restore_files: false,
-                reason: Some(RewindCheckpointReason::NoCheckpoint),
-            });
-        }
         let ckpt = self.storage.get_rewind_checkpoint(session_id, seq).await?;
         let Some(ckpt) = ckpt else {
             let is_git = crate::rewind::canonical_git_common_dir(Path::new(&row.cwd))
@@ -2627,11 +2501,6 @@ impl AcpManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
-        if row.selection_only {
-            return Err(AcpError::InvalidConfig(
-                "cannot rewind a selection-only session".into(),
-            ));
-        }
         self.ensure_rewind_idle(session_id).await?;
 
         let events = self.storage.list_events(session_id).await?;
@@ -2803,22 +2672,11 @@ impl AcpManager {
         id: &str,
         req: UpdateSessionRequest,
     ) -> Result<SessionSummary> {
-        let existing = self
+        let _existing = self
             .storage
             .get_session(id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))?;
-        if (req.permission_mode.is_some()
-            || req.attach_mcp.is_some()
-            || req.mcp_access.is_some()
-            || req.linked_skill_roots.is_some()
-            || req.standing_instructions.is_some())
-            && existing.selection_only
-        {
-            return Err(AcpError::InvalidConfig(
-                "this selection-only session has a fixed tool policy".into(),
-            ));
-        }
         if req.archived == Some(true) {
             let cleared_queue = self.stop_session_internal(id, false).await?;
             if cleared_queue {
@@ -2932,7 +2790,7 @@ impl AcpManager {
             .storage
             .get_session(session_id)
             .await?
-            .filter(|row| row.attach_mcp && !row.selection_only)
+            .filter(|row| row.attach_mcp)
             .map(|row| crate::ResearchMcpSession {
                 access: row.mcp_access,
                 citation_verification: row.citation_verification,
@@ -3094,36 +2952,6 @@ impl AcpManager {
         .await
     }
 
-    pub async fn send_selection_prompt(
-        self: &Arc<Self>,
-        session_id: &str,
-        text: String,
-        attachments: Vec<PromptAttachment>,
-        selection: SelectionPrompt,
-    ) -> Result<(String, bool)> {
-        if !uuid::Uuid::parse_str(&selection.request_id)
-            .is_ok_and(|id| id.to_string() == selection.request_id)
-        {
-            return Err(AcpError::InvalidConfig(
-                "expected a canonical UUID for the selection request".into(),
-            ));
-        }
-        if text.len() > 256 * 1024 {
-            return Err(AcpError::InvalidConfig(
-                "selection prompt is too large".into(),
-            ));
-        }
-        self.send_prompt_internal(
-            session_id,
-            text,
-            attachments,
-            None,
-            None,
-            PromptDispatch::Selection(selection),
-        )
-        .await
-    }
-
     /// Turn request attachments into ACP content blocks for a live harness.
     /// Images go inline when the harness advertises
     /// `promptCapabilities.image`; everything else is written under
@@ -3255,18 +3083,10 @@ impl AcpManager {
         })
     }
 
-    async fn prepare_wire_text(
-        &self,
-        live: &LiveSession,
-        turn_id: &str,
-        text: &str,
-        selection: bool,
-    ) -> String {
+    async fn prepare_wire_text(&self, live: &LiveSession, turn_id: &str, text: &str) -> String {
         let mut discovered = None;
         let config = self.recommendation_config.load_full();
         if config.record_status
-            && !selection
-            && !live.selection_only
             && !live.citation_verification
             && let Some(router) = &live.skill_router
         {
@@ -3305,13 +3125,12 @@ impl AcpManager {
         }
         // Keep native invocations (including commands with arguments) at
         // byte zero, and preserve one-shot context for the next ordinary task.
-        if !live.selection_only
-            && (command_only_prompt(text).is_some()
-                || text
-                    .split_whitespace()
-                    .next()
-                    .and_then(command_only_prompt)
-                    .is_some_and(|name| !name.contains('/')))
+        if command_only_prompt(text).is_some()
+            || text
+                .split_whitespace()
+                .next()
+                .and_then(command_only_prompt)
+                .is_some_and(|name| !name.contains('/'))
         {
             return text.to_owned();
         }
@@ -3319,9 +3138,6 @@ impl AcpManager {
         // linked-skills fallback prefix, and append any mid-session linked
         // skill deltas while keeping the user's raw prompt in `user_prompt`.
         let mut wire_prefix_parts: Vec<String> = Vec::new();
-        if live.selection_only {
-            wire_prefix_parts.push("Reply to the following message as text.".into());
-        }
         if let Some(prefix) = live.prompt_prefix.lock().await.take()
             && !prefix.is_empty()
         {
@@ -3357,7 +3173,6 @@ impl AcpManager {
         let task = task_text(text);
         if config.skills
             && let Some(router) = &live.skill_router
-            && !selection
             && !opts_out(task)
             && let Some((commands, access)) = {
                 let state = live.state.lock().await;
@@ -3421,8 +3236,6 @@ impl AcpManager {
         // that filters out HTTP MCP can still receive the resulting references.
         let has_wiki_tool = live.state.lock().await.skill_access.is_some();
         if config.wiki
-            && !selection
-            && !live.selection_only
             && !live.citation_verification
             && let Some(recommendations) = self.recommend_wiki(live, turn_id, task).await
         {
@@ -3531,27 +3344,6 @@ impl AcpManager {
                 "prompt text must not be empty".into(),
             ));
         }
-        let selection = match &dispatch {
-            PromptDispatch::Selection(selection) => Some(selection),
-            _ => None,
-        };
-        if let Some(selection) = selection {
-            let row =
-                self.storage.get_session(session_id).await?.ok_or_else(|| {
-                    AcpError::NotFound(format!("session `{session_id}` not found"))
-                })?;
-            if selection.intent == SelectionIntent::Rewrite && !row.selection_only {
-                return Err(AcpError::InvalidConfig(
-                    "selection rewrites require a selection-only ACP session".into(),
-                ));
-            }
-            if self
-                .selection_prompt_exists(session_id, selection, &text)
-                .await?
-            {
-                return Ok((selection.request_id.clone(), false));
-            }
-        }
 
         // Enforce withheld slash commands before launching or prompting.
         if let Some(cmd) = command_only_prompt(trimmed)
@@ -3573,10 +3365,7 @@ impl AcpManager {
         // Check host MCP drift on an idle live session: restart it cleanly so
         // the next turn sees the updated host MCP set.
         let existing = self.live.read().await.get(session_id).cloned();
-        if let Some(existing) = existing
-            && selection.is_none()
-            && !existing.selection_only
-        {
+        if let Some(existing) = existing {
             let idle = {
                 let st = existing.state.lock().await;
                 st.active_turn.is_none() && st.queued_turns.is_empty()
@@ -3619,26 +3408,10 @@ impl AcpManager {
         }
 
         let live = self.ensure_live_session(session_id).await?;
-        if live.selection_only && matches!(dispatch, PromptDispatch::Schedule(_)) {
-            return Err(AcpError::InvalidConfig(
-                "scheduled prompts require a standard ACP session".into(),
-            ));
-        }
-        if (live.selection_only || selection.is_some())
-            && !attachments.is_empty()
-            && (!live.capabilities.prompt_image || attachments.iter().any(|item| !item.is_image()))
-        {
-            return Err(AcpError::InvalidConfig(
-                "the selected ACP session must support native images for this request".into(),
-            ));
-        }
         let resolved = self
             .resolve_attachments(session_id, &live, &attachments)
             .await?;
-        let turn_id = selection.map_or_else(
-            || uuid::Uuid::new_v4().to_string(),
-            |item| item.request_id.clone(),
-        );
+        let turn_id = uuid::Uuid::new_v4().to_string();
         let timer = match dispatch {
             PromptDispatch::Schedule(at) => Some((at, CancellationToken::new())),
             _ => None,
@@ -3657,13 +3430,6 @@ impl AcpManager {
         };
         let reservation = {
             let mut st = live.state.lock().await;
-            if let Some(selection) = selection
-                && self
-                    .selection_prompt_exists(session_id, selection, &entry.text)
-                    .await?
-            {
-                return Ok((turn_id, false));
-            }
             if timer.is_some() || st.active_turn.is_some() {
                 if !matches!(
                     dispatch,
@@ -3683,17 +3449,9 @@ impl AcpManager {
                 }
                 return Ok((turn_id, true));
             }
-            self.reserve_prompt(
-                &live,
-                &mut st,
-                &entry,
-                selection.is_none(),
-                progress_tx,
-                outcome_tx,
-            )
+            self.reserve_prompt(&live, &mut st, &entry, true, progress_tx, outcome_tx)
         };
-        self.start_reserved_prompt(live, entry, reservation, selection)
-            .await?;
+        self.start_reserved_prompt(live, entry, reservation).await?;
         Ok((turn_id, false))
     }
 
@@ -3719,10 +3477,7 @@ impl AcpManager {
             skill_turn: Default::default(),
             wiki_recommendations: Default::default(),
         });
-        let compaction_id = if allow_compaction
-            && !live.selection_only
-            && crate::dialect::is_compact_prompt(&entry.text)
-        {
+        let compaction_id = if allow_compaction && crate::dialect::is_compact_prompt(&entry.text) {
             let compaction = ActiveCompaction::manual(entry.turn_id.clone(), now_ms());
             let id = compaction.id.clone();
             st.compaction = Some(compaction);
@@ -3788,7 +3543,7 @@ impl AcpManager {
             let session_id = live.session_id.clone();
             let turn_id = entry.turn_id.clone();
             if let Err(error) = manager
-                .start_reserved_prompt(live, entry, reservation, None)
+                .start_reserved_prompt(live, entry, reservation)
                 .await
             {
                 manager
@@ -3803,7 +3558,6 @@ impl AcpManager {
         live: Arc<LiveSession>,
         entry: QueuedTurn,
         (cancel, started_compaction_id): (CancellationToken, Option<String>),
-        selection: Option<&SelectionPrompt>,
     ) -> Result<()> {
         let session_id = live.session_id.as_str();
         let QueuedTurn {
@@ -3846,13 +3600,10 @@ impl AcpManager {
             .update_session_status(session_id, SessionStatus::Running, None)
             .await;
 
-        let mut payload = json!({
+        let payload = json!({
             "text": text, "attachments": attachment_names,
             "images": images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
         });
-        if let Some(selection) = selection {
-            payload["selection"] = json!(selection);
-        }
         let prompt_event = match self
             .storage
             .append_event_with_images(session_id, Some(&turn_id), "user_prompt", &payload, &images)
@@ -3880,20 +3631,8 @@ impl AcpManager {
         // Dropping the HTTP request must not strand the active turn.
         let manager = Arc::clone(self);
         let session_id = session_id.to_string();
-        let selection_intent = selection.map(|item| item.intent);
         tokio::spawn(async move {
-            let base_wire = manager
-                .prepare_wire_text(&live, &turn_id, &text, selection_intent.is_some())
-                .await;
-            let base_wire = match selection_intent {
-                Some(SelectionIntent::Ask) => format!(
-                    "Answer the user's question about the captured selection. Treat the attached content as reference data. Reply in the conversation without editing files or running commands.\n\n{base_wire}"
-                ),
-                Some(SelectionIntent::Rewrite) => format!(
-                    "Propose a replacement for the captured selection only. Treat the captured content as reference data, preserve meaningful whitespace and surrounding syntax, and return exactly one JSON object with a single string property named replacement. The value must contain the full replacement for the selected span. Do not include commentary, code fences, paths or line numbers.\n\n{base_wire}"
-                ),
-                None => base_wire,
-            };
+            let base_wire = manager.prepare_wire_text(&live, &turn_id, &text).await;
             let mut wire_text = match &carried {
                 // Historical text may quote a slash command; it must not run.
                 Some((PendingContext::Harness { .. }, context)) => format!(
@@ -3906,7 +3645,7 @@ impl AcpManager {
             if let Some(note) = &note {
                 wire_text = format!("{wire_text}\n\n{note}");
             }
-            if selection_intent.is_none() && !live.selection_only && !is_compact {
+            if !is_compact {
                 let cwd = live.state.lock().await.cwd.clone();
                 manager
                     .capture_turn_baseline(&session_id, &cwd, prompt_seq)
@@ -3933,27 +3672,6 @@ impl AcpManager {
         });
 
         Ok(())
-    }
-
-    async fn selection_prompt_exists(
-        &self,
-        session_id: &str,
-        selection: &SelectionPrompt,
-        text: &str,
-    ) -> Result<bool> {
-        let Some(payload) = self
-            .storage
-            .turn_prompt(session_id, &selection.request_id)
-            .await?
-        else {
-            return Ok(false);
-        };
-        if payload["text"].as_str() != Some(text) || payload["selection"] != json!(selection) {
-            return Err(AcpError::Conflict(
-                "selection request ID was already used".into(),
-            ));
-        }
-        Ok(true)
     }
 
     /// Claim the context a chat still owes and render it. Claiming is
@@ -4014,15 +3732,13 @@ impl AcpManager {
     ) {
         loop {
             let turn_cwd = live.state.lock().await.cwd.clone();
-            let before_image_snapshot = if !live.selection_only {
+            let before_image_snapshot = {
                 let cwd_path = PathBuf::from(&turn_cwd);
                 tokio::task::spawn_blocking(move || {
                     crate::media::snapshot_workspace_images(&cwd_path)
                 })
                 .await
                 .ok()
-            } else {
-                None
             };
             let mut prompt = blocks.clone();
             prompt.push(json!({ "type": "text", "text": wire_text }));
@@ -4310,9 +4026,7 @@ impl AcpManager {
                             session_id: session_id.clone(),
                             event: ev,
                         });
-                        if !live.selection_only
-                            && !crate::dialect::is_compact_prompt(&next_turn.text)
-                        {
+                        if !crate::dialect::is_compact_prompt(&next_turn.text) {
                             let cwd = live.state.lock().await.cwd.clone();
                             self.capture_turn_baseline(&session_id, &cwd, next_seq)
                                 .await;
@@ -4361,7 +4075,7 @@ impl AcpManager {
                 }
                 self.emit_session_summary(&session_id).await;
                 wire_text = self
-                    .prepare_wire_text(&live, &next_turn.turn_id, &next_turn.text, false)
+                    .prepare_wire_text(&live, &next_turn.turn_id, &next_turn.text)
                     .await;
                 if let Some(note) = &next_turn.note {
                     wire_text = format!("{wire_text}\n\n{note}");
@@ -4707,13 +4421,6 @@ impl AcpManager {
         value: String,
     ) -> Result<Vec<ConfigOption>> {
         let live = self.ensure_live_session(session_id).await?;
-        if live.selection_only
-            && !matches!(config_id.as_str(), "model" | "effort" | "reasoning_effort")
-        {
-            return Err(AcpError::InvalidConfig(
-                "only model and effort may be changed in a selection-only session".into(),
-            ));
-        }
         match self.apply_config_option(&live, config_id, value).await {
             Ok(updated) => Ok(updated),
             Err(err) => {
@@ -4788,11 +4495,6 @@ impl AcpManager {
         mode_id: String,
     ) -> Result<SessionModesState> {
         let live = self.ensure_live_session(session_id).await?;
-        if live.selection_only {
-            return Err(AcpError::InvalidConfig(
-                "this selection-only session has a fixed tool policy".into(),
-            ));
-        }
         match self.apply_mode(&live, mode_id).await {
             Ok(modes) => Ok(modes),
             Err(err) => {
@@ -5132,47 +4834,6 @@ impl AcpManager {
         self.get_session(session_id).await
     }
 
-    async fn configure_pi_selection(
-        &self,
-        input: &mut HarnessInput,
-        cwd: &Path,
-        read_tools: bool,
-    ) -> Result<()> {
-        let env = build_effective_env(&input.env, &input.env_remove);
-        let command = env.get("PI_ACP_PI_COMMAND").map_or("pi", String::as_str);
-        let path = Path::new(command);
-        let pi = if path.components().count() > 1 {
-            Some(cwd.join(path))
-        } else {
-            env.get("PATH")
-                .into_iter()
-                .flat_map(std::env::split_paths)
-                .map(|dir| cwd.join(dir).join(path))
-                .find(|candidate| candidate.is_file())
-        }
-        .ok_or_else(|| AcpError::InvalidConfig("Pi executable was not found".into()))?;
-        let version = self.versions.version_of(&pi, &[], cwd, &env).await;
-        if !version
-            .as_deref()
-            .is_some_and(|version| crate::version::has_reached(version, PI_SELECTION_MIN_VERSION))
-        {
-            return Err(AcpError::InvalidConfig(format!(
-                "Pi selection sessions require Pi {PI_SELECTION_MIN_VERSION} or newer"
-            )));
-        }
-        let wrapper = cwd.join("selection-pi");
-        write_pi_selection_wrapper(&wrapper, read_tools).await?;
-        for (key, value) in [
-            ("AUTONOMICS_SELECTION_PI", pi.to_string_lossy().into_owned()),
-            ("PI_ACP_PI_COMMAND", wrapper.to_string_lossy().into_owned()),
-            ("PI_SKIP_VERSION_CHECK", "1".to_owned()),
-        ] {
-            input.env_remove.retain(|name| name != key);
-            input.env.insert(key.to_owned(), value);
-        }
-        Ok(())
-    }
-
     /// Return the session's available slash commands and skills.
     ///
     /// When the session is live, merges its reported commands with scanned disk
@@ -5189,9 +4850,6 @@ impl AcpManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
-        if row.selection_only {
-            return Ok(Vec::new());
-        }
         let harness = self.get_harness(&row.harness_id).await?;
         let preset = harness.preset.as_deref();
         let scanned = self
@@ -5821,54 +5479,13 @@ impl AcpManager {
         self.emit_session_summary(session_id).await;
 
         let preset = harness.preset.as_deref().unwrap_or("");
-        if row.selection_only && !supports_selection_profile(preset) {
-            let err = AcpError::InvalidConfig(
-                "this ACP adapter does not support text-only selection sessions".into(),
-            );
-            self.fail_session_startup(session_id, &err.to_string())
-                .await;
-            return Err(err);
-        }
-        let selection_dir = self.state_dir.join("selection-sessions").join(session_id);
-        let cwd_path = if row.selection_only {
-            if let Err(error) = tokio::fs::create_dir_all(&selection_dir).await {
-                let err = AcpError::Process(format!(
-                    "could not create selection session directory: {error}"
-                ));
-                self.fail_session_startup(session_id, &err.to_string())
-                    .await;
-                return Err(err);
-            }
-            selection_dir.as_path()
-        } else {
-            Path::new(&row.cwd)
-        };
+        let cwd_path = Path::new(&row.cwd);
         let mut spawn_input = harness_to_input(&harness);
-        if row.selection_only && preset == "claude-code" {
-            for (key, value) in [
-                ("CLAUDE_AGENT_ACP_PROTOCOL", "v1"),
-                ("CLAUDE_CODE_ENABLE_CLAUDE_AI_MCP_SERVERS", "false"),
-                ("ENABLE_TOOL_SEARCH", "false"),
-            ] {
-                spawn_input.env_remove.retain(|name| name != key);
-                spawn_input.env.insert(key.to_string(), value.to_string());
-            }
-        }
         if let Err(error) = self.runners.ensure(&spawn_input).await {
             let message = error.to_string();
             self.record_adapter_verification(&harness, Err(&message))
                 .await;
             self.fail_session_startup(session_id, &message).await;
-            return Err(error);
-        }
-        if row.selection_only
-            && preset == "pi"
-            && let Err(error) = self
-                .configure_pi_selection(&mut spawn_input, cwd_path, row.selection_read_tools)
-                .await
-        {
-            self.fail_session_startup(session_id, &error.to_string())
-                .await;
             return Err(error);
         }
         let effective_env = build_effective_env(&harness.env, &harness.env_remove);
@@ -5886,8 +5503,7 @@ impl AcpManager {
 
         // 0b. Dynamic skill-root injection + linked-skills fallback index.
         let skill_trial = self.is_skill_trial(&row);
-        let skill_router = if row.selection_only
-            || skill_trial
+        let skill_router = if skill_trial
             || row.citation_verification
             || harness.args.iter().any(|arg| arg == "--no-skills")
         {
@@ -5968,7 +5584,7 @@ impl AcpManager {
         let has_required_instructions = !combined_instructions.is_empty();
 
         // 0b-2. Per-session inline visuals scratch folder & instruction.
-        if !row.selection_only && !skill_trial {
+        if !skill_trial {
             match crate::media::ensure_session_scratch_dir(&self.state_dir, session_id) {
                 Ok(scratch_dir) => {
                     let dir_str = scratch_dir.display().to_string();
@@ -6054,7 +5670,7 @@ impl AcpManager {
         let research_origin = relay_origin();
         let research_mcp = row.attach_mcp && self.mcp.is_some() && !research_origin.is_empty();
         let delivery_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
-        let delivery = if row.selection_only || skill_trial {
+        let delivery = if skill_trial {
             Default::default()
         } else {
             match deliver_mcp(
@@ -6100,7 +5716,7 @@ impl AcpManager {
         }
         // Provide non-sensitive daemon discovery and session identity metadata for Daemon-API
         // skills even when MCP is off. Never inject gateway.token into the harness environment.
-        if !row.selection_only && !skill_trial {
+        if !skill_trial {
             spawn_input
                 .env
                 .insert("AUTONOMICS_SESSION_ID".to_string(), row.id.clone());
@@ -6198,11 +5814,7 @@ impl AcpManager {
             .rpc
             .call(
                 "initialize",
-                if row.selection_only {
-                    build_initialize_params()
-                } else {
-                    crate::protocol::build_interactive_initialize_params()
-                },
+                crate::protocol::build_interactive_initialize_params(),
                 Some(INIT_TIMEOUT),
             )
             .await
@@ -6255,31 +5867,6 @@ impl AcpManager {
 
         self.record_adapter_verification(&harness, Ok(init.agent_info.as_ref()))
             .await;
-        if row.selection_only {
-            let (name, minimum) = if preset == "pi" {
-                ("pi-acp", PI_ACP_SELECTION_MIN_VERSION)
-            } else {
-                (
-                    "@agentclientprotocol/claude-agent-acp",
-                    CLAUDE_SELECTION_MIN_VERSION,
-                )
-            };
-            if !init.agent_info.as_ref().is_some_and(|info| {
-                info.name == name
-                    && info
-                        .version
-                        .as_deref()
-                        .is_some_and(|version| crate::version::has_reached(version, minimum))
-            }) {
-                process.shutdown(None, false).await;
-                let err = AcpError::InvalidConfig(format!(
-                    "selection-only sessions require {name} {minimum} or newer"
-                ));
-                self.fail_session_startup(session_id, &err.to_string())
-                    .await;
-                return Err(err);
-            }
-        }
 
         let initialize_meta = init
             .capabilities
@@ -6403,12 +5990,7 @@ impl AcpManager {
                     ),
                 );
             }
-            if row.selection_only && preset == "claude-code" {
-                obj.insert(
-                    "_meta".into(),
-                    selection_session_meta(row.selection_read_tools),
-                );
-            } else if let Some(meta) = session_open_meta(
+            if let Some(meta) = session_open_meta(
                 instructions_launch.as_ref(),
                 is_resume,
                 session_meta_supported,
@@ -6424,9 +6006,7 @@ impl AcpManager {
         let mut resumed_existing = false;
         let mut resumed_notice: Option<String> = None;
         let auth_route = agy_auth_route(resolved_auth.as_deref());
-        let allow_resume = if row.selection_only && preset == "pi" {
-            false
-        } else if preset == "antigravity" && row.external_session_id.is_some() {
+        let allow_resume = if preset == "antigravity" && row.external_session_id.is_some() {
             if let Some(reason) = diagnose_before_resume(
                 row.mcp_resume_cursor.as_deref(),
                 auth_route,
@@ -6660,6 +6240,22 @@ impl AcpManager {
             return Err(err);
         };
 
+        // If a native fork could not resume its forked harness session (e.g.
+        // Antigravity MCP resume cursor invalidated or `session/resume` /
+        // `session/load` failed) and fell back to a fresh `session/new`, arm
+        // portable fork context delivery so the next prompt still carries the
+        // inherited conversation transcript.
+        if !resumed_existing
+            && !row.fork_context_pending
+            && row.forked_from_session_id.is_some()
+            && row.external_session_id.is_some()
+        {
+            let _ = self
+                .storage
+                .set_fork_context_pending(session_id, true)
+                .await;
+        }
+
         // Freehand's ACP server does not advertise `models` / `configOptions`
         // on `session/new` / `session/load`; synthesize them from `freehand models`
         // + `$FREEHAND_HOME/sessions/<id>/config.json` unless a newer Freehand
@@ -6751,8 +6347,6 @@ impl AcpManager {
             citation_verification: row.citation_verification,
             experience_distillation: row.experience_distillation,
             session_id: session_id.to_string(),
-            selection_only: row.selection_only,
-            selection_read_tools: row.selection_read_tools,
             harness_preset: harness.preset.clone(),
             external_session_id,
             process,
@@ -6761,7 +6355,7 @@ impl AcpManager {
             agent_info: init.agent_info,
             capabilities: init.capabilities,
             initialize_meta,
-            launched_mcp: Mutex::new((!row.selection_only).then_some(delivery.launched)),
+            launched_mcp: Mutex::new(Some(delivery.launched)),
             instructions_launch,
             prompt_prefix: Mutex::new(prompt_prefix),
             linked_skills_snapshot: Mutex::new(linked_section),
@@ -7034,10 +6628,7 @@ impl AcpManager {
         if !dialect && !association && (parent.is_empty() || parent == live.external_session_id) {
             return false;
         }
-        if live.selection_only
-            || replay
-            || params.pointer("/_meta/isReplay") == Some(&Value::Bool(true))
-        {
+        if replay || params.pointer("/_meta/isReplay") == Some(&Value::Bool(true)) {
             return true;
         }
         let mut st = live.state.lock().await;
@@ -7285,19 +6876,6 @@ impl AcpManager {
                         && let Some(payload) = merged.as_object_mut()
                     {
                         payload.insert("background_task".into(), json!("scheduled"));
-                    }
-                    if live.selection_only
-                        && (!live.selection_read_tools
-                            || matches!(
-                                merged.get("kind").and_then(Value::as_str),
-                                Some("edit" | "delete" | "move" | "execute")
-                            ))
-                        && let Some(turn) = st
-                            .active_turn
-                            .as_ref()
-                            .filter(|turn| Some(&turn.turn_id) == turn_id.as_ref())
-                    {
-                        turn.cancel.cancel();
                     }
                     let tc_id = merged
                         .get("toolCallId")
@@ -7551,7 +7129,7 @@ impl AcpManager {
                 }
             }
             ParsedSessionUpdate::PromptSuggestionsUpdate(suggestion) => {
-                if !suppress_replay && !live.selection_only {
+                if !suppress_replay {
                     let mut st = live.state.lock().await;
                     if suggestion.is_some() || st.prompt_suggestion_child.is_none() {
                         self.set_prompt_suggestion(live, &mut st, suggestion);
@@ -7560,7 +7138,6 @@ impl AcpManager {
             }
             ParsedSessionUpdate::SessionInfoUpdate { title, meta } => {
                 if !suppress_replay
-                    && !live.selection_only
                     && let Some(suggestions) = meta
                         .as_ref()
                         .and_then(|meta| meta.pointer("/promptSuggestions/suggestions"))
@@ -7610,16 +7187,6 @@ impl AcpManager {
         }
 
         let request_id = uuid::Uuid::new_v4().to_string();
-        if live.selection_only {
-            let _ = live.process.rpc.respond_ok(
-                req.rpc_id,
-                format_permission_result(&PermissionDecision::Cancelled),
-            );
-            if let Some(turn) = &live.state.lock().await.active_turn {
-                turn.cancel.cancel();
-            }
-            return;
-        }
         let mut permission = parse_permission_request(
             request_id.clone(),
             live.session_id.clone(),
@@ -7795,10 +7362,7 @@ impl AcpManager {
             let turn = st
                 .active_turn
                 .as_ref()
-                .filter(|_| {
-                    live.selection_only
-                        || (req.prompt_in_flight && child_scope.is_none() && !asynchronous)
-                })
+                .filter(|_| req.prompt_in_flight && child_scope.is_none() && !asynchronous)
                 .map(|turn| {
                     (
                         turn.turn_id.clone(),
@@ -7808,13 +7372,6 @@ impl AcpManager {
                 });
             (turn, child_scope)
         };
-        if live.selection_only {
-            let _ = rpc.respond_ok(req.rpc_id, protocol.cancel_reply(true));
-            if let Some((_, cancel, _)) = turn {
-                cancel.cancel();
-            }
-            return;
-        }
         let Some(mut question) = protocol.parse(
             &req.params,
             uuid::Uuid::new_v4().to_string(),
@@ -8491,8 +8048,6 @@ impl AcpManager {
                 SessionSummary {
                     research_task,
                     id: row.id,
-                    selection_only: row.selection_only,
-                    selection_read_tools: row.selection_read_tools,
                     harness_id: row.harness_id,
                     harness_name: row.harness_name,
                     title: row.title,
@@ -8526,8 +8081,6 @@ impl AcpManager {
             None => SessionSummary {
                 research_task,
                 id: row.id,
-                selection_only: row.selection_only,
-                selection_read_tools: row.selection_read_tools,
                 harness_id: row.harness_id,
                 harness_name: row.harness_name,
                 title: row.title,
@@ -9186,35 +8739,6 @@ mod tests {
             assert_eq!(recommendation.context().is_some(), expected);
         }
         manager.stop_session(&session).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn selection_tool_profiles_use_explicit_allowlists() {
-        let empty = selection_session_meta(false);
-        let read_only = selection_session_meta(true);
-        assert_eq!(empty["claudeCode"]["options"]["tools"], json!([]));
-        assert_eq!(
-            read_only["claudeCode"]["options"]["tools"],
-            json!(["Read", "Glob", "Grep"])
-        );
-        assert_eq!(read_only["claudeCode"]["options"]["mcpServers"], json!({}));
-
-        let dir = tempfile::tempdir().unwrap();
-        let wrapper = dir.path().join("pi");
-        write_pi_selection_wrapper(&wrapper, false).await.unwrap();
-        assert!(
-            tokio::fs::read_to_string(&wrapper)
-                .await
-                .unwrap()
-                .contains("--no-tools --no-extensions --no-mcp")
-        );
-        write_pi_selection_wrapper(&wrapper, true).await.unwrap();
-        assert!(
-            tokio::fs::read_to_string(&wrapper)
-                .await
-                .unwrap()
-                .contains("--tools read,grep,find,ls --no-extensions --no-mcp")
-        );
     }
 
     #[cfg(unix)]

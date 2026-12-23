@@ -236,8 +236,9 @@ try {
     'opt-out PATCH sent',
   );
 
-  // Trigger manual distillation -> sends POST /acp/sessions/s1/distill.
-  await settingsSidebar.locator('[data-testid="acp-session-distill"]').click();
+  // Trigger manual distillation from the composer toolbar (binding button was replaced).
+  assert.equal(await sessionView.locator('[data-agent-context-binding]').count(), 0, 'binding button removed');
+  await sessionView.locator('[data-testid="acp-session-distill"]').click();
   for (let n = 0; n < 40 && !calls.some((c) => c.method === 'POST' && c.path === '/acp/sessions/s1/distill'); n++) {
     await page.waitForTimeout(50);
   }

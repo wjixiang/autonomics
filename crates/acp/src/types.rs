@@ -874,10 +874,6 @@ pub struct SessionSummary {
     pub harness_id: String,
     pub harness_name: String,
     pub title: String,
-    #[serde(default)]
-    pub selection_only: bool,
-    #[serde(default)]
-    pub selection_read_tools: bool,
     pub cwd: String,
     #[serde(default)]
     pub additional_dirs: Vec<String>,
@@ -1093,38 +1089,9 @@ pub struct PromptRequest {
     /// harness can open with its own tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<PromptAttachment>,
-    #[serde(default)]
-    pub selection: Option<SelectionPrompt>,
     /// Earliest send time as Unix milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SelectionIntent {
-    Ask,
-    Rewrite,
-}
-
-/// A selection prompt never queues behind unrelated work. Its request ID is
-/// also the turn ID, so a lost acknowledgement can be reconciled with history.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct SelectionPrompt {
-    pub request_id: String,
-    pub intent: SelectionIntent,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub struct CreateSelectionSessionRequest {
-    pub harness_id: String,
-    #[serde(default)]
-    pub selection_read_tools: bool,
-    pub title: Option<String>,
-    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

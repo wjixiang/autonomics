@@ -423,8 +423,6 @@ export type SessionSummary = {
   harness_id: string;
   harness_name: string;
   title: string;
-  selection_only?: boolean;
-  selection_read_tools?: boolean;
   cwd: string;
   additional_dirs: string[];
   /** The workspace the session was opened in, if any. */
@@ -472,8 +470,6 @@ export type AcpPromptAttachment = {
   data: string;
 };
 
-export type SelectionIntent = "ask" | "rewrite";
-export type AcpSelectionPrompt = { request_id: string; intent: SelectionIntent };
 export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 
 export type QueuedPrompt = {

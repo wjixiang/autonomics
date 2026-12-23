@@ -441,42 +441,7 @@ try {
   await reload.waitFor();
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.deepEqual(await shell.locator('section[aria-label="Browser"] [role="alert"]').allTextContents(), []);
-  await app.evaluate(async ({ BrowserWindow, Menu }) => {
-    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
-    await contents.executeJavaScript(`(() => {
-      const node = document.querySelector("#passage").firstChild;
-      const range = document.createRange();
-      range.setStart(node, 8);
-      range.setEnd(node, 20);
-      window.getSelection().removeAllRanges();
-      window.getSelection().addRange(range);
-    })()`);
-    const popup = Menu.prototype.popup;
-    let ask;
-    Menu.prototype.popup = function () {
-      ask = this.items.find(item => /Ask about page selection|询问网页选区/.test(item.label));
-    };
-    try {
-      contents.emit("context-menu", {}, { selectionText: "fixture text", isEditable: false, x: 25, y: 15 });
-    } finally {
-      Menu.prototype.popup = popup;
-    }
-    await ask.click();
-  });
-  const assistant = shell.getByRole("dialog", { name: /Selection assistant|选区助手/ });
-  await assistant.getByRole("textbox", { name: /Selection instruction|选区指令/ }).waitFor();
-  await assistant.locator("summary").first().click();
-  await assistant.getByText("fixture text", { exact: true }).waitFor();
-  const selectionLocation = JSON.parse(await assistant.locator("pre").first().textContent());
-  assert.equal(selectionLocation.uri, fixture.origin + "/");
-  assert.deepEqual(selectionLocation.start, { selector: "#passage", childNodeIndex: 0, offset: 8 });
-  assert.deepEqual(selectionLocation.end, { selector: "#passage", childNodeIndex: 0, offset: 20 });
-  await shell.locator("[data-selection-preview] img").waitFor();
-  await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
-  await assistant.waitFor({ state: "hidden" });
 
-  const pickElement = browserRegion.getByRole("button", { name: "Pick page element", exact: true });
-  const cancelPick = browserRegion.getByRole("button", { name: "Cancel element picking", exact: true });
   async function interactWithPicker(action) {
     return app.evaluate(async ({ BrowserWindow }, action) => {
       const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
@@ -497,21 +462,14 @@ try {
       })()`);
       const zoom = page.getZoomFactor();
       const coordinates = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) };
-      const before = action === "pick" ? (await page.capturePage()).toPNG() : null;
       page.sendInputEvent({ type: "mouseMove", ...coordinates });
-      if (before) {
-        while (before.equals((await page.capturePage()).toPNG())) {
-          if (Date.now() >= deadline) throw new Error("Element hover did not change the page preview");
-          await new Promise(resolve => setTimeout(resolve, 20));
-        }
-      }
       page.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...coordinates });
       page.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...coordinates });
     }, action);
   }
 
   await browserRegion.getByRole("button", { name: "Annotate page element" }).click();
-  await cancelPick.waitFor();
+  await browserRegion.getByRole("status").waitFor();
   await interactWithPicker("annotate");
   await pageShot.getByText("#next", { exact: true }).waitFor();
   await pageShot.getByRole("textbox", { name: "Write a note" }).fill("Check link");
@@ -520,55 +478,6 @@ try {
   assert.ok(pickedBox.width > 0 && pickedBox.height > 0);
   await pageShot.getByRole("button", { name: "Remove note 1" }).click();
   await backToPage.click();
-  await openBrowserTools();
-  await pickElement.click();
-  await cancelPick.waitFor();
-  await interactWithPicker("cancel");
-  await openBrowserTools();
-  await pickElement.waitFor();
-  await assistant.waitFor({ state: "hidden" });
-
-  await pickElement.click();
-  await cancelPick.waitFor();
-  await secondTab.click();
-  await browserRegion.getByLabel("Second fixture").waitFor();
-  await firstTab.click();
-  await browserRegion.getByLabel("First fixture").waitFor();
-  await openBrowserTools();
-  await pickElement.waitFor();
-
-  await pickElement.click();
-  await cancelPick.waitFor();
-  await address.fill(fixture.origin + "/third");
-  await address.press("Enter");
-  await browserRegion.getByLabel("Third fixture").waitFor();
-  await openBrowserTools();
-  await pickElement.waitFor();
-  await assistant.waitFor({ state: "hidden" });
-  await browserRegion.getByRole("button", { name: "Back", exact: true }).click();
-  await browserRegion.getByLabel("First fixture").waitFor();
-
-  await openBrowserTools();
-  await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await pickElement.click();
-  await cancelPick.waitFor();
-  await interactWithPicker("protected");
-  await interactWithPicker("pick");
-  await assistant.getByRole("textbox", { name: /Selection instruction|选区指令/ }).waitFor();
-  await assistant.locator("summary").first().click();
-  const elementLocation = JSON.parse(await assistant.locator("pre").first().textContent());
-  assert.equal(elementLocation.uri, fixture.origin + "/");
-  assert.equal(elementLocation.selector, "#next");
-  assert.ok(elementLocation.bounds.width > 0);
-  const elementContext = await assistant.innerText();
-  assert.ok(elementContext.includes(JSON.stringify('<a id="next">Next</a>')));
-  assert.match(elementContext, /"display": "inline"/);
-  assert.doesNotMatch(elementContext, /fixture-credential|fixture-private-attribute/);
-  await browserRegion.getByLabel("First fixture").waitFor();
-  await assistant.getByRole("button", { name: /Discard|放弃/ }).click();
-  await assistant.waitFor({ state: "hidden" });
-
-  await browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true }).click();
 
   const sharedTabId = await activeTabId();
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, agent]);

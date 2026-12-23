@@ -3,7 +3,6 @@ import type { MarkupHistory } from "@/components/image-markup/image-markup-view"
 import { openPdfPageMarkupDialog } from "./pdf-page-markup-dialog";
 import { registerContextDragSource } from "@/features/context";
 import { readerSelectionReference } from "./reader-reference";
-import { readerSelectionAnchor } from "./reader-selection-anchor";
 import { annotationPath, structurePath, readerLocationId, beginReaderSession, isReaderSession, registerReaderSession, releaseReaderSession, findTextRanges, trapReaderFocus, restoreReaderFocus, type PdfViewportState, type ReaderSearchTarget, type ReaderWorkspaceOptions } from "./reader-target";
 import { i18next } from "./i18n";
 import * as pdfjs from "pdfjs-dist";
@@ -107,7 +106,6 @@ const THEME_DARK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentCol
 const THEME_LIGHT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>`;
 const NOTE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3"/><path d="M21 15h-5a2 2 0 0 0-2 2v6"/></svg>`;
 const COPY_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
-const ASK_ICON = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.9 2 8 7l-5 1.9L8 11l1.9 5 2.1-5 5-2.1L12 7 9.9 2Z"/><path d="M18 11v6m-3-3h6M5 16v4m-2-2h4"/></svg>`;
 const CONTEXT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6M9 10h6"/></svg>`;
 
 const TOOLBAR_ICONS: Record<string, string> = {
@@ -240,7 +238,6 @@ class ZoteroStylePdfReader {
   private searchPane: HTMLElement;
   private searchInput: HTMLInputElement;
   private selectionPopup: HTMLDivElement;
-  private assistantAction: ReturnType<NonNullable<ReaderWorkspaceOptions["onSelectionAssist"]>> | undefined;
   // Touch selection never fires mouseup, so the popup must be driven by
   // selectionchange for non-mouse pointers; see handleSelectionChange.
   private lastPointerType = "mouse";
@@ -287,7 +284,6 @@ class ZoteroStylePdfReader {
     this.pdfTheme = this.readTheme();
     this.root = document.createElement("div");
     this.root.className = "zotero-pdf-reader";
-    if (workspace.onSelectionAssist) this.root.dataset.selectionAssistantNative = "";
     this.root.setAttribute("role",this.workspace.host ? "region" : "dialog");if (!this.workspace.host) this.root.setAttribute("aria-modal","true");this.root.setAttribute("aria-label",title);this.root.tabIndex=-1;
     this.root.addEventListener("keydown",event=>{ if (!this.workspace.host) trapReaderFocus(event,this.root); });
     this.root.dataset.pdfTheme = this.pdfTheme;
@@ -393,7 +389,6 @@ class ZoteroStylePdfReader {
           <span class="reader-popup-divider" aria-hidden="true"></span>
           <button type="button" class="reader-popup-action" data-action="add-note" title="${i18next.t("reader:toolbar.addNote")}" aria-label="${i18next.t("reader:toolbar.addNote")}">${NOTE_ICON}</button>` : ""}
           <button type="button" class="reader-popup-action" data-action="copy-selection" title="${i18next.t("reader:selection.copy")}" aria-label="${i18next.t("reader:selection.copy")}">${COPY_ICON}</button>
-          ${this.workspace.onSelectionAssist ? `<button type="button" class="reader-popup-action" data-action="ask-selection" data-selection-assistant-trigger title="${escapeHtml(i18next.t("context:assistant.ask"))}" aria-label="${escapeHtml(i18next.t("context:assistant.ask"))}">${ASK_ICON}</button>` : ""}
           ${this.workspace.onReference ? `<button type="button" class="reader-popup-action" data-action="add-selection-context" title="${i18next.t("reader:context.add")}" aria-label="${i18next.t("reader:context.add")}">${CONTEXT_ICON}</button>` : ""}
         </div>
           <div class="reader-status">
@@ -794,13 +789,10 @@ class ZoteroStylePdfReader {
     this.selectionPopup.style.left = `${Math.max(8, Math.min(this.anchor.x, window.innerWidth - 280))}px`;
     this.selectionPopup.style.top = `${Math.max(8, Math.min(this.anchor.y, window.innerHeight - 60))}px`;
     this.selectionPopup.hidden = false;
-    if (this.workspace.onSelectionAssist) {
-      this.assistantAction?.clear();
-      this.assistantAction = this.workspace.onSelectionAssist(this.root, readerSelectionAnchor(this.root, range), {
-        text: this.anchor.text, page: this.anchor.page,
-        regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])],
-      });
-    }
+    this.workspace.onSelectionCapture?.(this.root, {
+      text: this.anchor.text, page: this.anchor.page,
+      regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])],
+    });
   }
 
   private scheduleReadingSave() {
@@ -898,14 +890,6 @@ class ZoteroStylePdfReader {
     };
     action("add-context", addReference);
     action("add-selection-context", addReference);
-    this.selectionPopup.querySelector('[data-action="ask-selection"]')?.addEventListener("mousedown", event => event.preventDefault());
-    action("ask-selection", () => {
-      const action = this.assistantAction;
-      if (action) {
-        this.hideSelectionPopup();
-        action.open();
-      }
-    });
 
     action("tool-clear", () => {
       this.setAnnotationTool("pointer");
@@ -1717,13 +1701,10 @@ class ZoteroStylePdfReader {
     this.selectionPopup.style.top = `${Math.min(this.anchor.y, window.innerHeight - 60)}px`;
     this.citationController.hideImmediate();
     this.selectionPopup.hidden = false;
-    if (this.workspace.onSelectionAssist) {
-      this.assistantAction?.clear();
-      this.assistantAction = this.workspace.onSelectionAssist(this.root, readerSelectionAnchor(this.root, range), {
-        text: this.anchor.text, page: this.anchor.page,
-        regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])],
-      });
-    }
+    this.workspace.onSelectionCapture?.(this.root, {
+      text: this.anchor.text, page: this.anchor.page,
+      regions: [{ page: this.anchor.page, rects: this.anchor.rects }, ...(this.anchor.extraPages ?? [])],
+    });
   }
 
   private async copySelection(closePopup = false) {
@@ -1743,8 +1724,7 @@ class ZoteroStylePdfReader {
   }
 
   private hideSelectionPopup() {
-    this.assistantAction?.clear();
-    this.assistantAction = undefined;
+    this.workspace.onSelectionCapture?.(this.root, null);
     this.selectionPopup.hidden = true;
     this.anchor = null;
   }
@@ -2516,7 +2496,7 @@ class ZoteroStylePdfReader {
   }
 
   destroy(notify = true) {
-    this.assistantAction?.clear();
+    this.workspace.onSelectionCapture?.(this.root, null);
     if (this.destroyed) return;
     this.saveReadingLocation();
     this.destroyed = true;

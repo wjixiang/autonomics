@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, MessageSquarePlus, Minus, MousePointer2, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, MessageSquarePlus, Minus, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ThemeMode } from "@/lib/theme";
-import { clearSelectionAssistant, openSelectionAssistant, selectionResource } from "@/features/context";
 import { readBrowserPreferences, resolveBrowserInput } from "./browser-preferences";
 import { BrowserDownloads, BrowserProfiles, type BrowserDownload, type BrowserProfile } from "./browser-session-controls";
 import { BrowserMarkup, browserMarkup, clearBrowserMarkup, type BrowserSnapshot } from "./browser-markup";
@@ -36,30 +35,7 @@ export type BrowserOpenRequest = {
 type Bounds = { x: number; y: number; width: number; height: number };
 type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" | "share" | "close"
   | "hard-reload" | "find" | "find-next" | "find-previous" | "find-stop"
-  | "zoom-in" | "zoom-out" | "zoom-reset" | "pick-element" | "cancel-element-pick" | "switch-profile" | "viewport";
-type PagePoint = { selector: string; childNodeIndex: number | null; offset: number };
-type PageSelection = {
-  title: string;
-  pageUrl: string;
-  frameUrl: string;
-  anchor: { x: number; y: number; height: number } | null;
-  preview: string | null;
-} & ({
-  kind?: undefined;
-  text: string;
-  start: PagePoint;
-  end: PagePoint;
-} | {
-  kind: "element";
-  element: {
-    selector: string;
-    tag: string;
-    text: string;
-    html: string;
-    styles: Record<string, string>;
-    bounds: Bounds;
-  };
-});
+  | "zoom-in" | "zoom-out" | "zoom-reset" | "cancel-element-pick" | "switch-profile" | "viewport";
 
 declare global {
   interface Window {
@@ -73,10 +49,8 @@ declare global {
       onDownloadsUpdated(listener: (downloads: BrowserDownload[]) => void): () => void;
       subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
       snapshot(tabId: string, pickElement: boolean): Promise<BrowserSnapshot | null>;
-      selection(tabId: string): Promise<PageSelection | null>;
       onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
       onOpenFind(listener: (tabId: string) => void): () => void;
-      onSelectionOpened(listener: (tabId: string, selection: PageSelection) => void): () => void;
     };
   }
 }
@@ -100,7 +74,6 @@ export function BrowserPane({
   const [state, setState] = useState<BrowserState>();
   const [address, setAddress] = useState(initialUrl);
   const [commandError, setCommandError] = useState("");
-  const [selectionPreview, setSelectionPreview] = useState<{ url: string; src: string } | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [snapshot, setSnapshot] = useState<BrowserSnapshot>();
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -118,45 +91,6 @@ export function BrowserPane({
   const loading = state?.loading ?? false;
   const findReady = Boolean(url) && !loading;
   const zoom = state?.zoom ?? 100;
-
-  const openPageSelection = useCallback((selection: PageSelection) => {
-    const owner = viewport.current;
-    if (!owner?.getClientRects().length) return;
-    setSelectionPreview(selection.preview ? { url: selection.pageUrl, src: selection.preview } : null);
-    const element = selection.kind === "element" ? selection.element : null;
-    const location = {
-      uri: selection.frameUrl,
-      pageUrl: selection.pageUrl,
-      ...(selection.kind === "element"
-        ? { selector: selection.element.selector, bounds: selection.element.bounds }
-        : { start: selection.start, end: selection.end }),
-    };
-    const resource = selectionResource({
-      title: selection.title || selection.pageUrl,
-      source: selection.frameUrl,
-      location,
-    }, selection.kind === "element" ? JSON.stringify(selection.element, null, 2) : selection.text);
-    openSelectionAssistant({
-      owner,
-      resource: element ? { ...resource, scope: t("browser.selectedElement") } : resource,
-      anchor: () => {
-        const rect = owner.getBoundingClientRect();
-        const point = selection.anchor;
-        return new DOMRect(rect.left + (point?.x ?? 10), rect.top + (point?.y ?? 10), 1, point?.height ?? 1);
-      },
-    });
-  }, [t]);
-
-  useEffect(() => {
-    const owner = viewport.current;
-    const unsubscribe = bridge?.onSelectionOpened((incomingTabId, selection) => {
-      if (incomingTabId === tabId) openPageSelection(selection);
-    });
-    return () => {
-      unsubscribe?.();
-      if (owner) clearSelectionAssistant(owner);
-    };
-  }, [bridge, openPageSelection, tabId]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -199,13 +133,7 @@ export function BrowserPane({
       const height = Math.floor(Math.min(innerHeight, rect.bottom)) - y;
       // Native child views sit above the DOM. Hide the guest when an overlay
       // such as the command palette covers its viewport.
-      const covered = [...document.querySelectorAll<HTMLElement>('[data-selection-assistant="popup"]')].some(popup => {
-        if (!popup.getClientRects().length || getComputedStyle(popup).visibility !== "visible") return false;
-        const overlay = popup.getBoundingClientRect();
-        return overlay.left < x + width && overlay.right > x && overlay.top < y + height && overlay.bottom > y;
-      });
-      element.toggleAttribute("data-selection-preview", covered);
-      const visible = width > 0 && height > 0 && !covered
+      const visible = width > 0 && height > 0
         && document.elementFromPoint(x + width / 2, y + height / 2) === element;
       const bounds = visible ? { x, y, width, height } : null;
       const signature = JSON.stringify(bounds);
@@ -283,8 +211,6 @@ export function BrowserPane({
       const capture = saved ?? await bridge.snapshot(tabId, pickElement);
       if (pickElement && !capture) return;
       if (!capture || capture.url !== url || capture.profileId !== state?.profileId) throw new Error();
-      if (viewport.current) clearSelectionAssistant(viewport.current);
-      setSelectionPreview(null);
       closeTools();
       setSnapshot(capture);
     } catch {
@@ -406,11 +332,6 @@ export function BrowserPane({
             disabled={!url} onClick={findOpen ? closeFind : openFind}>
             <Search aria-hidden size={14} />{t("browser.find")}
           </button>
-          <button type="button" className={toolClass} aria-pressed={state?.pickingElement ?? false}
-            disabled={!url || loading} onClick={() => run(state?.pickingElement ? "cancel-element-pick" : "pick-element")}>
-            <MousePointer2 aria-hidden size={14} />
-            {t(state?.pickingElement ? "browser.cancelElementPick" : "browser.pickElement")}
-          </button>
           <div className="inline-flex shrink-0 items-center rounded border bg-background">
             <button type="button" aria-label={t("browser.zoomOut")} title={t("browser.zoomOut")}
               disabled={!url || zoom <= 25} onClick={() => run("zoom-out")} className={toolClass}>
@@ -444,15 +365,13 @@ export function BrowserPane({
       )}
       {profilesOpen && (
         <BrowserProfiles profileId={state?.profileId ?? initialProfileId ?? "temporary"} onSwitch={profileId => {
-          if (viewport.current) clearSelectionAssistant(viewport.current);
-          setSelectionPreview(null);
           clearBrowserMarkup(tabId);
           run("switch-profile", profileId);
         }} />
       )}
       {downloadsOpen && <BrowserDownloads entries={downloadEntries} />}
       {state?.pickingElement && (
-        <p role="status" className="border-b px-3 py-1 text-xs text-muted-foreground">{t(capturing ? "browser.annotateElementHint" : "browser.elementPickHint")}</p>
+        <p role="status" className="border-b px-3 py-1 text-xs text-muted-foreground">{t("browser.annotateElementHint")}</p>
       )}
       {findOpen && (
         <div role="search" aria-label={t("browser.find")} className="flex items-center gap-2 border-b px-2 py-1">
@@ -484,11 +403,7 @@ export function BrowserPane({
         </div>
       )}
       {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{error}</p>}
-      <div ref={viewport} className="group relative min-h-0 flex-1 overflow-hidden" aria-label={state?.title || "Web page"}>
-        {selectionPreview?.url === url && selectionPreview && <img
-          src={selectionPreview.src} alt="" aria-hidden
-          className="pointer-events-none absolute inset-0 hidden size-full select-none object-fill group-data-[selection-preview]:block" />}
-      </div>
+      <div ref={viewport} className="relative min-h-0 flex-1 overflow-hidden" aria-label={state?.title || "Web page"} />
     </section>
   );
 }

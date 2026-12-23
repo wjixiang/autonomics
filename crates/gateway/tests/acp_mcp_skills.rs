@@ -526,17 +526,6 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
             .contains("autonomics-evidence")
     );
 
-    let selection = expect_json(
-        post("/sessions/selection").json(&task),
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-    assert!(
-        selection["error"]
-            .as_str()
-            .unwrap()
-            .contains("/api/v1/acp/sessions")
-    );
     let no_http_script = script.replace(r#""http":true"#, r#""http":false"#).replace(
         "IFS= read -r open",
         "IFS= read -r open || exit 0\n        touch citation-unexpected-open",

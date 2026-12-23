@@ -20,7 +20,7 @@ export type PdfReaderOptions = {
    *  (mount harnesses). Workbench tabs omit this — readers coexist. */
   supersede?: boolean;
   host?: HTMLElement;
-  onSelectionAssist?: ReaderWorkspaceOptions["onSelectionAssist"];
+  onSelectionCapture?: ReaderWorkspaceOptions["onSelectionCapture"];
   onCollectMarkup?: ReaderWorkspaceOptions["onCollectMarkup"];
   onReference?: ReaderWorkspaceOptions["onReference"];
   onClosed?: () => void;
