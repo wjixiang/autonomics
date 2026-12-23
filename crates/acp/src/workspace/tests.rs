@@ -106,6 +106,8 @@ async fn stored_session(
             rewind_context_pending: false,
             handoff: None,
             archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
             created_at: now,
             updated_at: now,
         })

@@ -220,6 +220,7 @@ async fn config_sections_report_sources_and_apply_what_can_be_applied() {
         "runtime.display",
         "external.resources",
         "wiki.preferences",
+        "wiki.distillation",
         "runtime.mcp",
     ] {
         assert!(namespaces.contains(&wanted), "{wanted}: {namespaces:?}");

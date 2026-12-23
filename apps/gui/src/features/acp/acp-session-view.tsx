@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, ShieldAlert } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, MessageCircleQuestion, ShieldAlert, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -788,6 +788,12 @@ export function AcpSessionBody({
           />
         )}
         <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+        {detail.research_task === "experience_distillation" && (
+          <Badge variant="outline" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]" data-acp-session-distill-badge="">
+            <Sparkles className="size-2.5 text-primary" />
+            {t("session.distillBadge")}
+          </Badge>
+        )}
         {detail.archived && (
           <Badge variant="secondary" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]" data-acp-session-archived-badge="">
             <Archive className="size-2.5" />

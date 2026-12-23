@@ -57,6 +57,7 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::library;
+mod distillation;
 mod mcp_install;
 mod side_question;
 mod skill_lifecycle;
@@ -87,14 +88,15 @@ use crate::storage::{
 };
 use crate::types::{
     AcpGatewayEvent, AgentCapabilitiesView, AgentInfo, AvailableCommand, ConfigOption,
-    CreateSessionRequest, DiscoverHarnessesResult, ForkSessionRequest, HandoffRequest,
-    HarnessConfig, HarnessHandoff, HarnessInput, HarnessPreset, McpAccessMode, PendingPermission,
-    PermissionDecision, PermissionMode, PlanEntry, PresetAvailability, ProbeResult,
-    PromptAttachment, QueuedPrompt, RegistryAgentEntry, RewindCheckpointReason,
-    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionActivitySummary,
-    SessionDetail, SessionForkKind, SessionForkedFrom, SessionModelsState, SessionModesState,
-    SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress,
-    UpdateSessionRequest, UsageInfo,
+    CreateSessionRequest, DiscoverHarnessesResult, DistillationStatus, DistillationTriggerKind,
+    DistilledWikiEntry, ForkSessionRequest, HandoffRequest, HarnessConfig, HarnessHandoff,
+    HarnessInput, HarnessPreset, McpAccessMode, PendingPermission, PermissionDecision,
+    PermissionMode, PlanEntry, PresetAvailability, ProbeResult, PromptAttachment, QueuedPrompt,
+    RegistryAgentEntry, RewindCheckpointReason, RewindCheckpointStatus, RewindSessionRequest,
+    RewindSessionResponse, SessionActivitySummary, SessionDetail, SessionForkKind,
+    SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus, SessionSummary,
+    StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
+    WikiDistillationRecord,
 };
 use crate::types::{CreateSelectionSessionRequest, ResearchTask, SelectionIntent, SelectionPrompt};
 use crate::usage::AccountUsageMonitor;
@@ -516,6 +518,7 @@ struct LiveSession {
     skill_router: Option<SkillRouter>,
     has_research_mcp: bool,
     citation_verification: bool,
+    experience_distillation: bool,
     session_id: String,
     selection_only: bool,
     selection_read_tools: bool,
@@ -574,6 +577,10 @@ impl Default for RecommendationConfig {
 /// Top-level coordinator for independent ACP harnesses and sessions.
 pub struct AcpManager {
     recommendation_config: ArcSwap<RecommendationConfig>,
+    distillation_config: ArcSwap<crate::distillation::DistillationConfig>,
+    distillation_in_flight: std::sync::Mutex<HashSet<String>>,
+    distillation_observed_writes: std::sync::Mutex<HashMap<String, Vec<DistilledWikiEntry>>>,
+    distillation_notify: Arc<tokio::sync::Notify>,
     storage: Arc<AcpStorage>,
     registry: AcpRegistryClient,
     runners: RunnerManager,
@@ -775,6 +782,12 @@ impl AcpManager {
             usage_monitor,
             workspaces,
             recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
+            distillation_config: ArcSwap::from_pointee(
+                crate::distillation::DistillationConfig::default(),
+            ),
+            distillation_in_flight: std::sync::Mutex::new(HashSet::new()),
+            distillation_observed_writes: std::sync::Mutex::new(HashMap::new()),
+            distillation_notify: Arc::new(tokio::sync::Notify::new()),
             system_skill_launch_gate: Arc::new(RwLock::new(())),
         }))
     }
@@ -1875,6 +1888,8 @@ impl AcpManager {
             rewind_context_pending: false,
             handoff: None,
             archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
             created_at: now,
             updated_at: now,
         };
@@ -1907,7 +1922,7 @@ impl AcpManager {
         {
             let unarchived = self
                 .storage
-                .update_session_metadata(session_id, None, None, None, None, Some(false))
+                .update_session_metadata(session_id, None, None, None, None, Some(false), None)
                 .await?;
             let live_sess = self.live.read().await.get(session_id).cloned();
             let summary = self.build_summary(unarchived, live_sess.as_deref()).await;
@@ -2109,6 +2124,8 @@ impl AcpManager {
             rewind_context_pending: false,
             handoff: None,
             archived: false,
+            distillation_opt_out: source.distillation_opt_out,
+            experience_distillation: false,
             created_at: now,
             updated_at: now,
         };
@@ -2820,6 +2837,7 @@ impl AcpManager {
                 req.attach_mcp,
                 req.mcp_access,
                 req.archived,
+                req.distillation_opt_out,
             )
             .await?;
         if let Some(roots) = req.linked_skill_roots {
@@ -6731,6 +6749,7 @@ impl AcpManager {
             skill_router,
             has_research_mcp,
             citation_verification: row.citation_verification,
+            experience_distillation: row.experience_distillation,
             session_id: session_id.to_string(),
             selection_only: row.selection_only,
             selection_read_tools: row.selection_read_tools,
@@ -7621,6 +7640,49 @@ impl AcpManager {
         };
         permission.turn_id = turn_id.clone();
 
+        if live.experience_distillation {
+            let decision = crate::distillation::evaluate_distillation_permission(&permission);
+            let _ = live
+                .process
+                .rpc
+                .respond_ok(req.rpc_id, format_permission_result(&decision));
+            if let Some(tx) = &progress_tx {
+                let _ = tx.send(TurnProgress::PermissionResolved {
+                    request_id: request_id.clone(),
+                    auto_approved: !matches!(decision, PermissionDecision::Cancelled),
+                    outcome: format_decision_label(&decision),
+                });
+            }
+            if let Ok(ev) = self
+                .storage
+                .append_event(
+                    &live.session_id,
+                    turn_id.as_deref(),
+                    "permission_resolved",
+                    &json!({
+                        "request_id": request_id,
+                        "title": permission.title,
+                        "kind": permission.kind,
+                        "decision": decision,
+                        "auto_approved": !matches!(decision, PermissionDecision::Cancelled),
+                    }),
+                )
+                .await
+            {
+                self.emit(AcpGatewayEvent::SessionEvent {
+                    session_id: live.session_id.clone(),
+                    event: ev,
+                });
+            }
+            self.emit(AcpGatewayEvent::PermissionResolved {
+                session_id: live.session_id.clone(),
+                request_id,
+                decision,
+                auto_approved: true,
+            });
+            return;
+        }
+
         if let Some(decision) = evaluate_auto_permission(
             mode,
             &cwd,
@@ -8416,13 +8478,18 @@ impl AcpManager {
         live: Option<&LiveSession>,
     ) -> SessionSummary {
         let forked_from = self.forked_from_of(&row).await;
+        let research_task = if row.citation_verification {
+            Some(ResearchTask::VerifyCitations)
+        } else if row.experience_distillation {
+            Some(ResearchTask::ExperienceDistillation)
+        } else {
+            None
+        };
         match live {
             Some(live) => {
                 let st = live.state.lock().await;
                 SessionSummary {
-                    research_task: row
-                        .citation_verification
-                        .then_some(ResearchTask::VerifyCitations),
+                    research_task,
                     id: row.id,
                     selection_only: row.selection_only,
                     selection_read_tools: row.selection_read_tools,
@@ -8451,14 +8518,13 @@ impl AcpManager {
                     forked_from: forked_from.clone(),
                     handoff: row.handoff,
                     archived: row.archived,
+                    distillation_opt_out: row.distillation_opt_out,
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                 }
             }
             None => SessionSummary {
-                research_task: row
-                    .citation_verification
-                    .then_some(ResearchTask::VerifyCitations),
+                research_task,
                 id: row.id,
                 selection_only: row.selection_only,
                 selection_read_tools: row.selection_read_tools,
@@ -8487,6 +8553,7 @@ impl AcpManager {
                 forked_from,
                 handoff: row.handoff,
                 archived: row.archived,
+                distillation_opt_out: row.distillation_opt_out,
                 created_at: row.created_at,
                 updated_at: row.updated_at,
             },

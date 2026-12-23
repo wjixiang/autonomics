@@ -429,7 +429,24 @@
       "hoverPreview": "双链悬停预览卡片",
       "hoverPreviewHint": "鼠标悬停在 [[双链]] 上时弹出目标词条的富文本预览卡片。",
       "showProperties": "默认展开词条属性",
-      "showPropertiesHint": "在词条信息栏中默认展开标签与别名区域。"
+      "showPropertiesHint": "在词条信息栏中默认展开标签与别名区域。",
+      "distillationSection": "Wiki 经验自动蒸馏",
+      "distillationSectionHint": "当 ACP 会话在回合结束后静止达到阈值时，自动基于 Fork 派生隔离分支提炼可复用经验并增量写入 Wiki，完成后自动停止并归档该分支。",
+      "distillEnabled": "启用空闲自动经验蒸馏",
+      "distillEnabledHint": "开启后，会话在回合静止达到阈值时将自动唤醒 Fork 执行经验知识蒸馏。",
+      "distillIdleSecs": "静止时长阈值（秒）",
+      "distillIdleSecsHint": "最后一个回合结束后静止多久触发自动蒸馏（30–86400，默认 600 秒即 10 分钟）。",
+      "distillMinTurns": "最少新增轮次",
+      "distillMinTurnsHint": "距上次蒸馏后至少新增多少个已完成回合才触发自动蒸馏（1–50）。",
+      "distillCooldown": "重试冷却时间（秒）",
+      "distillCooldownHint": "同一会话两次自动蒸馏尝试之间的最小间隔（0–86400）。",
+      "distillMaxConcurrent": "最大并发蒸馏数",
+      "distillMaxConcurrentHint": "同时允许在后台运行的蒸馏 Fork 数量上限（1–4）。",
+      "distillTags": "默认 Wiki 标签",
+      "distillTagsHint": "用逗号分隔，默认附加到蒸馏生成或更新的经验词条上。",
+      "distillPrompt": "自定义蒸馏补充指令（可选）",
+      "distillPromptHint": "附加在内置蒸馏提示词之后的额外约束或偏好。",
+      "distillPromptPlaceholder": "例如：优先沉淀可复现的生信分析参数、排错根因与工作流配方。"
     },
     "acpUsageHint": "本机外部 harness 账户的额度：追踪哪些账户、状态栏显示什么、刷新间隔，以及可选凭证。"
   }

@@ -16,6 +16,7 @@ import {
   fetchAcpPresets,
   fetchAcpSession,
   fetchAcpSessionCommands,
+  fetchAcpSessionDistillations,
   fetchAcpSessions,
   reorderAcpQueuedPromptsApi,
   sendAcpPrompt,
@@ -40,6 +41,7 @@ import type {
   SessionSummary,
   UpdateUsagePreferencesRequest,
   UsageProviderId,
+  WikiDistillationRecord,
   AcpPromptAttachment,
   AcpPromptReceipt,
   AcpSelectionPrompt,
@@ -81,6 +83,7 @@ export type AcpStoreState = {
   revision: number;
   mcpRevision: number;
   skillsRevision: number;
+  distillationsRevision: number;
   loaded: boolean;
   loading: boolean;
   error: string | null;
@@ -89,6 +92,7 @@ export type AcpStoreState = {
   sessions: SessionSummary[];
   details: Record<string, SessionDetail>;
   detailLoading: Record<string, boolean>;
+  distillations: Record<string, WikiDistillationRecord[]>;
   streaming: Record<string, AcpStreamingBuffer>;
   localErrors: Record<string, AcpLocalError[]>;
   pendingPrompts: Record<string, AcpPendingPrompt[]>;
@@ -104,6 +108,7 @@ let state: AcpStoreState = {
   revision: 0,
   mcpRevision: 0,
   skillsRevision: 0,
+  distillationsRevision: 0,
   loaded: false,
   loading: false,
   error: null,
@@ -112,6 +117,7 @@ let state: AcpStoreState = {
   sessions: [],
   details: {},
   detailLoading: {},
+  distillations: {},
   streaming: {},
   localErrors: {},
   pendingPrompts: {},
@@ -937,6 +943,23 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
   }
 }
 
+export async function loadAcpSessionDistillations(
+  sessionId: string,
+): Promise<WikiDistillationRecord[]> {
+  try {
+    const records = await fetchAcpSessionDistillations(sessionId);
+    emit({
+      distillations: {
+        ...state.distillations,
+        [sessionId]: Array.isArray(records) ? records : [],
+      },
+    });
+    return Array.isArray(records) ? records : [];
+  } catch {
+    return state.distillations[sessionId] ?? [];
+  }
+}
+
 export function cacheAcpSessionDetail(detail: SessionDetail): void {
   const nextStreaming = isTerminalSessionStatus(detail.status)
     ? withoutStreaming(state.streaming, detail.id)
@@ -1196,6 +1219,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         state.pendingPermissions;
       const { [event.session_id]: _removedUnread, ...restUnreadCompletions } =
         state.unreadCompletions;
+      const { [event.session_id]: _removedDistill, ...restDistillations } = state.distillations;
       emit({
         sessions,
         details: restDetails,
@@ -1204,6 +1228,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         pendingPrompts: restPendingPrompts,
         pendingPermissions: restPendingPermissions,
         unreadCompletions: restUnreadCompletions,
+        distillations: restDistillations,
       });
       return;
     }
@@ -1682,6 +1707,22 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     case "skills_changed":
       emit({ skillsRevision: state.skillsRevision + 1 });
       return;
+    case "wiki_distillation_updated": {
+      const record = event.record;
+      const existingList = state.distillations[record.source_session_id] ?? [];
+      const nextList = [
+        record,
+        ...existingList.filter((item) => item.id !== record.id),
+      ].sort((a, b) => b.created_at - a.created_at);
+      emit({
+        distillationsRevision: state.distillationsRevision + 1,
+        distillations: {
+          ...state.distillations,
+          [record.source_session_id]: nextList,
+        },
+      });
+      return;
+    }
     case "account_usage_updated":
       if (event.state && typeof event.state === "object") {
         emit({ accountUsage: applyPendingUsagePatches(event.state) });
@@ -1692,6 +1733,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
 
 function extractSummary(detail: SessionDetail): SessionSummary {
   return {
+    research_task: detail.research_task,
     id: detail.id,
     harness_id: detail.harness_id,
     harness_name: detail.harness_name,
@@ -1717,6 +1759,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
     forked_from: detail.forked_from,
     handoff: detail.handoff,
     archived: detail.archived,
+    distillation_opt_out: detail.distillation_opt_out,
     created_at: detail.created_at,
     updated_at: detail.updated_at,
   };

@@ -67,6 +67,8 @@ import type {
   SaveUsageCredentialFields,
   UpdateUsagePreferencesRequest,
   UsageProviderId,
+  WikiDistillationConfig,
+  WikiDistillationRecord,
 } from "./acp-types";
 
 export function fetchAcpRunners(): Promise<RunnerStatus[]> {
@@ -228,6 +230,39 @@ export function forkAcpSession(
   req: ForkSessionRequest = {},
 ): Promise<SessionDetail> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/fork`, req);
+}
+
+export function distillAcpSession(
+  id: string,
+  force = false,
+): Promise<WikiDistillationRecord> {
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/distill`, { force });
+}
+
+export function fetchAcpSessionDistillations(id: string): Promise<WikiDistillationRecord[]> {
+  return gatewayRequest("GET", `/acp/sessions/${encodeURIComponent(id)}/distillations`);
+}
+
+export async function fetchWikiDistillationConfig(): Promise<WikiDistillationConfig> {
+  const section = (await gatewayRequest("GET", "/config/wiki.distillation")) as {
+    values: Record<string, unknown>;
+  };
+  return {
+    enabled: Boolean(section.values.enabled ?? false),
+    idle_threshold_secs: Number(section.values.idle_threshold_secs ?? 600),
+    min_turns_since_last: Number(section.values.min_turns_since_last ?? 1),
+    cooldown_secs: Number(section.values.cooldown_secs ?? 300),
+    max_concurrent: Number(section.values.max_concurrent ?? 1),
+    default_tags: String(section.values.default_tags ?? "experience,distilled"),
+    prompt_template: String(section.values.prompt_template ?? ""),
+  };
+}
+
+export async function updateWikiDistillationConfig(
+  patch: Partial<WikiDistillationConfig>,
+): Promise<WikiDistillationConfig> {
+  await gatewayRequest("PUT", "/config/wiki.distillation", patch);
+  return fetchWikiDistillationConfig();
 }
 
 /** Switch a chat to another harness. The transcript stays; the incoming

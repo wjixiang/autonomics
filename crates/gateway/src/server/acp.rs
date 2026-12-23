@@ -35,6 +35,11 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
+        .route("/acp/sessions/{id}/distill", post(distill_session))
+        .route(
+            "/acp/sessions/{id}/distillations",
+            get(list_session_distillations),
+        )
         .route("/acp/sessions/{id}/btw", post(answer_side_question))
         .route("/acp/sessions/{id}/handoff", post(handoff_session))
         .route(
@@ -545,6 +550,12 @@ pub(crate) async fn create_session(
                 .create_citation_verification_session(req.session)
                 .await
         }
+        Some(acp::ResearchTask::ExperienceDistillation) => {
+            return Err(map_err(acp::AcpError::InvalidConfig(
+                "Use POST /api/v1/acp/sessions/{id}/distill to start experience distillation"
+                    .into(),
+            )));
+        }
         None => {
             let mode = acp::McpAccessMode::parse(&state.mcp.config_snapshot().access_mode);
             state
@@ -665,6 +676,51 @@ pub(crate) async fn fork_session(
 ) -> GatewayResult<Json<acp::SessionDetail>> {
     let detail = state.acp.fork_session(&id, req).await.map_err(map_err)?;
     Ok(Json(detail))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/sessions/{id}/distill",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP Session ID")),
+    request_body = acp::DistillSessionRequest,
+    responses(
+        (status = 202, body = acp::WikiDistillationRecord),
+        (status = 400, description = "Session cannot be distilled or has no finished response"),
+        (status = 404, description = "ACP session not found"),
+        (status = 409, description = "Distillation is already running for this session")
+    )
+)]
+pub(crate) async fn distill_session(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    req: Option<Json<acp::DistillSessionRequest>>,
+) -> GatewayResult<(StatusCode, Json<acp::WikiDistillationRecord>)> {
+    let force = req.map(|Json(body)| body.force).unwrap_or(false);
+    let record = state
+        .acp
+        .trigger_distillation(&id, acp::DistillationTriggerKind::Manual, force)
+        .await
+        .map_err(map_err)?;
+    Ok((StatusCode::ACCEPTED, Json(record)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions/{id}/distillations",
+    tag = "acp",
+    params(("id" = String, Path, description = "Source ACP Session ID")),
+    responses(
+        (status = 200, body = Vec<acp::WikiDistillationRecord>),
+        (status = 404, description = "ACP session not found")
+    )
+)]
+pub(crate) async fn list_session_distillations(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<Vec<acp::WikiDistillationRecord>>> {
+    let records = state.acp.list_distillations(&id).await.map_err(map_err)?;
+    Ok(Json(records))
 }
 
 #[utoipa::path(

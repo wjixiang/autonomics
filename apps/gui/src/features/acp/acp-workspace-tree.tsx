@@ -1,7 +1,7 @@
 // The workspace tab of the ACP sidebar: each workspace with the sessions
 // opened in it under it. The sessions in no workspace have their own tab.
 import { Fragment, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Folder, FolderOpen, GitFork, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Folder, FolderOpen, GitFork, Sparkles, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -87,7 +87,11 @@ export function AcpSessionRow(props: {
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex min-w-0 items-center gap-1.5">
                 <AcpAgentIcon {...resolveHarnessIconProps(session, props.harnesses)} variant="inline" size={13} />
-                {session.forked_from && <GitFork aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
+                {session.research_task === "experience_distillation" ? (
+                  <Sparkles aria-hidden className="size-3 shrink-0 text-primary" />
+                ) : session.forked_from ? (
+                  <GitFork aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                ) : null}
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90 md:text-xs md:text-inherit">{session.title}</span>
                 {session.pending_permissions_count > 0 && !session.archived ? (
                   <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[10px]">

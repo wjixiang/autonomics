@@ -27,7 +27,11 @@ export {
   createAcpSelectionSession,
   createAcpSession,
   deleteAcpSession,
+  distillAcpSession,
   fetchAcpGlobalSystemSkillInstallations,
+  fetchAcpSessionDistillations,
+  fetchWikiDistillationConfig,
+  updateWikiDistillationConfig,
 } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
@@ -48,6 +52,7 @@ export {
   ensureAcpLoaded,
   isAcpSessionWorking,
   loadAcpSessionDetail,
+  loadAcpSessionDistillations,
   markAcpSessionRead,
   markAllAcpSessionsRead,
   openAcpActivityTray,
@@ -80,6 +85,8 @@ export type {
   SessionStatus,
   SessionSummary,
   SelectionIntent,
+  WikiDistillationConfig,
+  WikiDistillationRecord,
 } from "./acp-types";
 
 export { acpFileLocation, acpFileReference } from "./acp-file-context";

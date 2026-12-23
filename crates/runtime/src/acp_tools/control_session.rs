@@ -13,6 +13,7 @@ enum ControlAction {
     Stop,
     Archive,
     Unarchive,
+    Distill,
     SetModel,
     SetMode,
     SetConfigOption,
@@ -25,6 +26,7 @@ enum ControlAction {
                    `stop` shuts down the external child process cleanly while keeping history, \
                    `archive` stops any running process and hides the session from default lists, \
                    `unarchive` restores an archived session to active lists, \
+                   `distill` forks the session to distill reusable experience into the Wiki, \
                    and `set_model` / `set_mode` / `set_config_option` adjust live session \
                    options advertised by `acp_get_session`. Permission approval is reserved \
                    for the human user and is not controllable via this tool."
@@ -32,7 +34,7 @@ enum ControlAction {
 pub(super) struct AcpControlSessionInput {
     /// Target ACP session ID.
     session_id: String,
-    /// Action to perform: cancel_turn, stop, archive, unarchive, set_model, set_mode, or set_config_option.
+    /// Action to perform: cancel_turn, stop, archive, unarchive, distill, set_model, set_mode, or set_config_option.
     action: ControlAction,
     /// Model ID when `action == "set_model"`.
     #[serde(default)]
@@ -107,6 +109,20 @@ impl ToolFunction for AcpControlSessionTool {
                     ))),
                 }
             }
+            ControlAction::Distill => match self
+                .acp
+                .trigger_distillation(session_id, acp::DistillationTriggerKind::Manual, true)
+                .await
+            {
+                Ok(record) => Ok(ToolResult::success_json(json!({
+                    "session_id": session_id,
+                    "action": "distill",
+                    "distillation": record,
+                }))),
+                Err(err) => Ok(ToolResult::error(format!(
+                    "Failed to distill ACP session `{session_id}`: {err}"
+                ))),
+            },
             ControlAction::SetModel => {
                 let Some(model_id) = input
                     .model_id

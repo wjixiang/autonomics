@@ -10,6 +10,7 @@ pub mod adapter_version;
 pub mod client;
 pub mod deployment;
 pub mod dialect;
+pub mod distillation;
 pub mod error;
 pub mod freehand;
 pub mod handoff;
@@ -33,6 +34,7 @@ pub mod version;
 mod wiki_recommendations;
 pub mod workspace;
 
+pub use distillation::DistillationConfig;
 pub use error::{AcpError, Result};
 pub use manager::{
     AcpManager, McpEndpointConfig, McpInstallRequest, McpInstallStarted, McpInstallStatus,

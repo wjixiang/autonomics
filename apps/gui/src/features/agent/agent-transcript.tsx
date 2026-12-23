@@ -17,6 +17,7 @@ import {
   LoaderCircle,
   Puzzle,
   BookOpen,
+  Sparkles,
   Terminal,
   XCircle,
 } from "lucide-react";
@@ -340,6 +341,81 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
   const isStreaming = message.id === streamingId;
 
   if (message.compaction) return <CompactionRow compaction={message.compaction} />;
+
+  if (message.wikiDistillation) {
+    const d = message.wikiDistillation;
+    const isRunning = d.status === "running";
+    const isFailed = d.status === "failed";
+    const isCompleted = d.status === "completed";
+    return (
+      <div
+        role="status"
+        data-wiki-distillation={d.id}
+        data-wiki-distillation-status={d.status}
+        className="my-1.5 flex flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/35 px-3 py-2 text-xs text-muted-foreground"
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {isRunning ? (
+            <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
+          ) : isFailed ? (
+            <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-destructive" />
+          ) : isCompleted ? (
+            <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" />
+          ) : (
+            <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+          <span className="font-medium text-foreground">
+            {t(`distillation.status.${d.status}`)}
+          </span>
+          <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px]">
+            {t(`distillation.trigger.${d.triggerKind}`)}
+          </span>
+          {d.forkSessionId && onOpenForkSource && (
+            <button
+              type="button"
+              data-wiki-distillation-fork={d.forkSessionId}
+              onClick={() => onOpenForkSource(d.forkSessionId!)}
+              className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+            >
+              <GitFork aria-hidden className="size-3" />
+              {t("distillation.openFork")}
+            </button>
+          )}
+        </div>
+        {d.summary && <p className="text-xs leading-relaxed text-foreground/85">{d.summary}</p>}
+        {d.error && <p className="text-xs leading-relaxed text-destructive">{d.error}</p>}
+        {d.entries.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {d.entries.map((entry) =>
+              entry.id ? (
+                <button
+                  key={`${entry.id}:${entry.action}`}
+                  type="button"
+                  data-wiki-distillation-entry={entry.id}
+                  onClick={() => openWikiEntry(entry.id, { title: entry.title })}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <BookOpen aria-hidden className="size-3 shrink-0 text-primary" />
+                  <bdi className="truncate max-w-56">{entry.title}</bdi>
+                  <span className="text-[10px] text-muted-foreground">
+                    {t(`distillation.action.${entry.action === "created" ? "created" : "updated"}`)}
+                  </span>
+                </button>
+              ) : (
+                <span
+                  key={`${entry.title}:${entry.action}`}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  <BookOpen aria-hidden className="size-3 shrink-0 text-primary" />
+                  <bdi className="truncate max-w-56">{entry.title}</bdi>
+                </span>
+              ),
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (message.skillRecommendations || message.wikiRecommendations) {
     const wiki = message.wikiRecommendations;

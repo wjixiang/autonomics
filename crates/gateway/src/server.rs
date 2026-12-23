@@ -12,7 +12,7 @@ mod acp_usage;
 pub(crate) mod acp_versions;
 mod acp_workspaces;
 mod auth;
-mod config;
+pub(crate) mod config;
 mod datalake;
 mod docs;
 mod embedding;

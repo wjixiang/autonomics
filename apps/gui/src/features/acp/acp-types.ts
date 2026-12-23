@@ -368,7 +368,40 @@ export type RewindSessionResponse = {
   files_rollback_incomplete?: boolean;
 };
 
-export type ResearchTask = "verify_citations";
+export type ResearchTask = "verify_citations" | "experience_distillation";
+
+export type DistillationTriggerKind = "idle" | "manual";
+export type DistillationStatus = "running" | "completed" | "skipped" | "failed";
+
+export type DistilledWikiEntry = {
+  id: string;
+  title: string;
+  action: "created" | "updated" | string;
+};
+
+export type WikiDistillationRecord = {
+  id: string;
+  source_session_id: string;
+  source_through_seq: number;
+  fork_session_id?: string | null;
+  trigger_kind: DistillationTriggerKind;
+  status: DistillationStatus;
+  wiki_entries: DistilledWikiEntry[];
+  summary?: string | null;
+  error?: string | null;
+  created_at: number;
+  finished_at?: number | null;
+};
+
+export type WikiDistillationConfig = {
+  enabled: boolean;
+  idle_threshold_secs: number;
+  min_turns_since_last: number;
+  cooldown_secs: number;
+  max_concurrent: number;
+  default_tags: string;
+  prompt_template: string;
+};
 
 export type SessionActivitySummary = {
   turn_started_at?: number | null;
@@ -415,6 +448,7 @@ export type SessionSummary = {
   /** Set once the chat has been switched from another harness. */
   handoff?: HarnessHandoff | null;
   archived?: boolean;
+  distillation_opt_out?: boolean;
   created_at: number;
   updated_at: number;
 };
@@ -490,6 +524,7 @@ export type UpdateSessionRequest = {
   linked_skill_roots?: string[];
   standing_instructions?: string;
   archived?: boolean;
+  distillation_opt_out?: boolean;
 };
 
 export type AcpWorkspaceKind = "managed" | "local" | "worktree";
@@ -585,6 +620,7 @@ export type AcpGatewayEvent =
   | { kind: "queue_updated"; session_id: string; queued_prompts: QueuedPrompt[] }
   | { kind: "mcp_servers_changed" }
   | { kind: "skills_changed" }
+  | { kind: "wiki_distillation_updated"; record: WikiDistillationRecord }
   | { kind: "account_usage_updated"; state: AccountUsageState };
 
 // ---------------------------------------------------------------------------

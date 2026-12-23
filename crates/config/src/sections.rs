@@ -486,6 +486,119 @@ impl Section for RuntimeMcpConfig {
     }
 }
 
+/// `wiki.distillation` — automatic idle-turn experience distillation into Wiki.
+///
+/// When an ACP session stays idle after completing a turn for at least
+/// `idle_threshold_secs`, the gateway forks the session and prompts the
+/// forked agent to extract reusable knowledge into curated Wiki entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WikiDistillationConfig {
+    /// Master switch for automatic idle-triggered distillation. Manual
+    /// distillation remains available even when `false`.
+    pub enabled: bool,
+    /// Seconds a session must remain idle after its last completed turn before
+    /// automatic distillation triggers (30..=86400, default 600 = 10 min).
+    pub idle_threshold_secs: u64,
+    /// Minimum number of new completed turns since the session's last
+    /// distillation before triggering automatically (1..=50, default 1).
+    pub min_turns_since_last: u64,
+    /// Minimum seconds after a previous distillation attempt on the same
+    /// session before trying again automatically (0..=86400, default 300).
+    pub cooldown_secs: u64,
+    /// Maximum number of background distillation forks running concurrently
+    /// (1..=4, default 1).
+    pub max_concurrent: u64,
+    /// Comma-separated default Wiki tags applied to distilled entries.
+    pub default_tags: String,
+    /// Optional extra instructions appended to the built-in distillation prompt.
+    pub prompt_template: String,
+}
+
+impl WikiDistillationConfig {
+    /// Parse `default_tags` into normalized, deduplicated tags.
+    pub fn parsed_tags(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for raw in self.default_tags.split([',', '，', ';']) {
+            let tag = raw.trim();
+            if !tag.is_empty()
+                && !out
+                    .iter()
+                    .any(|item: &String| item.eq_ignore_ascii_case(tag))
+            {
+                out.push(tag.to_string());
+            }
+        }
+        out
+    }
+}
+
+impl Default for WikiDistillationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            idle_threshold_secs: 600,
+            min_turns_since_last: 1,
+            cooldown_secs: 300,
+            max_concurrent: 1,
+            default_tags: "experience,distilled".to_string(),
+            prompt_template: String::new(),
+        }
+    }
+}
+
+impl Section for WikiDistillationConfig {
+    const SPEC: SectionSpec = SectionSpec {
+        namespace: "wiki.distillation",
+        restart_required: false,
+        fields: &[
+            field(
+                "enabled",
+                Some("AUTONOMICS_WIKI_DISTILL_ENABLED"),
+                Kind::Bool,
+            ),
+            field(
+                "idle_threshold_secs",
+                Some("AUTONOMICS_WIKI_DISTILL_IDLE_SECS"),
+                Kind::U64,
+            ),
+            field("min_turns_since_last", None, Kind::U64),
+            field("cooldown_secs", None, Kind::U64),
+            field("max_concurrent", None, Kind::U64),
+            field("default_tags", None, Kind::Str),
+            field("prompt_template", None, Kind::Str),
+        ],
+    };
+
+    fn validate(&self) -> Result<()> {
+        if !(30..=86_400).contains(&self.idle_threshold_secs) {
+            return Err(ConfigError::Invalid(format!(
+                "idle_threshold_secs must be between 30 and 86400, found {}",
+                self.idle_threshold_secs
+            )));
+        }
+        if !(1..=50).contains(&self.min_turns_since_last) {
+            return Err(ConfigError::Invalid(format!(
+                "min_turns_since_last must be between 1 and 50, found {}",
+                self.min_turns_since_last
+            )));
+        }
+        if self.cooldown_secs > 86_400 {
+            return Err(ConfigError::Invalid(format!(
+                "cooldown_secs must be at most 86400, found {}",
+                self.cooldown_secs
+            )));
+        }
+        if !(1..=4).contains(&self.max_concurrent) {
+            return Err(ConfigError::Invalid(format!(
+                "max_concurrent must be between 1 and 4, found {}",
+                self.max_concurrent
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
@@ -493,6 +606,7 @@ pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeDisplayConfig as Section>::SPEC,
     <ExternalResourcesConfig as Section>::SPEC,
     <WikiPreferencesConfig as Section>::SPEC,
+    <WikiDistillationConfig as Section>::SPEC,
     <RuntimeMcpConfig as Section>::SPEC,
 ];
 
@@ -659,6 +773,10 @@ macro_rules! per_section {
             }
             "wiki.preferences" => {
                 type $t = WikiPreferencesConfig;
+                $body
+            }
+            "wiki.distillation" => {
+                type $t = WikiDistillationConfig;
                 $body
             }
             "runtime.mcp" => {

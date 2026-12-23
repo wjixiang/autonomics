@@ -24,6 +24,23 @@
     "unconfirmed": "未确认读取",
     "noReadRecord": "本轮未收到可验证的技能文件读取记录。"
   },
+  "distillation": {
+    "status": {
+      "running": "正在通过 Fork 蒸馏经验到 Wiki…",
+      "completed": "已将经验蒸馏至 Wiki",
+      "skipped": "经验蒸馏已检查（暂无需要写入的新经验）",
+      "failed": "Wiki 经验蒸馏失败"
+    },
+    "trigger": {
+      "idle": "空闲自动",
+      "manual": "手动触发"
+    },
+    "action": {
+      "created": "新建",
+      "updated": "更新"
+    },
+    "openFork": "查看分支"
+  },
   "thinking": {
     "streaming": "思考中…",
     "done": "思考过程"
