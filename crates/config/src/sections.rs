@@ -272,8 +272,6 @@ pub struct ExternalResourcesConfig {
     pub crossref_mailto: Option<String>,
     pub crossref_plus_api_token: Option<String>,
     pub semantic_scholar_api_key: Option<String>,
-    pub opengwas_token: Option<String>,
-    pub opengwas_cache_dir: Option<String>,
 }
 
 impl Section for ExternalResourcesConfig {
@@ -288,8 +286,6 @@ impl Section for ExternalResourcesConfig {
             field("crossref_mailto", Some("CROSSREF_MAILTO"), Kind::Str),
             secret("crossref_plus_api_token", Some("CROSSREF_PLUS_API_TOKEN")),
             secret("semantic_scholar_api_key", Some("S2_API_KEY")),
-            secret("opengwas_token", Some("OPENGWAS_TOKEN")),
-            field("opengwas_cache_dir", Some("OPENGWAS_CACHE_DIR"), Kind::Path),
         ],
     };
 

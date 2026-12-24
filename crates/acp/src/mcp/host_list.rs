@@ -592,6 +592,7 @@ impl Pending {
     /// What writing `server` under `name` puts in the list and in the vault.
     /// `replaces`: the server an edit replaces, whose switches are kept and
     /// whose credential id a header server keeps through a rename.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         vault: &CredentialVault,
         id: &str,

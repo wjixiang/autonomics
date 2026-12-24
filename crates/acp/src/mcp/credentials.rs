@@ -103,6 +103,7 @@ pub struct OAuthEntry {
 /// One sealed entry, opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum VaultEntry {
     Headers {
         url: String,
@@ -185,6 +186,7 @@ impl VaultSnapshot {
 
 /// What a commit writes for a sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum OAuthChange {
     /// Leave the stored entry as it is.
     Leave,

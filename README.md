@@ -482,12 +482,11 @@ Replace `bib-base` with the crate you changed. Run bibliography browser tests fr
 | --- | --- |
 | Interfaces | [CLI](apps/autonomics/) · [React and Electron](apps/gui/) · [Headless runs](crates/headless/) · [Interactive figures](apps/agent-demo/) |
 | Sessions and tools | [ACP](crates/acp/) · [Gateway](crates/gateway/) · [HTTP API](crates/api-server/) · [Tool authoring](docs/tool-authoring.md) |
-| Research tools | [Runtime](crates/runtime/) · [Tool definitions](crates/research-tools/) · [Bibliography](crates/bib-base/) · [PDF extraction](tools/zotero-extractor/) · [Wiki](crates/wiki/) |
-| Data clients | [OpenGWAS](crates/opengwas/) · [ChEMBL](crates/chembl/) · [STRING](crates/string-sdk/) · [KEGG](crates/kegg/) · [RCSB PDB](crates/rcsb/) |
+| Research tools | [Runtime](crates/runtime/) · [Tool definitions](crates/research-tools/) · [Bibliography](crates/bib-base/) · [PDF extraction](tools/zotero-extractor/) · [Wiki](crates/wiki/) · [Data Lake](crates/data-lake/) |
 | Design notes | [Gateway architecture](docs/design/gateway-architecture.md) · [Headless runs](docs/headless-run-design.md) · [Literature search roadmap in Chinese](docs/literature-search-roadmap_zh.md) |
 
 ## License and research use
 
-The [workspace manifest](Cargo.toml) declares MIT for packages that inherit its license. Third-party code, datasets, model weights and external services such as KEGG have their own terms.
+The [workspace manifest](Cargo.toml) declares MIT for packages that inherit its license. Third-party code, datasets, model weights and external services have their own terms.
 
 The [workbench](apps/gui/src/features/acp/acp-agent-icon.tsx) uses the JetBrains Junie and GLM Agent icons from the [ACP Registry](https://github.com/agentclientprotocol/registry) ([license](docs/harnesses/ACP-REGISTRY-LICENSE)). The other harness icons come from [Orca](https://github.com/stablyai/orca) ([license](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE)). Trademarks belong to their respective owners.

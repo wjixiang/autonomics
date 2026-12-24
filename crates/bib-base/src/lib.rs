@@ -7,9 +7,8 @@
 //!   on `bib-types` + `turso`.
 //!
 //! - **Query** ([`query::LiteratureGateway`]) — unified entry point that
-//!   searches PubMed and arXiv concurrently through a
-//!   single [`query::LiteratureSource`] trait. Consumed by the literature
-//!   nodes ([`nodes`]) — literature retrieval left the agent tool surface.
+//!   searches PubMed, arXiv, Europe PMC, OpenAlex, Crossref, and Semantic
+//!   Scholar concurrently through a single [`query::LiteratureSource`] trait.
 //!
 //! Depends on [`bib_types`] for the canonical data model.
 

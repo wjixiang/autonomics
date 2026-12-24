@@ -235,9 +235,7 @@ pub fn parse_distillation_result(
         .and_then(|f| f.status.as_deref())
         .map(|s| s.trim().to_ascii_lowercase());
 
-    let status = if !entries.is_empty() {
-        DistillationStatus::Completed
-    } else if explicit_status.as_deref() == Some("completed") {
+    let status = if !entries.is_empty() || explicit_status.as_deref() == Some("completed") {
         DistillationStatus::Completed
     } else {
         DistillationStatus::Skipped

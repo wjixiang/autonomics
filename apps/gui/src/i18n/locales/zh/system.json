@@ -358,10 +358,6 @@
         "semanticScholar": {
           "title": "Semantic Scholar",
           "description": "配置专属 API 密钥以获得更稳定的图谱检索与推荐接口速率。"
-        },
-        "opengwas": {
-          "title": "OpenGWAS",
-          "description": "IEU OpenGWAS 工具所需的 Bearer JWT 令牌与可选本地元数据缓存目录。"
         }
       },
       "fields": {
@@ -378,11 +374,7 @@
         "crossrefPlusToken": "Crossref Plus API 令牌",
         "crossrefPlusTokenHint": "可选的 Crossref Plus Bearer 令牌，落盘加密存储。环境变量覆盖：{{env}}。",
         "s2ApiKey": "Semantic Scholar API 密钥",
-        "s2ApiKeyHint": "通过 x-api-key 请求头发送，落盘加密存储。环境变量覆盖：{{env}}。",
-        "opengwasToken": "OpenGWAS JWT 令牌",
-        "opengwasTokenHint": "通过 Authorization: Bearer 发送，落盘加密存储。环境变量覆盖：{{env}}。",
-        "opengwasCacheDir": "元数据缓存目录",
-        "opengwasCacheDirHint": "可选的 gwasinfo.sqlite 本地缓存目录。环境变量覆盖：{{env}}。"
+        "s2ApiKeyHint": "通过 x-api-key 请求头发送，落盘加密存储。环境变量覆盖：{{env}}。"
       }
     },
     "wikiPrefs": {
@@ -438,7 +430,7 @@
       "distillIdleSecsHint": "最后一个回合结束后静止多久触发自动蒸馏（30–86400，默认 600 秒即 10 分钟）。",
       "distillMinTurns": "最少新增轮次",
       "distillMinTurnsHint": "距上次蒸馏后至少新增多少个已完成回合才触发自动蒸馏（1–50）。",
-      "distillCooldown": "重试冷却时间（秒）",
+      "distillCooldown": "冷却时间（秒）",
       "distillCooldownHint": "同一会话两次自动蒸馏尝试之间的最小间隔（0–86400）。",
       "distillMaxConcurrent": "最大并发蒸馏数",
       "distillMaxConcurrentHint": "同时允许在后台运行的蒸馏 Fork 数量上限（1–4）。",

@@ -4,6 +4,9 @@
 //! They are designed to map cleanly onto both structured storage rows and
 //! CSL-JSON / BibTeX export formats.
 
+// Public enums in this module expose infallible `from_str(&str) -> Option<Self>` helpers.
+#![allow(clippy::should_implement_trait)]
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

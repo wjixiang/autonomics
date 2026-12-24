@@ -83,9 +83,9 @@ const CONSTRAINT_SCHEMA_KEYS: &[&str] = &[
     "else",
 ];
 
-/// ══════════════════════════════════════════════════════════════════════
-/// Go `regexp/syntax` acceptance (Orca `re2-pattern-syntax.ts`)
-/// ══════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════
+// Go `regexp/syntax` acceptance (Orca `re2-pattern-syntax.ts`)
+// ══════════════════════════════════════════════════════════════════════
 
 const MAX_REPEAT: i64 = 1000;
 const PERL_CLASS_ESCAPES: &str = "dDsSwW";
@@ -489,9 +489,9 @@ pub fn is_re2_compatible_pattern(pattern: &str) -> bool {
     enclosing.is_empty()
 }
 
-/// ══════════════════════════════════════════════════════════════════════
-/// Schema normalization (Orca `mcp-antigravity-schema.ts`)
-/// ══════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════
+// Schema normalization (Orca `mcp-antigravity-schema.ts`)
+// ══════════════════════════════════════════════════════════════════════
 
 fn is_array_type(kind: &Value) -> bool {
     match kind {

@@ -482,12 +482,11 @@ cargo test --locked -p bib-base
 | --- | --- |
 | 交互入口 | [命令行](apps/autonomics/) · [React 与 Electron](apps/gui/) · [无界面运行](crates/headless/) · [交互图表](apps/agent-demo/) |
 | 会话与工具 | [ACP](crates/acp/) · [网关](crates/gateway/) · [HTTP API](crates/api-server/) · [工具编写指南](docs/tool-authoring_zh.md) |
-| 研究工具 | [运行时](crates/runtime/) · [工具定义](crates/research-tools/) · [文献库](crates/bib-base/) · [PDF 提取](tools/zotero-extractor/) · [Wiki](crates/wiki/) |
-| 数据服务客户端 | [OpenGWAS](crates/opengwas/) · [ChEMBL](crates/chembl/) · [STRING](crates/string-sdk/) · [KEGG](crates/kegg/) · [RCSB PDB](crates/rcsb/) |
+| 研究工具 | [运行时](crates/runtime/) · [工具定义](crates/research-tools/) · [文献库](crates/bib-base/) · [PDF 提取](tools/zotero-extractor/) · [Wiki](crates/wiki/) · [数据湖](crates/data-lake/) |
 | 设计文档 | [网关架构](docs/design/gateway-architecture.md) · [无界面运行](docs/headless-run-design.md) · [文献检索路线图](docs/literature-search-roadmap_zh.md) |
 
 ## 许可与研究用途
 
-继承工作区许可配置的软件包采用 [Cargo.toml](Cargo.toml) 中声明的 MIT 许可。第三方代码、数据集、模型权重和 KEGG 等外部服务各自适用其许可和使用条款。
+继承工作区许可配置的软件包采用 [Cargo.toml](Cargo.toml) 中声明的 MIT 许可。第三方代码、数据集、模型权重和外部服务各自适用其许可和使用条款。
 
 [工作台图标](apps/gui/src/features/acp/acp-agent-icon.tsx)中的 JetBrains Junie 和 GLM Agent 图标来自 [ACP Registry](https://github.com/agentclientprotocol/registry)（[许可](docs/harnesses/ACP-REGISTRY-LICENSE)），其余 Harness 图标来自 [Orca](https://github.com/stablyai/orca)（[许可](apps/gui/src/features/acp/agent-icons/ORCA-LICENSE)）。各品牌商标归各自权利人所有。

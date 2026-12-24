@@ -465,6 +465,7 @@ pub(super) struct Figures {
 }
 
 impl Figures {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn append_page(
         &mut self,
         document: &PdfDocument,

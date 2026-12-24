@@ -3457,10 +3457,12 @@ async fn search_external(
     Ok(Json(json!({ "batches": batches })))
 }
 
+type ByteRange = (u64, u64);
+
 fn parse_range_header(
     headers: &HeaderMap,
     size: u64,
-) -> Result<Option<(u64, u64)>, (StatusCode, Json<ApiError>)> {
+) -> Result<Option<ByteRange>, (StatusCode, Json<ApiError>)> {
     let Some(range) = headers.get(header::RANGE) else {
         return Ok(None);
     };

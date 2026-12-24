@@ -17,6 +17,7 @@ use crate::proto::*;
 
 /// One SSE frame, after wire parsing.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum GatewayFrame {
     /// Raw SSE frames carry the seq; useful for dedup ordering.
     Sequenced { seq: u64, inner: FrameInner },
@@ -31,6 +32,7 @@ pub enum GatewayFrame {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum FrameInner {
     Acp(acp::AcpGatewayEvent),
     Wiki(wiki::service::WikiChange),
@@ -629,6 +631,7 @@ pub fn encode_segment(value: &str) -> String {
 /// [`EventPump`] and by one-shot consumers that drive the stream inline
 /// (the headless gateway runner).
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ParsedFrame {
     Acp(acp::AcpGatewayEvent),
     Wiki(wiki::service::WikiChange),

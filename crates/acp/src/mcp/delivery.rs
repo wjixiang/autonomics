@@ -184,17 +184,18 @@ pub async fn mcp_server_set_key(host: &HostMcp, servers: &[McpServerSpec]) -> Re
     if servers.is_empty() {
         return Ok("none".into());
     }
+    type ServerKeyParts<'a> = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<Vec<String>>,
+        &'a [McpEnvPair],
+        &'a [McpEnvPair],
+    );
     let mut each: Vec<String> = servers
         .iter()
         .map(|server| {
-            let (transport, url, command, args, env, headers): (
-                Option<String>,
-                Option<String>,
-                Option<String>,
-                Option<Vec<String>>,
-                &[McpEnvPair],
-                &[McpEnvPair],
-            ) = match server {
+            let (transport, url, command, args, env, headers): ServerKeyParts<'_> = match server {
                 McpServerSpec::Stdio {
                     command, args, env, ..
                 } => (

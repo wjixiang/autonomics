@@ -7,25 +7,19 @@ license.workspace = true
 description = "Shared research services and configuration"
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
-apply-patch = { path = "../apply-patch" }
-chrono.workspace = true
 uuid = { workspace = true, features = ["v4", "serde"] }
-turso.workspace = true
 acp = { path = "../acp" }
 autonomics-config = { path = "../config" }
 research-tools = { path = "../research-tools" }
 async-trait = { workspace = true }
 serde = { workspace = true }
-opengwas = { path = "../opengwas" }
 fs4 = "0.13"
 local-fs = { path = "../local-fs" }
 text-embedding = { path = "../text-embedding" }
 bib-base = { path = "../bib-base" }
-sha2.workspace = true
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-arc-swap.workspace = true
 serde_json = { workspace = true }
 wiki = { path = "../wiki" }
 data-lake = { path = "../data-lake" }

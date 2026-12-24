@@ -17,6 +17,7 @@ use crate::types::{Annotation, AnnotationKind};
 
 impl BibCore {
     /// Add an annotation to an article.
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_annotation(
         &self,
         article_id: &str,
@@ -588,6 +589,7 @@ fn ambiguous_message(text: &str, matches: &[crate::anchor::Match]) -> String {
 
 impl BibBase {
     /// Add an annotation to an article.
+    #[allow(clippy::too_many_arguments)]
     pub async fn add_annotation(
         &self,
         article_id: &str,

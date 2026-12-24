@@ -449,10 +449,6 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
         .browser_download_dir
         .as_ref()
         .map(|path| absolute(path));
-    config.opengwas_cache_dir = config
-        .opengwas_cache_dir
-        .as_ref()
-        .map(|path| absolute(path));
 
     #[cfg(unix)]
     let stable_dir = std::path::Path::new("/");

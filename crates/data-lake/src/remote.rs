@@ -271,9 +271,9 @@ fn split_header(line: &str) -> Vec<String> {
     out
 }
 
-fn read_header_sample(
-    path: &Path,
-) -> Result<(Option<Vec<String>>, Option<Vec<String>>, Option<String>)> {
+type HeaderSample = (Option<Vec<String>>, Option<Vec<String>>, Option<String>);
+
+fn read_header_sample(path: &Path) -> Result<HeaderSample> {
     use std::io::{BufRead, BufReader};
     let file = std::fs::File::open(path)?;
     let reader = BufReader::new(file);

@@ -6,9 +6,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
-    #[error("OpenGWAS setup failed: {0}")]
-    Opengwas(#[from] opengwas::OpengwasError),
-
     #[error("bibliography init failed: {0}")]
     Bib(#[from] bib_base::Error),
 

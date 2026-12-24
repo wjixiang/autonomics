@@ -383,7 +383,6 @@ async fn external_resources_reload_live_without_restart() {
             "crossref_mailto": "polite@example.org",
             "crossref_plus_api_token": "cr-plus-key",
             "semantic_scholar_api_key": "s2-live-key",
-            "opengwas_token": "opengwas-live-jwt",
         })),
     )
     .await;
@@ -393,14 +392,12 @@ async fn external_resources_reload_live_without_restart() {
     assert_eq!(result["applied"]["openalex_api_key"], "<redacted>");
     assert_eq!(result["applied"]["crossref_plus_api_token"], "<redacted>");
     assert_eq!(result["applied"]["semantic_scholar_api_key"], "<redacted>");
-    assert_eq!(result["applied"]["opengwas_token"], "<redacted>");
     assert!(!result.to_string().contains("ncbi-live-key"));
 
     assert!(daemon.infra.bib.eutils.has_api_key());
     assert!(daemon.infra.bib.openalex.has_api_key());
     assert!(daemon.infra.bib.crossref.has_api_token());
     assert!(daemon.infra.bib.s2.has_api_key());
-    assert!(daemon.infra.opengwas.has_token());
 
     let (status, section) = call(
         &http,
@@ -426,13 +423,11 @@ async fn external_resources_reload_live_without_restart() {
         "/config/external.resources",
         Some(json!({
             "pubmed_api_key": null,
-            "opengwas_token": null,
         })),
     )
     .await;
     assert_eq!(status, 200);
     assert!(!daemon.infra.bib.eutils.has_api_key());
-    assert!(!daemon.infra.opengwas.has_token());
     // Untouched fields stay live.
     assert!(daemon.infra.bib.openalex.has_api_key());
 

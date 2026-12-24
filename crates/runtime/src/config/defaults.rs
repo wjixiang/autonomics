@@ -6,8 +6,7 @@ use std::path::PathBuf;
 // Defaults
 // ---------------------------------------------------------------------------
 
-/// Default file-storage root — files downloaded by agent tools (OpenGWAS
-/// summary stats, GWAS Catalog data, etc.) land here.
+/// Default file-storage root — files downloaded or saved by agent tools land here.
 ///
 /// Override via builder `.data_dir(…)` or env `AUTONOMICS_DATA_DIR`.
 /// Defaults to `$HOME/.autonomics/data` (absolute, independent of CWD).
@@ -63,12 +62,6 @@ pub const ENV_CONFIG_DB: &str = "AUTONOMICS_CONFIG_DB";
 
 /// Alias of [`ENV_CONFIG_DB`] kept for compatibility.
 pub const ENV_APP_DB: &str = "AUTONOMICS_APP_DB";
-
-/// Env var supplying the OpenGWAS API token.
-pub const ENV_OPENGWAS_TOKEN: &str = "OPENGWAS_TOKEN";
-
-/// Env var overriding the OpenGWAS on-disk cache directory.
-pub const ENV_OPENGWAS_CACHE_DIR: &str = "OPENGWAS_CACHE_DIR";
 
 /// Env var overriding the bibliography HTTP client's `User-Agent`
 /// header.

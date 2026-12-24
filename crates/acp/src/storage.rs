@@ -1447,6 +1447,7 @@ impl AcpStorage {
         Ok(current)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_session_runtime_fields(
         &self,
         id: &str,
@@ -2171,9 +2172,32 @@ impl AcpStorage {
             .next())
     }
 
-    /// Highest `source_through_seq` already settled (`completed` or `skipped`)
-    /// for a source session, or `0` if it has never been distilled.
+    /// Highest `source_through_seq` already settled (`completed`, `skipped`, or
+    /// `failed`) for a source session, or `0` if it has never been distilled.
+    ///
+    /// Failed runs advance the settled watermark just like successful runs so
+    /// automatic idle distillation consumes the quota for those turns and does
+    /// not retry them.
     pub async fn latest_settled_distillation_seq(&self, source_session_id: &str) -> Result<i64> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT MAX(source_through_seq) FROM acp_wiki_distillations
+                 WHERE source_session_id = ?1 AND status IN ('completed', 'skipped', 'failed')",
+                [source_session_id],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => Ok(col_opt_i64(&row, 0)?.unwrap_or(0)),
+            None => Ok(0),
+        }
+    }
+
+    /// Highest `source_through_seq` whose distillation actually finished
+    /// (`completed` or `skipped`) for a source session, or `0` if no prior
+    /// distillation succeeded.
+    pub async fn latest_succeeded_distillation_seq(&self, source_session_id: &str) -> Result<i64> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
@@ -3361,5 +3385,118 @@ mod tests {
         let cache = store.load_usage_cache().await.unwrap();
         assert_eq!(cache.len(), 1);
         assert_eq!(cache[&UsageProviderId::Codex].updated_at, 9);
+    }
+
+    #[tokio::test]
+    async fn failed_distillation_advances_settled_seq_like_success() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let make_record = |id: &str, seq: i64, status: DistillationStatus, created_at: i64| {
+            WikiDistillationRecord {
+                id: id.into(),
+                source_session_id: "sess-distill".into(),
+                source_through_seq: seq,
+                fork_session_id: None,
+                trigger_kind: DistillationTriggerKind::Idle,
+                status,
+                wiki_entries: Vec::new(),
+                summary: None,
+                error: (status == DistillationStatus::Failed).then(|| "boom".into()),
+                created_at,
+                finished_at: (status != DistillationStatus::Running).then_some(created_at + 10),
+            }
+        };
+
+        assert_eq!(
+            store
+                .latest_settled_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            store
+                .latest_succeeded_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Running record does not settle the watermark yet.
+        store
+            .insert_distillation(&make_record("d-run", 10, DistillationStatus::Running, 100))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .latest_settled_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Failed record advances settled seq (consuming the quota) without counting as succeeded.
+        store
+            .insert_distillation(&make_record("d-fail", 12, DistillationStatus::Failed, 200))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .latest_settled_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            12
+        );
+        assert_eq!(
+            store
+                .latest_succeeded_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            0
+        );
+
+        // Completed record advances both watermarks.
+        store
+            .insert_distillation(&make_record("d-ok", 20, DistillationStatus::Completed, 300))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .latest_settled_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            20
+        );
+        assert_eq!(
+            store
+                .latest_succeeded_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            20
+        );
+
+        // A later failure advances settled seq past the earlier completion.
+        store
+            .insert_distillation(&make_record(
+                "d-fail-2",
+                30,
+                DistillationStatus::Failed,
+                400,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .latest_settled_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            30
+        );
+        assert_eq!(
+            store
+                .latest_succeeded_distillation_seq("sess-distill")
+                .await
+                .unwrap(),
+            20
+        );
     }
 }

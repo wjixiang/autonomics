@@ -133,28 +133,6 @@ const RESOURCE_GROUPS: ResourceGroupDef[] = [
       },
     ],
   },
-  {
-    id: "opengwas",
-    targetId: "ext-opengwas",
-    titleKey: "config.externalResources.groups.opengwas.title",
-    descriptionKey: "config.externalResources.groups.opengwas.description",
-    fields: [
-      {
-        key: "opengwas_token",
-        labelKey: "config.externalResources.fields.opengwasToken",
-        hintKey: "config.externalResources.fields.opengwasTokenHint",
-        secret: true,
-        envVar: "OPENGWAS_TOKEN",
-      },
-      {
-        key: "opengwas_cache_dir",
-        labelKey: "config.externalResources.fields.opengwasCacheDir",
-        hintKey: "config.externalResources.fields.opengwasCacheDirHint",
-        placeholder: "~/.cache/opengwas",
-        envVar: "OPENGWAS_CACHE_DIR",
-      },
-    ],
-  },
 ];
 
 function stringValue(value: string | number | boolean | null | undefined): string {

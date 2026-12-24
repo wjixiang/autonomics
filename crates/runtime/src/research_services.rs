@@ -20,7 +20,6 @@ pub struct ResearchServices {
     pub bib: Arc<bib_base::BibShared>,
     pub wiki: Arc<WikiHandle>,
     pub datalake: Arc<data_lake::DataLake>,
-    pub opengwas: Arc<opengwas::OpengwasClient>,
     pub state_dir: std::path::PathBuf,
 }
 
@@ -35,17 +34,6 @@ impl ResearchServices {
         let literature_files = Arc::new(
             bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
-        );
-        let opengwas = Arc::new(
-            opengwas::OpengwasClient::with_dynamic_auth(
-                config.opengwas_token.as_deref(),
-                config.opengwas_cache_dir.clone(),
-            )
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "invalid OpenGWAS token; starting without auth");
-                opengwas::OpengwasClient::with_dynamic_auth(None, config.opengwas_cache_dir.clone())
-                    .expect("default OpenGWAS client")
-            }),
         );
         let bib = open_bibliography(config, &literature_files).await?;
         bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
@@ -63,28 +51,15 @@ impl ResearchServices {
             bib,
             wiki,
             datalake,
-            opengwas,
             state_dir: config.state_dir.clone(),
         })
     }
 
     /// Apply updated `external.resources` credentials live across every shared
-    /// literature client, and the OpenGWAS client.
+    /// literature client.
     pub fn apply_external_resources(&self, ext: &autonomics_config::ExternalResourcesConfig) {
         self.bib
             .apply_external_credentials(&bib_external_credentials(ext));
-        let cache_dir = ext
-            .opengwas_cache_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(std::path::PathBuf::from);
-        if let Err(error) = self
-            .opengwas
-            .update_credentials(ext.opengwas_token.as_deref(), cache_dir)
-        {
-            tracing::warn!(%error, "failed to update OpenGWAS credentials");
-        }
     }
 }
 

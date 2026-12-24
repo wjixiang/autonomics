@@ -8,7 +8,7 @@ description = "Async Rust SDK for the arXiv API with agent tools for searching a
 
 [dependencies]
 bib-types = { path = "../bib-types" }
-quick-xml = "0.39"
+quick-xml = "0.38"
 reqwest = { version = "0.13", features = ["json", "form", "query"] }
 serde = { workspace = true }
 thiserror = { workspace = true }

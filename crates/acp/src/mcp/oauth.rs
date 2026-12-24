@@ -1073,8 +1073,10 @@ fn parse_tokens(body: &Value) -> Option<OAuthTokens> {
     })
 }
 
+type KeyValuePairs = Vec<(String, String)>;
+
 /// How the client authenticates at the token endpoint.
-fn client_auth(client: &Value) -> (Vec<(String, String)>, Vec<(String, String)>) {
+fn client_auth(client: &Value) -> (KeyValuePairs, KeyValuePairs) {
     let client_id = client
         .get("client_id")
         .and_then(Value::as_str)
