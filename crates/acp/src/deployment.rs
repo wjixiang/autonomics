@@ -260,8 +260,9 @@ fn unpack_tar(reader: impl Read, payload: &Path, node_root: Option<&Path>) -> io
             let size = entry.size();
             let mode = entry.header().mode()?;
             write_member(&target, &mut entry, size, mode, &mut bytes_left)?;
-        } else if kind.is_symlink() && node_root.is_some() {
-            let root = node_root.expect("checked Node archive root");
+        } else if kind.is_symlink()
+            && let Some(root) = node_root
+        {
             let expected = match member.strip_prefix(root).ok().and_then(Path::to_str) {
                 Some("bin/npm") => "../lib/node_modules/npm/bin/npm-cli.js",
                 Some("bin/npx") => "../lib/node_modules/npm/bin/npx-cli.js",

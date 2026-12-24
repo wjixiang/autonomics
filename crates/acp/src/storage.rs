@@ -1447,6 +1447,7 @@ impl AcpStorage {
         Ok(current)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_session_runtime_fields(
         &self,
         id: &str,

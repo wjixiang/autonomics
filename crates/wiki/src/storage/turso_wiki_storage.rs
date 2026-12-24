@@ -3328,6 +3328,7 @@ fn uuid_value(id: &uuid::Uuid) -> Value {
     Value::Text(id.to_string())
 }
 
+#[allow(clippy::ptr_arg)]
 fn text_value(text: &String) -> Value {
     Value::Text(text.clone())
 }

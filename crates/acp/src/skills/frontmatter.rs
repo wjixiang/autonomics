@@ -225,10 +225,7 @@ pub fn parse_yaml_frontmatter(raw: &str) -> BTreeMap<String, FrontmatterValue> {
         let quoted = value.starts_with('"');
         let mut folded: Vec<String> = Vec::new();
         let mut segment = Some(value);
-        loop {
-            let Some(current) = segment.take() else {
-                break;
-            };
+        while let Some(current) = segment.take() {
             let comment_at = if is_plain_scalar {
                 inline_comment_start(&current)
             } else {

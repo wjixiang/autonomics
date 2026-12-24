@@ -918,10 +918,12 @@ struct CachedRoot {
 /// root for when it turns unreadable (Orca's `rootScans` coalescer and
 /// `lastKnownRootScans`). Calls are serialized by [`SCAN_GATE`], so
 /// concurrent callers dedupe through the cache instead of racing a walk.
+type LastKnownRoot = (Instant, Arc<Vec<ScannedSkill>>);
+
 #[derive(Default)]
 struct ScanCache {
     fresh: Mutex<HashMap<String, CachedRoot>>,
-    last_known: Mutex<HashMap<String, (Instant, Arc<Vec<ScannedSkill>>)>>,
+    last_known: Mutex<HashMap<String, LastKnownRoot>>,
 }
 
 impl ScanCache {

@@ -156,7 +156,7 @@ fn parse_distribution_catalog(doc: &Value, native_only: bool) -> Vec<RegistryAge
             out.push(entry);
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 

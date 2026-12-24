@@ -24,6 +24,7 @@ pub struct Envelope {
 
 /// Payload of an [`Envelope`].
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum EventKind {
     /// A committed wiki write (ids only, never content) — the GUI
     /// invalidates and refetches the named entries.

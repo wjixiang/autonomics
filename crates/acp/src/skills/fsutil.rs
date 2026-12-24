@@ -287,6 +287,7 @@ pub fn copy_tree(
 /// One pass over a tree: each folder and file is reported to `hash` (the
 /// framing bytes, then each file's content), and each file is copied to its
 /// twin under `destination` when one is given.
+#[allow(clippy::too_many_arguments)]
 fn walk(
     dir: &Path,
     rel_prefix: &str,

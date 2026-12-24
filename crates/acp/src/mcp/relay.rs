@@ -886,6 +886,7 @@ enum Refused {
     Redirected,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ProbeDispatch {
     Relay { target: RelayTarget, token: String },
     Shared { record: HostMcpRecord },

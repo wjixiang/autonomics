@@ -659,6 +659,7 @@ fn remove_verified_link(path: &Path, expected: &Path) -> bool {
 /// Publish a staged copy with a write-ahead record and an atomic swap (Orca
 /// `swapStagedSkillCopy`). `Err` leaves the staged tree for the caller to
 /// remove and the manifest restored, unless a backup is still pending.
+#[allow(clippy::too_many_arguments)]
 fn publish(
     real_home: &Path,
     agents_dir: &Path,
