@@ -45,16 +45,6 @@ pub struct RuntimeConfig {
     #[serde(default = "default_acp_db_path")]
     pub acp_db_path: PathBuf,
 
-    // ── External service credentials ──────────────────────────────────
-    /// OpenGWAS API token. If `None`, the runtime attempts to read it from
-    /// the [`ENV_OPENGWAS_TOKEN`] env var at construction time.
-    pub opengwas_token: Option<String>,
-
-    /// OpenGWAS on-disk cache directory override. If `None`, the opengwas
-    /// crate's own resolution logic is used (env → `$HOME/.cache/opengwas`
-    /// → temp dir).
-    pub opengwas_cache_dir: Option<PathBuf>,
-
     /// Directory used by agent browser sessions for Chromium downloads.
     ///
     /// `None` resolves to `<state_dir>/browser-downloads`; the directory is
@@ -183,19 +173,6 @@ impl RuntimeConfig {
             .and_then(|b| b.name.clone())
             .unwrap_or_else(|| "default".to_string());
 
-        let opengwas_token = base
-            .and_then(|b| b.opengwas_token.clone())
-            .or_else(|| external_resources.opengwas_token.clone());
-
-        let opengwas_cache_dir = base.and_then(|b| b.opengwas_cache_dir.clone()).or_else(|| {
-            external_resources
-                .opengwas_cache_dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-        });
-
         Self {
             name,
             data_dir,
@@ -204,8 +181,6 @@ impl RuntimeConfig {
             app_db_path,
             wiki_db_path,
             acp_db_path,
-            opengwas_token,
-            opengwas_cache_dir,
             browser_download_dir,
             embedding: base.and_then(|b| b.embedding.clone()).unwrap_or_default(),
             bib_http: resolve_bib_http(base, http.as_ref()),

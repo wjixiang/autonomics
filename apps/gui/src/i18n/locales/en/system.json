@@ -358,10 +358,6 @@
         "semanticScholar": {
           "title": "Semantic Scholar",
           "description": "Dedicated API key for higher Semantic Scholar Graph and Recommendations throughput."
-        },
-        "opengwas": {
-          "title": "OpenGWAS",
-          "description": "Bearer JWT token and optional local metadata cache directory for IEU OpenGWAS tools."
         }
       },
       "fields": {
@@ -378,11 +374,7 @@
         "crossrefPlusToken": "Crossref Plus API token",
         "crossrefPlusTokenHint": "Optional Bearer token for Crossref Plus. Encrypted at rest. Environment override: {{env}}.",
         "s2ApiKey": "Semantic Scholar API key",
-        "s2ApiKeyHint": "Sent as x-api-key. Encrypted at rest. Environment override: {{env}}.",
-        "opengwasToken": "OpenGWAS JWT token",
-        "opengwasTokenHint": "Sent as Authorization: Bearer. Encrypted at rest. Environment override: {{env}}.",
-        "opengwasCacheDir": "Metadata cache directory",
-        "opengwasCacheDirHint": "Optional directory for gwasinfo.sqlite. Environment override: {{env}}."
+        "s2ApiKeyHint": "Sent as x-api-key. Encrypted at rest. Environment override: {{env}}."
       }
     },
     "wikiPrefs": {

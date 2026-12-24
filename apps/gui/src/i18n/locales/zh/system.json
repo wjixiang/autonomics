@@ -358,10 +358,6 @@
         "semanticScholar": {
           "title": "Semantic Scholar",
           "description": "配置专属 API 密钥以获得更稳定的图谱检索与推荐接口速率。"
-        },
-        "opengwas": {
-          "title": "OpenGWAS",
-          "description": "IEU OpenGWAS 工具所需的 Bearer JWT 令牌与可选本地元数据缓存目录。"
         }
       },
       "fields": {
@@ -378,11 +374,7 @@
         "crossrefPlusToken": "Crossref Plus API 令牌",
         "crossrefPlusTokenHint": "可选的 Crossref Plus Bearer 令牌，落盘加密存储。环境变量覆盖：{{env}}。",
         "s2ApiKey": "Semantic Scholar API 密钥",
-        "s2ApiKeyHint": "通过 x-api-key 请求头发送，落盘加密存储。环境变量覆盖：{{env}}。",
-        "opengwasToken": "OpenGWAS JWT 令牌",
-        "opengwasTokenHint": "通过 Authorization: Bearer 发送，落盘加密存储。环境变量覆盖：{{env}}。",
-        "opengwasCacheDir": "元数据缓存目录",
-        "opengwasCacheDirHint": "可选的 gwasinfo.sqlite 本地缓存目录。环境变量覆盖：{{env}}。"
+        "s2ApiKeyHint": "通过 x-api-key 请求头发送，落盘加密存储。环境变量覆盖：{{env}}。"
       }
     },
     "wikiPrefs": {

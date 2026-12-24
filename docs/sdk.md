@@ -125,7 +125,6 @@ DEEPSEEK_API_KEY=
 ZAI_API_KEY=
 
 # Scientific data clients
-OPENGWAS_TOKEN=         # OpenGWAS / GWAS Catalog bearer token
 EUTILS_API_KEY=         # optional; raises NCBI rate limit 3→10 req/s
 ```
 

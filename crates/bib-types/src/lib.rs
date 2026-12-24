@@ -7,7 +7,7 @@
 //!
 //! - `bib-base` — Turso storage layer
 //! - `eutils` — PubMed SDK (uses [`Article`] in its conversion layer)
-//! - `gwascatalog-sdk` — GWAS Catalog SDK (same)
+//! - `arxiv`, `europepmc`, `openalex`, `crossref`, `semantic-scholar` — literature SDKs
 //!
 //! Keeping the types in a leaf crate prevents circular dependencies:
 //! `eutils` can depend on `bib-types` without pulling in storage code.

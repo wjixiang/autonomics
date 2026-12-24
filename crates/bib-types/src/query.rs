@@ -1,8 +1,8 @@
 //! Structured literature-search query model.
 //!
 //! [`StructuredSearch`] is a backend-agnostic, typed description of a
-//! bibliographic search. It is shared across all SDKs in the workspace
-//! (`eutils`, `gwascatalog-sdk`, …). Each SDK provides its own translation
+//! bibliographic search. It is shared across literature SDKs in the workspace
+//! (`eutils`, `arxiv`, `europepmc`, `openalex`, `crossref`, `semantic-scholar`). Each SDK provides its own translation
 //! function to render a `StructuredSearch` into the native query syntax of
 //! its target API.
 //!

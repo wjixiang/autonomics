@@ -24,8 +24,6 @@ pub struct RuntimeConfigBuilder {
     pub(crate) app_db_path: Option<PathBuf>,
     pub(crate) wiki_db_path: Option<PathBuf>,
     pub(crate) acp_db_path: Option<PathBuf>,
-    pub(crate) opengwas_token: Option<String>,
-    pub(crate) opengwas_cache_dir: Option<PathBuf>,
     pub(crate) browser_download_dir: Option<PathBuf>,
     pub(crate) embedding: Option<text_embedding::EmbeddingConfig>,
     pub(crate) bib_http: Option<BibHttpOptions>,
@@ -75,18 +73,6 @@ impl RuntimeConfigBuilder {
     /// Override the independent ACP harness/session DB path.
     pub fn acp_db_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.acp_db_path = Some(path.into());
-        self
-    }
-
-    /// OpenGWAS API token. If not set, `OPENGWAS_TOKEN` env var is used.
-    pub fn opengwas_token(mut self, token: impl Into<String>) -> Self {
-        self.opengwas_token = Some(token.into());
-        self
-    }
-
-    /// OpenGWAS on-disk cache directory override.
-    pub fn opengwas_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.opengwas_cache_dir = Some(dir.into());
         self
     }
 

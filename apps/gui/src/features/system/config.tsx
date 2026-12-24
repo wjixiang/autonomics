@@ -431,16 +431,6 @@ export function ConfigView({
         targetId: "ext-semantic-scholar",
       },
       {
-        id: "external.opengwas",
-        tab: "external-resources",
-        tabLabel: t("config.tabs.externalResources"),
-        sectionLabel: t("config.externalResources.title"),
-        title: t("config.externalResources.groups.opengwas.title"),
-        description: t("config.externalResources.groups.opengwas.description"),
-        keywords: "opengwas gwas ieugwas jwt token cache genomics 密钥 外部资源",
-        targetId: "ext-opengwas",
-      },
-      {
         id: "wiki.viewMode",
         tab: "wiki",
         tabLabel: t("config.tabs.wiki"),
@@ -570,7 +560,7 @@ export function ConfigView({
             icon: <KeyRound />,
             keywords: tabKeywords(
               "external-resources",
-              "external resources pubmed ncbi eutils openalex crossref semantic scholar s2 opengwas api key token 外部资源 文献 数据源 密钥",
+              "external resources pubmed ncbi eutils openalex crossref semantic scholar s2 api key token 外部资源 文献 数据源 密钥",
             ),
           },
           {
