@@ -1595,3 +1595,208 @@ async fn distillation_native_fork_fallback_to_session_new_still_delivers_transcr
 
     daemon.stop().await;
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_idle_distillation_consumes_quota_and_does_not_retry() {
+    let daemon = start_test_gateway().await;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", daemon.addr),
+        auth: format!("Bearer {}", daemon.token),
+    };
+
+    // Mock ACP harness: normal turns succeed; distillation prompts fail when the
+    // turn history does not yet contain `RECOVER_DISTILL`, and succeed once it does.
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"fail-distill-mock","title":"Fail Distill Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-fail-1"}}'
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            case "$line" in
+                *'"method":"session/prompt"'*)
+                    case "$line" in
+                        *'wiki-distillation-result'*)
+                            case "$line" in
+                                *'RECOVER_DISTILL'*)
+                                    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-fail-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Distilled after recovery.\n```wiki-distillation-result\n{\"status\":\"completed\",\"summary\":\"Recovered distillation\",\"entries\":[]}\n```"}}}}'
+                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                                    ;;
+                                *)
+                                    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"simulated distillation failure"}}\n' "$id"
+                                    ;;
+                            esac
+                            ;;
+                        *)
+                            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-fail-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Turn answer recorded."}}}}'
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                            ;;
+                    esac
+                    ;;
+            esac
+        done
+    "#;
+
+    let harness = api
+        .request(reqwest::Method::POST, "/acp/harnesses")
+        .json(&json!({
+            "name": "Fail Distill Mock",
+            "command": "sh",
+            "args": ["-c", script],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap().to_owned();
+
+    let session = api
+        .request(reqwest::Method::POST, "/acp/sessions")
+        .json(&json!({
+            "harness_id": harness_id,
+            "title": "Failure Quota Study"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let session_id = session["id"].as_str().unwrap().to_owned();
+
+    // Complete 1 turn on the source session.
+    let tracked = daemon
+        .acp
+        .send_prompt_tracked(&session_id, "First turn before failed distillation".into())
+        .await
+        .unwrap();
+    assert_eq!(tracked.outcome.await.unwrap().stop_reason, "end_turn");
+
+    // Configure idle distillation with 0s threshold and 0s cooldown.
+    daemon.acp.set_distillation_config(acp::DistillationConfig {
+        enabled: true,
+        idle_threshold_secs: 0,
+        min_turns_since_last: 1,
+        cooldown_secs: 0,
+        max_concurrent: 1,
+        default_tags: vec!["experience".into(), "distilled".into()],
+        prompt_template: String::new(),
+    });
+
+    // First sweep starts distillation, which fails.
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 1);
+
+    let mut failed_record: Option<Value> = None;
+    for _ in 0..100 {
+        let list: Vec<Value> = api
+            .ok(
+                reqwest::Method::GET,
+                &format!("/acp/sessions/{session_id}/distillations"),
+            )
+            .await
+            .as_array()
+            .unwrap()
+            .clone();
+        if let Some(first) = list.first()
+            && first["status"] != "running"
+        {
+            failed_record = Some(first.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let rec = failed_record.expect("failed distillation record should settle");
+    assert_eq!(rec["status"], "failed");
+    assert_eq!(rec["trigger_kind"], "idle");
+
+    // Wait for the in-flight guard to drop after archiving the failed fork.
+    let fork_id = rec["fork_session_id"]
+        .as_str()
+        .expect("fork_session_id")
+        .to_owned();
+    for _ in 0..40 {
+        let fork = api
+            .ok(reqwest::Method::GET, &format!("/acp/sessions/{fork_id}"))
+            .await;
+        if fork["archived"] == true && fork["live"] == false {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    // Repeated idle sweeps MUST NOT retry the failed distillation, even with 0s cooldown.
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
+
+    // Direct idle trigger without `force` is also rejected as already settled.
+    let err = daemon
+        .acp
+        .trigger_distillation(&session_id, acp::DistillationTriggerKind::Idle, false)
+        .await
+        .expect_err("idle trigger should not retry already-failed turns");
+    assert!(matches!(err, acp::AcpError::InvalidConfig(_)));
+
+    // Require 2 new turns since the last distillation: 1 new turn is not enough,
+    // proving the failed run consumed the prior distillation quota like a success.
+    daemon.acp.set_distillation_config(acp::DistillationConfig {
+        enabled: true,
+        idle_threshold_secs: 0,
+        min_turns_since_last: 2,
+        cooldown_secs: 0,
+        max_concurrent: 1,
+        default_tags: vec!["experience".into(), "distilled".into()],
+        prompt_template: String::new(),
+    });
+    let tracked2 = daemon
+        .acp
+        .send_prompt_tracked(&session_id, "Second turn after failure".into())
+        .await
+        .unwrap();
+    assert_eq!(tracked2.outcome.await.unwrap().stop_reason, "end_turn");
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
+
+    // A second new turn reaches `min_turns_since_last = 2` and triggers a fresh distillation.
+    let tracked3 = daemon
+        .acp
+        .send_prompt_tracked(&session_id, "Third turn with RECOVER_DISTILL".into())
+        .await
+        .unwrap();
+    assert_eq!(tracked3.outcome.await.unwrap().stop_reason, "end_turn");
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 1);
+
+    let mut second_record: Option<Value> = None;
+    for _ in 0..100 {
+        let list: Vec<Value> = api
+            .ok(
+                reqwest::Method::GET,
+                &format!("/acp/sessions/{session_id}/distillations"),
+            )
+            .await
+            .as_array()
+            .unwrap()
+            .clone();
+        if list.len() >= 2 && list[0]["status"] != "running" {
+            second_record = Some(list[0].clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let rec2 = second_record.expect("second distillation should complete");
+    assert_eq!(rec2["status"], "completed");
+    assert_eq!(rec2["summary"], "Recovered distillation");
+
+    // And once settled again, no further automatic distillation runs.
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
+
+    daemon.stop().await;
+}

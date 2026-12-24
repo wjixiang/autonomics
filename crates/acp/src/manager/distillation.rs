@@ -357,8 +357,12 @@ impl AcpManager {
             .into_iter()
             .filter(|event| event.seq <= boundary.through_seq)
             .collect();
-        let scope_previous_seq = if boundary.through_seq > previous_settled_seq {
-            previous_settled_seq
+        let previous_succeeded_seq = self
+            .storage
+            .latest_succeeded_distillation_seq(&source.id)
+            .await?;
+        let scope_previous_seq = if boundary.through_seq > previous_succeeded_seq {
+            previous_succeeded_seq
         } else {
             0
         };
