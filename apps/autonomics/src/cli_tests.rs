@@ -226,3 +226,51 @@ fn clap_metadata_is_self_consistent() {
     use clap::CommandFactory;
     Cli::command().debug_assert();
 }
+
+#[test]
+fn browser_parses_commands_and_global_options() {
+    let Command::Browser(args) = parse(&["browser", "--json", "snapshot", "-i"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("browser subcommand");
+    };
+    assert!(args.json);
+    assert!(
+        matches!(args.action, crate::cli::BrowserAction::Snapshot(snapshot) if snapshot.interactive)
+    );
+    assert_eq!(args.timeout, 15_000);
+
+    let Command::Browser(args) = parse(&[
+        "browser",
+        "read",
+        "--page",
+        "tab-1",
+        "--expect-url",
+        "example.com",
+        "--timeout",
+        "2000",
+        "--agent",
+        "/root/a",
+    ])
+    .unwrap()
+    .command
+    .unwrap() else {
+        panic!("browser subcommand");
+    };
+    assert!(!args.json);
+    assert_eq!(args.page.as_deref(), Some("tab-1"));
+    assert_eq!(args.expect_url.as_deref(), Some("example.com"));
+    assert_eq!(args.timeout, 2000);
+    assert_eq!(args.agent.as_deref(), Some("/root/a"));
+
+    for argv in [
+        vec!["browser"],
+        vec!["browser", "tab"],
+        vec!["browser", "guide", "--topic", "nope"],
+        vec!["browser", "click", "e3"],
+    ] {
+        assert!(parse(&argv).is_err(), "{argv:?}");
+    }
+}

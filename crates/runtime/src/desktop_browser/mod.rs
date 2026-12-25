@@ -1,3 +1,19 @@
+//! Desktop browser bridge: the loopback HTTP bridge that the Electron shell
+//! runs for agents that operate the built-in browser.
+//!
+//! - [`protocol`]: descriptor, request, envelope and error codes.
+//! - [`client`]: loopback client used by the `autonomics browser` CLI.
+//! - [`render`]: text rendering of results.
+//!
+//! `DesktopBrowserTool` is the MCP front end; it still speaks the legacy
+//! `/current-page` endpoint and moves to this protocol with the grant table.
+
+pub mod client;
+pub mod protocol;
+pub mod render;
+
+pub use protocol::BridgeDescriptor;
+
 use std::{path::PathBuf, time::Duration};
 
 use async_trait::async_trait;

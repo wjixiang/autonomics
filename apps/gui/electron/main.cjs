@@ -11,7 +11,7 @@ const { canDiscardBrowserDocument } = require("./browser-memory-saver.cjs");
 const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
 const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { openWorkspaceApp, workspaceApps } = require("./workspace-apps.cjs");
-const { startAgentBrowser } = require("./agent-browser.cjs");
+const { startAgentBrowser } = require("./agent-browser/index.cjs");
 const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");

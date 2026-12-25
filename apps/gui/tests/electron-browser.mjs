@@ -491,6 +491,41 @@ try {
   });
   assert.equal((await action({ action: "read" }, "/root/other")).status, 403);
   assert.equal((await action({ action: "read" }, agent, "incorrect")).status, 403);
+  // Protocol v1 is what `autonomics browser` speaks: one envelope per command.
+  const v1 = (command, { args, page, expectUrl } = {}, caller = agent, headers = {}) => fetch(`http://127.0.0.1:${port}/v1/command`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${bridgeToken}`, "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({ agent: caller, command, args, page, expectUrl }),
+  }).then(async response => ({ status: response.status, ...await response.json() }));
+  assert.deepEqual(await v1("status"), {
+    status: 200, ok: true, effects: {},
+    result: { protocol: 1, agent, granted: true, commands: ["status", "tab list", "tab current", "snapshot", "read"],
+      tabs: [{ page: sharedTabId, url: fixture.origin + "/", title: "First fixture", loading: false }] },
+  });
+  assert.deepEqual((await v1("tab current")).result.tabs, (await v1("tab list")).result.tabs);
+  assert.equal((await v1("read", {}, "/root/other")).error.code, "browser_not_shared");
+  assert.equal((await v1("read", { page: "not-a-shared-tab" })).error.code, "browser_tab_not_found");
+  assert.equal((await v1("read", { page: sharedTabId })).ok, true);
+  assert.equal((await v1("click", { args: { ref: "e1" } })).error.code, "invalid_argument");
+  assert.equal((await v1("read", { args: { page: "x" } })).error.code, "invalid_argument");
+  assert.equal((await v1("snapshot", { args: { interactive: "yes" } })).error.code, "invalid_argument");
+  assert.equal((await v1("read", {}, agent, { Origin: fixture.origin })).status, 403);
+  assert.equal((await v1("read", {}, agent, { Authorization: "Bearer incorrect" })).status, 403);
+  const pageText = await v1("read");
+  assert.equal(pageText.ok, true, JSON.stringify(pageText));
+  assert.match(pageText.result.text, /Visible fixture text/);
+  assert.doesNotMatch(JSON.stringify(pageText), /fixture-credential|••/);
+  assert.equal((await v1("read", { expectUrl: "other.example" })).error.code, "browser_url_mismatch");
+  assert.equal((await v1("read", { expectUrl: fixture.origin + "/" })).ok, true);
+  const interactive = await v1("snapshot", { args: { interactive: true } });
+  assert.equal(interactive.ok, true, JSON.stringify(interactive));
+  assert.ok(interactive.result.nodes.length > 0 && interactive.result.nodes.every(node => node.ref && node.parent === undefined),
+    JSON.stringify(interactive.result.nodes));
+  assert.doesNotMatch(JSON.stringify(interactive), /fixture-credential|••/);
+  const fullTree = await v1("snapshot");
+  assert.ok(fullTree.result.nodes.length > interactive.result.nodes.length);
+  assert.ok(fullTree.result.nodes.some(node => node.role === "StaticText" && node.name.includes("Visible fixture text")));
+
   const snapshot = async () => {
     const response = await action({ action: "snapshot" });
     const data = await response.json();
@@ -580,7 +615,10 @@ try {
   await shell.evaluate((id) => window.autonomicsBrowser.command(id, "share", null), sharedTabId);
   assert.equal((await action({ action: "read" })).status, 403);
   assert.equal((await action({ action: "snapshot" })).status, 403);
-  await assert.rejects(readFile(descriptor), { code: "ENOENT" });
+  // Unsharing revokes access but leaves the descriptor: it names the bridge,
+  // which lives as long as the app, not the share.
+  assert.equal(JSON.parse(await readFile(descriptor, "utf8")).token, bridgeToken);
+  assert.equal((await v1("read")).error.code, "browser_not_shared");
   const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, acp]);
   assert.equal((await action({ action: "read" })).status, 403);
@@ -636,9 +674,10 @@ try {
   await guestEvaluate('document.cookie = "profile=work; Max-Age=86400"; localStorage.setItem("profile-marker", "work")');
   const workTabId = await activeTabId();
   await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [workTabId, agent]);
-  await readFile(descriptor);
+  const beforeSwitch = JSON.parse(await readFile(descriptor, "utf8"));
   await switchProfile(otherProfile);
-  await assert.rejects(readFile(descriptor), { code: "ENOENT" });
+  assert.deepEqual(JSON.parse(await readFile(descriptor, "utf8")), beforeSwitch);
+  assert.equal((await action({ action: "read" })).status, 403);
   assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
   await guestEvaluate('document.cookie = "profile=other; Max-Age=86400"; localStorage.setItem("profile-marker", "other")');
   await app.evaluate(({ dialog }) => {

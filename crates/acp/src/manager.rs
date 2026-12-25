@@ -12576,4 +12576,158 @@ done
             .await
             .unwrap();
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn forked_session_waits_for_new_turns_before_idle_distillation() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        let script = r#"
+            IFS= read -r init_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"fork-distill-mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+            IFS= read -r new_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-fork-distill"}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        case "$req" in
+                            *'wiki-distillation-result'*)
+                                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-fork-distill","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Distilled.\n```wiki-distillation-result\n{\"status\":\"completed\",\"summary\":\"Captured fork findings\",\"entries\":[]}\n```"}}}}'
+                                ;;
+                            *)
+                                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-fork-distill","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Answer recorded."}}}}'
+                                ;;
+                        esac
+                        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$req_id"
+                        ;;
+                esac
+            done
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Fork Distill Mock".into(),
+                preset: None,
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::new(),
+                env_remove: vec![],
+                default_cwd: Some(dir.path().to_string_lossy().into_owned()),
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowAll,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let source = manager
+            .create_session(CreateSessionRequest {
+                harness_id: harness.id.clone(),
+                title: Some("Parent Session".into()),
+                cwd: Some(dir.path().to_string_lossy().into_owned()),
+                additional_dirs: vec![],
+                permission_mode: None,
+                attach_mcp: Some(false),
+                mcp_access: None,
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                workspace_id: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let source_id = source.summary.id.clone();
+
+        let tracked = manager
+            .send_prompt_tracked(&source_id, "First turn in parent".into())
+            .await
+            .unwrap();
+        assert_eq!(tracked.outcome.await.unwrap().stop_reason, "end_turn");
+
+        manager.set_distillation_config(crate::distillation::DistillationConfig {
+            enabled: true,
+            idle_threshold_secs: 0,
+            min_turns_since_last: 1,
+            cooldown_secs: 0,
+            max_concurrent: 2,
+            default_tags: vec!["experience".into()],
+            prompt_template: String::new(),
+        });
+
+        // Settle the parent session's idle distillation first.
+        assert_eq!(manager.sweep_idle_distillations().await, 1);
+        for _ in 0..100 {
+            let list = manager.list_distillations(&source_id).await.unwrap();
+            if list
+                .first()
+                .is_some_and(|rec| rec.status != DistillationStatus::Running)
+            {
+                assert_eq!(list[0].status, DistillationStatus::Completed);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Fork the parent session -> MUST NOT trigger automatic idle distillation.
+        let forked = manager
+            .fork_session(&source_id, ForkSessionRequest::default())
+            .await
+            .unwrap();
+        let fork_id = forked.summary.id.clone();
+
+        assert_eq!(manager.sweep_idle_distillations().await, 0);
+        let err = manager
+            .trigger_distillation(&fork_id, DistillationTriggerKind::Idle, false)
+            .await
+            .expect_err("idle distillation must reject a freshly forked session");
+        assert!(matches!(err, AcpError::InvalidConfig(_)));
+        assert!(
+            manager
+                .list_distillations(&fork_id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Completing a new turn in the fork DOES qualify for idle distillation.
+        let fork_turn = manager
+            .send_prompt_tracked(&fork_id, "New branch turn".into())
+            .await
+            .unwrap();
+        assert_eq!(fork_turn.outcome.await.unwrap().stop_reason, "end_turn");
+
+        assert_eq!(manager.sweep_idle_distillations().await, 1);
+        let mut completed = false;
+        for _ in 0..100 {
+            let list = manager.list_distillations(&fork_id).await.unwrap();
+            if let Some(first) = list.first()
+                && first.status != DistillationStatus::Running
+            {
+                assert_eq!(first.status, DistillationStatus::Completed);
+                assert_eq!(first.trigger_kind, DistillationTriggerKind::Idle);
+                completed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            completed,
+            "fork distillation should complete after new turn"
+        );
+        assert_eq!(manager.sweep_idle_distillations().await, 0);
+
+        manager.stop_session(&source_id).await.unwrap();
+        manager.stop_session(&fork_id).await.unwrap();
+    }
 }

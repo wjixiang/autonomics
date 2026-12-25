@@ -1,4 +1,4 @@
-const { withBrowserDebugger: withPageDebugger } = require("./browser-viewport.cjs");
+const { withBrowserDebugger: withPageDebugger } = require("../browser-viewport.cjs");
 
 const MAX_NODES = 300;
 const REFERENCE_ROLES = new Set([
