@@ -28,8 +28,12 @@ pub mod code {
     pub const BRIDGE_UNAVAILABLE: &str = "bridge_unavailable";
     pub const BRIDGE_TRANSPORT: &str = "bridge_transport";
     pub const NOT_SHARED: &str = "browser_not_shared";
+    pub const SHARE_REVOKED: &str = "browser_share_revoked";
     pub const NO_TAB: &str = "browser_no_tab";
+    pub const TARGET_AMBIGUOUS: &str = "browser_target_ambiguous";
     pub const TAB_NOT_FOUND: &str = "browser_tab_not_found";
+    pub const STALE_REF: &str = "browser_stale_ref";
+    pub const ELEMENT_NOT_INTERACTABLE: &str = "browser_element_not_interactable";
     pub const PAGE_LOADING: &str = "browser_page_loading";
     pub const URL_MISMATCH: &str = "browser_url_mismatch";
     pub const BUSY: &str = "browser_busy";

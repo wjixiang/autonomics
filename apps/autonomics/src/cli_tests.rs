@@ -265,11 +265,82 @@ fn browser_parses_commands_and_global_options() {
     assert_eq!(args.timeout, 2000);
     assert_eq!(args.agent.as_deref(), Some("/root/a"));
 
+    let Command::Browser(args) =
+        parse(&["browser", "tab", "create", "--url", "https://example.com"])
+            .unwrap()
+            .command
+            .unwrap()
+    else {
+        panic!("browser tab create");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::BrowserAction::Tab(tab)
+            if matches!(&tab.action, crate::cli::TabAction::Create(create) if create.url == "https://example.com")
+    ));
+
+    let Command::Browser(args) = parse(&["browser", "tab", "switch", "tab-2"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("browser tab switch");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::BrowserAction::Tab(tab)
+            if matches!(&tab.action, crate::cli::TabAction::Switch(target) if target.id == "tab-2")
+    ));
+
+    let Command::Browser(args) = parse(&["browser", "tab", "close", "tab-2"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("browser tab close");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::BrowserAction::Tab(tab)
+            if matches!(&tab.action, crate::cli::TabAction::Close(target) if target.id == "tab-2")
+    ));
+
+    let Command::Browser(args) = parse(&["browser", "goto", "https://example.com/a"])
+        .unwrap()
+        .command
+        .unwrap()
+    else {
+        panic!("browser goto");
+    };
+    assert!(matches!(
+        args.action,
+        crate::cli::BrowserAction::Goto(goto) if goto.url == "https://example.com/a"
+    ));
+
+    for argv in [
+        vec!["browser", "back"],
+        vec!["browser", "forward"],
+        vec!["browser", "reload"],
+        vec!["browser", "click", "@e3"],
+        vec!["browser", "click", "--selector", "#go"],
+        vec!["browser", "fill", "@e4", "--value", "hello"],
+        vec!["browser", "fill", "--selector", "#q", "--value-stdin"],
+        vec!["browser", "scroll", "--direction", "down"],
+        vec!["browser", "scroll", "--direction", "up", "--amount", "200"],
+    ] {
+        assert!(parse(&argv).is_ok(), "{argv:?}");
+    }
+
     for argv in [
         vec!["browser"],
         vec!["browser", "tab"],
         vec!["browser", "guide", "--topic", "nope"],
-        vec!["browser", "click", "e3"],
+        vec!["browser", "click"],
+        vec!["browser", "click", "@e3", "--selector", "#go"],
+        vec!["browser", "fill", "@e4"],
+        vec!["browser", "fill", "@e4", "--value", "a", "--value-stdin"],
+        vec!["browser", "scroll"],
+        vec!["browser", "scroll", "--direction", "left"],
     ] {
         assert!(parse(&argv).is_err(), "{argv:?}");
     }

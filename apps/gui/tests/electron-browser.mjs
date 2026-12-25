@@ -497,16 +497,23 @@ try {
     headers: { Authorization: `Bearer ${bridgeToken}`, "Content-Type": "application/json", ...headers },
     body: JSON.stringify({ agent: caller, command, args, page, expectUrl }),
   }).then(async response => ({ status: response.status, ...await response.json() }));
-  assert.deepEqual(await v1("status"), {
-    status: 200, ok: true, effects: {},
-    result: { protocol: 1, agent, granted: true, commands: ["status", "tab list", "tab current", "snapshot", "read"],
-      tabs: [{ page: sharedTabId, url: fixture.origin + "/", title: "First fixture", loading: false }] },
-  });
+  const statusEnv = await v1("status");
+  assert.equal(statusEnv.status, 200);
+  assert.equal(statusEnv.ok, true);
+  assert.equal(statusEnv.result.protocol, 1);
+  assert.equal(statusEnv.result.agent, agent);
+  assert.equal(statusEnv.result.granted, true);
+  assert.equal(statusEnv.result.mayCreate, false);
+  assert.ok(statusEnv.result.commands.includes("click") && statusEnv.result.commands.includes("goto"));
+  assert.deepEqual(statusEnv.result.tabs, [
+    { page: sharedTabId, url: fixture.origin + "/", title: "First fixture", loading: false, active: true, owned: false },
+  ]);
   assert.deepEqual((await v1("tab current")).result.tabs, (await v1("tab list")).result.tabs);
   assert.equal((await v1("read", {}, "/root/other")).error.code, "browser_not_shared");
   assert.equal((await v1("read", { page: "not-a-shared-tab" })).error.code, "browser_tab_not_found");
   assert.equal((await v1("read", { page: sharedTabId })).ok, true);
-  assert.equal((await v1("click", { args: { ref: "e1" } })).error.code, "invalid_argument");
+  assert.equal((await v1("eval", { args: { code: "1" } })).error.code, "invalid_argument");
+  assert.equal((await v1("click", { args: { ref: "e999" } })).error.code, "browser_stale_ref");
   assert.equal((await v1("read", { args: { page: "x" } })).error.code, "invalid_argument");
   assert.equal((await v1("snapshot", { args: { interactive: "yes" } })).error.code, "invalid_argument");
   assert.equal((await v1("read", {}, agent, { Origin: fixture.origin })).status, 403);
@@ -525,6 +532,22 @@ try {
   const fullTree = await v1("snapshot");
   assert.ok(fullTree.result.nodes.length > interactive.result.nodes.length);
   assert.ok(fullTree.result.nodes.some(node => node.role === "StaticText" && node.name.includes("Visible fixture text")));
+  const v1NoteRef = fullTree.result.nodes.find(node => node.role === "textbox" && node.name === "Shared note")?.ref;
+  assert.ok(v1NoteRef, JSON.stringify(fullTree.result.nodes));
+  const v1Filled = await v1("fill", { args: { ref: `@${v1NoteRef}`, value: "Filled via v1" } });
+  assert.equal(v1Filled.ok, true, JSON.stringify(v1Filled));
+  assert.equal(v1Filled.effects.page, "changed");
+  assert.equal((await v1("scroll", { args: { direction: "down", amount: 120 } })).ok, true);
+  const v1Nav = await v1("goto", { args: { url: fixture.origin + "/second" } });
+  assert.equal(v1Nav.ok, true, JSON.stringify(v1Nav));
+  assert.equal(v1Nav.effects.url, fixture.origin + "/second");
+  assert.equal(v1Nav.effects.title, "Second fixture");
+  assert.equal(v1Nav.effects.page, "changed");
+  assert.equal((await v1("click", { args: { ref: v1NoteRef } })).error.code, "browser_stale_ref");
+  const v1Back = await v1("back");
+  assert.equal(v1Back.ok, true, JSON.stringify(v1Back));
+  assert.equal(v1Back.result.url, fixture.origin + "/");
+  await browserRegion.getByLabel("First fixture").waitFor();
 
   const snapshot = async () => {
     const response = await action({ action: "snapshot" });

@@ -32,7 +32,7 @@ async function accessibilitySnapshot(send, nextReference) {
       }
       if (REFERENCE_ROLES.has(role) && node.backendDOMNodeId && entry.disabled !== true) {
         entry.ref = nextReference();
-        references.set(entry.ref, node.backendDOMNodeId);
+        references.set(entry.ref, { backendNodeId: node.backendDOMNodeId, role });
       }
       tree.push(entry);
       // Blink can expose the contents of an editable field as a StaticText child.

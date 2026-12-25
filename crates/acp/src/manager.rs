@@ -530,6 +530,7 @@ pub struct AcpManager {
     usage_monitor: Arc<AccountUsageMonitor>,
     /// The directories sessions run in.
     workspaces: WorkspaceService,
+    image_coordinator: Arc<crate::media::WorkspaceImageCoordinator>,
     system_skill_launch_gate: Arc<RwLock<()>>,
 }
 
@@ -708,6 +709,7 @@ impl AcpManager {
             events,
             usage_monitor,
             workspaces,
+            image_coordinator: crate::media::WorkspaceImageCoordinator::new(),
             recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
             distillation_config: ArcSwap::from_pointee(
                 crate::distillation::DistillationConfig::default(),
@@ -3732,6 +3734,11 @@ impl AcpManager {
     ) {
         loop {
             let turn_cwd = live.state.lock().await.cwd.clone();
+            let media_guard = self.image_coordinator.begin_turn(
+                session_id.clone(),
+                turn_id.clone(),
+                Path::new(&turn_cwd),
+            );
             let before_image_snapshot = {
                 let cwd_path = PathBuf::from(&turn_cwd);
                 tokio::task::spawn_blocking(move || {
@@ -3942,18 +3949,24 @@ impl AcpManager {
             }
 
             if let Some(err_text) = &error_msg {
+                drop(media_guard);
                 self.append_session_error(&session_id, Some(&turn_id), err_text)
                     .await;
             } else {
                 if let Some(before_snap) = before_image_snapshot {
                     let cwd_path = PathBuf::from(&turn_cwd);
-                    if let Ok(disk_images) = tokio::task::spawn_blocking(move || {
+                    let discovered = tokio::task::spawn_blocking(move || {
                         let after_snap = crate::media::snapshot_workspace_images(&cwd_path);
-                        crate::media::diff_workspace_images(&cwd_path, &before_snap, &after_snap)
+                        crate::media::diff_workspace_images_detailed(
+                            &cwd_path,
+                            &before_snap,
+                            &after_snap,
+                        )
                     })
                     .await
-                        && !disk_images.is_empty()
-                    {
+                    .unwrap_or_default();
+                    let disk_images = media_guard.finalize(&outcome.assistant_text, discovered);
+                    if !disk_images.is_empty() {
                         if let Ok(ev) = self
                             .storage
                             .append_event(
@@ -3970,6 +3983,8 @@ impl AcpManager {
                             });
                         }
                     }
+                } else {
+                    drop(media_guard);
                 }
                 if let Ok(ev) = self
                     .storage
@@ -6914,6 +6929,10 @@ impl AcpManager {
                         .unwrap_or_default();
                     (merged, ptx, skill_update, reads)
                 };
+                if let Some(tid) = turn_id.as_deref() {
+                    self.image_coordinator
+                        .observe_tool_call(&live.session_id, tid, &merged);
+                }
                 if let Some(tx) = progress_tx {
                     let digest = extract_tool_call_digest(&merged);
                     let _ = tx.send(TurnProgress::ToolCall {
@@ -12440,6 +12459,426 @@ done
             .unwrap()
             .expect("fork inherits persisted session media");
         assert_eq!(forked_media.1, PNG_BYTES);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn concurrent_sessions_in_same_workspace_do_not_cross_talk_disk_images() {
+        use base64::Engine as _;
+
+        const PNG_BYTES: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE,
+        ];
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("shared-ws");
+        let sync_dir = dir.path().join("sync");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        std::fs::create_dir_all(&sync_dir).unwrap();
+
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        let sync = sync_dir.display().to_string();
+
+        // Session A: waits until all 4 sessions enter `session/prompt`, runs an execute tool
+        // creating `figures/agent_a.png`, waits for B & C to finish first (proving peers
+        // finishing BEFORE the writer cannot steal the image), then finishes and signals D.
+        let script_a = format!(
+            r#"
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock-a","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-a"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        touch "{sync}/ready_a"
+                        while [ ! -f "{sync}/ready_b" ] || [ ! -f "{sync}/ready_c" ] || [ ! -f "{sync}/ready_d" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-a","update":{{"sessionUpdate":"tool_call","toolCallId":"tc-a","title":"Plot A","kind":"execute","status":"in_progress","rawInput":{{"command":"python plot.py -o figures/agent_a.png"}}}}}}}}'
+                        mkdir -p figures
+                        printf '%s' '{b64}' | base64 -d > figures/agent_a.png
+                        touch "{sync}/a_written"
+                        while [ ! -f "{sync}/b_done" ] || [ ! -f "{sync}/c_done" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-a","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-a","status":"completed"}}}}}}'
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-a","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Created figures/agent_a.png."}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            sync = sync,
+            b64 = png_b64,
+        );
+
+        // Session B: pure text reply (no tools), finishes while A is still running after A writes the image.
+        let script_b = format!(
+            r#"
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock-b","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-b"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        touch "{sync}/ready_b"
+                        while [ ! -f "{sync}/a_written" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-b","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Just answering a question."}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            sync = sync,
+        );
+
+        // Session C: edits an unrelated markdown file via bounded `edit` tool, finishes before A.
+        let script_c = format!(
+            r#"
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock-c","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-c"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        touch "{sync}/ready_c"
+                        while [ ! -f "{sync}/a_written" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-c","update":{{"sessionUpdate":"tool_call","toolCallId":"tc-c","title":"Edit notes","kind":"edit","status":"completed","locations":[{{"path":"notes.md"}}]}}}}}}'
+                        printf 'note\n' > notes.md
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-c","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Updated notes.md."}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            sync = sync,
+        );
+
+        // Session D: runs an unrelated execute tool (`cargo test`) and finishes AFTER A finishes.
+        let script_d = format!(
+            r#"
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"mock-d","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-d"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        touch "{sync}/ready_d"
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-d","update":{{"sessionUpdate":"tool_call","toolCallId":"tc-d","title":"Run tests","kind":"execute","status":"in_progress","rawInput":{{"command":"cargo test"}}}}}}}}'
+                        while [ ! -f "{sync}/a_finished" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-d","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-d","status":"completed"}}}}}}'
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-d","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"All tests passed."}}}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            sync = sync,
+        );
+
+        let mk_session = |name: &str, script: String| {
+            let mgr = Arc::clone(&manager);
+            let cwd = ws_dir.display().to_string();
+            let name = name.to_string();
+            async move {
+                let harness = mgr
+                    .create_harness(&HarnessInput {
+                        name: name.clone(),
+                        preset: None,
+                        command: "sh".into(),
+                        args: vec!["-c".into(), script],
+                        env: BTreeMap::new(),
+                        env_remove: vec![],
+                        default_cwd: None,
+                        auth_method: None,
+                        permission_mode: PermissionMode::AutoAllowAll,
+                        description: None,
+                        tags: vec![],
+                        attach_mcp: false,
+                        mcp_access: McpAccessMode::ReadOnly,
+                        enabled: true,
+                    })
+                    .await
+                    .unwrap();
+                mgr.create_session(CreateSessionRequest {
+                    workspace_id: None,
+                    harness_id: harness.id,
+                    title: Some(name),
+                    cwd: Some(cwd),
+                    additional_dirs: vec![],
+                    permission_mode: Some(PermissionMode::AutoAllowAll),
+                    attach_mcp: Some(false),
+                    mcp_access: None,
+                    created_by_agent: None,
+                    wiki_entry_id: None,
+                    linked_skill_roots: vec![],
+                    standing_instructions: None,
+                    auto_start: false,
+                })
+                .await
+                .unwrap()
+                .summary
+                .id
+            }
+        };
+
+        let sid_a = mk_session("Agent A", script_a).await;
+        let sid_b = mk_session("Agent B", script_b).await;
+        let sid_c = mk_session("Agent C", script_c).await;
+        let sid_d = mk_session("Agent D", script_d).await;
+
+        let tracked_a = manager
+            .send_prompt_tracked(&sid_a, "plot A".into())
+            .await
+            .unwrap();
+        let tracked_b = manager
+            .send_prompt_tracked(&sid_b, "chat B".into())
+            .await
+            .unwrap();
+        let tracked_c = manager
+            .send_prompt_tracked(&sid_c, "edit C".into())
+            .await
+            .unwrap();
+        let tracked_d = manager
+            .send_prompt_tracked(&sid_d, "test D".into())
+            .await
+            .unwrap();
+
+        let out_b = tokio::time::timeout(Duration::from_secs(10), tracked_b.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out_b.stop_reason, "end_turn");
+        std::fs::write(sync_dir.join("b_done"), b"").unwrap();
+
+        let out_c = tokio::time::timeout(Duration::from_secs(10), tracked_c.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out_c.stop_reason, "end_turn");
+        std::fs::write(sync_dir.join("c_done"), b"").unwrap();
+
+        let out_a = tokio::time::timeout(Duration::from_secs(10), tracked_a.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out_a.stop_reason, "end_turn");
+        std::fs::write(sync_dir.join("a_finished"), b"").unwrap();
+
+        let out_d = tokio::time::timeout(Duration::from_secs(10), tracked_d.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out_d.stop_reason, "end_turn");
+
+        let detail_a = manager.get_session(&sid_a).await.unwrap();
+        let detail_b = manager.get_session(&sid_b).await.unwrap();
+        let detail_c = manager.get_session(&sid_c).await.unwrap();
+        let detail_d = manager.get_session(&sid_d).await.unwrap();
+
+        let a_media: Vec<_> = detail_a
+            .events
+            .iter()
+            .filter(|e| e.kind == "turn_media")
+            .collect();
+        assert_eq!(
+            a_media.len(),
+            1,
+            "Agent A must capture its own edited image"
+        );
+        assert_eq!(
+            a_media[0].payload["disk_images"][0]["rel_path"],
+            "figures/agent_a.png"
+        );
+
+        assert!(
+            detail_b.events.iter().all(|e| e.kind != "turn_media"),
+            "Agent B (pure chat) must not capture Agent A's image"
+        );
+        assert!(
+            detail_c.events.iter().all(|e| e.kind != "turn_media"),
+            "Agent C (unrelated file edit) must not capture Agent A's image"
+        );
+        assert!(
+            detail_d.events.iter().all(|e| e.kind != "turn_media"),
+            "Agent D (unrelated execute tool) must not capture Agent A's image"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn concurrent_sessions_editing_distinct_images_each_capture_only_their_own() {
+        use base64::Engine as _;
+
+        const PNG_BYTES: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE,
+        ];
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = dir.path().join("shared-ws-2");
+        let sync_dir = dir.path().join("sync-2");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        std::fs::create_dir_all(&sync_dir).unwrap();
+
+        let storage = AcpStorage::open_in_memory().await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+        let sync = sync_dir.display().to_string();
+
+        let script_alpha = format!(
+            r#"
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"alpha","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-alpha"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        touch "{sync}/ready_alpha"
+                        while [ ! -f "{sync}/ready_beta" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-alpha","update":{{"sessionUpdate":"tool_call","toolCallId":"tc-alpha","title":"Render alpha","kind":"execute","status":"in_progress","rawInput":{{"command":"python plot.py --out figures/alpha.png"}}}}}}}}'
+                        mkdir -p figures
+                        printf '%s' '{b64}' | base64 -d > figures/alpha.png
+                        touch "{sync}/wrote_alpha"
+                        while [ ! -f "{sync}/wrote_beta" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-alpha","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-alpha","status":"completed"}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            sync = sync,
+            b64 = png_b64,
+        );
+
+        let script_beta = format!(
+            r#"
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"beta","version":"1.0"}},"agentCapabilities":{{}}}}}}'
+            IFS= read -r _
+            printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-beta"}}}}'
+            while IFS= read -r req; do
+                case "$req" in
+                    *'"method":"session/prompt"'*)
+                        req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+                        touch "{sync}/ready_beta"
+                        while [ ! -f "{sync}/ready_alpha" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-beta","update":{{"sessionUpdate":"tool_call","toolCallId":"tc-beta","title":"Write beta","kind":"edit","status":"in_progress","locations":[{{"path":"figures/beta.png"}}]}}}}}}'
+                        mkdir -p figures
+                        printf '%s' '{b64}' | base64 -d > figures/beta.png
+                        touch "{sync}/wrote_beta"
+                        while [ ! -f "{sync}/wrote_alpha" ]; do sleep 0.02; done
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-beta","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-beta","status":"completed"}}}}}}'
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
+                        ;;
+                esac
+            done
+            "#,
+            sync = sync,
+            b64 = png_b64,
+        );
+
+        let mk_session = |name: &str, script: String| {
+            let mgr = Arc::clone(&manager);
+            let cwd = ws_dir.display().to_string();
+            let name = name.to_string();
+            async move {
+                let harness = mgr
+                    .create_harness(&HarnessInput {
+                        name: name.clone(),
+                        preset: None,
+                        command: "sh".into(),
+                        args: vec!["-c".into(), script],
+                        env: BTreeMap::new(),
+                        env_remove: vec![],
+                        default_cwd: None,
+                        auth_method: None,
+                        permission_mode: PermissionMode::AutoAllowAll,
+                        description: None,
+                        tags: vec![],
+                        attach_mcp: false,
+                        mcp_access: McpAccessMode::ReadOnly,
+                        enabled: true,
+                    })
+                    .await
+                    .unwrap();
+                mgr.create_session(CreateSessionRequest {
+                    workspace_id: None,
+                    harness_id: harness.id,
+                    title: Some(name),
+                    cwd: Some(cwd),
+                    additional_dirs: vec![],
+                    permission_mode: Some(PermissionMode::AutoAllowAll),
+                    attach_mcp: Some(false),
+                    mcp_access: None,
+                    created_by_agent: None,
+                    wiki_entry_id: None,
+                    linked_skill_roots: vec![],
+                    standing_instructions: None,
+                    auto_start: false,
+                })
+                .await
+                .unwrap()
+                .summary
+                .id
+            }
+        };
+
+        let sid_alpha = mk_session("Alpha", script_alpha).await;
+        let sid_beta = mk_session("Beta", script_beta).await;
+
+        let tracked_alpha = manager
+            .send_prompt_tracked(&sid_alpha, "make alpha".into())
+            .await
+            .unwrap();
+        let tracked_beta = manager
+            .send_prompt_tracked(&sid_beta, "make beta".into())
+            .await
+            .unwrap();
+
+        let (out_alpha, out_beta) = tokio::join!(
+            tokio::time::timeout(Duration::from_secs(10), tracked_alpha.outcome),
+            tokio::time::timeout(Duration::from_secs(10), tracked_beta.outcome),
+        );
+        assert_eq!(out_alpha.unwrap().unwrap().stop_reason, "end_turn");
+        assert_eq!(out_beta.unwrap().unwrap().stop_reason, "end_turn");
+
+        let detail_alpha = manager.get_session(&sid_alpha).await.unwrap();
+        let detail_beta = manager.get_session(&sid_beta).await.unwrap();
+
+        let alpha_paths: Vec<&str> = detail_alpha
+            .events
+            .iter()
+            .filter(|e| e.kind == "turn_media")
+            .flat_map(|e| e.payload["disk_images"].as_array().into_iter().flatten())
+            .filter_map(|img| img["rel_path"].as_str())
+            .collect();
+        let beta_paths: Vec<&str> = detail_beta
+            .events
+            .iter()
+            .filter(|e| e.kind == "turn_media")
+            .flat_map(|e| e.payload["disk_images"].as_array().into_iter().flatten())
+            .filter_map(|img| img["rel_path"].as_str())
+            .collect();
+
+        assert_eq!(alpha_paths, vec!["figures/alpha.png"]);
+        assert_eq!(beta_paths, vec!["figures/beta.png"]);
     }
 
     #[cfg(unix)]

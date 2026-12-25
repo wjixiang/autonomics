@@ -1280,24 +1280,32 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let endpoint = Router::new().route(
-            "/current-page",
+            "/v1/command",
             post(|axum::Json(body): axum::Json<Value>| async move {
                 if body["agent"] == "acp:shared-session" {
-                    Ok(axum::Json(
-                        json!({"text": "shared page", "action": body["input"]["action"]}),
-                    ))
+                    axum::Json(json!({
+                        "ok": true,
+                        "result": {"text": "shared page", "command": body["command"]},
+                        "effects": {}
+                    }))
                 } else {
-                    Err((
-                        StatusCode::FORBIDDEN,
-                        axum::Json(json!({"error": "not shared"})),
-                    ))
+                    axum::Json(json!({
+                        "ok": false,
+                        "error": {"code": "browser_not_shared", "message": "not shared", "nextSteps": []}
+                    }))
                 }
             }),
         );
         let task = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
         std::fs::write(
             directory.path().join("electron-browser.json"),
-            json!({"port": port, "token": "test-token"}).to_string(),
+            json!({
+                "protocol": 1,
+                "port": port,
+                "token": "test-token",
+                "pid": std::process::id()
+            })
+            .to_string(),
         )
         .unwrap();
         let server = McpServer {

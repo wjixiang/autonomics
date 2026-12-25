@@ -308,7 +308,58 @@ app.whenReady().then(async () => {
     return "";
   }
 
-  agentBrowser = await startAgentBrowser((tabId) => tabs.get(tabId)?.page ?? null, stateDir, allowedPage);
+  const popupListeners = new Set();
+  const notifyPopup = (info) => {
+    for (const listener of popupListeners) {
+      try {
+        listener(info);
+      } catch (error) {
+        console.error("agent-browser popup listener failed:", error);
+      }
+    }
+  };
+  agentBrowser = await startAgentBrowser({
+    listTabs: () => [...tabs.values()]
+      .filter(tab => !tab.destroyed && !tab.page.isDestroyed())
+      .map(tab => ({
+        id: tab.id,
+        url: tab.page.getURL(),
+        title: tab.page.getTitle(),
+        active: tab.active,
+        loading: tab.page.isLoadingMainFrame(),
+        profileId: tab.profileId,
+      })),
+    getPage: (tabId) => {
+      const tab = tabs.get(tabId);
+      return tab && !tab.destroyed && !tab.page.isDestroyed() ? tab.page : null;
+    },
+    isActive: (tabId) => Boolean(tabs.get(tabId)?.active),
+    createTab: async ({ url }) => {
+      const tabId = await openBrowserTabInWorkbench(url, { activate: true });
+      if (!tabId) throw new Error("Workbench is not ready to open a browser tab.");
+      return tabId;
+    },
+    closeTab: async (tabId) => {
+      await closeTab(tabId);
+    },
+    activateTab: (tabId) => {
+      if (!tabs.has(tabId)) return;
+      if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+        shellContents.send("browser:open", { tabId, activate: true });
+      }
+    },
+    navigate: async (tabId, url) => {
+      const tab = tabs.get(tabId);
+      if (!tab || tab.destroyed || tab.page.isDestroyed()) throw new Error("The shared browser tab is closed.");
+      await loadPage(tab, url, false);
+    },
+    allowedPage,
+    onPopup: (listener) => {
+      popupListeners.add(listener);
+      return () => popupListeners.delete(listener);
+    },
+    publish: (tabId) => publish(tabs.get(tabId)),
+  }, stateDir);
   const fromWorkbench = (event) => event.sender === shellContents && event.senderFrame === shellContents.mainFrame
     && URL.parse(event.senderFrame.url)?.origin === workbench.origin;
 
@@ -322,7 +373,7 @@ app.whenReady().then(async () => {
       canGoBack: tab.page.navigationHistory.canGoBack(),
       canGoForward: tab.page.navigationHistory.canGoForward(),
       error: tab.error,
-      sharedAgent: agentBrowser?.tabId === tab.id ? agentBrowser.agent : null,
+      sharedAgent: agentBrowser?.sharedAgentFor(tab.id) ?? null,
       findResult: tab.findResult,
       zoom: Math.round(tab.page.getZoomFactor() * 100),
       pickingElement: tab.picker !== null,
@@ -592,7 +643,7 @@ app.whenReady().then(async () => {
       && allowedPage(page.getURL()) && !page.isLoading() && !page.isCurrentlyAudible()
       // CDP viewport emulation keeps an internal capture active while attached.
       && (!page.isBeingCaptured() || tab.viewport !== null) && !page.isDevToolsOpened() && !tab.picker
-      && agentBrowser?.tabId !== tab.id && !downloads.hasActiveFor(page);
+      && !agentBrowser?.isTabShared(tab.id) && !downloads.hasActiveFor(page);
   }
 
   async function checkIdleTab(tab) {
@@ -654,7 +705,7 @@ app.whenReady().then(async () => {
     if (tab.pendingLoad) tab.pendingLoad.stopped = true;
     tab.view.setVisible(false);
     if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
-    const revoke = agentBrowser?.tabId === tabId ? agentBrowser.share(null) : Promise.resolve();
+    const revoke = agentBrowser?.isTabShared(tabId) ? agentBrowser.share(null, tabId) : Promise.resolve();
     if (!tab.page.isDestroyed()) tab.page.close();
     await revoke;
   }
@@ -665,6 +716,7 @@ app.whenReady().then(async () => {
     }
     const tabId = randomUUID();
     const tab = ensureTab(tabId, tabs.get(sourceTabId)?.profileId);
+    if (sourceTabId) notifyPopup({ sourceTabId, tabId, url: address });
     const loading = loadPage(tab, address);
     if (!shellContents.isDestroyed()) {
       shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId, profileId: tab.profileId });
@@ -708,7 +760,7 @@ app.whenReady().then(async () => {
         cancelElementPick(tab);
         if (!tab.page.isDestroyed()) stopFind(tab);
       }
-      if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
+      agentBrowser?.revokeAll();
     }
   });
 
@@ -779,10 +831,11 @@ app.whenReady().then(async () => {
       cancelId: 0,
     });
     if (confirmation.response === 1) {
-      if (tabs.get(agentBrowser?.tabId)?.profileId === value) {
-        const shared = tabs.get(agentBrowser.tabId);
-        await agentBrowser.share(null);
-        publish(shared);
+      for (const tab of tabs.values()) {
+        if (tab.profileId === value && agentBrowser?.isTabShared(tab.id)) {
+          agentBrowser.revokeTab(tab.id);
+          publish(tab);
+        }
       }
       await profiles.sessionFor(value).clearData({
         dataTypes: ["backgroundFetch", "cache", "cookies", "fileSystems", "indexedDB", "localStorage", "serviceWorkers", "webSQL"],
@@ -872,9 +925,7 @@ app.whenReady().then(async () => {
       page.reloadIgnoringCache();
     } else if (action === "share") {
       if (address !== null && !allowedPage(page.getURL())) throw new Error("Open a page before sharing.");
-      const previousTabId = agentBrowser?.tabId ?? null;
-      await agentBrowser.share(address, address === null ? null : tabId);
-      if (previousTabId && previousTabId !== tabId) publish(tabs.get(previousTabId));
+      await agentBrowser.share(address, tabId);
       publish(tab);
     } else if (action === "go" || action === "start") {
       if (action === "start" && (tab.pendingLoad || allowedPage(page.getURL()) || page.isLoadingMainFrame())) {

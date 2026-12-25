@@ -23,11 +23,13 @@ pub fn status(
     descriptor: &super::protocol::BridgeDescriptor,
 ) -> String {
     let granted = result["granted"].as_bool().unwrap_or(false);
+    let may_create = result["mayCreate"].as_bool().unwrap_or(false);
     let mut out = format!(
-        "bridge: connected  port={} pid={}\nagent: {agent}\ngranted: {}\n",
+        "bridge: connected  port={} pid={}\nagent: {agent}\ngranted: {}\nmayCreate: {}\n",
         descriptor.port,
         descriptor.pid,
-        if granted { "yes" } else { "no" }
+        if granted { "yes" } else { "no" },
+        if may_create { "yes" } else { "no" }
     );
     for tab in tab_list(result) {
         let _ = writeln!(out, "{}", tab_line(tab));
@@ -59,6 +61,12 @@ fn tab_line(tab: &Value) -> String {
     let title = text(tab, "title");
     if !title.is_empty() {
         let _ = write!(line, " {title:?}");
+    }
+    if tab["active"].as_bool().unwrap_or(false) {
+        line.push_str(" [active]");
+    }
+    if tab["owned"].as_bool().unwrap_or(false) {
+        line.push_str(" [owned]");
     }
     if tab["loading"].as_bool().unwrap_or(false) {
         line.push_str(" [loading]");
@@ -156,6 +164,66 @@ pub fn read(result: &Value) -> String {
     out
 }
 
+/// Render post-action effects (`url`, `title`, `newTabs`, `page`).
+pub fn effects(effects: &Value) -> String {
+    let mut out = String::new();
+    if let Some(url) = effects["url"].as_str()
+        && !url.is_empty()
+    {
+        let _ = writeln!(out, "url: {url}");
+    }
+    if let Some(title) = effects["title"].as_str()
+        && !title.is_empty()
+    {
+        let _ = writeln!(out, "title: {title}");
+    }
+    if let Some(new_tabs) = effects["newTabs"].as_array() {
+        for tab in new_tabs {
+            let page = text(tab, "page");
+            let url = text(tab, "url");
+            if !page.is_empty() || !url.is_empty() {
+                let _ = writeln!(out, "newTabs: {page} {url}");
+            }
+        }
+    }
+    if let Some(page_state) = effects["page"].as_str()
+        && !page_state.is_empty()
+    {
+        let _ = writeln!(out, "page: {page_state}");
+    }
+    out
+}
+
+/// Render an action headline followed by its collected effects.
+pub fn action(headline: &str, effect_data: &Value) -> String {
+    let mut out = format!("{headline}\n");
+    out.push_str(&effects(effect_data));
+    out
+}
+
+/// Render `tab create` result.
+pub fn tab_created(result: &Value) -> String {
+    format!(
+        "Created tab {} {}\n",
+        text(result, "page"),
+        text(result, "url")
+    )
+}
+
+/// Render `tab switch` result.
+pub fn tab_switched(result: &Value) -> String {
+    format!(
+        "Switched to {} {}\n",
+        text(result, "page"),
+        text(result, "url")
+    )
+}
+
+/// Render `tab close` result.
+pub fn tab_closed(result: &Value) -> String {
+    format!("Closed tab {}\n", text(result, "closed"))
+}
+
 /// Render the failure for stderr: the message, then one line per next step.
 pub fn failure(error: &CommandFailure) -> String {
     let mut out = error.to_string();
@@ -245,5 +313,34 @@ mod tests {
         );
         let error: CommandFailure = BridgeFailure::Unavailable("gone".into()).into();
         assert!(failure(&error).contains("next: Open the Autonomics desktop app"));
+    }
+
+    #[test]
+    fn action_and_effects_render() {
+        let rendered = action(
+            "Clicked @e3",
+            &serde_json::json!({
+                "url": "https://example.com/next",
+                "title": "Next Page",
+                "newTabs": [{ "page": "tab-9", "url": "https://example.com/popup" }],
+                "page": "changed"
+            }),
+        );
+        assert_eq!(
+            rendered,
+            "Clicked @e3\n\
+             url: https://example.com/next\n\
+             title: Next Page\n\
+             newTabs: tab-9 https://example.com/popup\n\
+             page: changed\n"
+        );
+        assert_eq!(
+            tab_created(&serde_json::json!({ "page": "tab-2", "url": "https://example.com/" })),
+            "Created tab tab-2 https://example.com/\n"
+        );
+        assert_eq!(
+            tab_closed(&serde_json::json!({ "closed": "tab-2" })),
+            "Closed tab tab-2\n"
+        );
     }
 }

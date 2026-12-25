@@ -1,11 +1,12 @@
 //! Session media capture, Orca-aligned local image security, turn workspace image
 //! discovery, and inline HTML visual resolution with server-side local image inlining.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -714,12 +715,22 @@ pub fn snapshot_workspace_images(root: &Path) -> BTreeMap<String, (u64, u128)> {
     map
 }
 
-/// Compute newly created or modified image files under `root` between `before` and `after`.
-pub fn diff_workspace_images(
+/// A newly created or modified workspace image with canonical identity and nanosecond mtime
+/// for cross-session turn attribution before emitting `TurnDiskImage`.
+#[derive(Debug, Clone)]
+pub struct DiscoveredDiskImage {
+    pub image: TurnDiskImage,
+    pub canonical_path: PathBuf,
+    pub mtime_ns: u128,
+}
+
+/// Compute newly created or modified image files under `root` between `before` and `after`,
+/// retaining canonical paths and nanosecond timestamps for multi-session attribution.
+pub fn diff_workspace_images_detailed(
     root: &Path,
     before: &BTreeMap<String, (u64, u128)>,
     after: &BTreeMap<String, (u64, u128)>,
-) -> Vec<TurnDiskImage> {
+) -> Vec<DiscoveredDiskImage> {
     let mut changed: Vec<(u128, String, u64)> = Vec::new();
     for (rel, &(size, mtime_ns)) in after {
         if size == 0 || size as usize > MAX_CHAT_IMAGE_BYTES {
@@ -734,8 +745,11 @@ pub fn diff_workspace_images(
     }
     // Newest first, deterministic tie-break by path.
     changed.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    changed.truncate(MAX_TURN_DISK_IMAGES);
+    // Keep headroom before per-turn attribution so another session's batch writes do not
+    // crowd out this session's images prior to filtering.
+    changed.truncate(MAX_TURN_DISK_IMAGES * 4);
 
+    let canonical_root = canonicalize_or_normalize(root);
     let mut out = Vec::with_capacity(changed.len());
     for (mtime_ns, rel_path, size) in changed {
         let host_path = root.join(&rel_path);
@@ -748,17 +762,1111 @@ pub fn diff_workspace_images(
         let Some(sniffed) = sniffed else {
             continue;
         };
-        out.push(TurnDiskImage {
-            rel_path,
-            host_path: host_path.display().to_string(),
-            mime_type: sniffed.mime_type.to_string(),
-            size,
-            modified_at: (mtime_ns / 1_000_000) as i64,
-            width: sniffed.width,
-            height: sniffed.height,
+        let canonical_path = std::fs::canonicalize(&host_path)
+            .unwrap_or_else(|_| normalize_lexical_path(&canonical_root.join(&rel_path)));
+        out.push(DiscoveredDiskImage {
+            image: TurnDiskImage {
+                rel_path,
+                host_path: host_path.display().to_string(),
+                mime_type: sniffed.mime_type.to_string(),
+                size,
+                modified_at: (mtime_ns / 1_000_000) as i64,
+                width: sniffed.width,
+                height: sniffed.height,
+            },
+            canonical_path,
+            mtime_ns,
         });
     }
     out
+}
+
+/// Compute newly created or modified image files under `root` between `before` and `after`.
+pub fn diff_workspace_images(
+    root: &Path,
+    before: &BTreeMap<String, (u64, u128)>,
+    after: &BTreeMap<String, (u64, u128)>,
+) -> Vec<TurnDiskImage> {
+    let mut images: Vec<TurnDiskImage> = diff_workspace_images_detailed(root, before, after)
+        .into_iter()
+        .map(|d| d.image)
+        .collect();
+    images.truncate(MAX_TURN_DISK_IMAGES);
+    images
+}
+
+/// Maximum number of claimed file revisions retained in memory.
+const MAX_CLAIMED_REVISIONS: usize = 2_048;
+/// Maximum text bytes kept per tool call for image mention matching.
+const MAX_TOOL_TEXT_BYTES: usize = 32 * 1024;
+/// Maximum assistant text bytes scanned for image mention matching.
+const MAX_ASSISTANT_TEXT_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct TurnKey {
+    session_id: String,
+    turn_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum AttributionLevel {
+    None = 0,
+    Opaque = 1,
+    OutputOrAssistantMention = 2,
+    ToolInputMention = 3,
+    DirectTarget = 4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct AttributionScore {
+    level: AttributionLevel,
+    /// `2` = full/relative path match, `1` = basename match, `0` = unmentioned.
+    specificity: u8,
+}
+
+impl AttributionScore {
+    const NONE: Self = Self {
+        level: AttributionLevel::None,
+        specificity: 0,
+    };
+}
+
+#[derive(Debug, Clone)]
+struct ClaimedImageRevision {
+    size: u64,
+    mtime_ns: u128,
+    owner: TurnKey,
+    claimed_at_ns: u128,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedToolCall {
+    started_at_ns: u128,
+    finished_at_ns: Option<u128>,
+    executed: bool,
+    non_mutating: bool,
+    opaque_mutating: bool,
+    direct_targets: Vec<PathBuf>,
+    input_texts: Vec<String>,
+    output_texts: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedTurn {
+    cwd: PathBuf,
+    started_at_ns: u128,
+    active: bool,
+    overlapping_peers: HashSet<TurnKey>,
+    tool_calls: HashMap<String, TrackedToolCall>,
+    read_image_paths: Vec<PathBuf>,
+    assistant_text: String,
+}
+
+#[derive(Default)]
+struct CoordinatorInner {
+    turns: HashMap<TurnKey, TrackedTurn>,
+    claimed_revisions: HashMap<PathBuf, ClaimedImageRevision>,
+}
+
+/// Coordinates workspace disk-image attribution across concurrent ACP sessions
+/// sharing the same (or overlapping) working directory so one agent's image edits
+/// are not spuriously captured and rendered by sibling agents running in parallel.
+#[derive(Default)]
+pub struct WorkspaceImageCoordinator {
+    inner: Mutex<CoordinatorInner>,
+}
+
+/// RAII registration handle for an active turn inside [`WorkspaceImageCoordinator`].
+///
+/// Dropping the guard without calling [`TurnMediaGuard::finalize`] marks the turn
+/// inactive and prunes stale peer records.
+pub struct TurnMediaGuard {
+    coordinator: Arc<WorkspaceImageCoordinator>,
+    key: TurnKey,
+    finalized: bool,
+}
+
+impl WorkspaceImageCoordinator {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Register a newly starting turn and record any currently active turns with
+    /// overlapping workspace directories.
+    pub fn begin_turn(
+        self: &Arc<Self>,
+        session_id: impl Into<String>,
+        turn_id: impl Into<String>,
+        cwd: &Path,
+    ) -> TurnMediaGuard {
+        let key = TurnKey {
+            session_id: session_id.into(),
+            turn_id: turn_id.into(),
+        };
+        let canonical_cwd = canonicalize_or_normalize(cwd);
+        let now_ns = now_unix_ns();
+
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut overlapping = HashSet::new();
+            for (peer_key, peer_turn) in inner.turns.iter_mut() {
+                if peer_turn.active
+                    && peer_key.session_id != key.session_id
+                    && paths_overlap(&peer_turn.cwd, &canonical_cwd)
+                {
+                    overlapping.insert(peer_key.clone());
+                    peer_turn.overlapping_peers.insert(key.clone());
+                }
+            }
+            inner.turns.insert(
+                key.clone(),
+                TrackedTurn {
+                    cwd: canonical_cwd,
+                    started_at_ns: now_ns,
+                    active: true,
+                    overlapping_peers: overlapping,
+                    tool_calls: HashMap::new(),
+                    read_image_paths: Vec::new(),
+                    assistant_text: String::new(),
+                },
+            );
+        }
+
+        TurnMediaGuard {
+            coordinator: Arc::clone(self),
+            key,
+            finalized: false,
+        }
+    }
+
+    /// Record a merged ACP `tool_call` / `tool_call_update` payload for an active turn.
+    pub fn observe_tool_call(&self, session_id: &str, turn_id: &str, raw_tool_call: &Value) {
+        let now_ns = now_unix_ns();
+        self.observe_tool_call_at(session_id, turn_id, raw_tool_call, now_ns);
+    }
+
+    fn observe_tool_call_at(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        raw_tool_call: &Value,
+        now_ns: u128,
+    ) {
+        let key = TurnKey {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+        };
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(turn) = inner.turns.get_mut(&key) else {
+            return;
+        };
+
+        let tc_id = raw_tool_call
+            .get("toolCallId")
+            .or_else(|| raw_tool_call.get("tool_call_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("anon-{}", turn.tool_calls.len()));
+
+        let analyzed = analyze_tool_call(raw_tool_call, &turn.cwd);
+        for path in analyzed.read_image_paths {
+            if !turn.read_image_paths.contains(&path) {
+                turn.read_image_paths.push(path);
+            }
+        }
+
+        let status = raw_tool_call
+            .get("status")
+            .and_then(Value::as_str)
+            .map(|s| s.to_ascii_lowercase());
+        let is_pending = matches!(status.as_deref(), Some("pending"));
+        let is_cancelled = matches!(status.as_deref(), Some("cancelled" | "canceled"));
+        let is_failed = matches!(status.as_deref(), Some("failed" | "error"));
+        let is_terminal = matches!(
+            status.as_deref(),
+            Some("completed" | "done" | "finished" | "failed" | "error" | "cancelled" | "canceled")
+        );
+        let has_output = !analyzed.output_texts.is_empty()
+            || raw_tool_call
+                .get("rawOutput")
+                .or_else(|| raw_tool_call.get("raw_output"))
+                .is_some_and(|v| !v.is_null())
+            || raw_tool_call
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| !arr.is_empty());
+
+        match turn.tool_calls.get_mut(&tc_id) {
+            Some(existing) => {
+                let ran_now = (!is_pending && !is_cancelled && !is_failed)
+                    || (is_failed && (existing.executed || has_output));
+                if ran_now {
+                    if !existing.executed {
+                        // Tool transitioned out of `pending`: it could have started right
+                        // after the pending notice arrived (or now if running).
+                        existing.started_at_ns = existing.started_at_ns.min(now_ns);
+                    }
+                    existing.executed = true;
+                }
+                if is_terminal && existing.finished_at_ns.is_none() {
+                    existing.finished_at_ns = Some(now_ns);
+                }
+                existing.non_mutating = analyzed.non_mutating;
+                existing.opaque_mutating = analyzed.opaque_mutating;
+                existing.direct_targets = analyzed.direct_targets;
+                existing.input_texts = analyzed.input_texts;
+                existing.output_texts = analyzed.output_texts;
+            }
+            None => {
+                // If a harness emits a single already-completed tool_call event without a
+                // prior in_progress event, the file write may have happened earlier in the
+                // turn, so anchor `started_at_ns` to `turn.started_at_ns`.
+                let executed =
+                    (!is_pending && !is_cancelled && !is_failed) || (is_failed && has_output);
+                let started_at_ns = if is_terminal {
+                    turn.started_at_ns
+                } else {
+                    now_ns
+                };
+                turn.tool_calls.insert(
+                    tc_id,
+                    TrackedToolCall {
+                        started_at_ns,
+                        finished_at_ns: is_terminal.then_some(now_ns),
+                        executed,
+                        non_mutating: analyzed.non_mutating,
+                        opaque_mutating: analyzed.opaque_mutating,
+                        direct_targets: analyzed.direct_targets,
+                        input_texts: analyzed.input_texts,
+                        output_texts: analyzed.output_texts,
+                    },
+                );
+            }
+        }
+    }
+
+    fn finalize_turn_at(
+        &self,
+        key: &TurnKey,
+        assistant_text: &str,
+        discovered: Vec<DiscoveredDiskImage>,
+        now_ns: u128,
+    ) -> Vec<TurnDiskImage> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(turn) = inner.turns.get_mut(key) else {
+            return Vec::new();
+        };
+        turn.active = false;
+        turn.assistant_text = truncate_str_bytes(assistant_text, MAX_ASSISTANT_TEXT_BYTES);
+        for tc in turn.tool_calls.values_mut() {
+            if tc.executed && tc.finished_at_ns.is_none() {
+                tc.finished_at_ns = Some(now_ns);
+            }
+        }
+        let my_turn = turn.clone();
+
+        let mut accepted = Vec::new();
+        for item in discovered {
+            if accepted.len() >= MAX_TURN_DISK_IMAGES {
+                break;
+            }
+            // 1. Skip if another turn already claimed this exact file revision.
+            if let Some(claimed) = inner.claimed_revisions.get(&item.canonical_path)
+                && claimed.size == item.image.size
+                && claimed.mtime_ns == item.mtime_ns
+                && claimed.owner != *key
+            {
+                continue;
+            }
+
+            // 2. Evaluate this turn's attribution evidence.
+            let my_score = evaluate_attribution(&my_turn, &item);
+            if my_score.level == AttributionLevel::None {
+                continue;
+            }
+
+            // 3. Compare against all overlapping peer turns from other sessions.
+            let max_peer_score = my_turn
+                .overlapping_peers
+                .iter()
+                .filter_map(|peer_key| inner.turns.get(peer_key))
+                .map(|peer| evaluate_attribution(peer, &item))
+                .max()
+                .unwrap_or(AttributionScore::NONE);
+
+            let should_accept = if my_score.level >= AttributionLevel::OutputOrAssistantMention {
+                // Explicit attribution wins unless an overlapping peer has strictly stronger evidence.
+                my_score >= max_peer_score
+            } else {
+                // Unmentioned opaque tool: accept only when no overlapping peer could also
+                // have produced this image (either read-only, bounded elsewhere, or outside
+                // its mutating tool window).
+                max_peer_score.level == AttributionLevel::None
+            };
+
+            if should_accept {
+                inner.claimed_revisions.insert(
+                    item.canonical_path.clone(),
+                    ClaimedImageRevision {
+                        size: item.image.size,
+                        mtime_ns: item.mtime_ns,
+                        owner: key.clone(),
+                        claimed_at_ns: now_ns,
+                    },
+                );
+                accepted.push(item.image);
+            }
+        }
+
+        prune_coordinator_inner(&mut inner);
+        accepted
+    }
+
+    fn cancel_turn(&self, key: &TurnKey) {
+        let now_ns = now_unix_ns();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(turn) = inner.turns.get_mut(key) {
+            turn.active = false;
+            for tc in turn.tool_calls.values_mut() {
+                if tc.executed && tc.finished_at_ns.is_none() {
+                    tc.finished_at_ns = Some(now_ns);
+                }
+            }
+        }
+        prune_coordinator_inner(&mut inner);
+    }
+}
+
+impl TurnMediaGuard {
+    /// Complete the turn and filter `discovered` disk images down to those attributable
+    /// to this turn without cross-talking with concurrent sibling turns.
+    pub fn finalize(
+        mut self,
+        assistant_text: &str,
+        discovered: Vec<DiscoveredDiskImage>,
+    ) -> Vec<TurnDiskImage> {
+        self.finalized = true;
+        self.coordinator
+            .finalize_turn_at(&self.key, assistant_text, discovered, now_unix_ns())
+    }
+}
+
+impl Drop for TurnMediaGuard {
+    fn drop(&mut self) {
+        if !self.finalized {
+            self.coordinator.cancel_turn(&self.key);
+        }
+    }
+}
+
+fn prune_coordinator_inner(inner: &mut CoordinatorInner) {
+    let mut retained: HashSet<TurnKey> = HashSet::new();
+    for (key, turn) in &inner.turns {
+        if turn.active {
+            retained.insert(key.clone());
+            retained.extend(turn.overlapping_peers.iter().cloned());
+        }
+    }
+    inner.turns.retain(|key, _| retained.contains(key));
+
+    if inner.claimed_revisions.len() > MAX_CLAIMED_REVISIONS {
+        let mut by_age: Vec<(u128, PathBuf)> = inner
+            .claimed_revisions
+            .iter()
+            .map(|(path, claim)| (claim.claimed_at_ns, path.clone()))
+            .collect();
+        by_age.sort_by_key(|(ts, _)| *ts);
+        let remove_count = inner.claimed_revisions.len() - MAX_CLAIMED_REVISIONS / 2;
+        for (_, path) in by_age.into_iter().take(remove_count) {
+            inner.claimed_revisions.remove(&path);
+        }
+    }
+}
+
+fn now_unix_ns() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn canonicalize_or_normalize(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let normalized = normalize_lexical_path(path);
+    let mut existing = normalized.as_path();
+    let mut tail = Vec::new();
+    while std::fs::symlink_metadata(existing).is_err() {
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name.to_os_string());
+                existing = parent;
+            }
+            _ => break,
+        }
+    }
+    let mut resolved = std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved
+}
+
+fn resolve_path_for_matching(raw: &str, canonical_cwd: &Path) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let candidate = if trimmed.starts_with("file://") || trimmed.starts_with("FILE://") {
+        url::Url::parse(trimmed).ok()?.to_file_path().ok()?
+    } else {
+        let p = Path::new(trimmed);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            canonical_cwd.join(p)
+        }
+    };
+    Some(canonicalize_or_normalize(&candidate))
+}
+
+struct AnalyzedToolCall {
+    non_mutating: bool,
+    opaque_mutating: bool,
+    direct_targets: Vec<PathBuf>,
+    read_image_paths: Vec<PathBuf>,
+    input_texts: Vec<String>,
+    output_texts: Vec<String>,
+}
+
+const READ_ONLY_TOOL_NAMES: &[&str] = &[
+    "read",
+    "read_file",
+    "view_file",
+    "view_image",
+    "inspect_image",
+    "glob",
+    "grep",
+    "grep_search",
+    "find_by_name",
+    "list_dir",
+    "ls",
+    "search",
+    "web_search",
+    "webfetch",
+    "web_fetch",
+    "think",
+];
+
+const DIRECT_EDIT_TOOL_NAMES: &[&str] = &[
+    "edit",
+    "edit_file",
+    "str_replace",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "write",
+    "write_file",
+    "write_to_file",
+    "create_file",
+    "multiedit",
+    "multi_edit",
+    "apply_patch",
+    "patch",
+    "move_file",
+    "rename_file",
+];
+
+const TARGET_PATH_KEYS: &[&str] = &[
+    "path",
+    "file_path",
+    "filePath",
+    "Path",
+    "TargetFile",
+    "target_file",
+    "target",
+    "destination",
+    "dest",
+    "new_path",
+    "newPath",
+    "to",
+    "output_path",
+    "outputPath",
+    "output",
+    "save_path",
+    "savePath",
+    "filename",
+    "file",
+];
+
+fn analyze_tool_call(raw: &Value, canonical_cwd: &Path) -> AnalyzedToolCall {
+    let kind = raw
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(|s| s.to_ascii_lowercase());
+    let name = raw
+        .get("name")
+        .and_then(Value::as_str)
+        .map(|s| s.to_ascii_lowercase());
+    let raw_input = raw.get("rawInput").or_else(|| raw.get("raw_input"));
+    let raw_output = raw.get("rawOutput").or_else(|| raw.get("raw_output"));
+
+    let mut read_image_paths = Vec::new();
+    let is_read_kind = matches!(
+        kind.as_deref(),
+        Some("read" | "search" | "think" | "fetch" | "switch_mode" | "delete")
+    );
+    let is_read_name = name
+        .as_deref()
+        .is_some_and(|n| READ_ONLY_TOOL_NAMES.contains(&n));
+
+    if is_read_kind || (kind.as_deref().is_none_or(|k| k == "other") && is_read_name) {
+        if matches!(kind.as_deref(), Some("read"))
+            || matches!(
+                name.as_deref(),
+                Some("read" | "read_file" | "view_file" | "view_image" | "inspect_image")
+            )
+        {
+            for path in extract_structured_paths(raw, raw_input, canonical_cwd) {
+                if image_mime_from_extension(&path).is_some() && !read_image_paths.contains(&path) {
+                    read_image_paths.push(path);
+                }
+            }
+        }
+        return AnalyzedToolCall {
+            non_mutating: true,
+            opaque_mutating: false,
+            direct_targets: Vec::new(),
+            read_image_paths,
+            input_texts: Vec::new(),
+            output_texts: Vec::new(),
+        };
+    }
+
+    // Check if an `execute` tool call is a strictly non-redirecting read-only shell command
+    // (e.g. `ls figures/`, `git status`) so listing a directory never claims a peer's image.
+    if matches!(kind.as_deref(), Some("execute"))
+        && let Some(cmd) = extract_shell_command(raw_input)
+        && is_read_only_shell_command(cmd)
+    {
+        return AnalyzedToolCall {
+            non_mutating: true,
+            opaque_mutating: false,
+            direct_targets: Vec::new(),
+            read_image_paths,
+            input_texts: Vec::new(),
+            output_texts: Vec::new(),
+        };
+    }
+
+    let direct_targets = extract_structured_paths(raw, raw_input, canonical_cwd);
+    let is_direct_edit = matches!(kind.as_deref(), Some("edit" | "move"))
+        || (kind.as_deref().is_none_or(|k| k == "other")
+            && name
+                .as_deref()
+                .is_some_and(|n| DIRECT_EDIT_TOOL_NAMES.contains(&n)));
+
+    let mut input_texts = Vec::new();
+    let mut input_budget = MAX_TOOL_TEXT_BYTES;
+    if let Some(title) = raw.get("title").and_then(Value::as_str) {
+        push_bounded_text(&mut input_texts, title, &mut input_budget);
+    }
+    if let Some(input) = raw_input {
+        collect_json_strings(input, &mut input_texts, &mut input_budget, false);
+    }
+
+    let mut output_texts = Vec::new();
+    let mut output_budget = MAX_TOOL_TEXT_BYTES;
+    if let Some(output) = raw_output {
+        collect_json_strings(output, &mut output_texts, &mut output_budget, true);
+    }
+    if let Some(content) = raw.get("content").and_then(Value::as_array) {
+        for block in content {
+            if let Some(text) = block.get("text").and_then(Value::as_str) {
+                push_image_lines(&mut output_texts, text, &mut output_budget);
+            } else if let Some(text) = block
+                .get("content")
+                .and_then(|c| c.get("text"))
+                .and_then(Value::as_str)
+            {
+                push_image_lines(&mut output_texts, text, &mut output_budget);
+            }
+        }
+    }
+
+    // Bounded direct file edits (e.g. `edit_file("src/main.rs")`) cannot create arbitrary
+    // unrelated images in the workspace, so only mark `opaque_mutating` when the tool is
+    // not bounded by explicit target paths.
+    let opaque_mutating = !is_direct_edit || direct_targets.is_empty();
+
+    AnalyzedToolCall {
+        non_mutating: false,
+        opaque_mutating,
+        direct_targets,
+        read_image_paths,
+        input_texts,
+        output_texts,
+    }
+}
+
+fn extract_shell_command(raw_input: Option<&Value>) -> Option<&str> {
+    let val = raw_input?;
+    if let Some(s) = val.as_str() {
+        return Some(s);
+    }
+    let obj = val.as_object()?;
+    for key in ["command", "cmd", "CommandLine", "script"] {
+        if let Some(s) = obj.get(key).and_then(Value::as_str) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn is_read_only_shell_command(cmd: &str) -> bool {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.contains('\r') {
+        return false;
+    }
+    // Any redirection, piping, chaining, or subshell could mutate files.
+    if trimmed.contains('>')
+        || trimmed.contains('|')
+        || trimmed.contains(';')
+        || trimmed.contains('&')
+        || trimmed.contains('`')
+        || trimmed.contains("$(")
+    {
+        return false;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let bin = first.rsplit('/').next().unwrap_or(first);
+    match bin {
+        "ls" | "pwd" | "cat" | "head" | "tail" | "wc" | "stat" | "file" | "rg" | "grep"
+        | "tree" | "du" | "df" | "echo" | "printf" | "which" | "whoami" | "date" => true,
+        "find" => !parts.any(|arg| {
+            matches!(
+                arg,
+                "-exec"
+                    | "-execdir"
+                    | "-ok"
+                    | "-okdir"
+                    | "-delete"
+                    | "-fprint"
+                    | "-fprintf"
+                    | "-fls"
+            )
+        }),
+        "git" => matches!(
+            parts.next(),
+            Some("status" | "log" | "diff" | "show" | "branch" | "rev-parse" | "ls-files")
+        ),
+        _ => false,
+    }
+}
+
+fn extract_structured_paths(
+    raw: &Value,
+    raw_input: Option<&Value>,
+    canonical_cwd: &Path,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let mut push = |raw_path: &str| {
+        if let Some(resolved) = resolve_path_for_matching(raw_path, canonical_cwd)
+            && !paths.contains(&resolved)
+        {
+            paths.push(resolved);
+        }
+    };
+
+    if let Some(arr) = raw.get("locations").and_then(Value::as_array) {
+        for loc in arr {
+            if let Some(p) = loc.get("path").and_then(Value::as_str) {
+                push(p);
+            } else if let Some(p) = loc.as_str() {
+                push(p);
+            }
+        }
+    }
+    if let Some(arr) = raw.get("content").and_then(Value::as_array) {
+        for item in arr {
+            if item.get("type").and_then(Value::as_str) == Some("diff")
+                && let Some(p) = item.get("path").and_then(Value::as_str)
+            {
+                push(p);
+            }
+        }
+    }
+    if let Some(obj) = raw_input.and_then(Value::as_object) {
+        for key in TARGET_PATH_KEYS {
+            if let Some(val) = obj.get(*key) {
+                if let Some(s) = val.as_str() {
+                    push(s);
+                } else if let Some(arr) = val.as_array() {
+                    for entry in arr {
+                        if let Some(s) = entry.as_str() {
+                            push(s);
+                        }
+                    }
+                }
+            }
+        }
+        // Extract target paths from patch inputs (`apply_patch` / unified diffs).
+        for key in ["patch", "input", "diff"] {
+            if let Some(text) = obj.get(key).and_then(Value::as_str) {
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed
+                        .strip_prefix("*** Add File:")
+                        .or_else(|| trimmed.strip_prefix("*** Update File:"))
+                        .or_else(|| trimmed.strip_prefix("*** Move to:"))
+                        .or_else(|| trimmed.strip_prefix("+++ b/"))
+                    {
+                        push(rest.trim());
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
+fn contains_image_extension(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".svg", ".ico",
+    ]
+    .iter()
+    .any(|ext| lower.contains(ext))
+}
+
+fn push_bounded_text(out: &mut Vec<String>, text: &str, budget: &mut usize) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || *budget == 0 {
+        return;
+    }
+    let slice = truncate_str_bytes(trimmed, *budget);
+    *budget = budget.saturating_sub(slice.len());
+    out.push(slice);
+}
+
+fn push_image_lines(out: &mut Vec<String>, text: &str, budget: &mut usize) {
+    if *budget == 0 || !contains_image_extension(text) {
+        return;
+    }
+    for line in text.lines() {
+        if *budget == 0 {
+            break;
+        }
+        if contains_image_extension(line) {
+            push_bounded_text(out, line, budget);
+        }
+    }
+}
+
+fn collect_json_strings(
+    value: &Value,
+    out: &mut Vec<String>,
+    budget: &mut usize,
+    image_lines_only: bool,
+) {
+    if *budget == 0 {
+        return;
+    }
+    match value {
+        Value::String(s) => {
+            if image_lines_only {
+                push_image_lines(out, s, budget);
+            } else {
+                push_bounded_text(out, s, budget);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_json_strings(item, out, budget, image_lines_only);
+                if *budget == 0 {
+                    break;
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_json_strings(v, out, budget, image_lines_only);
+                if *budget == 0 {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn truncate_str_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+fn is_path_word_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
+}
+
+/// Check if `haystack` contains a path-bounded occurrence of `needle`, optionally verifying
+/// that when `needle` is a bare basename preceded by a directory separator, the parent
+/// segment in `haystack` does not contradict `expected_parent` (so `dir_a/plot.png` never
+/// matches `dir_b/plot.png`).
+fn contains_bounded_image_ref(
+    haystack_norm: &str,
+    needle_norm: &str,
+    expected_parent: Option<&str>,
+) -> bool {
+    if needle_norm.is_empty() || haystack_norm.len() < needle_norm.len() {
+        return false;
+    }
+    let hay_bytes = haystack_norm.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel_idx) = haystack_norm[offset..].find(needle_norm) {
+        let start = offset + rel_idx;
+        let end = start + needle_norm.len();
+
+        let left_ok = if start == 0 {
+            true
+        } else {
+            let prev = hay_bytes[start - 1];
+            !is_path_word_char(prev)
+        };
+        let right_ok = if end >= hay_bytes.len() {
+            true
+        } else {
+            let next = hay_bytes[end];
+            !is_path_word_char(next)
+        };
+
+        if left_ok && right_ok {
+            if let Some(expected_dir) = expected_parent
+                && start > 0
+                && hay_bytes[start - 1] == b'/'
+            {
+                // Extract the directory segment immediately before `/`.
+                let mut seg_start = start - 1;
+                while seg_start > 0 {
+                    let b = hay_bytes[seg_start - 1];
+                    if b == b'/'
+                        || b.is_ascii_whitespace()
+                        || matches!(b, b'"' | b'\'' | b'`' | b'(' | b'[' | b'=' | b':')
+                    {
+                        break;
+                    }
+                    seg_start -= 1;
+                }
+                let prev_seg = &haystack_norm[seg_start..start - 1];
+                if !prev_seg.is_empty()
+                    && prev_seg != "."
+                    && prev_seg != ".."
+                    && prev_seg != expected_dir
+                {
+                    offset = start
+                        + haystack_norm[start..]
+                            .chars()
+                            .next()
+                            .map_or(1, char::len_utf8);
+                    continue;
+                }
+            }
+            return true;
+        }
+        offset = start
+            + haystack_norm[start..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// Returns `2` for a full/relative path mention, `1` for a conflict-free basename mention,
+/// or `0` if `text` does not mention `img`.
+fn match_image_mention(text: &str, img: &DiscoveredDiskImage, turn_cwd: &Path) -> u8 {
+    if text.is_empty() || !contains_image_extension(text) {
+        return 0;
+    }
+    let norm_text = text.replace('\\', "/").to_ascii_lowercase();
+    let decoded_text = norm_text.replace("%20", " ");
+
+    let canonical_norm = img
+        .canonical_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let turn_rel = img
+        .canonical_path
+        .strip_prefix(turn_cwd)
+        .ok()
+        .map(|p| {
+            p.components()
+                .filter_map(|c| match c {
+                    Component::Normal(s) => Some(s.to_string_lossy()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+                .to_ascii_lowercase()
+        })
+        .filter(|s| !s.is_empty());
+    let img_rel = img.image.rel_path.replace('\\', "/").to_ascii_lowercase();
+
+    for candidate_text in [&norm_text, &decoded_text] {
+        if contains_bounded_image_ref(candidate_text, &canonical_norm, None) {
+            return 2;
+        }
+        if let Some(rel) = &turn_rel
+            && rel.contains('/')
+            && contains_bounded_image_ref(candidate_text, rel, None)
+        {
+            return 2;
+        }
+        if img_rel.contains('/') && contains_bounded_image_ref(candidate_text, &img_rel, None) {
+            return 2;
+        }
+    }
+
+    // Basename match (with parent-directory conflict guard when preceded by `/`).
+    let Some(basename) = img
+        .canonical_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+    else {
+        return 0;
+    };
+    let expected_parent = img
+        .canonical_path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase);
+
+    for candidate_text in [&norm_text, &decoded_text] {
+        if contains_bounded_image_ref(candidate_text, &basename, expected_parent.as_deref()) {
+            // If the image sits directly at `turn_cwd/<basename>`, basename IS its full relative path.
+            let is_top_level = turn_rel
+                .as_deref()
+                .is_some_and(|rel| !rel.contains('/') && rel == basename);
+            return if is_top_level { 2 } else { 1 };
+        }
+    }
+
+    0
+}
+
+fn window_covers_mtime(started_at_ns: u128, finished_at_ns: Option<u128>, mtime_ns: u128) -> bool {
+    if mtime_ns == 0 {
+        return true;
+    }
+    // Allow small tolerance for coarse kernel filesystem timestamps (Linux
+    // CLOCK_REALTIME_COARSE can lag SystemTime::now() by ~10-20ms). If the filesystem
+    // stores whole-second mtimes (`subsec == 0`), allow 1s below.
+    let lower_pad_ns: u128 = if mtime_ns % 1_000_000_000 == 0 {
+        1_050_000_000
+    } else {
+        150_000_000
+    };
+    let upper_pad_ns: u128 = 150_000_000;
+    if mtime_ns < started_at_ns.saturating_sub(lower_pad_ns) {
+        return false;
+    }
+    if let Some(end) = finished_at_ns
+        && mtime_ns > end.saturating_add(upper_pad_ns)
+    {
+        return false;
+    }
+    true
+}
+
+fn evaluate_attribution(turn: &TrackedTurn, img: &DiscoveredDiskImage) -> AttributionScore {
+    let mut best = AttributionScore::NONE;
+    let mut had_executed_opaque_tool = false;
+
+    for tc in turn.tool_calls.values() {
+        if !tc.executed || tc.non_mutating {
+            continue;
+        }
+        if tc.direct_targets.iter().any(|p| p == &img.canonical_path) {
+            best = best.max(AttributionScore {
+                level: AttributionLevel::DirectTarget,
+                specificity: 2,
+            });
+        }
+        if tc.opaque_mutating {
+            had_executed_opaque_tool = true;
+            for text in &tc.input_texts {
+                let spec = match_image_mention(text, img, &turn.cwd);
+                if spec > 0 {
+                    best = best.max(AttributionScore {
+                        level: AttributionLevel::ToolInputMention,
+                        specificity: spec,
+                    });
+                }
+            }
+            for text in &tc.output_texts {
+                let spec = match_image_mention(text, img, &turn.cwd);
+                if spec > 0 {
+                    best = best.max(AttributionScore {
+                        level: AttributionLevel::OutputOrAssistantMention,
+                        specificity: spec,
+                    });
+                }
+            }
+            if img.canonical_path.starts_with(&turn.cwd)
+                && window_covers_mtime(tc.started_at_ns, tc.finished_at_ns, img.mtime_ns)
+            {
+                best = best.max(AttributionScore {
+                    level: AttributionLevel::Opaque,
+                    specificity: 0,
+                });
+            }
+        }
+    }
+
+    if had_executed_opaque_tool
+        && !turn.assistant_text.is_empty()
+        && !turn.read_image_paths.contains(&img.canonical_path)
+    {
+        let spec = match_image_mention(&turn.assistant_text, img, &turn.cwd);
+        if spec > 0 {
+            best = best.max(AttributionScore {
+                level: AttributionLevel::OutputOrAssistantMention,
+                specificity: spec,
+            });
+        }
+    }
+
+    best
 }
 
 /// Validate a bare visual HTML filename (matching Orca's strict `^[A-Za-z0-9._-]+\.html$` rule).
@@ -1423,5 +2531,280 @@ mod tests {
         assert_eq!(diff[0].rel_path, "figures/km.png");
         assert_eq!(diff[0].width, Some(2));
         assert_eq!(diff[0].height, Some(3));
+    }
+
+    fn make_discovered(root: &Path, rel: &str, size: u64, mtime_ns: u128) -> DiscoveredDiskImage {
+        let host_path = root.join(rel);
+        let canonical_path = canonicalize_or_normalize(&host_path);
+        DiscoveredDiskImage {
+            image: TurnDiskImage {
+                rel_path: rel.to_string(),
+                host_path: host_path.display().to_string(),
+                mime_type: "image/png".to_string(),
+                size,
+                modified_at: (mtime_ns / 1_000_000) as i64,
+                width: Some(2),
+                height: Some(3),
+            },
+            canonical_path,
+            mtime_ns,
+        }
+    }
+
+    #[test]
+    fn image_mention_matcher_respects_boundaries_and_parent_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = canonicalize_or_normalize(dir.path());
+        let img = make_discovered(&cwd, "dir_b/plot.png", 128, 1_000);
+
+        assert_eq!(
+            match_image_mention("Saved chart to dir_b/plot.png!", &img, &cwd),
+            2
+        );
+        assert_eq!(
+            match_image_mention("plt.savefig('plot.png')", &img, &cwd),
+            1
+        );
+        assert_eq!(
+            match_image_mention("plt.savefig('./plot.png')", &img, &cwd),
+            1
+        );
+        // Must not match substrings or different sibling directories.
+        assert_eq!(
+            match_image_mention("Saved subplot.png and plot.png.bak", &img, &cwd),
+            0
+        );
+        assert_eq!(match_image_mention("Edited dir_a/plot.png", &img, &cwd), 0);
+
+        // Multi-byte UTF-8 filenames and surrounding CJK prose must match without panicking.
+        let cjk_img = make_discovered(&cwd, "dir_b/图表.png", 128, 1_000);
+        assert_eq!(
+            match_image_mention("已编辑 dir_a/图表.png，未修改其他文件", &cjk_img, &cwd),
+            0
+        );
+        assert_eq!(match_image_mention("已保存图表.png文件", &cjk_img, &cwd), 1);
+        assert_eq!(
+            match_image_mention("已保存 dir_b/图表.png 文件", &cjk_img, &cwd),
+            2
+        );
+    }
+
+    #[test]
+    fn coordinator_blocks_read_only_and_unrelated_edit_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = WorkspaceImageCoordinator::new();
+        let img_a = make_discovered(dir.path(), "figures/a.png", 100, now_unix_ns());
+
+        // Solo read-only turn must not claim an external disk image.
+        let solo_ro = coord.begin_turn("s-ro", "t-1", dir.path());
+        coord.observe_tool_call(
+            "s-ro",
+            "t-1",
+            &json!({
+                "toolCallId": "tc-1",
+                "kind": "read",
+                "status": "completed",
+                "rawInput": { "path": "README.md" }
+            }),
+        );
+        assert!(
+            solo_ro
+                .finalize("Read README.md", vec![img_a.clone()])
+                .is_empty()
+        );
+
+        // Solo turn with bounded edit on non-image file must not claim unrelated image.
+        let solo_edit = coord.begin_turn("s-edit", "t-1", dir.path());
+        coord.observe_tool_call(
+            "s-edit",
+            "t-1",
+            &json!({
+                "toolCallId": "tc-2",
+                "kind": "edit",
+                "status": "completed",
+                "locations": [{ "path": "src/main.rs" }]
+            }),
+        );
+        assert!(
+            solo_edit
+                .finalize("Updated main.rs", vec![img_a])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn coordinator_isolates_concurrent_turns_regardless_of_finish_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = WorkspaceImageCoordinator::new();
+
+        // Agent A writes figures/a.png via opaque python command and mentions it only in reply.
+        // Agent B runs `cargo test` concurrently and finishes FIRST.
+        let guard_a = coord.begin_turn("agent-a", "t-a", dir.path());
+        let guard_b = coord.begin_turn("agent-b", "t-b", dir.path());
+
+        let t0 = now_unix_ns();
+        coord.observe_tool_call_at(
+            "agent-a",
+            "t-a",
+            &json!({
+                "toolCallId": "tc-a",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": { "command": "python run_pipeline.py" }
+            }),
+            t0,
+        );
+        coord.observe_tool_call_at(
+            "agent-b",
+            "t-b",
+            &json!({
+                "toolCallId": "tc-b",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": { "command": "cargo test" }
+            }),
+            t0 + 10_000_000,
+        );
+
+        let img_a = make_discovered(dir.path(), "figures/a.png", 256, t0 + 5_000_000);
+
+        // Agent B finishes FIRST while Agent A is still active: B must NOT steal a.png.
+        let b_out = guard_b.finalize("All tests passed.", vec![img_a.clone()]);
+        assert!(
+            b_out.is_empty(),
+            "concurrent sibling must not steal unattributed image"
+        );
+
+        // Agent A finishes and mentions figures/a.png: A captures a.png cleanly.
+        let a_out = guard_a.finalize("Generated figures/a.png successfully.", vec![img_a]);
+        assert_eq!(a_out.len(), 1);
+        assert_eq!(a_out[0].rel_path, "figures/a.png");
+    }
+
+    #[test]
+    fn coordinator_separates_non_overlapping_opaque_tool_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = WorkspaceImageCoordinator::new();
+
+        let guard_a = coord.begin_turn("agent-a", "t-a", dir.path());
+        let guard_b = coord.begin_turn("agent-b", "t-b", dir.path());
+
+        let base = 1_700_000_000_000_000_000u128;
+        // Agent B ran a short command at t=0..0.1s.
+        coord.observe_tool_call_at(
+            "agent-b",
+            "t-b",
+            &json!({
+                "toolCallId": "tc-b",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": { "command": "cargo check" }
+            }),
+            base,
+        );
+        coord.observe_tool_call_at(
+            "agent-b",
+            "t-b",
+            &json!({
+                "toolCallId": "tc-b",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": { "command": "cargo check" }
+            }),
+            base + 100_000_000,
+        );
+
+        // Agent A ran an opaque plotting script much later at t=5.0s..6.0s and wrote img at t=5.5s.
+        coord.observe_tool_call_at(
+            "agent-a",
+            "t-a",
+            &json!({
+                "toolCallId": "tc-a",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": { "command": "python plot.py" }
+            }),
+            base + 5_000_000_000,
+        );
+        coord.observe_tool_call_at(
+            "agent-a",
+            "t-a",
+            &json!({
+                "toolCallId": "tc-a",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": { "command": "python plot.py" }
+            }),
+            base + 6_000_000_000,
+        );
+
+        let img = make_discovered(dir.path(), "figures/curve.png", 512, base + 5_500_000_000);
+
+        let a_out = coord.finalize_turn_at(
+            &guard_a.key,
+            "Done.",
+            vec![img.clone()],
+            base + 6_100_000_000,
+        );
+        drop(guard_a);
+        assert_eq!(a_out.len(), 1);
+        assert_eq!(a_out[0].rel_path, "figures/curve.png");
+
+        let b_out = coord.finalize_turn_at(
+            &guard_b.key,
+            "Check passed.",
+            vec![img],
+            base + 6_200_000_000,
+        );
+        drop(guard_b);
+        assert!(b_out.is_empty());
+    }
+
+    #[test]
+    fn coordinator_refuses_ambiguous_simultaneous_unmentioned_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let coord = WorkspaceImageCoordinator::new();
+
+        let guard_a = coord.begin_turn("agent-a", "t-a", dir.path());
+        let guard_b = coord.begin_turn("agent-b", "t-b", dir.path());
+
+        let t0 = now_unix_ns();
+        coord.observe_tool_call_at(
+            "agent-a",
+            "t-a",
+            &json!({
+                "toolCallId": "tc-a",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": { "command": "./script_a.sh" }
+            }),
+            t0,
+        );
+        coord.observe_tool_call_at(
+            "agent-b",
+            "t-b",
+            &json!({
+                "toolCallId": "tc-b",
+                "kind": "execute",
+                "status": "completed",
+                "rawInput": { "command": "./script_b.sh" }
+            }),
+            t0,
+        );
+
+        let img = make_discovered(dir.path(), "figures/mystery.png", 333, t0);
+        assert!(guard_a.finalize("Done.", vec![img.clone()]).is_empty());
+        assert!(guard_b.finalize("Done.", vec![img]).is_empty());
+    }
+
+    #[test]
+    fn coordinator_reads_shell_ls_as_non_mutating() {
+        assert!(is_read_only_shell_command("ls -la figures/"));
+        assert!(is_read_only_shell_command("git status"));
+        assert!(is_read_only_shell_command("find figures -name '*.png'"));
+        assert!(!is_read_only_shell_command("ls > out.txt"));
+        assert!(!is_read_only_shell_command("python plot.py"));
+        assert!(!is_read_only_shell_command("find . -delete"));
+        assert!(!is_read_only_shell_command("cp a.png b.png"));
     }
 }

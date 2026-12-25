@@ -137,3 +137,96 @@ fn browser_commands_talk_to_bridge() {
     assert!(stderr.contains("next: Share a tab."), "{stderr}");
     assert!(child.stdout.is_empty());
 }
+
+#[test]
+fn browser_m1_actions_and_stdin_fill() {
+    use std::process::Stdio;
+
+    let state = tempfile::tempdir().unwrap();
+    let (port, requests) = mock_bridge(vec![
+        (
+            200,
+            r#"{"ok":true,"result":{"page":"tab-1","clicked":"e3"},"effects":{"url":"https://example.com/next","page":"changed"}}"#.into(),
+        ),
+        (
+            200,
+            r#"{"ok":true,"result":{"page":"tab-1","filled":"e4"},"effects":{"page":"changed"}}"#.into(),
+        ),
+        (
+            200,
+            r#"{"ok":true,"result":{"page":"tab-1","scrolled":250},"effects":{"page":"unchanged"}}"#.into(),
+        ),
+        (
+            200,
+            r#"{"ok":true,"result":{"closed":"tab-9"},"effects":{}}"#.into(),
+        ),
+    ]);
+    std::fs::write(
+        state.path().join("electron-browser.json"),
+        format!(
+            r#"{{"protocol":1,"port":{port},"token":"tok","pid":{}}}"#,
+            std::process::id()
+        ),
+    )
+    .unwrap();
+    let session = "11111111-2222-3333-4444-555555555555";
+
+    let click = browser_command(&["click", "@e3"], state.path(), Some(session));
+    assert!(
+        click.status.success(),
+        "{}",
+        String::from_utf8_lossy(&click.stderr)
+    );
+    let click_out = String::from_utf8_lossy(&click.stdout);
+    assert!(click_out.contains("Clicked @e3"), "{click_out}");
+    assert!(
+        click_out.contains("url: https://example.com/next"),
+        "{click_out}"
+    );
+    assert!(click_out.contains("page: changed"), "{click_out}");
+    let req1 = requests.recv().unwrap();
+    assert!(req1.contains(r#""command":"click""#), "{req1}");
+
+    // `fill --value-stdin` strips a single trailing newline and never exposes secrets in argv.
+    let mut fill_proc = Command::new(env!("CARGO_BIN_EXE_autonomics"))
+        .args(["browser", "fill", "@e4", "--value-stdin"])
+        .env("AUTONOMICS_STATE_DIR", state.path())
+        .env("AUTONOMICS_SESSION_ID", session)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    fill_proc
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"top-secret\n")
+        .unwrap();
+    let fill = fill_proc.wait_with_output().unwrap();
+    assert!(
+        fill.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fill.stderr)
+    );
+    let req2 = requests.recv().unwrap();
+    assert!(req2.contains(r#""command":"fill""#), "{req2}");
+    assert!(req2.contains(r#""value":"top-secret""#), "{req2}");
+
+    let scroll = browser_command(
+        &["scroll", "--direction", "down", "--amount", "250"],
+        state.path(),
+        Some(session),
+    );
+    assert!(scroll.status.success());
+    let req3 = requests.recv().unwrap();
+    assert!(req3.contains(r#""direction":"down""#), "{req3}");
+    assert!(req3.contains(r#""amount":250"#), "{req3}");
+
+    let close = browser_command(&["tab", "close", "tab-9"], state.path(), Some(session));
+    assert!(close.status.success());
+    assert!(String::from_utf8_lossy(&close.stdout).contains("Closed tab tab-9"));
+    let req4 = requests.recv().unwrap();
+    assert!(req4.contains(r#""command":"tab close""#), "{req4}");
+    assert!(req4.contains(r#""page":"tab-9""#), "{req4}");
+}
