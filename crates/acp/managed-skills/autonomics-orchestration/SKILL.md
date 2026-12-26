@@ -1,6 +1,6 @@
 ---
 name: autonomics-orchestration
-description: Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses (e.g., Codex, Claude Code, Gemini, Pi, OpenCode) via the local daemon HTTP API (/api/v1/acp/*). Use during planning and decision-making whenever a task benefits from cross-harness collaboration, a second opinion or independent code/design review from another harness, specialized model capabilities, parallel fan-out across isolated Git worktrees or managed workspaces, multi-agent dialogue/debate, session forking, harness handoff, or non-disruptive side questions (btw). Do not use for simple single-step local reads or edits you can finish directly.
+description: Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses (e.g., Codex, Claude Code, Gemini, Pi, OpenCode) via the local daemon HTTP API (/api/v1/acp/*), and inspect peer agent sessions or activity in the same workspace or sibling Git worktrees. Use during planning and decision-making whenever a task benefits from cross-harness collaboration, checking what other agents in the same workspace are doing to coordinate or avoid conflicting edits, a second opinion or independent code/design review from another harness, specialized model capabilities, parallel fan-out across isolated Git worktrees or managed workspaces, multi-agent dialogue/debate, session forking, harness handoff, or non-disruptive side questions (btw). Do not use for simple single-step local reads or edits you can finish directly.
 ---
 
 # Autonomics Cross-Harness Orchestration (ACP Daemon HTTP API)
@@ -19,11 +19,13 @@ Before spawning or contacting another harness, decide whether cross-harness orch
   2. **Harness specialization**: another enabled harness (check `preset`, `description`, `tags`, and account quota via `/api/v1/acp/usage`) is better suited for the subtask.
   3. **Parallelism with isolation**: the work splits into 2+ independent streams that can run concurrently in separate Git worktrees or managed workspaces.
   4. **Stateful branching or handoff**: you need to fork from a finished checkpoint, hand a conversation over to another harness with budgeted transcript context, or ask a non-disruptive side question (`btw`) against an existing session.
+  5. **Same-workspace peer awareness**: the user asks what other agents in the same workspace (or sibling worktrees) are doing or recently did, or you need to check for concurrent active agents before editing shared files.
 
 ### Choose the Right ACP Primitive
 
 | Need | Primary Primitive | Notes |
 | --- | --- | --- |
+| Check other agents' status & recent activity in the same workspace | `GET /api/v1/acp/sessions?workspace_id=...&exclude_session_id=...&include_worktrees=true` → `GET /sessions/{id}/events` | Read-only peer awareness; inspect `summary.activity` first, then bounded `/events` (or `/btw`) instead of loading full transcripts. |
 | Quick Q&A over a session's transcript without touching it | `POST /api/v1/acp/sessions/{id}/btw` | Synchronous (`200`), read-only, no tools, 120s timeout. |
 | Delegate a subtask or hold a multi-turn conversation | `POST /sessions` → (`POST /start`) → `POST /prompt` → poll/SSE → `POST /stop` | Keep session alive across follow-up turns; stop when finished. |
 | Cross-harness debate / peer review | Two sessions on distinct harnesses (or current session + peer harness session) | Relay concise structured prompts/critiques turn-by-turn; cap at 3–5 rounds. |
@@ -50,7 +52,7 @@ Resolve `{base}` in order:
 **Self-identity (auto-injected into standard ACP sessions):**
 - `AUTONOMICS_SESSION_ID`: your own ACP session ID. **Never** cancel, stop, delete, rewind, or send prompts to your own session.
 - `AUTONOMICS_HARNESS_ID`: your own harness ID. Compare against `GET /api/v1/acp/harnesses` when selecting a *different* harness for an independent perspective.
-- `AUTONOMICS_WORKSPACE_ID`: your current workspace ID (when opened in a workspace), useful for creating sibling worktrees (`POST /api/v1/acp/workspaces/{id}/worktrees`) or sharing context.
+- `AUTONOMICS_WORKSPACE_ID`: your current workspace ID (when opened in a workspace), useful for querying sibling agents in the same workspace (`GET /api/v1/acp/sessions?workspace_id=$AUTONOMICS_WORKSPACE_ID&exclude_session_id=$AUTONOMICS_SESSION_ID&include_worktrees=true`), creating sibling worktrees (`POST /api/v1/acp/workspaces/{id}/worktrees`), or sharing context.
 
 Verify connectivity first with `GET {base}/api/health` (`"gateway": true`). If the daemon is unreachable or returns `401`, report the address and error and stop — do not start, kill, or modify the daemon process unless explicitly asked.
 
@@ -97,6 +99,13 @@ Call `POST /api/v1/acp/sessions` with:
 1. Inspect actual workspace files, `GET /api/v1/acp/workspaces/{id}/outputs`, or `GET /api/v1/acp/workspaces/{id}/git/diff` rather than trusting worker claims alone.
 2. Stop finished ephemeral worker sessions with `POST /api/v1/acp/sessions/{id}/stop` so child harness processes exit cleanly (the transcript and history remain saved in Autonomics for inspection). Leave sessions open only if the user explicitly expects to continue chatting in them.
 3. In your final response, summarize: which harness(es) and `session_id`(s) ran, key findings/decisions, verified artifacts/diffs, and any unresolved disagreements, permission blocks, or timeouts.
+
+### Peer Awareness — Inspecting Other Agents in the Same Workspace (Read-Only)
+When asked what other agents in the same workspace are doing, or when checking for concurrent work before touching shared files:
+1. Query `GET /api/v1/acp/sessions?workspace_id=$AUTONOMICS_WORKSPACE_ID&exclude_session_id=$AUTONOMICS_SESSION_ID&include_worktrees=true` (omit `include_worktrees=true` if you only want exact workspace matches, or add `&status=running` to focus on active runs).
+2. Inspect each peer's `status`, `live`, `workspace_id`, `harness_name`, `title`, `pending_permissions_count`, and live `activity` snapshot (`current_step`, `plan_completed`/`plan_total`, `last_tool_title`, `last_tool_kind`, `last_tool_status`, `last_message_preview`, `last_activity_at`).
+3. For deeper detail — or for `stopped` peers whose `activity` is `null` — prefer the lightweight bounded timeline endpoint `GET /api/v1/acp/sessions/{id}/events?limit=20&kinds=user_prompt,assistant_message,tool_call,turn_end,error&max_payload_chars=1500` (pass `after_seq=<last_seq>` on subsequent polls), or ask a read-only question via `POST /api/v1/acp/sessions/{id}/btw`.
+4. **Do not interfere with peer sessions you did not create**: never cancel, stop, prompt, rewind, or delete another user-owned session unless the user explicitly instructs you to. If another active agent is editing overlapping files in the same workspace, isolate your edits in a worktree or report the overlap to the user.
 
 ## 4. Safety & Governance Guardrails
 

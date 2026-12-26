@@ -389,7 +389,7 @@ export function AcpSidebar(props: {
                   onLaunched={closeIfDrawer}
                   onCustom={() => openCustomDialog(workspace.id)}
                   label={t("workspace.newSession")}
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent"
                 />
               )}
               onNewWorktree={setWorktreeParent}

@@ -126,7 +126,7 @@ export function AcpSessionRow(props: {
               aria-label={archiveLabel}
               title={archiveLabel}
               data-acp-session-archive={session.id}
-              className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-transparent dark:hover:bg-transparent"
               onClick={() => props.onArchive?.(session)}
             >
               {session.archived ? (

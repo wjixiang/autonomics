@@ -2140,3 +2140,374 @@ async fn acp_handoff_switches_harness_and_carries_context_once() {
         .await
         .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn list_sessions_filters_workspace_family_and_events_endpoint_pages_cleanly() {
+    let daemon = start_test_gateway().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+
+    // Initialize a local Git repository so we can derive worktree workspaces.
+    let repo_dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    std::fs::write(repo_dir.path().join("README.md"), "hello\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-m", "initial"]);
+
+    let parent_ws: Value = http
+        .post(format!("{base}/acp/workspaces"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "name": "Main Repo",
+            "kind": "local",
+            "root_path": repo_dir.path().display().to_string(),
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let parent_ws_id = parent_ws["id"].as_str().unwrap().to_string();
+
+    let wt_a: Value = http
+        .post(format!("{base}/acp/workspaces/{parent_ws_id}/worktrees"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "branch": "agent/peer-a", "name": "Peer A" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let wt_a_id = wt_a["id"].as_str().unwrap().to_string();
+
+    let wt_b: Value = http
+        .post(format!("{base}/acp/workspaces/{parent_ws_id}/worktrees"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "branch": "agent/peer-b", "name": "Peer B" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let wt_b_id = wt_b["id"].as_str().unwrap().to_string();
+
+    let other_ws: Value = http
+        .post(format!("{base}/acp/workspaces"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "name": "Unrelated Workspace", "kind": "managed" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let other_ws_id = other_ws["id"].as_str().unwrap().to_string();
+
+    let script = r#"
+        IFS= read -r init
+        printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n'
+        IFS= read -r new
+        printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"peer-test"}}\n'
+        IFS= read -r prompt
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"peer-test","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Inspect auth.rs","kind":"read","status":"completed","rawOutput":"%s"}}}\n' "$(printf 'x%.0s' $(seq 1 200))"
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"peer-test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checked auth.rs"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}\n'
+        cat >/dev/null
+    "#;
+    let harness = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name": "PeerFixture",
+                "command": "sh",
+                "args": ["-c", script],
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let create_in = |ws_id: &str, title: &str| {
+        let http = http.clone();
+        let base = base.clone();
+        let token = daemon.token.clone();
+        let harness_id = harness.id.clone();
+        let ws_id = ws_id.to_string();
+        let title = title.to_string();
+        async move {
+            http.post(format!("{base}/acp/sessions"))
+                .bearer_auth(&token)
+                .json(&json!({
+                    "harness_id": harness_id,
+                    "workspace_id": ws_id,
+                    "title": title,
+                }))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+
+    let s_self = create_in(&parent_ws_id, "Self Session").await;
+    let s_peer_same = create_in(&parent_ws_id, "Same Workspace Peer").await;
+    let s_wt_a = create_in(&wt_a_id, "Worktree A Peer").await;
+    let s_wt_b = create_in(&wt_b_id, "Worktree B Peer").await;
+    let s_other = create_in(&other_ws_id, "Other Workspace Session").await;
+
+    // Run one turn in `s_peer_same` so it has persisted timeline events and becomes live (`idle`).
+    let turn = daemon
+        .acp
+        .send_prompt_tracked(&s_peer_same, "Check auth.rs".into())
+        .await
+        .unwrap();
+    let outcome = tokio::time::timeout(TEST_TIMEOUT, turn.outcome)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.stop_reason, "end_turn");
+
+    // 1. Exact workspace match + exclude self.
+    let exact: Vec<Value> = http
+        .get(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .query(&[
+            ("workspace_id", parent_ws_id.as_str()),
+            ("exclude_session_id", s_self.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let exact_ids: Vec<&str> = exact.iter().filter_map(|s| s["id"].as_str()).collect();
+    assert_eq!(exact_ids, vec![s_peer_same.as_str()]);
+
+    // 2. Parent workspace with include_worktrees=true sees parent peer + both worktrees, not self or unrelated.
+    let family: Vec<Value> = http
+        .get(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .query(&[
+            ("workspace_id", parent_ws_id.as_str()),
+            ("include_worktrees", "true"),
+            ("exclude_session_id", s_self.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut family_ids: Vec<&str> = family.iter().filter_map(|s| s["id"].as_str()).collect();
+    family_ids.sort();
+    let mut expected_family = vec![s_peer_same.as_str(), s_wt_a.as_str(), s_wt_b.as_str()];
+    expected_family.sort();
+    assert_eq!(family_ids, expected_family);
+    assert!(!family_ids.contains(&s_other.as_str()));
+
+    // 3. Querying from worktree A with include_worktrees=true resolves the same family (parent + sibling worktree B).
+    let from_wt: Vec<Value> = http
+        .get(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .query(&[
+            ("workspace_id", wt_a_id.as_str()),
+            ("include_worktrees", "true"),
+            ("exclude_session_id", s_wt_a.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut from_wt_ids: Vec<&str> = from_wt.iter().filter_map(|s| s["id"].as_str()).collect();
+    from_wt_ids.sort();
+    let mut expected_from_wt = vec![s_self.as_str(), s_peer_same.as_str(), s_wt_b.as_str()];
+    expected_from_wt.sort();
+    assert_eq!(from_wt_ids, expected_from_wt);
+
+    // 4. Status filtering (`idle` vs invalid -> 400).
+    let idle_only: Vec<Value> = http
+        .get(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .query(&[
+            ("workspace_id", parent_ws_id.as_str()),
+            ("include_worktrees", "true"),
+            ("status", "idle"),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(idle_only.len(), 1);
+    assert_eq!(idle_only[0]["id"], s_peer_same);
+
+    let bad_status = http
+        .get(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .query(&[("status", "not_a_status")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_status.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    // 5. Lightweight bounded events endpoint with kind filter, payload cap, limit, and after_seq.
+    let tool_page: Value = http
+        .get(format!("{base}/acp/sessions/{s_peer_same}/events"))
+        .bearer_auth(&daemon.token)
+        .query(&[
+            ("kinds", "tool_call,assistant_message"),
+            ("max_payload_chars", "80"),
+        ])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tool_page["session_id"], s_peer_same);
+    assert_eq!(tool_page["workspace_id"], parent_ws_id);
+    assert_eq!(tool_page["status"], "idle");
+    assert_eq!(tool_page["live"], true);
+    let last_seq = tool_page["last_seq"].as_i64().unwrap();
+    assert!(last_seq > 0);
+    let events = tool_page["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .all(|e| matches!(e["kind"].as_str(), Some("tool_call" | "assistant_message")))
+    );
+    let tool_event = events
+        .iter()
+        .find(|e| e["kind"] == "tool_call")
+        .expect("tool_call event present");
+    assert_eq!(tool_event["payload"]["_truncated"], true);
+
+    // Incremental poll with after_seq=last_seq returns 0 new events while preserving last_seq.
+    let tail_page: Value = http
+        .get(format!("{base}/acp/sessions/{s_peer_same}/events"))
+        .bearer_auth(&daemon.token)
+        .query(&[("after_seq", last_seq.to_string())])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tail_page["events"].as_array().unwrap().len(), 0);
+    assert_eq!(tail_page["last_seq"], last_seq);
+
+    // Limit returns the latest N matching events and reports skipped_older_events.
+    let limited: Value = http
+        .get(format!("{base}/acp/sessions/{s_peer_same}/events"))
+        .bearer_auth(&daemon.token)
+        .query(&[("limit", "1")])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(limited["events"].as_array().unwrap().len(), 1);
+    assert!(limited["total_matching_events"].as_u64().unwrap() >= 3);
+    assert_eq!(
+        limited["skipped_older_events"].as_u64().unwrap() + 1,
+        limited["total_matching_events"].as_u64().unwrap()
+    );
+
+    // Unknown session returns 404.
+    let missing = http
+        .get(format!("{base}/acp/sessions/does-not-exist/events"))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // 6. OpenAPI schema advertises the new endpoint and session list filters.
+    let openapi: Value = http
+        .get(format!("{base}/api-docs/openapi.json"))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        openapi["paths"]["/api/v1/acp/sessions/{id}/events"]["get"].is_object(),
+        "OpenAPI should expose /api/v1/acp/sessions/{{id}}/events"
+    );
+    let session_params = openapi["paths"]["/api/v1/acp/sessions"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    for expected in [
+        "workspace_id",
+        "include_worktrees",
+        "status",
+        "exclude_session_id",
+    ] {
+        assert!(
+            session_params.iter().any(|p| p["name"] == expected),
+            "OpenAPI /api/v1/acp/sessions missing query param `{expected}`"
+        );
+    }
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}

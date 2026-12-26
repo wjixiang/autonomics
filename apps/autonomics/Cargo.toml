@@ -16,6 +16,7 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 ratatui = "0.30.0"
 gateway = { path = "../../crates/gateway" }
 acp = { path = "../../crates/acp" }
+runtime = { path = "../../crates/runtime" }
 reqwest = { version = "0.13", features = ["json"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 headless = { path = "../../crates/headless" }

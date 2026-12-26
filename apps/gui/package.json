@@ -57,7 +57,8 @@
     "test:acp-usage": "node tests/acp-account-usage.mjs",
     "desktop": "electron electron/main.cjs",
     "desktop:package": "node scripts/package-desktop.mjs",
-    "test:electron": "node tests/electron-browser.mjs"
+    "test:agent-browser": "node tests/agent-browser-bridge.mjs",
+    "test:electron": "node tests/agent-browser-bridge.mjs && node tests/electron-browser.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

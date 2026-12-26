@@ -1231,6 +1231,11 @@ impl AcpStorage {
                      status = 'stopped',
                      last_error = NULL,
                      fork_context_pending = 0,
+                     forked_from_event_seq = CASE
+                         WHEN forked_from_event_seq IS NOT NULL AND forked_from_event_seq >= ?5
+                         THEN COALESCE((SELECT MAX(seq) FROM acp_events WHERE session_id = ?4), 0)
+                         ELSE forked_from_event_seq
+                     END,
                      rewind_context_pending = ?1,
                      handoff_json = ?2,
                      updated_at = ?3
@@ -1240,6 +1245,7 @@ impl AcpStorage {
                     handoff_json.as_deref(),
                     now,
                     id,
+                    target_seq,
                 ),
             )
             .await
@@ -2214,7 +2220,7 @@ impl AcpStorage {
     }
 
     /// Count completed turns (`turn_end`) with `seq > after_seq` and return the
-    /// timestamp (unix ms) of the session's most recent `turn_end` event.
+    /// timestamp (unix ms) of the most recent `turn_end` event after `after_seq`.
     pub async fn session_turn_end_stats(
         &self,
         session_id: &str,
@@ -2224,10 +2230,10 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT
-                    SUM(CASE WHEN seq > ?2 THEN 1 ELSE 0 END),
+                    COUNT(*),
                     MAX(created_at)
                  FROM acp_events
-                 WHERE session_id = ?1 AND kind = 'turn_end'",
+                 WHERE session_id = ?1 AND kind = 'turn_end' AND seq > ?2",
                 (session_id, after_seq),
             )
             .await
@@ -2546,14 +2552,22 @@ impl AcpStorage {
     }
 
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {
+        self.list_events_after(session_id, 0).await
+    }
+
+    pub async fn list_events_after(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+    ) -> Result<Vec<StoredSessionEvent>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT seq, session_id, turn_id, kind, payload_json, created_at
                  FROM acp_events
-                 WHERE session_id = ?1
+                 WHERE session_id = ?1 AND seq > ?2
                  ORDER BY seq ASC",
-                [session_id],
+                (session_id, after_seq),
             )
             .await
             .map_err(storage_err)?;
@@ -2571,6 +2585,21 @@ impl AcpStorage {
             });
         }
         Ok(out)
+    }
+
+    pub async fn max_event_seq(&self, session_id: &str) -> Result<i64> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT COALESCE(MAX(seq), 0) FROM acp_events WHERE session_id = ?1",
+                [session_id],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => col_i64(&row, 0),
+            None => Ok(0),
+        }
     }
 
     #[cfg(test)]
@@ -3497,6 +3526,96 @@ mod tests {
                 .await
                 .unwrap(),
             20
+        );
+    }
+
+    #[tokio::test]
+    async fn session_turn_end_stats_ignores_turns_at_or_before_after_seq() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let ev1 = StoredSessionEvent {
+            session_id: "sess-parent".into(),
+            seq: 2,
+            turn_id: Some("t1".into()),
+            kind: "turn_end".into(),
+            payload: json!({}),
+            created_at: 1_000,
+        };
+        let ev2 = StoredSessionEvent {
+            session_id: "sess-parent".into(),
+            seq: 5,
+            turn_id: Some("t2".into()),
+            kind: "turn_end".into(),
+            payload: json!({}),
+            created_at: 2_500,
+        };
+        let row = StoredSessionRow {
+            id: "sess-fork".into(),
+            citation_verification: false,
+            harness_id: "h1".into(),
+            harness_name: "Harness".into(),
+            title: "Forked".into(),
+            cwd: "/tmp".into(),
+            additional_dirs: vec![],
+            external_session_id: None,
+            permission_mode: PermissionMode::AutoAllowAll,
+            attach_mcp: false,
+            mcp_access: McpAccessMode::ReadOnly,
+            status: SessionStatus::Stopped,
+            agent_info: None,
+            capabilities: None,
+            config_options: vec![],
+            modes: None,
+            models: None,
+            last_error: None,
+            created_by_agent: None,
+            wiki_entry_id: None,
+            mcp_delivered: None,
+            mcp_resume_cursor: None,
+            linked_skill_roots: vec![],
+            standing_instructions: None,
+            skill_guidance: false,
+            workspace_id: None,
+            read_only_dirs: vec![],
+            forked_from_session_id: Some("sess-parent".into()),
+            forked_from_event_seq: Some(5),
+            fork_kind: Some(SessionForkKind::Portable),
+            fork_context_pending: true,
+            rewind_context_pending: false,
+            handoff: None,
+            archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
+            created_at: 3_000,
+            updated_at: 3_000,
+        };
+        store
+            .insert_session_with_events(&row, &[ev1, ev2])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 5).await.unwrap(),
+            (0, None)
+        );
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 2).await.unwrap(),
+            (1, Some(2_500))
+        );
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 0).await.unwrap(),
+            (2, Some(2_500))
+        );
+
+        // Rewinding into the inherited prefix clamps forked_from_event_seq to the kept prefix.
+        store
+            .rewind_session_transcript("sess-fork", 5, None, true)
+            .await
+            .unwrap();
+        let rewound = store.get_session("sess-fork").await.unwrap().unwrap();
+        assert_eq!(rewound.forked_from_event_seq, Some(2));
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 2).await.unwrap(),
+            (0, None)
         );
     }
 }

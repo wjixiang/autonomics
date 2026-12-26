@@ -63,6 +63,21 @@
   scrollbar-width: none;
 }
 
+/* Route Tailwind's color / general hover transitions through
+   --hover-transition-duration (0ms by default) without inheriting to
+   structural child transitions such as transition-transform or
+   transition-[height|width]. Explicit duration-* utilities still take
+   precedence via --tw-duration. */
+@layer utilities {
+  .transition-colors,
+  .transition-all,
+  .transition,
+  [class*="transition-[background-color"],
+  [class*="transition-[box-shadow,background-color"] {
+    transition-duration: var(--tw-duration, var(--hover-transition-duration));
+  }
+}
+
 /* ── GitHub Theme palette (ported from the Obsidian "GitHub Theme" by
    @krios2146, v1.1.7). All UI chrome colors must come from these tokens;
    the only literals allowed outside this block are content-appearance
@@ -71,6 +86,10 @@
 :root {
   --tab-header-height: 40px;
   --content-max-width: 56rem;
+  /* Hover/surface background and color transition duration.
+     Defaults to 0ms for instant desktop-like hover feedback; set to e.g.
+     120ms or 150ms to re-enable smooth hover color transitions globally. */
+  --hover-transition-duration: 0ms;
   --background: #ffffff;
   --foreground: #24292f;
   --muted: #f6f8fa;
@@ -840,7 +859,7 @@ body {
   cursor: text;
   background: transparent;
   border: 1px solid transparent;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: background var(--hover-transition-duration) ease, border-color var(--hover-transition-duration) ease;
 }
 .wiki-properties-editable:hover {
   background: color-mix(in oklab, var(--muted) 55%, transparent);
@@ -860,7 +879,7 @@ body {
   padding: 2px 8px;
   margin: 0 -8px;
   cursor: text;
-  transition: background 0.12s ease;
+  transition: background var(--hover-transition-duration) ease;
 }
 .wiki-block:hover {
   background: color-mix(in oklab, var(--muted) 45%, transparent);
@@ -947,7 +966,7 @@ body {
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: background-color 80ms ease-out, color 80ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out;
 }
 .wiki-editor-tool-btn:hover {
   color: var(--foreground);

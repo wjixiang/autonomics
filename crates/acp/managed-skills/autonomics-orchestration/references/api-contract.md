@@ -47,9 +47,10 @@ Auto-injected non-sensitive environment variables in standard ACP sessions:
 
 | Method | Path | Status | Request Body / Notes |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/acp/sessions` | `200` | List `SessionSummary[]` (includes `status`, `live`, `pending_permissions_count`, `activity`, `workspace_id`, `created_by_agent`). |
+| `GET` | `/api/v1/acp/sessions` | `200` | List `SessionSummary[]`. Optional query params: `include_archived` (`bool`, default `false`), `workspace_id` (filter to one workspace), `include_worktrees` (`bool`, default `false`; expands `workspace_id` to its parent and sibling/child Git worktrees), `status` (`stopped`\|`starting`\|`idle`\|`running`\|`waiting_permission`\|`error`), `exclude_session_id` (omit your own `AUTONOMICS_SESSION_ID`). |
 | `POST` | `/api/v1/acp/sessions` | `201` | Create `SessionDetail`. Body: `CreateAcpSessionRequest` (`harness_id` UUID required unless `workspace_id` has `default_harness_id`). |
 | `GET` | `/api/v1/acp/sessions/{id}` | `200` | Full `SessionDetail`: summary + `config_options`, `modes`, `models`, `available_commands`, `plan`, `usage`, `pending_permissions`, `queued_prompts`, `stderr`, `events`. |
+| `GET` | `/api/v1/acp/sessions/{id}/events` | `200` | Lightweight `SessionEventsPage`: live status + `activity` + bounded tail of timeline `events` without scanning skills or dumping full transcripts. Query params: `after_seq` (`i64`, default `0`), `limit` (`1..=200`, default `50`), `kinds` (comma-separated, e.g. `user_prompt,assistant_message,tool_call,turn_end,error`), `max_payload_chars` (optional JSON truncation cap). |
 | `PATCH` | `/api/v1/acp/sessions/{id}` | `200` | Update `title`, `permission_mode`, `attach_mcp`, `mcp_access`, `linked_skill_roots`, `standing_instructions`. |
 | `DELETE` | `/api/v1/acp/sessions/{id}` | `204` | Permanently delete session and its transcript (avoid unless user explicitly asks). |
 | `POST` | `/api/v1/acp/sessions/{id}/start` | `200` | Boot the harness process and return hydrated `SessionDetail` (populates `config_options`, `modes`, `models`, `capabilities`). |
@@ -129,7 +130,33 @@ Auto-injected non-sensitive environment variables in standard ACP sessions:
 - `"waiting_permission"` — blocked on a pending permission or structured question in `pending_permissions`.
 - `"error"` — session failed (`last_error` explains why).
 
-### `StoredSessionEvent` (`detail.events[]`)
+### `SessionActivitySummary` (`summary.activity`, present on live sessions)
+- `turn_started_at` / `last_activity_at` (unix ms)
+- `plan_total`, `plan_completed`, `current_step`
+- `last_tool_title`, `last_tool_kind`, `last_tool_status`
+- `last_message_preview`
+- `pending_question_count`, `pending_attention_title`
+
+Note: `activity` is `null` for `stopped` sessions; inspect recent persisted actions via `GET /api/v1/acp/sessions/{id}/events` or `POST /api/v1/acp/sessions/{id}/btw`.
+
+### `SessionEventsPage` (`GET /api/v1/acp/sessions/{id}/events`)
+```json
+{
+  "session_id": "<uuid>",
+  "workspace_id": "<uuid or omitted>",
+  "status": "running",
+  "live": true,
+  "pending_permissions_count": 0,
+  "activity": { "...": "SessionActivitySummary when live" },
+  "total_matching_events": 12,
+  "skipped_older_events": 0,
+  "last_seq": 48,
+  "events": [ { "seq": 45, "session_id": "...", "turn_id": "...", "kind": "tool_call", "payload": {}, "created_at": 0 } ]
+}
+```
+Pass `after_seq=<last_seq>` on subsequent polls to read only new events.
+
+### `StoredSessionEvent` (`detail.events[]` and `page.events[]`)
 Each item has `{ "seq", "session_id", "turn_id", "kind", "payload", "created_at" }`.
 
 Common `kind` values:

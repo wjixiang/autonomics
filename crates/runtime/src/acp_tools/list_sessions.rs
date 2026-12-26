@@ -11,11 +11,20 @@ const MAX_LIMIT: usize = 100;
 
 #[tool(
     name = "acp_list_sessions",
-    description = "List persisted and live external ACP sessions so you can reuse an existing \
-                   warm session for follow-up analysis instead of starting from scratch, or \
-                   check which sessions are currently running or waiting for user permission."
+    description = "List persisted and live external ACP sessions (optionally scoped to a workspace \
+                   and its Git worktree family) so you can inspect peer agent activity, reuse an \
+                   existing warm session, or check which sessions are running or waiting for permission."
 )]
 pub(super) struct AcpListSessionsInput {
+    /// Optional workspace UUID filter.
+    #[serde(default)]
+    workspace_id: Option<String>,
+    /// When `workspace_id` is set, also include sessions in parent/sibling/child Git worktrees.
+    #[serde(default)]
+    include_worktrees: Option<bool>,
+    /// Optional session ID to exclude (for example, your own session ID).
+    #[serde(default)]
+    exclude_session_id: Option<String>,
     /// Optional harness ID or display name filter.
     #[serde(default)]
     harness: Option<String>,
@@ -46,8 +55,30 @@ impl ToolFunction for AcpListSessionsTool {
     type Input = AcpListSessionsInput;
 
     async fn run(&self, input: AcpListSessionsInput) -> Result<ToolResult, ToolError> {
-        let include_archived = input.include_archived.unwrap_or(false);
-        let sessions = match self.acp.list_sessions_filtered(include_archived).await {
+        let status_filter = match input
+            .status
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => match acp::SessionStatus::try_parse(raw) {
+                Some(parsed) => Some(parsed),
+                None => {
+                    return Ok(ToolResult::error(format!(
+                        "Invalid status `{raw}`: expected one of stopped, starting, idle, running, waiting_permission, error"
+                    )));
+                }
+            },
+            None => None,
+        };
+        let filter = acp::SessionListFilter {
+            include_archived: input.include_archived.unwrap_or(false),
+            workspace_id: input.workspace_id,
+            include_worktrees: input.include_worktrees.unwrap_or(false),
+            status: status_filter,
+            exclude_session_id: input.exclude_session_id,
+        };
+        let sessions = match self.acp.list_sessions_with_filter(&filter).await {
             Ok(list) => list,
             Err(err) => {
                 return Ok(ToolResult::error(format!(
@@ -57,11 +88,6 @@ impl ToolFunction for AcpListSessionsTool {
         };
         let harness_filter = input
             .harness
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let status_filter = input
-            .status
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
@@ -79,11 +105,6 @@ impl ToolFunction for AcpListSessionsTool {
                 if let Some(hf) = harness_filter
                     && s.harness_id != hf
                     && !s.harness_name.eq_ignore_ascii_case(hf)
-                {
-                    return false;
-                }
-                if let Some(sf) = status_filter
-                    && !s.status.as_str().eq_ignore_ascii_case(sf)
                 {
                     return false;
                 }

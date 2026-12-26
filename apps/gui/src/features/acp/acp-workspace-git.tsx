@@ -9,11 +9,10 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
-  FilePenLine,
   GitCommitHorizontal,
   LoaderCircle,
+  Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Trash2,
   X,
@@ -594,7 +593,7 @@ function GroupAction(props: { label: string; onClick: () => void; disabled?: boo
         event.stopPropagation();
         props.onClick();
       }}
-      className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground disabled:opacity-0"
+      className="grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 focus-visible:opacity-100 hover:text-foreground disabled:opacity-0"
     >
       {props.children}
     </button>
@@ -648,14 +647,14 @@ function AcpGitChangeSection(props: {
               disabled={props.busy || props.allPaths.length === 0}
               onClick={() => void props.onDiscard(props.allPaths)}
             >
-              <RotateCcw className="size-3" />
+              <X className="size-3" />
             </GroupAction>
             <GroupAction
               label={t("workspace.git.stageAll")}
               disabled={props.busy || props.allPaths.length === 0}
               onClick={() => void props.onStage(props.allPaths)}
             >
-              <FilePenLine className="size-3" />
+              <Plus className="size-3" />
             </GroupAction>
           </>
         ) : null}

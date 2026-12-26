@@ -32,6 +32,7 @@ pub(super) fn routes() -> Router<GatewayState> {
                 .patch(update_session)
                 .delete(delete_session),
         )
+        .route("/acp/sessions/{id}/events", get(list_session_events))
         .route("/acp/sessions/{id}/start", post(start_session))
         .route("/acp/sessions/{id}/fork", post(fork_session))
         .route("/acp/sessions/{id}/distill", post(distill_session))
@@ -104,6 +105,28 @@ pub(crate) struct RegistryQuery {
 pub(crate) struct ListSessionsQuery {
     #[serde(default)]
     pub include_archived: bool,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub include_worktrees: bool,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub exclude_session_id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SessionEventsQuery {
+    #[serde(default)]
+    pub after_seq: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Comma-separated event kinds (e.g. `user_prompt,assistant_message,tool_call,turn_end,error`).
+    #[serde(default)]
+    pub kinds: Option<String>,
+    /// Optional per-event JSON payload character cap for compact polling.
+    #[serde(default)]
+    pub max_payload_chars: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -479,16 +502,48 @@ pub(crate) async fn probe_draft(
     get,
     path = "/api/v1/acp/sessions",
     tag = "acp",
-    params(("include_archived" = Option<bool>, Query, description = "Also return archived sessions")),
-    responses((status = 200, body = Vec<acp::SessionSummary>))
+    params(
+        ("include_archived" = Option<bool>, Query, description = "Also return archived sessions"),
+        ("workspace_id" = Option<String>, Query, description = "Filter to sessions belonging to this workspace ID"),
+        ("include_worktrees" = Option<bool>, Query, description = "When workspace_id is set, also include parent and sibling/child Git worktree workspaces"),
+        ("status" = Option<String>, Query, description = "Filter by live status: stopped, starting, idle, running, waiting_permission, error"),
+        ("exclude_session_id" = Option<String>, Query, description = "Exclude a specific session ID (e.g. your own AUTONOMICS_SESSION_ID)")
+    ),
+    responses(
+        (status = 200, body = Vec<acp::SessionSummary>),
+        (status = 400, description = "Invalid filter value")
+    )
 )]
 pub(crate) async fn list_sessions(
     State(state): State<GatewayState>,
     Query(query): Query<ListSessionsQuery>,
 ) -> GatewayResult<Json<Vec<acp::SessionSummary>>> {
+    let status = match query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(acp::SessionStatus::try_parse(raw).ok_or_else(|| {
+            GatewayError::Status(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Invalid status `{raw}`: expected one of stopped, starting, idle, running, waiting_permission, error"
+                ),
+            )
+        })?),
+        None => None,
+    };
+    let filter = acp::SessionListFilter {
+        include_archived: query.include_archived,
+        workspace_id: query.workspace_id,
+        include_worktrees: query.include_worktrees,
+        status,
+        exclude_session_id: query.exclude_session_id,
+    };
     let sessions = state
         .acp
-        .list_sessions_filtered(query.include_archived)
+        .list_sessions_with_filter(&filter)
         .await
         .map_err(map_err)?;
     Ok(Json(sessions))
@@ -576,6 +631,52 @@ pub(crate) async fn get_session(
 ) -> GatewayResult<Json<acp::SessionDetail>> {
     let detail = state.acp.get_session(&id).await.map_err(map_err)?;
     Ok(Json(detail))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/acp/sessions/{id}/events",
+    tag = "acp",
+    params(
+        ("id" = String, Path, description = "ACP Session ID"),
+        ("after_seq" = Option<i64>, Query, description = "Return only events with seq > after_seq (default 0)"),
+        ("limit" = Option<usize>, Query, description = "Maximum number of latest matching events to return (default 50, max 200)"),
+        ("kinds" = Option<String>, Query, description = "Comma-separated event kind filter (e.g. user_prompt,assistant_message,tool_call,turn_end,error)"),
+        ("max_payload_chars" = Option<usize>, Query, description = "Optional per-event JSON payload character cap for compact inspection")
+    ),
+    responses(
+        (status = 200, body = acp::SessionEventsPage),
+        (status = 404, description = "Session not found")
+    )
+)]
+pub(crate) async fn list_session_events(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<SessionEventsQuery>,
+) -> GatewayResult<Json<acp::SessionEventsPage>> {
+    let kinds = query
+        .kinds
+        .as_deref()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let filter = acp::SessionEventsFilter {
+        after_seq: query.after_seq.unwrap_or(0),
+        limit: query.limit,
+        kinds,
+        max_payload_chars: query.max_payload_chars,
+    };
+    let page = state
+        .acp
+        .get_session_events(&id, &filter)
+        .await
+        .map_err(map_err)?;
+    Ok(Json(page))
 }
 
 #[utoipa::path(

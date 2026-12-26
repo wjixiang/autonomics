@@ -70,22 +70,34 @@ pub fn build_distillation_prompt(
         .unwrap_or_default();
 
     let mut prompt = format!(
-        "You are running in an isolated forked session to distill reusable experience and knowledge into the Autonomics Wiki.\n\
-         - Source session: `{source_title}`\n\
-         {workspace_line}\
-         - Scope: {scope_note}\n\
-         - Default Wiki tags for new or updated experience entries: `{tags_display}`\n\n\
-         Instructions:\n\
-         1. Identify durable, reusable knowledge worth preserving in the Wiki: root causes and verified fixes, architectural or algorithmic insights, experimental/analytical findings, pitfalls and workarounds, reusable workflows, or verified commands/configurations. Ignore trivial chit-chat, transient progress updates, or unverified guesses.\n\
-         2. Do NOT modify any workspace source files. Only read context if needed and write to the Wiki.\n\
-         3. Before writing, search the existing Wiki (`wiki_search`, or `GET /api/v1/wiki/search` if MCP is unavailable) for related entries so you avoid duplicates.\n\
-         4. If a relevant Wiki entry already exists, read it first (`wiki_get`) and incrementally update/append the new experience (`wiki_edit`, `wiki_patch`, or `wiki_write_cell`), preserving existing content. Otherwise create a concise, well-structured Wiki entry (`wiki_create`) tagged with [{tags_display}].\n\
-         5. If the conversation contains no reusable experience worth saving, skip writing to the Wiki.\n\
-         6. End your final response with a fenced JSON block in this exact format:\n\
-         ```wiki-distillation-result\n\
-         {{\"status\":\"completed\",\"summary\":\"One-sentence summary of what was distilled\",\"entries\":[{{\"id\":\"<wiki-entry-uuid>\",\"title\":\"<Entry Title>\",\"action\":\"created\"}}]}}\n\
-         ```\n\
-         Use `\"action\":\"updated\"` for updated entries, or `\"status\":\"skipped\"` with `\"entries\":[]` if nothing needed distilling."
+        concat!(
+            "You are running in an isolated forked session to distill reusable experience and knowledge into the Autonomics Wiki.\n",
+            "- Source session: `{source_title}`\n",
+            "{workspace_line}",
+            "- Scope: {scope_note}\n",
+            "- Default Wiki tags for new or updated experience entries: `{tags_display}`\n\n",
+            "Instructions:\n",
+            "1. Identify durable, reusable knowledge worth preserving in the Wiki: root causes and verified fixes, architectural or algorithmic insights, experimental/analytical findings, pitfalls and workarounds, reusable workflows, or verified commands/configurations. Ignore trivial chit-chat, transient progress updates, or unverified guesses.\n",
+            "2. Do NOT modify any workspace source files. Only read context if needed and write to the Wiki.\n",
+            "3. Enforce clear, single-entity entry boundaries:\n",
+            "   - Each Wiki entry should correspond to ONE well-defined entity (such as a specific tool, library, module, concept, mechanism, dataset, protocol, or recurring error class) rather than a session summary or a catch-all note.\n",
+            "   - Keep entry titles short, concise, and canonical, naming the entity itself (e.g. `Turso WAL Locking` or `Snakemake Conda Prefix`). Avoid overly long, sentence-like, or compound titles (e.g. `Debugging A, B, and C in Session X`) and avoid overly broad umbrella entries (e.g. `Project Notes`, `Backend Architecture`, `Debugging Experience`).\n",
+            "   - If the conversation contains substantial knowledge spanning multiple distinct entities or topics, split and distribute it across separate, focused entries—linking related entries with `[[Entry Title]]` wikilinks—instead of packing everything into one monolithic entry.\n",
+            "4. Prioritize reusing and updating existing entries:\n",
+            "   - Before creating any entry, search the existing Wiki (`wiki_search` and `wiki_list`, or `GET /api/v1/wiki/search` if MCP is unavailable) for each candidate entity, including aliases, abbreviations, or closely related titles, so you avoid duplicates.\n",
+            "   - Strongly prefer updating an existing entry over creating a new one: read it first (`wiki_get`) and incrementally update/append the new experience (`wiki_edit`, `wiki_patch`, or `wiki_write_cell`), preserving existing content.\n",
+            "   - Only create a new concise, well-structured entry (`wiki_create`, tagged with [{tags_display}]) when no existing entry cleanly owns that entity.\n",
+            "5. If the conversation contains no reusable experience worth saving, skip writing to the Wiki.\n",
+            "6. End your final response with a fenced JSON block in this exact format (listing every created or updated entry):\n",
+            "```wiki-distillation-result\n",
+            "{{\"status\":\"completed\",\"summary\":\"One-sentence summary of what was distilled\",\"entries\":[{{\"id\":\"<wiki-entry-uuid>\",\"title\":\"<Entry Title>\",\"action\":\"created\"}}]}}\n",
+            "```\n",
+            "Use `\"action\":\"updated\"` for updated entries, or `\"status\":\"skipped\"` with `\"entries\":[]` if nothing needed distilling."
+        ),
+        source_title = source_title,
+        workspace_line = workspace_line,
+        scope_note = scope_note,
+        tags_display = tags_display,
     );
 
     let extra = custom_template.trim();
@@ -411,6 +423,11 @@ mod tests {
         assert!(prompt.contains("Genomics"));
         assert!(prompt.contains("since the previous distillation"));
         assert!(prompt.contains("experience, bio"));
+        assert!(prompt.contains("single-entity entry boundaries"));
+        assert!(prompt.contains("Avoid overly long"));
+        assert!(prompt.contains("avoid overly broad umbrella entries"));
+        assert!(prompt.contains("split and distribute it across separate, focused entries"));
+        assert!(prompt.contains("Prioritize reusing and updating existing entries"));
         assert!(prompt.contains("Focus on Snakemake pitfalls."));
         assert!(prompt.contains("```wiki-distillation-result"));
     }

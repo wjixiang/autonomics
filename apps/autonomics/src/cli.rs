@@ -12,6 +12,7 @@
 //! keep using flat paths like `tui::cli::{Command, TuiArgs}`.
 
 mod bib;
+mod browser;
 mod config;
 mod mcp;
 mod run;
@@ -22,6 +23,12 @@ use clap::{Parser, Subcommand};
 
 pub use bib::{
     BibAction, BibArgs, ExportArgs, InfoArgs, ListArgs, ReextractArgs, RequestsArgs, UploadArgs,
+};
+pub use browser::{
+    BrowserAction, BrowserArgs, ConsoleArgs, DialogAcceptArgs, DialogAction, DialogArgs, FillArgs,
+    GotoArgs, GuideArgs, GuideTopic, PressArgs, ScreenshotArgs, ScrollArgs, ScrollDirection,
+    SelectArgs, SnapshotArgs, TabAction, TabArgs, TabCreateArgs, TabTargetArgs, TargetArgs,
+    TypeArgs, WaitArgs, WaitLoadState,
 };
 pub use config::{ConfigAction, ConfigArgs, Format};
 pub use mcp::{
@@ -43,6 +50,10 @@ pub struct Cli {
 pub enum Command {
     /// Bibliography management — upload full-text PDFs, list pending requests.
     Bib(BibArgs),
+
+    /// Drive the browser built into the Autonomics desktop app (snapshot,
+    /// read, and later act on tabs the user shares with this agent).
+    Browser(BrowserArgs),
 
     /// Execute one prompt with an external ACP harness
     Run(RunArgs),

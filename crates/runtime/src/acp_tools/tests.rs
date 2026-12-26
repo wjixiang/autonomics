@@ -988,3 +988,184 @@ async fn acp_control_session_archives_and_unarchives_sessions() {
     let active_after = parse_tool_json(&list.implementation.execute(json!({})).await.unwrap());
     assert_eq!(active_after["total_matched"], 1);
 }
+
+#[tokio::test]
+async fn acp_list_sessions_filters_by_workspace_worktree_family_and_excludes_self() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = acp::AcpStorage::open_in_memory().await.unwrap();
+    let manager = acp::AcpManager::new(storage, dir.path().to_path_buf(), None)
+        .await
+        .unwrap();
+
+    let repo_dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo_dir.path())
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    std::fs::write(repo_dir.path().join("README.md"), "workspace\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-m", "initial"]);
+
+    let parent_ws = manager
+        .workspaces()
+        .create(&acp::CreateWorkspaceInput {
+            name: "Parent Repo".into(),
+            kind: acp::WorkspaceKind::Local,
+            root_path: Some(repo_dir.path().display().to_string()),
+            mounts: vec![],
+            default_harness_id: None,
+            permission_mode: None,
+            standing_instructions: None,
+            wiki_entry_id: None,
+            created_by_agent: None,
+            tags: vec![],
+            target_location_id: None,
+            remote_root_path: None,
+        })
+        .await
+        .unwrap();
+    let worktree_ws = manager
+        .workspaces()
+        .create_worktree(
+            &parent_ws.id,
+            &acp::CreateWorktreeInput {
+                branch: "agent/sibling".into(),
+                base_branch: None,
+                reuse_branch: false,
+                name: Some("Sibling WT".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let unrelated_ws = manager
+        .workspaces()
+        .create(&acp::CreateWorkspaceInput {
+            name: "Other WS".into(),
+            kind: acp::WorkspaceKind::Managed,
+            root_path: None,
+            mounts: vec![],
+            default_harness_id: None,
+            permission_mode: None,
+            standing_instructions: None,
+            wiki_entry_id: None,
+            created_by_agent: None,
+            tags: vec![],
+            target_location_id: None,
+            remote_root_path: None,
+        })
+        .await
+        .unwrap();
+
+    let harness = manager
+        .create_harness(&acp::HarnessInput {
+            name: "Local".into(),
+            preset: None,
+            command: "true".into(),
+            args: vec![],
+            env: BTreeMap::new(),
+            env_remove: vec![],
+            default_cwd: None,
+            auth_method: None,
+            permission_mode: acp::PermissionMode::Ask,
+            description: None,
+            tags: vec![],
+            attach_mcp: false,
+            mcp_access: acp::McpAccessMode::ReadOnly,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+
+    let make_session = |ws_id: &str, title: &str| {
+        let manager = manager.clone();
+        let harness_id = harness.id.clone();
+        let ws_id = ws_id.to_string();
+        let title = title.to_string();
+        async move {
+            manager
+                .create_session(acp::CreateSessionRequest {
+                    harness_id,
+                    title: Some(title),
+                    cwd: None,
+                    additional_dirs: vec![],
+                    permission_mode: None,
+                    attach_mcp: Some(false),
+                    mcp_access: None,
+                    created_by_agent: None,
+                    wiki_entry_id: None,
+                    linked_skill_roots: vec![],
+                    standing_instructions: None,
+                    workspace_id: Some(ws_id),
+                    auto_start: false,
+                })
+                .await
+                .unwrap()
+                .summary
+                .id
+        }
+    };
+
+    let s_self = make_session(&parent_ws.id, "Self").await;
+    let s_peer = make_session(&parent_ws.id, "Peer").await;
+    let s_wt = make_session(&worktree_ws.id, "Worktree Peer").await;
+    let _s_other = make_session(&unrelated_ws.id, "Unrelated").await;
+
+    let tools = acp_tools(Some(manager), "/root/researcher");
+    let list = find_tool(&tools, "acp_list_sessions");
+
+    let exact = parse_tool_json(
+        &list
+            .implementation
+            .execute(json!({
+                "workspace_id": parent_ws.id,
+                "exclude_session_id": s_self,
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(exact["total_matched"], 1);
+    assert_eq!(exact["sessions"][0]["id"], s_peer);
+
+    let with_wt = parse_tool_json(
+        &list
+            .implementation
+            .execute(json!({
+                "workspace_id": worktree_ws.id,
+                "include_worktrees": true,
+                "exclude_session_id": s_wt,
+            }))
+            .await
+            .unwrap(),
+    );
+    let mut ids: Vec<&str> = with_wt["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["id"].as_str())
+        .collect();
+    ids.sort();
+    let mut expected = vec![s_self.as_str(), s_peer.as_str()];
+    expected.sort();
+    assert_eq!(ids, expected);
+
+    let invalid = list
+        .implementation
+        .execute(json!({ "status": "bogus" }))
+        .await
+        .unwrap();
+    assert_eq!(invalid.is_error, Some(true));
+}

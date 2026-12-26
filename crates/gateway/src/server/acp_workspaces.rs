@@ -88,6 +88,9 @@ pub(crate) struct WorkspaceFileEntry {
     /// Path relative to the workspace root, without a leading slash.
     pub path: String,
     pub is_dir: bool,
+    pub is_symlink: bool,
+    /// False when a symbolic link cannot be followed within the workspace.
+    pub readable: bool,
     /// `0` for a directory.
     pub len: u64,
     /// How many entries a directory holds; `None` for a file.
@@ -558,14 +561,17 @@ pub(crate) async fn list_files(
                 if entry.path.split('/').any(|part| part == ".git") {
                     continue;
                 }
-                if entry.is_dir {
+                // Match links by name, but do not recurse through aliases or cycles.
+                if entry.is_dir && !entry.is_symlink {
                     pending.push_back(entry.path.clone());
                 }
                 if entry.path.to_lowercase().contains(&search) {
                     matches.push(WorkspaceFileEntry {
-                        writable: files.check_writable(&entry.path).is_ok(),
+                        writable: entry.readable && files.check_writable(&entry.path).is_ok(),
                         path: entry.path,
                         is_dir: entry.is_dir,
+                        is_symlink: entry.is_symlink,
+                        readable: entry.readable,
                         len: entry.len,
                         children: None,
                         modified_at: to_millis(entry.modified),
@@ -581,7 +587,7 @@ pub(crate) async fn list_files(
     let entries = files.list(&dir).await.map_err(fs_err)?;
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
-        let writable = files.check_writable(&entry.path).is_ok();
+        let writable = entry.readable && files.check_writable(&entry.path).is_ok();
         // A folder shows how many items it holds where a file shows its size.
         // A folder that cannot be read is still listed, without a count.
         let children = if entry.is_dir {
@@ -597,6 +603,8 @@ pub(crate) async fn list_files(
             writable,
             path: entry.path,
             is_dir: entry.is_dir,
+            is_symlink: entry.is_symlink,
+            readable: entry.readable,
             len: entry.len,
             children,
             modified_at: to_millis(entry.modified),
@@ -902,6 +910,8 @@ pub(crate) async fn upload_file(
             writable: true,
             path: entry.path,
             is_dir: entry.is_dir,
+            is_symlink: entry.is_symlink,
+            readable: entry.readable,
             len: entry.len,
             children: None,
             modified_at: to_millis(entry.modified),

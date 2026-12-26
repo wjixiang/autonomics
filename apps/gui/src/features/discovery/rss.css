@@ -218,7 +218,7 @@
   border-bottom: 1px solid var(--border);
   padding: 12px 12px 8px;
   border-left: 3px solid transparent;
-  transition: background .15s
+  transition: background var(--hover-transition-duration)
 }
 .rss-article:hover {
   background: color-mix(in srgb,var(--muted) 50%,transparent)

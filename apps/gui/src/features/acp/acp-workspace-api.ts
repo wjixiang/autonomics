@@ -38,6 +38,8 @@ export type AcpUpdateWorkspaceInput = {
 export type AcpWorkspaceFile = {
   path: string;
   is_dir: boolean;
+  is_symlink?: boolean;
+  readable?: boolean;
   len: number;
   /** How many entries a folder holds; absent for a file. */
   children?: number | null;

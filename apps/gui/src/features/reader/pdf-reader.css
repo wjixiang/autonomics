@@ -109,7 +109,7 @@
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: background .16s ease, color .16s ease;
+  transition: background var(--hover-transition-duration) ease, color var(--hover-transition-duration) ease;
 }
 .reader-rail-button svg { width: 16px; height: 16px; }
 .reader-rail-button:hover { background: var(--accent); color: var(--accent-foreground); }
@@ -131,7 +131,7 @@
 .reader-sidebar-resizer {
   cursor: col-resize;
   background: var(--border);
-  transition: background .15s ease;
+  transition: background var(--hover-transition-duration) ease;
 }
 .reader-sidebar-resizer:hover,
 .reader-sidebar-resizer.dragging { background: var(--primary); }
@@ -348,7 +348,7 @@
   font: inherit;
   font-weight: 500;
   cursor: pointer;
-  transition: background .15s ease, color .15s ease, border-color .15s ease;
+  transition: background var(--hover-transition-duration) ease, color var(--hover-transition-duration) ease, border-color var(--hover-transition-duration) ease;
 }
 .reader-toolbar button svg { width: 16px; height: 16px; flex: none; }
 .reader-toolbar button:hover { background: var(--accent); color: var(--accent-foreground); }

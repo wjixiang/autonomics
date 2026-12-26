@@ -69,6 +69,27 @@ export const DEFAULT_WINDOW = 60;
 export const LOAD_CHUNK = 80;
 export const MAX_WINDOW = 500;
 
+/** Distance from the bottom edge that still counts as resting at the latest message. */
+const BOTTOM_THRESHOLD_PX = 48;
+/** Exact-bottom tolerance used to re-arm follow after clamping / programmatic pins. */
+const BOTTOM_SNAP_PX = 2;
+
+/** Returns true when a nested scrollable element between `target` and `boundary`
+ *  can consume an upward wheel scroll, so wheeling inside it should not unpin the transcript. */
+function canScrollUpInside(target: EventTarget | null, boundary: HTMLElement): boolean {
+  let node = target instanceof HTMLElement ? target : null;
+  while (node && node !== boundary) {
+    if (node.scrollTop > 0 && node.scrollHeight > node.clientHeight + 1) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
 function formatTime(time: number) {
   return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
@@ -1042,6 +1063,7 @@ export function AgentTranscript({
   const blockCount = transcriptBlocks.length;
   const defaultStart = Math.max(0, blockCount - DEFAULT_WINDOW);
   const [blockWindow, setBlockWindow] = useState(() => ({
+    sessionId,
     length: blockCount,
     start: defaultStart,
   }));
@@ -1052,30 +1074,58 @@ export function AgentTranscript({
     setTranscriptNode(node);
   }, []);
   const atBottomRef = useRef(true);
+  const scrollingToBottomRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const windowStartRef = useRef(0);
   const pendingAnchorRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
+  const suppressAutoPinRef = useRef(false);
+  const suppressAutoPinRafRef = useRef<number | null>(null);
+  const prevSessionIdRef = useRef(sessionId);
 
-  const windowStart = blockWindow.length === blockCount
-    ? blockWindow.start
-    : atBottomRef.current
-      ? defaultStart
-      : Math.min(blockWindow.start, Math.max(0, blockCount - 1));
-  if (blockWindow.length !== blockCount) {
-    setBlockWindow({ length: blockCount, start: windowStart });
+  const sessionChanged = blockWindow.sessionId !== sessionId;
+  const windowStart = sessionChanged
+    ? defaultStart
+    : blockWindow.length === blockCount
+      ? blockWindow.start
+      : atBottomRef.current
+        ? defaultStart
+        : Math.min(blockWindow.start, Math.max(0, blockCount - 1));
+  if (sessionChanged || blockWindow.length !== blockCount) {
+    setBlockWindow({ sessionId, length: blockCount, start: windowStart });
   }
   windowStartRef.current = windowStart;
 
-  const toggleExpand = useCallback((id: number, open: boolean) => {
-    setExpanded((current) => ({ ...current, [id]: open }));
+  const suppressAutoPinForFrame = useCallback(() => {
+    suppressAutoPinRef.current = true;
+    if (suppressAutoPinRafRef.current !== null) {
+      cancelAnimationFrame(suppressAutoPinRafRef.current);
+    }
+    suppressAutoPinRafRef.current = requestAnimationFrame(() => {
+      suppressAutoPinRafRef.current = null;
+      suppressAutoPinRef.current = false;
+    });
   }, []);
+
+  useEffect(() => () => {
+    if (suppressAutoPinRafRef.current !== null) {
+      cancelAnimationFrame(suppressAutoPinRafRef.current);
+    }
+  }, []);
+
+  const toggleExpand = useCallback((id: number, open: boolean) => {
+    if (open) suppressAutoPinForFrame();
+    setExpanded((current) => ({ ...current, [id]: open }));
+  }, [suppressAutoPinForFrame]);
 
   const toggleWork = useCallback((id: number, open: boolean) => {
+    if (open) suppressAutoPinForFrame();
     setExpandedWork((current) => ({ ...current, [id]: open }));
-  }, []);
+  }, [suppressAutoPinForFrame]);
 
   const toggleTurnDiff = useCallback((turnKey: string, open: boolean) => {
+    if (open) suppressAutoPinForFrame();
     setExpandedTurnDiffs((current) => ({ ...current, [turnKey]: open }));
-  }, []);
+  }, [suppressAutoPinForFrame]);
 
   const copyMessage = useCallback((text: string) => {
     void copyText(text).then((outcome) => {
@@ -1087,22 +1137,46 @@ export function AgentTranscript({
 
   const applyWindowStart = useCallback((next: number) => {
     windowStartRef.current = next;
-    setBlockWindow({ length: blockCount, start: next });
-  }, [blockCount]);
+    setBlockWindow({ sessionId, length: blockCount, start: next });
+  }, [blockCount, sessionId]);
+
+  const pinToBottom = useCallback((viewport: HTMLDivElement | null) => {
+    if (!viewport || viewport.clientHeight <= 0 || pendingAnchorRef.current) return;
+    const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    if (viewport.scrollTop < maxTop - 1) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+    lastScrollTopRef.current = viewport.scrollTop;
+  }, []);
 
   const loadEarlier = useCallback(() => {
     const viewport = transcriptRef.current;
     const next = Math.max(0, windowStartRef.current - LOAD_CHUNK);
-    if (next < windowStartRef.current && viewport) {
-      pendingAnchorRef.current = { scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight };
+    if (next < windowStartRef.current) {
+      atBottomRef.current = false;
+      if (viewport) {
+        pendingAnchorRef.current = { scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight };
+      }
     }
     applyWindowStart(next);
   }, [applyWindowStart]);
 
   const scrollToBottom = useCallback(() => {
+    scrollingToBottomRef.current = true;
     applyWindowStart(defaultStart);
     requestAnimationFrame(() => {
-      transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
+      const viewport = transcriptRef.current;
+      if (!viewport || !scrollingToBottomRef.current) return;
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      if (distanceFromBottom <= BOTTOM_SNAP_PX) {
+        scrollingToBottomRef.current = false;
+        atBottomRef.current = true;
+        setAtBottom(true);
+        lastScrollTopRef.current = viewport.scrollTop;
+        return;
+      }
+      viewport.scrollTo({ top: viewport.scrollHeight, behavior: "smooth" });
     });
   }, [applyWindowStart, defaultStart]);
 
@@ -1113,36 +1187,145 @@ export function AgentTranscript({
     const viewport = transcriptRef.current;
     if (viewport) {
       viewport.scrollTop = anchor.scrollTop + viewport.scrollHeight - anchor.scrollHeight;
+      lastScrollTopRef.current = viewport.scrollTop;
     }
   }, [windowStart]);
 
-  useEffect(() => {
-    if (atBottomRef.current) {
-      transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight });
+  // Reset scroll pin whenever a transcript viewport mounts or switches sessions
+  // (load, restore, fork, hand-off, or switching sessions inside a wiki cell).
+  useLayoutEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      setExpanded({});
+      setExpandedWork({});
+      setExpandedTurnDiffs({});
     }
-  }, [messages.length, streaming?.text]);
+    atBottomRef.current = true;
+    scrollingToBottomRef.current = false;
+    pendingAnchorRef.current = null;
+    suppressAutoPinRef.current = false;
+    lastScrollTopRef.current = 0;
+    setAtBottom(true);
+    pinToBottom(transcriptNode);
+  }, [sessionId, transcriptNode, pinToBottom]);
+
+  useLayoutEffect(() => {
+    if (atBottomRef.current && !suppressAutoPinRef.current) {
+      pinToBottom(transcriptRef.current);
+    }
+  }, [messages.length, streaming?.text, historyLoading, pinToBottom]);
 
   useEffect(() => {
     const viewport = transcriptNode;
     if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      if (
+        event.deltaY < 0 &&
+        viewport.scrollHeight > viewport.clientHeight + 1 &&
+        !canScrollUpInside(event.target, viewport)
+      ) {
+        atBottomRef.current = false;
+        scrollingToBottomRef.current = false;
+      }
+    };
     const onScroll = () => {
-      const bottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 48;
-      atBottomRef.current = bottom;
-      setAtBottom(bottom);
-      if (!bottom && viewport.scrollTop <= 32 && windowStartRef.current > 0 && !pendingAnchorRef.current) {
+      if (viewport.clientHeight <= 0) return;
+      const currentTop = viewport.scrollTop;
+      const prevTop = lastScrollTopRef.current;
+      lastScrollTopRef.current = currentTop;
+
+      const distanceFromBottom = viewport.scrollHeight - currentTop - viewport.clientHeight;
+      if (distanceFromBottom <= BOTTOM_SNAP_PX) {
+        scrollingToBottomRef.current = false;
+        atBottomRef.current = true;
+        setAtBottom(true);
+        return;
+      }
+
+      if (distanceFromBottom < BOTTOM_THRESHOLD_PX) {
+        setAtBottom(true);
+        if (currentTop < prevTop - 1) {
+          atBottomRef.current = false;
+          scrollingToBottomRef.current = false;
+        } else if (currentTop > prevTop + 1) {
+          scrollingToBottomRef.current = false;
+          atBottomRef.current = true;
+        }
+        return;
+      }
+
+      if (scrollingToBottomRef.current) {
+        return;
+      }
+
+      if (atBottomRef.current) {
+        if (currentTop < prevTop - 1 || suppressAutoPinRef.current) {
+          atBottomRef.current = false;
+          setAtBottom(false);
+        } else {
+          // Content grew or viewport shrank while a programmatic scroll event was queued;
+          // stay pinned to the latest message instead of falsely unpinning.
+          pinToBottom(viewport);
+          return;
+        }
+      } else {
+        setAtBottom(false);
+      }
+
+      if (!atBottomRef.current && currentTop <= 32 && windowStartRef.current > 0 && !pendingAnchorRef.current) {
         loadEarlier();
       }
     };
+    viewport.addEventListener("wheel", onWheel, { passive: true });
     viewport.addEventListener("scroll", onScroll, { passive: true });
-    return () => viewport.removeEventListener("scroll", onScroll);
-  }, [transcriptNode, loadEarlier]);
+    return () => {
+      viewport.removeEventListener("wheel", onWheel);
+      viewport.removeEventListener("scroll", onScroll);
+    };
+  }, [transcriptNode, loadEarlier, pinToBottom]);
 
-  useLayoutEffect(() => {
-    if (!transcriptNode) return;
-    transcriptNode.scrollTop = transcriptNode.scrollHeight;
-    atBottomRef.current = true;
-    setAtBottom(true);
-  }, [transcriptNode]);
+  // Keep the viewport pinned to the latest message as async Markdown (Comark),
+  // inline images, visual frames, diffs, and portal/tab layout settle.
+  useEffect(() => {
+    const viewport = transcriptNode;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    const content =
+      viewport.querySelector<HTMLElement>('[data-slot="scroll-area-content"]') ??
+      (viewport.firstElementChild instanceof HTMLElement ? viewport.firstElementChild : null);
+
+    const handleResize = () => {
+      if (viewport.clientHeight <= 0) return;
+      if (suppressAutoPinRef.current) {
+        const distanceFromBottom =
+          viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+        if (distanceFromBottom >= BOTTOM_THRESHOLD_PX) {
+          atBottomRef.current = false;
+          setAtBottom(false);
+        }
+        return;
+      }
+      if (atBottomRef.current) {
+        pinToBottom(viewport);
+      } else if (scrollingToBottomRef.current) {
+        viewport.scrollTo({ top: viewport.scrollHeight, behavior: "smooth" });
+      } else {
+        const distanceFromBottom =
+          viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+        if (distanceFromBottom >= BOTTOM_THRESHOLD_PX) {
+          setAtBottom(false);
+        }
+      }
+    };
+
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(viewport);
+    if (content && content !== viewport) {
+      observer.observe(content);
+    }
+    handleResize();
+
+    return () => observer.disconnect();
+  }, [transcriptNode, pinToBottom]);
 
   useEffect(() => {
     const root = containerRef.current;
@@ -1296,6 +1479,9 @@ export function AgentTranscript({
     );
     if (index < 0) return;
     if (index >= windowStartRef.current && index < windowStartRef.current + MAX_WINDOW) return;
+    atBottomRef.current = false;
+    scrollingToBottomRef.current = false;
+    setAtBottom(false);
     applyWindowStart(Math.max(0, index - 10));
   }, [applyWindowStart, transcriptBlocks]);
   const running = statusLabel(status);

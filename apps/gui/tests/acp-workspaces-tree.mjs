@@ -288,6 +288,7 @@ try {
       calls.push({ method, path, dir });
       if (dir === 'docs') return route.fulfill({ json: [file('docs/biomed-harness-comparison-priority.md')] });
       if (dir === 'outputs') return route.fulfill({ json: [file('outputs/plot.png', false, true, 2048)] });
+      if (dir === 'autonomics') return route.fulfill({ json: [file('autonomics/README.md')] });
       return route.fulfill({ json: rootEntries() });
     }
     if (path === '/acp/workspaces/ws-1/dirs' && method === 'POST') {
@@ -609,6 +610,31 @@ try {
   rootEntries = initialRootEntries;
   await page.evaluate(() => window.emitWorkspaceFileChanges(['agent-output.txt']));
   await filesTree.locator('[data-file-row="agent-output.txt"]').waitFor({ state: 'detached' });
+
+  // A directory link is expandable; an unavailable link is identified but cannot be opened.
+  rootEntries = () => [
+    ...initialRootEntries(),
+    { ...file('autonomics', true), is_symlink: true, readable: true },
+    { ...file('broken', false, false), is_symlink: true, readable: false },
+  ];
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['autonomics', 'broken']));
+  const linkedDir = filesTree.locator('[data-file-row="autonomics"]');
+  const brokenLink = filesTree.locator('[data-file-row="broken"]');
+  await linkedDir.getByRole('img', { name: 'Symbolic link', exact: true }).waitFor();
+  await brokenLink.getByRole('img', { name: /target is unavailable/ }).waitFor();
+  await brokenLink.click();
+  await page.getByText('Cannot be opened', { exact: true }).waitFor();
+  assert.equal(await brokenLink.getAttribute('aria-selected'), 'false');
+  await linkedDir.getByRole('button', { name: 'Expand folder' }).click();
+  await filesTree.locator('[data-file-row="autonomics/README.md"]').waitFor();
+  assert.equal(await linkedDir.getAttribute('aria-expanded'), 'true');
+  if (process.env.ACP_SYMLINK_SCREENSHOT) {
+    await files.screenshot({ path: process.env.ACP_SYMLINK_SCREENSHOT });
+  }
+  await linkedDir.getByRole('button', { name: 'Collapse folder' }).click();
+  rootEntries = initialRootEntries;
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['autonomics', 'broken']));
+  await linkedDir.waitFor({ state: 'detached' });
 
   // Protected manifest file only offers Download (no Delete/Rename).
   await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });

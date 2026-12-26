@@ -656,15 +656,20 @@ impl SessionStatus {
         }
     }
 
-    pub fn parse(raw: &str) -> Self {
-        match raw.trim() {
-            "starting" => Self::Starting,
-            "idle" => Self::Idle,
-            "running" => Self::Running,
-            "waiting_permission" => Self::WaitingPermission,
-            "error" => Self::Error,
-            _ => Self::Stopped,
+    pub fn try_parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "stopped" => Some(Self::Stopped),
+            "starting" => Some(Self::Starting),
+            "idle" => Some(Self::Idle),
+            "running" => Some(Self::Running),
+            "waiting_permission" => Some(Self::WaitingPermission),
+            "error" => Some(Self::Error),
+            _ => None,
         }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        Self::try_parse(raw).unwrap_or(Self::Stopped)
     }
 }
 
@@ -983,6 +988,44 @@ pub struct UpdateQueuedPromptRequest {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct ReorderQueuedPromptsRequest {
     pub ids: Vec<String>,
+}
+
+/// Filter parameters for listing ACP sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionListFilter {
+    pub include_archived: bool,
+    pub workspace_id: Option<String>,
+    pub include_worktrees: bool,
+    pub status: Option<SessionStatus>,
+    pub exclude_session_id: Option<String>,
+}
+
+/// Filter parameters for reading a bounded slice of a session's event timeline.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionEventsFilter {
+    pub after_seq: i64,
+    pub limit: Option<usize>,
+    pub kinds: Vec<String>,
+    pub max_payload_chars: Option<usize>,
+}
+
+/// Lightweight snapshot of a session's live status and bounded timeline events.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionEventsPage {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    pub status: SessionStatus,
+    pub live: bool,
+    pub pending_permissions_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<SessionActivitySummary>,
+    pub total_matching_events: usize,
+    pub skipped_older_events: usize,
+    /// Highest persisted event sequence number for this session (0 when empty).
+    pub last_seq: i64,
+    pub events: Vec<StoredSessionEvent>,
 }
 
 /// Full hydrated view of an ACP session for its editor tab.
