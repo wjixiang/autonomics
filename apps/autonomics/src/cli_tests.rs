@@ -321,12 +321,38 @@ fn browser_parses_commands_and_global_options() {
         vec!["browser", "back"],
         vec!["browser", "forward"],
         vec!["browser", "reload"],
+        vec![
+            "browser",
+            "snapshot",
+            "-i",
+            "--selector",
+            "main",
+            "--depth",
+            "3",
+            "--urls",
+        ],
+        vec!["browser", "screenshot"],
+        vec!["browser", "screenshot", "--out", "/tmp/page.png"],
         vec!["browser", "click", "@e3"],
         vec!["browser", "click", "--selector", "#go"],
+        vec!["browser", "dblclick", "@e3"],
         vec!["browser", "fill", "@e4", "--value", "hello"],
         vec!["browser", "fill", "--selector", "#q", "--value-stdin"],
+        vec!["browser", "type", "--input", "abc"],
+        vec!["browser", "press", "Control+a"],
+        vec!["browser", "select", "@e5", "--value", "blue"],
+        vec!["browser", "check", "@e6"],
+        vec!["browser", "uncheck", "@e6"],
+        vec!["browser", "hover", "@e3"],
+        vec!["browser", "focus", "@e4"],
         vec!["browser", "scroll", "--direction", "down"],
         vec!["browser", "scroll", "--direction", "up", "--amount", "200"],
+        vec!["browser", "scrollintoview", "@e3"],
+        vec!["browser", "wait", "--text", "Done", "--load", "idle"],
+        vec!["browser", "dialog", "accept"],
+        vec!["browser", "dialog", "accept", "--text", "Alice"],
+        vec!["browser", "dialog", "dismiss"],
+        vec!["browser", "console", "--limit", "10"],
     ] {
         assert!(parse(&argv).is_ok(), "{argv:?}");
     }
@@ -334,6 +360,7 @@ fn browser_parses_commands_and_global_options() {
     for argv in [
         vec!["browser"],
         vec!["browser", "tab"],
+        vec!["browser", "dialog"],
         vec!["browser", "guide", "--topic", "nope"],
         vec!["browser", "click"],
         vec!["browser", "click", "@e3", "--selector", "#go"],
@@ -341,6 +368,7 @@ fn browser_parses_commands_and_global_options() {
         vec!["browser", "fill", "@e4", "--value", "a", "--value-stdin"],
         vec!["browser", "scroll"],
         vec!["browser", "scroll", "--direction", "left"],
+        vec!["browser", "wait", "--load", "bogus"],
     ] {
         assert!(parse(&argv).is_err(), "{argv:?}");
     }

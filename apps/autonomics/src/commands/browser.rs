@@ -2,15 +2,19 @@
 //! Electron bridge. See `docs/design/autonomics-browser-cli_zh.md`.
 
 use std::io::Read as _;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use color_eyre::Result;
 use serde_json::{Map, Value, json};
 
 use runtime::desktop_browser::client::{BrowserClient, CommandFailure};
-use runtime::desktop_browser::protocol::{self, BridgeFailure, resolve_agent};
+use runtime::desktop_browser::protocol::{self, BridgeFailure, decode_base64, resolve_agent};
 use runtime::desktop_browser::render;
 
-use crate::cli::{BrowserAction, BrowserArgs, GuideTopic, ScrollDirection, TabAction};
+use crate::cli::{
+    BrowserAction, BrowserArgs, DialogAction, GuideTopic, ScrollDirection, TabAction, WaitLoadState,
+};
 
 const COMMANDS: &str =
     include_str!("../../../../crates/acp/managed-skills/autonomics-browser/references/commands.md");
@@ -96,6 +100,31 @@ fn target_args(reference: Option<&str>, selector: Option<&str>) -> Map<String, V
     map
 }
 
+fn default_screenshot_path(state_dir: &std::path::Path, page: &str) -> PathBuf {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let safe_page: String = page
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let label = if safe_page.is_empty() {
+        "tab"
+    } else {
+        safe_page.as_str()
+    };
+    state_dir
+        .join("screenshots")
+        .join(format!("{label}-{ts}.png"))
+}
+
 async fn execute(args: BrowserArgs) -> Result<(), Failure> {
     if let BrowserAction::Guide(guide) = &args.action {
         print_guide(guide.topic);
@@ -107,7 +136,8 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
             protocol::SESSION_ID_ENV
         ))
     })?;
-    let client = BrowserClient::connect(&autonomics_config::state_dir(), agent)?;
+    let state_dir = autonomics_config::state_dir();
+    let client = BrowserClient::connect(&state_dir, agent)?;
 
     let mut page_override: Option<&str> = args.page.as_deref();
     let (command, arguments) = match &args.action {
@@ -130,14 +160,33 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
         BrowserAction::Forward => ("forward", json!({})),
         BrowserAction::Reload => ("reload", json!({})),
         BrowserAction::Snapshot(snapshot) => {
-            ("snapshot", json!({ "interactive": snapshot.interactive }))
+            let mut map = Map::new();
+            map.insert("interactive".into(), Value::Bool(snapshot.interactive));
+            if let Some(selector) = &snapshot.selector {
+                map.insert("selector".into(), Value::String(selector.clone()));
+            }
+            if let Some(depth) = snapshot.depth {
+                map.insert("depth".into(), json!(depth));
+            }
+            if snapshot.urls {
+                map.insert("urls".into(), Value::Bool(true));
+            }
+            ("snapshot", Value::Object(map))
         }
         BrowserAction::Read => ("read", json!({})),
-        BrowserAction::Click(click) => (
+        BrowserAction::Screenshot(_) => ("screenshot", json!({})),
+        BrowserAction::Click(target) => (
             "click",
             Value::Object(target_args(
-                click.reference.as_deref(),
-                click.selector.as_deref(),
+                target.reference.as_deref(),
+                target.selector.as_deref(),
+            )),
+        ),
+        BrowserAction::Dblclick(target) => (
+            "dblclick",
+            Value::Object(target_args(
+                target.reference.as_deref(),
+                target.selector.as_deref(),
             )),
         ),
         BrowserAction::Fill(fill) => {
@@ -150,6 +199,41 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
             map.insert("value".into(), Value::String(value));
             ("fill", Value::Object(map))
         }
+        BrowserAction::Type(typing) => ("type", json!({ "input": typing.input })),
+        BrowserAction::Press(press) => ("press", json!({ "key": press.key })),
+        BrowserAction::Select(select) => {
+            let mut map = target_args(select.reference.as_deref(), select.selector.as_deref());
+            map.insert("value".into(), Value::String(select.value.clone()));
+            ("select", Value::Object(map))
+        }
+        BrowserAction::Check(target) => (
+            "check",
+            Value::Object(target_args(
+                target.reference.as_deref(),
+                target.selector.as_deref(),
+            )),
+        ),
+        BrowserAction::Uncheck(target) => (
+            "uncheck",
+            Value::Object(target_args(
+                target.reference.as_deref(),
+                target.selector.as_deref(),
+            )),
+        ),
+        BrowserAction::Hover(target) => (
+            "hover",
+            Value::Object(target_args(
+                target.reference.as_deref(),
+                target.selector.as_deref(),
+            )),
+        ),
+        BrowserAction::Focus(target) => (
+            "focus",
+            Value::Object(target_args(
+                target.reference.as_deref(),
+                target.selector.as_deref(),
+            )),
+        ),
         BrowserAction::Scroll(scroll) => {
             let direction = match scroll.direction {
                 ScrollDirection::Up => "up",
@@ -160,6 +244,53 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
                 json!({ "direction": direction, "amount": scroll.amount }),
             )
         }
+        BrowserAction::Scrollintoview(target) => (
+            "scrollintoview",
+            Value::Object(target_args(
+                target.reference.as_deref(),
+                target.selector.as_deref(),
+            )),
+        ),
+        BrowserAction::Wait(wait) => {
+            if wait.text.is_none()
+                && wait.url.is_none()
+                && wait.selector.is_none()
+                && wait.load.is_none()
+            {
+                return Err(Failure::Usage(
+                    "wait requires at least one of --text, --url, --selector, or --load".into(),
+                ));
+            }
+            let mut map = Map::new();
+            if let Some(text) = &wait.text {
+                map.insert("text".into(), Value::String(text.clone()));
+            }
+            if let Some(url) = &wait.url {
+                map.insert("url".into(), Value::String(url.clone()));
+            }
+            if let Some(selector) = &wait.selector {
+                map.insert("selector".into(), Value::String(selector.clone()));
+            }
+            if let Some(load) = wait.load {
+                let value = match load {
+                    WaitLoadState::Load => "load",
+                    WaitLoadState::Idle => "idle",
+                };
+                map.insert("load".into(), Value::String(value.into()));
+            }
+            ("wait", Value::Object(map))
+        }
+        BrowserAction::Dialog(dialog) => match &dialog.action {
+            DialogAction::Accept(accept) => {
+                let mut map = Map::new();
+                if let Some(text) = &accept.text {
+                    map.insert("text".into(), Value::String(text.clone()));
+                }
+                ("dialog accept", Value::Object(map))
+            }
+            DialogAction::Dismiss => ("dialog dismiss", json!({})),
+        },
+        BrowserAction::Console(console) => ("console", json!({ "limit": console.limit })),
         BrowserAction::Guide(_) => unreachable!("handled above"),
     };
 
@@ -172,6 +303,43 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
             args.timeout,
         )
         .await?;
+
+    if let BrowserAction::Screenshot(screenshot) = &args.action {
+        let b64 = response.result["dataBase64"].as_str().ok_or_else(|| {
+            Failure::Usage("bridge screenshot response missing dataBase64".into())
+        })?;
+        let png = decode_base64(b64)
+            .map_err(|err| Failure::Usage(format!("invalid screenshot payload: {err}")))?;
+        let path = screenshot.out.clone().unwrap_or_else(|| {
+            default_screenshot_path(
+                &state_dir,
+                response.result["page"].as_str().unwrap_or("tab"),
+            )
+        });
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| Failure::Usage(format!("create screenshot directory: {err}")))?;
+        }
+        std::fs::write(&path, &png)
+            .map_err(|err| Failure::Usage(format!("write screenshot {}: {err}", path.display())))?;
+        if args.json {
+            let mut result = response.result.clone();
+            if let Some(obj) = result.as_object_mut() {
+                obj.remove("dataBase64");
+                obj.insert("path".into(), Value::String(path.display().to_string()));
+            }
+            println!(
+                "{}",
+                render::json(&render::envelope(&result, &response.effects))
+            );
+        } else {
+            print!("{}", render::screenshot(&path, png.len(), &response.result));
+        }
+        return Ok(());
+    }
+
     if args.json {
         println!(
             "{}",
@@ -179,6 +347,7 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
         );
         return Ok(());
     }
+
     let text = match &args.action {
         BrowserAction::Status => {
             render::status(&response.result, client.agent(), client.descriptor())
@@ -211,10 +380,17 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
         BrowserAction::Reload => render::action("Reloaded page", &response.effects),
         BrowserAction::Snapshot(_) => render::snapshot(&response.result),
         BrowserAction::Read => render::read(&response.result),
-        BrowserAction::Click(click) => render::action(
+        BrowserAction::Click(target) => render::action(
             &format!(
                 "Clicked {}",
-                format_target(click.reference.as_deref(), click.selector.as_deref())
+                format_target(target.reference.as_deref(), target.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Dblclick(target) => render::action(
+            &format!(
+                "Double-clicked {}",
+                format_target(target.reference.as_deref(), target.selector.as_deref())
             ),
             &response.effects,
         ),
@@ -222,6 +398,49 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
             &format!(
                 "Filled {}",
                 format_target(fill.reference.as_deref(), fill.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Type(typing) => render::action(
+            &format!("Typed {} characters", typing.input.chars().count()),
+            &response.effects,
+        ),
+        BrowserAction::Press(press) => {
+            render::action(&format!("Pressed {}", press.key), &response.effects)
+        }
+        BrowserAction::Select(select) => render::action(
+            &format!(
+                "Selected {:?} on {}",
+                select.value,
+                format_target(select.reference.as_deref(), select.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Check(target) => render::action(
+            &format!(
+                "Checked {}",
+                format_target(target.reference.as_deref(), target.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Uncheck(target) => render::action(
+            &format!(
+                "Unchecked {}",
+                format_target(target.reference.as_deref(), target.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Hover(target) => render::action(
+            &format!(
+                "Hovered {}",
+                format_target(target.reference.as_deref(), target.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Focus(target) => render::action(
+            &format!(
+                "Focused {}",
+                format_target(target.reference.as_deref(), target.selector.as_deref())
             ),
             &response.effects,
         ),
@@ -235,7 +454,27 @@ async fn execute(args: BrowserArgs) -> Result<(), Failure> {
                 &response.effects,
             )
         }
-        BrowserAction::Guide(_) => unreachable!("handled above"),
+        BrowserAction::Scrollintoview(target) => render::action(
+            &format!(
+                "Scrolled {} into view",
+                format_target(target.reference.as_deref(), target.selector.as_deref())
+            ),
+            &response.effects,
+        ),
+        BrowserAction::Wait(_) => format!(
+            "Condition met  page={} {}\n",
+            response.result["page"].as_str().unwrap_or(""),
+            response.result["url"].as_str().unwrap_or("")
+        ),
+        BrowserAction::Dialog(dialog) => {
+            let verb = match dialog.action {
+                DialogAction::Accept(_) => "Accepted dialog",
+                DialogAction::Dismiss => "Dismissed dialog",
+            };
+            render::action(verb, &response.effects)
+        }
+        BrowserAction::Console(_) => render::console(&response.result),
+        BrowserAction::Screenshot(_) | BrowserAction::Guide(_) => unreachable!("handled above"),
     };
     print!("{text}");
     Ok(())

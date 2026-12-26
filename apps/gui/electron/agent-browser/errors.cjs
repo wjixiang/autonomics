@@ -30,10 +30,26 @@ const NOT_INTERACTABLE = (reason) => failure(
   ["Run snapshot to choose a visible, enabled element."],
 );
 
+const DIALOG_OPEN = (dialog) => failure(
+  "browser_dialog_open",
+  dialog?.message
+    ? `A JavaScript ${dialog.type || "dialog"} is open: ${dialog.message}`
+    : "A JavaScript dialog is blocking this page.",
+  ["Run dialog accept or dialog dismiss before continuing."],
+);
+
+const USER_BUSY = () => failure(
+  "browser_user_busy",
+  "The user is currently typing in this browser tab.",
+  ["Wait briefly and retry, or work in another shared tab."],
+);
+
 module.exports = {
+  DIALOG_OPEN,
   NOT_INTERACTABLE,
   NOT_SHARED,
   SHARE_REVOKED,
   STALE_REF,
+  USER_BUSY,
   failure,
 };

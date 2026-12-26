@@ -29,8 +29,8 @@ use crate::dialect::{
 };
 use crate::error::{AcpError, Result};
 use crate::instructions::{
-    InstructionsInput, InstructionsLaunch, antigravity_takes_system_prompt, cursor_opening_rule,
-    deliver_instructions, session_open_meta,
+    InstructionsInput, InstructionsLaunch, WikiInstructionContext, antigravity_takes_system_prompt,
+    cursor_opening_rule, deliver_instructions, session_open_meta, wiki_system_instruction,
 };
 use crate::mcp::antigravity::{agy_auth_route, diagnose_before_resume, record_agy_cursor};
 use crate::mcp::credentials::CredentialVault;
@@ -94,10 +94,10 @@ use crate::types::{
     HarnessInput, HarnessPreset, McpAccessMode, PendingPermission, PermissionDecision,
     PermissionMode, PlanEntry, PresetAvailability, ProbeResult, PromptAttachment, QueuedPrompt,
     RegistryAgentEntry, RewindCheckpointReason, RewindCheckpointStatus, RewindSessionRequest,
-    RewindSessionResponse, SessionActivitySummary, SessionDetail, SessionForkKind,
-    SessionForkedFrom, SessionModelsState, SessionModesState, SessionStatus, SessionSummary,
-    StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
-    WikiDistillationRecord,
+    RewindSessionResponse, SessionActivitySummary, SessionDetail, SessionEventsFilter,
+    SessionEventsPage, SessionForkKind, SessionForkedFrom, SessionListFilter, SessionModelsState,
+    SessionModesState, SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest,
+    TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo, WikiDistillationRecord,
 };
 use crate::usage::AccountUsageMonitor;
 use crate::vendor_native::{NativeCliOffer, VendorNativeClient};
@@ -343,6 +343,18 @@ fn compact_activity_preview(text: &str, max_chars: usize) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
+}
+
+fn bound_json_payload(val: Value, max_chars: usize) -> Value {
+    let serialized = serde_json::to_string(&val).unwrap_or_default();
+    if serialized.chars().count() <= max_chars {
+        return val;
+    }
+    let preview: String = serialized.chars().take(max_chars).collect();
+    json!({
+        "_truncated": true,
+        "preview": preview,
+    })
 }
 
 impl LiveSessionState {
@@ -1592,17 +1604,166 @@ impl AcpManager {
         &self,
         include_archived: bool,
     ) -> Result<Vec<SessionSummary>> {
+        self.list_sessions_with_filter(&SessionListFilter {
+            include_archived,
+            ..SessionListFilter::default()
+        })
+        .await
+    }
+
+    pub async fn list_sessions_with_filter(
+        &self,
+        filter: &SessionListFilter,
+    ) -> Result<Vec<SessionSummary>> {
+        let workspace_ids = self
+            .resolve_workspace_filter_ids(filter.workspace_id.as_deref(), filter.include_worktrees)
+            .await?;
+        let exclude_session_id = filter
+            .exclude_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+
         let rows = self
             .storage
-            .list_sessions_filtered(include_archived)
+            .list_sessions_filtered(filter.include_archived)
             .await?;
         let live_map = self.live.read().await;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
+            if exclude_session_id.is_some_and(|excluded| row.id == excluded) {
+                continue;
+            }
+            if let Some(allowed) = &workspace_ids {
+                let matches = row
+                    .workspace_id
+                    .as_deref()
+                    .is_some_and(|ws_id| allowed.contains(ws_id));
+                if !matches {
+                    continue;
+                }
+            }
             let live_sess = live_map.get(&row.id).cloned();
-            out.push(self.build_summary(row, live_sess.as_deref()).await);
+            let summary = self.build_summary(row, live_sess.as_deref()).await;
+            if let Some(expected_status) = filter.status
+                && summary.status != expected_status
+            {
+                continue;
+            }
+            out.push(summary);
         }
         Ok(out)
+    }
+
+    async fn resolve_workspace_filter_ids(
+        &self,
+        workspace_id: Option<&str>,
+        include_worktrees: bool,
+    ) -> Result<Option<HashSet<String>>> {
+        let Some(ws_id) = workspace_id.map(str::trim).filter(|id| !id.is_empty()) else {
+            return Ok(None);
+        };
+        let mut allowed = HashSet::from([ws_id.to_string()]);
+        if !include_worktrees {
+            return Ok(Some(allowed));
+        }
+        let workspaces = self.workspaces().list(true).await?;
+        let family_root = workspaces
+            .iter()
+            .find(|ws| ws.id == ws_id)
+            .and_then(|ws| ws.parent_workspace_id.as_deref())
+            .unwrap_or(ws_id)
+            .to_string();
+        allowed.insert(family_root.clone());
+        for ws in workspaces {
+            if ws.parent_workspace_id.as_deref() == Some(family_root.as_str()) {
+                allowed.insert(ws.id);
+            }
+        }
+        Ok(Some(allowed))
+    }
+
+    /// Return a lightweight live-status snapshot and bounded timeline events for a session.
+    pub async fn get_session_events(
+        &self,
+        id: &str,
+        filter: &SessionEventsFilter,
+    ) -> Result<SessionEventsPage> {
+        const DEFAULT_EVENT_LIMIT: usize = 50;
+        const MAX_EVENT_LIMIT: usize = 200;
+
+        let row = self
+            .storage
+            .get_session(id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))?;
+
+        let live_sess = self.live.read().await.get(id).cloned();
+        let (status, live, pending_permissions_count, activity) = match live_sess {
+            Some(live) => {
+                let st = live.state.lock().await;
+                (
+                    st.status,
+                    true,
+                    st.pending_permissions.len(),
+                    st.activity_summary(),
+                )
+            }
+            None => (row.status, false, 0, None),
+        };
+
+        let events_after = self.storage.list_events_after(id, filter.after_seq).await?;
+        let last_seq = match events_after.last() {
+            Some(last) => last.seq,
+            None => self.storage.max_event_seq(id).await?,
+        };
+
+        let normalized_kinds: Vec<String> = filter
+            .kinds
+            .iter()
+            .map(|k| k.trim().to_ascii_lowercase())
+            .filter(|k| !k.is_empty())
+            .collect();
+        let matching: Vec<_> = events_after
+            .into_iter()
+            .filter(|ev| {
+                normalized_kinds.is_empty()
+                    || normalized_kinds
+                        .iter()
+                        .any(|kind| ev.kind.eq_ignore_ascii_case(kind))
+            })
+            .collect();
+
+        let total_matching_events = matching.len();
+        let limit = filter
+            .limit
+            .unwrap_or(DEFAULT_EVENT_LIMIT)
+            .clamp(1, MAX_EVENT_LIMIT);
+        let skipped_older_events = total_matching_events.saturating_sub(limit);
+        let max_payload_chars = filter.max_payload_chars.filter(|&cap| cap > 0);
+        let events = matching
+            .into_iter()
+            .skip(skipped_older_events)
+            .map(|mut ev| {
+                if let Some(cap) = max_payload_chars {
+                    ev.payload = bound_json_payload(ev.payload, cap);
+                }
+                ev
+            })
+            .collect();
+
+        Ok(SessionEventsPage {
+            session_id: row.id,
+            workspace_id: row.workspace_id,
+            status,
+            live,
+            pending_permissions_count,
+            activity,
+            total_matching_events,
+            skipped_older_events,
+            last_seq,
+            events,
+        })
     }
 
     pub async fn create_session(
@@ -5598,7 +5759,44 @@ impl AcpManager {
 
         let has_required_instructions = !combined_instructions.is_empty();
 
-        // 0b-2. Per-session inline visuals scratch folder & instruction.
+        // 0b-2. Per-session Wiki knowledge-base usage & management instructions
+        // (injected into every ACP session, tailored to its MCP/HTTP route,
+        // access tier, and bound Wiki entry).
+        self.sync_relay_origin();
+        let research_origin = relay_origin();
+        let research_mcp = row.attach_mcp && self.mcp.is_some() && !research_origin.is_empty();
+        let api_base_url = self
+            .mcp
+            .as_ref()
+            .and_then(McpEndpointConfig::resolve_origin);
+        let bound_wiki_entry_id = match row.wiki_entry_id.clone() {
+            Some(id) => Some(id),
+            None => match row.workspace_id.as_deref() {
+                Some(workspace_id) => self
+                    .storage
+                    .get_workspace(workspace_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|ws| ws.wiki_entry_id),
+                None => None,
+            },
+        };
+        let wiki_instruction = wiki_system_instruction(&WikiInstructionContext {
+            mcp_attached: !skill_trial
+                && research_mcp
+                && crate::presets::mcp_policy(preset).bot_tools_off.is_none(),
+            access_mode: row.mcp_access,
+            api_base_url: api_base_url.as_deref(),
+            wiki_entry_id: bound_wiki_entry_id.as_deref(),
+            citation_verification: row.citation_verification,
+        });
+        if !combined_instructions.is_empty() {
+            combined_instructions.push_str("\n\n");
+        }
+        combined_instructions.push_str(&wiki_instruction);
+
+        // 0b-3. Per-session inline visuals scratch folder & instruction.
         if !skill_trial {
             match crate::media::ensure_session_scratch_dir(&self.state_dir, session_id) {
                 Ok(scratch_dir) => {
@@ -5674,16 +5872,14 @@ impl AcpManager {
                         session_id,
                         preset,
                         error = %err,
-                        "Skipping optional inline visuals instruction because harness cannot deliver standing instructions"
+                        "Falling back to prompt prefix for built-in instructions because harness native channel declined"
                     );
+                    prompt_prefix = Some(combined_instructions.clone());
                 }
             }
         }
 
         // 0d. Host MCP + Research MCP delivery.
-        self.sync_relay_origin();
-        let research_origin = relay_origin();
-        let research_mcp = row.attach_mcp && self.mcp.is_some() && !research_origin.is_empty();
         let delivery_env = build_effective_env(&spawn_input.env, &spawn_input.env_remove);
         let delivery = if skill_trial {
             Default::default()
@@ -5913,8 +6109,9 @@ impl AcpManager {
             } else {
                 tracing::debug!(
                     session_id,
-                    "Skipping optional inline visuals session _meta because Antigravity adapter does not advertise systemPrompt.append"
+                    "Falling back to prompt prefix because Antigravity adapter does not advertise systemPrompt.append"
                 );
+                prompt_prefix = Some(combined_instructions.clone());
                 false
             }
         } else {
@@ -10376,9 +10573,16 @@ done
         assert_eq!(prompt[0]["type"], "image");
         assert_eq!(prompt[0]["mimeType"], "image/png");
         assert_eq!(prompt[0]["data"], "aGVsbG8=");
+        let expected_wiki = wiki_system_instruction(&WikiInstructionContext {
+            mcp_attached: false,
+            access_mode: McpAccessMode::ReadOnly,
+            api_base_url: None,
+            wiki_entry_id: None,
+            citation_verification: false,
+        });
         assert_eq!(
             prompt[1]["text"],
-            format!("{DEFAULT_SKILL_INSTRUCTIONS}\n\nwhat is this")
+            format!("{expected_wiki}\n\n{DEFAULT_SKILL_INSTRUCTIONS}\n\nwhat is this")
         );
 
         // The stored prompt keeps the user's text and only names the image.
@@ -10472,9 +10676,16 @@ done
         let captured = read_capture(dir.path());
         let prompt = captured["params"]["prompt"].as_array().unwrap();
         assert_eq!(prompt[0]["type"], "image");
+        let expected_wiki = wiki_system_instruction(&WikiInstructionContext {
+            mcp_attached: false,
+            access_mode: McpAccessMode::ReadOnly,
+            api_base_url: None,
+            wiki_entry_id: None,
+            citation_verification: false,
+        });
         assert_eq!(
             prompt[1]["text"],
-            format!("{DEFAULT_SKILL_INSTRUCTIONS}\n\n")
+            format!("{expected_wiki}\n\n{DEFAULT_SKILL_INSTRUCTIONS}\n\n")
         );
         assert!(payload_text(&manager, &sid).await.is_empty());
     }
@@ -13168,5 +13379,235 @@ done
 
         manager.stop_session(&source_id).await.unwrap();
         manager.stop_session(&fork_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn wiki_instructions_inject_via_antigravity_meta_with_workspace_entry_and_mcp_routing() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        let addr_slot = Arc::new(ArcSwapOption::from(Some(Arc::new(
+            "127.0.0.1:8765".to_string(),
+        ))));
+        let mcp_endpoint = McpEndpointConfig {
+            addr: addr_slot,
+            bearer_token: "test-token".to_string(),
+        };
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), Some(mcp_endpoint))
+            .await
+            .unwrap();
+
+        let new_capture = dir.path().join("session-new.json");
+        let prompt_capture = dir.path().join("session-prompt.json");
+        let script = r#"
+            IFS= read -r init_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity","version":"1.5.20"},"agentCapabilities":{"mcpCapabilities":{"http":true},"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}}'
+            IFS= read -r new_line
+            printf '%s\n' "$new_line" > "$ACP_TEST_NEW"
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-agy-wiki"}}'
+            IFS= read -r prompt_line
+            printf '%s\n' "$prompt_line" > "$ACP_TEST_PROMPT"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-agy-wiki","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+            sleep 5
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Antigravity Wiki Mock".into(),
+                preset: Some("antigravity".into()),
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::from([
+                    ("ACP_TEST_NEW".into(), new_capture.display().to_string()),
+                    (
+                        "ACP_TEST_PROMPT".into(),
+                        prompt_capture.display().to_string(),
+                    ),
+                ]),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowAll,
+                description: None,
+                tags: vec![],
+                attach_mcp: true,
+                mcp_access: McpAccessMode::Curate,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let ws_dir = dir.path().join("workspace");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let workspace = manager
+            .workspaces()
+            .create(&crate::workspace::CreateWorkspaceInput {
+                name: "Wiki-bound workspace".into(),
+                kind: crate::workspace::WorkspaceKind::Local,
+                root_path: Some(ws_dir.display().to_string()),
+                default_harness_id: Some(harness.id.clone()),
+                permission_mode: Some(PermissionMode::AutoAllowAll),
+                wiki_entry_id: Some("ws-wiki-entry-42".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: Some(workspace.id.clone()),
+                harness_id: harness.id,
+                title: Some("Wiki meta test".into()),
+                cwd: None,
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowAll),
+                attach_mcp: Some(true),
+                mcp_access: Some(McpAccessMode::Curate),
+                created_by_agent: None,
+                wiki_entry_id: None,
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id;
+
+        let turn = manager
+            .send_prompt_tracked(&sid, "Summarize findings".into())
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), turn.outcome)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.stop_reason, "end_turn");
+        manager.stop_session(&sid).await.unwrap();
+
+        let new_req: Value =
+            serde_json::from_str(&std::fs::read_to_string(&new_capture).unwrap()).unwrap();
+        let system_prompt = new_req["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
+            .as_str()
+            .expect("antigravity session/new should carry systemPrompt.append");
+        assert!(system_prompt.contains("## Autonomics Wiki knowledge base"));
+        assert!(system_prompt.contains("Bound Wiki entry: `ws-wiki-entry-42`"));
+        assert!(system_prompt.contains("Research MCP `wiki_*` tools"));
+        assert!(system_prompt.contains("Access level: `curate`"));
+        assert!(system_prompt.contains("- Management:"));
+
+        let prompt_req: Value =
+            serde_json::from_str(&std::fs::read_to_string(&prompt_capture).unwrap()).unwrap();
+        let prompt_text = prompt_req["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(
+            !prompt_text.contains("## Autonomics Wiki knowledge base"),
+            "native system prompt channel must not duplicate Wiki instructions in user prompt: {prompt_text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn wiki_instructions_fall_back_to_prompt_prefix_when_antigravity_lacks_system_prompt_meta()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AcpStorage::open(&dir.path().join("acp.db")).await.unwrap();
+        let manager = AcpManager::new(storage, dir.path().to_path_buf(), None)
+            .await
+            .unwrap();
+
+        let new_capture = dir.path().join("session-new.json");
+        let prompt_capture = dir.path().join("session-prompts.jsonl");
+        let script = r#"
+            IFS= read -r init_line
+            printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"antigravity","version":"1.0.0"},"agentCapabilities":{}}}'
+            IFS= read -r new_line
+            printf '%s\n' "$new_line" > "$ACP_TEST_NEW"
+            printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-agy-fallback"}}'
+            for id in 3 4; do
+                IFS= read -r prompt_line || exit 1
+                printf '%s\n' "$prompt_line" >> "$ACP_TEST_PROMPT"
+                printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-agy-fallback","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+            done
+            sleep 5
+        "#;
+
+        let harness = manager
+            .create_harness(&HarnessInput {
+                name: "Antigravity Legacy Mock".into(),
+                preset: Some("antigravity".into()),
+                command: "sh".into(),
+                args: vec!["-c".into(), script.into()],
+                env: BTreeMap::from([
+                    ("ACP_TEST_NEW".into(), new_capture.display().to_string()),
+                    (
+                        "ACP_TEST_PROMPT".into(),
+                        prompt_capture.display().to_string(),
+                    ),
+                ]),
+                env_remove: vec![],
+                default_cwd: None,
+                auth_method: None,
+                permission_mode: PermissionMode::AutoAllowAll,
+                description: None,
+                tags: vec![],
+                attach_mcp: false,
+                mcp_access: McpAccessMode::ReadOnly,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let session = manager
+            .create_session(CreateSessionRequest {
+                workspace_id: None,
+                harness_id: harness.id,
+                title: Some("Wiki fallback test".into()),
+                cwd: Some(dir.path().display().to_string()),
+                additional_dirs: vec![],
+                permission_mode: Some(PermissionMode::AutoAllowAll),
+                attach_mcp: Some(false),
+                mcp_access: Some(McpAccessMode::ReadOnly),
+                created_by_agent: None,
+                wiki_entry_id: Some("direct-entry-7".into()),
+                linked_skill_roots: vec![],
+                standing_instructions: None,
+                auto_start: false,
+            })
+            .await
+            .unwrap();
+        let sid = session.summary.id;
+
+        for msg in ["first turn", "second turn"] {
+            let turn = manager.send_prompt_tracked(&sid, msg.into()).await.unwrap();
+            let outcome = tokio::time::timeout(Duration::from_secs(5), turn.outcome)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(outcome.stop_reason, "end_turn");
+        }
+        manager.stop_session(&sid).await.unwrap();
+
+        let new_req: Value =
+            serde_json::from_str(&std::fs::read_to_string(&new_capture).unwrap()).unwrap();
+        assert!(new_req["params"].get("_meta").is_none());
+
+        let prompts: Vec<String> = std::fs::read_to_string(&prompt_capture)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].contains("## Autonomics Wiki knowledge base"));
+        assert!(prompts[0].contains("Bound Wiki entry: `direct-entry-7`"));
+        assert!(prompts[0].contains("Research MCP is not attached"));
+        assert!(prompts[0].contains("Access level: `read_only`"));
+        assert!(
+            !prompts[1].contains("## Autonomics Wiki knowledge base"),
+            "prompt_prefix fallback should only fire on the first turn"
+        );
     }
 }

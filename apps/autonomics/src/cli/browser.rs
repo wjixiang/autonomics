@@ -3,6 +3,8 @@
 //! The option set is global so `autonomics browser snapshot -i --json` and
 //! `autonomics browser --json snapshot -i` both parse.
 
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Debug, Args)]
@@ -60,14 +62,53 @@ pub enum BrowserAction {
     /// Visible text of the page.
     Read,
 
+    /// Capture a PNG screenshot of the tab.
+    Screenshot(ScreenshotArgs),
+
     /// Click an element by `@eN` reference or `--selector`.
-    Click(ClickArgs),
+    Click(TargetArgs),
+
+    /// Double-click an element by `@eN` reference or `--selector`.
+    Dblclick(TargetArgs),
 
     /// Replace the value of a text input or textarea.
     Fill(FillArgs),
 
+    /// Type text into the currently focused element via trusted key events.
+    Type(TypeArgs),
+
+    /// Send a single key or key combination (e.g. `Enter`, `Escape`, `Control+a`).
+    Press(PressArgs),
+
+    /// Choose an `<option>` by value in a `<select>` element.
+    Select(SelectArgs),
+
+    /// Check a checkbox, switch, or radio button.
+    Check(TargetArgs),
+
+    /// Uncheck a checkbox or switch.
+    Uncheck(TargetArgs),
+
+    /// Move the pointer over an element.
+    Hover(TargetArgs),
+
+    /// Focus an element.
+    Focus(TargetArgs),
+
     /// Scroll the page vertically.
     Scroll(ScrollArgs),
+
+    /// Scroll an element into view.
+    Scrollintoview(TargetArgs),
+
+    /// Wait for text, a URL fragment, a CSS selector, or load state.
+    Wait(WaitArgs),
+
+    /// Accept or dismiss an open JavaScript alert/confirm/prompt dialog.
+    Dialog(DialogArgs),
+
+    /// Show recent page console messages.
+    Console(ConsoleArgs),
 }
 
 #[derive(Debug, Args)]
@@ -131,15 +172,34 @@ pub struct SnapshotArgs {
     /// Keep only interactive nodes (those with a `ref`).
     #[arg(short = 'i', long)]
     pub interactive: bool,
+
+    /// Limit the snapshot to the subtree rooted at this CSS selector.
+    #[arg(long)]
+    pub selector: Option<String>,
+
+    /// Maximum depth to include (1 to 32).
+    #[arg(long)]
+    pub depth: Option<u32>,
+
+    /// Include `href` URLs on link nodes.
+    #[arg(long)]
+    pub urls: bool,
 }
 
 #[derive(Debug, Args)]
-pub struct ClickArgs {
+pub struct ScreenshotArgs {
+    /// Output path for the PNG file. Defaults to `<state_dir>/screenshots/`.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct TargetArgs {
     /// Element reference from `snapshot` (e.g. `@e3` or `e3`).
     #[arg(required_unless_present = "selector", conflicts_with = "selector")]
     pub reference: Option<String>,
 
-    /// CSS selector for the element to click.
+    /// CSS selector for the target element.
     #[arg(long, required_unless_present = "reference")]
     pub selector: Option<String>,
 }
@@ -167,6 +227,34 @@ pub struct FillArgs {
     pub value_stdin: bool,
 }
 
+#[derive(Debug, Args)]
+pub struct TypeArgs {
+    /// Text to type into the currently focused element.
+    #[arg(long)]
+    pub input: String,
+}
+
+#[derive(Debug, Args)]
+pub struct PressArgs {
+    /// Key name or modifier combo (e.g. `Enter`, `Escape`, `Control+a`).
+    pub key: String,
+}
+
+#[derive(Debug, Args)]
+pub struct SelectArgs {
+    /// Element reference from `snapshot` (e.g. `@e5` or `e5`).
+    #[arg(required_unless_present = "selector", conflicts_with = "selector")]
+    pub reference: Option<String>,
+
+    /// CSS selector for the `<select>` element.
+    #[arg(long, required_unless_present = "reference")]
+    pub selector: Option<String>,
+
+    /// Option value to select.
+    #[arg(long)]
+    pub value: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ScrollDirection {
     Up,
@@ -182,4 +270,58 @@ pub struct ScrollArgs {
     /// Distance in pixels (1 to 4000, default 400).
     #[arg(long, default_value_t = 400)]
     pub amount: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum WaitLoadState {
+    Load,
+    Idle,
+}
+
+#[derive(Debug, Args)]
+pub struct WaitArgs {
+    /// Wait until the visible page text contains this substring.
+    #[arg(long)]
+    pub text: Option<String>,
+
+    /// Wait until the page URL contains this substring.
+    #[arg(long)]
+    pub url: Option<String>,
+
+    /// Wait until an element matching this CSS selector exists.
+    #[arg(long)]
+    pub selector: Option<String>,
+
+    /// Wait for main-frame load or network/navigation idle.
+    #[arg(long, value_enum)]
+    pub load: Option<WaitLoadState>,
+}
+
+#[derive(Debug, Args)]
+pub struct DialogArgs {
+    #[command(subcommand)]
+    pub action: DialogAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DialogAction {
+    /// Accept the dialog (optionally supplying prompt text).
+    Accept(DialogAcceptArgs),
+
+    /// Dismiss / cancel the dialog.
+    Dismiss,
+}
+
+#[derive(Debug, Args)]
+pub struct DialogAcceptArgs {
+    /// Text to submit to a `prompt()` dialog.
+    #[arg(long)]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ConsoleArgs {
+    /// Maximum number of recent entries to print (1 to 100, default 20).
+    #[arg(long, default_value_t = 20)]
+    pub limit: u32,
 }

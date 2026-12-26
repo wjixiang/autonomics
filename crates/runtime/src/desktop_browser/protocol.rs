@@ -35,6 +35,8 @@ pub mod code {
     pub const STALE_REF: &str = "browser_stale_ref";
     pub const ELEMENT_NOT_INTERACTABLE: &str = "browser_element_not_interactable";
     pub const PAGE_LOADING: &str = "browser_page_loading";
+    pub const DIALOG_OPEN: &str = "browser_dialog_open";
+    pub const USER_BUSY: &str = "browser_user_busy";
     pub const URL_MISMATCH: &str = "browser_url_mismatch";
     pub const BUSY: &str = "browser_busy";
     pub const INVALID_ARGUMENT: &str = "invalid_argument";
@@ -131,5 +133,68 @@ pub fn resolve_agent(explicit: Option<&str>) -> Option<String> {
             .ok()
             .filter(|id| !id.trim().is_empty())
             .map(|id| acp_agent(id.trim())),
+    }
+}
+
+/// Decode standard base64 (ignoring ASCII whitespace), used for PNG screenshots.
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = [0u8; 4];
+    let mut len = 0usize;
+    let mut pad = 0usize;
+
+    for byte in input.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if byte == b'=' {
+            pad += 1;
+            buf[len] = 0;
+            len += 1;
+        } else {
+            if pad > 0 {
+                return Err("unexpected data after base64 padding".into());
+            }
+            let val = match byte {
+                b'A'..=b'Z' => byte - b'A',
+                b'a'..=b'z' => byte - b'a' + 26,
+                b'0'..=b'9' => byte - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return Err(format!("invalid base64 byte: 0x{byte:02x}")),
+            };
+            buf[len] = val;
+            len += 1;
+        }
+        if len == 4 {
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            if pad < 2 {
+                out.push((buf[1] << 4) | (buf[2] >> 2));
+            }
+            if pad < 1 {
+                out.push((buf[2] << 6) | buf[3]);
+            }
+            len = 0;
+            pad = 0;
+        }
+    }
+    if len != 0 {
+        return Err("truncated base64 input".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_standard_base64() {
+        assert_eq!(decode_base64("").unwrap(), b"");
+        assert_eq!(decode_base64("Zg==").unwrap(), b"f");
+        assert_eq!(decode_base64("Zm8=").unwrap(), b"fo");
+        assert_eq!(decode_base64("Zm9v").unwrap(), b"foo");
+        assert_eq!(decode_base64("aGVsbG8=\n").unwrap(), b"hello");
+        assert!(decode_base64("!!!").is_err());
     }
 }

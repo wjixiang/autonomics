@@ -225,6 +225,16 @@ app.whenReady().then(async () => {
   const sleepingTabs = new Map();
   const configuredIdle = Number(process.env.AUTONOMICS_BROWSER_IDLE_MS ?? 4 * 60 * 60 * 1000);
   const idleMs = Number.isFinite(configuredIdle) && configuredIdle >= 0 ? configuredIdle : 4 * 60 * 60 * 1000;
+  const downloadBlockedListeners = new Set();
+  const notifyDownloadBlocked = (info) => {
+    for (const listener of downloadBlockedListeners) {
+      try {
+        listener(info);
+      } catch (error) {
+        console.error("agent-browser download-blocked listener failed:", error);
+      }
+    }
+  };
   const downloads = createBrowserDownloads({
     allowedPage,
     canDownload: (contents, profileId, item) => contents && [...tabs.values()].some(tab =>
@@ -233,6 +243,16 @@ app.whenReady().then(async () => {
         || (tab.pendingLoad?.userInitiated && !tab.pendingLoad.stopped
           && tab.pendingLoad.address === item.getURLChain()[0])
         || (isMainFramePdfViewer(tab.page) && sameUrlWithoutHash(item.getURLChain()[0], tab.page.getURL())))),
+    onBlocked: (contents, item) => {
+      const owner = [...tabs.values()].find(tab => tab.page === contents && !tab.destroyed);
+      if (owner) {
+        notifyDownloadBlocked({
+          tabId: owner.id,
+          url: allowedPage(item.getURL()) ? item.getURL() : "",
+          filename: item.getFilename() || "download",
+        });
+      }
+    },
     notify: entries => {
       if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
         shellContents.send("browser:downloads-updated", entries);
@@ -354,9 +374,23 @@ app.whenReady().then(async () => {
       await loadPage(tab, url, false);
     },
     allowedPage,
+    isUserTyping: (tabId) => {
+      const tab = tabs.get(tabId);
+      if (!tab || tab.destroyed || tab.page.isDestroyed() || !tab.view.getVisible()) return false;
+      return Date.now() - (tab.lastUserKeyAt || 0) < 1500;
+    },
+    markAgentInput: (tabId, active) => {
+      const tab = tabs.get(tabId);
+      if (!tab) return;
+      tab.agentInputDepth = Math.max(0, (tab.agentInputDepth || 0) + (active ? 1 : -1));
+    },
     onPopup: (listener) => {
       popupListeners.add(listener);
       return () => popupListeners.delete(listener);
+    },
+    onDownloadBlocked: (listener) => {
+      downloadBlockedListeners.add(listener);
+      return () => downloadBlockedListeners.delete(listener);
     },
     publish: (tabId) => publish(tabs.get(tabId)),
   }, stateDir);
@@ -474,6 +508,7 @@ app.whenReady().then(async () => {
       active: false, hiddenSince: Date.now(), bounds: null, checking: false, navigationSequence: 0,
       viewport: null, viewportScale: 1, viewportWork: Promise.resolve(),
       pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null, picker: null,
+      lastUserKeyAt: 0, agentInputDepth: 0,
     };
     tabs.set(tabId, tab);
 
@@ -537,6 +572,9 @@ app.whenReady().then(async () => {
       publish(tab);
     });
     page.on("before-input-event", (event, input) => {
+      if ((input.type === "keyDown" || input.type === "char") && tab.view.getVisible() && !tab.agentInputDepth) {
+        tab.lastUserKeyAt = Date.now();
+      }
       if (tab.picker !== null && input.type === "keyDown" && input.key === "Escape") {
         event.preventDefault();
         cancelElementPick(tab);

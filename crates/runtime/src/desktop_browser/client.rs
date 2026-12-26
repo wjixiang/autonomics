@@ -72,6 +72,7 @@ impl BrowserClient {
         let response = self
             .http
             .post(url)
+            .timeout(Duration::from_millis(timeout_ms.saturating_add(5_000)))
             .bearer_auth(&self.descriptor.token)
             .json(&request)
             .send()

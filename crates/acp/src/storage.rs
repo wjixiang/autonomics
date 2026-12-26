@@ -2552,14 +2552,22 @@ impl AcpStorage {
     }
 
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {
+        self.list_events_after(session_id, 0).await
+    }
+
+    pub async fn list_events_after(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+    ) -> Result<Vec<StoredSessionEvent>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT seq, session_id, turn_id, kind, payload_json, created_at
                  FROM acp_events
-                 WHERE session_id = ?1
+                 WHERE session_id = ?1 AND seq > ?2
                  ORDER BY seq ASC",
-                [session_id],
+                (session_id, after_seq),
             )
             .await
             .map_err(storage_err)?;
@@ -2577,6 +2585,21 @@ impl AcpStorage {
             });
         }
         Ok(out)
+    }
+
+    pub async fn max_event_seq(&self, session_id: &str) -> Result<i64> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT COALESCE(MAX(seq), 0) FROM acp_events WHERE session_id = ?1",
+                [session_id],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => col_i64(&row, 0),
+            None => Ok(0),
+        }
     }
 
     #[cfg(test)]

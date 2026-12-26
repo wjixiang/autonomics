@@ -41,6 +41,7 @@ async function runNavigation(host, grants, sessions, request) {
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
   return sessions.runWrite(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
+    sessions.assertNoDialog(session);
     if (page.isDestroyed()) {
       throw failure("browser_no_tab", "The shared browser tab is closed.", ["Run tab list."]);
     }

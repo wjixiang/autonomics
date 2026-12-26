@@ -1,11 +1,13 @@
 // Action effect capture: before/after state, brief settle wait, and summary.
 //
-// Collects url, title, newTabs opened from this tab, and whether the page's
-// interactive surface changed (`page: "changed" | "unchanged"`).
+// Collects url, title, newTabs, downloadsBlocked, consoleErrors (up to 5),
+// dialog (when a JS alert/confirm/prompt blocked the page), and whether the
+// page's interactive surface changed (`page: "changed" | "unchanged"`).
 
 const MAX_SETTLE_MS = 1500;
 const QUIET_AFTER_LOAD_MS = 150;
 const INITIAL_OBSERVE_MS = 40;
+const MAX_EFFECT_CONSOLE_ERRORS = 5;
 
 function pageFingerprintScript() {
   const nodes = document.querySelectorAll("a[href], button, input, textarea, select, [role=button], [role=link], [role=tab]");
@@ -62,9 +64,11 @@ async function captureBefore(page, session, allowedPage) {
   return {
     url: safeUrl(page, allowedPage),
     title: safeTitle(page),
-    fingerprint: await computeFingerprint(page),
+    fingerprint: session.dialog ? null : await computeFingerprint(page),
     navigationSequence: session.navigationSequence,
     newTabCursor: session.pendingNewTabs.length,
+    downloadCursor: session.blockedDownloads.length,
+    consoleSeq: session.consoleSeq,
   };
 }
 
@@ -76,18 +80,15 @@ function sleep(ms) {
 }
 
 async function waitForSettle(page, session, beforeNavSeq, maxWaitMs = MAX_SETTLE_MS) {
-  if (!page || page.isDestroyed()) return;
+  if (!page || page.isDestroyed() || session.dialog) return;
   const deadline = Date.now() + Math.max(0, Math.min(MAX_SETTLE_MS, maxWaitMs));
 
-  // Give synchronous click handlers / redirects a brief moment to kick off navigation.
   const navChanged = () => session.navigationSequence !== beforeNavSeq || page.isLoadingMainFrame();
   if (!navChanged()) {
     await sleep(Math.min(INITIAL_OBSERVE_MS, Math.max(0, deadline - Date.now())));
   }
-  if (page.isDestroyed() || !navChanged()) return;
+  if (page.isDestroyed() || session.dialog || !navChanged()) return;
 
-  // Navigation occurred or is in flight: wait for loading to stop followed by
-  // a quiet window with no further main-frame navigation.
   await new Promise(resolve => {
     let settled = false;
     let quietTimer = null;
@@ -111,7 +112,7 @@ async function waitForSettle(page, session, beforeNavSeq, maxWaitMs = MAX_SETTLE
       const remaining = deadline - Date.now();
       if (remaining <= 0) return finish();
       quietTimer = setTimeout(() => {
-        if (page.isDestroyed() || !page.isLoadingMainFrame()) finish();
+        if (page.isDestroyed() || session.dialog || !page.isLoadingMainFrame()) finish();
       }, Math.min(QUIET_AFTER_LOAD_MS, remaining));
       quietTimer.unref?.();
     }
@@ -142,23 +143,46 @@ async function waitForSettle(page, session, beforeNavSeq, maxWaitMs = MAX_SETTLE
 async function collectEffects(page, session, before, allowedPage, maxWaitMs = MAX_SETTLE_MS) {
   await waitForSettle(page, session, before.navigationSequence, maxWaitMs);
   const effects = {};
-  const afterUrl = safeUrl(page, allowedPage);
-  const afterTitle = safeTitle(page);
-  if (afterUrl && afterUrl !== before.url) effects.url = afterUrl;
-  if (afterTitle !== before.title && (afterTitle || before.title)) effects.title = afterTitle;
 
   const opened = session.pendingNewTabs.slice(before.newTabCursor);
   if (opened.length > 0) {
     effects.newTabs = opened;
-    // Drain consumed popups so later actions do not report them again.
     session.pendingNewTabs.splice(0, session.pendingNewTabs.length);
   }
+
+  const blocked = session.blockedDownloads.slice(before.downloadCursor);
+  if (blocked.length > 0) {
+    effects.downloadsBlocked = blocked;
+    session.blockedDownloads.splice(0, session.blockedDownloads.length);
+  }
+
+  const consoleErrors = session.consoleRing
+    .filter(entry => entry.seq > before.consoleSeq && entry.level === "error")
+    .slice(0, MAX_EFFECT_CONSOLE_ERRORS)
+    .map(entry => entry.text.slice(0, 240));
+  if (consoleErrors.length > 0) {
+    effects.consoleErrors = consoleErrors;
+  }
+
+  // If a JS dialog is open, the renderer main thread is blocked on the modal;
+  // skip isolated-world JS evaluation and report the dialog immediately.
+  if (session.dialog) {
+    effects.dialog = { ...session.dialog };
+    effects.page = "changed";
+    return effects;
+  }
+
+  const afterUrl = safeUrl(page, allowedPage);
+  const afterTitle = safeTitle(page);
+  if (afterUrl && afterUrl !== before.url) effects.url = afterUrl;
+  if (afterTitle !== before.title && (afterTitle || before.title)) effects.title = afterTitle;
 
   const afterFingerprint = await computeFingerprint(page);
   const changed = Boolean(
     effects.url
     || effects.title
     || effects.newTabs
+    || effects.downloadsBlocked
     || (before.fingerprint !== null && afterFingerprint !== null && afterFingerprint !== before.fingerprint),
   );
   effects.page = changed ? "changed" : "unchanged";

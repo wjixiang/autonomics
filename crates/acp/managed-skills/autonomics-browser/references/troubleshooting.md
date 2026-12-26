@@ -12,10 +12,12 @@ Errors arrive as `<code>: <message>` on stderr, followed by `next:` lines. The s
 | `browser_target_ambiguous` | Multiple tabs are shared and `--page` was omitted | Run `tab list`, then pass `--page <id>` |
 | `browser_tab_not_found` | `--page` names a tab that is not shared with this agent | Run `tab list` |
 | `browser_stale_ref` | Element reference is from an earlier snapshot or navigation | Run `snapshot` to obtain fresh references |
-| `browser_element_not_interactable` | Element is hidden, disabled, read-only, or not editable | Run `snapshot` and pick an enabled visible element |
-| `browser_page_loading` | The main document is still loading | Retry once it finishes |
+| `browser_element_not_interactable` | Element is hidden, disabled, read-only, occluded by another element, or wrong type | Run `snapshot` and pick an enabled, unobstructed element |
+| `browser_page_loading` | The main document is still loading, or `wait` timed out | Wait for load (`wait --load load`) or increase `--timeout` |
+| `browser_dialog_open` | A JavaScript `alert`, `confirm`, or `prompt` is blocking the page | Run `dialog accept` (with `--text` for prompts) or `dialog dismiss` |
+| `browser_user_busy` | The user is actively typing in this tab | Wait briefly and retry, or switch to another shared tab |
 | `browser_url_mismatch` | `--expect-url` is not contained in the page URL | Read the page again; it is not the page you expected |
-| `browser_busy` | Too many commands are queued for this tab | Wait for earlier actions to finish, then retry |
+| `browser_busy` | Too many commands are queued for this tab, or DevTools is occupying the debugger | Wait for earlier actions to finish or close DevTools, then retry |
 | `invalid_argument` (exit 2) | Unknown command or invalid argument | Run `autonomics browser guide --topic commands` |
 
 ## The user is watching

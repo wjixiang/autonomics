@@ -1,14 +1,28 @@
-// Page interaction commands (M1 DOM path): click, fill, scroll.
+// Page interaction commands (M2 CDP trusted input):
+// click, dblclick, fill, type, press, select, check, uncheck, hover, focus,
+// scroll, scrollintoview.
 
-const { operateOnReference, withPageDebugger } = require("../ax.cjs");
 const { checkArgumentKeys, invalidArgument } = require("../http.cjs");
-const { NOT_INTERACTABLE, STALE_REF } = require("../errors.cjs");
+const { STALE_REF, USER_BUSY } = require("../errors.cjs");
 const { captureBefore, collectEffects } = require("../effects.cjs");
-const { normalizeRef, pageOperation } = require("./dom.cjs");
+const {
+  cdpClick,
+  cdpFill,
+  cdpFocus,
+  cdpHover,
+  cdpPress,
+  cdpScroll,
+  cdpScrollIntoView,
+  cdpSelect,
+  cdpSetChecked,
+  cdpType,
+  parseKeySpec,
+} = require("../cdp-input.cjs");
+const { normalizeRef } = require("./dom.cjs");
 const { resolveTargetTab } = require("./tabs.cjs");
 const { requireLoadedWebPage } = require("./snapshot.cjs");
 
-const MAX_FILL_LENGTH = 32768;
+const MAX_TEXT_LENGTH = 32768;
 const MAX_SELECTOR_LENGTH = 1024;
 const MAX_SCROLL_PIXELS = 4000;
 const DEFAULT_SCROLL_PIXELS = 400;
@@ -26,98 +40,175 @@ function parseTarget(command, args) {
   return { ref: null, selector: args.selector };
 }
 
-function mapDomError(error) {
-  const message = typeof error?.message === "string" ? error.message : "Element action failed.";
-  if (message.includes("NOT_INTERACTABLE:")) {
-    return NOT_INTERACTABLE(message.replace(/^.*NOT_INTERACTABLE:\s*/, ""));
-  }
-  return error;
+function checkUserNotTyping(host, tabId) {
+  if (host.isUserTyping?.(tabId)) throw USER_BUSY();
 }
 
-async function runClick(host, grants, sessions, request) {
-  checkArgumentKeys("click", request.args, ["ref", "selector"]);
-  const target = parseTarget("click", request.args);
+async function withAgentKeyboard(host, tabId, fn) {
+  host.markAgentInput?.(tabId, true);
+  try {
+    return await fn();
+  } finally {
+    host.markAgentInput?.(tabId, false);
+  }
+}
+
+async function runTargetAction(host, grants, sessions, request, { keyboard = false, execute }) {
+  const target = parseTarget(request.command, request.args);
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
 
   return sessions.runWrite(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
-    const url = requireLoadedWebPage(host, page, request.expectUrl);
-    const revision = session.revision;
+    sessions.assertNoDialog(session);
+    if (keyboard) checkUserNotTyping(host, tabId);
+    requireLoadedWebPage(host, page, request.expectUrl);
+
     const refEntry = target.ref ? sessions.getAgentRef(session, request.agent, target.ref) : null;
     if (target.ref && !refEntry) throw STALE_REF(target.ref);
 
+    const send = await sessions.ensureDebugger(session, page);
+    checkAccess();
     const before = await captureBefore(page, session, host.allowedPage);
     checkAccess();
 
-    const isCurrent = () => session.revision === revision && !page.isDestroyed() && page.getURL() === url;
-    const input = { action: "click", ref: target.ref, selector: target.selector };
-    try {
-      if (refEntry) {
-        const result = await withPageDebugger(page, send =>
-          operateOnReference(send, refEntry.backendNodeId, input, pageOperation, isCurrent));
-        if (result === null) throw STALE_REF(target.ref);
-      } else {
-        await page.executeJavaScriptInIsolatedWorld(1001, [{
-          code: `(${pageOperation})(${JSON.stringify(input)})`,
-        }], true);
-      }
-    } catch (error) {
-      if (error.code) throw error;
-      throw mapDomError(error);
-    }
+    const targetSpec = { ref: target.ref, refEntry, selector: target.selector };
+    const result = keyboard
+      ? await withAgentKeyboard(host, tabId, () => execute({ send, session, tabId, page, target, targetSpec }))
+      : await execute({ send, session, tabId, page, target, targetSpec });
 
     checkAccess();
     const effects = await collectEffects(page, session, before, host.allowedPage, request.timeoutMs);
     checkAccess();
-    return {
-      result: { page: tabId, clicked: target.ref ?? target.selector },
-      effects,
-    };
+    return { result: { page: tabId, ...result }, effects };
+  });
+}
+
+async function runClick(host, grants, sessions, request, { doubleClick = false } = {}) {
+  checkArgumentKeys(request.command, request.args, ["ref", "selector"]);
+  return runTargetAction(host, grants, sessions, request, {
+    execute: async ({ send, session, target, targetSpec }) => {
+      await cdpClick(send, sessions, session, targetSpec, { doubleClick });
+      return doubleClick
+        ? { dblclicked: target.ref ?? target.selector }
+        : { clicked: target.ref ?? target.selector };
+    },
   });
 }
 
 async function runFill(host, grants, sessions, request) {
   checkArgumentKeys("fill", request.args, ["ref", "selector", "value"]);
-  const target = parseTarget("fill", request.args);
-  if (typeof request.args.value !== "string" || request.args.value.length > MAX_FILL_LENGTH) {
-    throw invalidArgument(`fill: value must be a string up to ${MAX_FILL_LENGTH} characters.`);
+  if (typeof request.args.value !== "string" || request.args.value.length > MAX_TEXT_LENGTH) {
+    throw invalidArgument(`fill: value must be a string up to ${MAX_TEXT_LENGTH} characters.`);
+  }
+  return runTargetAction(host, grants, sessions, request, {
+    keyboard: true,
+    execute: async ({ send, session, target, targetSpec }) => {
+      await cdpFill(send, sessions, session, targetSpec, request.args.value);
+      return { filled: target.ref ?? target.selector };
+    },
+  });
+}
+
+async function runType(host, grants, sessions, request) {
+  checkArgumentKeys("type", request.args, ["input"]);
+  const text = request.args.input;
+  if (typeof text !== "string" || !text || text.length > MAX_TEXT_LENGTH) {
+    throw invalidArgument(`type: input must be a non-empty string up to ${MAX_TEXT_LENGTH} characters.`);
   }
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
-
   return sessions.runWrite(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
-    const url = requireLoadedWebPage(host, page, request.expectUrl);
-    const revision = session.revision;
-    const refEntry = target.ref ? sessions.getAgentRef(session, request.agent, target.ref) : null;
-    if (target.ref && !refEntry) throw STALE_REF(target.ref);
+    sessions.assertNoDialog(session);
+    checkUserNotTyping(host, tabId);
+    requireLoadedWebPage(host, page, request.expectUrl);
 
+    const send = await sessions.ensureDebugger(session, page);
+    checkAccess();
     const before = await captureBefore(page, session, host.allowedPage);
     checkAccess();
 
-    const isCurrent = () => session.revision === revision && !page.isDestroyed() && page.getURL() === url;
-    const input = { action: "type", ref: target.ref, selector: target.selector, text: request.args.value };
-    try {
-      if (refEntry) {
-        const result = await withPageDebugger(page, send =>
-          operateOnReference(send, refEntry.backendNodeId, input, pageOperation, isCurrent));
-        if (result === null) throw STALE_REF(target.ref);
-      } else {
-        await page.executeJavaScriptInIsolatedWorld(1001, [{
-          code: `(${pageOperation})(${JSON.stringify(input)})`,
-        }], true);
-      }
-    } catch (error) {
-      if (error.code) throw error;
-      throw mapDomError(error);
-    }
-
+    await withAgentKeyboard(host, tabId, () => cdpType(send, sessions, session, text));
     checkAccess();
     const effects = await collectEffects(page, session, before, host.allowedPage, request.timeoutMs);
     checkAccess();
-    return {
-      result: { page: tabId, filled: target.ref ?? target.selector },
-      effects,
-    };
+    return { result: { page: tabId, typedLength: text.length }, effects };
+  });
+}
+
+async function runPress(host, grants, sessions, request) {
+  checkArgumentKeys("press", request.args, ["key"]);
+  parseKeySpec(request.args.key);
+  const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
+  return sessions.runWrite(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
+    checkAccess();
+    sessions.assertNoDialog(session);
+    checkUserNotTyping(host, tabId);
+    requireLoadedWebPage(host, page, request.expectUrl);
+
+    const send = await sessions.ensureDebugger(session, page);
+    checkAccess();
+    const before = await captureBefore(page, session, host.allowedPage);
+    checkAccess();
+
+    await withAgentKeyboard(host, tabId, () => cdpPress(send, sessions, session, request.args.key));
+    checkAccess();
+    const effects = await collectEffects(page, session, before, host.allowedPage, request.timeoutMs);
+    checkAccess();
+    return { result: { page: tabId, pressed: request.args.key }, effects };
+  });
+}
+
+async function runSelect(host, grants, sessions, request) {
+  checkArgumentKeys("select", request.args, ["ref", "selector", "value"]);
+  if (typeof request.args.value !== "string" || request.args.value.length > MAX_TEXT_LENGTH) {
+    throw invalidArgument("select: value must be a string.");
+  }
+  return runTargetAction(host, grants, sessions, request, {
+    execute: async ({ send, target, targetSpec }) => {
+      await cdpSelect(send, targetSpec, request.args.value);
+      return { selected: target.ref ?? target.selector, value: request.args.value };
+    },
+  });
+}
+
+async function runCheck(host, grants, sessions, request, desired) {
+  checkArgumentKeys(request.command, request.args, ["ref", "selector"]);
+  return runTargetAction(host, grants, sessions, request, {
+    execute: async ({ send, session, target, targetSpec }) => {
+      const outcome = await cdpSetChecked(send, sessions, session, targetSpec, desired);
+      return { target: target.ref ?? target.selector, ...outcome };
+    },
+  });
+}
+
+async function runHover(host, grants, sessions, request) {
+  checkArgumentKeys("hover", request.args, ["ref", "selector"]);
+  return runTargetAction(host, grants, sessions, request, {
+    execute: async ({ send, target, targetSpec }) => {
+      await cdpHover(send, targetSpec);
+      return { hovered: target.ref ?? target.selector };
+    },
+  });
+}
+
+async function runFocus(host, grants, sessions, request) {
+  checkArgumentKeys("focus", request.args, ["ref", "selector"]);
+  return runTargetAction(host, grants, sessions, request, {
+    keyboard: true,
+    execute: async ({ send, target, targetSpec }) => {
+      await cdpFocus(send, targetSpec);
+      return { focused: target.ref ?? target.selector };
+    },
+  });
+}
+
+async function runScrollIntoView(host, grants, sessions, request) {
+  checkArgumentKeys("scrollintoview", request.args, ["ref", "selector"]);
+  return runTargetAction(host, grants, sessions, request, {
+    execute: async ({ send, target, targetSpec }) => {
+      await cdpScrollIntoView(send, targetSpec);
+      return { scrolledIntoView: target.ref ?? target.selector };
+    },
   });
 }
 
@@ -147,12 +238,13 @@ async function runScroll(host, grants, sessions, request) {
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
   return sessions.runWrite(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
+    sessions.assertNoDialog(session);
     requireLoadedWebPage(host, page, request.expectUrl);
+    const send = await sessions.ensureDebugger(session, page);
+    checkAccess();
     const before = await captureBefore(page, session, host.allowedPage);
     checkAccess();
-    await page.executeJavaScriptInIsolatedWorld(1001, [{
-      code: `(${pageOperation})(${JSON.stringify({ action: "scroll", delta })})`,
-    }], true);
+    await cdpScroll(send, page, delta);
     checkAccess();
     const effects = await collectEffects(page, session, before, host.allowedPage, request.timeoutMs);
     checkAccess();
@@ -160,4 +252,15 @@ async function runScroll(host, grants, sessions, request) {
   });
 }
 
-module.exports = { runClick, runFill, runScroll };
+module.exports = {
+  runCheck,
+  runClick,
+  runFill,
+  runFocus,
+  runHover,
+  runPress,
+  runScroll,
+  runScrollIntoView,
+  runSelect,
+  runType,
+};

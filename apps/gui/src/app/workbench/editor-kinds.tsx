@@ -855,6 +855,7 @@ export function registerWorkbenchEditorKinds(): void {
     renderIcon: (editor) => <AcpSessionTabIcon sessionId={String(editor.params.sessionId ?? "")} />,
     body: AcpSessionEditorBody,
     mount: "keep-alive",
+    hideMode: "visibility",
   });
 
   pruneUnknownEditors();

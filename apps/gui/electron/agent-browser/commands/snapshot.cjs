@@ -1,6 +1,6 @@
-// Read-only inspection commands: snapshot, read, locate.
+// Read-only inspection commands: snapshot, read, locate, screenshot, console.
 
-const { accessibilitySnapshot, operateOnReference, withPageDebugger } = require("../ax.cjs");
+const { accessibilitySnapshot, operateOnReference } = require("../ax.cjs");
 const { checkArgumentKeys, invalidArgument } = require("../http.cjs");
 const { NOT_INTERACTABLE, STALE_REF, failure } = require("../errors.cjs");
 const { normalizeRef, pageOperation } = require("./dom.cjs");
@@ -28,17 +28,33 @@ function requireLoadedWebPage(host, page, expectUrl) {
 }
 
 async function runSnapshot(host, grants, sessions, request) {
-  checkArgumentKeys("snapshot", request.args, ["interactive"]);
-  const { interactive } = request.args;
+  checkArgumentKeys("snapshot", request.args, ["interactive", "selector", "depth", "urls"]);
+  const { interactive, selector, depth, urls } = request.args;
   if (interactive !== undefined && typeof interactive !== "boolean") {
     throw invalidArgument("snapshot: interactive must be true or false.");
+  }
+  if (selector !== undefined && (typeof selector !== "string" || !selector || selector.length > 1024)) {
+    throw invalidArgument("snapshot: selector must be a non-empty CSS selector.");
+  }
+  if (depth !== undefined && (!Number.isInteger(depth) || depth < 1 || depth > 32)) {
+    throw invalidArgument("snapshot: depth must be an integer from 1 to 32.");
+  }
+  if (urls !== undefined && typeof urls !== "boolean") {
+    throw invalidArgument("snapshot: urls must be true or false.");
   }
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
   return sessions.runRead(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
+    sessions.assertNoDialog(session);
     const url = requireLoadedWebPage(host, page, request.expectUrl);
     const revision = session.revision;
-    const snap = await withPageDebugger(page, send => accessibilitySnapshot(send, () => sessions.nextRef(session)));
+    const send = await sessions.ensureDebugger(session, page);
+    checkAccess();
+    const snap = await accessibilitySnapshot(
+      send,
+      () => sessions.nextRef(session),
+      { selector: selector ?? null, depth: depth ?? null, urls: Boolean(urls) },
+    );
     checkAccess();
     const isCurrent = session.revision === revision && !page.isDestroyed() && page.getURL() === url;
     if (!isCurrent) {
@@ -72,6 +88,7 @@ async function runRead(host, grants, sessions, request) {
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
   return sessions.runRead(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
+    sessions.assertNoDialog(session);
     const url = requireLoadedWebPage(host, page, request.expectUrl);
     const revision = session.revision;
     const data = await page.executeJavaScriptInIsolatedWorld(1001, [{
@@ -101,15 +118,17 @@ async function runLocate(host, grants, sessions, request) {
   const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
   return sessions.runRead(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
     checkAccess();
+    sessions.assertNoDialog(session);
     const url = requireLoadedWebPage(host, page, request.expectUrl);
     const revision = session.revision;
     const entry = sessions.getAgentRef(session, request.agent, ref);
     if (!entry) throw STALE_REF(ref);
+    const send = await sessions.ensureDebugger(session, page);
+    checkAccess();
     const isCurrent = () => session.revision === revision && !page.isDestroyed() && !page.isLoadingMainFrame() && page.getURL() === url;
     let located;
     try {
-      located = await withPageDebugger(page, send =>
-        operateOnReference(send, entry.backendNodeId, { action: "locate", ref }, pageOperation, isCurrent));
+      located = await operateOnReference(send, entry.backendNodeId, { action: "locate", ref }, pageOperation, isCurrent);
     } catch (error) {
       if (typeof error.message === "string" && error.message.includes("NOT_INTERACTABLE:")) {
         throw NOT_INTERACTABLE(error.message.replace(/^.*NOT_INTERACTABLE:\s*/, ""));
@@ -122,4 +141,75 @@ async function runLocate(host, grants, sessions, request) {
   });
 }
 
-module.exports = { requireLoadedWebPage, runLocate, runRead, runSnapshot };
+async function runScreenshot(host, grants, sessions, request) {
+  checkArgumentKeys("screenshot", request.args, []);
+  const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
+  return sessions.runRead(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
+    checkAccess();
+    sessions.assertNoDialog(session);
+    const url = requireLoadedWebPage(host, page, request.expectUrl);
+
+    let dataBase64 = "";
+    try {
+      const send = await sessions.ensureDebugger(session, page);
+      checkAccess();
+      const captured = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
+      if (typeof captured?.data === "string" && captured.data.length > 0) {
+        dataBase64 = captured.data;
+      }
+    } catch {
+      // Fall back to Electron's capturePage below.
+    }
+    if (!dataBase64 && typeof page.capturePage === "function") {
+      const image = await page.capturePage();
+      if (image && !image.isEmpty()) {
+        dataBase64 = Buffer.from(image.toPNG()).toString("base64");
+      }
+    }
+    checkAccess();
+    if (!dataBase64) {
+      throw failure("browser_page_loading", "Could not capture a screenshot of this tab.", ["Ensure the page has finished rendering and retry."]);
+    }
+    const bytes = Buffer.from(dataBase64, "base64").length;
+    return {
+      result: {
+        page: tabId,
+        url,
+        title: page.getTitle(),
+        mimeType: "image/png",
+        bytes,
+        dataBase64,
+      },
+      effects: {},
+    };
+  });
+}
+
+async function runConsole(host, grants, sessions, request) {
+  checkArgumentKeys("console", request.args, ["limit"]);
+  const limit = request.args.limit === undefined ? 20 : request.args.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw invalidArgument("console: limit must be an integer from 1 to 100.");
+  }
+  const { tabId, page } = resolveTargetTab(host, grants, request.agent, request.page);
+  return sessions.runRead(tabId, page, request.agent, request.timeoutMs, async ({ session, checkAccess }) => {
+    checkAccess();
+    await sessions.ensureDebugger(session, page);
+    checkAccess();
+    const entries = session.consoleRing.slice(-limit).map(({ level, text, timestamp }) => ({
+      level,
+      text,
+      timestamp,
+    }));
+    return { result: { page: tabId, entries }, effects: {} };
+  });
+}
+
+module.exports = {
+  requireLoadedWebPage,
+  runConsole,
+  runLocate,
+  runRead,
+  runScreenshot,
+  runSnapshot,
+};

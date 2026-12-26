@@ -43,7 +43,7 @@ const CONCEPTS: &[&str] = &[
     "代码审查|代码评审|code review|review code",
     "单元测试|unit test|unit tests|unit testing",
     "翻译|translate|translation",
-    "编排|多代理|多智能体|跨harness|acp调度|调度harness|调度代理|代理任务|其他harness|另一个harness|另一个agent|不同harness|委派|分派|交接|切换harness|并行代理|工作树|orchestrate|orchestration|cross harness|multi agent|acp harness|acp harnesses|another harness|other harness|different harness|delegate|delegated|delegation|dispatch|handoff|hand off|second opinion|worktree|worktrees|fan out",
+    "编排|多代理|多智能体|跨harness|acp调度|调度harness|调度代理|代理任务|其他harness|另一个harness|另一个agent|其他agent|其他代理|其他会话|同workspace|同工作区|工作区其他|agent活动|代理活动|不同harness|委派|分派|交接|切换harness|并行代理|工作树|orchestrate|orchestration|cross harness|multi agent|acp harness|acp harnesses|another harness|other harness|different harness|other agent|other agents|peer agent|peer agents|sibling session|sibling sessions|agent activity|workspace agents|delegate|delegated|delegation|dispatch|handoff|hand off|second opinion|worktree|worktrees|fan out",
 ];
 
 // Actions alone are too general to trigger a topic match.
@@ -472,7 +472,7 @@ mod tests {
         let candidates = [
             (
                 "autonomics-orchestration",
-                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses via the local daemon HTTP API.",
+                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses via the local daemon HTTP API, and inspect peer agent sessions or activity in the same workspace.",
             ),
             (
                 "autonomics-wiki",
@@ -484,8 +484,11 @@ mod tests {
             "请委派另一个 harness 帮我评审这个架构方案",
             "把当前任务拆成多个工作树并行处理，通过 ACP 调度不同 harness",
             "把会话交接给其他 harness 继续推进",
+            "查询同 workspace 下其他 agent 的活动",
+            "看看同工作区其他代理现在在做什么",
             "Delegate this subtask to another harness and get a second opinion",
             "Orchestrate a multi-agent cross-harness discussion across worktrees",
+            "Check what other agents in this workspace are doing",
         ] {
             assert_eq!(
                 rank(prompt, &candidates),

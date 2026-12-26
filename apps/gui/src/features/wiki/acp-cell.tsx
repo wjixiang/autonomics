@@ -441,6 +441,7 @@ export function AcpCell({
       data-acp-cell={sessionId}
     >
       <AcpSessionBody
+        key={detail.id}
         detail={detail}
         autoHeight={!fullscreen}
         showComposer={editing}

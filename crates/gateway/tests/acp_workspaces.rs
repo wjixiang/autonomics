@@ -526,8 +526,65 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     assert!(raw.path().join("raw.tsv").is_file());
     assert!(!root.join("work").join("escape.txt").exists());
 
-    // A link out of the workspace cannot be written through.
-    std::os::unix::fs::symlink(raw.path(), root.join("work").join("escape")).unwrap();
+    // Directory aliases can be expanded and file aliases can be read. Links
+    // with unavailable targets are distinguished from ordinary files.
+    api.upload(&base, "work/alias-target/deep.txt", b"deep", false)
+        .await
+        .error_for_status()
+        .unwrap();
+    std::os::unix::fs::symlink("alias-target", root.join("work/alias")).unwrap();
+    std::os::unix::fs::symlink("alias/deep.txt", root.join("work/linked.txt")).unwrap();
+    std::os::unix::fs::symlink("missing", root.join("work/broken")).unwrap();
+    std::os::unix::fs::symlink(".", root.join("work/back")).unwrap();
+    std::os::unix::fs::symlink(raw.path(), root.join("work/escape")).unwrap();
+    let work = api.ok(reqwest::Method::GET, &files("work")).await;
+    let entry = |name: &str| {
+        work.as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["path"] == name)
+            .unwrap()
+    };
+    assert_eq!(entry("work/alias")["is_dir"], true);
+    assert_eq!(entry("work/alias")["is_symlink"], true);
+    assert_eq!(entry("work/alias")["readable"], true);
+    assert_eq!(entry("work/alias")["children"], 1);
+    assert_eq!(entry("work/linked.txt")["len"], 4);
+    for path in ["work/broken", "work/escape"] {
+        assert_eq!(entry(path)["is_symlink"], true);
+        assert_eq!(entry(path)["readable"], false);
+        assert_eq!(entry(path)["writable"], false);
+    }
+    let alias = api.ok(reqwest::Method::GET, &files("work/alias")).await;
+    assert_eq!(alias[0]["path"], "work/alias/deep.txt");
+    let linked = api
+        .request(
+            reqwest::Method::GET,
+            &format!("{base}/file?path=work/linked.txt"),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(linked.text().await.unwrap(), "deep");
+    let matches = api
+        .ok(
+            reqwest::Method::GET,
+            &format!("{base}/files?path=work&search=back"),
+        )
+        .await;
+    assert_eq!(matches.as_array().unwrap().len(), 1);
+    assert_eq!(matches[0]["is_symlink"], true);
+
+    // A link out of the workspace cannot be browsed or written through.
+    expect(
+        reqwest::Method::GET,
+        files("work/escape"),
+        StatusCode::BAD_REQUEST,
+        "invalid_path",
+    )
+    .await;
     expect(
         reqwest::Method::POST,
         format!("{base}/files/upload?path=work%2Fescape%2Fnew.tsv"),

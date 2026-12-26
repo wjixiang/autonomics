@@ -129,6 +129,11 @@ fn node_line(node: &Value) -> String {
     if let Some(reference) = node["ref"].as_str() {
         let _ = write!(line, " [ref={reference}]");
     }
+    if let Some(url) = node["url"].as_str()
+        && !url.is_empty()
+    {
+        let _ = write!(line, " [url={url}]");
+    }
     for property in TRUSTED_PROPERTIES {
         match &node[property] {
             Value::Bool(true) => {
@@ -186,12 +191,61 @@ pub fn effects(effects: &Value) -> String {
             }
         }
     }
+    if let Some(blocked) = effects["downloadsBlocked"].as_array() {
+        for item in blocked {
+            let filename = text(item, "filename");
+            let url = text(item, "url");
+            let _ = writeln!(out, "downloadsBlocked: {filename} {url}");
+        }
+    }
+    if let Some(errors) = effects["consoleErrors"].as_array() {
+        for error in errors {
+            if let Some(message) = error.as_str()
+                && !message.is_empty()
+            {
+                let _ = writeln!(out, "consoleError: {message}");
+            }
+        }
+    }
+    if let Some(dialog) = effects["dialog"].as_object() {
+        let kind = dialog
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("dialog");
+        let message = dialog.get("message").and_then(Value::as_str).unwrap_or("");
+        let _ = writeln!(out, "dialog ({kind}): {message}");
+    }
     if let Some(page_state) = effects["page"].as_str()
         && !page_state.is_empty()
     {
         let _ = writeln!(out, "page: {page_state}");
     }
     out
+}
+
+/// Render `console` entries.
+pub fn console(result: &Value) -> String {
+    let entries = result["entries"].as_array().map_or(&[][..], Vec::as_slice);
+    if entries.is_empty() {
+        return "no console messages\n".into();
+    }
+    let mut out = format!("{UNTRUSTED_WARNING}\n");
+    for entry in entries {
+        let level = text(entry, "level");
+        let message = text(entry, "text");
+        let _ = writeln!(out, "[{level}] {message}");
+    }
+    out
+}
+
+/// Render `screenshot` summary after writing the PNG file.
+pub fn screenshot(path: &std::path::Path, bytes: usize, result: &Value) -> String {
+    format!(
+        "Saved screenshot: {} ({bytes} bytes)  page={} {}\n",
+        path.display(),
+        text(result, "page"),
+        text(result, "url")
+    )
 }
 
 /// Render an action headline followed by its collected effects.
@@ -341,6 +395,23 @@ mod tests {
         assert_eq!(
             tab_closed(&serde_json::json!({ "closed": "tab-2" })),
             "Closed tab tab-2\n"
+        );
+        let rich = effects(&serde_json::json!({
+            "downloadsBlocked": [{ "filename": "a.zip", "url": "https://example.com/a.zip" }],
+            "consoleErrors": ["ReferenceError: x"],
+            "dialog": { "type": "alert", "message": "Hi!" },
+            "page": "changed"
+        }));
+        assert!(rich.contains("downloadsBlocked: a.zip https://example.com/a.zip"));
+        assert!(rich.contains("consoleError: ReferenceError: x"));
+        assert!(rich.contains("dialog (alert): Hi!"));
+        assert_eq!(
+            console(&serde_json::json!({ "entries": [{ "level": "error", "text": "boom" }] })),
+            format!("{UNTRUSTED_WARNING}\n[error] boom\n")
+        );
+        assert_eq!(
+            console(&serde_json::json!({ "entries": [] })),
+            "no console messages\n"
         );
     }
 }

@@ -116,6 +116,22 @@ const fixture = await serve((request, response) => {
     "/memory": '<title>Memory fixture</title><input id="draft"><h1>Memory page</h1>',
     "/memory-other": "<title>Memory foreground</title><h1>Foreground page</h1>",
     "/sixth": "<title>Sixth fixture</title><h1>Sixth page</h1>",
+    "/m2": `<title>M2 fixture</title>
+      <div style="position:relative; padding:16px;">
+        <button id="trusted-btn" onclick="this.dataset.trusted = String(event.isTrusted)">Trusted</button>
+        <div style="position:relative; width:140px; height:40px; margin-top:8px;">
+          <button id="occluded-btn" style="width:140px; height:40px;">Hidden Behind</button>
+          <div id="blocker" style="position:absolute; inset:0; background:rgba(0,0,0,0.2);"></div>
+        </div>
+        <input id="ctrl-input" aria-label="Controlled input" />
+        <select id="color-sel" aria-label="Favorite color"><option value="red">Red</option><option value="blue">Blue</option></select>
+        <input id="agree-box" type="checkbox" aria-label="Agree box" />
+        <button id="alert-btn" onclick="alert('Hello from M2')">Alert</button>
+        <button id="confirm-btn" onclick="document.getElementById('dialog-out').textContent = String(confirm('Proceed?'))">Confirm</button>
+        <button id="err-btn" onclick="console.error('m2 boom')">Log Error</button>
+        <button id="delay-btn" onclick="setTimeout(() => { const d = document.createElement('div'); d.id = 'delayed'; d.textContent = 'Ready now'; document.body.append(d); }, 120)">Delay</button>
+        <span id="dialog-out"></span>
+      </div>`,
     "/pdf-embed": '<title>Embedded PDF</title><iframe src="/sample.pdf" width="600" height="400"></iframe>',
     "/pdf-blob": '<title>Blob PDF</title><script>fetch("/sample.pdf").then(r => r.blob()).then(b => { const f = document.createElement("iframe"); f.src = URL.createObjectURL(b); f.width = 600; f.height = 400; document.body.append(f); });</script>',
     "/pdf-untrusted": '<title>Untrusted extension</title><iframe src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"></iframe><iframe src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/00000000-0000-0000-0000-000000000000"></iframe>',
@@ -549,6 +565,70 @@ try {
   assert.equal(v1Back.result.url, fixture.origin + "/");
   await browserRegion.getByLabel("First fixture").waitFor();
 
+  // M2 real-Chromium checks: isTrusted click, occlusion, select/check/type/press,
+  // alert/prompt dialogs, console capture, wait, and hidden-tab screenshot.
+  assert.equal((await v1("goto", { args: { url: fixture.origin + "/m2" } })).ok, true);
+  const m2Snap = await v1("snapshot", { args: { interactive: true } });
+  assert.equal(m2Snap.ok, true, JSON.stringify(m2Snap));
+  const m2Ref = name => m2Snap.result.nodes.find(node => node.name === name)?.ref;
+  assert.equal((await v1("click", { args: { ref: `@${m2Ref("Trusted")}` } })).ok, true);
+  assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible()).webContents.executeJavaScript("document.querySelector('#trusted-btn').dataset.trusted")), "true");
+  const occRes = await v1("click", { args: { ref: m2Ref("Hidden Behind") } });
+  assert.equal(occRes.error.code, "browser_element_not_interactable", JSON.stringify(occRes));
+  assert.match(occRes.error.message, /#blocker/);
+  assert.equal((await v1("fill", { args: { ref: m2Ref("Controlled input"), value: "alpha" } })).ok, true);
+  assert.equal((await v1("type", { args: { input: "-beta" } })).ok, true);
+  assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible()).webContents.executeJavaScript("document.querySelector('#ctrl-input').value")), "alpha-beta");
+  assert.equal((await v1("select", { args: { ref: m2Ref("Favorite color"), value: "blue" } })).ok, true);
+  assert.equal((await v1("check", { args: { ref: m2Ref("Agree box") } })).ok, true);
+  assert.equal((await v1("uncheck", { args: { ref: m2Ref("Agree box") } })).ok, true);
+  assert.equal((await v1("hover", { args: { ref: m2Ref("Trusted") } })).ok, true);
+  assert.equal((await v1("focus", { args: { ref: m2Ref("Controlled input") } })).ok, true);
+  const errClick = await v1("click", { args: { ref: m2Ref("Log Error") } });
+  assert.equal(errClick.ok, true);
+  assert.ok(errClick.effects.consoleErrors?.some(msg => msg.includes("m2 boom")), JSON.stringify(errClick.effects));
+  const conRes = await v1("console", { args: { limit: 10 } });
+  assert.ok(conRes.result.entries.some(entry => entry.level === "error" && entry.text.includes("m2 boom")));
+  // Prevent Playwright's default dialog auto-dismissal from racing with our
+  // own bridge's `dialog accept/dismiss` commands on guest WebContentsViews.
+  const keepDialogsOpen = page => page.on("dialog", () => {});
+  for (const page of app.context().pages()) keepDialogsOpen(page);
+  app.context().on("page", keepDialogsOpen);
+
+  const alertClick = await v1("click", { args: { ref: m2Ref("Alert") } });
+  assert.equal(alertClick.ok, true, JSON.stringify(alertClick));
+  assert.equal(alertClick.effects.dialog?.type, "alert");
+  assert.equal(alertClick.effects.dialog?.message, "Hello from M2");
+  assert.equal((await v1("read")).error.code, "browser_dialog_open");
+  const acceptAlert = await v1("dialog accept");
+  assert.equal(acceptAlert.ok, true, JSON.stringify(acceptAlert));
+  const confirmClick = await v1("click", { args: { ref: m2Ref("Confirm") } });
+  assert.equal(confirmClick.effects.dialog?.type, "confirm", JSON.stringify(confirmClick));
+  const acceptConfirm = await v1("dialog accept");
+  assert.equal(acceptConfirm.ok, true, JSON.stringify(acceptConfirm));
+  assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible()).webContents.executeJavaScript("document.querySelector('#dialog-out').textContent")), "true");
+  const confirmDismissClick = await v1("click", { args: { ref: m2Ref("Confirm") } });
+  assert.equal(confirmDismissClick.effects.dialog?.type, "confirm", JSON.stringify(confirmDismissClick));
+  assert.equal((await v1("dialog dismiss")).ok, true);
+  assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible()).webContents.executeJavaScript("document.querySelector('#dialog-out').textContent")), "false");
+  assert.equal((await v1("click", { args: { ref: m2Ref("Delay") } })).ok, true);
+  assert.equal((await v1("wait", { args: { text: "Ready now", selector: "#delayed" } })).ok, true);
+
+  // Verify screenshot works even when the shared tab is hidden in the background!
+  await secondTab.click();
+  await browserRegion.getByLabel("Second fixture").waitFor();
+  const hiddenShot = await v1("screenshot", { page: sharedTabId });
+  assert.equal(hiddenShot.ok, true, JSON.stringify(hiddenShot));
+  assert.ok(Buffer.from(hiddenShot.result.dataBase64, "base64").subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
+  await shell.getByRole("tab", { name: "M2 fixture", exact: true }).click();
+  await browserRegion.getByLabel("M2 fixture").waitFor();
+  assert.equal((await v1("back")).ok, true);
+  await browserRegion.getByLabel("First fixture").waitFor();
+
   const snapshot = async () => {
     const response = await action({ action: "snapshot" });
     const data = await response.json();
@@ -588,7 +668,7 @@ try {
       return verified;
     })()`);
     if (!verified) throw new Error("Element reference did not operate on the expected DOM node");
-    if (page.debugger.isAttached()) throw new Error("Snapshot debugger remained attached");
+    if (!page.debugger.isAttached()) throw new Error("Persistent agent debugger should remain attached while shared");
   });
   assert.equal((await locate(buttonRef)).status, 409);
   const latest = await snapshot();
@@ -636,6 +716,9 @@ try {
     window.autonomicsDesktop.saveFile("export.txt", new TextEncoder().encode("desktop export"))), destination);
   assert.equal(await readFile(destination, "utf8"), "desktop export");
   await shell.evaluate((id) => window.autonomicsBrowser.command(id, "share", null), sharedTabId);
+  assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible()).webContents.debugger.isAttached()), false,
+    "revoking the last grant detaches the persistent debugger");
   assert.equal((await action({ action: "read" })).status, 403);
   assert.equal((await action({ action: "snapshot" })).status, 403);
   // Unsharing revokes access but leaves the descriptor: it names the bridge,

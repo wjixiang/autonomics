@@ -10,15 +10,28 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 
 const { BridgeHttpError, checkArgumentKeys, checkTransport, invalidArgument, parseCommand, readJsonBody } = require("./http.cjs");
-const { accessibilitySnapshot, operateOnReference, withPageDebugger } = require("./ax.cjs");
+const { accessibilitySnapshot, operateOnReference } = require("./ax.cjs");
 const { NOT_SHARED, failure } = require("./errors.cjs");
 const { createGrantStore } = require("./grants.cjs");
 const { createSessionStore } = require("./sessions.cjs");
 const { pageOperation } = require("./commands/dom.cjs");
 const { liveGrantedTabs, resolveTargetTab, tabClose, tabCreate, tabCurrent, tabInfo, tabList, tabSwitch } = require("./commands/tabs.cjs");
 const { runNavigation } = require("./commands/nav.cjs");
-const { runLocate, runRead, runSnapshot } = require("./commands/snapshot.cjs");
-const { runClick, runFill, runScroll } = require("./commands/input.cjs");
+const { runConsole, runLocate, runRead, runScreenshot, runSnapshot } = require("./commands/snapshot.cjs");
+const {
+  runCheck,
+  runClick,
+  runFill,
+  runFocus,
+  runHover,
+  runPress,
+  runScroll,
+  runScrollIntoView,
+  runSelect,
+  runType,
+} = require("./commands/input.cjs");
+const { runWait } = require("./commands/wait.cjs");
+const { runDialog } = require("./commands/dialog.cjs");
 
 const PROTOCOL = 1;
 const COMMANDS = [
@@ -35,9 +48,23 @@ const COMMANDS = [
   "snapshot",
   "read",
   "locate",
+  "screenshot",
+  "console",
   "click",
+  "dblclick",
   "fill",
+  "type",
+  "press",
+  "select",
+  "check",
+  "uncheck",
+  "hover",
+  "focus",
   "scroll",
+  "scrollintoview",
+  "wait",
+  "dialog accept",
+  "dialog dismiss",
 ];
 
 function normalizeHost(hostOrGetPage, allowedPage) {
@@ -59,6 +86,9 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
 
   const unsubscribePopup = typeof host.onPopup === "function"
     ? host.onPopup(({ sourceTabId, tabId, url }) => sessions.recordPopup(sourceTabId, tabId, url))
+    : null;
+  const unsubscribeDownloadBlocked = typeof host.onDownloadBlocked === "function"
+    ? host.onDownloadBlocked(({ tabId, url, filename }) => sessions.recordDownloadBlocked(tabId, { url, filename }))
     : null;
 
   async function writeDescriptor(port) {
@@ -138,12 +168,39 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
         return runRead(host, grants, sessions, request);
       case "locate":
         return runLocate(host, grants, sessions, request);
+      case "screenshot":
+        return runScreenshot(host, grants, sessions, request);
+      case "console":
+        return runConsole(host, grants, sessions, request);
       case "click":
-        return runClick(host, grants, sessions, request);
+        return runClick(host, grants, sessions, request, { doubleClick: false });
+      case "dblclick":
+        return runClick(host, grants, sessions, request, { doubleClick: true });
       case "fill":
         return runFill(host, grants, sessions, request);
+      case "type":
+        return runType(host, grants, sessions, request);
+      case "press":
+        return runPress(host, grants, sessions, request);
+      case "select":
+        return runSelect(host, grants, sessions, request);
+      case "check":
+        return runCheck(host, grants, sessions, request, true);
+      case "uncheck":
+        return runCheck(host, grants, sessions, request, false);
+      case "hover":
+        return runHover(host, grants, sessions, request);
+      case "focus":
+        return runFocus(host, grants, sessions, request);
       case "scroll":
         return runScroll(host, grants, sessions, request);
+      case "scrollintoview":
+        return runScrollIntoView(host, grants, sessions, request);
+      case "wait":
+        return runWait(host, grants, sessions, request);
+      case "dialog accept":
+      case "dialog dismiss":
+        return runDialog(host, grants, sessions, request);
       default:
         throw invalidArgument(`Unknown command "${request.command}".`);
     }
@@ -182,6 +239,7 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
     try {
       const outcome = await runner(tabId, page, caller, 15000, async ({ session, checkAccess }) => {
         checkAccess();
+        sessions.assertNoDialog(session);
         if (page.isDestroyed() || !host.allowedPage(page.getURL()) || page.isLoadingMainFrame()) {
           throw failure("browser_page_loading", "Open a page and wait for it to finish loading.");
         }
@@ -189,7 +247,8 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
         const url = page.getURL();
         const isCurrent = () => session.revision === revision && !page.isDestroyed() && !page.isLoadingMainFrame() && page.getURL() === url;
         if (input.action === "snapshot") {
-          const snap = await withPageDebugger(page, sendCdp => accessibilitySnapshot(sendCdp, () => sessions.nextRef(session)));
+          const sendCdp = await sessions.ensureDebugger(session, page);
+          const snap = await accessibilitySnapshot(sendCdp, () => sessions.nextRef(session));
           checkAccess();
           if (!isCurrent()) throw failure("browser_page_loading", "Shared page changed. Take a new snapshot.");
           sessions.setAgentRefs(session, caller, revision, snap.references);
@@ -200,8 +259,8 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
           if (!entry || input.url !== url) {
             return { status: 409, payload: { error: "Element reference expired or page changed. Take a new snapshot." } };
           }
-          const result = await withPageDebugger(page, sendCdp =>
-            operateOnReference(sendCdp, entry.backendNodeId, input, pageOperation, isCurrent));
+          const sendCdp = await sessions.ensureDebugger(session, page);
+          const result = await operateOnReference(sendCdp, entry.backendNodeId, input, pageOperation, isCurrent);
           if (result === null || (input.action === "locate" && !isCurrent())) {
             return { status: 409, payload: { error: "Element reference expired or page changed. Take a new snapshot." } };
           }
@@ -217,7 +276,7 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
       if (error.code === "browser_share_revoked" || error.code === "browser_not_shared") {
         return send(403, { error: error.message });
       }
-      if (error.code === "browser_busy" || error.code === "browser_page_loading" || error.code === "browser_stale_ref") {
+      if (error.code === "browser_busy" || error.code === "browser_page_loading" || error.code === "browser_stale_ref" || error.code === "browser_dialog_open") {
         return send(409, { error: error.message });
       }
       return send(400, { error: error.message });
@@ -268,9 +327,6 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
   await writeDescriptor(port);
 
   // Backwards-compatible share helper used by the existing single-select UI.
-  // Grants `tabId` to `nextAgent` without disturbing other tabs; switching a
-  // tab to a different agent revokes prior agents on that tab so the single-
-  // select dropdown stays accurate until multi-agent UI lands in M3.
   function share(nextAgent, tabId = null) {
     try {
       if (nextAgent === null) {
@@ -318,8 +374,10 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
     mayCreate: grants.mayCreate,
     ownerOf: grants.ownerOf,
     recordPopup: sessions.recordPopup,
+    recordDownloadBlocked: sessions.recordDownloadBlocked,
     async close() {
       unsubscribePopup?.();
+      unsubscribeDownloadBlocked?.();
       sessions.close();
       server.close();
       await removeDescriptor();

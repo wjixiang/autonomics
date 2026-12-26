@@ -230,3 +230,79 @@ fn browser_m1_actions_and_stdin_fill() {
     assert!(req4.contains(r#""command":"tab close""#), "{req4}");
     assert!(req4.contains(r#""page":"tab-9""#), "{req4}");
 }
+
+#[test]
+fn browser_m2_screenshot_wait_dialog_and_console() {
+    let state = tempfile::tempdir().unwrap();
+    let out_file = state.path().join("shot.png");
+    let (port, requests) = mock_bridge(vec![
+        (
+            200,
+            // Base64 of "\x89PNG" is "iVBORw=="
+            r#"{"ok":true,"result":{"page":"tab-1","url":"https://example.com/","title":"Ex","mimeType":"image/png","bytes":4,"dataBase64":"iVBORw=="},"effects":{}}"#.into(),
+        ),
+        (
+            200,
+            r#"{"ok":true,"result":{"page":"tab-1","url":"https://example.com/","title":"Ex","matched":true},"effects":{}}"#.into(),
+        ),
+        (
+            200,
+            r#"{"ok":true,"result":{"page":"tab-1","action":"accept","dialog":{"type":"prompt","message":"Name?"}},"effects":{"page":"changed"}}"#.into(),
+        ),
+        (
+            200,
+            r#"{"ok":true,"result":{"page":"tab-1","entries":[{"level":"error","text":"boom","timestamp":1}]},"effects":{}}"#.into(),
+        ),
+    ]);
+    std::fs::write(
+        state.path().join("electron-browser.json"),
+        format!(
+            r#"{{"protocol":1,"port":{port},"token":"tok","pid":{}}}"#,
+            std::process::id()
+        ),
+    )
+    .unwrap();
+    let session = "11111111-2222-3333-4444-555555555555";
+
+    let shot = browser_command(
+        &["screenshot", "--out", out_file.to_str().unwrap()],
+        state.path(),
+        Some(session),
+    );
+    assert!(
+        shot.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shot.stderr)
+    );
+    let shot_out = String::from_utf8_lossy(&shot.stdout);
+    assert!(shot_out.contains("Saved screenshot:"), "{shot_out}");
+    assert_eq!(std::fs::read(&out_file).unwrap(), b"\x89PNG");
+    assert!(
+        requests
+            .recv()
+            .unwrap()
+            .contains(r#""command":"screenshot""#)
+    );
+
+    let wait = browser_command(&["wait", "--text", "Done"], state.path(), Some(session));
+    assert!(wait.status.success());
+    assert!(String::from_utf8_lossy(&wait.stdout).contains("Condition met"));
+    assert!(requests.recv().unwrap().contains(r#""text":"Done""#));
+
+    let dialog = browser_command(
+        &["dialog", "accept", "--text", "Alice"],
+        state.path(),
+        Some(session),
+    );
+    assert!(dialog.status.success());
+    assert!(String::from_utf8_lossy(&dialog.stdout).contains("Accepted dialog"));
+    let req3 = requests.recv().unwrap();
+    assert!(req3.contains(r#""command":"dialog accept""#), "{req3}");
+    assert!(req3.contains(r#""text":"Alice""#), "{req3}");
+
+    let console = browser_command(&["console", "--limit", "5"], state.path(), Some(session));
+    assert!(console.status.success());
+    let console_out = String::from_utf8_lossy(&console.stdout);
+    assert!(console_out.contains("[error] boom"), "{console_out}");
+    assert!(requests.recv().unwrap().contains(r#""limit":5"#));
+}

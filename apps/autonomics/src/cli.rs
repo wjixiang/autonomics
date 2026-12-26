@@ -25,8 +25,10 @@ pub use bib::{
     BibAction, BibArgs, ExportArgs, InfoArgs, ListArgs, ReextractArgs, RequestsArgs, UploadArgs,
 };
 pub use browser::{
-    BrowserAction, BrowserArgs, ClickArgs, FillArgs, GotoArgs, GuideArgs, GuideTopic, ScrollArgs,
-    ScrollDirection, SnapshotArgs, TabAction, TabArgs, TabCreateArgs, TabTargetArgs,
+    BrowserAction, BrowserArgs, ConsoleArgs, DialogAcceptArgs, DialogAction, DialogArgs, FillArgs,
+    GotoArgs, GuideArgs, GuideTopic, PressArgs, ScreenshotArgs, ScrollArgs, ScrollDirection,
+    SelectArgs, SnapshotArgs, TabAction, TabArgs, TabCreateArgs, TabTargetArgs, TargetArgs,
+    TypeArgs, WaitArgs, WaitLoadState,
 };
 pub use config::{ConfigAction, ConfigArgs, Format};
 pub use mcp::{
