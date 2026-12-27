@@ -276,6 +276,7 @@
     "nativeHint": "Installation prepares the local model. Search and indexing remain unchanged.",
     "nativeNoWorker": "The native worker is missing from this application.",
     "nativeInbox": "Place harrier-q8_0.gguf and tokenizer.json in embeddings/inbox/ under the gateway state directory.",
+    "nativePaused": "New installs are paused on this platform. Installed models remain available.",
     "nativeInstall": "Install model",
     "nativeCancel": "Cancel installation",
     "nativeProbe": "Run self-test",

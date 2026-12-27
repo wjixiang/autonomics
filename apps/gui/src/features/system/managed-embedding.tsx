@@ -8,6 +8,7 @@ import { gatewayRequest } from "@/gateway";
 type Pin = { id: string; version: string };
 type Status = {
   installed: boolean;
+  install_allowed?: boolean;
   worker_available: boolean;
   download_configured: boolean;
   pid: number | null;
@@ -16,7 +17,7 @@ type Status = {
 };
 
 export function ManagedEmbedding() {
-  const { t } = useTranslation();
+  const { t } = useTranslation("system");
   const [pin, setPin] = useState<Pin>();
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
@@ -58,7 +59,8 @@ export function ManagedEmbedding() {
       </div>
       <p className="text-xs text-muted-foreground">{t("config.nativeHint")}</p>
       {status && !status.worker_available && <p className="text-xs">{t("config.nativeNoWorker")}</p>}
-      {status && !status.installed && !status.download_configured && <p className="text-xs">{t("config.nativeInbox")}</p>}
+      {status?.worker_available && status.install_allowed === false && <p className="text-xs">{t("config.nativePaused")}</p>}
+      {status?.worker_available && status.install_allowed !== false && !status.installed && !status.download_configured && <p className="text-xs">{t("config.nativeInbox")}</p>}
       {pending && <div className="flex items-center gap-2 text-xs">
         <progress className="w-40" value={job.bytes} max={job.total} />
         {job.phase} · {Math.round(100 * job.bytes / job.total)}%
@@ -68,7 +70,7 @@ export function ManagedEmbedding() {
         {pin && status && (pending ?
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => run(`jobs/${job.job_id}/cancel`)}>{t("config.nativeCancel")}</Button>
           : <>
-            {!status.installed && <Button type="button" size="sm" disabled={busy || !status.worker_available} onClick={() => run("installations")}>{t("config.nativeInstall")}</Button>}
+            {!status.installed && <Button type="button" size="sm" disabled={busy || !status.worker_available || status.install_allowed === false} onClick={() => run("installations")}>{t("config.nativeInstall")}</Button>}
             {status.installed && <Button type="button" size="sm" disabled={busy || !status.worker_available} onClick={() => run(`profiles/${pin.id}/probe`)}>{t("config.nativeProbe")}</Button>}
             {status.pid && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => run("runtime/unload")}>{t("config.nativeUnload")}</Button>}
             {status.installed && !status.pid && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {

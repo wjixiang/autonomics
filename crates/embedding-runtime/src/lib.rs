@@ -86,6 +86,7 @@ impl EmbeddingManager {
 
     pub fn catalog(&self) -> EmbeddingCatalog {
         let mut preset = self.preset.clone();
+        preset.install_allowed = self.native().is_some_and(|n| n.status().install_allowed);
         preset.installed = self.driver.as_ref().is_some_and(|d| d.installed(&preset));
         EmbeddingCatalog {
             presets: vec![preset],

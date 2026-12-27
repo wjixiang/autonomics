@@ -1,6 +1,13 @@
 // Private stdin/stdout protocol. All supported targets are little endian.
 // Frames start with the payload length in 32-bit words.
 #include "llama.h"
+#ifdef __linux__
+#include "ggml-cpu.h"
+#include <sched.h>
+#include <fstream>
+#include <set>
+#include <string>
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +23,37 @@ static bool send_frame(const std::vector<uint32_t>& words) {
     return fwrite(&size, 4, 1, stdout) && fwrite(words.data(), 4, size, stdout) == size
         && !fflush(stdout);
 }
+
+#ifdef __linux__
+// ggml uses spinning barriers within a graph. Scheduling two participants on
+// one logical CPU can stall every layer. Respect the inherited affinity mask,
+// preferring one sibling per core. Leave placement to the OS if topology is
+// unavailable or the allowed CPUs cannot be represented in ggml's mask.
+static ggml_threadpool_params cpu_pool(int requested) {
+    auto params = ggml_threadpool_params_default(requested);
+    params.poll = 0;
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) return params;
+    const int available = CPU_COUNT(&allowed);
+    if (!available) return params;
+    if (available < requested) params.n_threads = available;
+    std::set<std::string> cores;
+    std::vector<int> selected, siblings;
+    for (int i = 0; i < CPU_SETSIZE && int(selected.size()) < params.n_threads; ++i) {
+        if (!CPU_ISSET(i, &allowed)) continue;
+        if (i >= GGML_MAX_N_THREADS) return params;
+        std::ifstream topology("/sys/devices/system/cpu/cpu" + std::to_string(i)
+                               + "/topology/thread_siblings_list");
+        std::string key;
+        if (!(topology >> key)) return params;
+        (cores.insert(key).second ? selected : siblings).push_back(i);
+    }
+    selected.insert(selected.end(), siblings.begin(), siblings.end());
+    for (int i = 0; i < params.n_threads; ++i) params.cpumask[selected[i]] = true;
+    params.strict_cpu = true;
+    return params;
+}
+#endif
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
@@ -39,9 +77,19 @@ int main(int argc, char **argv) {
     cp.n_seq_max = 4;
     cp.kv_unified = false;
     cp.n_ctx = 512 * cp.n_seq_max;
+#ifdef __linux__
+    auto params = cpu_pool(threads);
+    cp.n_threads = cp.n_threads_batch = params.n_threads;
+#else
     cp.n_threads = cp.n_threads_batch = threads;
+#endif
     auto *ctx = llama_init_from_model(model, cp);
     if (!ctx) return 5;
+#ifdef __linux__
+    auto *pool = ggml_threadpool_new(&params);
+    if (!pool) return 19;
+    llama_attach_threadpool(ctx, pool, pool);
+#endif
     auto batch = llama_batch_ext_init(ctx);
     if (!batch || !send_frame({1, 13729, 1024, 512, 4, 1024, 151643})) return 6;
     uint32_t size;
@@ -89,6 +137,10 @@ int main(int argc, char **argv) {
         if (!send_frame(out)) return 18;
     }
     llama_batch_ext_free(batch);
+#ifdef __linux__
+    llama_detach_threadpool(ctx);
+    ggml_threadpool_free(pool);
+#endif
     llama_free(ctx);
     llama_model_free(model);
     llama_backend_free();

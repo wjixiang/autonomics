@@ -75,10 +75,12 @@ impl Host {
     }
     async fn advance(&self, c: &Connection, b: &Binding) -> Result<bool> {
         for slot in b.active.iter().chain(&b.target) {
+            // Initial imports share a sequence number. Use the (gen, seq)
+            // index directly instead of sorting every remaining entry per claim.
             let mut rows = c
                 .query(
                     "SELECT entry,seq FROM wiki_sem_dirty WHERE gen=?1 AND
-                (claim IS NULL OR expires<?2) ORDER BY seq,entry LIMIT 1",
+                (claim IS NULL OR expires<?2) ORDER BY seq LIMIT 1",
                     params![slot.generation.as_str(), now()],
                 )
                 .await?;

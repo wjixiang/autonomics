@@ -55,6 +55,21 @@ jobs:
           npm --prefix apps/gui run build:gateway
       - run: cargo clippy --workspace --locked -- -D warnings
 
+  embedding:
+    name: Offline embedding and library tests
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@1.96
+      - uses: Swatinem/rust-cache@v2.9.3
+      - run: python3 scripts/harrier/test_package_smoke.py
+      - run: python3 scripts/harrier/test_capacity.py
+      - run: cargo test --locked -p embedding-runtime
+      - run: cargo test --locked -p wiki -p bib-base --test managed_semantic
+
   # test:
   #   name: test
   #   runs-on: ubuntu-latest
@@ -127,6 +142,7 @@ jobs:
       - run: npm --prefix apps/gui run test:txt
       - run: npm --prefix apps/gui run test:bib-menu
       - run: npm --prefix apps/gui run test:collections
+      - run: cd apps/gui && node tests/managed-embedding.mjs && node tests/wiki-semantic.mjs
       - run: npm --prefix apps/gui run test:bib-search
       - run: npm --prefix apps/gui run test:bib-workflow
       - run: npm --prefix apps/gui run test:bib-discovery

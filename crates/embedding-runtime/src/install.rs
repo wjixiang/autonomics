@@ -103,6 +103,9 @@ impl NativeRuntime {
                 return Ok(snap);
             }
         }
+        if !self.rollout_open {
+            return Err("installation_paused");
+        }
         if !self.paths.available() {
             return Err("worker_missing");
         }

@@ -31,6 +31,8 @@ pub(super) const LOAD: Duration = Duration::from_secs(120);
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct RuntimeStatus {
     pub installed: bool,
+    pub install_allowed: bool,
+    pub platform: String,
     pub worker_available: bool,
     pub pid: Option<u32>,
     pub batches: u64,
@@ -89,12 +91,35 @@ impl Paths {
 }
 
 pub struct NativeRuntime {
+    pub(super) rollout_open: bool,
     pub(super) paths: Arc<Paths>,
     pub(super) libraries: Vec<PathBuf>,
     pub(super) job: Mutex<Option<Arc<Job>>>,
     stats: Arc<Mutex<RuntimeStatus>>,
     queues: OnceLock<Queues>,
     tokenizer: tokio::sync::OnceCell<Arc<tokenizers::Tokenizer>>,
+}
+
+fn installations_open(build: Option<&str>, stopped: bool) -> bool {
+    let supported = matches!(
+        (std::env::consts::OS, std::env::consts::ARCH),
+        ("linux" | "windows", "x86_64") | ("macos", "aarch64")
+    );
+    supported && !stopped && matches!(build, None | Some("open"))
+}
+
+#[test]
+fn rollout_fails_closed() {
+    assert!(!installations_open(Some("closed"), false));
+    assert!(!installations_open(Some("invalid"), false));
+    assert!(!installations_open(Some("open"), true));
+    assert!(!installations_open(None, true));
+    let mut runtime = NativeRuntime::new(PathBuf::new(), PathBuf::new(), None);
+    runtime.rollout_open = false;
+    assert_eq!(
+        Arc::new(runtime).install().unwrap_err(),
+        "installation_paused"
+    );
 }
 
 impl NativeRuntime {
@@ -107,14 +132,20 @@ impl NativeRuntime {
                 ))
             })
             .unwrap_or_default();
-        Self::new(
+        let mut runtime = Self::new(
             state.join("embeddings"),
             exe,
             std::env::var("AUTONOMICS_EMBEDDING_MIRROR").ok(),
-        )
+        );
+        runtime.rollout_open = installations_open(
+            option_env!("AUTONOMICS_HARRIER_ROLLOUT"),
+            std::env::var_os("AUTONOMICS_HARRIER_STOP_INSTALLS").is_some(),
+        );
+        runtime
     }
     pub fn new(root: PathBuf, exe: PathBuf, mirror: Option<String>) -> Self {
         Self {
+            rollout_open: true,
             paths: Arc::new(Paths {
                 root,
                 exe,
@@ -138,6 +169,8 @@ impl NativeRuntime {
         let mut status = self.stats.lock().unwrap().clone();
         status.installed = self.paths.installed();
         status.worker_available = self.paths.available();
+        status.install_allowed = status.worker_available && self.rollout_open;
+        status.platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
         status.download_configured = self.paths.mirror.is_some();
         status.job = self.job.lock().unwrap().as_ref().map(|j| j.snapshot());
         status

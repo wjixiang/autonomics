@@ -225,4 +225,4 @@ autonomics embedding index maintain pause --revision 2
 
 ## 7. 发布前的决策边界
 
-默认模型已定。还需由 PR1 确定转换器提交、量化产物、最终下载量、原生运行时和最低硬件要求。PR6 之前不承诺 Q8 一定达到 FP32 成绩。若某平台不能满足门槛，保留该平台的关键词与用户既有 Ollama 功能，说明尚不可安装的原因。后续可选 270M 需要独立空间和新索引，不能在内存不足时自动替换 Harrier 0.6B。
+[PR1 量化报告](../benchmarks/harrier-gguf-pr1_zh.md)固定了模型、转换器和权重摘要。[PR6 发布报告](../benchmarks/harrier-pr6_zh.md)记录了两库验证、检索质量和性能门槛。Linux 开发归档通过功能验证。[后续实测](../benchmarks/harrier-capacity_zh.md)覆盖了 1 万 Wiki 和 10 万文献的索引与混合检索，CPU 长尾已经降低，仍有负载相关的性能波动。正式发行矩阵各平台默认暂停新安装，保留已安装模型、关键词与用户既有 Ollama 功能。按[发布步骤](../../scripts/harrier/README.md)独立验收后再开放。后续可选 270M 需要独立空间和新索引，不能在内存不足时自动替换 Harrier 0.6B。

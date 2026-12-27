@@ -24,6 +24,8 @@ pub struct EmbeddingPreset {
     pub dimensions: usize,
     pub max_input_tokens: usize,
     pub space_id: String,
+    #[serde(default)]
+    pub install_allowed: bool,
     pub installed: bool,
 }
 
@@ -50,6 +52,7 @@ pub(crate) fn harrier() -> EmbeddingPreset {
         max_input_tokens: 512,
         space_id: format!("sha256:{:x}", Sha256::digest(signature)),
         installed: false,
+        install_allowed: false,
     }
 }
 

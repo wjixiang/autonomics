@@ -26,14 +26,17 @@ jobs:
             # Intel Mac builds would require a lengthy source build.
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            rollout_var: HARRIER_LINUX_X64
             rustflags: -C target-cpu=generic -C linker-features=-lld
           - os: macos-15
             target: aarch64-apple-darwin
+            rollout_var: HARRIER_MACOS_ARM64
             # ring relies on the Apple Silicon target's default CPU features;
             # target-cpu=generic drops them and trips its const assertions.
             rustflags: ""
           - os: windows-2025
             target: x86_64-pc-windows-msvc
+            rollout_var: HARRIER_WINDOWS_X64
             rustflags: ""
 
     defaults:
@@ -68,6 +71,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           RUSTFLAGS: ${{ matrix.rustflags }}
+          AUTONOMICS_HARRIER_ROLLOUT: ${{ vars[matrix.rollout_var] == 'open' && 'open' || 'closed' }}
       - name: Build pinned CPU embedding sidecar
         run: |
           cmake -S crates/embedding-runtime/native -B target/embed-worker -DCMAKE_BUILD_TYPE=Release
@@ -91,11 +95,35 @@ jobs:
           fi
         env:
           TARGET: ${{ matrix.target }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify packaged gateway and platform policy
+        env:
+          TARGET: ${{ matrix.target }}
+          ROLLOUT: ${{ vars[matrix.rollout_var] == 'open' && 'open' || 'closed' }}
+          AUTONOMICS_EMBEDDING_MIRROR: ${{ vars.AUTONOMICS_EMBEDDING_MIRROR }}
+        run: |
+          args=()
+          if [[ "$ROLLOUT" == closed ]]; then args+=(--closed); fi
+          python scripts/harrier/package_smoke.py dist/autonomics-"$TARGET".* receipt-${{ matrix.target }}.json "${args[@]}"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: harrier-${{ matrix.target }}
+          path: receipt-${{ matrix.target }}.json
+          if-no-files-found: ignore
       - name: Package Electron desktop
         run: |
           set -euo pipefail
           desktop_root=$(node -p 'require("node:path").resolve("desktop-bundles")')
           npm --prefix apps/gui run desktop:package -- "$desktop_root"
+          worker=$(find desktop-bundles -type f -name 'autonomics-embed-worker*' -print -quit)
+          test -n "$worker"
+          resources=$(dirname "$worker")
+          test -f "$resources/embedding-licenses/harrier/MODEL-LICENSE.txt"
+          test -f "$resources/embedding-licenses/llama.cpp/LICENSE"
+          test -z "$(find desktop-bundles -name '*.gguf' -print -quit)"
           if [[ "$RUNNER_OS" == Windows ]]; then
             # shellcheck disable=SC2016
             pwsh -NoProfile -Command 'Compress-Archive -Path desktop-bundles/* -DestinationPath "dist/autonomics-desktop-$env:TARGET.zip"'
@@ -213,6 +241,8 @@ jobs:
           fi
           bash scripts/install.sh --update
           cmp "$fresh_binary" "$updated_binary"
+          test -x "$AUTONOMICS_INSTALL_DIR/autonomics-embed-worker"
+          test -f "$AUTONOMICS_INSTALL_DIR/embedding-licenses/harrier/MODEL-LICENSE.txt"
           trap '"$updated_binary" serve stop' EXIT
           "$updated_binary" serve
           "$updated_binary" serve status
