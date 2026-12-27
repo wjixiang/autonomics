@@ -12,6 +12,19 @@
         ],
         "type": "object"
       },
+      "Action": {
+        "enum": [
+          "pause",
+          "resume",
+          "retry",
+          "rebuild",
+          "cancel_build",
+          "rollback",
+          "disable",
+          "purge"
+        ],
+        "type": "string"
+      },
       "AddAnnotationRequest": {
         "properties": {
           "attachment_key": {
@@ -794,6 +807,18 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Commit": {
+        "additionalProperties": false,
+        "properties": {
+          "plan_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id"
+        ],
         "type": "object"
       },
       "CommitMigrationAttachment": {
@@ -2386,6 +2411,25 @@
         ],
         "type": "object"
       },
+      "Maintenance": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "confirm_legacy_origin": {
+            "description": "Required for rollback to any Ollama endpoint, including loopback.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       "MergeInput": {
         "properties": {
           "expected_revisions": {
@@ -2491,6 +2535,23 @@
         },
         "required": [
           "query"
+        ],
+        "type": "object"
+      },
+      "ProfileRef": {
+        "additionalProperties": false,
+        "description": "Exact immutable profile, never a moving \"latest\" alias.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version"
         ],
         "type": "object"
       },
@@ -3532,6 +3593,28 @@
           "citation_count"
         ],
         "type": "string"
+      },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "include_annotations": {
+            "type": "boolean"
+          },
+          "include_fulltext": {
+            "type": "boolean"
+          },
+          "keep_legacy": {
+            "description": "Explicitly permit the current v1 endpoint during the build only.",
+            "type": "boolean"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProfileRef"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
       },
       "SemanticConfig": {
         "additionalProperties": false,
@@ -9306,6 +9389,132 @@
           }
         },
         "summary": "Semantic models",
+        "tags": [
+          "bibliography-search"
+        ]
+      }
+    },
+    "/api/v1/bib/search/semantic/v2": {
+      "get": {
+        "operationId": "bib_managed_semantic_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "bibliography-search"
+        ]
+      },
+      "put": {
+        "operationId": "bib_managed_semantic_commit",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Commit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "Stale plan"
+          }
+        },
+        "tags": [
+          "bibliography-search"
+        ]
+      }
+    },
+    "/api/v1/bib/search/semantic/v2/maintenance": {
+      "post": {
+        "operationId": "bib_managed_semantic_maintenance",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Maintenance"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "Stale binding"
+          }
+        },
+        "tags": [
+          "bibliography-search"
+        ]
+      }
+    },
+    "/api/v1/bib/search/semantic/v2/plan": {
+      "post": {
+        "operationId": "bib_managed_semantic_plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          }
+        },
         "tags": [
           "bibliography-search"
         ]

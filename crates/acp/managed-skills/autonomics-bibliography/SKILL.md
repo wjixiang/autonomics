@@ -37,6 +37,12 @@ Authentication:
 - Batch citekey resolution (read-only): `POST /api/v1/bib/citekeys/resolve` with `{"citekeys": ["key1", "key2"]}` (max 200). Unresolved keys come back with `found: false`.
 - Advanced local search: `POST /api/v1/bib/search/v2` with `SearchRequestV2` (`query` or `expression`, never both; default lexical mode, opt into `mode: "hybrid"` only when semantic recall is requested). Keep query parameters identical when paging with `cursor`.
 
+### Managed local recall
+
+For explicitly requested managed hybrid retrieval, check `GET /api/v1/bib/search/semantic/v2` in the active library. Require an enabled, authorized, ready binding. Send the topic as `semantic_query` with `mode: "hybrid"` to the local v2 search above. Preserve hard conditions, scope and filters. Verify the returned article and `retrieval.hits[article_id].semantic_evidence` against the source before citing. Candidate totals do not establish exhaustive recall.
+
+If unavailable, explain the status. Run a separate lexical query only when acceptable and label the results. Never use a search request as authorization to install, migrate, enable full text, change endpoints or send content to external discovery.
+
 ### External Discovery & Import
 1. `GET /api/v1/bib/search/sources` to list supported sources and authentication status.
 2. `POST /api/v1/bib/search/sessions` with `DiscoveryRequest`.

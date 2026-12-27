@@ -239,6 +239,16 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
         .route("/citations/impact", post(citation_impact))
         .route("/graph", get(graph))
         .route("/search", get(search_get).post(search_post))
+        .route("/search/v2", post(search_v2))
+        .route(
+            "/search/semantic/v2",
+            get(semantic_status).put(semantic_commit),
+        )
+        .route("/search/semantic/v2/plan", post(semantic_plan))
+        .route(
+            "/search/semantic/v2/maintenance",
+            post(semantic_maintenance),
+        )
         .route("/recycle", get(recycle))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 64 * 1024))
         .with_state(handle)
@@ -539,6 +549,96 @@ async fn search_post(
         .await
         .map_err(api_err)?;
     Ok(Json(json!({ "results": hits })))
+}
+
+fn semantic_error(e: wiki::storage::error::Error) -> ApiErr {
+    use wiki::storage::error::Error;
+    let status = match &e {
+        Error::InvalidCellBody(_) => StatusCode::BAD_REQUEST,
+        Error::Stale => StatusCode::CONFLICT,
+        Error::Unknown(msg) if msg == "authorization_required" => StatusCode::FORBIDDEN,
+        Error::Unknown(msg)
+            if matches!(
+                msg.as_str(),
+                "not_configured" | "index_building" | "index_stale"
+            ) =>
+        {
+            StatusCode::CONFLICT
+        }
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    error(status, e.to_string())
+}
+fn expected_revision(headers: &HeaderMap) -> Result<i64, ApiErr> {
+    let raw = headers
+        .get(header::IF_MATCH)
+        .ok_or_else(|| error(StatusCode::PRECONDITION_REQUIRED, "If-Match required"))?
+        .to_str()
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid If-Match"))?;
+    raw.strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(raw)
+        .parse::<i64>()
+        .ok()
+        .filter(|v| *v >= 0)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "expected binding revision"))
+}
+
+#[utoipa::path(post,path="/api/v1/wiki/search/v2",tag="wiki-search",operation_id="wiki_search_v2",
+    summary="Search Wiki by keyword or hybrid rank with cell evidence",request_body=wiki::semantic::Search,
+    responses((status=200,body=wiki::semantic::Page),(status=403,description="Authorization required"),(status=409,description="Index stale or unavailable")))]
+async fn search_v2(
+    State(h): State<Arc<WikiHandle>>,
+    Json(q): Json<wiki::semantic::Search>,
+) -> ApiResult {
+    Ok(Json(json!(h.search_v2(q).await.map_err(semantic_error)?)))
+}
+
+#[utoipa::path(get,path="/api/v1/wiki/search/semantic/v2",tag="wiki-search",operation_id="wiki_semantic_status",
+    summary="Inspect local Wiki index coverage and binding",responses((status=200,body=wiki::semantic::Status)))]
+async fn semantic_status(State(h): State<Arc<WikiHandle>>) -> ApiResult {
+    Ok(Json(json!(
+        h.semantic_status().await.map_err(semantic_error)?
+    )))
+}
+#[utoipa::path(post,path="/api/v1/wiki/search/semantic/v2/plan",tag="wiki-search",operation_id="wiki_semantic_plan",
+    summary="Preview a local Wiki index without running inference",request_body=wiki::semantic::Selection,responses((status=200,body=wiki::semantic::Plan)))]
+async fn semantic_plan(
+    State(h): State<Arc<WikiHandle>>,
+    Json(q): Json<wiki::semantic::Selection>,
+) -> ApiResult {
+    Ok(Json(json!(
+        h.plan_semantic(q).await.map_err(semantic_error)?
+    )))
+}
+#[utoipa::path(put,path="/api/v1/wiki/search/semantic/v2",tag="wiki-search",operation_id="wiki_semantic_commit",
+    summary="Confirm a Wiki indexing plan",params(("If-Match"=String,Header)),request_body=wiki::semantic::Commit,responses((status=202,body=wiki::semantic::Status),(status=409,description="Stale plan")))]
+async fn semantic_commit(
+    State(h): State<Arc<WikiHandle>>,
+    headers: HeaderMap,
+    Json(q): Json<wiki::semantic::Commit>,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!(
+            h.commit_semantic(expected_revision(&headers)?, q)
+                .await
+                .map_err(semantic_error)?
+        )),
+    ))
+}
+#[utoipa::path(post,path="/api/v1/wiki/search/semantic/v2/maintenance",tag="wiki-search",operation_id="wiki_semantic_maintenance",
+    summary="Maintain a local Wiki index",params(("If-Match"=String,Header)),request_body=wiki::semantic::Maintenance,responses((status=200,body=wiki::semantic::Status),(status=409,description="Binding changed")))]
+async fn semantic_maintenance(
+    State(h): State<Arc<WikiHandle>>,
+    headers: HeaderMap,
+    Json(q): Json<wiki::semantic::Maintenance>,
+) -> ApiResult {
+    Ok(Json(json!(
+        h.maintain_semantic(expected_revision(&headers)?, q.action)
+            .await
+            .map_err(semantic_error)?
+    )))
 }
 
 /// Pages through live entries and their outgoing edges in one batch per page.

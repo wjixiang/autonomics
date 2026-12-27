@@ -1,0 +1,184 @@
+{
+  "scope": "PR1 Linux x86_64, i7-13700KF, 8 P cores, GPU quality RTX 2080 Ti, CUDA 12.8",
+  "model": "microsoft/harrier-oss-v1-0.6b",
+  "revision": "f9b9dc8d367d443f2479d27aa5d8d2850c0774ee",
+  "llama_cpp": "a7309679fed956cbe27856a5e013835b8c658db5",
+  "method": "harrier-gguf-pr1_zh.md",
+  "baseline": "harrier-embedding-baseline-linux.json",
+  "sha256": {
+    "harrier-f16.gguf": "e8dc901ab59dbae92c713b39acae28515d2dcbbc75e2e179cc36f20c64e46345",
+    "harrier-q8_0.gguf": "bd3f9c6d3638b3070e15f3860a6f6f787583925bccd4a68390ac83679b862d29"
+  },
+  "metrics": [
+    "ndcg@10",
+    "recall@10",
+    "recall@50"
+  ],
+  "results": {
+    "q8_0": {
+      "tokenizer": {
+        "count": 256,
+        "raw_mismatches": [
+          243
+        ],
+        "nfc_mismatches": []
+      },
+      "cosine": {
+        "fp32": {
+          "min": 0.9995681670344756,
+          "median": 0.9997857753226902
+        },
+        "single": {
+          "min": 0.9999999999999998,
+          "median": 1.0
+        },
+        "reverse": {
+          "min": 0.9999999999999998,
+          "median": 1.0
+        }
+      },
+      "quality": {
+        "scifact": {
+          "mean": [
+            0.7624527272217887,
+            0.8883333333333333,
+            0.9583333333333334
+          ],
+          "delta": [
+            -0.0020854970189020383,
+            -0.0033333333333334103,
+            0.0
+          ]
+        },
+        "zh": {
+          "mean": [
+            0.396171404029788,
+            0.24770857271001137,
+            0.509129608370736
+          ],
+          "delta": [
+            -0.0011589922769648098,
+            0.0015566088694431712,
+            0.0022382563637506347
+          ]
+        },
+        "cross": {
+          "mean": [
+            0.39193915627689696,
+            0.23860284610889163,
+            0.4936939198091005
+          ],
+          "delta": [
+            0.001924253943523413,
+            0.0014368207550026768,
+            0.00027039302028908363
+          ]
+        }
+      },
+      "cpu": {
+        "query_p50_ms": 58.58132649154868,
+        "query_p95_ms": 111.64299113588635,
+        "docs_per_s": 2.3755876990101825,
+        "rss_mib": 917.46875,
+        "peak_mib": 925.96875,
+        "load_s": 0.12401147600030527
+      },
+      "gates": {
+        "token_ids_after_nfc": true,
+        "reference": true,
+        "batch": true,
+        "scifact": true,
+        "zh": true,
+        "cross": true,
+        "latency": true,
+        "rss": true,
+        "throughput": false
+      }
+    },
+    "f16": {
+      "tokenizer": {
+        "count": 256,
+        "raw_mismatches": [
+          243
+        ],
+        "nfc_mismatches": []
+      },
+      "cosine": {
+        "fp32": {
+          "min": 0.9999998615149777,
+          "median": 0.999999934443031
+        },
+        "single": {
+          "min": 0.9999999999999998,
+          "median": 1.0
+        },
+        "reverse": {
+          "min": 0.9999999999999998,
+          "median": 1.0
+        }
+      },
+      "quality": {
+        "scifact": {
+          "mean": [
+            0.7646608623254101,
+            0.8916666666666667,
+            0.9583333333333334
+          ],
+          "delta": [
+            0.0001226380847193509,
+            0.0,
+            0.0
+          ]
+        },
+        "zh": {
+          "mean": [
+            0.397784677611815,
+            0.24690953959814407,
+            0.50866906704557
+          ],
+          "delta": [
+            0.00045428130506219855,
+            0.0007575757575758735,
+            0.001777715038584704
+          ]
+        },
+        "cross": {
+          "mean": [
+            0.389124355974228,
+            0.23770667622348735,
+            0.49395804490227696
+          ],
+          "delta": [
+            -0.0008905463591455387,
+            0.0005406508695983969,
+            0.0005345181134655541
+          ]
+        }
+      },
+      "cpu": {
+        "query_p50_ms": 95.09896649979055,
+        "query_p95_ms": 162.97312834212744,
+        "docs_per_s": 2.1718817038626463,
+        "rss_mib": 1450.265625,
+        "peak_mib": 1458.875,
+        "load_s": 0.135670593008399
+      },
+      "gates": {
+        "token_ids_after_nfc": true,
+        "reference": true,
+        "batch": true,
+        "scifact": true,
+        "zh": true,
+        "cross": true,
+        "latency": true,
+        "rss": true,
+        "throughput": false
+      }
+    }
+  },
+  "q8_16_core_diagnostic": {
+    "runs": 1,
+    "docs_per_s": 2.1886260439998826,
+    "query_p95_ms": 123.12224791
+  }
+}

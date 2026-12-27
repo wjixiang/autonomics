@@ -1,10 +1,10 @@
 # 工作区语言服务与 Agent 代码查询计划
 
-**状态**　P0–P3 已实现，适用于 Gateway 主机上的本地 Rust 和 Python 工作区。桌面端、浏览器和已挂载内置 MCP 的普通 ACP 会话共用已保存视图。
+**状态**　P0–P3 已实现，适用于 Gateway 主机上的本地工作区。桌面端、浏览器和已挂载内置 MCP 的普通 ACP 会话共用已保存视图。
 
-在本地工作区设置的「语言服务」选择「编辑器」或「编辑器和智能体」。打开 Rust 或 Python 文件后，F12 跳转定义，Shift+F12 查找引用，悬停查看签名和文档，Ctrl+Space 请求补全。编辑器按服务器能力启用功能。智能体获得授权后可调用下表中的七种 `code_intel` 查询。已连接的会话可能需要重新加载工具列表。
+在本地工作区设置的「语言服务」选择「编辑器」或「编辑器和智能体」。打开支持的文件后，F12 跳转定义，Shift+F12 查找引用，悬停查看签名和文档，Ctrl+Space 请求补全。编辑器按服务器能力启用功能。智能体获得授权后可调用下表中的七种 `code_intel` 查询。已连接的会话可能需要重新加载工具列表。
 
-打开受支持的文件后，编辑器标题栏会显示语言服务器。缺少服务器时点击安装，Gateway 会下载清单中的默认版本、校验 SHA-256，并在空目录完成 LSP 握手后启用。已安装时打开服务器菜单可选择固定版本或恢复上一个托管版本。Python 使用 Pyright，没有 Node.js 时复用 ACP 的 Node 运行时安装器。Agent 的 `code_intel status` 只读地报告可用状态、来源和已知版本。
+打开受支持的文件后，编辑器标题栏会显示语言服务器。提供托管版本的服务器可点击安装，Gateway 会校验固定制品或 npm 锁文件中的完整性信息，并在空目录完成 LSP 握手后启用。已安装时打开服务器菜单可选择固定版本或恢复上一个托管版本。Python 使用 Pyright，没有 Node.js 时复用 ACP 的 Node 运行时安装器。Agent 的 `code_intel status` 只读地报告可用状态、来源和已知版本。
 
 同一窗口内，当前项目的所有未保存文件进入同一个私有语言服务器。即使查询的文件自己没有修改，悬停、补全、跳转和诊断也能使用同窗口其他文件的草稿。其他窗口和 Agent 继续使用各自的视图。最后一份草稿保存或放弃后，编辑器回到已保存视图。默认 Rust 配置启用 rust-analyzer 自己的文件监听，关闭构建脚本、过程宏和保存时检查。
 
@@ -13,6 +13,57 @@
 构建 GUI 并安装 Playwright Chromium 后，用 `cargo test --locked -p gateway --test acp_lsp -- --include-ignored` 验证 ACP relay、工作区 API、SSE 和 Monaco。真实 `rust-analyzer` 在 PATH 时，用 `cargo test --locked -p autonomics-lsp --test rust_analyzer -- --ignored` 验证跨文件跳转、符号查询、悬停、补全和诊断。
 
 用户在 Monaco 中按 F12，Agent 在聊天里回答「这个函数在哪里定义、改签名会影响哪些调用点」，两者应当指向同一个已保存版本。即使用户关闭编辑器，Agent 仍可查询。用户编辑期间，草稿只影响所在窗口。首版用 Rust 验证整条路径，再用 Python 验证语言配置的通用性。
+
+## 注册语言与服务器
+
+在本地工作区启用语言服务后，展开「管理语言服务器」。列表只检查命令是否存在。「检查连接」在临时空目录执行一次 LSP 初始化，可识别损坏的 rustup 代理和缺少运行库的解释器。握手成功仅代表进程可启动，项目索引与依赖仍需在项目内验证。所有安装与版本切换对本机 Gateway 的各工作区生效。
+
+| 语言 | 服务器 | 获取方式 |
+| --- | --- | --- |
+| Rust、Python | rust-analyzer、Pyright | 托管安装 |
+| TS、TSX、JS、JSX | typescript-language-server | 托管 npm 安装，包含 TypeScript SDK |
+| Bash、YAML | bash-language-server、yaml-language-server | 托管 npm 安装 |
+| JSON、HTML、CSS | vscode-json-language-server、vscode-html-language-server、vscode-css-language-server | 托管 npm 安装 |
+| C、C++、Go、Lua | clangd、gopls、lua-language-server | Gateway PATH 或绝对路径 |
+| Markdown、LaTeX、TOML | marksman、texlab、taplo | Gateway PATH 或绝对路径 |
+| R、Julia | R 加 languageserver 包、Julia 加 LanguageServer.jl | 预先在 Gateway 账户的解释器环境中安装包 |
+
+只加载网关数据目录的 `languages.toml`（与 `gateway.token` 同级）。该文件可指定可执行程序，需由可信用户维护。工作区文件无法注册服务器。修改后重启 Gateway。配置无效时 Gateway 会报告错误并停止启动。按 ID 分别替换整条服务器或语言记录，也可只定义新语言并引用现有服务器。以下示例使用系统安装的 Zig 语言服务器。
+
+```toml
+[[servers]]
+id = "zls"
+command = "zls"
+args = []
+initialization_options = {}
+configuration = {}
+
+[[languages]]
+id = "zig"
+extensions = ["zig", "zon"]
+filenames = []
+servers = ["zls"]
+roots = ["build.zig"]
+workspace_root_fallback = true
+```
+
+- `id` 用于 LSP 的 `languageId`。优先匹配完整文件名，其次匹配扩展名（忽略大小写）。用户规则优先于同类内置规则。向上查找最近的项目标记文件，范围限于工作区。
+- `servers` 按顺序选择首个能找到命令的服务器。只启动一个，启动失败不会再切换。相同服务器、项目根和视图共享进程，每次打开文档单独选择语言 ID。
+- `initialization_options` 对应初始化请求。省略时沿用 `configuration`。服务器可通过 `workspace/configuration` 读取配置子项。只支持 stdio。
+- 查找顺序为 `AUTONOMICS_LSP_<大写服务器ID，连字符换成下划线>_PATH`、显式绝对路径、托管版本、系统 PATH。配置的命令和参数直接传给子进程。请勿将不可信项目中的脚本设为启动命令。
+
+### 维护内置清单
+
+Rust 和 Python 继续使用 [原始配置](../../crates/lsp/languages.toml)。[扩展注册表](../../crates/lsp/registry.toml) 由 [生成脚本](../../scripts/generate_lsp_registry.py) 提取 [Helix 25.07.1](https://github.com/helix-editor/helix/blob/25.07.1/languages.toml) 的文件类型、项目标记与命令，以及 [Mason Registry](https://github.com/mason-org/mason-registry/releases/tag/2026-12-22-zippy-price) 的包标识和可执行文件映射。使用 Python 3.11 或更高版本，在仓库根目录执行以下命令。脚本校验两个快照的 SHA-256，更新上游时需复核差异和允许列表。
+
+```sh
+python3 scripts/generate_lsp_registry.py /path/to/helix/languages.toml /path/to/mason/registry.json
+git diff -- crates/lsp/registry.toml
+```
+
+运行时不会拉取外部注册表。托管版本由单独的发布清单固定。新增 npm 包时，在空目录创建私有 package.json，使用 `npm install --save-exact --ignore-scripts --package-lock-only <包名>@<版本>`，按需加入 SDK。审查依赖来源、完整性和 Node 要求，将包名、允许的 bin 名称与完整 lockfile v3 一起写入 [lsp-npm-locks.json](../../crates/gateway/lsp-npm-locks.json)。安装时使用 Node 附带的 npm 在临时目录执行 `npm ci --ignore-scripts`，验证握手后切换。其他来源可使用 [固定制品清单](../../crates/gateway/language-server-releases.json) 或由主机环境管理。
+
+工作区 API 前缀为 `/api/v1/acp/workspaces/{id}/lsp`。使用 `GET /servers` 列举服务器，`POST /servers/{server}/check` 检查握手，`POST /server` 通过 `server` 或 `path` 二选一指定目标，并提供 `revision` 和版本 `version`，省略版本表示回滚。所有接口复用本地工作区编辑器授权。
 
 ## 一套 Rust 服务，两个入口
 
@@ -128,8 +179,8 @@ Agent 批量查询限制并发，交互式悬停和补全优先。取消或超�
 ## 编辑器与安装体验
 
 - **GUI**　在 `/api/v1/acp/workspaces/{id}/lsp` 下提供文档同步、查询和状态接口，沿用工作区 HTTP 认证和 SSE 模式推送诊断及进度。已保存诊断沿用 SSE，私有查询通过 POST 发送每次请求的草稿快照。重连后以请求快照重新同步版本。以 [Monaco 模型](../../apps/gui/src/components/editor/monaco-text-editor.tsx) 绑定工作区、相对路径和窗口，跨文件跳转复用 [openAcpWorkspaceFile](../../apps/gui/src/features/acp/acp-workspace-file-opener.ts)。只读页面也支持悬停和导航。按服务器能力注册 Provider，避免与已有 TS/JS、JSON 等 worker 重复报错。
-- **语言目录**　内置 `languages.toml` 记录文件名或后缀、语言 ID、根标志、命令、参数和初始化选项。GUI 与无界面的 Agent 使用相同解析规则。用 Rust 和 Python 验证同一实现，之后可从审查过的上游配置生成列表。工作区文件不能指定任意启动命令。
-- **交付**　按显式配置、托管版本、随包版本、系统 PATH 的顺序查找。显式配置由 Gateway 进程环境变量 `AUTONOMICS_LSP_RUST_ANALYZER_PATH` 或 `AUTONOMICS_LSP_PYRIGHT_PATH` 指定绝对路径。[版本清单](../../crates/gateway/language-server-releases.json) 固定安装来源、版本和 SHA-256。Linux x64、macOS ARM64、Windows x64 的桌面打包脚本从同一清单放入 rust-analyzer 和许可证，包内服务器可离线启动。Rust 项目分析仍使用项目工具链和依赖。
+- **语言目录**　内置 `languages.toml`、生成的 `registry.toml` 和网关用户配置共同定义文件名或后缀、语言 ID、根标志、命令、参数和初始化选项。GUI 与无界面的 Agent 使用相同解析规则。工作区文件不能指定任意启动命令。
+- **交付**　按显式配置、托管版本、系统 PATH 的顺序查找。显式配置由 Gateway 进程环境变量 `AUTONOMICS_LSP_RUST_ANALYZER_PATH` 或 `AUTONOMICS_LSP_PYRIGHT_PATH` 指定绝对路径。[版本清单](../../crates/gateway/language-server-releases.json) 固定安装来源、版本和 SHA-256。桌面版不随包分发 rust-analyzer。首次托管安装需要联网，安装后可离线启动。Rust 项目分析仍使用项目工具链和依赖。
 - **安装复用**　沿用 [ACP 部署](../../crates/acp/src/deployment.rs) 的下载约束、校验、解包和原子写入，以及 [RunnerManager](../../crates/acp/src/runners.rs) 的 Node 运行时。托管版本保存在 Gateway 数据目录的 `language-servers` 下。并发安装同一版本合并，旧版本在下载或握手失败时继续提供服务。切换版本后重建受影响的进程，草稿按下一次请求的快照重放。编辑器查询与 Agent 查询不触发下载。
 
 ## 实施顺序和验收
@@ -139,7 +190,7 @@ Agent 批量查询限制并发，交互式悬停和补全优先。取消或超�
 | 1. Rust 服务和双入口原型 | 用两个 Rust 文件和一个可统计启动次数的假服务器，先从真实 ACP relay 调 `definition`，再从 Monaco 按 F12。验证目标文件、行列一致，进程数为 1。关闭编辑器仍能查，取消单次请求不影响另一端 |
 | 2. 首版代码查询 | 补齐表中的七个动作和编辑器悬停、引用、补全、诊断。模拟 Agent 查调用点、通过现有文件工具修改、再查诊断。验证中文及 emoji 定位、空结果、未就绪、超时、分页、服务端反向请求和无版本诊断 |
 | 3. 隔离和故障恢复 | 两个窗口编辑同一文件，另一个文件引用该符号。验证 Agent 只看到磁盘版本，保存后更新。覆盖拒绝直连、伪造工作区、越界链接、权限撤销、保存冲突、文件外部替换、崩溃重启和进程清理 |
-| 4. 开箱即用与发布 | 在 Linux x64、macOS ARM64 和 Windows x64 的干净环境验证发行包。Rust 离线启动，Python 验证已有安装及一键安装，断网和校验失败可恢复。添加第二种语言不增加专用 Rust 查询代码或前端 Provider |
+| 4. 开箱即用与发布 | 在 Linux x64、macOS ARM64 和 Windows x64 的干净环境验证发行包。Rust 和 Python 均验证已有安装、一键安装及安装后离线启动，断网和校验失败可恢复。添加第二种语言不增加专用 Rust 查询代码或前端 Provider |
 
 自动化测试使用假 stdio 服务器和假安装源，真实 `rust-analyzer`、Pyright 用于发布冒烟测试。安装、升级与回滚的 npm 在线测试可用 `cargo test --locked -p gateway --test acp_lsp installs_updates_and_restores_pinned_pyright -- --ignored` 运行。新增 `crates/lsp/tests/`、`crates/gateway/tests/acp_lsp.rs` 和 `apps/gui/tests/acp-lsp.mjs`。前端在 `apps/gui/` 运行 `npm run build:gateway` 和 Playwright 用例。仓库根目录运行 `cargo test --locked -p autonomics-lsp -p acp -p gateway`、`cargo fmt --all --check`、`cargo clippy --workspace --locked -- -D warnings`。
 

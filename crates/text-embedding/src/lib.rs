@@ -31,6 +31,7 @@ pub mod error;
 pub mod input;
 pub mod output;
 pub mod provider;
+pub mod resolver;
 pub mod service;
 pub mod vector;
 pub mod vector_map;
@@ -41,6 +42,10 @@ pub use output::EmbeddingOutput;
 pub use provider::{
     Bm25TextEmbedder, DEFAULT_EMBEDDING_DIM, OllamaEmbedder, OllamaInferenceOptions,
     PinnedOllamaEmbedder, TextEmbedder,
+};
+pub use resolver::{
+    EmbeddingGrant, EmbeddingResolver, LibraryKind, ProfileRef, Purpose, ResolveError,
+    ResolvedEmbedding,
 };
 pub use service::remote_embedding_service::{
     DEFAULT_BASE_URL, DEFAULT_BATCH_SIZE, DEFAULT_MODEL, DEFAULT_TIMEOUT_SECS, EmbeddingConfig,

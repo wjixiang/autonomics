@@ -135,7 +135,7 @@ pub async fn run_daemon(
         path
     };
     let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
-    let infra = ResearchServices::open(&config).await?;
+    let infra = ResearchServices::open_with_store(&config, config_store.clone()).await?;
     let hub = EventHub::new();
 
     // The bound address is only known after `start()` — bind resolves
@@ -174,7 +174,14 @@ pub async fn run_daemon(
         initial_mcp_config,
         GATEWAY_VERSION,
     );
-    let service = autonomics_lsp::LspService::new(shutdown.child_token());
+    let registry = config.data_dir.join("languages.toml");
+    let overrides = match std::fs::read_to_string(&registry) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(DaemonError::Message(format!("{}: {e}", registry.display()))),
+    };
+    let service = autonomics_lsp::LspService::with_overrides(&overrides, shutdown.child_token())
+        .map_err(|e| DaemonError::Message(format!("{}: {e}", registry.display())))?;
     let lsp_installs = Arc::new(
         crate::server::workspace_lsp::install::LanguageServerInstalls::new(
             config.data_dir.join("language-servers"),

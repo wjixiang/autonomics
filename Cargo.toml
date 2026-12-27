@@ -24,6 +24,7 @@ members = [
   "crates/semantic-scholar",
   "crates/crossref",
   "crates/text-embedding",
+  "crates/embedding-runtime",
   "crates/wiki",
   "crates/acp",
   "crates/config",

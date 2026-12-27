@@ -1314,6 +1314,7 @@ pub(crate) fn spawn(mut core: BibCore) -> BibBase {
     tokio::spawn(run(core, rx, search_tx));
     let (changes, _) = tokio::sync::watch::channel(chrono::Utc::now().timestamp_millis() as u64);
     BibBase {
+        embedding_resolver: None,
         tx,
         changes,
         semantic,

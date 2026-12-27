@@ -204,7 +204,20 @@ impl BibShared {
         http_opts: crate::BibHttpOptions,
         files: Option<Arc<LiteratureFiles>>,
     ) -> Result<Self> {
-        let bib = Arc::new(BibBase::open(path.as_ref().to_string_lossy().as_ref()).await?);
+        Self::open_with_storage_and_embeddings(path, http_opts, files, None).await
+    }
+
+    pub async fn open_with_storage_and_embeddings(
+        path: impl AsRef<std::path::Path>,
+        http_opts: crate::BibHttpOptions,
+        files: Option<Arc<LiteratureFiles>>,
+        resolver: Option<Arc<dyn text_embedding::EmbeddingResolver>>,
+    ) -> Result<Self> {
+        let mut bib = BibBase::open(path.as_ref().to_string_lossy().as_ref()).await?;
+        if let Some(resolver) = resolver {
+            bib = bib.with_embedding_resolver(resolver);
+        }
+        let bib = Arc::new(bib);
         let rss = crate::rss::RssStore::open(path.as_ref().to_string_lossy().as_ref())
             .await
             .map_err(|error| crate::Error::Unknown(error.to_string()))?;

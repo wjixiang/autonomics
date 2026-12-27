@@ -111,10 +111,18 @@ impl BibCore {
         prepared: &PreparedSemanticQuery,
     ) -> Result<()> {
         let service = self.semantic.as_ref().ok_or_else(stale)?;
+        use crate::semantic_service::QueryConfiguration;
+        let configuration = match &prepared.configuration {
+            QueryConfiguration::BoundProfile { fingerprint } => {
+                let bound = service.bound.get().ok_or_else(stale)?;
+                return bound.validate(&self.conn(), fingerprint, prepared).await;
+            }
+            QueryConfiguration::LegacyOllama(config) => config.as_ref(),
+        };
         let current = service.status();
         if !current.config.enabled
             || current.configuration_generation != prepared.configuration_generation
-            || current.config != prepared.configuration
+            || &current.config != configuration
         {
             return Err(stale());
         }
@@ -135,9 +143,7 @@ impl BibCore {
         let row = rows.next().await?.ok_or_else(stale)?;
         let stored: SemanticConfig =
             serde_json::from_str(&row.get::<String>(0)?).map_err(|_| stale())?;
-        if row.get::<String>(1)? != prepared.configuration_generation
-            || stored != prepared.configuration
-        {
+        if row.get::<String>(1)? != prepared.configuration_generation || &stored != configuration {
             return Err(stale());
         }
         Ok(())

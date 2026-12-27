@@ -224,6 +224,15 @@ pub fn router(shared: BibShared) -> Router {
             "/search/semantic",
             get(semantic_search_status).put(configure_semantic_search),
         )
+        .route(
+            "/search/semantic/v2",
+            get(managed_semantic_status).put(managed_semantic_commit),
+        )
+        .route("/search/semantic/v2/plan", post(managed_semantic_plan))
+        .route(
+            "/search/semantic/v2/maintenance",
+            post(managed_semantic_maintenance),
+        )
         .route("/search/rebuild", post(rebuild_search_index))
         .route("/search/semantic/models", post(semantic_models))
         .route("/search/semantic/maintenance", post(semantic_maintenance))
@@ -337,6 +346,77 @@ async fn attachment_summary_map(
             )
         })
         .collect())
+}
+
+fn expected_binding(headers: &HeaderMap) -> Result<u64, (StatusCode, Json<ApiError>)> {
+    let value = headers
+        .get(header::IF_MATCH)
+        .ok_or_else(|| error(StatusCode::PRECONDITION_REQUIRED, "If-Match required"))?
+        .to_str()
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid If-Match"))?;
+    value
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(value)
+        .parse()
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "expected a binding revision"))
+}
+
+#[utoipa::path(get,path="/api/v1/bib/search/semantic/v2",tag="bibliography-search",
+    operation_id="bib_managed_semantic_status",responses((status=200,body=Value)))]
+async fn managed_semantic_status(State(shared): State<Arc<BibShared>>) -> ApiResult {
+    Ok(Json(json!(
+        shared
+            .bib
+            .semantic_v2_status()
+            .await
+            .map_err(search_error)?
+    )))
+}
+
+#[utoipa::path(post,path="/api/v1/bib/search/semantic/v2/plan",tag="bibliography-search",
+    operation_id="bib_managed_semantic_plan",request_body=bib_base::semantic_service::bound::Selection,responses((status=200,body=Value)))]
+async fn managed_semantic_plan(
+    State(shared): State<Arc<BibShared>>,
+    Json(input): Json<bib_base::semantic_service::bound::Selection>,
+) -> ApiResult {
+    Ok(Json(json!(
+        shared
+            .bib
+            .plan_semantic_v2(input)
+            .await
+            .map_err(search_error)?
+    )))
+}
+
+#[utoipa::path(put,path="/api/v1/bib/search/semantic/v2",tag="bibliography-search",
+    operation_id="bib_managed_semantic_commit",params(("If-Match"=String,Header)),request_body=bib_base::semantic_service::bound::Commit,responses((status=202,body=Value),(status=409,description="Stale plan")))]
+async fn managed_semantic_commit(
+    State(shared): State<Arc<BibShared>>,
+    headers: HeaderMap,
+    Json(input): Json<bib_base::semantic_service::bound::Commit>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
+    let status = shared
+        .bib
+        .commit_semantic_v2(expected_binding(&headers)?, input)
+        .await
+        .map_err(search_error)?;
+    Ok((StatusCode::ACCEPTED, Json(json!(status))))
+}
+
+#[utoipa::path(post,path="/api/v1/bib/search/semantic/v2/maintenance",tag="bibliography-search",
+    operation_id="bib_managed_semantic_maintenance",params(("If-Match"=String,Header)),request_body=bib_base::semantic_service::bound::Maintenance,responses((status=200,body=Value),(status=409,description="Stale binding")))]
+async fn managed_semantic_maintenance(
+    State(shared): State<Arc<BibShared>>,
+    headers: HeaderMap,
+    Json(input): Json<bib_base::semantic_service::bound::Maintenance>,
+) -> ApiResult {
+    let status = shared
+        .bib
+        .maintain_semantic_v2(expected_binding(&headers)?, input)
+        .await
+        .map_err(search_error)?;
+    Ok(Json(json!(status)))
 }
 
 fn search_error(failure: bib_base::Error) -> (StatusCode, Json<ApiError>) {

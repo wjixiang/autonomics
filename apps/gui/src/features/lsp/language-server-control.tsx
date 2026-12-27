@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { gatewayRequest } from "@/gateway";
 
-type ServerSource = "configured" | "managed" | "bundled" | "system";
+type ServerSource = "configured" | "managed" | "system";
 
-type InstallStatus = {
+export type InstallStatus = {
   analysis: { server: string; installed: boolean; source: ServerSource | null; version: string | null };
   revision: number;
   selected: string | null;
@@ -60,7 +60,12 @@ export function LanguageServerControl({ workspaceId, path, visible, onChange }: 
     }
   }
 
-  if (!status || (!status.analysis.installed && status.releases.length === 0)) return null;
+  if (!status) return null;
+  if (!status.analysis.installed && status.releases.length === 0) {
+    return <span className="truncate text-xs text-muted-foreground">
+      {status.analysis.server} · {t("workspace.lspNotInstalled")}
+    </span>;
+  }
   const { analysis } = status;
   const installLabel = t("workspace.lspInstall", { server: analysis.server });
   const installing = t("workspace.lspInstalling", { server: analysis.server });

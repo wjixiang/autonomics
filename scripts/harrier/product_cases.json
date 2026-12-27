@@ -1,0 +1,18 @@
+[
+  ["cross01","Urban cooling","Street trees reduce heat by shading pavement.","如何降低城市路面的温度"],
+  ["cross02","Ocean tides","The Moon pulls on seawater and produces a periodic change in sea level.","为什么海水会涨落"],
+  ["cross03","Night photography","A tripod keeps the camera still during a long exposure.","夜景慢快门怎样避免手抖"],
+  ["cross04","Winter commuting","Rail switches can freeze when snow melts and refreezes.","铁路道岔为什么会冻住"],
+  ["syn01","恢复旧版本","在历史记录中选择上一次保存的快照。","误改以后如何找回原稿"],
+  ["syn02","离线阅读","出发前将文章缓存至本地。","没有网络时怎么看论文"],
+  ["syn03","减少噪音","双层玻璃可隔绝街道车辆的声音。","马路边的窗户怎么做隔音"],
+  ["syn04","节约用水","回收屋顶雨水灌溉花园。","浇花时怎样少用自来水"],
+  ["id01","Atlas","Build PX710 runs the nightly export.","PX710"],
+  ["id02","Atlas staging","Build PX711 runs the hourly export.","PX711"],
+  ["id03","Orion","RACK921 holds the spare lenses.","RACK921"],
+  ["id04","Orion annex","RACK912 holds the spare cables.","RACK912"],
+  ["num01","East line","The morning departure leaves from platform 17.","platform 17"],
+  ["num02","West line","The morning departure leaves from platform 71.","platform 71"],
+  ["num03","North gate","The counter closes at 1630 on weekdays.","1630"],
+  ["num04","South gate","The counter closes at 1640 on weekdays.","1640"]
+]

@@ -120,7 +120,7 @@ export function newGatewayRequestId(): string {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 export async function gatewayRequest(
-  method: string, path: string, body?: unknown, options: { signal?: AbortSignal; requestId?: string; migration?: string } = {},
+  method: string, path: string, body?: unknown, options: { signal?: AbortSignal; requestId?: string; migration?: string; ifMatch?: number } = {},
 ): Promise<any> {
   const signal = options.signal;
   signal?.throwIfAborted();
@@ -135,7 +135,13 @@ export async function gatewayRequest(
   try {
     const response = await fetch(webApiPath(path), {
       method, signal, credentials:"same-origin", cache:"no-store",
-      headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...(id&&search?{"x-search-request-id":id}:{}),...(id&&discoveryCreate?{"x-discovery-session-id":id}:{}) ,...(options.migration?{"x-zotero-migration":options.migration}:{})},
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(id && search ? { "x-search-request-id": id } : {}),
+        ...(id && discoveryCreate ? { "x-discovery-session-id": id } : {}),
+        ...(options.migration ? { "x-zotero-migration": options.migration } : {}),
+        ...(options.ifMatch === undefined ? {} : { "If-Match": `"${options.ifMatch}"` }),
+      },
       body:body===undefined?undefined:JSON.stringify(body),
     });
     const text = await response.text();

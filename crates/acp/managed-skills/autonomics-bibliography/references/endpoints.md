@@ -1,7 +1,7 @@
 # Bibliography API Endpoint Index
 
 Generated from `autonomics-bibliography` OpenAPI contract (`/api/v1/bib/*`).
-Scope: 96 paths, 137 operations, 124 schemas.
+Scope: 99 paths, 141 operations, 129 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -159,6 +159,10 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | PUT | `/api/v1/bib/search/semantic` | Configure semantic search | application/json → SemanticConfig |
 | POST | `/api/v1/bib/search/semantic/maintenance` | Semantic maintenance | application/json → SemanticMaintenanceRequest |
 | POST | `/api/v1/bib/search/semantic/models` | Semantic models | application/json → SemanticModelDiscovery |
+| GET | `/api/v1/bib/search/semantic/v2` | bib_managed_semantic_status | — |
+| PUT | `/api/v1/bib/search/semantic/v2` | bib_managed_semantic_commit | application/json → Commit |
+| POST | `/api/v1/bib/search/semantic/v2/maintenance` | bib_managed_semantic_maintenance | application/json → Maintenance |
+| POST | `/api/v1/bib/search/semantic/v2/plan` | bib_managed_semantic_plan | application/json → Selection |
 | GET | `/api/v1/bib/search/status` | Search index status | — |
 | POST | `/api/v1/bib/search/v2` | Search local v2 | application/json → SearchRequestV2 |
 
