@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, CalendarClock, CheckCircle2, ChevronRight, Circle, Folder, History, Mail, MailOpen, Pause, Pencil, Play, Plus, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AcpPermissionGate, AcpQuestionCard, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
+import { AcpPermissionGate, AcpQuestionCard, ensureAcpLoaded, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
 import { date, fields, harnessName, progress, workspaceName, type Checkpoint, type Data, type Goal, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
 
 export function Status({ value }: { value: string }) {
@@ -91,7 +91,13 @@ function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
   const result = run.result;
   const review = run.review;
   const sessionId = run.binding?.session_id;
-  const available = useAcpSelector(s => s.loaded ? s.sessions.some(session => session.id === sessionId) : null);
+  const available = useAcpSelector(s => {
+    if (s.sessions.some(session => session.id === sessionId)) return true;
+    return s.archivesLoaded ? false : null;
+  });
+  useEffect(() => {
+    if (sessionId && available === null) ensureAcpLoaded({ includeArchived: true });
+  }, [sessionId, available]);
   return <div className="work-run">
     <div className="work-actions">
       <Status value={run.status} />

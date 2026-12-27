@@ -222,6 +222,10 @@ try {
       };
       return route.fulfill({ status: 201, json: launchedSession });
     }
+    if (path === '/acp/host-directories' && method === 'POST') {
+      calls.push({ method, path, body: req.postDataJSON() });
+      return route.fulfill({ status: 204 });
+    }
     if (path === '/acp/host-directories' && method === 'GET') {
       const dir = url.searchParams.get('path') || '/home/me';
       calls.push({ method, path, dir });
@@ -231,6 +235,9 @@ try {
         '/home/me/projects': [['analysis', true], ['papers', true]],
         '/home/me/projects/analysis': [],
       };
+      for (const call of calls.filter(c => c.path === path && c.method === 'POST' && c.body.parent === dir)) {
+        folders[dir].push([call.body.name, true]);
+      }
       return route.fulfill({ json: {
         path: dir, parent: dir === '/home/me' ? '/home' : dir.split('/').slice(0, -1).join('/'), home: '/home/me', truncated: false,
         entries: (folders[dir] ?? []).filter(([name]) => hidden || !name.startsWith('.')).map(([name, readable]) => ({ path: `${dir}/${name}`, name, readable })),
@@ -243,7 +250,7 @@ try {
     if (path === '/acp/workspaces' && method === 'POST') {
       const body = req.postDataJSON();
       calls.push({ method, path, body });
-      const item = { ...workspace({ id: 'ws-new', name: body.name, slug: 'New-study' }), session_count: 0 };
+      const item = { ...workspace({ id: 'ws-new', name: body.name, slug: 'New-study' }), ...body, session_count: 0 };
       created.push(item);
       return route.fulfill({ status: 201, json: item });
     }
@@ -383,15 +390,15 @@ try {
   assert.equal(await tree.locator('[data-acp-session-row=\"s1\"]').isVisible(), true, 'a workspace\'s session hangs under it');
 
   // 1b. Hovering an add-workspace icon highlights it and explains the action.
-  const addButton = page.getByTestId('acp-new-managed-workspace');
+  const addButton = page.getByTestId('acp-open-workspace');
   const idleBackground = await addButton.evaluate((el) => getComputedStyle(el).backgroundColor);
   await addButton.hover();
-  await page.getByTestId('acp-new-managed-workspace-hint').waitFor();
-  await page.getByTestId('acp-new-managed-workspace-hint').getByText('New research workspace', { exact: true }).waitFor();
+  await page.getByTestId('acp-open-workspace-hint').waitFor();
+  await page.getByTestId('acp-open-workspace-hint').getByText('Open workspace', { exact: true }).waitFor();
   const hoveredBackground = await addButton.evaluate((el) => getComputedStyle(el).backgroundColor);
   assert.notEqual(hoveredBackground, idleBackground, 'the icon lights up on hover');
   await page.mouse.move(700, 500);
-  await page.getByTestId('acp-new-workspace-hint').waitFor({ state: 'detached' }).catch(() => {});
+  await page.getByTestId('acp-open-workspace-hint').waitFor({ state: 'detached' }).catch(() => {});
   await workspacesTab.click();
 
   // Workspace file mentions search recursively and insert a relative path.
@@ -1085,22 +1092,30 @@ try {
   await page.locator('[role="dialog"]').getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
 
-  // 8. A new research workspace is created from the sidebar.
+  // 8. Create a real folder first, then explicitly register it as a local workspace.
   await backToList();
-  await page.getByTestId('acp-new-managed-workspace').locator('visible=true').click();
+  await page.getByTestId('acp-open-workspace').locator('visible=true').click();
   const newDialog = page.getByTestId('acp-new-workspace-dialog');
-  await newDialog.waitFor();
-  await newDialog.getByRole('textbox', { name: 'Name' }).fill('New study');
+  await newDialog.getByTestId('acp-workspace-browse').click();
+  const browserDialog = page.getByTestId('acp-folder-picker');
+  await browserDialog.getByTestId('file-manager-new-folder').click();
+  await page.getByRole('textbox', { name: 'Folder name' }).fill('New study');
+  await page.getByRole('textbox', { name: 'Folder name' }).press('Enter');
+  await browserDialog.locator('[data-file-row="home/me/New study"]').click();
+  assert.deepEqual(calls.find(call => call.method === 'POST' && call.path === '/acp/host-directories').body,
+    { parent: '/home/me', name: 'New study' });
+  assert.equal(calls.some(call => call.method === 'POST' && call.path === '/acp/workspaces'), false);
+  await browserDialog.getByTestId('acp-folder-picker-select').click();
   await newDialog.getByRole('button', { name: 'OK', exact: true }).click();
-  for (let n = 0; n < 100 && !calls.some((call) => call.method === 'POST' && call.path === '/acp/workspaces'); n++) await page.waitForTimeout(50);
-  assert.deepEqual(calls.find((call) => call.method === 'POST' && call.path === '/acp/workspaces')?.body, { kind: 'managed', name: 'New study' });
   await tree.locator('[data-acp-workspace-row="ws-new"]').waitFor();
+  assert.deepEqual(calls.find(call => call.method === 'POST' && call.path === '/acp/workspaces').body,
+    { kind: 'local', name: 'New study', root_path: '/home/me/New study' });
 
   // 9. Registering a local folder: typing in the path input offers live shadcn
   //    select-style autocompletion (Tab drills down, click selects), and the
   //    folder browser also fills the dialog and names the workspace.
   await backToList();
-  await page.getByTestId('acp-register-local-workspace').locator('visible=true').click();
+  await page.getByTestId('acp-open-workspace').locator('visible=true').click();
   const localDialog = page.locator('[data-testid="acp-new-workspace-dialog"][data-kind="local"]');
   await localDialog.waitFor();
 
@@ -1125,16 +1140,25 @@ try {
   await localDialog.getByTestId('acp-workspace-browse').click();
   const picker = page.getByTestId('acp-folder-picker');
   const pickerTree = picker.getByTestId('file-manager');
+  const address = picker.getByTestId('acp-folder-picker-path').getByRole('combobox');
+  const assertPickerPath = async path => {
+    assert.equal(await address.inputValue(), path);
+    assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), path);
+  };
   await pickerTree.locator('[data-file-row="home/me/projects"]').waitFor();
   assert.equal(await pickerTree.locator('[data-file-row="home/me/.config"]').count(), 0, 'dotfolders are hidden by default');
   // A folder this process cannot open is listed, but clicking it does not select or enter it.
   await pickerTree.locator('[data-file-row="home/me/locked"]').click();
-  assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me');
+  await assertPickerPath('/home/me');
   await pickerTree.locator('[data-file-row="home/me/projects"]').dblclick();
   await pickerTree.locator('[data-file-row="home/me/projects/analysis"]').waitFor();
   assert.ok(calls.some((call) => call.path === '/acp/host-directories' && call.dir === '/home/me/projects'), 'the gateway listed the opened folder');
   await pickerTree.locator('[data-file-row="home/me/projects/papers"]').click();
-  assert.equal(await picker.getByTestId('acp-folder-picker-current').textContent(), '/home/me/projects/papers');
+  await assertPickerPath('/home/me/projects/papers');
+  await pickerTree.getByRole('tree').press('ArrowUp');
+  await assertPickerPath('/home/me/projects/analysis');
+  await pickerTree.getByRole('tree').press('ArrowDown');
+  await assertPickerPath('/home/me/projects/papers');
   await picker.getByTestId('acp-folder-picker-select').click();
   await picker.waitFor({ state: 'detached' }).catch(() => {});
   assert.equal(await pathCombo.inputValue(), '/home/me/projects/papers');

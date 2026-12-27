@@ -122,7 +122,7 @@ export function AcpDashboard({ onWorkspace }: { onWorkspace: (id: string) => voi
   const [limit, setLimit] = useState(8);
   const [creating, setCreating] = useState(false);
   useEffect(() => {
-    ensureAcpLoaded();
+    ensureAcpLoaded({ includeArchived: true });
     void ensureAcpWorkspacesLoaded();
   }, []);
   function select(next: Filter) {

@@ -603,7 +603,12 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const [facets, setFacets] = useState<SearchFacets | null>(null);
   const [searchHits, setSearchHits] = useState<Record<string, SearchHit>>({});
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const { searchPage, libraryMetadata, invalidateMetadata } = useBibSearch();
+  const { searchPage, libraryMetadata, invalidateMetadata: invalidateSearch } = useBibSearch();
+  const [inventoryRevision, setInventoryRevision] = useState(0);
+  const invalidateMetadata = useCallback(() => {
+    invalidateSearch();
+    setInventoryRevision(value => value + 1);
+  }, [invalidateSearch]);
   const listAbort = useRef<AbortController | null>(null);
   const detailAbort = useRef<AbortController | null>(null);
   const detailSequence = useRef(0);
@@ -678,8 +683,8 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const [compare,setCompare]=useState<ManagedFile[]>([]);
   const [preset,setPreset]=useState<BatchPreset>();
   const [gather,setGather]=useState(false);
-  const startBatch=(ids:string[],plan:BatchPreset)=>{setPreset(plan);setOrganizingIds(ids)};
-  const daily=useDaily(articles,checkedIds,startBatch);
+  const startBatch = useCallback((ids: string[], plan: BatchPreset) => { setPreset(plan); setOrganizingIds(ids); }, []);
+  const daily = useDaily(articles, checkedIds, active, inventoryRevision, startBatch);
   const {l}=daily;
   const layout=useColumnLayout(wideColumns,columns);
   const buttonColumns=layout.columns;
@@ -813,17 +818,33 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
     void loadLibrary(query);
   }, [loadLibrary, query]);
 
-  useEffect(() => {
-    const refresh = () => { invalidateMetadata(); void loadLibrary(query); };
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [loadLibrary, query, invalidateMetadata]);
-
   useEffect(() => { try { localStorage.setItem("autonomics.collections.recursive", String(includeDescendants)); } catch { /* preference storage may be unavailable */ } }, [includeDescendants]);
 
   const latestReload=useRef<()=>void>(()=>{});
   latestReload.current=()=>{invalidateMetadata();void loadLibrary(query);};
-  useEffect(()=>watchBibCollections(()=>latestReload.current()),[]);
+  // Retain the collection revision while parked, coalescing external changes
+  // and window focus events into a single refresh when the tab is visible.
+  const refreshPending = useRef(false);
+  const visibleLibrary = useRef(active);
+  useEffect(() => {
+    visibleLibrary.current = active;
+    if (active && refreshPending.current) {
+      refreshPending.current = false;
+      latestReload.current();
+    }
+  }, [active]);
+  useEffect(() => {
+    const refresh = () => {
+      if (visibleLibrary.current) latestReload.current();
+      else refreshPending.current = true;
+    };
+    const stop = watchBibCollections(refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      stop();
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
 
   const loadMoreArticles = useCallback(() => {
     if (loading || !hasMoreArticles) return;
@@ -1384,7 +1405,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           <CollectionTree collections={collections} selected={selectedCollection} total={libraryTotal} onSelect={selectCollection} onAction={collectionAction} onDropArticle={(id,value)=>startBatch(checkedIds.includes(id)?checkedIds:[id],{operation:"add-collection",value})} />
           {daily.panel}
           <SavedSearches request={draftRequest} scopeLabel={scopeLabel} activeId={activeSavedId} disabled={indexEngine === "legacy" || (mode === "hybrid" && !topicDraft.trim())} onSelect={applySavedSearch} onSaved={applySavedSearch} onDeleted={id => {if (id === activeSavedId) setActiveSavedId(null);}} />
-          <SearchIndexStatus onEngine={setIndexEngine} onSourceChange={() => {if (!loading && articleOffset <= 50) latestReload.current();else setUpdatesPending(true);}} />
+          <SearchIndexStatus active={active} onEngine={setIndexEngine} onSourceChange={() => {if (!loading && articleOffset <= 50) latestReload.current();else setUpdatesPending(true);}} />
           <label className="mt-3 flex items-start gap-2 border-t px-2 py-3 text-xs text-muted-foreground"><input type="checkbox" checked={includeDescendants} onChange={e => setIncludeDescendants(e.target.checked)} />{t("main.showSubcollections")}</label>
         </ScrollArea>
       </aside>}

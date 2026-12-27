@@ -80,6 +80,7 @@ try {
   ]);
 
   const calls = [];
+  const sessionQueries = [];
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -107,6 +108,7 @@ try {
     }
     if (path === '/acp/sessions' && method === 'GET') {
       const includeArchived = url.searchParams.get('include_archived') === 'true';
+      sessionQueries.push(includeArchived);
       const list = Array.from(sessions.values()).filter((s) => includeArchived || !s.archived);
       return route.fulfill({ json: list });
     }
@@ -178,6 +180,11 @@ try {
 
   await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.locator('main[data-workbench]').waitFor({ timeout: 30000 });
+  await page.waitForFunction(async () => {
+    const { getAcpState } = await import('/src/features/acp/acp-store.ts');
+    return getAcpState().loaded;
+  });
+  assert.deepEqual(sessionQueries, [false], 'startup should only fetch active sessions');
   await page.locator('nav').first().getByRole('button', { name: 'External ACP', exact: true }).click();
 
   const tree = page.locator('[data-testid="acp-workspace-tree"]:visible');
@@ -202,6 +209,7 @@ try {
   await tree.locator('[data-acp-session-row="s1"]').waitFor({ state: 'visible' });
   await tree.locator('[data-acp-session-row="s1"]').click();
 
+  assert.ok(sessionQueries.includes(true), 'history opens with the complete archive');
   // History is readable and the top archived badge + banner with Unarchive button appear.
   await page.locator('[data-acp-session-archived-badge]').waitFor({ state: 'visible' });
   await page.locator('[data-acp-session-archived-banner]').waitFor({ state: 'visible' });

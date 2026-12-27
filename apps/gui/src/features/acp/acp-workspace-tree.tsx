@@ -18,7 +18,7 @@ import type { AcpWorkspace, SessionSummary } from "./acp-types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpExternalOpenContextMenu } from "./acp-workspace-external";
 import { acpAgentStatus } from "./acp-transcript";
-import { useAcpSelector } from "./acp-store";
+import { ensureAcpLoaded, useAcpSelector } from "./acp-store";
 
 export type AcpWorkspaceGroup = {
   workspace: AcpWorkspace;
@@ -182,6 +182,7 @@ export function AcpWorkspaceTree(props: {
 }) {
   const { t } = useTranslation("acp");
   const { onDelete } = props;
+  const archivesLoaded = useAcpSelector(state => state.archivesLoaded);
   const expanded = (group: AcpWorkspaceGroup) =>
     // Open while it has any sessions (active or archived); a workspace none ran in yet starts closed.
     props.toggled[group.workspace.id] ?? (group.sessions.length > 0 || group.archivedSessions.length > 0);
@@ -249,7 +250,7 @@ export function AcpWorkspaceTree(props: {
               </ContextMenu>
               {open && (
                 <div role="group" className="ml-2 border-l">
-                  {group.sessions.length === 0 && group.archivedSessions.length === 0 ? (
+                  {archivesLoaded && group.sessions.length === 0 && group.archivedSessions.length === 0 ? (
                     <button
                       type="button"
                       className="w-full rounded-sm px-2 py-1 text-left text-[11px] text-muted-foreground/80 hover:text-foreground"
@@ -262,7 +263,7 @@ export function AcpWorkspaceTree(props: {
                       {group.sessions.map((session) => (
                         <Fragment key={session.id}>{props.renderSession(session)}</Fragment>
                       ))}
-                      {group.archivedSessions.length > 0 && (() => {
+                      {(!archivesLoaded || group.archivedSessions.length > 0) && (() => {
                         const archivedOpen = Boolean(props.archivedToggled?.[workspace.id]);
                         return (
                           <div
@@ -274,7 +275,10 @@ export function AcpWorkspaceTree(props: {
                               aria-expanded={archivedOpen}
                               data-acp-workspace-archived-toggle={workspace.id}
                               className="flex w-full items-center gap-1 rounded-sm py-1 pl-4 pr-2 text-left text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                              onClick={() => props.onToggleArchived?.(workspace.id)}
+                              onClick={() => {
+                                if (!archivedOpen) ensureAcpLoaded({ includeArchived: true });
+                                props.onToggleArchived?.(workspace.id);
+                              }}
                             >
                               {archivedOpen ? (
                                 <ChevronDown className="size-3 shrink-0" />
@@ -284,7 +288,7 @@ export function AcpWorkspaceTree(props: {
                               <Archive aria-hidden className="size-3 shrink-0" />
                               <span className="min-w-0 flex-1 truncate">{t("sidebar.archivedSection")}</span>
                               <span className="shrink-0 text-[10px] tabular-nums">
-                                {group.archivedSessions.length}
+                                {archivesLoaded ? group.archivedSessions.length : "…"}
                               </span>
                             </button>
                             {archivedOpen && (

@@ -1,5 +1,5 @@
 // A host folder browser powered by the reusable file manager component.
-// Directories are fetched lazily through the gateway's read-only host-directories
+// Directories are fetched lazily through the gateway's host-directories
 // endpoint; in the Electron desktop shell, the native system folder dialog is
 // also offered alongside.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +20,7 @@ import {
   type FileManagerSource,
 } from "@/components/file-manager";
 import { pickSystemFolder } from "@/gateway";
-import { fetchHostDirectory } from "@/lib/host-directory";
+import { createHostDirectory, fetchHostDirectory } from "@/lib/host-directory";
 import { AcpHostPathInput } from "./acp-host-path-input";
 
 const canPickSystemFolder = () =>
@@ -50,6 +50,7 @@ function makeHostSource(
   onMetadata: (meta: { home?: string; truncated: boolean }) => void,
 ): FileManagerSource {
   return {
+    createFolder: (parent, name) => createHostDirectory(toAbsHostPath(parent), name),
     list: async (path) => {
       const dir = await fetchHostDirectory(toAbsHostPath(path), hidden);
       onMetadata({
@@ -87,7 +88,8 @@ export function AcpHostFolderPicker(props: {
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
-  const [typed, setTyped] = useState("");
+  // Only a manual edit overrides the path shared by the address bar and footer.
+  const [draftPath, setDraftPath] = useState<string | null>(null);
 
   const actionsRef = useRef<FileManagerActions | null>(null);
   const requestIdRef = useRef(0);
@@ -120,7 +122,7 @@ export function AcpHostFolderPicker(props: {
         setHomePath(dir.home ? normalizeHostPath(dir.home) : null);
         setTruncated(dir.truncated);
         setCurrentPath(norm);
-        setTyped(norm);
+        setDraftPath(null);
         setSelectedPath(null);
         setResolved({ key: ++seedKeyRef.current, path: toRelHostPath(norm), hidden: showHidden });
       })
@@ -138,6 +140,7 @@ export function AcpHostFolderPicker(props: {
       requestIdRef.current++;
       actionsRef.current = null;
       setResolved(null);
+      setDraftPath(null);
       setError(null);
       setResolving(false);
       return;
@@ -205,9 +208,9 @@ export function AcpHostFolderPicker(props: {
           <AcpHostPathInput
             ariaLabel={t("workspace.rootPath")}
             inputClassName="h-7 bg-background pl-2"
-            value={typed}
+            value={draftPath ?? effectivePath}
             showHidden={hidden}
-            onChange={setTyped}
+            onChange={setDraftPath}
             onSelectPath={(path) => openDirectory(path, hidden)}
             onSubmit={(path) => openDirectory(path, hidden)}
             testId="acp-folder-picker-path"
@@ -241,23 +244,26 @@ export function AcpHostFolderPicker(props: {
         )}
 
         {/* Reusable file manager */}
-        <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div
+          className="relative min-h-0 flex-1 overflow-hidden"
+          onFocusCapture={() => setDraftPath(null)}
+        >
           {resolved ? (
             <FileManager
               source={source}
               resetKey={resolved.key}
               initialPath={resolved.path}
-              readOnly
               preview
               rootLabel="/"
               portalRoot
               onDirectoryChange={(rel) => {
-                const abs = toAbsHostPath(rel);
-                setCurrentPath(abs);
-                setTyped(abs);
+                setCurrentPath(toAbsHostPath(rel));
+                setDraftPath(null);
                 setSelectedPath(null);
               }}
               onSelect={(entry) => {
+                if (entry?.readable === false) return;
+                setDraftPath(null);
                 setSelectedPath(entry ? toAbsHostPath(entry.path) : null);
               }}
               onReady={handleReady}

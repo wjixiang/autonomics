@@ -343,9 +343,11 @@ try {
   assert.ok(calls.some((c) => c.method === 'PATCH' && c.path === '/acp/workspaces/ws-inherit' && c.body?.permission_mode === null));
 
   // 4. New workspace dialog supports picking an explicit default permission mode.
-  await page.getByTestId('acp-new-managed-workspace').click();
+  await page.getByTestId('acp-open-workspace').click();
   const newWsDialog = page.getByTestId('acp-new-workspace-dialog');
   await newWsDialog.waitFor();
+  await newWsDialog.getByRole('combobox', { name: 'Folder path' }).fill('/tmp/sandboxed-study');
+  await page.keyboard.press('Enter');
   await newWsDialog.getByRole('textbox', { name: 'Name' }).fill('Sandboxed Study');
   await newWsDialog.getByRole('combobox', { name: 'Default launch permission' }).click();
   await page.getByRole('option', { name: 'Auto-allow workspace', exact: true }).click();

@@ -171,10 +171,9 @@
     "collapseWorkspace": "Collapse {{name}}",
     "expandWorkspace": "Expand {{name}}",
     "workspaceNoSessions": "No sessions yet — open the workspace to start one",
-    "newWorkspace": "New research workspace",
-    "openLocalFolder": "Open local folder",
+    "openWorkspaceHint": "Open a local folder as a workspace.",
     "noWorkspacesTitle": "No workspaces yet",
-    "noWorkspacesDesc": "Open a local folder or create a research workspace to start one."
+    "noWorkspacesDesc": "Open a local folder to get started."
   },
   "rightSidebar": {
     "title": "Session settings",
@@ -1097,10 +1096,7 @@
     "forceDiscard": "Discard uncommitted changes",
     "deleteBranch": "Also delete the branch",
     "createdToast": "Workspace \"{{name}}\" created",
-    "newManaged": "New research workspace",
-    "newManagedDesc": "Creates a workspace with read-only inputs/, scratch work/, and outputs/ for deliverables.",
-    "registerLocal": "Open local folder",
-    "registerLocalDesc": "Register an existing folder as a workspace. Autonomics ARE never deletes its files.",
+    "registerLocalDesc": "Enter a folder path or browse to choose or create a folder.",
     "rootPath": "Folder path",
     "rootPathPlaceholder": "/absolute/path/to/folder",
     "newWorktreeDesc": "Derives an isolated Git worktree of \"{{name}}\" on a new branch.",
@@ -1200,7 +1196,7 @@
       "conflicted": "Conflict"
     },
     "pickFolder": "Choose a folder",
-    "pickFolderDesc": "Browse this computer's folders. The one you choose is registered as a workspace; its files are never deleted.",
+    "pickFolderDesc": "Choose an existing folder or create a new one in the current directory.",
     "pickHint": "Click a folder to select it, double-click to open it, or type a path above.",
     "goUp": "Parent folder",
     "homeDir": "Home",

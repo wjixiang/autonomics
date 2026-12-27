@@ -105,12 +105,14 @@ export function AcpSidebar(props: {
   const acp = useAcpSelector(
     (snap) => ({
       sessions: snap.sessions,
+      archivesLoaded: snap.archivesLoaded,
       harnesses: snap.harnesses,
       loading: snap.loading,
       error: snap.error,
     }),
     (a, b) =>
       a.sessions === b.sessions &&
+      a.archivesLoaded === b.archivesLoaded &&
       a.harnesses === b.harnesses &&
       a.loading === b.loading &&
       a.error === b.error,
@@ -301,7 +303,7 @@ export function AcpSidebar(props: {
                   {t("sidebar.sessionsSection")} ({activeSessions.length})
                 </span>
               </div>
-              {activeSessions.length === 0 && archivedSessions.length === 0 ? (
+              {acp.archivesLoaded && activeSessions.length === 0 && archivedSessions.length === 0 ? (
                 <div className="rounded-lg border border-dashed p-3 text-xs">
                   <p className="font-medium">{t("sidebar.noSessionsTitle")}</p>
                   <p className="mt-1 text-muted-foreground">{t("sidebar.noSessionsDesc")}</p>
@@ -321,7 +323,7 @@ export function AcpSidebar(props: {
                       ))}
                     </div>
                   )}
-                  {archivedSessions.length > 0 && (
+                  {(!acp.archivesLoaded || archivedSessions.length > 0) && (
                     <div
                       className={cn(activeSessions.length > 0 && "mt-2 border-t border-border/50 pt-2")}
                       data-acp-list-archived=""
@@ -331,7 +333,10 @@ export function AcpSidebar(props: {
                         aria-expanded={listArchivedOpen}
                         data-acp-list-archived-toggle=""
                         className="flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-                        onClick={() => setListArchivedOpen((open) => !open)}
+                        onClick={() => {
+                          if (!listArchivedOpen) ensureAcpLoaded({ includeArchived: true });
+                          setListArchivedOpen((open) => !open);
+                        }}
                       >
                         {listArchivedOpen ? (
                           <ChevronDown className="size-3 shrink-0" />
@@ -340,7 +345,7 @@ export function AcpSidebar(props: {
                         )}
                         <Archive aria-hidden className="size-3 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{t("sidebar.archivedSection")}</span>
-                        <span className="shrink-0 text-[10px] tabular-nums">{archivedSessions.length}</span>
+                        <span className="shrink-0 text-[10px] tabular-nums">{acp.archivesLoaded ? archivedSessions.length : "…"}</span>
                       </button>
                       {listArchivedOpen && (
                         <div role="list" aria-label={t("sidebar.archivedSection")} className="mt-0.5">

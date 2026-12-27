@@ -686,7 +686,7 @@ try {
   assert.deepEqual(postedTitles.slice(1).map((title) => title.startsWith("未命名词条")), [true], "static command should create an untitled entry");
 
   // 8. Wiki sidebar search button opens unified palette scoped to Wiki.
-  await page.getByRole("button", { name: "知识库", exact: true }).click();
+  await page.locator("nav").first().getByRole("button", { name: "知识库", exact: true }).click();
   await page.getByRole("button", { name: "检索(Ctrl+K)", exact: true }).click();
   await dialog.waitFor();
   await dialog.getByRole("button", { name: /知识库.*显示全部/ }).waitFor();

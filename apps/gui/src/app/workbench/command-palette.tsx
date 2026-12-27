@@ -293,9 +293,10 @@ function CommandPaletteContent({
   // ACP lists are client-side over the shared store; make sure both overview
   // and workspace rows have been fetched even if the palette opened first.
   useEffect(() => {
-    ensureAcpLoaded();
+    if (scope !== "acp" && (scope !== "all" || hasTagFilter)) return;
+    ensureAcpLoaded({ includeArchived: true });
     void ensureAcpWorkspacesLoaded();
-  }, []);
+  }, [scope, hasTagFilter]);
 
   // Debounced BM25 full-text + tag search for Knowledge Base entries.
   const shouldSearchWiki = scope === "all" || scope === "wiki";

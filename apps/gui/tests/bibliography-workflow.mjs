@@ -27,7 +27,10 @@ try {
       if(path==='/bib/collections')return route.fulfill({json:{collections:[]}});
       if(path==='/bib/collections/changes')return route.fulfill({json:{}});
       if(path==='/bib/health')return route.fulfill({json:{article_count:1001}});
-      if(path==='/bib/maintenance/attachments'&&request.method()==='POST'&&body.scan===false)return route.fulfill({json:{files:[],tags:[],pending:[]}});
+      if(path==='/bib/maintenance/attachments'&&request.method()==='POST'&&body.scan===false){
+        const keywords = Array.from({ length: 20000 }, (_, index) => 'tag-' + String(index).padStart(5, '0'));
+        return route.fulfill({json:{files:[],tags:[{id:'a',keywords}],pending:[]}});
+      }
       if(path==='/bib/search/status')return route.fulfill({json:{engine:'tantivy',source_revision:1,indexed_revision:1,indexed_documents:1003,pending_articles:0,building:false,processed_documents:0,durable:true}});
       if(path==='/bib/search/cancel')return route.fulfill({status:202,json:{}});
       if(path==='/bib/search/parse') {
@@ -73,6 +76,34 @@ try {
     const search=()=>page.getByRole('textbox',{name:'Search bibliography'});
     const resultList=()=>page.getByRole('list',{name:'Literature results'});
     await page.goto(origin);await mount();await page.getByRole('button',{name:/Alpha gene editing/}).waitFor();
+    // A full library must stay navigable without mounting every settings form.
+    const tags = page.locator('[data-bib-tags]');
+    const firstTag = tags.locator('[data-index="0"]');
+    await firstTag.waitFor();
+    assert.ok(await tags.locator('label').count() < 50);
+    assert.equal(await tags.locator('input[type=color]').count(), 0);
+    await firstTag.locator('summary').click();
+    await firstTag.getByLabel('Shortcut').selectOption('7');
+    await firstTag.getByLabel('Color').fill('#112233');
+    await firstTag.getByRole('button', {name:'Rename / merge'}).waitFor();
+    await firstTag.locator('summary').click();
+    await firstTag.locator('select').waitFor({state:'detached'});
+    await firstTag.locator('summary').blur();
+    await tags.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await tags.locator('[data-index="19999"]').waitFor();
+    await firstTag.waitFor({state:'detached'});
+    await page.keyboard.press('7');
+    await page.getByRole('button', {name:'Clear filters'}).click();
+    const findTag = page.getByRole('searchbox', {name:'Find tag'});
+    await findTag.fill('TAG-10001');
+    await tags.getByText('tag-10001', {exact:true}).waitFor();
+    assert.equal(await tags.locator('label').count(), 1);
+    await findTag.clear();
+    await firstTag.locator('summary').click();
+    assert.equal(await firstTag.getByLabel('Shortcut').inputValue(), '7');
+    assert.equal(await firstTag.getByLabel('Color').inputValue(), '#112233');
+    await firstTag.locator('summary').click();
+    assert.equal(calls.filter(call => call.path === '/bib/maintenance/attachments').length, 1);
     await search().fill('alpha');await search().press('Enter');await page.locator('mark').first().waitFor();
     await page.getByRole('button',{name:'Filters',exact:true}).click();
     await page.getByRole('combobox',{name:'Quick search fields'}).click();await page.getByRole('option',{name:'Title, year, author',exact:true}).click();

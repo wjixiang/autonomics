@@ -59,7 +59,7 @@ try {
     if (path === "/model-config" || path === "/agents") return route.fulfill({ status: 404, json: {} });
     if (path === "/acp/presets") return route.fulfill({ json: [] });
     if (path === "/acp/workspaces" && request.method() === "POST") {
-      const created = { ...workspace, ...request.postDataJSON(), id: "ws-new", root_path: "/new", session_count: 0 };
+      const created = { ...workspace, ...request.postDataJSON(), id: "ws-new", session_count: 0 };
       workspaces.push(created);
       return route.fulfill({ status: 201, json: created });
     }
@@ -393,17 +393,28 @@ try {
   await wsButton.click({ button: "right" });
   await menuItem("Open workspace").click();
   await page.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="local"]:visible').first().waitFor();
-  await linked("Open local folder").click();
+  assert.equal(await linked("New research workspace").count(), 0);
+  await linked("Open workspace").click();
   const workspaceDialog = page.getByTestId("acp-new-workspace-dialog");
   await workspaceDialog.waitFor();
   assert.equal(await workspaceDialog.getAttribute("data-kind"), "local");
-  await page.keyboard.press("Escape");
-  await workspaceDialog.waitFor({ state: "hidden" });
-  await linked("New research workspace").click();
-  await workspaceDialog.getByRole("textbox", { name: "Name" }).fill("New study");
+  assert.equal(await workspaceDialog.getByRole("button", { name: "New research workspace" }).count(), 0);
+  const nameInput = workspaceDialog.getByRole("textbox", { name: "Name" });
+  await nameInput.fill("Local study");
+  await nameInput.press("Enter");
+  assert.equal(workspaces.length, 1, "local mode requires a folder");
+  await workspaceDialog.getByRole("combobox", { name: "Folder path" }).fill("/new");
+  await page.keyboard.press("Enter");
+  await nameInput.click();
   await workspaceDialog.getByRole("button", { name: "OK", exact: true }).click();
   await links.locator('[data-acp-workspace-open="ws-new"]').waitFor();
-  assert.equal(workspaces[1].kind, "managed");
+  assert.equal(workspaces[1].kind, "local");
+  assert.equal(workspaces[1].root_path, "/new");
+  await linked("Open workspace").click();
+  await workspaceDialog.waitFor();
+  assert.equal(await workspaceDialog.getAttribute("data-kind"), "local");
+  assert.equal(await nameInput.inputValue(), "");
+  await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
   console.log("PASS: project-workbench.mjs");
 } finally {

@@ -171,10 +171,9 @@
     "collapseWorkspace": "收起 {{name}}",
     "expandWorkspace": "展开 {{name}}",
     "workspaceNoSessions": "还没有会话——打开工作区即可新建",
-    "newWorkspace": "新建研究工作区",
-    "openLocalFolder": "打开本地文件夹",
+    "openWorkspaceHint": "选择本地文件夹作为工作区。",
     "noWorkspacesTitle": "还没有工作区",
-    "noWorkspacesDesc": "打开本地文件夹或新建研究工作区即可开始。"
+    "noWorkspacesDesc": "打开本地文件夹即可开始。"
   },
   "rightSidebar": {
     "title": "会话设置",
@@ -1096,10 +1095,7 @@
     "forceDiscard": "丢弃未提交的改动",
     "deleteBranch": "同时删除分支",
     "createdToast": "工作区“{{name}}”已创建",
-    "newManaged": "新建研究工作区",
-    "newManagedDesc": "创建带只读 inputs/、临时 work/ 和交付用 outputs/ 的工作区。",
-    "registerLocal": "打开本地文件夹",
-    "registerLocalDesc": "将已有文件夹登记为工作区。Autonomics ARE 不会删除其中的文件。",
+    "registerLocalDesc": "输入文件夹路径，或点击「浏览」选择或新建文件夹。",
     "rootPath": "文件夹路径",
     "rootPathPlaceholder": "/绝对/路径/到/文件夹",
     "newWorktreeDesc": "基于“{{name}}”在新分支上派生一个隔离的 Git worktree。",
@@ -1199,7 +1195,7 @@
       "conflicted": "冲突"
     },
     "pickFolder": "选择文件夹",
-    "pickFolderDesc": "浏览这台电脑上的文件夹,选中的会登记为工作区,其中的文件永远不会被删除。",
+    "pickFolderDesc": "选择已有文件夹，或在当前目录下新建文件夹。",
     "pickHint": "单击选中文件夹,双击进入,也可以直接在上方输入路径。",
     "goUp": "上一级文件夹",
     "homeDir": "主目录",

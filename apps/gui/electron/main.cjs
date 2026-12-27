@@ -1083,7 +1083,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("desktop:pick-folder", async (event, title) => {
     if (!fromWorkbench(event)) throw new Error("Invalid desktop folder request");
     const result = await dialog.showOpenDialog(window, {
-      properties: ["openDirectory"],
+      properties: ["openDirectory", "createDirectory"],
       ...(typeof title === "string" && title ? { title: title.slice(0, 200) } : {}),
     });
     if (result.canceled || !result.filePaths[0]) return null;

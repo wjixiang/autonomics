@@ -35,3 +35,8 @@ export function fetchHostDirectory(
   const query = params.toString();
   return gatewayRequest("GET", `/acp/host-directories${query ? `?${query}` : ""}`);
 }
+
+/** Create one empty child of the directory currently being browsed. */
+export function createHostDirectory(parent: string, name: string): Promise<void> {
+  return gatewayRequest("POST", "/acp/host-directories", { parent, name });
+}

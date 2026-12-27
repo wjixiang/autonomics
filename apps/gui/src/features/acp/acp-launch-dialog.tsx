@@ -113,6 +113,10 @@ export function NewAcpSessionDialog(props: {
   const [permissionOverridden, setPermissionOverridden] = useState(false);
   const [mcpChoice, setMcpChoice] = useState<McpChoice>("inherit");
   const [panel, setPanel] = useState<Panel>(null);
+  useEffect(() => {
+    // Recent working directories can belong to archived sessions.
+    if (props.open && panel === "cwd") ensureAcpLoaded({ includeArchived: true });
+  }, [props.open, panel]);
   const [railQuery, setRailQuery] = useState("");
   const [creating, setCreating] = useState(false);
 

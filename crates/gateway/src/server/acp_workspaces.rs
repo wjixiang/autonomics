@@ -3,8 +3,8 @@
 //! A workspace is the directory a harness session runs in. These routes
 //! list and change workspaces, and give a file panel what it needs inside
 //! one: listings, previews, downloads, and the light writes the workspace
-//! allows. Every path goes through the workspace's sandbox: nothing outside
-//! its directory is reachable, and its protected paths refuse changes.
+//! allows. Workspace file operations use the workspace sandbox. The host
+//! picker separately lists directories and creates empty child folders.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -71,7 +71,10 @@ pub(super) fn routes() -> Router<GatewayState> {
                 .layer(DefaultBodyLimit::max(12 * MAX_TEXT_BYTES + 1024)),
         )
         .route("/acp/workspace-file-events", get(watch_files))
-        .route("/acp/host-directories", get(list_host_directories))
+        .route(
+            "/acp/host-directories",
+            get(list_host_directories).post(create_host_directory),
+        )
 }
 
 /// A workspace with how many sessions were opened in it.
@@ -1137,4 +1140,59 @@ pub(crate) async fn list_host_directories(
             ))
         }
     }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub(crate) struct CreateHostDirectory {
+    /// Absolute path of an existing directory in the folder picker.
+    parent: String,
+    /// A single new folder name.
+    name: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/host-directories",
+    tag = "acp",
+    request_body = CreateHostDirectory,
+    responses(
+        (status = 204, description = "Created an empty folder"),
+        (status = 400, description = "Invalid directory or name"),
+        (status = 403, description = "Permission denied"),
+        (status = 404, description = "Parent directory missing"),
+        (status = 409, description = "Name already in use"),
+    )
+)]
+pub(crate) async fn create_host_directory(
+    Json(req): Json<CreateHostDirectory>,
+) -> GatewayResult<StatusCode> {
+    let parent = std::path::Path::new(&req.parent);
+    let name = req.name.trim();
+    if !parent.is_absolute()
+        || parent
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        || matches!(name, "" | "." | "..")
+        || name.contains(['/', '\\', '\0'])
+        || std::path::Path::new(name).file_name() != Some(std::ffi::OsStr::new(name))
+    {
+        return Err(GatewayError::Status(
+            StatusCode::BAD_REQUEST,
+            "Choose an absolute directory and a single folder name".into(),
+        ));
+    }
+    tokio::fs::create_dir(parent.join(name))
+        .await
+        .map_err(|error| {
+            use std::io::ErrorKind;
+            let status = match error.kind() {
+                ErrorKind::AlreadyExists => StatusCode::CONFLICT,
+                ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
+                ErrorKind::NotFound => StatusCode::NOT_FOUND,
+                ErrorKind::InvalidInput | ErrorKind::NotADirectory => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            GatewayError::Status(status, format!("create folder: {error}"))
+        })?;
+    Ok(StatusCode::NO_CONTENT)
 }

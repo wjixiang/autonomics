@@ -4,7 +4,7 @@ import { gatewayRequest } from "@/gateway";
 import { Button } from "@/components/ui/button";
 import type { IndexStatus } from "./bib-search-model";
 
-export function SearchIndexStatus({ onSourceChange, onEngine }: { onSourceChange: () => void; onEngine: (engine: string) => void }) {
+export function SearchIndexStatus({ active = true, onSourceChange, onEngine }: { active?: boolean; onSourceChange: () => void; onEngine: (engine: string) => void }) {
   const { t } = useTranslation("bibliography");
   const [status, setStatus] = useState<IndexStatus | null>(null);
   const [error, setError] = useState("");
@@ -13,6 +13,7 @@ export function SearchIndexStatus({ onSourceChange, onEngine }: { onSourceChange
   const callbacks = useRef({ onSourceChange, onEngine });
   callbacks.current = { onSourceChange, onEngine };
   useEffect(() => {
+    if (!active) return;
     const abort = new AbortController();
     let timer: number | undefined;
     const poll = async () => {
@@ -30,7 +31,7 @@ export function SearchIndexStatus({ onSourceChange, onEngine }: { onSourceChange
     };
     void poll();
     return () => { abort.abort(); window.clearTimeout(timer); };
-  }, []);
+  }, [active]);
   const rebuild = async () => {
     setQueued(true); setError("");
     try { const result: IndexStatus = await gatewayRequest("POST", "/bib/search/rebuild"); setStatus(result); }

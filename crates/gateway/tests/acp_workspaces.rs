@@ -2036,3 +2036,42 @@ async fn forked_session_does_not_immediately_trigger_idle_distillation() {
 
     daemon.stop().await;
 }
+
+#[tokio::test]
+async fn host_folder_creation_only_adds_one_new_directory() {
+    let daemon = start_test_gateway().await;
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("http://{}/api/v1/acp/host-directories", daemon.addr);
+    let client = reqwest::Client::new();
+    let body = |name: &str| json!({"parent": dir.path(), "name": name});
+    let response = client.post(&url).json(&body("study")).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(!dir.path().join("study").exists());
+    for (input, expected) in [
+        (body("study"), StatusCode::NO_CONTENT),
+        (body("study"), StatusCode::CONFLICT),
+        (body(".."), StatusCode::BAD_REQUEST),
+        (body("study/sub"), StatusCode::BAD_REQUEST),
+        (body("../outside"), StatusCode::BAD_REQUEST),
+        (
+            json!({"parent": "relative", "name":"study"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"parent":dir.path().join("missing"),"name":"study"}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let response = client
+            .post(&url)
+            .bearer_auth(&daemon.token)
+            .json(&input)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{input}");
+    }
+    assert!(dir.path().join("study").is_dir());
+    assert_eq!(dir.path().join("study").read_dir().unwrap().count(), 0);
+    daemon.stop().await;
+}

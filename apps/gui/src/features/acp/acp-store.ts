@@ -92,6 +92,7 @@ export type AcpStoreState = {
   presets: HarnessPreset[];
   harnesses: HarnessConfig[];
   defaultPermissionMode: PermissionMode;
+  archivesLoaded: boolean;
   sessions: SessionSummary[];
   details: Record<string, SessionDetail>;
   detailLoading: Record<string, boolean>;
@@ -118,6 +119,7 @@ let state: AcpStoreState = {
   presets: [],
   harnesses: [],
   defaultPermissionMode: "ask",
+  archivesLoaded: false,
   sessions: [],
   details: {},
   detailLoading: {},
@@ -913,16 +915,20 @@ export function closeAcpSessionTab(sessionId: string): void {
 // ---------------------------------------------------------------------------
 
 let overviewInFlight: Promise<void> | null = null;
+// The global status bar needs only active sessions. Once a history consumer
+// requests archives, keep the complete snapshot coherent on future refreshes.
+let archivesRequested = false;
 
 export async function refreshAcpOverview(options: { silent?: boolean } = {}): Promise<void> {
   if (overviewInFlight) return overviewInFlight;
+  const includeArchived = archivesRequested;
   if (!options.silent) emit({ loading: true, error: null });
   const pending = (async () => {
     try {
       const [presets, harnesses, sessions, acpConfig] = await Promise.all([
         fetchAcpPresets(),
         fetchAcpHarnesses(),
-        fetchAcpSessions(true),
+        fetchAcpSessions(includeArchived),
         fetchRuntimeAcpConfig().catch(() => null),
       ]);
       const nextSessions = Array.isArray(sessions) ? sessions : [];
@@ -935,6 +941,7 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         harnesses: Array.isArray(harnesses) ? harnesses : [],
         ...(acpConfig ? { defaultPermissionMode: acpConfig.default_permission_mode } : {}),
         sessions: nextSessions,
+        archivesLoaded: includeArchived,
       });
       // Session counts live on the workspace rows, so they follow the sessions.
       void refreshAcpWorkspaces();
@@ -952,7 +959,18 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
   return pending;
 }
 
-export function ensureAcpLoaded(): void {
+export function ensureAcpLoaded(options: { includeArchived?: boolean } = {}): void {
+  if (options.includeArchived && !state.archivesLoaded) {
+    if (!archivesRequested && overviewInFlight) {
+      // Do not let the smaller startup response overwrite a full snapshot.
+      archivesRequested = true;
+      void overviewInFlight.then(() => refreshAcpOverview());
+      return;
+    }
+    archivesRequested = true;
+    void refreshAcpOverview();
+    return;
+  }
   if (!state.loaded && !state.loading) {
     void refreshAcpOverview();
   }
