@@ -16,6 +16,8 @@ export class ReadingImagePreview {
   private scale = 1;
   private fitting = true;
   private drag: { id: number; x: number; y: number; left: number; top: number } | null = null;
+  private wheelPending: { factor: number; clientX: number; clientY: number } | null = null;
+  private wheelRaf: number | null = null;
   private resizeObserver: ResizeObserver;
 
   constructor() {
@@ -65,7 +67,22 @@ export class ReadingImagePreview {
     this.viewport.addEventListener('wheel', event => {
       event.preventDefault(); event.stopPropagation();
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.viewport.clientHeight : 1);
-      this.zoom(this.scale * Math.exp(-Math.max(-300, Math.min(300, delta)) * .002), event.clientX, event.clientY);
+      const factor = Math.exp(-Math.max(-300, Math.min(300, delta)) * .002);
+      if (this.wheelPending) {
+        this.wheelPending.factor *= factor;
+        this.wheelPending.clientX = event.clientX;
+        this.wheelPending.clientY = event.clientY;
+      } else {
+        this.wheelPending = { factor, clientX: event.clientX, clientY: event.clientY };
+      }
+      if (this.wheelRaf === null) {
+        this.wheelRaf = requestAnimationFrame(() => {
+          this.wheelRaf = null;
+          const pending = this.wheelPending;
+          this.wheelPending = null;
+          if (pending && this.dialog.open) this.zoom(this.scale * pending.factor, pending.clientX, pending.clientY);
+        });
+      }
     }, { passive: false });
     this.viewport.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary) return;
@@ -169,6 +186,8 @@ export class ReadingImagePreview {
   }
 
   close(restoreFocus = true) {
+    if (this.wheelRaf !== null) { cancelAnimationFrame(this.wheelRaf); this.wheelRaf = null; }
+    this.wheelPending = null;
     this.request?.abort(); this.request = null;
     this.drag = null; this.viewport.classList.remove('dragging');
     this.dialog.removeAttribute('aria-busy');

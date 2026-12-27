@@ -90,6 +90,11 @@ export class PdfCitationController {
     this.index?.clearPageTargets();
   }
 
+  rescalePages(factor: number) {
+    this.hideImmediate();
+    this.index?.rescalePageTargets(factor);
+  }
+
   async indexRenderedPage(
     page: number,
     proxy: PDFPageProxy,

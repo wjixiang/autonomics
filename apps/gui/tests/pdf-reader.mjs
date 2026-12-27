@@ -312,6 +312,8 @@ try {
   }
   await workbenchPage.setViewportSize({ width: 1280, height: 900 });
   const firstReader = workbenchPage.locator('[data-reader-host="mobile-regression"]');
+  await firstReader.locator('.reader-page-wrapper[data-near-viewport]').first().waitFor();
+  await workbenchPage.locator('[data-reader-loading]').waitFor({ state: 'detached' });
   const sidebar = firstReader.locator('.reader-sidebar-shell');
   if (await firstReader.locator('.zotero-pdf-reader').evaluate(reader => reader.classList.contains('sidebar-closed'))) {
     await firstReader.locator('[data-action="sidebar"]').evaluate(button => button.click());
@@ -340,6 +342,181 @@ try {
   assert.equal(await sidebar.count(), 1);
   await workbenchPage.close();
   console.log('PASS mobile PDF inside workbench: fit, zoom, sidebar, long title');
+
+  // Stage 1 + Stage 2 zoom optimization verification:
+  // - Existing canvas bitmap and TextLayer DOM nodes stay intact during zoom (no blank reload flash)
+  // - Base canvas stays capped under MAX_BASE_CANVAS_PIXELS at high zoom
+  // - High-DPI viewport tile overlay renders sharp ink for the visible slice, tracks panning, and clears when zoomed out
+  const zoomPage = await browser.newPage({ viewport: { width: 800, height: 700 }, deviceScaleFactor: 2 });
+  const zoomErrors = [];
+  zoomPage.on('pageerror', error => zoomErrors.push(error.message));
+  await zoomPage.route(`${origin}/`, route => route.fulfill({ contentType: 'text/html', body: '<html lang="zh-CN"><body></body></html>' }));
+  await zoomPage.route('**/api/v1/**', route => route.request().url().endsWith('/fulltext/raw')
+    ? route.fulfill({ contentType: 'application/pdf', body: fixture(0) })
+    : route.fulfill({ json: { annotations: [] } }));
+  await zoomPage.goto(origin);
+  await zoomPage.evaluate(async () => {
+    localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+    await import('/src/app.css');
+    const { default: RefreshRuntime } = await import('/@react-refresh');
+    RefreshRuntime.injectIntoGlobalHook(window);
+    window.$RefreshReg$ = () => {};
+    window.$RefreshSig$ = () => type => type;
+    window.__vite_plugin_react_preamble_installed__ = true;
+    const { openPdfReader } = await import('/src/features/reader/pdf-reader.ts');
+    window.zoomReader = await openPdfReader({ articleId: 'zoom-opt', title: 'Zoom optimization regression' });
+  });
+  const zoomReady = () => zoomPage.waitForFunction(() =>
+    document.querySelector('.reader-text-layer span') && !document.querySelector('.reader-page-wrapper.rendering'),
+  );
+  await zoomReady();
+  await zoomPage.waitForTimeout(200);
+  await zoomReady();
+
+  // Immediately after rapid zoom clicks (before debounce settles), the previous canvas
+  // must stay non-empty with data-has-bitmap="true", and the text span node must be reused.
+  const midZoom = await zoomPage.evaluate(() => {
+    const wrapper = document.querySelector('.reader-page-wrapper');
+    const spanBefore = wrapper.querySelector('.reader-text-layer span');
+    window.__zoomSpanBefore = spanBefore;
+    const widthBefore = parseFloat(wrapper.style.width);
+    for (let i = 0; i < 8; i++) document.querySelector('[data-action=zoom-in]').click();
+    const canvas = wrapper.querySelector('.reader-page-canvas');
+    const spanAfter = wrapper.querySelector('.reader-text-layer span');
+    return {
+      hasBitmap: wrapper.dataset.hasBitmap,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      widthBefore,
+      widthAfter: parseFloat(wrapper.style.width),
+      sameTextSpan: spanBefore === spanAfter,
+    };
+  });
+  assert.equal(midZoom.hasBitmap, 'true', 'Wrapper must keep existing bitmap during zoom');
+  assert.ok(midZoom.canvasWidth > 0 && midZoom.canvasHeight > 0, 'Base canvas must not be wiped to 0 during zoom');
+  assert.ok(midZoom.widthAfter > midZoom.widthBefore * 3, 'Wrapper CSS width must scale immediately during zoom');
+  assert.equal(midZoom.sameTextSpan, true, 'TextLayer DOM nodes must be reused on pure zoom');
+
+  await zoomReady();
+  // Scroll near the top where the fixture text ("Alignment regression test") lives so tile ink can be verified.
+  await zoomPage.evaluate(() => {
+    const area = document.querySelector('.reader-page-area');
+    area.scrollLeft = 0;
+    area.scrollTop = 0;
+  });
+  await zoomPage.waitForTimeout(250);
+  await zoomReady();
+
+  const highZoom = await zoomPage.evaluate(() => {
+    const wrapper = document.querySelector('.reader-page-wrapper');
+    const base = wrapper.querySelector('.reader-page-canvas');
+    const tile = wrapper.querySelector('.reader-page-tile');
+    const basePixels = base.width * base.height;
+    const baseDensity = base.width / parseFloat(base.style.width);
+    const tileDensity = tile.hidden ? 0 : tile.width / parseFloat(tile.style.width);
+    const tilePixels = tile.hidden ? [] : tile.getContext('2d').getImageData(0, 0, tile.width, tile.height).data;
+    let hasInk = false;
+    for (let i = 0; i < tilePixels.length; i += 4) {
+      if (tilePixels[i] < 100 && tilePixels[i + 1] < 100 && tilePixels[i + 2] < 100 && tilePixels[i + 3] > 200) {
+        hasInk = true;
+        break;
+      }
+    }
+    return {
+      sameTextSpan: wrapper.querySelector('.reader-text-layer span') === window.__zoomSpanBefore,
+      basePixels,
+      baseDensity,
+      tileHidden: tile.hidden,
+      tileWidth: tile.width,
+      tileHeight: tile.height,
+      tileLeft: parseFloat(tile.style.left || '0'),
+      tileTop: parseFloat(tile.style.top || '0'),
+      tileDensity,
+      hasInk,
+    };
+  });
+  assert.equal(highZoom.sameTextSpan, true, 'TextLayer span must remain intact after high-zoom render settles');
+  assert.ok(highZoom.basePixels <= 6_100_000, `Base canvas pixels must be capped (got ${highZoom.basePixels})`);
+  assert.equal(highZoom.tileHidden, false, 'High-DPI viewport tile must be visible at high zoom');
+  assert.ok(highZoom.tileWidth > 0 && highZoom.tileHeight > 0, 'High-DPI viewport tile must have non-zero size');
+  assert.ok(highZoom.tileDensity > highZoom.baseDensity * 1.1,
+    `Tile density (${highZoom.tileDensity}) must exceed capped base density (${highZoom.baseDensity})`);
+  assert.equal(highZoom.hasInk, true, 'High-DPI viewport tile must paint visible PDF ink');
+
+  // Panning far outside the initial tile's overscan must reposition the tile to cover the new viewport.
+  await zoomPage.evaluate(() => {
+    const area = document.querySelector('.reader-page-area');
+    area.scrollLeft = area.scrollWidth;
+    area.scrollTop = area.scrollHeight;
+  });
+  await zoomPage.waitForTimeout(250);
+  await zoomReady();
+  const pannedTile = await zoomPage.evaluate(() => {
+    const tile = document.querySelector('.reader-page-tile');
+    return {
+      hidden: tile.hidden,
+      left: parseFloat(tile.style.left || '0'),
+      top: parseFloat(tile.style.top || '0'),
+    };
+  });
+  assert.equal(pannedTile.hidden, false, 'Tile must remain visible after panning');
+  assert.ok(pannedTile.left > highZoom.tileLeft + 100 || pannedTile.top > highZoom.tileTop + 100,
+    `Tile must reposition after panning: before=(${highZoom.tileLeft},${highZoom.tileTop}) after=(${pannedTile.left},${pannedTile.top})`);
+
+  // Returning to fit-width (below the base pixel cap) must clear and hide the tile overlay.
+  await zoomPage.locator('[data-action=fit-width]').evaluate(button => button.click());
+  await zoomReady();
+  const afterFit = await zoomPage.evaluate(() => {
+    const tile = document.querySelector('.reader-page-tile');
+    return { hidden: tile.hidden, width: tile.width, height: tile.height };
+  });
+  assert.equal(afterFit.hidden, true, 'Tile overlay must hide when base canvas is no longer capped');
+  assert.equal(afterFit.width, 0, 'Hidden tile canvas must release its backing store');
+
+  // Ctrl+Wheel zoom must use GPU transform preview without mutating wrapper layout mid-gesture,
+  // and commit smoothly without re-rendering the base canvas when entering high-zoom tile mode.
+  const wheelMid = await zoomPage.evaluate(async () => {
+    const wrapper = document.querySelector('.reader-page-wrapper');
+    const pages = document.querySelector('.reader-pages');
+    window.__wheelBaseBefore = wrapper.querySelector('.reader-page-canvas');
+    const widthBefore = parseFloat(wrapper.style.width);
+    const areaRect = document.querySelector('.reader-page-area').getBoundingClientRect();
+    for (let i = 0; i < 10; i++) {
+      document.querySelector('.zotero-pdf-reader').dispatchEvent(new WheelEvent('wheel', {
+        bubbles: true, cancelable: true, ctrlKey: true, deltaY: -120,
+        clientX: areaRect.left + areaRect.width / 2, clientY: areaRect.top + areaRect.height / 2,
+      }));
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return {
+      transform: pages.style.transform,
+      widthDuringGesture: parseFloat(wrapper.style.width),
+      widthBefore,
+    };
+  });
+  assert.match(wheelMid.transform, /scale\(/, 'Wheel zoom must use GPU transform preview during gesture');
+  assert.equal(wheelMid.widthDuringGesture, wheelMid.widthBefore, 'Wheel zoom must not reflow page wrappers mid-gesture');
+
+  await zoomPage.waitForFunction(() => !document.querySelector('.reader-pages').style.transform);
+  await zoomReady();
+  const wheelAfter = await zoomPage.evaluate(() => {
+    const wrapper = document.querySelector('.reader-page-wrapper');
+    const tile = wrapper.querySelector('.reader-page-tile');
+    return {
+      widthAfter: parseFloat(wrapper.style.width),
+      reusedBaseCanvas: wrapper.querySelector('.reader-page-canvas') === window.__wheelBaseBefore,
+      tileHidden: tile.hidden,
+      tileWidth: tile.width,
+    };
+  });
+  assert.ok(wheelAfter.widthAfter > wheelMid.widthBefore * 2, 'Wheel zoom must commit final page layout');
+  assert.equal(wheelAfter.reusedBaseCanvas, true, 'Entering high-zoom tile mode must not redundantly re-render base canvas');
+  assert.equal(wheelAfter.tileHidden, false, 'Committed high-zoom wheel gesture must render crisp viewport tile');
+  assert.ok(wheelAfter.tileWidth > 0, 'Committed tile canvas must be populated');
+
+  assert.deepEqual(zoomErrors, []);
+  await zoomPage.close();
+  console.log('PASS smooth GPU wheel zoom, preserved bitmap/TextLayer, single-pass tile render, and panning');
 } finally {
   await browser?.close();
   server.kill();

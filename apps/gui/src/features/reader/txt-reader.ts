@@ -331,7 +331,7 @@ class ZoteroStyleTxtReader {
       id => this.deleteAnnotation(id),
       () => {
         this.hideSelectionPopup();
-        window.getSelection()?.removeAllRanges();
+        this.clearOwnedSelection();
       },
       this.workspace.onReference ? annotation => this.workspace.onReference?.({
         text: annotation.content, annotationId: annotation.id,
@@ -391,6 +391,15 @@ class ZoteroStyleTxtReader {
     } catch (error) {
       reader.destroy();
       throw error;
+    }
+  }
+
+  private clearOwnedSelection() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const owned = (node: Node | null) => Boolean(node && this.root.contains(node));
+    if (owned(selection.anchorNode) || owned(selection.focusNode)) {
+      selection.removeAllRanges();
     }
   }
 
@@ -588,7 +597,7 @@ class ZoteroStyleTxtReader {
     action("add-selection-context", addReference);
 
     action("tool-clear", () => {
-      window.getSelection()?.removeAllRanges();
+      this.clearOwnedSelection();
       this.hideSelectionPopup();
     });
     action("add-note", () => void this.addNote());
@@ -921,7 +930,7 @@ class ZoteroStyleTxtReader {
       },
     );
     this.hideSelectionPopup();
-    window.getSelection()?.removeAllRanges();
+    this.clearOwnedSelection();
     await this.loadAnnotations();
     this.renderSidebarTags();
   }
@@ -930,7 +939,7 @@ class ZoteroStyleTxtReader {
     if (!this.anchor) return;
     const anchor = this.anchor;
     this.hideSelectionPopup();
-    window.getSelection()?.removeAllRanges();
+    this.clearOwnedSelection();
     this.noteComposer.open(anchor, async comment => {
       try {
         await gatewayRequest("POST", annotationPath(this.articleId, this.attachmentKey), {

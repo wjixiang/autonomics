@@ -480,6 +480,16 @@ export function ConfigView({
         keywords: "acp harness external agent claude codex registry probe 外部 agent",
       },
       {
+        id: "acp.defaultPermissionMode",
+        tab: "acp",
+        tabLabel: t("config.tabs.acpHarnesses"),
+        sectionLabel: t("config.tabs.acpHarnesses"),
+        title: t("config.acpDefaultPermission"),
+        description: t("config.acpDefaultPermissionHint"),
+        keywords: "acp default permission mode launch ask auto allow workspace all 默认 启动 权限 策略 自动放行",
+        targetId: "acp-default-permission",
+      },
+      {
         id: "acp.mcp",
         tab: "acp-mcp",
         tabLabel: t("config.tabs.acpMcp"),
@@ -1124,7 +1134,7 @@ export function ConfigView({
             heading={t("config.tabs.acpHarnesses")}
             description={t("config.acpHint")}
           >
-            <AcpHarnessesView embedded />
+            <AcpHarnessesView embedded highlightedId={highlightedId} />
           </SettingsSection>
         </div>
       )}

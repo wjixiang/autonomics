@@ -166,6 +166,17 @@ struct ServerConfig {
     configuration: serde_json::Value,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveLspProcess {
+    pub workspace_id: String,
+    pub server_id: String,
+    pub language: String,
+    pub root: String,
+    pub view: Option<String>,
+    pub pid: Option<u32>,
+    pub busy: bool,
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct SessionKey {
     workspace_id: String,
@@ -257,6 +268,64 @@ impl LspService {
         } else {
             Err(LspError::ServerUnavailable)
         }
+    }
+
+    /// Snapshot of currently live language server processes across workspaces.
+    pub fn live_processes(&self) -> Vec<LiveLspProcess> {
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.live.retain(|_, session| !session.is_closed());
+        sessions
+            .live
+            .iter()
+            .map(|(key, session)| {
+                let language = self
+                    .catalog
+                    .servers
+                    .iter()
+                    .find(|server| server.id == key.server_id)
+                    .map(|server| server.language.clone())
+                    .unwrap_or_else(|| key.server_id.clone());
+                LiveLspProcess {
+                    workspace_id: key.workspace_id.clone(),
+                    server_id: key.server_id.clone(),
+                    language,
+                    root: key.root.display().to_string(),
+                    view: key.view.clone(),
+                    pid: session.pid(),
+                    busy: session.is_busy(),
+                }
+            })
+            .collect()
+    }
+
+    /// Stop a single language server process identified by workspace, server ID, and optional view.
+    pub fn stop_server(&self, workspace_id: &str, server_id: &str, view: Option<&str>) -> bool {
+        let mut sessions = self.sessions.lock().unwrap();
+        let mut stopped = false;
+        sessions.live.retain(|key, session| {
+            let matches = key.workspace_id == workspace_id
+                && key.server_id == server_id
+                && (view.is_none() || key.view.as_deref() == view);
+            if matches {
+                session.stop();
+                stopped = true;
+                false
+            } else {
+                true
+            }
+        });
+        stopped
+    }
+
+    /// Stop all currently running language server processes.
+    pub fn stop_all(&self) -> usize {
+        let mut sessions = self.sessions.lock().unwrap();
+        let mut count = 0usize;
+        for (_, session) in sessions.live.drain() {
+            session.stop();
+            count += 1;
+        }
+        count
     }
 
     /// Release a workspace's active projects after it is disabled or removed.

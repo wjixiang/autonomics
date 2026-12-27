@@ -199,6 +199,10 @@ pub async fn run_daemon(
         .section_typed::<autonomics_config::WikiDistillationConfig>()
         .unwrap_or_default();
     crate::server::config::apply_distillation_config(&acp_manager, &initial_distillation_config);
+    let initial_acp_config = config_store
+        .section_typed::<autonomics_config::RuntimeAcpConfig>()
+        .unwrap_or_default();
+    crate::server::config::apply_acp_config(&acp_manager, &initial_acp_config);
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());
     // Poll external harness account quotas until the daemon stops.
     acp_manager.start_usage_monitor(shutdown.clone());

@@ -365,11 +365,14 @@ body {
   line-height: 1.65;
   overflow-wrap: break-word;
 }
-:is(.md, .wiki-md-editor .cm-content) > :first-child { margin-top: 0; }
-:is(.md, .wiki-md-editor .cm-content) > :last-child { margin-bottom: 0; }
+:is(.md, .wiki-md-editor .cm-content) > :first-child,
+.md > .md-block:first-child > :first-child { margin-top: 0; }
+:is(.md, .wiki-md-editor .cm-content) > :last-child,
+.md > .md-block:last-child > :last-child { margin-bottom: 0; }
 /* Streaming cursor rides the tail of the last rendered block — inline with
    the newest text, not on a line of its own below the message. */
-.md-streaming > :last-child::after {
+.md-streaming > :last-child:not(.md-block)::after,
+.md-streaming > .md-block:last-child > :last-child::after {
   content: "";
   display: inline-block;
   width: 0.5ch;

@@ -37,4 +37,5 @@ contextBridge.exposeInMainWorld("autonomicsDesktop", {
   openAcpWorkspaceFile: (workspaceId, path, action) =>
     ipcRenderer.invoke("desktop:open-acp-workspace-file", workspaceId, path, action),
   pickFolder: (title) => ipcRenderer.invoke("desktop:pick-folder", title),
+  getProcessMetrics: () => ipcRenderer.invoke("desktop:process-metrics"),
 });

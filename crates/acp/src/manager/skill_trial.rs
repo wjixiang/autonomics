@@ -232,7 +232,7 @@ mod tests {
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: true,

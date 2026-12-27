@@ -516,7 +516,7 @@ fn catalog(
                         || (access == Some(McpAccessMode::ReadOnly)
                             && package.access == SystemSkillAccess::ReadWrite)
                 }
-                SystemSkillIntegration::DaemonApi => {
+                SystemSkillIntegration::DaemonApi | SystemSkillIntegration::Cli => {
                     access == Some(McpAccessMode::ReadOnly)
                         && package.access == SystemSkillAccess::ReadWrite
                 }
@@ -684,5 +684,75 @@ mod tests {
             .recommend("orbit", vec![native("orbit")], vec![], None)
             .await;
         assert!(result.context().is_none());
+    }
+
+    #[tokio::test]
+    async fn cli_read_write_system_skill_is_blocked_in_read_only_mode() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let router = router(root, "codex");
+        let install = SystemSkillInstall {
+            root: root.join("home"),
+            ledger_dir: router.ledger_dir.clone(),
+            provider_roots: resolve_environment_skill_provider_roots(
+                &root.join("home"),
+                &BTreeMap::from([(
+                    "CODEX_HOME".to_string(),
+                    root.join("alternate").to_string_lossy().into_owned(),
+                )]),
+            ),
+        };
+        let launch_lock = std::sync::Arc::new(tokio::sync::RwLock::new(()));
+        let launch_guard = launch_lock.write_owned().await;
+        install
+            .apply(
+                crate::skills::system::SystemSkillChange {
+                    skill_id: crate::skills::system::BROWSER_SKILL_ID.into(),
+                    harness_ids: vec!["agent".into()],
+                    action: crate::skills::system::SystemSkillAction::Set,
+                    version: Some("1.0.0".into()),
+                },
+                vec!["codex".into()],
+                None,
+                launch_guard,
+            )
+            .await
+            .unwrap();
+
+        let allowed = router
+            .recommend(
+                "Please open the browser tab and take a screenshot of the page",
+                vec![],
+                vec![],
+                None,
+            )
+            .await;
+        assert_eq!(
+            allowed.snapshot(),
+            json!({"skills":[{"name":"autonomics-browser","read":false}]})
+        );
+
+        let allowed_full = router
+            .recommend(
+                "Please open the browser tab and take a screenshot of the page",
+                vec![],
+                vec![],
+                Some(McpAccessMode::Full),
+            )
+            .await;
+        assert_eq!(
+            allowed_full.snapshot(),
+            json!({"skills":[{"name":"autonomics-browser","read":false}]})
+        );
+
+        let blocked = router
+            .recommend(
+                "Please open the browser tab and take a screenshot of the page",
+                vec![],
+                vec![],
+                Some(McpAccessMode::ReadOnly),
+            )
+            .await;
+        assert!(blocked.context().is_none());
     }
 }

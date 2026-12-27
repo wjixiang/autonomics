@@ -455,9 +455,27 @@ try {
     await card.waitFor({ state: 'visible', timeout: 3000 });
     assert.match(await card.textContent(), /BERT: Pretraining of Deep Bidirectional Transformers/);
 
+    // Zooming in must rescale cached citation hit boxes accurately without re-indexing.
+    await page.mouse.move(10, 10);
+    await card.waitFor({ state: 'hidden', timeout: 2000 });
+    await page.locator('[data-action="zoom-in"]').evaluate(button => button.click());
+    await page.locator('[data-action="zoom-in"]').evaluate(button => button.click());
+    await page.waitForFunction(() => !document.querySelector('.reader-page-wrapper[data-page="1"].rendering'));
+    await page.evaluate(() => {
+      const area = document.querySelector('.reader-page-area');
+      area.scrollLeft = 0;
+      area.scrollTop = 0;
+    });
+    await page.waitForTimeout(100);
+    const zoomedVaswani = await findSubstringCenter(page, 1, 'Vaswani et al. (2017)');
+    assert.ok(zoomedVaswani, 'Could not locate Vaswani et al. (2017) after zoom');
+    await page.mouse.move(zoomedVaswani.x, zoomedVaswani.y);
+    await card.waitFor({ state: 'visible', timeout: 3000 });
+    assert.match(await card.textContent(), /Attention Is All You Need/);
+
     assert.deepEqual(errors, []);
     await page.close();
-    console.log('PASS Suite 2: 2-column unnumbered author-year citation HoverCard');
+    console.log('PASS Suite 2: 2-column unnumbered author-year citation HoverCard (including after zoom)');
   }
 } finally {
   await browser?.close();

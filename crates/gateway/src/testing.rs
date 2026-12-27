@@ -119,6 +119,10 @@ async fn start_gateway(
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()
         .unwrap_or_default();
+    let initial_acp_config = config_store
+        .section_typed::<autonomics_config::RuntimeAcpConfig>()
+        .unwrap_or_default();
+    crate::server::config::apply_acp_config(&acp_manager, &initial_acp_config);
     let mcp_server = crate::server::mcp::McpServer::from_infra(
         &infra,
         acp_manager.clone(),

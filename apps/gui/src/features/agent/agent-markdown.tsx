@@ -17,6 +17,7 @@
 import {
   createContext,
   Fragment,
+  memo,
   useContext,
   useEffect,
   useMemo,
@@ -432,21 +433,49 @@ export function AgentRichMarkdown({
   );
 }
 
-export function AgentMarkdownBody({
+/** Memoized individual top-level HTML block used while streaming so completed
+ *  paragraphs/code blocks/tables keep their live DOM nodes untouched as new
+ *  tokens append to the tail block. */
+const MarkdownHtmlBlock = memo(function MarkdownHtmlBlock({
   html,
+  resolveImageUrl,
+  turnId,
+  enableLocalImages,
+}: {
+  html: string;
+  resolveImageUrl?: (rawPath: string, version?: string) => string | null;
+  turnId?: string;
+  enableLocalImages: boolean;
+}) {
+  const hydrated = useMemo(
+    () => hydrateLocalImagesInHtml(html, resolveImageUrl, turnId, enableLocalImages),
+    [html, resolveImageUrl, turnId, enableLocalImages],
+  );
+  return <div className="md-block" dangerouslySetInnerHTML={{ __html: hydrated }} />;
+});
+
+export const AgentMarkdownBody = memo(function AgentMarkdownBody({
+  html,
+  blocks,
   className,
   turnId,
 }: {
   html: string;
+  /** Optional per-block sanitized HTML chunks for incremental streaming DOM updates. */
+  blocks?: readonly string[];
   className: string;
   turnId?: string;
 }) {
   const resolveFileLink = useContext(AgentFileLinks);
   const media = useContext(AgentMediaContext);
   const enableLocalImages = media?.enableLocalImages ?? true;
+  const useBlockMode = Boolean(blocks && blocks.length > 1);
   const hydratedHtml = useMemo(
-    () => hydrateLocalImagesInHtml(html, media?.resolveImageUrl, turnId, enableLocalImages),
-    [html, media?.resolveImageUrl, turnId, enableLocalImages],
+    () =>
+      useBlockMode
+        ? html
+        : hydrateLocalImagesInHtml(html, media?.resolveImageUrl, turnId, enableLocalImages),
+    [useBlockMode, html, media?.resolveImageUrl, turnId, enableLocalImages],
   );
   const [selected, setSelected] = useState<{ anchor: HTMLAnchorElement; html: string }>();
   if (selected && selected.html !== hydratedHtml) setSelected(undefined);
@@ -485,18 +514,38 @@ export function AgentMarkdownBody({
 
   return (
     <>
-      <div
-        className={className}
-        onClick={activateTarget}
-        onAuxClick={(event) => {
-          if (event.button === 1) activateTarget(event);
-        }}
-        dangerouslySetInnerHTML={{ __html: hydratedHtml }}
-      />
+      {useBlockMode && blocks ? (
+        <div
+          className={className}
+          onClick={activateTarget}
+          onAuxClick={(event) => {
+            if (event.button === 1) activateTarget(event);
+          }}
+        >
+          {blocks.map((blockHtml, idx) => (
+            <MarkdownHtmlBlock
+              key={idx}
+              html={blockHtml}
+              resolveImageUrl={media?.resolveImageUrl}
+              turnId={turnId}
+              enableLocalImages={enableLocalImages}
+            />
+          ))}
+        </div>
+      ) : (
+        <div
+          className={className}
+          onClick={activateTarget}
+          onAuxClick={(event) => {
+            if (event.button === 1) activateTarget(event);
+          }}
+          dangerouslySetInnerHTML={{ __html: hydratedHtml }}
+        />
+      )}
       {anchor && <AgentLinkCard anchor={anchor} file={file} onClose={() => setSelected(undefined)} />}
     </>
   );
-}
+});
 
 // Re-export escapeHtml for tests/callers if needed.
 export { escapeHtml };

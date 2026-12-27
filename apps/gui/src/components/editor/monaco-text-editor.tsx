@@ -3,6 +3,7 @@ import { registerWorkspaceIntelligence, type WorkspaceLanguageSource } from "@/f
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
 import * as monaco from "monaco-editor";
 import { useTheme } from "@/hooks/use-theme";
+import { isEditingElsewhere } from "@/lib/utils";
 import "./monaco-workers";
 import { MONACO_SYSTEM_THEME, useMonacoSystemTheme, watchMonacoSystemTheme } from "./monaco-theme";
 import { getMonacoPreferences, MONACO_DEFAULT_OPTIONS, subscribeMonacoPreferences } from "./monaco-preferences";
@@ -25,12 +26,13 @@ export function monacoLanguageForPath(path: string): string {
   return extensions.find(({ extension }) => name.endsWith(extension))?.id ?? "plaintext";
 }
 
-export function MonacoTextEditor({ path, initialText, position, appliedPositionRef, viewStateRef, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource, languageService }: {
+export function MonacoTextEditor({ path, initialText, position, appliedPositionRef, viewStateRef, autoFocus = true, ariaLabel, readOnly, onChange, onSave, onSelectionChange, selectionSource, languageService }: {
   path: string;
   initialText: string;
   position?: monaco.IPosition;
   appliedPositionRef?: MutableRefObject<monaco.IPosition | undefined>;
   viewStateRef?: MutableRefObject<monaco.editor.ICodeEditorViewState | null>;
+  autoFocus?: boolean;
   ariaLabel: string;
   readOnly: boolean;
   onChange: (text: string) => void;
@@ -40,6 +42,8 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
   languageService?: WorkspaceLanguageSource;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const autoFocusRef = useRef(autoFocus);
+  autoFocusRef.current = autoFocus;
   const callbacks = useRef({ onChange, onSave, onSelectionChange, ariaLabel, readOnly, selectionSource });
   callbacks.current = { onChange, onSave, onSelectionChange, ariaLabel, readOnly, selectionSource };
   const { resolved } = useTheme();
@@ -69,7 +73,12 @@ export function MonacoTextEditor({ path, initialText, position, appliedPositionR
     const configure = () => {
       const previous = editorRef.current;
       const state = previous?.saveViewState() ?? viewStateRef?.current ?? null;
-      const focus = previous ? previous.hasTextFocus() : !viewStateRef?.current;
+      const focus = previous
+        ? previous.hasTextFocus()
+        : !viewStateRef?.current &&
+          autoFocusRef.current &&
+          !element.closest("[inert], [hidden]") &&
+          !isEditingElsewhere(element);
       previous?.dispose();
 
       const options = structuredClone(getMonacoPreferences());

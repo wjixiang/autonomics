@@ -30,7 +30,10 @@ use tokio::sync::{Mutex, broadcast};
 
 use crate::error::{AcpError, Result};
 use crate::storage::{AcpStorage, StoredSessionRow};
-use crate::types::{AcpGatewayEvent, PermissionMode};
+use crate::types::{
+    AcpGatewayEvent, PermissionMode, deserialize_double_option_permission_mode,
+    deserialize_optional_permission_mode,
+};
 
 pub use outputs::{ProducedOutput, WorkspaceOutput};
 
@@ -244,7 +247,10 @@ pub struct Workspace {
     /// What a new session in this workspace uses unless asked otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_harness_id: Option<String>,
-    pub permission_mode: PermissionMode,
+    /// Optional default launch permission override for sessions in this
+    /// workspace (`None` follows the harness override or global default).
+    #[serde(default, deserialize_with = "deserialize_optional_permission_mode")]
+    pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing_instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,7 +299,11 @@ pub struct CreateWorkspaceInput {
     pub mounts: Vec<WorkspaceMount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_harness_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_permission_mode"
+    )]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing_instructions: Option<String>,
@@ -338,8 +348,12 @@ pub struct UpdateWorkspaceInput {
         deserialize_with = "deserialize_double_option"
     )]
     pub default_harness_id: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<PermissionMode>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_double_option_permission_mode"
+    )]
+    pub permission_mode: Option<Option<PermissionMode>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -727,7 +741,7 @@ impl WorkspaceService {
                         base_branch: None,
                         mounts: Vec::new(),
                         default_harness_id: None,
-                        permission_mode: PermissionMode::AutoAllowWorkspace,
+                        permission_mode: None,
                         standing_instructions: None,
                         wiki_entry_id: None,
                         target_location_id: None,
@@ -851,9 +865,7 @@ impl WorkspaceService {
             mounts,
             default_harness_id: non_empty(input.default_harness_id.as_deref())
                 .map(ToOwned::to_owned),
-            permission_mode: input
-                .permission_mode
-                .unwrap_or(PermissionMode::AutoAllowWorkspace),
+            permission_mode: input.permission_mode,
             standing_instructions: non_empty(input.standing_instructions.as_deref())
                 .map(ToOwned::to_owned),
             wiki_entry_id: non_empty(input.wiki_entry_id.as_deref()).map(ToOwned::to_owned),

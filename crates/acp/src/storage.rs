@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     env_remove_json TEXT NOT NULL DEFAULT '[]',
     default_cwd     TEXT,
     auth_method     TEXT,
-    permission_mode TEXT NOT NULL DEFAULT 'ask',
+    permission_mode TEXT NOT NULL DEFAULT 'inherit',
     description     TEXT,
     tags_json       TEXT NOT NULL DEFAULT '[]',
     attach_mcp      INTEGER NOT NULL DEFAULT 1,
@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS acp_workspaces (
     base_branch             TEXT,
     mounts_json             TEXT NOT NULL DEFAULT '[]',
     default_harness_id      TEXT,
-    default_permission_mode TEXT NOT NULL DEFAULT 'auto_allow_workspace',
+    default_permission_mode TEXT NOT NULL DEFAULT 'inherit',
     standing_instructions   TEXT,
     wiki_entry_id           TEXT,
     target_location_id      TEXT,
@@ -446,6 +446,39 @@ impl AcpStorage {
                     }
                 }
             }
+            // Legacy workspaces had no UI for default_permission_mode and were
+            // auto-populated with 'auto_allow_workspace'. Migrate them once to
+            // 'inherit' so the global default launch permission takes effect.
+            let migrated = {
+                let mut rows = init
+                    .query(
+                        "SELECT value FROM acp_meta_counters WHERE key = 'workspace_permission_inherit_v1'",
+                        (),
+                    )
+                    .await
+                    .map_err(storage_err)?;
+                match rows.next().await.map_err(storage_err)? {
+                    Some(row) => col_i64(&row, 0)? > 0,
+                    None => false,
+                }
+            };
+            if !migrated {
+                init.execute(
+                    "UPDATE acp_workspaces SET default_permission_mode = 'inherit'
+                     WHERE default_permission_mode = 'auto_allow_workspace'",
+                    (),
+                )
+                .await
+                .map_err(storage_err)?;
+                init.execute(
+                    "INSERT INTO acp_meta_counters (key, value)
+                     VALUES ('workspace_permission_inherit_v1', 1)
+                     ON CONFLICT(key) DO UPDATE SET value = 1",
+                    (),
+                )
+                .await
+                .map_err(storage_err)?;
+            }
         }
 
         let conn = db
@@ -557,7 +590,7 @@ impl AcpStorage {
             SqlValue::Text(env_remove_json),
             opt_sql_text(config.default_cwd.as_deref()),
             opt_sql_text(config.auth_method.as_deref()),
-            SqlValue::Text(config.permission_mode.as_str().to_string()),
+            SqlValue::Text(PermissionMode::storage_str(config.permission_mode).to_string()),
             opt_sql_text(config.description.as_deref()),
             SqlValue::Text(tags_json),
             SqlValue::Integer(bool_i64(config.attach_mcp)),
@@ -631,7 +664,7 @@ impl AcpStorage {
             SqlValue::Text(env_remove_json),
             opt_sql_text(validated.default_cwd.as_deref()),
             opt_sql_text(validated.auth_method.as_deref()),
-            SqlValue::Text(validated.permission_mode.as_str().to_string()),
+            SqlValue::Text(PermissionMode::storage_str(validated.permission_mode).to_string()),
             opt_sql_text(validated.description.as_deref()),
             SqlValue::Text(tags_json),
             SqlValue::Integer(bool_i64(validated.attach_mcp)),
@@ -1081,6 +1114,7 @@ impl AcpStorage {
         &self,
         id: &str,
         harness: &HarnessConfig,
+        permission_mode: PermissionMode,
         external_session_id: Option<&str>,
         handoff: Option<&HarnessHandoff>,
     ) -> Result<()> {
@@ -1105,7 +1139,7 @@ impl AcpStorage {
                 harness.id.as_str(),
                 harness.name.as_str(),
                 external_session_id,
-                harness.permission_mode.as_str(),
+                permission_mode.as_str(),
                 bool_i64(harness.attach_mcp),
                 harness.mcp_access.as_str(),
                 handoff_json.as_deref(),
@@ -2043,7 +2077,7 @@ impl AcpStorage {
             opt_sql_text(ws.base_branch.as_deref()),
             SqlValue::Text(mounts_json),
             opt_sql_text(ws.default_harness_id.as_deref()),
-            SqlValue::Text(ws.permission_mode.as_str().to_string()),
+            SqlValue::Text(PermissionMode::storage_str(ws.permission_mode).to_string()),
             opt_sql_text(ws.standing_instructions.as_deref()),
             opt_sql_text(ws.wiki_entry_id.as_deref()),
             SqlValue::Text(tags_json),
@@ -2744,7 +2778,7 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         env_remove,
         default_cwd: col_opt_text(row, 7)?,
         auth_method: col_opt_text(row, 8)?,
-        permission_mode: PermissionMode::parse(&col_text(row, 9)?),
+        permission_mode: PermissionMode::parse_optional(&col_text(row, 9)?),
         description: col_opt_text(row, 10)?,
         tags,
         attach_mcp: col_i64(row, 12)? != 0,
@@ -2870,7 +2904,7 @@ fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
         default_harness_id: col_opt_text(row, 9)?,
-        permission_mode: PermissionMode::parse(&col_text(row, 10)?),
+        permission_mode: PermissionMode::parse_optional(&col_text(row, 10)?),
         standing_instructions: col_opt_text(row, 11)?,
         wiki_entry_id: col_opt_text(row, 12)?,
         tags: col_opt_text(row, 13)?
@@ -3172,7 +3206,7 @@ mod tests {
                 env_remove: vec![],
                 default_cwd: Some("/tmp".into()),
                 auth_method: Some("oauth-personal".into()),
-                permission_mode: PermissionMode::AutoAllowWorkspace,
+                permission_mode: Some(PermissionMode::AutoAllowWorkspace),
                 description: Some("Local Antigravity harness".into()),
                 tags: vec!["flagship".into(), "research".into()],
                 attach_mcp: true,

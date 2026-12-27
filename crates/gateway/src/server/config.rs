@@ -142,6 +142,10 @@ pub(crate) fn apply_distillation_config(
     });
 }
 
+pub(crate) fn apply_acp_config(acp: &acp::AcpManager, cfg: &autonomics_config::RuntimeAcpConfig) {
+    acp.set_default_permission_mode(acp::PermissionMode::parse(&cfg.default_permission_mode));
+}
+
 /// Apply what can take effect without a restart.
 fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_config::ConfigError> {
     match namespace {
@@ -164,6 +168,12 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_co
                 .section_typed::<autonomics_config::RuntimeMcpConfig>()?;
             super::mcp::apply_recommendation_config(&state.acp, &mcp);
             state.mcp.apply_config(mcp);
+        }
+        "runtime.acp" => {
+            let acp_cfg = state
+                .config
+                .section_typed::<autonomics_config::RuntimeAcpConfig>()?;
+            apply_acp_config(&state.acp, &acp_cfg);
         }
         _ => {}
     }

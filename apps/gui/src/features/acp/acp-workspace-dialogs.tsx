@@ -14,7 +14,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { AcpWorkspace } from "./acp-types";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { AcpWorkspace, PermissionMode, PermissionModeChoice } from "./acp-types";
+import { PermissionModeIcon } from "./acp-permission-icon";
+import { ensureAcpLoaded, useAcpSelector } from "./acp-store";
 import { createAcpWorktree, createAcpWorkspace } from "./acp-workspace-api";
 import { upsertAcpWorkspace } from "./acp-workspace-store";
 import { AcpHostFolderPicker } from "./acp-host-folder-picker";
@@ -47,9 +50,24 @@ export function NewAcpWorkspaceDialog(props: {
   onCreated?: (workspace: AcpWorkspace) => void;
 }) {
   const { t } = useTranslation("acp");
+  const defaultPermissionMode = useAcpSelector((snap) => snap.defaultPermissionMode);
   const [name, setName] = useState("");
   const [rootPath, setRootPath] = useState("");
+  const [permissionMode, setPermissionMode] = useState<PermissionModeChoice>("inherit");
   const [browsing, setBrowsing] = useState(false);
+  const permissionItems: { value: PermissionModeChoice; label: string }[] = [
+    {
+      value: "inherit",
+      label: t("permissions.inheritWorkspaceWithEffective", {
+        mode: t(`permissions.${defaultPermissionMode}`),
+      }),
+    },
+    { value: "ask", label: t("permissions.ask") },
+    { value: "auto_allow_workspace", label: t("permissions.auto_allow_workspace") },
+    { value: "auto_allow_all", label: t("permissions.auto_allow_all") },
+  ];
+  const effectivePermission: PermissionMode =
+    permissionMode === "inherit" ? defaultPermissionMode : permissionMode;
   const { busy, error, submit } = useSubmit(props.open, (workspace) => {
     upsertAcpWorkspace(workspace);
     toast.success(t("workspace.createdToast", { name: workspace.name }));
@@ -58,8 +76,10 @@ export function NewAcpWorkspaceDialog(props: {
   });
   useEffect(() => {
     if (props.open) {
+      ensureAcpLoaded();
       setName("");
       setRootPath("");
+      setPermissionMode("inherit");
     }
   }, [props.open]);
   const chosen = (path: string) => {
@@ -111,11 +131,42 @@ export function NewAcpWorkspaceDialog(props: {
                   kind: props.kind,
                   name: name.trim() || rootPath.trim().split(/[\\/]/).filter(Boolean).pop() || rootPath.trim(),
                   root_path: props.kind === "local" ? rootPath.trim() : undefined,
+                  permission_mode: permissionMode === "inherit" ? undefined : permissionMode,
                 }),
               );
             }
           }}
         />
+        <div className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("workspace.permissionMode")}
+          </span>
+          <div className="flex items-center gap-2">
+            <PermissionModeIcon
+              mode={effectivePermission}
+              className={effectivePermission === "ask" ? "text-muted-foreground" : undefined}
+            />
+            <Select
+              disabled={busy}
+              items={permissionItems}
+              value={permissionMode}
+              onValueChange={(value) => {
+                if (value) setPermissionMode(value as PermissionModeChoice);
+              }}
+            >
+              <SelectTrigger aria-label={t("workspace.permissionMode")} size="sm" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {permissionItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={() => props.onOpenChange(false)}>{t("workspace.cancel")}</Button>
@@ -127,6 +178,7 @@ export function NewAcpWorkspaceDialog(props: {
                   kind: props.kind,
                   name: name.trim() || rootPath.trim().split(/[\\/]/).filter(Boolean).pop() || rootPath.trim(),
                   root_path: props.kind === "local" ? rootPath.trim() : undefined,
+                  permission_mode: permissionMode === "inherit" ? undefined : permissionMode,
                 }),
               )
             }

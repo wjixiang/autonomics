@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { AcpActivityStatusSegment, AcpUsageStatusSegment } from "@/features/acp";
 import { RssSyncStatus } from "@/features/discovery";
+import { ResourceUsageStatusSegment } from "@/features/system";
 import type { GatewayRuntime } from "../runtime-context";
 import { ContextTrayPopover } from "./context-tray-popover";
 import { useActiveEditorContext } from "../active-editor-context";
@@ -27,6 +28,7 @@ export function StatusBar({ runtime }: { runtime: GatewayRuntime }) {
         <RssSyncStatus />
         <AcpActivityStatusSegment />
         <ContextTrayPopover />
+        <ResourceUsageStatusSegment connected={runtime.connected} />
         <AcpUsageStatusSegment />
       </span>
     </footer>

@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useContextCollector } from "@/features/context";
+import { isEditingElsewhere } from "@/lib/utils";
 import { openStandalonePdf, type StandalonePdfReaderHandle } from "./pdf-reader";
 import type { PdfReaderHandle } from "./open-pdf-reader";
 import type { PdfViewportState } from "./reader-target";
 
-export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRef, viewportRef, onClose }: {
+export default function EmbeddedPdfReader({ bytes, title, markupSource, visible = true, readerRef, viewportRef, onClose }: {
   bytes: Uint8Array;
   title: string;
   markupSource?: string;
+  visible?: boolean;
   readerRef: RefObject<PdfReaderHandle | null>;
   viewportRef?: MutableRefObject<PdfViewportState | null>;
   onClose: () => void;
@@ -16,6 +18,8 @@ export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRe
   const { t } = useTranslation("workbench");
   const onCollectMarkup = useContextCollector();
   const hostRef = useRef<HTMLDivElement>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const internalViewportRef = useRef<PdfViewportState | null>(null);
   const savedViewportRef = viewportRef ?? internalViewportRef;
   const activeHandleRef = useRef<StandalonePdfReaderHandle | null>(null);
@@ -39,7 +43,7 @@ export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRe
   const closeSilently = (reader: StandalonePdfReaderHandle) => {
     suppressCloseRef.current = true;
     try {
-      reader.close();
+      reader.dispose();
     } finally {
       suppressCloseRef.current = false;
     }
@@ -58,7 +62,11 @@ export default function EmbeddedPdfReader({ bytes, title, markupSource, readerRe
       markupSource,
       onCollectMarkup,
       initialViewport: savedViewportRef.current,
-      autoFocus: !hadLoadedRef.current,
+      autoFocus: () =>
+        !hadLoadedRef.current &&
+        visibleRef.current &&
+        !host.closest("[inert], [hidden]") &&
+        !isEditingElsewhere(host),
       onViewportChange: (viewport) => {
         savedViewportRef.current = viewport;
       },

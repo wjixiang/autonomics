@@ -291,10 +291,11 @@ impl AcpManager {
             builtin_host_mcp_enabled,
         );
 
+        let max_allowed = self.resolve_permission_mode(None, None, harness.permission_mode);
         let permission_mode = req
             .permission_mode
             .unwrap_or(PermissionMode::Ask)
-            .clamp_to_max(harness.permission_mode);
+            .clamp_to_max(max_allowed);
         let attach_mcp = builtin_host_mcp_enabled && harness.attach_mcp;
         let mcp_access = McpAccessMode::Curate.clamp_to_max(harness.mcp_access);
         let title = derive_session_title(preferred_name.as_deref(), &prompt);
@@ -481,7 +482,7 @@ mod tests {
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: true,

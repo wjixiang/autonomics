@@ -468,7 +468,7 @@
   box-shadow: 0 14px 44px rgba(0, 0, 0, .42);
   background: var(--reader-page-background);
 }
-.reader-page-wrapper.rendering {
+.reader-page-wrapper.rendering[data-near-viewport]:not([data-has-bitmap="true"]) {
   background: linear-gradient(100deg, var(--reader-page-background) 40%, var(--reader-page-loading) 50%, var(--reader-page-background) 60%);
   background-size: 200% 100%;
   animation: reader-render 1.1s linear infinite;
@@ -476,6 +476,13 @@
 .reader-page-wrapper canvas {
   display: block;
   filter: var(--reader-page-filter);
+}
+.reader-page-wrapper .reader-page-tile {
+  position: absolute;
+  pointer-events: none;
+}
+.reader-page-wrapper .reader-page-tile[hidden] {
+  display: none;
 }
 .reader-text-layer {
   --min-font-size: 1;

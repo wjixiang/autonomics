@@ -26,6 +26,7 @@ mod mcp_host_tools;
 pub(crate) mod mcp_relay;
 #[cfg(unix)]
 pub(crate) mod remote_hosts;
+pub(crate) mod resources;
 mod router;
 mod settings;
 pub(crate) mod state;

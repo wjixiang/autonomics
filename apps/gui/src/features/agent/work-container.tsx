@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Bot,
@@ -225,7 +225,9 @@ export type WorkContainerProps = {
   /** Live timestamp of the immediately following assistant reply, when present. */
   settledAt?: number | null;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange?: (open: boolean) => void;
+  workId?: number;
+  onToggleWork?: (id: number, open: boolean) => void;
   children: ReactNode;
 };
 
@@ -234,16 +236,25 @@ export type WorkContainerProps = {
  * tool results, and any interleaved reasoning steps into a single muted header
  * row (collapsed by default).
  */
-export function WorkContainer({
+export const WorkContainer = memo(function WorkContainer({
   items,
   active,
   settledAt,
   open,
   onOpenChange,
+  workId,
+  onToggleWork,
   children,
 }: WorkContainerProps) {
   const { t, i18n } = useTranslation("agent");
   const contentId = useId();
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      onOpenChange?.(next);
+      if (workId !== undefined) onToggleWork?.(workId, next);
+    },
+    [onOpenChange, onToggleWork, workId],
+  );
   const hasLiveTiming = items.length > 0 && !items[0].fromHistory;
   const startedAt = items[0]?.time ?? Date.now();
 
@@ -342,7 +353,7 @@ export function WorkContainer({
   return (
     <Collapsible
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       data-agent-work=""
       data-work-state={active ? "live" : "settled"}
       className="flex w-full min-w-0 flex-col"
@@ -407,4 +418,4 @@ export function WorkContainer({
       </CollapsibleContent>
     </Collapsible>
   );
-}
+});

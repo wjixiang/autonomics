@@ -294,7 +294,6 @@ export function AcpCell({
         harness_id: harness.id,
         title: undefined,
         cwd: harness.default_cwd?.trim() || undefined,
-        permission_mode: harness.permission_mode,
         attach_mcp: harness.attach_mcp,
         auto_start: true,
       });

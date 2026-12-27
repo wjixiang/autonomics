@@ -1018,6 +1018,19 @@ export class PdfCitationIndex {
     else this.pageTargets.delete(page);
   }
 
+  /** Rescale cached wrapper-local citation boxes when zoom changes without rotation. */
+  rescalePageTargets(factor: number) {
+    if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+    for (const targets of this.pageTargets.values()) {
+      for (const target of targets) {
+        target.rect.left *= factor;
+        target.rect.top *= factor;
+        target.rect.width *= factor;
+        target.rect.height *= factor;
+      }
+    }
+  }
+
   /** Extract citation link annotations and plain-text citation markers for a rendered page. */
   async indexRenderedPage(
     page: number,

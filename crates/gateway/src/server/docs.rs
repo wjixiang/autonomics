@@ -7,7 +7,7 @@ use super::{
     acp as acp_routes, acp_git as acp_git_routes, acp_mcp_skills, acp_native, acp_runners,
     acp_skill_lifecycle, acp_usage as acp_usage_routes, acp_versions,
     acp_workspaces as acp_workspace_routes, config, embedding, events, hydration, lifecycle,
-    settings, workspace_lsp,
+    resources, settings, workspace_lsp,
 };
 use crate::proto::*;
 
@@ -172,10 +172,26 @@ use crate::proto::*;
         acp_workspace_routes::delete_file,
         acp_workspace_routes::create_dir,
         acp_workspace_routes::list_host_directories,
+        resources::get_resources,
+        resources::stop_process,
+        resources::stop_all_sessions,
+        resources::stop_all_lsp,
     ),
     components(schemas(
         GatewayStatus,
         GatewaySnapshot,
+        resources::HostResourceSummary,
+        resources::ProcessUsage,
+        resources::AgentSessionResource,
+        resources::LspServerResource,
+        resources::SharedMcpResource,
+        resources::WorkspaceResourceGroup,
+        resources::ResourceTotals,
+        resources::GatewayResourceSnapshot,
+        resources::ManagedProcessKind,
+        resources::StopResourceProcessRequest,
+        resources::StopResourceProcessResponse,
+        resources::StopBulkProcessesResponse,
 
         EmbeddingConfigView,
         SaveEmbeddingConfigRequest,

@@ -877,7 +877,7 @@ pub fn preset_to_harness_input(preset: &HarnessPreset, use_fallback: bool) -> Ha
         env_remove: preset.env_remove.clone(),
         default_cwd: None,
         auth_method: None,
-        permission_mode: PermissionMode::Ask,
+        permission_mode: None,
         description: Some(preset.description.clone()),
         tags: vec![category_tag.to_string()],
         attach_mcp: true,

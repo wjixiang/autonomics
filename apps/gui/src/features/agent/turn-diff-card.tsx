@@ -318,6 +318,7 @@ export const TurnDiffCard = memo(function TurnDiffCard({
   open: controlledOpen,
   defaultOpen = true,
   onOpenChange,
+  onToggleTurnDiff,
 }: {
   diff: TurnDiffSummary;
   workspaceRoot?: string | null;
@@ -325,6 +326,7 @@ export const TurnDiffCard = memo(function TurnDiffCard({
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onToggleTurnDiff?: (turnKey: string, open: boolean) => void;
 }) {
   const { t } = useTranslation("agent");
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
@@ -335,8 +337,9 @@ export const TurnDiffCard = memo(function TurnDiffCard({
     (next: boolean) => {
       if (controlledOpen === undefined) setUncontrolledOpen(next);
       onOpenChange?.(next);
+      onToggleTurnDiff?.(diff.turnKey, next);
     },
-    [controlledOpen, onOpenChange],
+    [controlledOpen, onOpenChange, onToggleTurnDiff, diff.turnKey],
   );
 
   const visibleFiles = showAll ? diff.files : diff.files.slice(0, MAX_VISIBLE_FILES);
