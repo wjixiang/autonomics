@@ -8,7 +8,7 @@ import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
-  combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
+  combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
 } from "@/features/context";
 import type { ChatItem, QueuedMessage } from "@/types";
@@ -879,7 +879,8 @@ export function AcpSessionBody({
   );
   const composer = showComposer ? (
     <AgentComposer
-      hasAssignedContext={Boolean(basket?.resources.length)}
+      contextAttachments={basket?.resources.filter(item => !inFlightAttachments.current.has(item))}
+      onRemoveContext={basket?.remove}
       onPasteContext={basket?.addMany}
       activeAgent={detail.id}
       searchWorkspaceFiles={workspaceId ? searchWorkspaceFiles : undefined}
@@ -975,7 +976,6 @@ export function AcpSessionBody({
           </Button>
         ) : null
       }
-      contextAttachments={<DraftContextAttachments resources={basket?.resources ?? []} onRemove={item => basket?.remove(item)} />}
       onDraftChange={setDraft}
       onSend={(textOverride) => void handleSend(textOverride)}
       onSchedule={harnessStarting || stoppingSessionId === detail.id

@@ -11,6 +11,8 @@ import {
   useWikiRevision,
   wikiLinkPreviewExtension,
 } from "@/features/wiki";
+import type { ContextResource } from "@/features/context";
+import { attachmentExtensions, attachmentField, removeAttachment, syncAttachments, type Chip } from "./composer-attachments";
 import { cn } from "@/lib/utils";
 import { slashCommandPreviewExtension, type SlashCommandItem } from "./slash-commands";
 
@@ -18,6 +20,8 @@ const externalSyncAnnotation = Annotation.define<boolean>();
 
 export type ComposerEditorHandle = {
   focus: () => void;
+  removeAttachment: (resource: ContextResource) => void;
+  insertText: (text: string) => void;
   replaceRange: (from: number, to: number, insert: string, caret: number) => void;
   insertSlashTrigger: () => void;
 };
@@ -27,7 +31,10 @@ export type ComposerEditorProps = {
   placeholder: string;
   ariaLabel: string;
   slashCommands?: SlashCommandItem[];
-  onChange: (value: string) => void;
+  resources: ContextResource[];
+  onPreview: (resource: ContextResource) => void;
+  onChips: (chips: Chip[]) => void;
+  onChange: (value: string, resources: ContextResource[]) => void;
   onSelectionChange: (value: string, selectionStart: number, selectionEnd: number) => void;
   onPasteImages?: (files: File[], pastedText: string) => void;
   onSubmitShortcut: () => void;
@@ -57,6 +64,8 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 
     const callbacksRef = useRef({
       onChange: props.onChange,
+      onChips: props.onChips,
+      onPreview: props.onPreview,
       onSelectionChange: props.onSelectionChange,
       onPasteImages: props.onPasteImages,
       onSubmitShortcut: props.onSubmitShortcut,
@@ -64,6 +73,8 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     });
     callbacksRef.current = {
       onChange: props.onChange,
+      onChips: props.onChips,
+      onPreview: props.onPreview,
       onSelectionChange: props.onSelectionChange,
       onPasteImages: props.onPasteImages,
       onSubmitShortcut: props.onSubmitShortcut,
@@ -73,6 +84,13 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     useImperativeHandle(ref, () => ({
       focus() {
         viewRef.current?.focus();
+      },
+      removeAttachment(resource) {
+        if (viewRef.current) removeAttachment(viewRef.current, resource);
+      },
+      insertText(text) {
+        const view = viewRef.current;
+        if (view) view.dispatch(view.state.replaceSelection(text));
       },
       replaceRange(from, to, insert, caret) {
         const view = viewRef.current;
@@ -131,6 +149,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         doc: initialValueRef.current,
         extensions: [
           history(),
+          attachmentExtensions,
           drawSelection(),
           dropCursor(),
           EditorView.lineWrapping,
@@ -168,6 +187,8 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           EditorView.updateListener.of((update) => {
             if (disposed) return;
             const docText = update.state.doc.toString();
+            const chips = update.state.field(attachmentField);
+            if (chips !== update.startState.field(attachmentField)) callbacksRef.current.onChips(chips);
             if (update.docChanged) {
               update.view.contentDOM.dataset.composerValue = docText;
               const isExternal = update.transactions.some((tr) =>
@@ -175,7 +196,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
               );
               if (!isExternal) {
                 emittedQueueRef.current.push(docText);
-                callbacksRef.current.onChange(docText);
+                callbacksRef.current.onChange(docText, chips.map(chip => chip.resource));
               }
             }
             if ((update.docChanged || update.selectionSet) && !update.view.composing) {
@@ -242,6 +263,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       });
     }, [props.ariaLabel, props.placeholder]);
 
+    const restoring = useRef(true);
     // Sync external draft changes (send clear, agent switch, failed-send restore).
     useEffect(() => {
       const view = viewRef.current;
@@ -258,6 +280,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         return;
       }
       emittedQueueRef.current = [];
+      restoring.current = true;
       const nextAnchor = Math.min(view.state.selection.main.head, props.value.length);
       view.dispatch({
         changes: { from: 0, to: currentDoc.length, insert: props.value },
@@ -266,6 +289,13 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       });
       view.contentDOM.dataset.composerValue = props.value;
     }, [props.value]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      syncAttachments(view, props.resources, resource => callbacksRef.current.onPreview(resource), restoring.current);
+      restoring.current = false;
+    }, [props.resources, props.value]);
 
     // Keep slash command decorations synchronized with available commands.
     useEffect(() => {

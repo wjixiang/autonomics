@@ -28,6 +28,7 @@ import {
   Terminal,
 } from "lucide-react";
 import {
+  AcpDashboard,
   AcpSidebar,
   AcpSkillBrowser,
   AcpSessionTabIcon,
@@ -137,9 +138,6 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
 // ACP workspace & session tabs
 // ---------------------------------------------------------------------------
 
-// The ACP tab's main area: one workspace's settings, laid out like the
-// Settings screen. The left sidebar only navigates; picking a workspace there
-// (or from the palette) selects what this area shows.
 function AcpWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -186,6 +184,12 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
         >
           <PanelLeft />
         </Button>
+        {workspace && (
+          <Button size="icon-sm" variant="ghost" title={t("acp:dashboard.back")} aria-label={t("acp:dashboard.back")}
+            onClick={() => patchEditorState(editor.id, { workspaceId: null })}>
+            <ArrowLeft />
+          </Button>
+        )}
         <Terminal className="size-4 text-muted-foreground" />
         <span className="min-w-0 truncate text-xs font-medium">
           {workspace ? workspace.name : t("workbench:views.acp")}
@@ -203,13 +207,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
           </div>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-          <div className="max-w-sm space-y-2">
-            <p className="text-sm font-medium">{t("acp:sidebar.title")}</p>
-            <p className="text-xs text-muted-foreground">{t("acp:workspace.selectPrompt")}</p>
-            <p className="text-xs text-muted-foreground">{t("acp:sidebar.noSessionsDesc")}</p>
-          </div>
-        </div>
+        <AcpDashboard onWorkspace={selectWorkspace} />
       )}
     </ContainerSidebarLayout>
   );

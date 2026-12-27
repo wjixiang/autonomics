@@ -1,4 +1,4 @@
-import { DraftContextAttachments, readContextImage, supportsContextImage, parseContextMessage, resourceKey, serializeContext, type ContextResource } from "@/features/context";
+import { combineResources, readContextImage, supportsContextImage, parseContextMessage, resourceKey, serializeContext, type ContextResource } from "@/features/context";
 import {
   applyWikiLinkCompletion,
   findActiveWikiLinkQuery,
@@ -41,6 +41,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, leafName, statusLabel } from "./agent";
+import { AttachmentPreviews, type Chip } from "./composer-attachments";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { composerIndicatorColor } from "./composer-indicator-color";
 import { ContextUsageRing } from "./context-usage-ring";
@@ -109,7 +110,8 @@ export type AgentComposerProps = {
   /** Context-window usage for the ring beside the model pill. Omit or pass
    *  null to hide it (no response yet, or no known window). */
   contextUsage?: ContextUsageSummary | null;
-  contextAttachments?: ReactNode;
+  contextAttachments?: ContextResource[];
+  onRemoveContext?: (resource: ContextResource) => void;
   draft: string;
   promptSuggestion?: string | null;
   pendingQuestions?: ReactNode;
@@ -160,7 +162,6 @@ export type AgentComposerProps = {
   /** Accept pasted images as context attachments. Off for backends whose
    *  prompt is plain text — the attachment markup would be sent verbatim. */
   imagePaste?: boolean;
-  hasAssignedContext?: boolean;
   onPasteContext?: (resources: ContextResource[]) => void;
   /** Permission policy of the active backend (e.g. ACP `permission_mode`).
    *  Omit to hide the pill. */
@@ -186,13 +187,18 @@ export function AgentComposer(props: AgentComposerProps) {
   const showEffort = Boolean(props.onChangeEffort) && props.showEffort !== false;
   const showCompact = Boolean(props.onCompact) && props.showCompact !== false;
   const imagePaste = props.imagePaste !== false;
-  const attachedDraft = parseContextMessage(draft), visibleDraft = attachedDraft?.text ?? draft;
+  const attachedDraft = useMemo(() => parseContextMessage(draft), [draft]);
+  const visibleDraft = attachedDraft?.text ?? draft;
+  const resources = useMemo(() => combineResources(attachedDraft?.resources ?? [], props.contextAttachments ?? []),
+    [attachedDraft, props.contextAttachments]);
+  const [chips, setChips] = useState<Chip[]>([]);
+  const [preview, setPreview] = useState<ContextResource | null>(null);
 
   const latestDraft = useRef({ draft, activeAgent });
   latestDraft.current = { draft, activeAgent };
   const [pasting, setPasting] = useState(false);
   const [compactRequestPending, setCompactRequestPending] = useState(false);
-  const hasContent = Boolean(props.hasAssignedContext || visibleDraft.trim() || attachedDraft?.resources.some(item => item.kind === "image"));
+  const hasContent = Boolean(resources.length || visibleDraft.trim());
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const effortGroupName = useId();
@@ -514,7 +520,7 @@ export function AgentComposer(props: AgentComposerProps) {
     setFileQuery(null);
     setSlashQuery(null);
     setWikiQuery(null);
-    const hasImages = Boolean(props.hasAssignedContext || attachedDraft?.resources.some((item) => item.kind === "image"));
+    const hasImages = Boolean(resources.length);
     if (submittedSlash?.command.onRun && (independentSlash || !hasImages)) {
       props.onDraftChange(serializeContext(attachedDraft?.resources ?? []));
       void submittedSlash.command.onRun(submittedSlash.args);
@@ -577,7 +583,7 @@ export function AgentComposer(props: AgentComposerProps) {
       if (new TextEncoder().encode(next).length > 1800000) throw new Error(t("image.totalTooLarge"));
       if (props.onPasteContext) {
         props.onPasteContext(images);
-        if (pastedText) props.onDraftChange((current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(current?.resources ?? []));
+        if (pastedText) editorRef.current?.insertText(pastedText);
       } else {
         props.onDraftChange(next);
       }
@@ -1098,9 +1104,8 @@ export function AgentComposer(props: AgentComposerProps) {
         }}
       >
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
-        <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
-          {props.contextAttachments}
-        </DraftContextAttachments>
+        <AttachmentPreviews chips={chips} preview={preview} setPreview={setPreview}
+          remove={item => editorRef.current?.removeAttachment(item)} />
         <div className={cn("flex items-end gap-2 px-3 pt-2.5", showToolbar ? "pb-1.5" : "pb-2")}>
           <ComposerEditor
             ref={editorRef}
@@ -1108,8 +1113,20 @@ export function AgentComposer(props: AgentComposerProps) {
             ariaLabel={props.inputLabel ?? t("composer.placeholder")}
             placeholder={promptSuggestion ?? props.placeholder ?? t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
             slashCommands={allSlashCommands}
-            onChange={(nextValue) => {
-              props.onDraftChange(nextValue + serializeContext(attachedDraft?.resources ?? []));
+            resources={resources}
+            onPreview={setPreview}
+            onChips={setChips}
+            onChange={(nextValue, remaining) => {
+              const keys = new Set(remaining.map(resourceKey));
+              for (const item of props.contextAttachments ?? []) {
+                if (!keys.has(resourceKey(item))) props.onRemoveContext?.(item);
+              }
+              const added = remaining.filter(item => !resources.some(old => resourceKey(old) === resourceKey(item)));
+              if (added.length) props.onPasteContext?.(added);
+              const embedded = props.onPasteContext
+                ? attachedDraft?.resources.filter(item => keys.has(resourceKey(item))) ?? []
+                : remaining;
+              props.onDraftChange(nextValue + serializeContext(embedded));
             }}
             onSelectionChange={syncComposerQueries}
             onPasteImages={imagePaste ? (files, pastedText) => void handlePasteImages(files, pastedText) : undefined}

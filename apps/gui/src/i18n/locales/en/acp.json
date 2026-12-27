@@ -1,4 +1,26 @@
 {
+  "dashboard": {
+    "title": "Session overview",
+    "back": "Back to session overview",
+    "launch": "Start session",
+    "current": "Unarchived",
+    "running": "Running",
+    "waiting": "Needs attention",
+    "error": "Errors",
+    "archived": "Archived",
+    "new": "New sessions",
+    "days": "{{count}} days",
+    "total": "{{count}} sessions including archived",
+    "day": "{{count}} new sessions on {{date}}",
+    "createdOn": "Created on {{date}}",
+    "workspaces": "Workspaces",
+    "harnesses": "Sessions by harness",
+    "noWorkspaces": "No workspaces yet",
+    "empty": "No matching sessions",
+    "recent": "Recent sessions",
+    "clear": "Clear filter",
+    "more": "Show more"
+  },
   "skillHistory": {
     "session": "Skills in this conversation",
     "recent": "Recent activity by skill name",

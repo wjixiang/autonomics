@@ -188,6 +188,16 @@ try {
 
   // 4. Session tabs start with both sidebars closed. Toggle each independently.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
+  const acpHome = page.getByTestId("acp-dashboard");
+  await acpHome.getByRole("button", { name: "Unarchived 1" }).waitFor();
+  await acpHome.getByRole("button", { name: "Running 0" }).click();
+  await acpHome.getByText("No matching sessions").waitFor();
+  await acpHome.getByRole("button", { name: "Clear filter" }).click();
+  await acpHome.getByRole("button", { name: "Claude 1" }).click();
+  await acpHome.getByText("Analysis Run").waitFor();
+  await acpHome.getByRole("button", { name: "Start session" }).click();
+  await page.getByRole("dialog", { name: "New ACP session" }).waitFor();
+  await page.keyboard.press("Escape");
   await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.locator("aside[data-container-sidebar]:visible").getByText("Analysis Run").click();
   await page.locator('[data-acp-session="s1"]').waitFor();
