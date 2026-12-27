@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
-import { toast } from "sonner";
 import {
   ArrowLeft,
   ArrowRight,
@@ -49,13 +48,9 @@ import { BrowserPane, BrowserTabIcon, clearBrowserMarkup, clearBrowserTabFavicon
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
-  PAGE_SIZE,
   WikiEntrySurface,
   WikiSidebarView,
   createWikiEntry,
-  listEntries,
-  useWikiRevision,
-  type EntrySummary,
 } from "@/features/wiki";
 import { WikiCellTab, registerWikiCellOpener } from "@/features/wiki";
 import { registerWikiOpener, resolveTitleCached } from "@/features/wiki/wiki-state";
@@ -332,32 +327,7 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
 function WikiWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "wiki"]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [entries, setEntries] = useState<EntrySummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const revision = useWikiRevision();
-
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
-
-  const loadPage = useCallback(async (offset = 0) => {
-    if (offset === 0) setLoading(true);
-    else setLoadingMore(true);
-    try {
-      const page = await listEntries({ limit: PAGE_SIZE, offset });
-      setEntries((prev) => (offset > 0 ? [...prev, ...page] : page));
-      setHasMore(page.length === PAGE_SIZE);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadPage(0);
-  }, [loadPage, revision]);
 
   return (
     <ContainerSidebarLayout
@@ -390,14 +360,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
           {t("wiki:sidebar.newEntry")}
         </Button>
       </div>
-      <HomeView
-        entries={entries}
-        loading={loading}
-        hasMore={hasMore}
-        loadingMore={loadingMore}
-        onLoadMore={() => void loadPage(entries.length)}
-        onOpen={(id, title) => openWikiEntryEditor(id, { title })}
-      />
+      <HomeView onOpen={(id, title) => openWikiEntryEditor(id, { title })} />
     </ContainerSidebarLayout>
   );
 }
