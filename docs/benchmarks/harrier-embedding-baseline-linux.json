@@ -1,0 +1,154 @@
+{
+  "scope": "Original weights, dense only. GPU quality and CPU FP32 process measurements. Not GGUF or hybrid.",
+  "method": "../design/harrier-embedding-implementation_zh.md",
+  "queries": {
+    "scifact": 300,
+    "zh": 110,
+    "cross": 110
+  },
+  "metrics": [
+    "ndcg@10",
+    "recall@10",
+    "recall@50"
+  ],
+  "difference": [
+    "delta_ndcg@10",
+    "paired_bootstrap_lower_95",
+    "paired_bootstrap_upper_95"
+  ],
+  "sha256": {
+    "Qwen3-Embedding-0.6B/model.safetensors": "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd",
+    "harrier-oss-v1-0.6b/model.safetensors": "6bb124227f33c3dbf7fbbd38119b2afa8be959e93666d3c9be7142b66708b66c",
+    "harrier-oss-v1-270m/model.safetensors": "90933b6826b61afd9331e0ebe3c0598b421a32eda5fb301a114fe36f306cb51a",
+    "csl.jsonl.gz": "749c758e11b7e4d14f3e0d0a1e2cde4ac876fb155e8cdb8f72d2861398b0814e",
+    "scifact.zip": "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
+    "eng.tsv": "68c6f621070c006c59e17737a0da9fad8560c333ea71470011a807dd2aebde7a",
+    "zho.tsv": "4bf9ac87343ab7e8618879d6ecd4f699f81d03f0691cd8392057c952337e0941",
+    "qrels.gains.txt": "33537f361f7b00f9489768ebed813db93f0860c1ee106d3a2af1b43a651095d4"
+  },
+  "results": {
+    "Qwen3-Embedding-0.6B": {
+      "runs": 3,
+      "p50_ms": 114.14354949374683,
+      "p95_ms": 171.89075367641635,
+      "max_ms": 233.3192189980764,
+      "median_batch_docs_per_s": 2.750809038900677,
+      "overall_docs_per_s": 2.720530184196511,
+      "hot_rss_mib": 2665.61328125,
+      "peak_mib": 3790.37109375,
+      "min_cosine": 0.999997079372406,
+      "scifact": [
+        0.7011199220621367,
+        0.8365555555555556,
+        0.91
+      ],
+      "zh": [
+        0.38232532489086907,
+        0.22705579608080073,
+        0.4989933320604277
+      ],
+      "cross": [
+        0.35577057993619116,
+        0.21406383785954447,
+        0.49507662277560066
+      ]
+    },
+    "harrier-oss-v1-0.6b": {
+      "runs": 3,
+      "p50_ms": 119.70206849218812,
+      "p95_ms": 163.8829564559272,
+      "max_ms": 1001.338731002761,
+      "median_batch_docs_per_s": 2.5121204749705366,
+      "overall_docs_per_s": 2.362670681556412,
+      "hot_rss_mib": 2664.7421875,
+      "peak_mib": 3791.45703125,
+      "min_cosine": 0.9999988079071045,
+      "scifact": [
+        0.7645382242406907,
+        0.8916666666666667,
+        0.9583333333333334
+      ],
+      "zh": [
+        0.3973303963067528,
+        0.2461519638405682,
+        0.5068913520069853
+      ],
+      "cross": [
+        0.39001490233337355,
+        0.23716602535388895,
+        0.4934235267888114
+      ]
+    },
+    "harrier-oss-v1-270m": {
+      "runs": 3,
+      "p50_ms": 37.70176750549581,
+      "p95_ms": 416.2869650652279,
+      "max_ms": 1626.2092080141883,
+      "median_batch_docs_per_s": 10.191283239727579,
+      "overall_docs_per_s": 9.8608952909898,
+      "hot_rss_mib": 1446.95703125,
+      "peak_mib": 1948.65234375,
+      "min_cosine": 0.9999998807907104,
+      "scifact": [
+        0.7511531229351739,
+        0.8708888888888888,
+        0.9333333333333333
+      ],
+      "zh": [
+        0.3671701253274528,
+        0.2301385081677394,
+        0.45640394008745533
+      ],
+      "cross": [
+        0.3189732496759361,
+        0.19208805342389876,
+        0.4272304942499442
+      ]
+    },
+    "scifact: Qwen3-Embedding-0.6B minus harrier-oss-v1-0.6b": [
+      -0.06341830217855406,
+      -0.08747590687534497,
+      -0.039758546363832546
+    ],
+    "scifact: Qwen3-Embedding-0.6B minus harrier-oss-v1-270m": [
+      -0.050033200873037496,
+      -0.07857515302502573,
+      -0.022951799147625636
+    ],
+    "scifact: harrier-oss-v1-0.6b minus harrier-oss-v1-270m": [
+      0.013385101305516556,
+      -0.006911210814304991,
+      0.03328616570762606
+    ],
+    "zh: Qwen3-Embedding-0.6B minus harrier-oss-v1-0.6b": [
+      -0.015005071415883763,
+      -0.037591584728302437,
+      0.007039398279576075
+    ],
+    "zh: Qwen3-Embedding-0.6B minus harrier-oss-v1-270m": [
+      0.015155199563416362,
+      -0.013870920133144098,
+      0.044583870788186084
+    ],
+    "zh: harrier-oss-v1-0.6b minus harrier-oss-v1-270m": [
+      0.030160270979300133,
+      0.006850997105765551,
+      0.05424679979557712
+    ],
+    "cross: Qwen3-Embedding-0.6B minus harrier-oss-v1-0.6b": [
+      -0.034244322397182655,
+      -0.060669591869324434,
+      -0.007349115117067443
+    ],
+    "cross: Qwen3-Embedding-0.6B minus harrier-oss-v1-270m": [
+      0.036797330260254925,
+      0.0004525592041559026,
+      0.07352954141630934
+    ],
+    "cross: harrier-oss-v1-0.6b minus harrier-oss-v1-270m": [
+      0.07104165265743759,
+      0.03260173456214059,
+      0.10919715529529735
+    ]
+  }
+}
