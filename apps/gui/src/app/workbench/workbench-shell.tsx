@@ -1,16 +1,4 @@
-/**
- * Workbench shell: activity bar / editor area / status bar.
- *
- * Every workspace (bibliography, reader, wiki, VFS, agent chat,
- * ACP, config) lives in the editor area as tabs and independently maintains
- * its own sidebar on demand — there is no global workbench sidebar or
- * container-binding mechanism.
- *
- * Agent tab sync: the runtime's openTabs/activeAgent (persisted view
- * windows) mirror the workbench agent tabs — opening/selecting in one
- * place converges in the other.
- */
-
+import { ProjectSidebar } from "./parts/project-sidebar";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NewAcpSessionDialog, openAcpActivityTray } from "@/features/acp";
@@ -31,6 +19,8 @@ import { WorkbenchRuntimeContext, type GatewayRuntime } from "./runtime-context"
 import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
+  cycleProject,
+  useProjectIndex,
   openBrowserTab,
   openEditor,
   syncBrowserEditorState,
@@ -46,6 +36,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   useEffect(() => window.autonomicsBrowser?.setTheme?.(mode), [mode]);
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
+  const { collapsed } = useProjectIndex();
   const sheets = useMobileSheets();
   useEffect(() => {
     const browser = window.autonomicsBrowser;
@@ -89,6 +80,8 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
     () =>
       registerCommands("shell-runtime", [
         { id: "work.open", title: t("work:hubTitle"), category: "agent", keywords: "goals tasks inbox 研究目标 任务 收件箱", run: () => { openEditor({ kind: "task-center" }); } },
+        { id: "project.previous", title: t("projects.previous"), category: "view", shortcut: "Alt + Shift + ↑", run: () => cycleProject(-1) },
+        { id: "project.next", title: t("projects.next"), category: "view", shortcut: "Alt + Shift + ↓", run: () => cycleProject(1) },
         { id: "acp.new", title: t("acp:sidebar.newSession"), category: "agent", keywords: "create start new ACP session", run: openSpawnDialog },
         { id: "acp.activityTray", title: t("acp:activity.openCommand"), category: "agent", keywords: "agent tasks status progress inbox running approvals", run: openAcpActivityTray },
         { id: "view.thinking", title: t("commands.toggleThinking"), category: "view", keywords: "collapse fold reasoning", run: () => void runtime.toggleDisplay("collapse_thinking") },
@@ -116,6 +109,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
             ) : (
               <ActivityBar mobile={false} onLogout={logout} />
             )}
+            {!mobile && !collapsed && <ProjectSidebar />}
             <EditorArea />
           </div>
 

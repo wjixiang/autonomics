@@ -1,3 +1,5 @@
+import { useAcpScope } from "./acp-project";
+import { AcpProjectScope } from "./acp-project-scope";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -5,15 +7,12 @@ import {
   ChevronDown,
   ChevronRight,
   List,
-  FolderOpen,
-  FolderPlus,
   FolderTree,
   RefreshCw,
   Settings2,
   ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useActiveEditorContext } from "@/app/workbench/active-editor-context";
 import { useContainerSidebar } from "@/components/ui/container-sidebar";
@@ -30,12 +29,11 @@ import {
   useAcpSelector,
 } from "./acp-store";
 import { reportAcpError, reportAcpSessionError } from "./acp-inspector";
-import { AcpSessionRow, AcpWorkspaceTree } from "./acp-workspace-tree";
-import type { AcpWorkspace, SessionSummary } from "./acp-types";
-import { NewAcpWorktreeDialog, NewAcpWorkspaceDialog } from "./acp-workspace-dialogs";
+import { AcpSessionRow, AcpWorkspaceTree, type AcpHarnessLookup } from "./acp-workspace-tree";
+import type { SessionSummary } from "./acp-types";
+import { useAcpWorkspaceActions } from "./acp-workspace-actions";
 import { AcpHarnessPicker } from "./acp-harness-picker";
-import { AcpWorkspaceDeleteDialog } from "./acp-workspace-delete-dialog";
-import { ensureAcpWorkspacesLoaded, refreshAcpWorkspaces, useAcpWorkspaces } from "./acp-workspace-store";
+import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 
 
 type SidebarView = "list" | "workspaces";
@@ -48,6 +46,52 @@ const SIDEBAR_TABS = [
 import { NewAcpSessionDialog } from "./acp-launch-dialog";
 
 export { NewAcpSessionDialog };
+
+/** Shared session actions for the project sidebar and the ACP sidebar. */
+export function AcpSidebarSessionRow(props: {
+  session: SessionSummary;
+  active: boolean;
+  nested?: boolean;
+  harnesses: AcpHarnessLookup;
+  onSelect?: () => void;
+}) {
+  const handleArchiveSession = (target: SessionSummary) => {
+    const nextArchived = !target.archived;
+    void archiveAcpSession(target.id, nextArchived)
+      .then((summary) => {
+        applyAcpEvent({ kind: "session_updated", session: summary });
+        return refreshAcpOverview({ silent: true });
+      })
+      .catch((cause) => reportAcpSessionError(target.id, cause));
+  };
+
+  return (
+    <AcpSessionRow
+      session={props.session}
+      active={props.active}
+      nested={props.nested}
+      harnesses={props.harnesses}
+      onOpen={target => {
+        openAcpSessionTab(target.id, target.title || target.id);
+        props.onSelect?.();
+      }}
+      onStop={target => {
+        void stopAcpSession(target.id)
+          .then(() => refreshAcpOverview())
+          .catch(cause => reportAcpSessionError(target.id, cause));
+      }}
+      onArchive={handleArchiveSession}
+      onDelete={target => {
+        void deleteAcpSession(target.id)
+          .then(() => {
+            closeAcpSessionTab(target.id);
+            return refreshAcpOverview();
+          })
+          .catch(reportAcpError);
+      }}
+    />
+  );
+}
 
 export function AcpSidebar(props: {
   headerEnd?: ReactNode;
@@ -75,15 +119,13 @@ export function AcpSidebar(props: {
   const { closeIfDrawer } = useContainerSidebar();
   const [view, setView] = useState<SidebarView>("workspaces");
   const [newOpen, setNewOpen] = useState(false);
-  const [deletingWorkspace, setDeletingWorkspace] = useState<AcpWorkspace | null>(null);
   const [creatingHarnessId, setCreatingHarnessId] = useState<string | null>(null);
   const [toggled, setToggled] = useState<Record<string, boolean | undefined>>({});
   const [archivedToggled, setArchivedToggled] = useState<Record<string, boolean | undefined>>({});
   const [listArchivedOpen, setListArchivedOpen] = useState(false);
-  const [newWorkspaceKind, setNewWorkspaceKind] = useState<"managed" | "local" | null>(null);
-  const [worktreeParent, setWorktreeParent] = useState<AcpWorkspace | null>(null);
   const [newWorkspaceId, setNewWorkspaceId] = useState<string | undefined>(undefined);
   const workspaceState = useAcpWorkspaces();
+  const { scope } = useAcpScope();
   const inspectedSessionId =
     props.sessionId !== undefined
       ? props.sessionId
@@ -100,6 +142,8 @@ export function AcpSidebar(props: {
     else props.onSelectWorkspace(workspaceId);
   };
 
+  const workspaceActions = useAcpWorkspaceActions(selectWorkspace);
+
   useEffect(() => {
     ensureAcpLoaded();
     void ensureAcpWorkspacesLoaded();
@@ -110,21 +154,22 @@ export function AcpSidebar(props: {
     const active: SessionSummary[] = [];
     const archived: SessionSummary[] = [];
     for (const session of acp.sessions) {
+      if (scope && !scope.workspaceIds?.includes(session.workspace_id ?? "")) continue;
       if (session.archived) archived.push(session);
       else active.push(session);
     }
     return { activeSessions: active, archivedSessions: archived };
-  }, [acp.sessions]);
+  }, [acp.sessions, scope]);
 
   // The workspace tab hangs each workspace's sessions under it.
   const groups = useMemo(
     () =>
-      (workspaceState.workspaces ?? []).map((workspace) => ({
+      (workspaceState.workspaces ?? []).filter(w => !scope || scope.workspaceIds?.includes(w.id)).map((workspace) => ({
         workspace,
         sessions: activeSessions.filter((session) => session.workspace_id === workspace.id),
         archivedSessions: archivedSessions.filter((session) => session.workspace_id === workspace.id),
       })),
-    [workspaceState.workspaces, activeSessions, archivedSessions],
+    [workspaceState.workspaces, activeSessions, archivedSessions, scope],
   );
 
   // A one-click session runs where the user is: the active session's workspace, else the harness default.
@@ -134,22 +179,13 @@ export function AcpSidebar(props: {
       const bound = (workspaceState.workspaces ?? []).find((item) => item.id === session.workspace_id);
       if (bound) return bound;
     }
-    return undefined;
-  }, [acp.sessions, activeSessionId, workspaceState.workspaces]);
+    const linked = scope && groups.filter(group => !group.workspace.archived);
+    return linked?.length === 1 ? linked[0].workspace : undefined;
+  }, [acp.sessions, activeSessionId, workspaceState.workspaces, groups, scope]);
 
   const openCustomDialog = (workspaceId?: string) => {
     setNewWorkspaceId(workspaceId);
     setNewOpen(true);
-  };
-
-  const handleArchiveSession = (target: SessionSummary) => {
-    const nextArchived = !target.archived;
-    void archiveAcpSession(target.id, nextArchived)
-      .then((summary) => {
-        applyAcpEvent({ kind: "session_updated", session: summary });
-        return refreshAcpOverview({ silent: true });
-      })
-      .catch((cause) => reportAcpSessionError(target.id, cause));
   };
 
   const totalPending = activeSessions.reduce(
@@ -234,6 +270,7 @@ export function AcpSidebar(props: {
         {props.headerEnd}
       </div>
 
+      <AcpProjectScope />
       {totalPending > 0 && (
         <div className="shrink-0 border-b bg-amber-500/10 px-2.5 py-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
@@ -275,21 +312,11 @@ export function AcpSidebar(props: {
                     // Same row shape and context menu as the agent list.
                     <div role="list" aria-label={t("sidebar.sessionsSection")}>
                       {activeSessions.map((session) => (
-                        <AcpSessionRow
+                        <AcpSidebarSessionRow
                           key={session.id}
                           session={session}
                           active={activeSessionId === session.id}
                           harnesses={acp.harnesses}
-                          onOpen={(target) => {
-                            openAcpSessionTab(target.id, target.title);
-                          }}
-                          onStop={(target) =>
-                            void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))
-                          }
-                          onArchive={handleArchiveSession}
-                          onDelete={(target) =>
-                            void deleteAcpSession(target.id).then(() => { closeAcpSessionTab(target.id); return refreshAcpOverview(); }).catch(reportAcpError)
-                          }
                         />
                       ))}
                     </div>
@@ -318,21 +345,11 @@ export function AcpSidebar(props: {
                       {listArchivedOpen && (
                         <div role="list" aria-label={t("sidebar.archivedSection")} className="mt-0.5">
                           {archivedSessions.map((session) => (
-                            <AcpSessionRow
+                            <AcpSidebarSessionRow
                               key={session.id}
                               session={session}
                               active={activeSessionId === session.id}
                               harnesses={acp.harnesses}
-                              onOpen={(target) => {
-                                openAcpSessionTab(target.id, target.title);
-                              }}
-                              onStop={(target) =>
-                                void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))
-                              }
-                              onArchive={handleArchiveSession}
-                              onDelete={(target) =>
-                                void deleteAcpSession(target.id).then(() => { closeAcpSessionTab(target.id); return refreshAcpOverview(); }).catch(reportAcpError)
-                              }
                             />
                           ))}
                         </div>
@@ -365,32 +382,20 @@ export function AcpSidebar(props: {
             <AcpWorkspaceTree
               groups={groups}
               toggled={toggled}
-              onToggle={(id) => setToggled((current) => ({ ...current, [id]: !current[id] }))}
+              onToggle={(id, open) => setToggled(current => ({ ...current, [id]: open }))}
               archivedToggled={archivedToggled}
               onToggleArchived={(id) =>
                 setArchivedToggled((current) => ({ ...current, [id]: !current[id] }))
               }
               onInspect={selectWorkspace}
               inspectedWorkspaceId={inspectedSessionId || sessionScoped ? null : (props.selectedWorkspaceId ?? null)}
-              activeSessionId={activeSessionId}
-              harnesses={acp.harnesses}
               renderSession={(session) => (
-                                <AcpSessionRow
-                                  session={session}
-                                  nested
-                                  active={activeSessionId === session.id}
-                                  harnesses={acp.harnesses}
-                                  onOpen={(target) => {
-                                  openAcpSessionTab(target.id, target.title);
-                                  }}
-                                  onStop={(target) =>
-                                  void stopAcpSession(target.id).then(() => refreshAcpOverview()).catch((cause) => reportAcpSessionError(target.id, cause))
-                                  }
-                                  onArchive={handleArchiveSession}
-                                  onDelete={(target) =>
-                                  void deleteAcpSession(target.id).then(() => { closeAcpSessionTab(target.id); return refreshAcpOverview(); }).catch(reportAcpError)
-                                  }
-                                />
+                <AcpSidebarSessionRow
+                  session={session}
+                  nested
+                  active={activeSessionId === session.id}
+                  harnesses={acp.harnesses}
+                />
               )}
               renderNewSessionPicker={(workspace) => (
                 <AcpHarnessPicker
@@ -404,52 +409,9 @@ export function AcpSidebar(props: {
                   className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent"
                 />
               )}
-              onNewWorktree={setWorktreeParent}
-              onDelete={setDeletingWorkspace}
-              actions={
-                <>
-                  {[
-                    {
-                      testId: "acp-new-managed-workspace",
-                      labelKey: "sidebar.newWorkspace",
-                      titleKey: "workspace.newManaged",
-                      descriptionKey: "workspace.newManagedDesc",
-                      Icon: FolderPlus,
-                      open: () => setNewWorkspaceKind("managed"),
-                    },
-                    {
-                      testId: "acp-register-local-workspace",
-                      labelKey: "sidebar.openLocalFolder",
-                      titleKey: "workspace.registerLocal",
-                      descriptionKey: "workspace.registerLocalDesc",
-                      Icon: FolderOpen,
-                      open: () => setNewWorkspaceKind("local"),
-                    },
-                  ].map((action) => (
-                    // Hovering lights the icon up and says what the action does.
-                    <HoverCard key={action.testId}>
-                      <HoverCardTrigger
-                        render={
-                          <Button
-                            size="icon-xs"
-                            variant="ghost"
-                            className="text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground"
-                            aria-label={t(action.labelKey)}
-                            data-testid={action.testId}
-                            onClick={action.open}
-                          >
-                            <action.Icon className="size-3.5" />
-                          </Button>
-                        }
-                      />
-                      <HoverCardContent side="bottom" align="start" className="w-60 space-y-1 p-2.5 text-xs" data-testid={`${action.testId}-hint`}>
-                        <div className="font-medium">{t(action.titleKey)}</div>
-                        <p className="text-muted-foreground">{t(action.descriptionKey)}</p>
-                      </HoverCardContent>
-                    </HoverCard>
-                  ))}
-                </>
-              }
+              onNewWorktree={workspaceActions.onNewWorktree}
+              onDelete={workspaceActions.onDelete}
+              actions={workspaceActions.buttons}
             />
 
             {groups.length === 0 && (
@@ -462,15 +424,7 @@ export function AcpSidebar(props: {
         </ScrollArea>
       </div>
 
-      {deletingWorkspace && (
-        <AcpWorkspaceDeleteDialog
-          workspace={deletingWorkspace}
-          onClose={() => setDeletingWorkspace(null)}
-          onDeleted={() => {
-            return Promise.all([refreshAcpWorkspaces(), refreshAcpOverview()]).then(() => undefined);
-          }}
-        />
-      )}
+      {workspaceActions.dialogs}
       <NewAcpSessionDialog
         open={newOpen}
         onOpenChange={(open) => {
@@ -482,22 +436,6 @@ export function AcpSidebar(props: {
         }}
         initialWorkspaceId={newWorkspaceId}
         onCreatingChange={setCreatingHarnessId}
-      />
-      <NewAcpWorkspaceDialog
-        open={newWorkspaceKind !== null}
-        kind={newWorkspaceKind ?? "managed"}
-        onOpenChange={(open) => { if (!open) setNewWorkspaceKind(null); }}
-        onCreated={(workspace) => {
-          void refreshAcpWorkspaces().then(() => selectWorkspace(workspace.id));
-        }}
-      />
-      <NewAcpWorktreeDialog
-        open={worktreeParent !== null}
-        parent={worktreeParent}
-        onOpenChange={(open) => { if (!open) setWorktreeParent(null); }}
-        onCreated={(workspace) => {
-        void refreshAcpWorkspaces().then(() => selectWorkspace(workspace.id));
-        }}
       />
     </div>
   );

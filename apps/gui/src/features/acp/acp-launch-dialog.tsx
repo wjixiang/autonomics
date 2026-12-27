@@ -1,3 +1,4 @@
+import { activeProjectId, useActiveProject } from "@/app/workbench/workbench-store";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -79,6 +80,7 @@ export function NewAcpSessionDialog(props: {
   initialWorkspaceId?: string;
   /** When supplied, receives the newly created session instead of opening a workbench tab. */
   onCreated?: (detail: SessionDetail) => void;
+  onOpened?: () => void;
   /** Mirrors the in-flight create so the triggering harness row can show it. */
   onCreatingChange?: (harnessId: string | null) => void;
 }) {
@@ -117,6 +119,7 @@ export function NewAcpSessionDialog(props: {
   const harness = enabledHarnesses.find((h) => h.id === harnessId);
   const wasOpen = useRef(false);
   const workspaces = useAcpWorkspaces().workspaces ?? [];
+  const project = useActiveProject();
   const chosenWorkspace = workspaceId ? workspaces.find((item) => item.id === workspaceId) : undefined;
   const inheritedPermissionMode = resolveEffectivePermissionMode(
     chosenWorkspace?.permission_mode,
@@ -128,8 +131,13 @@ export function NewAcpSessionDialog(props: {
     : inheritedPermissionMode;
   // Workspaces without a session are still places to start one.
   const recentWorkspaces = useMemo(
-    () => workspaces.filter((item) => !item.archived).slice(0, 6),
-    [workspaces],
+    () => {
+      const ids = new Set(project?.workspaceIds);
+      const available = workspaces.filter(item => !item.archived);
+      const linked = available.filter(item => ids.has(item.id));
+      return [...linked, ...available.filter(item => !ids.has(item.id)).slice(0, Math.max(0, 6 - linked.length))];
+    },
+    [workspaces, project],
   );
 
   const applyHarness = (target: HarnessConfig) => {
@@ -154,9 +162,11 @@ export function NewAcpSessionDialog(props: {
       setAdditionalDirsText("");
       setPermissionOverridden(false);
       // A session started from a workspace shows which directory it binds to.
-      setPanel(props.initialWorkspaceId ? "cwd" : null);
+      const linked = recentWorkspaces.filter(item => project?.workspaceIds?.includes(item.id));
+      const initial = props.initialWorkspaceId ?? (linked.length === 1 ? linked[0].id : null);
+      setPanel(initial || linked.length ? "cwd" : null);
       setRailQuery("");
-      setWorkspaceId(props.initialWorkspaceId ?? null);
+      setWorkspaceId(initial);
       const chosen =
         enabledHarnesses.find((h) => h.id === props.initialHarnessId) ??
         enabledHarnesses[0];
@@ -191,6 +201,7 @@ export function NewAcpSessionDialog(props: {
         .map((line) => line.trim())
         .filter(Boolean);
       // A workspace names the directory; a loose `cwd` is for a session in none.
+      const origin = activeProjectId();
       const detail = await createAcpSession({
         harness_id: harness.id,
         workspace_id: workspaceId ?? undefined,
@@ -206,8 +217,9 @@ export function NewAcpSessionDialog(props: {
       props.onOpenChange(false);
       if (props.onCreated) {
         props.onCreated(detail);
-      } else {
+      } else if (activeProjectId() === origin) {
         openAcpSessionTab(detail.id, detail.title);
+        props.onOpened?.();
       }
       if (text) {
         // The prompt queues through the store like any other send; the session

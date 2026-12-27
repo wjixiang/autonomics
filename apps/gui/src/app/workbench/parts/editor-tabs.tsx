@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { editorDrag, setEditorDrag } from "../editor-drag";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EditorTabIcon } from "./editor-tab-icon";
 import { editorKind } from "../editor-registry";
 import { getEditorTitleOverride, useEditorTitleVersion } from "../editor-tab-api";
 import { useDirtyDocuments } from "../dirty-documents";
@@ -117,7 +118,6 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
         const kind = editorKind(editor.kind);
         if (!kind) return null;
         const active = editor.id === props.group.activeId;
-        const Icon = kind.icon?.(editor);
         const title = getEditorTitleOverride(editor.id) ?? kind.title(editor);
         const longName = getEditorTitleOverride(editor.id) ?? kind.name?.(editor) ?? title;
         const contextScope = editor.kind === "acp-session" && editor.params.sessionId ? `acp:${editor.params.sessionId}` : undefined;
@@ -163,7 +163,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
                 : "text-muted-foreground hover:bg-accent/60",
             )}
           >
-            {kind.renderIcon ? kind.renderIcon(editor) : Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}
+            <EditorTabIcon editor={editor} />
             <span className="min-w-0 truncate">{title}</span>
             {dirty && <span aria-hidden="true" title={t("editorTabs.unsaved")} className="size-1.5 shrink-0 rounded-full bg-current" />}
             <button
@@ -198,11 +198,10 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
             {props.group.editors.map((editor) => {
               const kind = editorKind(editor.kind);
               if (!kind) return null;
-              const Icon = kind.icon?.(editor);
               return <button key={editor.id} type="button" role="menuitem" title={kind.name?.(editor) ?? kind.title(editor)} className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent", editor.id === props.group.activeId && "bg-accent")} onClick={() => {
                 activateEditor(props.groupId, editor.id);
                 if (menuRef.current) menuRef.current.open = false;
-              }}>{kind.renderIcon ? kind.renderIcon(editor) : Icon && <Icon className="size-3.5 shrink-0" />}<span className="truncate">{kind.title(editor)}</span></button>;
+              }}><EditorTabIcon editor={editor} /><span className="truncate">{kind.title(editor)}</span></button>;
             })}
           </div>
         </details>}

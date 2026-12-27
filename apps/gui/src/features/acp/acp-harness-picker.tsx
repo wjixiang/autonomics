@@ -1,3 +1,4 @@
+import { activeProjectId } from "@/app/workbench/workbench-store";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Search } from "lucide-react";
@@ -36,6 +37,7 @@ export async function launchHarnessSession(
   workspace?: AcpWorkspace,
 ): Promise<SessionDetail> {
   try {
+    const origin = activeProjectId();
     const detail = await createAcpSession({
       harness_id: harness.id,
       workspace_id: workspace?.id,
@@ -43,7 +45,7 @@ export async function launchHarnessSession(
       auto_start: true,
     });
     cacheAcpSessionDetail(detail);
-    openAcpSessionTab(detail.id, detail.title);
+    if (activeProjectId() === origin) openAcpSessionTab(detail.id, detail.title);
     return detail;
   } catch (cause) {
     toast.error(cause instanceof Error ? cause.message : String(cause));

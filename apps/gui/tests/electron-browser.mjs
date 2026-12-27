@@ -14,6 +14,9 @@ async function serve(handler) {
 const stateDir = await mkdtemp(join(tmpdir(), "autonomics-electron-test-"));
 const agent = "/root/browser-test";
 const token = "desktop-test-gateway-token";
+const records = [];
+const uploads = [];
+let failUpload = false;
 const gateway = await serve(async (request, response) => {
   const pathname = new URL(request.url, "http://localhost").pathname;
   if (pathname.startsWith("/api/v1/")) {
@@ -25,7 +28,25 @@ const gateway = await serve(async (request, response) => {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       return response.write(": connected\n\n");
     }
-    response.writeHead(200, { "Content-Type": "application/json" });
+    response.setHeader("Content-Type", "application/json");
+    if (pathname === "/api/v1/bib/articles/manual") {
+      const article = JSON.parse(await new Response(request).text());
+      article.id = "saved";
+      records.push(article);
+      return response.end(JSON.stringify({ article }));
+    }
+    if (pathname === "/api/v1/bib/search/v2") {
+      return response.end(JSON.stringify({ hits: [{ article_id: "saved", title: "Saved paper" }] }));
+    }
+    if (pathname === "/api/v1/bib/articles/saved") return response.end('{"fulltext":{"key":"original"}}');
+    if (pathname === "/api/v1/bib/articles/saved/attachments") {
+      if (failUpload) {
+        response.statusCode = 503;
+        return response.end('{"error":"Test upload interrupted"}');
+      }
+      uploads.push(await new Response(request, { headers: request.headers }).formData());
+      return response.end("{}");
+    }
     if (pathname === "/api/v1/state") return response.end(JSON.stringify({
       last_seq: 0, agents: [{ path: agent, agent_id: "browser-test", status: "Idle" }],
       contexts: { [agent]: { id: "main", title: "Main" } }, display_settings: {},
@@ -137,7 +158,7 @@ const fixture = await serve((request, response) => {
     "/pdf-untrusted": '<title>Untrusted extension</title><iframe src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html"></iframe><iframe src="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/00000000-0000-0000-0000-000000000000"></iframe>',
   };
   response.end(pages[request.url]
-    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><p id="passage">Visible fixture text</p><input id="note" aria-label="Shared note"><input id="secret" aria-label="Password" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p><button id="ax-action" aria-label="Semantic action" onclick="this.dataset.clicked = &quot;yes&quot;">Press</button>');
+    ?? '<link rel="icon" href="/favicon.svg"><title>First fixture</title><meta name="citation_pdf_url" content="/sample.pdf"><meta name="citation_doi" content="10.1234/example"><p id="passage">Visible fixture text</p><input id="note" aria-label="Shared note"><input id="secret" aria-label="Password" type="password" value="fixture-credential"><a id="next" href="/second" data-private="fixture-private-attribute">Next</a><a id="blank" href="/third" target="_blank">Third</a><a id="bg" href="/fifth">Fifth</a><p>Find needle, then another needle.</p><button id="ax-action" aria-label="Semantic action" onclick="this.dataset.clicked = &quot;yes&quot;">Press</button>');
 });
 
 function launchDesktop(idleMs = 0) {
@@ -247,6 +268,46 @@ try {
   await firstTab.locator('img[src^="data:image/svg+xml;base64,"]').waitFor();
   await secondTab.waitFor();
   assert.equal(new URL(shell.url()).origin, gateway.origin);
+
+  const library = browserRegion.getByRole("button", { name: "Save to library" });
+  const closeLibrary = browserRegion.getByRole("button", { name: "Close library panel" });
+  await library.click();
+  await browserRegion.getByLabel("Page or resource").selectOption(fixture.origin + "/second");
+  await browserRegion.getByRole("button", { name: "Create record", exact: true }).last().click();
+  await browserRegion.getByText("Saved “Next”").waitFor();
+  assert.equal(records[0].extra_fields.url, fixture.origin + "/second");
+  assert.deepEqual(records[0].identifiers, []);
+  await closeLibrary.click();
+  await library.click();
+  await browserRegion.getByRole("button", { name: "Existing record" }).click();
+  await browserRegion.getByLabel("Select a record").selectOption("saved");
+  await browserRegion.getByRole("combobox", { name: "PDF", exact: true }).selectOption(fixture.origin + "/second");
+  await browserRegion.getByRole("button", { name: "Attach PDF" }).click();
+  const libraryError = shell.locator('[data-sonner-toast][data-type="error"]');
+  await libraryError.getByText(/Invalid PDF/).waitFor();
+  assert.equal(await browserRegion.getByText(/Invalid PDF/).count(), 0);
+  await libraryError.locator("[data-close-button]").click();
+  assert.equal(uploads.length, 0);
+  await browserRegion.getByRole("combobox", { name: "PDF", exact: true }).selectOption(fixture.origin + "/sample.pdf");
+  await browserRegion.getByRole("button", { name: "Attach PDF" }).click();
+  await browserRegion.getByText("PDF attached to “Saved paper”").waitFor();
+  assert.equal(uploads[0].get("preferred"), "false");
+  assert.deepEqual(Buffer.from(await uploads[0].get("file").arrayBuffer()), samplePdf);
+  await closeLibrary.click();
+
+  await library.click();
+  await browserRegion.getByRole("combobox", { name: "PDF", exact: true }).selectOption(fixture.origin + "/sample.pdf");
+  failUpload = true;
+  await browserRegion.getByRole("button", { name: "Create record with PDF" }).click();
+  await libraryError.getByText(/Test upload interrupted/).waitFor();
+  await libraryError.locator("[data-close-button]").click();
+  assert.equal(records[1].extra_fields.url, fixture.origin + "/");
+  assert.deepEqual(records[1].identifiers, [{ kind: "doi", value: "10.1234/example" }]);
+  failUpload = false;
+  await browserRegion.getByRole("button", { name: "Attach PDF" }).click();
+  await browserRegion.getByText("PDF attached to “First fixture”").waitFor();
+  assert.equal(records.length, 2);
+  await closeLibrary.click();
 
   const locationField = browserRegion.getByRole("textbox", { name: "Address" });
   const fixtureHost = new URL(fixture.origin).host;
@@ -1043,6 +1104,12 @@ try {
   const directPdf = await waitForPdfViewer();
   assert.equal(directPdf.docTitle, "sample.pdf");
 
+  await foregroundBrowser.getByRole("button", { name: "Save to library" }).click();
+  await foregroundBrowser.getByRole("button", { name: "Create record with PDF" }).click();
+  await foregroundBrowser.getByText(/PDF attached to/).waitFor();
+  assert.deepEqual(Buffer.from(await uploads.at(-1).get("file").arrayBuffer()), samplePdf);
+  await foregroundBrowser.getByRole("button", { name: "Close library panel" }).click();
+
   // Trigger the PDF viewer's Save button and verify the download completes without a manual gesture flag.
   await app.evaluate(({ BrowserWindow }, directory) => {
     const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
@@ -1089,6 +1156,12 @@ try {
     return page.mainFrame.framesInSubtree.map(frame => frame.url);
   });
   assert.ok(!untrustedFrames.some(url => url.startsWith("chrome-extension://")), JSON.stringify(untrustedFrames));
+
+  // An older desktop main process can lack the handler after a renderer update.
+  await app.evaluate(({ ipcMain }) => ipcMain.removeHandler("browser:library"));
+  await foregroundBrowser.getByRole("button", { name: "Save to library" }).click();
+  await foregroundBrowser.page().locator("[data-sonner-toast]").getByText(/restart the desktop app/).waitFor();
+  assert.equal(await foregroundBrowser.getByRole("button", { name: "Close library panel" }).count(), 0);
 
   console.log("Electron browser: find in page, hard reload, zoom, multi-tab opening, text selection, element picker and selection assistant, desktop authentication, shared reads, accessibility snapshots and element references, agent isolation, revocation, profile isolation and restart, download completion and cancellation, viewport simulation, idle recovery and PDF viewing");
 } finally {

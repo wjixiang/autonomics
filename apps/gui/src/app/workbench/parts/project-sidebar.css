@@ -1,0 +1,21 @@
+/* Keep the harness centered in the icon column. Extra status indicators
+   sit at the end of the row so they never shift the icon or title. */
+.project-open-tab [data-acp-tab-icon] {
+  position: static;
+}
+
+.project-open-tab [data-acp-tab-spinner] {
+  inset: 50% auto auto 0.5rem;
+  translate: 0 -50%;
+}
+
+.project-open-tab:has([data-acp-tab-alert], [data-acp-tab-unread]) {
+  padding-right: 2rem;
+}
+
+.project-open-tab :is([data-acp-tab-alert], [data-acp-tab-unread]) {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  translate: 0 -50%;
+}

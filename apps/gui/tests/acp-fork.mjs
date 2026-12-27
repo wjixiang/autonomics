@@ -188,6 +188,9 @@ try {
   });
   await page.route('**/api/v1/events', () => new Promise(() => {}));
 
+  await page.addInitScript(() => localStorage.setItem('autonomics.projects.v1', JSON.stringify({
+    active: 'study', projects: [{ id: 'study', name: 'Study', workspaceIds: ['ws-1'] }],
+  })));
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   await page.locator('main[data-workbench]').waitFor();
 
@@ -195,7 +198,7 @@ try {
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   // The Workspaces tab opens first; the sessions are in their own tab.
   await page.locator('[data-acp-sidebar-tab="list"]').click();
-  await page.getByRole('listitem', { name: /Alpha/ }).first().click();
+  await page.getByRole('button', { name: /Alpha/ }).and(page.locator('[data-acp-session-row]:not([data-project-sidebar] *)')).click();
 
   const parentPane = page.locator('[data-acp-session="s1"]');
   await parentPane.getByText('First reply', { exact: true }).waitFor();
@@ -217,6 +220,7 @@ try {
   // The forked chat opens in a tab of its own with only the copied turn and a divider to the source.
   const childPane = page.locator('[data-acp-session="s2"]');
   await childPane.waitFor();
+  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
   await childPane.getByText('Question', { exact: true }).waitFor();
   await childPane.getByText('First reply', { exact: true }).waitFor();
   assert.equal(await childPane.getByText('Second reply', { exact: true }).count(), 0, 'later turn is not copied');
@@ -232,7 +236,7 @@ try {
     await railAgain.getByRole('button', { name: 'External ACP', exact: true }).click();
   }
   await visibleTab('workspaces').click();
-  const tree = page.locator('[data-testid="acp-workspace-tree"]:visible');
+  const tree = page.locator('[data-testid="acp-workspace-tree"]:not([data-project-sidebar] *):visible');
   await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s1"]').waitFor();
   await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').waitFor();
 
@@ -240,6 +244,7 @@ try {
   if (!(await childPane.isVisible())) {
     await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').click();
     await childPane.waitFor();
+  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
   }
   await divider.getByRole('button').click();
   await page.locator('[data-acp-session="s1"]:visible').waitFor();

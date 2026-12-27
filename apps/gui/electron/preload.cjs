@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
     ipcRenderer.on("browser:open-find", receive);
     return () => ipcRenderer.removeListener("browser:open-find", receive);
   },
+  library: (tabId, url, pdfUrl) => ipcRenderer.invoke("browser:library", tabId, url, pdfUrl),
   snapshot: (tabId, pickElement) => ipcRenderer.invoke("browser:snapshot", tabId, pickElement),
   onOpen: (listener) => {
     const receive = (_event, request) => listener(request);

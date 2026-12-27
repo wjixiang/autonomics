@@ -23,6 +23,7 @@ export type PdfReaderOptions = {
   onSelectionCapture?: ReaderWorkspaceOptions["onSelectionCapture"];
   onCollectMarkup?: ReaderWorkspaceOptions["onCollectMarkup"];
   onReference?: ReaderWorkspaceOptions["onReference"];
+  onFormat?: (format: "pdf" | "txt") => void;
   onClosed?: () => void;
 };
 
@@ -31,7 +32,9 @@ export async function openPdfReader(options: PdfReaderOptions): Promise<PdfReade
   // The stored format can be unknown until we receive the attachment.
   const raw = await fetchBibFulltextRaw(options.articleId, options.attachmentKey, options.expectedHash);
   if (!isReaderSession(token)) throw new DOMException("Reader opening superseded", "AbortError");
-  if (!/pdf/i.test(raw.contentType)) {
+  const isPdf = /pdf/i.test(raw.contentType);
+  options.onFormat?.(isPdf ? "pdf" : "txt");
+  if (!isPdf) {
     return openTxtReader({ ...options, bytes: raw, sessionToken: token });
   }
   const { openPdfDocument } = await import("./pdf-reader");

@@ -6,6 +6,7 @@
 
 import { useTranslation } from "react-i18next";
 import {
+  PanelLeft,
   BookOpen,
   Compass,
   Database,
@@ -30,7 +31,7 @@ import { useAcpPendingPermissionCount, useAcpUnreadCompletionCount } from "@/fea
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
 import { openBibliographyEditor } from "../static-commands";
-import { openBrowserTab, openEditor } from "../workbench-store";
+import { openBrowserTab, openEditor, toggleProjectSidebar, useProjectIndex } from "../workbench-store";
 
 function RailButton(props: {
   label: string;
@@ -70,6 +71,7 @@ export function ActivityBar(props: {
   onLogout: () => void;
 }) {
   const { t } = useTranslation("workbench");
+  const { collapsed, projects, active } = useProjectIndex();
   const { mode } = useTheme();
   const theme =
     mode === "light"
@@ -106,6 +108,11 @@ export function ActivityBar(props: {
       )}
     >
       <div className={cn("flex items-center gap-0.5", !props.mobile && "flex-col")}>
+        {!props.mobile && (
+          <RailButton mobile={false} label={t("projects.toggle")} icon={PanelLeft}
+            title={projects.find(p => p.id === active)?.name ?? t("projects.global")}
+            active={!collapsed} onClick={toggleProjectSidebar} />
+        )}
         <RailButton
           mobile={props.mobile}
           label={t("views.bibliography")}

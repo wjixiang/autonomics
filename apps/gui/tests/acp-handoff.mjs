@@ -57,7 +57,7 @@ try {
     { seq: 6, session_id: 's1', turn_id: 't2', kind: 'turn_end', payload: { stop_reason: 'end_turn' }, created_at: now },
   ];
   const summary = {
-    id: 's1', harness_id: alpha.id, harness_name: alpha.name, title: 'Handoff chat',
+    id: 's1', workspace_id: 'ws-1', harness_id: alpha.id, harness_name: alpha.name, title: 'Handoff chat',
     cwd: '/tmp/handoff-study', additional_dirs: [], external_session_id: 'ext-alpha',
     permission_mode: 'ask', attach_mcp: false, mcp_access: 'read_only', mcp_attached: false,
     status: 'idle', live: false, pending_permissions_count: 0, last_error: null,
@@ -130,13 +130,16 @@ try {
   });
   await page.route('**/api/v1/events', () => new Promise(() => {}));
 
+  await page.addInitScript(() => localStorage.setItem('autonomics.projects.v1', JSON.stringify({
+    active: 'study', projects: [{ id: 'study', name: 'Study', workspaceIds: ['ws-1'] }],
+  })));
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   await page.locator('main[data-workbench]').waitFor();
 
   const rail = page.locator('nav').first();
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   await page.locator('[data-acp-sidebar-tab="list"]').click();
-  await page.getByRole('listitem', { name: /Handoff chat/ }).first().click();
+  await page.getByRole('button', { name: /Handoff chat/ }).and(page.locator('[data-acp-session-row]:not([data-project-sidebar] *)')).click();
 
   const pane = page.locator('[data-acp-session="s1"]');
   await pane.getByText('Here is the plan', { exact: true }).waitFor();
@@ -184,6 +187,7 @@ try {
   // The new chat opens on Beta with the transcript through that response; the source stays.
   const handedPane = page.locator('[data-acp-session="handed-1"]');
   await handedPane.waitFor();
+  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
   await handedPane.getByText('Here is the plan', { exact: true }).waitFor();
   assert.equal(await handedPane.getByText('What about validation?', { exact: true }).count(), 0, 'later turn is not carried');
   await handedPane.locator('[data-forked-from="s1"]').waitFor();

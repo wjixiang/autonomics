@@ -36,10 +36,9 @@ use crate::cli::{ServeAction, ServeArgs};
 /// not re-spawn another launcher.
 const DAEMON_CHILD_ENV: &str = "AUTONOMICS_DAEMON_CHILD";
 
-/// How long the launcher waits for the detached daemon to become ready
-/// before giving up. Cold starts are dominated by `SharedInfra`
-/// (embedding model etc.) and can take tens of seconds.
-const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(90);
+/// Allow time for bibliography and wiki migrations before the daemon
+/// can answer probes. Large libraries can take over 90 seconds to open.
+const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
     // The daemon child (re-exec'd below) runs the real daemon in this

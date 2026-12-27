@@ -369,7 +369,7 @@ function notifyAcpTurnCompleted(
   const action = isActive
     ? undefined
     : toastCardAction(i18next.t("acp:session.taskCompletedAction"), () =>
-        openAcpSessionTab(sessionId, title),
+        openAcpSessionTab(sessionId, title, { fromActivity: true }),
       );
   const toastId = `${failed ? "failed" : "completed"}-${sessionId}`;
 
@@ -862,7 +862,7 @@ export type SkillBrowserTarget = {
 };
 
 type AcpOpeners = {
-  openSession: (sessionId: string, title?: string) => void;
+  openSession: (sessionId: string, title?: string, activityWorkspaceId?: string) => void;
   openWorkspace?: (workspaceId: string) => void;
   openHarnesses: () => void;
   openSkill?: (target?: SkillBrowserTarget) => void;
@@ -878,9 +878,12 @@ export function registerAcpOpeners(impl: AcpOpeners): void {
   openers = impl;
 }
 
-export function openAcpSessionTab(sessionId: string, title?: string): void {
+export function openAcpSessionTab(sessionId: string, title?: string, options?: { fromActivity?: boolean }): void {
   markAcpSessionRead(sessionId);
-  openers?.openSession(sessionId, title);
+  const source = options?.fromActivity
+    ? state.sessions.find(session => session.id === sessionId) ?? state.details[sessionId]
+    : undefined;
+  openers?.openSession(sessionId, title, source?.workspace_id ?? undefined);
 }
 
 /** Open (or focus) the ACP workspace tab on one workspace's inspector. */

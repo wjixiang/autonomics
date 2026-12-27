@@ -157,11 +157,13 @@ try {
 
   const tab = page.locator('[role="tab"]').filter({ hasText: 'Analysis Run' });
   const tabIcon = tab.locator('[data-acp-tab-icon="sess-tab-status"]');
+  const sidebarIcon = page.locator('[data-project-sidebar] [data-acp-tab-icon="sess-tab-status"]');
   const spinner = tabIcon.locator('[data-acp-tab-spinner]');
   const approval = tab.locator('[data-acp-tab-attention="approval"]');
   const question = tab.locator('[data-acp-tab-attention="question"]');
 
   await tabIcon.waitFor({ state: 'visible' });
+  await sidebarIcon.waitFor({ state: 'visible' });
   await page.waitForTimeout(200);
   assert.notEqual(pushFrame, null, 'SSE connection must be established');
 
@@ -169,10 +171,24 @@ try {
   assert.equal(await tabIcon.getAttribute('data-acp-working'), 'false');
   assert.equal(await spinner.count(), 0);
 
+  assert.equal(await sidebarIcon.locator('svg path').first().getAttribute('d'), await tabIcon.locator('svg path').first().getAttribute('d'), 'same harness icon in both locations');
+
+  async function checkSidebarAlignment() {
+    const rows = await page.locator('.project-open-tab').evaluateAll(items => items.map(item => {
+      const icon = item.querySelector('[data-acp-tab-icon] > span[aria-hidden], :scope > span > svg').getBoundingClientRect();
+      return [icon.x + icon.width / 2, item.lastElementChild.getBoundingClientRect().x];
+    }));
+    assert.ok(rows.length >= 2);
+    for (const row of rows) assert.deepEqual(row, rows[0]);
+  }
+  await checkSidebarAlignment();
+
   // 2. Starting -> spinning animation active.
   sendAcp({ kind: 'session_updated', session: { ...sessionSummary, status: 'starting', updated_at: 1700000010 } });
   await spinner.waitFor({ state: 'visible' });
   assert.equal(await tabIcon.getAttribute('data-acp-working'), 'true');
+  await sidebarIcon.locator('[data-acp-tab-spinner]').waitFor({ state: 'visible' });
+  await checkSidebarAlignment();
   const animationName = await spinner.evaluate((el) => getComputedStyle(el).animationName);
   assert.notEqual(animationName, 'none', 'spinner must have an active CSS rotation animation');
 
@@ -187,7 +203,11 @@ try {
   await approval.waitFor({ state: 'visible' });
   await spinner.waitFor({ state: 'detached' });
   assert.equal(await approval.getAttribute('title'), 'Needs approval');
+  assert.equal(await sidebarIcon.getAttribute('data-acp-tab-attention'), 'approval');
+  assert.equal(await sidebarIcon.getAttribute('data-acp-working'), 'false');
   assert.equal(await tabIcon.getAttribute('data-acp-working'), 'false');
+
+  await checkSidebarAlignment();
 
   // 5. Resumed running -> spins again.
   sendAcp({ kind: 'session_updated', session: { ...sessionSummary, status: 'running', pending_permissions_count: 0, updated_at: 1700000013 } });
@@ -227,6 +247,7 @@ try {
     },
   });
   await question.waitFor({ state: 'visible' });
+  assert.equal(await sidebarIcon.getAttribute('data-acp-tab-attention'), 'question');
   assert.equal(await question.getAttribute('title'), 'Waiting for your answer');
   assert.equal(await spinner.count(), 0);
   assert.equal(await tab.getAttribute('aria-selected'), 'false');
@@ -238,7 +259,7 @@ try {
   await spinner.waitFor({ state: 'detached' });
   const bgViewBtn = page.locator('[data-sonner-toast]').getByRole('button', { name: 'View' }).last();
   await bgViewBtn.waitFor({ state: 'visible' });
-  await bgViewBtn.click();
+  await bgViewBtn.press('Enter');
   assert.equal(await tab.getAttribute('aria-selected'), 'true', 'clicking toast View must activate the ACP tab');
 
   // 8. Queued turn drains without premature toast; final turn triggers toast.

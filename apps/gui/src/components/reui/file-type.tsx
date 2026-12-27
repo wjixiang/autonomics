@@ -92,6 +92,8 @@ const CATEGORY_NAMES: Record<FileTypeCategory, string> = {
 const FILE_TYPE_EXTENSIONS = {
   // Documents
   pdf: { category: "document", color: "text-orange-600" },
+  tex: { category: "document", color: "text-teal-600" },
+  bib: { category: "document", color: "text-violet-600" },
   doc: { category: "document", color: "text-blue-600" },
   docx: { category: "document", color: "text-blue-600" },
   odt: { category: "document", color: "text-blue-600" },

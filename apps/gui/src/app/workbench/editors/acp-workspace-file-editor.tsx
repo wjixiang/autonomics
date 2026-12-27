@@ -1,3 +1,4 @@
+import { FileType, getFileType } from "@/components/reui/file-type";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { File } from "lucide-react";
 import i18next from "i18next";
@@ -7,7 +8,7 @@ import { setEditorSelection, sourceRange } from "@/features/context";
 import { resolveEditorTitle } from "../editor-tab-api";
 import { classifyAttachment, type PdfReaderHandle } from "@/features/reader";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
-import { closeEditor, editorKey, getGroup, openEditor, patchEditorParams, useWorkbenchState } from "../workbench-store";
+import { closeEditor, resourceEditorId, getGroup, openEditor, patchEditorParams, useWorkbenchState } from "../workbench-store";
 
 const KIND = "acp-workspace-file";
 const closeStates = new Map<string, { dirty: boolean; saving: boolean }>();
@@ -54,6 +55,7 @@ export function registerAcpWorkspaceFileEditorKind(): void {
     title: ({ params }) => String(params.path).split("/").pop() ?? String(params.path),
     name: ({ params }) => String(params.path),
     icon: () => File,
+    renderIcon: editor => <FileType type={getFileType(String(editor.params.path ?? ""))} size="mini" aria-hidden />,
     body: WorkspaceFileBody,
     mount: "keep-alive",
     hideMode: "visibility",
@@ -65,7 +67,7 @@ export function registerAcpWorkspaceFileEditorKind(): void {
 
   registerAcpWorkspaceFileOpener(({ workspaceId, path, writable, position }, sourceEditorId) => {
     const params = { workspaceId, path };
-    const hasDraft = closeStates.has(`${KIND}:${editorKey(params)}`);
+    const hasDraft = closeStates.has(resourceEditorId(KIND, params));
     const id = openEditor({ kind: KIND, params, besideEditorId: hasDraft ? undefined : sourceEditorId });
     patchEditorParams(id, { writable, position });
   });

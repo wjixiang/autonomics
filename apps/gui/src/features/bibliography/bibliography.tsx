@@ -51,6 +51,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { watchLibraryChanges } from "./library-changes";
 import { downloadBibAttachment, gatewayRequest, pickUploadFiles, saveTextFile, uploadBibAttachment, watchBibCollections } from "@/gateway";
 import { appAlert } from "@/app/app-alert-dialog";
 import { AttachmentViewer, hasAttachmentOpener, openAttachmentViewer, type AttachmentViewerSpec } from "@/features/reader/attachment-viewer";
@@ -1152,6 +1153,15 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
       [articleId]: patch(current[articleId] ?? emptyAttachmentSummary),
     }));
   };
+
+  useEffect(() => watchLibraryChanges((id, attachedPdf) => {
+    if (attachedPdf) {
+      patchSummary(id, summary => ({ ...summary, pdf: true, file: true, count: summary.count + 1 }));
+      if (selectionRef.current === id && !detailLoading) void refreshArticleDetail(id);
+    }
+    invalidateMetadata();
+    void loadLibrary(query, { keepSummaries: attachedPdf ? [id] : undefined });
+  }), [detailLoading, invalidateMetadata, loadLibrary, query, refreshArticleDetail]);
 
   const uploadFilesToArticle = async (article: BibArticle, files: Array<File | string>) => {
     if (!files.length) return;

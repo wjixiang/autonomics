@@ -1,3 +1,4 @@
+import { activeProjectId } from "@/app/workbench/workbench-store";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -202,6 +203,7 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
           toast.error(t("mcp.noEnabledHarness"));
           return;
         }
+        const origin = activeProjectId();
         const started = await startAcpMcpInstall({
           prompt,
           harness_id: selectedInstallHarnessId,
@@ -210,7 +212,7 @@ export function AcpMcpPanel({ embedded = false }: { embedded?: boolean } = {}) {
           shared_process: installSharedProcess,
         });
         cacheAcpSessionDetail(started.session);
-        openAcpSessionTab(started.session.id, started.session.title);
+        if (activeProjectId() === origin) openAcpSessionTab(started.session.id, started.session.title);
         toast.success(t("mcp.acpInstallStarted"));
         resetAddForm();
         setShowAdd(false);

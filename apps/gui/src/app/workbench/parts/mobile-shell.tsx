@@ -1,3 +1,4 @@
+import { ProjectSidebar } from "./project-sidebar";
 /** Phone navigation. The keyboard takes the place of the bottom bar while editing. */
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -368,6 +369,7 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
           <SheetHeader className="px-4 pb-3">
             <SheetTitle>{t("mobile.workspaces")}</SheetTitle>
           </SheetHeader>
+          <ProjectSidebar onSelect={() => props.onOpenChange(false)} />
           <div className="grid grid-cols-3 gap-2 px-4">
             <MoreTile label={t("bibViews.library")} icon={Library} active={destination === "library"} onClick={() => go(() => openBibliographyEditor("library"))} />
             <MoreTile label={t("views.wiki")} icon={BookOpen} active={destination === "wiki"} onClick={() => go(() => openEditor({ kind: "wiki" }))} />

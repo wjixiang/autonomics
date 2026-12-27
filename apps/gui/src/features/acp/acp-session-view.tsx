@@ -1,3 +1,4 @@
+import { activeProjectId } from "@/app/workbench/workbench-store";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, LoaderCircle, MessageCircleQuestion, ShieldAlert, Sparkles } from "lucide-react";
@@ -336,12 +337,13 @@ export function AcpSessionBody({
       forkingRef.current = true;
       setForking(true);
       try {
+        const origin = activeProjectId();
         const forked = await forkAcpSession(detail.id, {
           ...(through?.seq !== undefined ? { through_seq: through.seq } : {}),
           ...(through?.turnId ? { through_turn_id: through.turnId } : {}),
         });
         cacheAcpSessionDetail(forked);
-        openAcpSessionTab(forked.id, forked.title);
+        if (origin === activeProjectId()) openAcpSessionTab(forked.id, forked.title);
       } catch (cause) {
         toast.error(cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -357,9 +359,10 @@ export function AcpSessionBody({
   const runHandoff = useCallback(
     async (harnessId: string, point: HandOffPoint) => {
       try {
+        const origin = activeProjectId();
         const handed = await handoffAcpSession(detail.id, harnessId, point);
         cacheAcpSessionDetail(handed);
-        openAcpSessionTab(handed.id, handed.title);
+        if (origin === activeProjectId()) openAcpSessionTab(handed.id, handed.title);
       } catch (cause) {
         reportAcpSessionError(detail.id, cause);
       }
@@ -1337,7 +1340,7 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
         </svg>
       )}
       {iconNode}
-      {attention && <AttentionIcon className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
+      {attention && <AttentionIcon data-acp-tab-alert="" className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
       {!attention && !working && unread && (
         <span
           aria-hidden="true"

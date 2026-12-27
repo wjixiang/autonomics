@@ -10,6 +10,7 @@ const { spawn } = require("node:child_process");
 const { applyBrowserViewport, viewportDimensions } = require("./browser-viewport.cjs");
 const { canDiscardBrowserDocument } = require("./browser-memory-saver.cjs");
 const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
+const { inspectLibraryPage, downloadPdf } = require("./browser-library.cjs");
 const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { openWorkspaceApp, workspaceApps } = require("./workspace-apps.cjs");
 const { startAgentBrowser } = require("./agent-browser/index.cjs");
@@ -803,6 +804,19 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle("browser:library", async (event, tabId, url, pdfUrl) => {
+    if (!fromWorkbench(event)) throw new Error("Unknown browser library sender");
+    const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
+    const current = () => tab && tabs.get(tabId) === tab && tab.active && !tab.page.isDestroyed()
+      && !tab.page.isLoadingMainFrame() && tab.page.getURL() === url && allowedPage(url);
+    if (!current()) throw new Error("Page unavailable");
+    const metadata = await inspectLibraryPage(tab.page, allowedPage);
+    if (!current()) throw new Error("Page changed");
+    if (pdfUrl === undefined) return metadata;
+    if (pdfUrl !== url && !metadata.links.some(link => link.url === pdfUrl)) throw new Error("Link unavailable");
+    return downloadPdf(tab.page.session, pdfUrl, allowedPage);
+  });
+
   ipcMain.handle("browser:snapshot", async (event, tabId, pickElement) => {
     if (!fromWorkbench(event)) throw new Error("Unknown browser snapshot sender");
     const tab = validTabId(tabId) ? tabs.get(tabId) : undefined;
@@ -1163,6 +1177,7 @@ app.whenReady().then(async () => {
     ipcMain.removeAllListeners("browser:bounds");
     ipcMain.removeAllListeners("browser:theme");
     ipcMain.removeHandler("browser:command");
+    ipcMain.removeHandler("browser:library");
     ipcMain.removeHandler("browser:snapshot");
     ipcMain.removeHandler("browser:profiles");
     ipcMain.removeHandler("browser:downloads");

@@ -29,10 +29,10 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-// Large journal PDFs (scanned back-catalog, theses) routinely exceed
-// 50 MiB; 256 MiB leaves headroom while still bounding handler memory
-// (the file is buffered in full before streaming to VFS).
-const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+const DEFAULT_BODY_BYTES: usize = 256 * 1024 * 1024;
+const MAX_UPLOAD_BYTES: usize = 1024 * 1024 * 1024;
+// Leave room for multipart boundaries, headers and metadata at the file limit.
+const MAX_MULTIPART_BYTES: usize = MAX_UPLOAD_BYTES + 64 * 1024;
 const DEFAULT_FULLTEXT_CHARS: usize = 100_000;
 const MAX_FULLTEXT_CHARS: usize = 500_000;
 
@@ -113,7 +113,9 @@ pub fn router(shared: BibShared) -> Router {
         )
         .route(
             "/articles/{id}/attachments",
-            get(list_attachments).post(upload_attachment),
+            post(upload_attachment)
+                .layer(DefaultBodyLimit::max(MAX_MULTIPART_BYTES))
+                .get(list_attachments),
         )
         .route(
             "/articles/{id}/migration-uploads/{key}",
@@ -147,8 +149,9 @@ pub fn router(shared: BibShared) -> Router {
         )
         .route(
             "/articles/{id}/fulltext",
-            get(get_fulltext)
-                .post(upload_fulltext)
+            post(upload_fulltext)
+                .layer(DefaultBodyLimit::max(MAX_MULTIPART_BYTES))
+                .get(get_fulltext)
                 .delete(delete_fulltext),
         )
         .route(
@@ -241,7 +244,7 @@ pub fn router(shared: BibShared) -> Router {
             crate::bib_transfer::fence_migration_requests,
         ))
         .with_state(shared)
-        .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
+        .layer(DefaultBodyLimit::max(DEFAULT_BODY_BYTES))
 }
 
 #[utoipa::path(method(get), path = "/api/v1/bib/health", tag = "bibliography",
@@ -258,6 +261,26 @@ async fn health(State(shared): State<Arc<BibShared>>) -> ApiResult {
     })))
 }
 
+fn validate_upload_size(size: usize) -> Result<(), (StatusCode, Json<ApiError>)> {
+    if size > MAX_UPLOAD_BYTES {
+        return Err(error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "file exceeds 1 GiB limit",
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn upload_accepts_one_gibibyte_and_rejects_one_byte_more() {
+    let gib = 1 << 30;
+    assert!(validate_upload_size(gib).is_ok());
+    assert!(matches!(
+        validate_upload_size(gib + 1),
+        Err((StatusCode::PAYLOAD_TOO_LARGE, _))
+    ));
+}
+
 /// Multipart read failures carry a generic "Error parsing
 /// `multipart/form-data` request" message that hides the real cause —
 /// most often the router-level body limit cutting the stream mid-field.
@@ -271,7 +294,7 @@ fn multipart_rejection(
     if status == StatusCode::PAYLOAD_TOO_LARGE {
         error(
             status,
-            format!("upload exceeds {} byte limit", MAX_UPLOAD_BYTES),
+            format!("multipart body exceeds {MAX_MULTIPART_BYTES} byte limit"),
         )
     } else {
         error(status, multipart_error.to_string())
@@ -2010,7 +2033,7 @@ struct AttachmentUpload {
     summary = "Upload attachment",
     params(("id" = String, Path, description = "id")),
     request_body(content = crate::bib_openapi::AttachmentUpload, content_type = "multipart/form-data"),
-    responses((status = 201, description = "Upload attachment", body = crate::bib_openapi::AttachmentResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict"), (status = 413, description = "Upload exceeds the 256 MiB request body limit")),
+    responses((status = 201, description = "Upload attachment", body = crate::bib_openapi::AttachmentResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict"), (status = 413, description = "Upload exceeds the 1 GiB file limit or multipart body limit")),
 )]
 async fn upload_attachment(
     State(shared): State<Arc<BibShared>>,
@@ -2034,12 +2057,7 @@ async fn upload_attachment(
                     .or_else(|| field.content_type().map(str::to_owned));
                 upload.content_type = field.content_type().map(str::to_owned);
                 let bytes = field.bytes().await.map_err(multipart_rejection)?;
-                if bytes.len() > MAX_UPLOAD_BYTES {
-                    return Err(error(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        format!("upload exceeds {} byte limit", MAX_UPLOAD_BYTES),
-                    ));
-                }
+                validate_upload_size(bytes.len())?;
                 upload.content = Some(bytes);
             }
             Some("title") => {
@@ -2709,7 +2727,7 @@ async fn reextract_attachment_fulltext(
     summary = "Upload fulltext",
     params(("id" = String, Path, description = "id")),
     request_body(content = crate::bib_openapi::FulltextUpload, content_type = "multipart/form-data"),
-    responses((status = 200, description = "Upload fulltext", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict"), (status = 413, description = "Upload exceeds the 256 MiB request body limit")),
+    responses((status = 200, description = "Upload fulltext", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict"), (status = 413, description = "Upload exceeds the 1 GiB file limit or multipart body limit")),
 )]
 async fn upload_fulltext(
     State(shared): State<Arc<BibShared>>,
@@ -2733,15 +2751,8 @@ async fn upload_fulltext(
             .file_name()
             .map(str::to_owned)
             .or_else(|| field.content_type().map(str::to_owned));
-        let bytes = field.bytes().await.map_err(|multipart_error| {
-            error(StatusCode::BAD_REQUEST, multipart_error.to_string())
-        })?;
-        if bytes.len() > MAX_UPLOAD_BYTES {
-            return Err(error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                format!("upload exceeds {} byte limit", MAX_UPLOAD_BYTES),
-            ));
-        }
+        let bytes = field.bytes().await.map_err(multipart_rejection)?;
+        validate_upload_size(bytes.len())?;
         content = Some(bytes);
         break;
     }

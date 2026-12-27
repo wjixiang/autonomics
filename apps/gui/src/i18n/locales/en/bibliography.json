@@ -796,7 +796,7 @@
     "jsonExport": "Zotero JSON export",
     "exportFolder": "Export folder (optional)",
     "exportFolderAria": "Zotero export folder",
-    "exportFolderHint": "{{count}} selected files. Choose the export root containing the paths referenced in the JSON. Files over the 255 MiB upload limit are skipped.",
+    "exportFolderHint": "{{count}} selected files. Choose the export root containing the paths referenced in the JSON. Files over the 1 GiB upload limit are skipped.",
     "readingPreview": "Reading migration preview…",
     "previewCounts": "{{records}} records ({{existing}} already stored), {{collections}} collections, {{notes}} notes.",
     "matchedFiles": "{{matched}} of {{total}} referenced attachment files matched.",
@@ -833,7 +833,7 @@
     "restoringNotes": "Restoring notes and files: {{current}} / {{total}}",
     "noteDiffers": "Note {{key}} differs from the existing imported note; existing content was preserved.",
     "attachmentMissing": "Attachment {{name}}: file not supplied or path is unsafe; skipped.",
-    "attachmentTooLarge": "Attachment {{name}} exceeds the 255 MiB upload limit; skipped."
+    "attachmentTooLarge": "Attachment {{name}} exceeds the 1 GiB upload limit; skipped."
   },
   "importIdentifier": {
     "empty": "Enter a DOI, PMID, PMCID, arXiv ID, or OpenAlex ID.",

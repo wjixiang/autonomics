@@ -78,7 +78,9 @@ import {
   allGroups,
   browserTabId,
   closeEditor,
-  editorKey,
+  focusWorkspaceProject,
+  loadedEditors,
+  resourceEditorId,
   getWorkbenchState,
   openBrowserTab,
   openConfigEditor,
@@ -636,8 +638,7 @@ export function registerWorkbenchEditorKinds(): void {
       const id = state.stack[state.cursor]?.entryId ?? String(editor.params.entryId ?? "");
       const model = findWikiDocument(id);
       if (!model) return false;
-      const otherViews = allGroups(getWorkbenchState().groups)
-        .flatMap(([, group]) => group.editors)
+      const otherViews = loadedEditors()
         .some((item) => {
           if (item.id === editor.id || item.kind !== "wiki-entry") return false;
           const other = item.state as WikiEntryEditorState | null;
@@ -723,7 +724,8 @@ export function registerWorkbenchEditorKinds(): void {
   // Independent external ACP harnesses & sessions
   let acpWorkspaceFocusSeq = 0;
   registerAcpOpeners({
-    openSession: (sessionId, title) => {
+    openSession: (sessionId, title, activityWorkspaceId) => {
+      if (activityWorkspaceId) focusWorkspaceProject(activityWorkspaceId);
       openEditor({
         kind: "acp-session",
         params: { sessionId },
@@ -753,17 +755,17 @@ export function registerWorkbenchEditorKinds(): void {
       openConfigEditor("acp-usage");
     },
     closeSession: (sessionId) => {
-      closeEditor(`acp-session:${editorKey({ sessionId })}`);
+      closeEditor(resourceEditorId("acp-session", { sessionId }));
     },
     isSessionActive: (sessionId) => {
-      const id = `acp-session:${editorKey({ sessionId })}`;
+      const id = resourceEditorId("acp-session", { sessionId });
       const { groups } = getWorkbenchState();
       return allGroups(groups).some(
         ([groupId, group]) => groupId === groups.active && group.activeId === id,
       );
     },
     isSessionOpen: (sessionId) => {
-      const id = `acp-session:${editorKey({ sessionId })}`;
+      const id = resourceEditorId("acp-session", { sessionId });
       return allGroups(getWorkbenchState().groups).some(([, group]) =>
         group.editors.some((editor) => editor.id === id),
       );

@@ -1,14 +1,6 @@
-/**
- * Workbench layout store: editor groups and tabs. Every
- * workspace (agent chat, wiki, bibliography, ACP, config) is an editor
- * tab and independently manages its own sidebar on demand.
- *
- * Module-level external store in the theme.ts pattern: plain state, a
- * listener set, a referentially-stable snapshot consumed through
- * `useSyncExternalStore`. Layout persists to a single localStorage key
- * (`autonomics.workbench.v2`).
- */
-
+/** Project-local layouts share a registry of editor kinds. The global
+ * workbench keeps its original storage key and editor IDs across upgrades. */
+import { GLOBAL_PROJECT, readProjectIndex, saveProjectIndex, type Project, type ProjectIndex } from "./project-index";
 import { useSyncExternalStore } from "react";
 import { editorKind } from "./editor-registry";
 import { layoutGroups, removeLayoutGroup, resizeLayout, rightLayoutGroup, splitLayout, validLayout, type DropDirection, type EditorLayout } from "./editor-layout";
@@ -187,10 +179,14 @@ function reviveState(raw: unknown): WorkbenchState | null {
   return state;
 }
 
-function loadState(): WorkbenchState {
+function storageKey(projectId: string) {
+  return projectId === GLOBAL_PROJECT ? STORAGE_KEY : `${STORAGE_KEY}.${projectId}`;
+}
+
+function loadState(projectId: string): WorkbenchState {
   let loaded: WorkbenchState | null = null;
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = localStorage.getItem(storageKey(projectId));
     if (stored) {
       loaded = reviveState(JSON.parse(stored));
     }
@@ -200,7 +196,7 @@ function loadState(): WorkbenchState {
   let state = loaded ?? defaultState();
   // The legacy wiki tab strip folds in whenever it is still present —
   // covers upgrades from the panel era AND from the M1 transitional shell.
-  const wiki = migrateWikiTabs();
+  const wiki = projectId === GLOBAL_PROJECT ? migrateWikiTabs() : null;
   if (wiki) {
     state = {
       ...state,
@@ -218,17 +214,113 @@ function loadState(): WorkbenchState {
 }
 
 const listeners = new Set<() => void>();
-let state: WorkbenchState = loadState();
+let index = readProjectIndex();
+let state = loadState(index.active);
+// Lazily load visited projects. Their keep-alive editors retain in-memory drafts.
+const parked = new Map<string, WorkbenchState>();
 
-function persist() {
+export function useProjectIndex() {
+  return useSyncExternalStore(subscribeWorkbench, () => index);
+}
+
+export function activeProjectId() {
+  return index.active;
+}
+
+export function useActiveProject() {
+  const { active, projects } = useProjectIndex();
+  return projects.find(project => project.id === active);
+}
+
+export function updateProjectAcp(id: string, changes: Pick<Project, "workspaceIds" | "showAllAcp">) {
+  const projects = index.projects.map(project => project.id === id ? { ...project, ...changes } : project);
+  updateIndex({ ...index, projects });
+}
+
+export function linkCreatedWorkspace(projectId: string, workspaceId: string) {
+  const project = index.projects.find(item => item.id === projectId);
+  if (!project || project.workspaceIds?.includes(workspaceId)) return;
+  updateProjectAcp(projectId, { workspaceIds: [...(project.workspaceIds ?? []), workspaceId] });
+}
+
+export function projectLayout(id: string) {
+  return id === index.active ? state : parked.get(id);
+}
+
+export function loadedEditors() {
+  return [state, ...parked.values()].flatMap(layout =>
+    allGroups(layout.groups).flatMap(([, group]) => group.editors));
+}
+
+export function parkedWorkbenches() {
+  return parked.values();
+}
+
+function updateIndex(next: ProjectIndex) {
+  const switching = next.active !== index.active;
+  if (switching) {
+    parked.set(index.active, state);
+    const restored = parked.get(next.active) ?? loadState(next.active);
+    parked.delete(next.active);
+    state = { ...restored, revision: state.revision + 1 };
+  }
+  index = next;
+  saveProjectIndex(index);
+  if (switching) pruneUnknownEditors();
+  for (const listener of listeners) listener();
+}
+
+export function switchProject(id: string) {
+  if (id === index.active) return;
+  if (id !== GLOBAL_PROJECT && !index.projects.some(p => p.id === id && !p.archived)) return;
+  updateIndex({ ...index, active: id });
+}
+
+/** Global notifications may target an inactive project. Shared workspaces
+ * have no unique destination, so keep the user's current workbench. */
+export function focusWorkspaceProject(workspaceId: string) {
+  const owners = index.projects.filter(project => !project.archived && project.workspaceIds?.includes(workspaceId));
+  if (owners.length === 1) switchProject(owners[0].id);
+}
+
+export function cycleProject(direction: number) {
+  const ids = [GLOBAL_PROJECT, ...index.projects.filter(p => !p.archived).map(p => p.id)];
+  switchProject(ids[(ids.indexOf(index.active) + direction + ids.length) % ids.length]);
+}
+
+export function toggleProjectSidebar() {
+  updateIndex({ ...index, collapsed: !index.collapsed });
+}
+
+export function saveProject(name: string, id?: string) {
+  name = name.trim();
+  if (!name || index.projects.some(p => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) return false;
+  if (id) {
+    updateIndex({ ...index, projects: index.projects.map(p => p.id === id ? { ...p, name } : p) });
+  } else {
+    const project = { id: crypto.randomUUID(), name };
+    updateIndex({ ...index, active: project.id, projects: [...index.projects, project] });
+  }
+  return true;
+}
+
+export function archiveProject(id: string, archived: boolean) {
+  updateIndex({
+    ...index,
+    active: id === index.active && archived ? GLOBAL_PROJECT : index.active,
+    projects: index.projects.map(p => p.id === id ? { ...p, archived } : p),
+  });
+}
+
+function persist(projectId = index.active, layout = state) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    localStorage.setItem(storageKey(projectId), JSON.stringify({
       version: 2,
-      groups: state.groups,
-      editorLayout: state.editorLayout,
-      lastWikiEditorId: state.lastWikiEditorId,
-      lastContextEditorId: state.lastContextEditorId,
-      splitRatio: state.splitRatio,
+      groups: layout.groups,
+      editorLayout: layout.editorLayout,
+      lastWikiEditorId: layout.lastWikiEditorId,
+      lastContextEditorId: layout.lastContextEditorId,
+      splitRatio: layout.splitRatio,
     }));
   } catch {
     /* storage unavailable — keep the in-memory layout */
@@ -310,9 +402,14 @@ export type OpenEditorOptions = {
 
 const EMPTY_PARAMS: Record<string, unknown> = {};
 
+export function resourceEditorId(kind: string, params: Record<string, unknown>) {
+  const scope = index.active === GLOBAL_PROJECT ? "" : `${index.active}:`;
+  return `${kind}:${scope}${editorKey(params)}`;
+}
+
 export function openEditor(options: OpenEditorOptions): EditorId {
   const params = options.params ?? EMPTY_PARAMS;
-  const id = options.forceNew ? `${options.kind}:view-${crypto.randomUUID()}` : `${options.kind}:${editorKey(params)}`;
+  const id = options.forceNew ? `${options.kind}:view-${crypto.randomUUID()}` : resourceEditorId(options.kind, params);
   const groupsInLayout = allGroups(state.groups);
   const existingGroup = groupsInLayout.find(([, group]) => group.editors.some(editor => editor.id === id));
   const source = options.besideEditorId
@@ -368,7 +465,7 @@ export function activateEditorById(id: EditorId): void {
 /** Editor id helpers for the kind-keyed tabs the shell syncs. */
 
 export function wikiEntryEditorId(entryId: string): EditorId {
-  return `wiki-entry:${editorKey({ entryId })}`;
+  return resourceEditorId("wiki-entry", { entryId });
 }
 
 export function findEditor(id: EditorId): EditorRef | undefined {
@@ -443,9 +540,8 @@ export function openOrFocusBrowserTab(): EditorId {
 }
 
 export function syncBrowserEditorState(tabId: string, next: BrowserEditorState): void {
-  const found = findBrowserEditorByTabId(tabId);
-  if (!found) return;
-  const editor = found[1];
+  const editor = loadedEditors().find(item => item.kind === "browser" && browserTabId(item) === tabId);
+  if (!editor) return;
   const prev = editor.state as BrowserEditorState | null;
   const nextTitle = next.title?.trim() ?? "";
   const nextUrl = next.url ?? "";
@@ -529,10 +625,22 @@ export function closeOthers(groupId: GroupId, id: EditorId): void {
   }
 }
 function patchEditor(id: EditorId, update: (editor: EditorRef) => EditorRef): void {
-  const found = allGroups(state.groups).find(([, group]) => group.editors.some(editor => editor.id === id));
-  if (!found) return;
-  const [groupId, group] = found;
-  commit({ ...state, groups: putGroup(state.groups, groupId, { ...group, editors: group.editors.map(editor => editor.id === id ? update(editor) : editor) }) });
+  // Async loads and saves may finish after the user switched projects.
+  for (const [projectId, layout] of [[index.active, state] as const, ...parked]) {
+    const found = allGroups(layout.groups).find(([, group]) => group.editors.some(editor => editor.id === id));
+    if (!found) continue;
+    const [groupId, group] = found;
+    const editors = group.editors.map(editor => editor.id === id ? update(editor) : editor);
+    const next = { ...layout, groups: putGroup(layout.groups, groupId, { ...group, editors }) };
+    if (projectId === index.active) commit(next);
+    else {
+      parked.set(projectId, next);
+      persist(projectId, next);
+      state = { ...state, revision: state.revision + 1 };
+      for (const listener of listeners) listener();
+    }
+    return;
+  }
 }
 export function setEditorPinned(id: EditorId, pinned: boolean): void { patchEditor(id, editor => ({ ...editor, pinned })); }
 export function patchEditorParams(id: EditorId, patch: Record<string, unknown>): void { patchEditor(id, editor => ({ ...editor, params: { ...editor.params, ...patch } })); }

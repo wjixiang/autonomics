@@ -1,3 +1,4 @@
+import { activeProjectId, linkCreatedWorkspace } from "@/app/workbench/workbench-store";
 // Dialogs that add an ACP workspace: an empty managed one, an existing host
 // directory, or a Git worktree of a registered repository.
 import { useEffect, useState } from "react";
@@ -32,7 +33,10 @@ function useSubmit(open: boolean, onDone: (workspace: AcpWorkspace) => void) {
   const submit = async (action: () => Promise<AcpWorkspace>) => {
     setBusy(true);
     try {
-      onDone(await action());
+      const origin = activeProjectId();
+      const workspace = await action();
+      linkCreatedWorkspace(origin, workspace.id);
+      onDone(workspace);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

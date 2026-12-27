@@ -5,7 +5,7 @@ use utoipa::{Modify, OpenApi};
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)] // Schema-only DTO: the actual handler reads multipart fields.
 pub(crate) struct AttachmentUpload {
-    /// Original file bytes (maximum request body: 256 MiB).
+    /// Original file bytes (maximum file size: 1 GiB).
     #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
     /// Optional display title.

@@ -796,10 +796,16 @@ try {
   const workbenchTabs = page.locator('[data-editor-tabs-scroll]');
   const workspaceTabName = await workbenchTabs.getByRole('tab', { selected: true }).getAttribute('aria-label');
   const workspaceTab = workbenchTabs.getByRole('tab', { name: workspaceTabName, exact: true });
+  async function checkFileIcons(filename, type) {
+    const selector = `[data-slot="file-type"][data-type="${type}"][data-size="mini"]`;
+    await page.getByRole('tab', { name: filename, exact: true }).locator(selector).waitFor();
+    await page.locator('.project-open-tab').filter({ hasText: filename }).locator(selector).waitFor();
+  }
   const notesTab = page.getByRole('tab', { name: 'notes.txt', exact: true });
   const csvTab = page.getByRole('tab', { name: 'results.csv', exact: true });
   await filesTree.locator('[data-file-row="notes.txt"]').click();
   await notesTab.waitFor();
+  await checkFileIcons('notes.txt', 'txt');
   assert.equal(await notesTab.getAttribute('aria-selected'), 'true');
   assert.equal(await page.getByTestId('acp-workspace-preview').count(), 0);
   const notesView = document.filter({ visible: true });
@@ -881,6 +887,7 @@ try {
   await workspaceTab.click();
   await filesTree.locator('[data-file-row="results.csv"]').click();
   await csvTab.waitFor();
+  await checkFileIcons('results.csv', 'csv');
   await notesView.getByText('Specimen A', { exact: true }).waitFor();
   await workspaceTab.click();
   await filesTree.locator('[data-file-row="notes.txt"]').click();
@@ -896,6 +903,7 @@ try {
   await workspaceTab.click();
 
   await filesTree.locator('[data-file-row="analysis.py"]').click();
+  await checkFileIcons('analysis.py', 'py');
   const python = notesView.locator('[data-testid="monaco-text-editor"][data-mode-id="python"]');
   await python.locator('.view-line span[class^="mtk"]').getByText('def', { exact: true }).waitFor();
   assert.notEqual(
@@ -986,6 +994,7 @@ try {
   await fullModal.waitFor({ state: 'detached' });
   const pdfTab = page.getByRole('tab', { name: 'report.pdf', exact: true });
   await pdfTab.waitFor();
+  await checkFileIcons('report.pdf', 'pdf');
   const pdfReader = page.getByRole('region', { name: 'report.pdf', exact: true });
   await pdfReader.locator('.reader-page-wrapper canvas.reader-page-canvas').waitFor();
   await pdfReader.locator('[data-output="page-count"]').filter({ hasText: '/ 1' }).waitFor();

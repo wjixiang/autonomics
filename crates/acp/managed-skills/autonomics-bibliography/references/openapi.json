@@ -632,7 +632,7 @@
       "AttachmentUpload": {
         "properties": {
           "file": {
-            "description": "Original file bytes (maximum request body: 256 MiB).",
+            "description": "Original file bytes (maximum file size: 1 GiB).",
             "format": "binary",
             "type": "string"
           },
@@ -4801,7 +4801,7 @@
             "description": "Revision, fingerprint or identity conflict"
           },
           "413": {
-            "description": "Upload exceeds the 256 MiB request body limit"
+            "description": "Upload exceeds the 1 GiB file limit or multipart body limit"
           }
         },
         "summary": "Upload attachment",
@@ -5675,7 +5675,7 @@
             "description": "Revision, fingerprint or identity conflict"
           },
           "413": {
-            "description": "Upload exceeds the 256 MiB request body limit"
+            "description": "Upload exceeds the 1 GiB file limit or multipart body limit"
           }
         },
         "summary": "Upload fulltext",

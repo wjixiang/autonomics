@@ -3,9 +3,8 @@ import { editorKind } from "./editor-registry";
 import { clearEditorSelection } from "@/features/context";
 import { registerEditorSidebarToggle } from "./sidebar-toggle-registry";
 import {
-  allGroups,
+  loadedEditors,
   closeEditor,
-  getWorkbenchState,
   patchEditorParams,
   patchEditorState,
   type EditorRef,
@@ -82,8 +81,7 @@ export function createEditorTabApi(editor: EditorRef, active: boolean): EditorTa
     setTitle: (title) => setEditorTitleOverride(id, title),
     setState: (next) => {
       if (typeof next === "function") {
-        const current = allGroups(getWorkbenchState().groups)
-          .flatMap(([, group]) => group.editors)
+        const current = loadedEditors()
           .find((item) => item.id === id)?.state;
         patchEditorState(id, (next as (prev: unknown) => unknown)(current));
       } else {

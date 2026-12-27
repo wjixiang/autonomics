@@ -56,6 +56,13 @@ assert.equal(failed.notes,2);assert.equal(failed.collections,2);assert.equal(fai
 assert.equal(collections[1].parent_id,collections[0].id);assert.ok(failed.warnings.some(value=>value.includes('../../secret')));
 assert.ok(notes.every(value=>value.tags[0].startsWith('zotero-note:')));
 failUpload=false;
+// Exercise both sides of the size check without allocating a GiB.
+Object.defineProperty(file, 'size', { value: 1024 ** 3 + 1, configurable: true });
+const oversized = await run();
+assert.equal(oversized.attachments, 0);
+assert.ok(oversized.warnings.some(value => value.includes('1 GiB')));
+Object.defineProperty(file, 'size', { value: 1024 ** 3 });
+
 const retry=await run();assert.equal(retry.notes,0);assert.equal(retry.collections,0);assert.equal(retry.attachments,1);assert.equal(retry.errors.length,0);
 const again=await run();assert.equal(again.attachments,0);assert.equal(notes.length,2);assert.equal(collections.length,2);
 assert.ok(calls.some(call=>call.path===`/bib/collections/${collections[1].id}/articles`&&call.body.article_id==='stored'));

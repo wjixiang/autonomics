@@ -1,3 +1,4 @@
+import { activeProjectId } from "@/app/workbench/workbench-store";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, FilePlus, GitFork, Play, Plus, Trash2 } from "lucide-react";
@@ -184,7 +185,10 @@ export function AcpSkillStudio({ from, harnesses, activeHarnessId, onClose, onIn
               <Textarea value={task} aria-label={t("skills.studio.task")} placeholder={t("skills.studio.task")}
                 onChange={event => setTask(event.target.value)} />
               <Button size="sm" disabled={!valid || !task.trim() || !harnessId} onClick={() => void run(async () => {
-                if (harnessId) session((await trialSkillDraft({ ...ref, task: task.trim(), harness_id: harnessId })).session_id);
+                if (!harnessId) return;
+                const origin = activeProjectId();
+                const trial = await trialSkillDraft({ ...ref, task: task.trim(), harness_id: harnessId });
+                if (activeProjectId() === origin) session(trial.session_id);
               })}><Play />{t("skills.studio.run")}</Button>
             </>
           ) : <p>{t("skills.studio.noHarness")}</p>}

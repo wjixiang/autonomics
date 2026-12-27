@@ -1,3 +1,5 @@
+import { useAcpScope } from "./acp-project";
+import { AcpProjectScope } from "./acp-project-scope";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -107,11 +109,14 @@ function SessionChart({ sessions, selected, select }: {
 
 export function AcpDashboard({ onWorkspace }: { onWorkspace: (id: string) => void }) {
   const { t, i18n } = useTranslation("acp");
-  const { workspaces, error: workspaceError } = useAcpWorkspaces();
-  const { sessions, harnesses, loading, error } = useAcpSelector(
+  const { scope } = useAcpScope();
+  const { workspaces: allWorkspaces, error: workspaceError } = useAcpWorkspaces();
+  const { sessions: allSessions, harnesses, loading, error } = useAcpSelector(
     s => ({ sessions: s.sessions, harnesses: s.harnesses, loading: s.loading, error: s.error }),
     (a, b) => a.sessions === b.sessions && a.harnesses === b.harnesses && a.loading === b.loading && a.error === b.error,
   );
+  const sessions = useMemo(() => scope ? allSessions.filter(s => s.workspace_id && scope.workspaceIds?.includes(s.workspace_id)) : allSessions, [scope, allSessions]);
+  const workspaces = scope ? allWorkspaces?.filter(w => scope.workspaceIds?.includes(w.id)) : allWorkspaces;
   const results = useRef<HTMLElement>(null);
   const [filter, setFilter] = useState<Filter>("current");
   const [limit, setLimit] = useState(8);
@@ -177,6 +182,7 @@ export function AcpDashboard({ onWorkspace }: { onWorkspace: (id: string) => voi
       <div className="mx-auto flex max-w-6xl flex-col gap-4 p-3 pb-8 @min-[540px]:p-5 @min-[900px]:gap-5 @min-[900px]:p-7">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-xl font-semibold tracking-tight">{t("dashboard.title")}</h1>
+          <AcpProjectScope />
           <Button size="sm" onClick={() => setCreating(true)}><Plus />{t("dashboard.launch")}</Button>
         </header>
         {(error || workspaceError) && <div role="alert" className="flex items-center gap-2 text-xs text-destructive">

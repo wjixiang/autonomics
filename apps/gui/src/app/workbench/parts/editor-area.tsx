@@ -18,6 +18,8 @@ import {
 } from "@/features/context";
 import { clearEditorTitleOverride, createEditorTabApi, EditorTabProvider, resolveEditorTitle } from "../editor-tab-api";
 import {
+  parkedWorkbenches,
+  useProjectIndex,
   openEditor,
   moveEditor,
   setEditorLayoutRatio,
@@ -203,7 +205,7 @@ function LayoutNode({ node, path, registry }: { node: EditorLayout; path: string
   </ResizablePanelGroup>;
 }
 /** The portal target is stable even when its DOM host moves between panes. */
-function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; groupId: GroupId; active: boolean; registry: HostRegistry }) {
+function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; groupId: GroupId | null; active: boolean; registry: HostRegistry }) {
   const [host] = useState(() => {
     const element = document.createElement("div");
     element.className = "absolute inset-0 min-h-0 min-w-0";
@@ -212,11 +214,13 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
   useMobilePreviewHost(editor.id, host);
   useLayoutEffect(() => {
     registry.hosts.set(editor.id, host);
-    const zone = registry.zones.get(groupId);
+    const zone = groupId === null ? null : registry.zones.get(groupId);
+    if (groupId === null) host.remove();
     if (zone) placeHost(zone, host, editor.id, registry);
     host.style.pointerEvents = active ? "" : "none";
   }, [groupId, host, registry, active, editor.id]);
   useLayoutEffect(() => {
+    if (groupId === null) return;
     const focusGroup = () => {
       if (getWorkbenchState().groups.active === groupId) return;
       setActiveGroup(groupId);
@@ -230,6 +234,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
   // For agent tabs, selections inside message content are preserved even when
   // the user clicks into the composer input or toolbar.
   useLayoutEffect(() => {
+    if (groupId === null) return;
     const isModelSelectionTarget = (node: Node) => {
       const el = node instanceof Element ? node : node.parentElement;
       return Boolean(el?.closest("[data-editor-model-selection]"));
@@ -314,7 +319,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
       document.removeEventListener("pointerdown", onGlobalPointerDown, true);
       document.removeEventListener("selectionchange", onSelectionChange);
     };
-  }, [editor, host]);
+  }, [editor, host, groupId]);
   useLayoutEffect(() => () => { clearEditorSelection(editor.id); clearEditorTitleOverride(editor.id); host.remove(); registry.hosts.delete(editor.id); registry.scrollPositions.delete(editor.id); }, [host, editor.id, registry]);
   const kind = editorKind(editor.kind);
   if (!kind || (kind.mount === "ephemeral" && !active)) return null;
@@ -324,13 +329,21 @@ export function EditorArea() {
   const state = useWorkbenchState();
   const mobile = useIsMobile();
   const registry = useRef<HostRegistry>({ zones: new Map(), hosts: new Map(), scrollPositions: new Map() }).current;
-  const editors = allGroups(state.groups).flatMap(([groupId, group]) => group.editors.map(editor => ({ editor, groupId, active: editor.id === group.activeId })));
+  const project = useProjectIndex();
+  const editors: { editor: EditorRef; groupId: GroupId | null; active: boolean }[] = allGroups(state.groups).flatMap(([groupId, group]) => group.editors.map(editor => ({ editor, groupId, active: editor.id === group.activeId })));
+  for (const layout of parkedWorkbenches()) {
+    for (const [, group] of allGroups(layout.groups)) {
+      for (const editor of group.editors) {
+        if (editorKind(editor.kind)?.mount === "keep-alive") editors.push({ editor, groupId: null, active: false });
+      }
+    }
+  }
   // Phones show one pane at a time (the active group), like VS Code's and
   // Obsidian's mobile layouts; splits persist and return on wider screens.
   const activeGroup = getGroup(state.groups, state.groups.active) ? state.groups.active : "main";
   const layout: EditorLayout = mobile ? { group: activeGroup } : state.editorLayout;
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-    <LayoutNode node={layout} path="" registry={registry} />
+    <LayoutNode key={project.active} node={layout} path="" registry={registry} />
     {editors.map(item => <EditorHost key={item.editor.id} {...item} registry={registry} />)}
   </div>;
 }

@@ -5,6 +5,7 @@
  * type.
  */
 
+import { FileType, getFileType } from "@/components/reui/file-type";
 import { FileQuestion, Image as ImageIcon, ListMusic, Table2, FileText, File as FileIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AttachmentViewer, registerAttachmentOpener, type AttachmentViewerSpec } from "@/features/reader/attachment-viewer";
@@ -51,6 +52,7 @@ export function registerAttachmentViewerEditorKind(): void {
       const params = editor.params as AttachmentViewerParams;
       return KIND_ICONS[classifyAttachment(params).kind] ?? FileQuestion;
     },
+    renderIcon: editor => <FileType type={getFileType(String(editor.params.filename ?? ""))} size="mini" aria-hidden />,
     body: AttachmentViewerBody,
     mount: "keep-alive",
     hideMode: "display",

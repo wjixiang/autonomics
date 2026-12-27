@@ -4,6 +4,7 @@
  * collapsible sidebar shell; Ctrl+B toggles it when this tab is focused.
  */
 
+import { FileType } from "@/components/reui/file-type";
 import { useEffect, useRef, useState } from "react";
 import i18n from "@/i18n";
 import { appAlert } from "@/app/app-alert-dialog";
@@ -19,12 +20,13 @@ import {
 } from "@/features/context";
 import { registerEditorKind, type EditorContext } from "../editor-registry";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
-import { closeEditor, openEditor } from "../workbench-store";
+import { closeEditor, openEditor, patchEditorParams } from "../workbench-store";
 
 export type ReaderEditorParams = {
   articleId: string;
   title: string;
   attachmentKey?: string | null;
+  format?: "pdf" | "txt";
   expectedHash?: string | null;
   search?: ReaderSearchTarget | null;
 };
@@ -70,6 +72,9 @@ function ReaderEditorBody({ editor }: EditorContext) {
         handle = await openPdfReader({
           // Tabs coexist: never supersede other live readers.
           supersede: false,
+          onFormat: format => {
+            if (!disposed && params.format !== format) patchEditorParams(editor.id, { format });
+          },
           articleId: params.articleId,
           title: params.title,
           article,
@@ -163,6 +168,10 @@ export function registerReaderEditorKind(): void {
       return `${params.title}${params.attachmentKey ? ` (${params.attachmentKey})` : ""} — ${params.articleId}`;
     },
     icon: () => FileText,
+    renderIcon: editor => {
+      const { format } = editor.params as ReaderEditorParams;
+      return <FileType type={format ?? "document"} size="mini" aria-hidden />;
+    },
     body: ReaderEditorBody,
     // Keep-alive with visibility occlusion: tab switches keep the reader
     // instance (scroll/zoom/pages) fully alive.

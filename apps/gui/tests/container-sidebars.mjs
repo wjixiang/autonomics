@@ -1,5 +1,5 @@
 // End-to-end verification of independent per-container sidebars:
-// - No global unified workbench sidebar or secondary sidebar.
+// - Project navigation coexists with independent container sidebars.
 // - The library, Wiki and ACP containers manage their own
 //   collapsible sidebars, responding to their own toggle buttons and Ctrl+B.
 // - Bottom panel renders global events.
@@ -122,10 +122,11 @@ try {
     return route.fulfill({ json: {} });
   });
 
-  await page.goto(origin);
+  await page.goto(origin, { timeout: 60000 });
   await page.locator("main[data-workbench]").waitFor();
 
-  // 1. No global unified sidebar or secondary sidebar exists.
+  // 1. Only project navigation is global.
+  await page.locator("[data-project-sidebar]").waitFor();
   assert.equal(await page.locator('[data-slot="workbench-sidebar"]').count(), 0);
   assert.equal(await page.locator("[data-secondary-sidebar]").count(), 0);
 
@@ -135,6 +136,7 @@ try {
   await rail.getByRole("button", { name: "Bibliography", exact: true }).click();
   await page.locator("aside[data-container-sidebar]:visible").getByText("Core Papers", { exact: true }).waitFor();
   await page.keyboard.press("Control+b");
+  await page.locator("aside[data-container-sidebar]").first().waitFor({ state: "hidden" });
   assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0);
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByText("Core Papers", { exact: true }).waitFor();

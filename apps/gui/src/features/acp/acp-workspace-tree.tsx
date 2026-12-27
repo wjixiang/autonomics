@@ -162,14 +162,14 @@ export function AcpWorkspaceTree(props: {
   groups: AcpWorkspaceGroup[];
   /** Per workspace, whether the user flipped it away from its default. */
   toggled: Record<string, boolean | undefined>;
-  onToggle: (workspaceId: string) => void;
+  onToggle: (workspaceId: string, open: boolean) => void;
   /** Per workspace, whether the collapsible Archived subsection is expanded. */
   archivedToggled?: Record<string, boolean | undefined>;
   onToggleArchived?: (workspaceId: string) => void;
   onInspect: (workspaceId: string) => void;
   inspectedWorkspaceId: string | null;
-  activeSessionId: string | null;
-  harnesses: AcpHarnessLookup;
+  renderCollapsedStatus?: (sessions: SessionSummary[]) => ReactNode;
+  emptyLabel?: string;
   /** A session row, indented under its workspace. */
   renderSession: (session: SessionSummary) => ReactNode;
   /** Unfolds the harness picker; picking one starts a session here outright. */
@@ -187,12 +187,14 @@ export function AcpWorkspaceTree(props: {
     props.toggled[group.workspace.id] ?? (group.sessions.length > 0 || group.archivedSessions.length > 0);
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between px-1">
-        <span className="text-[11px] font-medium text-muted-foreground uppercase">
-          {t("sidebar.workspacesSection")} ({props.groups.length})
-        </span>
-        <span className="flex items-center gap-0.5">{props.actions}</span>
-      </div>
+      {props.actions && (
+        <div className="mb-1 flex items-center justify-between px-1">
+          <span className="text-[11px] font-medium text-muted-foreground uppercase">
+            {t("sidebar.workspacesSection")} ({props.groups.length})
+          </span>
+          <span className="flex items-center gap-0.5">{props.actions}</span>
+        </div>
+      )}
       <div role="tree" aria-label={t("sidebar.workspacesSection")} data-testid="acp-workspace-tree">
         {props.groups.map((group) => {
           const { workspace } = group;
@@ -212,7 +214,8 @@ export function AcpWorkspaceTree(props: {
                       type="button"
                       aria-label={open ? t("sidebar.collapseWorkspace", { name: workspace.name }) : t("sidebar.expandWorkspace", { name: workspace.name })}
                       className="grid size-5 shrink-0 place-items-center rounded-sm hover:text-foreground"
-                      onClick={() => props.onToggle(workspace.id)}
+                      aria-expanded={open}
+                      onClick={() => props.onToggle(workspace.id, !open)}
                     >
                       {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                     </button>
@@ -225,6 +228,7 @@ export function AcpWorkspaceTree(props: {
                     >
                       <Icon aria-hidden className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate font-medium">{workspace.name}</span>
+                      {!open && props.renderCollapsedStatus?.(group.sessions)}
                       <Badge variant="outline" className="shrink-0 px-1 py-0 text-[9px]">{t(`workspace.kind.${workspace.kind}`)}</Badge>
                       <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/80">{group.sessions.length}</span>
                     </button>
@@ -251,7 +255,7 @@ export function AcpWorkspaceTree(props: {
                       className="w-full rounded-sm px-2 py-1 text-left text-[11px] text-muted-foreground/80 hover:text-foreground"
                       onClick={() => props.onInspect(workspace.id)}
                     >
-                      {t("sidebar.workspaceNoSessions")}
+                      {props.emptyLabel ?? t("sidebar.workspaceNoSessions")}
                     </button>
                   ) : (
                     <>

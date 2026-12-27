@@ -409,7 +409,7 @@ export async function migrateZoteroBundle({
         let target: string | undefined;
         try {
           file = matchBundleFile(sourcePath, files);
-          if (!file || file.size > 255 * 1024 * 1024) {
+          if (!file || file.size > 1024 ** 3) {
             const reason = file
               ? i18next.t("bibliography:zoteroRunner.attachmentTooLarge", { name: file.name })
               : i18next.t("bibliography:zoteroRunner.attachmentMissing", { name: sourcePath || attachment.key });

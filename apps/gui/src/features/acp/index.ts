@@ -10,8 +10,12 @@ if (!i18next.hasResourceBundle("en", "acp")) {
 }
 
 export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
+export { createAcpSession } from "./acp-api";
 export { AcpDashboard } from "./acp-dashboard";
-export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
+export { AcpSidebar, AcpSidebarSessionRow, NewAcpSessionDialog } from "./acp-sidebar";
+export { useAcpWorkspaceActions } from "./acp-workspace-actions";
+export { AcpWorkspaceTree } from "./acp-workspace-tree";
+export { AcpHarnessPicker } from "./acp-harness-picker";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
 export { AcpSkillBrowser } from "./acp-skill-browser";
@@ -24,7 +28,7 @@ export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";
 export {
   archiveAcpSession,
-  createAcpSession,
+
   deleteAcpSession,
   distillAcpSession,
   fetchAcpGlobalSystemSkillInstallations,

@@ -590,7 +590,7 @@ export function AcpActivityStatusSegment() {
   }, [open, hasActiveOrUnread]);
 
   const handleOpenSession = (session: SessionSummary) => {
-    openAcpSessionTab(session.id, session.title);
+    openAcpSessionTab(session.id, session.title, { fromActivity: true });
     setOpen(false);
   };
 

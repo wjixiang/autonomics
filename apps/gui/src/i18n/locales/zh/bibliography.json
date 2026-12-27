@@ -796,7 +796,7 @@
     "jsonExport": "Zotero JSON 导出",
     "exportFolder": "导出文件夹（可选）",
     "exportFolderAria": "Zotero 导出文件夹",
-    "exportFolderHint": "已选 {{count}} 个文件。请选择包含 JSON 中引用路径的导出根目录。超过 255 MiB 上传上限的文件会被跳过。",
+    "exportFolderHint": "已选 {{count}} 个文件。请选择包含 JSON 中引用路径的导出根目录。超过 1 GiB 上传上限的文件会被跳过。",
     "readingPreview": "正在读取迁移预览…",
     "previewCounts": "{{records}} 条记录（{{existing}} 条已存储）、{{collections}} 个分类、{{notes}} 条笔记。",
     "matchedFiles": "共引用 {{total}} 个附件文件，匹配到 {{matched}} 个。",
@@ -833,7 +833,7 @@
     "restoringNotes": "恢复笔记和文件：{{current}} / {{total}}",
     "noteDiffers": "笔记 {{key}} 与既有导入笔记不同；保留了既有内容。",
     "attachmentMissing": "附件 {{name}}：文件未提供或路径不安全；已跳过。",
-    "attachmentTooLarge": "附件 {{name}} 超过 255 MiB 上传上限；已跳过。"
+    "attachmentTooLarge": "附件 {{name}} 超过 1 GiB 上传上限；已跳过。"
   },
   "importIdentifier": {
     "empty": "请输入 DOI、PMID、PMCID、arXiv ID 或 OpenAlex ID。",

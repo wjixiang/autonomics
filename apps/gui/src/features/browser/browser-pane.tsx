@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, MessageSquarePlus, Minus, MousePointerSquareDashed, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LibraryBig, LoaderCircle, MessageSquarePlus, Minus, MousePointerSquareDashed, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
@@ -9,6 +9,7 @@ import type { ThemeMode } from "@/lib/theme";
 import { readBrowserPreferences, resolveBrowserInput } from "./browser-preferences";
 import { BrowserDownloads, BrowserProfiles, type BrowserDownload, type BrowserProfile } from "./browser-session-controls";
 import { BrowserMarkup, browserMarkup, clearBrowserMarkup, type BrowserSnapshot } from "./browser-markup";
+import { BrowserLibrary, type LibraryPage } from "./browser-library";
 import { setBrowserTabFavicon } from "./browser-tab-icon";
 
 export type BrowserState = {
@@ -52,6 +53,8 @@ declare global {
       downloads(action: "list" | "cancel" | "dismiss" | "reveal", id?: string): Promise<BrowserDownload[]>;
       onDownloadsUpdated(listener: (downloads: BrowserDownload[]) => void): () => void;
       subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
+      library(tabId: string, url: string): Promise<LibraryPage>;
+      library(tabId: string, url: string, pdfUrl: string): Promise<Uint8Array<ArrayBuffer>>;
       snapshot(tabId: string, pickElement: boolean): Promise<BrowserSnapshot | null>;
       onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
       onFocusAddress(listener: (tabId: string) => void): () => void;
@@ -87,7 +90,7 @@ export function BrowserPane({
   const [toolsOpen, setToolsOpen] = useState(false);
   const [popoverOverlaps, setPopoverOverlaps] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
-  const [toolPanel, setToolPanel] = useState<"viewport" | "profiles" | "downloads" | null>(null);
+  const [toolPanel, setToolPanel] = useState<"viewport" | "profiles" | "downloads" | "library" | null>(null);
   const viewportOpen = toolPanel === "viewport";
   const profilesOpen = toolPanel === "profiles";
   const downloadsOpen = toolPanel === "downloads";
@@ -165,7 +168,7 @@ export function BrowserPane({
     if (!bridge || snapshot || !url || !viewport.current) return;
     const element = viewport.current;
     // A live collection tracks portal mounts without scanning the workbench each frame.
-    const popovers = document.getElementsByClassName("ui-popover-content");
+    const overlays = [document.getElementsByClassName("ui-popover-content"), document.getElementsByClassName("browser-library-toast")];
     let overlapping = false;
     let frame = 0;
     let previous = "";
@@ -175,14 +178,14 @@ export function BrowserPane({
       const y = Math.ceil(Math.max(0, rect.top));
       const width = Math.floor(Math.min(innerWidth, rect.right)) - x;
       const height = Math.floor(Math.min(innerHeight, rect.bottom)) - y;
-      // Bottom tray popovers can cover just a corner, missing the center hit test.
+      // Toasts and popovers can cover just a corner, missing the center hit test.
       let covered = false;
-      for (const popover of popovers) {
-        const box = popover.getBoundingClientRect();
+      outer: for (const group of overlays) for (const overlay of group) {
+        const box = overlay.getBoundingClientRect();
         if (box.width && box.height && box.left < rect.right && box.right > rect.left
           && box.top < rect.bottom && box.bottom > rect.top) {
           covered = true;
-          break;
+          break outer;
         }
       }
       if (covered !== overlapping) {
@@ -245,10 +248,10 @@ export function BrowserPane({
     void bridge?.command(tabId, "find-stop").catch(() => {});
   }, [bridge, tabId]);
 
-  function closeTools() {
+  const closeTools = useCallback(() => {
     setToolsOpen(false);
     setToolPanel(null);
-  }
+  }, []);
 
   function closeFind() {
     setFindOpen(false);
@@ -385,6 +388,12 @@ export function BrowserPane({
           placeholder={t("browser.addressPlaceholder")}
           className={`${pill} h-[34px] w-full min-w-0 truncate px-3 text-center outline-none transition-[width,box-shadow] focus:w-full focus:border-blue-500/50 focus:text-left focus:ring-2 focus:ring-blue-500/15 @min-[560px]:w-[47%]`} />
         <div className="flex min-w-max flex-1 justify-end gap-1">
+          <button type="button" aria-label={t("browser.library")} title={t("browser.library")}
+            disabled={!findReady || !!error || capturing || state?.pickingElement} aria-expanded={toolPanel === "library"}
+            onClick={() => setToolPanel(toolPanel === "library" ? null : "library")}
+            className={`${pill} ${iconButton} size-[34px]`}>
+            <LibraryBig aria-hidden size={16} />
+          </button>
           <DropdownMenu open={toolsOpen} onOpenChange={setToolsOpen} modal={false}>
             <DropdownMenuTrigger ref={toolsButton} aria-label={t("browser.tools")} title={t("browser.tools")}
               disabled={capturing || state?.pickingElement}
@@ -460,6 +469,9 @@ export function BrowserPane({
           clearBrowserMarkup(tabId);
           run("switch-profile", profileId);
         }} />
+      )}
+      {toolPanel === "library" && url && !loading && !error && (
+        <BrowserLibrary key={url} tabId={tabId} url={url} close={closeTools} />
       )}
       {downloadsOpen && <BrowserDownloads entries={downloadEntries} />}
       {state?.pickingElement && (

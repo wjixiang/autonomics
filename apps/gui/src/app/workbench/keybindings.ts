@@ -3,6 +3,7 @@
  * Browser-reserved combinations (Ctrl+T/W/N…) are deliberately untouched.
  */
 
+import { cycleProject } from "./workbench-store";
 import { useEffect } from "react";
 import { openPalette, togglePalette } from "./command-registry";
 import { toggleActiveEditorSidebar } from "./sidebar-toggle-registry";
@@ -11,7 +12,7 @@ import { toggleActiveEditorSidebar } from "./sidebar-toggle-registry";
 function cycleWorkbenchFocus(backward: boolean) {
   const regions = Array.from(
     document.querySelectorAll<HTMLElement>(
-      '[data-container-sidebar], [data-editor-group]',
+      '[data-project-sidebar], [data-container-sidebar], [data-editor-group]',
     ),
   ).filter(
     (element) =>
@@ -41,6 +42,13 @@ export function useWorkbenchKeybindings(): void {
         if (document.activeElement?.closest('[role="dialog"]')) return;
         event.preventDefault();
         cycleWorkbenchFocus(event.shiftKey);
+        return;
+      }
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey &&
+          (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+          !event.defaultPrevented && !document.activeElement?.closest('[role="dialog"], input, textarea, [contenteditable="true"]')) {
+        event.preventDefault();
+        cycleProject(event.key === "ArrowUp" ? -1 : 1);
         return;
       }
       const mod = event.ctrlKey || event.metaKey;
