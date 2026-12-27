@@ -256,3 +256,7 @@ pub struct EmbeddingProbe {
     pub dimensions: usize,
     pub elapsed_ms: u64,
 }
+
+pub use wiki::semantic::{
+    Fallback as WikiFallback, Mode as WikiMode, Search as WikiSearch, Selection as WikiSelection,
+};

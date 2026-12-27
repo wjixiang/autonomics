@@ -63,6 +63,18 @@ pub struct ResolvedEmbedding {
 
 #[async_trait]
 pub trait EmbeddingResolver: Send + Sync {
+    /// Local metadata only. A plan must never load weights or contact a model.
+    fn describe(&self, _profile: &ProfileRef) -> Result<(String, usize, usize), ResolveError> {
+        Err(ResolveError::Unavailable)
+    }
+    /// The host stores approved binding fingerprints outside portable libraries.
+    fn approvals(&self, _scope: &str) -> Result<Vec<String>, ResolveError> {
+        Ok(vec![])
+    }
+    fn set_approvals(&self, _scope: &str, _allowed: &[String]) -> Result<(), ResolveError> {
+        Err(ResolveError::Denied)
+    }
+
     async fn resolve(
         &self,
         grant: &EmbeddingGrant,

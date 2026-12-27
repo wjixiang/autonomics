@@ -24,6 +24,7 @@ import {
   purgeEntry,
   restoreEntry,
 } from "./wiki-api";
+import { hybridSearch, revealHit, WikiSemanticControls, type WikiHit } from "./semantic-search";
 import { createWikiEntry } from "./wiki-new-entry";
 import type { EntrySummary, RecycleItem } from "./wiki-types";
 import {
@@ -71,15 +72,30 @@ export function WikiSidebarView({
   const [sort, setSort] = useState<"name" | "recent">("name");
   const inputRef = useRef<HTMLInputElement>(null);
   const searchVersion = useRef(0);
+  const [hybrid, setHybrid] = useState(false);
+  const [indexKey, setIndexKey] = useState("");
+  const [fallback, setFallback] = useState("");
+  const [matches, setMatches] = useState(new Map<string, WikiHit>());
+  const searchKey = hybrid ? indexKey : "";
 
   useEffect(() => {
     const version = ++searchVersion.current;
     const term = query.trim();
+    setMatches(new Map());
+    setFallback("");
     if (mode !== "search" || !term) { setResults([]); setSearching(false); return; }
     setResults([]);
     setSearching(true);
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void searchEntries(term, { limit: 50 }).then(async (hits) => {
+      const search = hybrid ? hybridSearch(term, controller.signal).then(page => {
+        if (version === searchVersion.current) {
+          setMatches(new Map(page.hits.map(hit => [hit.entry_id, hit])));
+          if (page.effective_mode === "lexical") setFallback(page.reason ?? "index_stale");
+        }
+        return page.hits;
+      }) : searchEntries(term, { limit: 50 });
+      void search.then(async hits => {
         const loaded = await Promise.all(hits.map(async (hit) => {
           try { return await getEntry(hit.entry_id); } catch { return null; }
         }));
@@ -88,11 +104,11 @@ export function WikiSidebarView({
         if (version === searchVersion.current) { setResults([]); toast.error(error.message); }
       }).finally(() => { if (version === searchVersion.current) setSearching(false); });
     }, 250);
-    return () => { window.clearTimeout(timer); searchVersion.current++; };
-  }, [mode, query, revision]);
+    return () => { window.clearTimeout(timer); searchVersion.current++; controller.abort(); };
+  }, [mode, query, revision, hybrid, searchKey]);
 
   const searchingQuery = mode === "search" && Boolean(query.trim());
-  const shown = [...(searchingQuery ? results : entries)].sort((a, b) => sort === "name" ? a.title.localeCompare(b.title, undefined, { numeric: true }) : b.mtime - a.mtime);
+  const shown = searchingQuery && hybrid ? results : [...(searchingQuery ? results : entries)].sort((a, b) => sort === "name" ? a.title.localeCompare(b.title, undefined, { numeric: true }) : b.mtime - a.mtime);
 
   const loadBrowse = useCallback(async (offset = 0) => {
     if (offset === 0) setLoading(true);
@@ -156,10 +172,12 @@ export function WikiSidebarView({
           <Input ref={inputRef} aria-label={t("sidebar.searchAria")} placeholder={t("sidebar.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} className="h-8 pl-8 pr-8 text-sm" />
           {query && <button type="button" aria-label={t("sidebar.clearSearch")} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" onClick={() => { setQuery(""); inputRef.current?.focus(); }}><X className="size-4" /></button>}
         </div>
+        <WikiSemanticControls hybrid={hybrid} change={setHybrid} refresh={setIndexKey} />
+        {fallback && <p role="status" className="mt-1 text-xs text-muted-foreground">{t("semantic.fallback", { reason: fallback })}</p>}
       </div>}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs text-muted-foreground">
         <span>{searching ? t("sidebar.searching") : searchingQuery ? t("sidebar.resultsCount", { count: `${results.length}${results.length === 50 ? "+" : ""}` }) : t("sidebar.shownCount", { count: entries.length })}</span>
-        <button type="button" className="shrink-0 hover:text-foreground" onClick={() => setSort(sort === "name" ? "recent" : "name")} aria-label={t("sidebar.toggleSort")}>{sort === "name" ? t("sidebar.sortName") : t("sidebar.sortRecent")} ↕</button>
+        {!(searchingQuery && hybrid) && <button type="button" className="shrink-0 hover:text-foreground" onClick={() => setSort(sort === "name" ? "recent" : "name")} aria-label={t("sidebar.toggleSort")}>{sort === "name" ? t("sidebar.sortName") : t("sidebar.sortRecent")} ↕</button>}
       </div>
       <ScrollArea className="min-h-0 flex-1" contentClassName="px-2 py-2">
         {(loading && !searchingQuery) || (searching && !results.length) ? <div className="px-2 py-3 text-xs text-muted-foreground">{t("sidebar.loading")}</div> : shown.length === 0 ? <div className="px-2 py-3 text-xs text-muted-foreground">{searchingQuery ? t("common.noMatches") : t("common.noEntries")}</div> : (
@@ -170,7 +188,10 @@ export function WikiSidebarView({
                 title={item.title}
                 className={cn("flex min-h-7 w-full items-start gap-1 rounded-sm px-1 py-1 text-left text-[13px] leading-5 text-muted-foreground hover:bg-accent hover:text-foreground max-md:min-h-[40px] max-md:items-center max-md:gap-2 max-md:px-2 max-md:py-2 max-md:text-sm")}
                 onClick={() => {
-                  openWikiEntry(item.id, { title: item.title });
+                  const hit = matches.get(item.id);
+                  if (hit?.evidence) {
+                    void revealHit(hit, item.title, t("semantic.stale")).catch(() => toast.error(t("semantic.stale")));
+                  } else openWikiEntry(item.id, { title: item.title });
                   closeIfDrawer();
                 }}
                 onAuxClick={(event) => {
@@ -180,7 +201,13 @@ export function WikiSidebarView({
                   }
                 }}
               >
-                <FileText className="mt-0.5 size-4 shrink-0 opacity-50 max-md:mt-0" /><span className="min-w-0 break-words">{item.title}</span>
+                <FileText className="mt-0.5 size-4 shrink-0 opacity-50 max-md:mt-0" /><span className="min-w-0 break-words">{item.title}
+                  {matches.has(item.id) && <span className="block text-xs text-muted-foreground">
+                    {matches.get(item.id)?.lexical_rank && "BM25 #" + matches.get(item.id)?.lexical_rank + " "}
+                    {matches.get(item.id)?.semantic_rank && "Harrier #" + matches.get(item.id)?.semantic_rank}
+                    <span className="line-clamp-2">{matches.get(item.id)?.evidence?.snippet}</span>
+                  </span>}
+                </span>
               </button>
             </div>)}
           </div>

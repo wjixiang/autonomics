@@ -263,11 +263,14 @@ pub fn start<T: WikiStorage + ?Sized + 'static>(store: Arc<T>) -> WikiHandle {
     let (tx, rx) = mpsc::channel::<WikiCommand>(128);
     // 无订阅者时 send 只是返回 Err,零成本。
     let (changes, _) = broadcast::channel::<WikiChange>(64);
+    let source = store.semantic_source();
     let worker = WikiWorker::new(store, rx, changes.clone());
     tokio::spawn(worker.run());
     WikiHandle {
         tx,
         changes,
+        source,
+        semantic: None,
         embedding_resolver: None,
         artifact_store: None,
     }
@@ -989,6 +992,8 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
 /// 后通道关闭,worker 在处理完当前命令后退出。
 #[derive(Clone)]
 pub struct WikiHandle {
+    source: Option<crate::semantic::Source>,
+    pub(crate) semantic: Option<Arc<crate::semantic::Managed>>,
     pub(crate) embedding_resolver: Option<std::sync::Arc<dyn text_embedding::EmbeddingResolver>>,
     artifact_store: Option<crate::artifacts::ArtifactStore>,
     tx: mpsc::Sender<WikiCommand>,
@@ -1000,6 +1005,9 @@ impl WikiHandle {
         mut self,
         resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
     ) -> Self {
+        self.semantic = self.source.clone().map(|source| {
+            crate::semantic::Managed::start(source, resolver.clone(), self.changes.subscribe())
+        });
         self.embedding_resolver = Some(resolver);
         self
     }

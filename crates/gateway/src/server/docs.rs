@@ -378,6 +378,9 @@ impl ApiDoc {
         let mut doc = Self::openapi();
         if !optional_auth_required {
             for (path, item) in &mut doc.paths.paths {
+                if path.starts_with("/api/v1/wiki/") && super::router::is_managed_wiki_path(path) {
+                    continue;
+                }
                 if !OPTIONALLY_AUTHENTICATED
                     .iter()
                     .any(|prefix| path.starts_with(prefix))
@@ -550,6 +553,11 @@ mod tests {
         );
         assert!(
             !operation(&required, "/api/v1/bib/articles")
+                .iter()
+                .any(|rule| rule == &serde_json::json!({}))
+        );
+        assert!(
+            !operation(&optional, "/api/v1/wiki/search/semantic/v2")
                 .iter()
                 .any(|rule| rule == &serde_json::json!({}))
         );

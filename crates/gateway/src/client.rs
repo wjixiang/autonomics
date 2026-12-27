@@ -124,13 +124,27 @@ impl GatewayClient {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<T> {
+        self.request_with_revision(method, path, body, None).await
+    }
+
+    async fn request_with_revision<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+        revision: Option<i64>,
+    ) -> Result<T> {
         let mut builder = self.http.request(method, self.url(path));
+        if let Some(rev) = revision {
+            builder = builder.header(reqwest::header::IF_MATCH, format!("\"{rev}\""));
+        }
         if let Some(body) = body {
             builder = builder.json(body);
         }
         // A cold probe verifies the complete model before the first inference.
         if (path.starts_with("/embedding/profiles/") && path.ends_with("/probe"))
             || path == "/embedding/runtime/unload"
+            || path == "/wiki/search/v2"
         {
             builder = builder.timeout(Duration::from_secs(185));
         }
@@ -448,6 +462,50 @@ impl GatewayClient {
     pub async fn wiki_entry_links(&self, entry_id: &str) -> Result<WikiEntryLinks> {
         self.get(&format!("/wiki/entries/{}/links", encode_segment(entry_id)))
             .await
+    }
+
+    pub async fn wiki_search_v2(
+        &self,
+        request: &wiki::semantic::Search,
+    ) -> Result<serde_json::Value> {
+        self.send(reqwest::Method::POST, "/wiki/search/v2", Some(request))
+            .await
+    }
+    pub async fn wiki_semantic_status(&self) -> Result<serde_json::Value> {
+        self.get("/wiki/search/semantic/v2").await
+    }
+    pub async fn wiki_semantic_plan(
+        &self,
+        selection: &wiki::semantic::Selection,
+    ) -> Result<serde_json::Value> {
+        self.send(
+            reqwest::Method::POST,
+            "/wiki/search/semantic/v2/plan",
+            Some(selection),
+        )
+        .await
+    }
+    pub async fn wiki_semantic_commit(&self, rev: i64, plan_id: &str) -> Result<serde_json::Value> {
+        self.request_with_revision(
+            reqwest::Method::PUT,
+            "/wiki/search/semantic/v2",
+            Some(&serde_json::json!({"plan_id":plan_id})),
+            Some(rev),
+        )
+        .await
+    }
+    pub async fn wiki_semantic_maintenance(
+        &self,
+        rev: i64,
+        action: &str,
+    ) -> Result<serde_json::Value> {
+        self.request_with_revision(
+            reqwest::Method::POST,
+            "/wiki/search/semantic/v2/maintenance",
+            Some(&serde_json::json!({"action":action})),
+            Some(rev),
+        )
+        .await
     }
 
     /// Run daemon-side BM25 search across wiki entries.

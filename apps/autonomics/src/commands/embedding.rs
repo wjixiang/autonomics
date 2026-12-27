@@ -1,6 +1,6 @@
 //! All model operations run in the existing gateway. No second worker or
 //! independent model registry is started by the CLI.
-use crate::cli::EmbeddingAction;
+use crate::cli::{EmbeddingAction, WikiIndexCommand};
 use color_eyre::eyre::{Result, eyre};
 
 pub async fn run(action: EmbeddingAction) -> Result<()> {
@@ -10,6 +10,45 @@ pub async fn run(action: EmbeddingAction) -> Result<()> {
     )?;
     let pin = client.embedding_catalog().await?.builtin_default;
     let output = match action {
+        EmbeddingAction::Index { command, .. } => match command {
+            WikiIndexCommand::Status => client.wiki_semantic_status().await?,
+            WikiIndexCommand::Plan { no_md, no_notes } => {
+                client
+                    .wiki_semantic_plan(&gateway::proto::WikiSelection {
+                        profile: client.embedding_profiles().await?.default_profile,
+                        include_md: !no_md,
+                        include_notes: !no_notes,
+                    })
+                    .await?
+            }
+            WikiIndexCommand::Enable { plan_id, revision } => {
+                client.wiki_semantic_commit(revision, &plan_id).await?
+            }
+            WikiIndexCommand::Maintain { action, revision } => {
+                client.wiki_semantic_maintenance(revision, &action).await?
+            }
+            WikiIndexCommand::Search {
+                query,
+                tag,
+                fallback,
+            } => {
+                client
+                    .wiki_search_v2(&gateway::proto::WikiSearch {
+                        query,
+                        tags: tag,
+                        limit: 10,
+                        since: None,
+                        until: None,
+                        mode: gateway::proto::WikiMode::Hybrid,
+                        fallback: if fallback {
+                            gateway::proto::WikiFallback::Lexical
+                        } else {
+                            gateway::proto::WikiFallback::Error
+                        },
+                    })
+                    .await?
+            }
+        },
         EmbeddingAction::Status => serde_json::to_value(client.embedding_runtime().await?)?,
         EmbeddingAction::Install => {
             let mut job = client.install_embedding(&pin).await?;

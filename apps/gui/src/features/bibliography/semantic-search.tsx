@@ -4,6 +4,7 @@ import { gatewayRequest, newGatewayRequestId } from "@/gateway";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ManagedSemantic } from "./managed-semantic";
 import { SearchDialog } from "./search-dialog";
 import type { SearchRecall, SemanticConfig, SemanticStatus, SemanticMaintenanceAction, SemanticLimits } from "./bib-search-model";
 
@@ -100,7 +101,13 @@ function SemanticSettings({ config, onSaved, onClose }: { config: SemanticConfig
   </SearchDialog>;
 }
 
-export function SemanticSearchControls({ onReady, onInvalidate, onKeyword }: { onReady: () => void; onInvalidate: () => void; onKeyword: () => void }) {
+type Controls = { onReady: () => void; onInvalidate: () => void; onKeyword: () => void };
+
+export function SemanticSearchControls(props: Controls) {
+  return <ManagedSemantic {...props}><LegacyControls {...props} /></ManagedSemantic>;
+}
+
+function LegacyControls({ onReady, onInvalidate, onKeyword }: { onReady: () => void; onInvalidate: () => void; onKeyword: () => void }) {
   const { t } = useTranslation("bibliography");
   const [status, setStatus] = useState<SemanticStatus | null>(null);
   const [error, setError] = useState("");

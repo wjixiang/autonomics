@@ -94,6 +94,7 @@ pub struct NativeRuntime {
     pub(super) job: Mutex<Option<Arc<Job>>>,
     stats: Arc<Mutex<RuntimeStatus>>,
     queues: OnceLock<Queues>,
+    tokenizer: tokio::sync::OnceCell<Arc<tokenizers::Tokenizer>>,
 }
 
 impl NativeRuntime {
@@ -124,6 +125,7 @@ impl NativeRuntime {
             job: Mutex::default(),
             stats: Arc::default(),
             queues: OnceLock::new(),
+            tokenizer: Default::default(),
         }
     }
     /// Register the state databases owning bindings, never paths from an API request.
@@ -188,6 +190,7 @@ impl NativeRuntime {
             Purpose::Index => &queues.index,
         };
         Provider {
+            tokenizer: self.tokenizer.get().cloned(),
             profile: profile.clone(),
             tx: tx.clone(),
             purpose,
@@ -212,6 +215,27 @@ impl ManagedDriver for NativeRuntime {
         if !self.paths.available() {
             return Err(ResolveError::Unavailable);
         }
+        if purpose == Purpose::Index {
+            self.tokenizer
+                .get_or_try_init(|| async {
+                    let dir = self.paths.artifact();
+                    let digest = self.paths.model.tokenizer_sha256.clone();
+                    tokio::task::spawn_blocking(move || {
+                        use sha2::{Digest, Sha256};
+                        let bytes = std::fs::read(dir.join(TOKENIZER))
+                            .map_err(|_| ResolveError::ModelMissing)?;
+                        if format!("{:x}", Sha256::digest(&bytes)) != digest {
+                            return Err(ResolveError::IdentityMismatch);
+                        }
+                        tokenizers::Tokenizer::from_bytes(bytes)
+                            .map(Arc::new)
+                            .map_err(|_| ResolveError::IdentityMismatch)
+                    })
+                    .await
+                    .map_err(|_| ResolveError::Unavailable)?
+                })
+                .await?;
+        }
         Ok(Arc::new(self.provider(profile, purpose)))
     }
 }
@@ -230,6 +254,7 @@ enum Message {
     },
 }
 struct Provider {
+    tokenizer: Option<Arc<tokenizers::Tokenizer>>,
     profile: EmbeddingProfile,
     tx: mpsc::Sender<Message>,
     purpose: Purpose,
@@ -237,6 +262,14 @@ struct Provider {
 
 #[async_trait]
 impl TextEmbedder for Provider {
+    fn input_tokens(&self, text: &str) -> EmbedResult<usize> {
+        self.tokenizer
+            .as_ref()
+            .ok_or_else(|| Error::Provider("index tokenizer unavailable".into()))?
+            .encode(text, true)
+            .map(|e| e.len())
+            .map_err(|_| Error::Provider("tokenizer failed".into()))
+    }
     fn signature(&self) -> String {
         self.profile.space_id.clone()
     }

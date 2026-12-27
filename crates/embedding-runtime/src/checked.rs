@@ -39,6 +39,9 @@ impl CheckedProvider {
 
 #[async_trait]
 impl TextEmbedder for CheckedProvider {
+    fn input_tokens(&self, text: &str) -> Result<usize> {
+        self.inner.input_tokens(text)
+    }
     fn signature(&self) -> String {
         self.space_id.clone()
     }

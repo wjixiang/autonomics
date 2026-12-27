@@ -173,6 +173,9 @@ impl BibBase {
         mut self,
         resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
     ) -> Self {
+        if let Some(service) = &self.semantic {
+            service.attach(resolver.clone());
+        }
         self.embedding_resolver = Some(resolver);
         self
     }
@@ -203,6 +206,13 @@ impl BibBase {
     pub async fn open(path: impl AsRef<str>) -> Result<Self> {
         let core = BibCore::open(path).await?;
         Ok(crate::actor::spawn(core))
+    }
+
+    pub async fn open_with_embedding_resolver(
+        path: impl AsRef<str>,
+        resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
+    ) -> Result<Self> {
+        Ok(Self::open(path).await?.with_embedding_resolver(resolver))
     }
 
     /// Select an engine explicitly, bypassing the process rollout flag.
@@ -301,6 +311,9 @@ impl BibCore {
                 )
                 .await?,
             );
+            if path != ":memory:" {
+                base.semantic.as_mut().unwrap().storage = Some((db.clone(), path.to_owned()));
+            }
             let reader = db.connect()?;
             if path != ":memory:" {
                 reader.pragma_update("busy_timeout", 5000).await?;

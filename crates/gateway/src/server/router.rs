@@ -82,6 +82,23 @@ pub fn api_router(state: GatewayState) -> Router {
         .with_state(state)
 }
 
+pub(super) fn is_managed_wiki_path(path: &str) -> bool {
+    path.ends_with("/search/v2") || path.contains("/search/semantic/v2")
+}
+
+async fn wiki_v2_auth(
+    state: axum::extract::State<Arc<AuthContext>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, axum::response::Response> {
+    let path = request.uri().path();
+    if is_managed_wiki_path(path) {
+        bearer_or_session(state, request, next).await
+    } else {
+        Ok(next.run(request).await)
+    }
+}
+
 /// Compose the daemon's full public router: the gateway API under
 /// `/api/v1`, the bib module under `/api/v1/bib`, the bib web frontend's
 /// static routes, and `/api/health`.
@@ -144,7 +161,12 @@ pub fn router_with_bib(
             auth.clone(),
             bearer_or_session,
         )),
-        None => wiki_router,
+        // Legacy Wiki endpoints retain the loopback contract. All new
+        // inference and index controls require the gateway credential.
+        None => wiki_router.layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            wiki_v2_auth,
+        )),
     };
     let session: Router = Router::new()
         .route(

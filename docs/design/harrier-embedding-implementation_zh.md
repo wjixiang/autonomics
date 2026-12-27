@@ -1,6 +1,6 @@
 # Harrier 0.6B 默认嵌入模型实施方案
 
-2026-12-27 · 默认模型已选定，下文为分阶段设计，已落地范围见 PR2 与 PR3 记录。配套阅读 [公共检索设计](embedding-retrieval_zh.md) 和 [三模型实测记录](../benchmarks/harrier-embedding-baseline-linux.json)。
+2026-12-27 · 默认模型已选定，下文为分阶段设计，已落地范围见 PR2 至 PR5 记录。配套阅读 [公共检索设计](embedding-retrieval_zh.md) 和 [三模型实测记录](../benchmarks/harrier-embedding-baseline-linux.json)。
 
 ## 1. 产品决定
 
@@ -64,6 +64,51 @@
 ### PR3 实施记录
 
 [构建、安装、运维与离线测试](../../crates/embedding-runtime/README.md) 覆盖原生 CPU 推理、安装任务与进程管理。系统设置和 `autonomics embedding` 共用 Gateway。新增运行状态 `GET /api/v1/embedding/runtime` 和手动卸载进程 `POST /api/v1/embedding/runtime/unload`。安装、固定输入自检和删除均需要精确的配置引用。当前只使用内置可信目录，未发布独立签名目录和公共权重地址。库级启用和检索分别由 PR4、PR5 接入。
+
+### PR4 实施记录
+
+在系统设置安装 Harrier 后，进入文献库的主题检索，打开本地 Harrier 设置。默认只处理题名和摘要，可分别勾选标注和附件正文。预览会显示来源数、粗估块数、向量大小、磁盘可用空间和旧端点。确认后才建库。默认停止旧 Ollama 请求，用户可以选择在迁移期间继续使用原端点。未绑定的旧库沿用已有设置。托管模式需要持久化文献库、Tantivy 和宿主注入的解析器。
+
+| 相对路径（以 `/api/v1/bib/search/semantic/v2` 为根） | 调用方式 |
+| --- | --- |
+| 根路径 GET | 读取 revision、授权状态、活动和候选代、回滚信息、进度与故障 |
+| `/plan` POST | 提交固定版本的 profile 和三个可选布尔字段 `include_annotations`、`include_fulltext`、`keep_legacy`。预览只在当前服务中保留五分钟，新预览替换前一个 |
+| 根路径 PUT | 请求体使用预览的 `plan_id`，If-Match 使用预览的 revision。计划失效或来源变化后需要重新预览 |
+| `/maintenance` POST | If-Match 使用当前 revision。支持 pause、resume、retry、rebuild、cancel_build、rollback、disable 和 purge。回到 Ollama 必须同时传入 `confirm_legacy_origin`。清除前先停用 |
+
+宿主按文献库规范路径保存绑定指纹。复制到新路径或旧配置发生变化时，需要重新确认。每个候选代在独立目录中复用增量索引，发布前重新打开快照并复查来源修订和提交令牌。查询仍通过 `/api/v1/bib/search/v2` 的 hybrid 模式执行，返回原文定位证据。索引未就绪时可手动切回关键词。清除托管索引保留文献、模型文件和旧版 v1 文件。
+
+磁盘预估按每 384 个字符近似一块、每块 4096 字节估算。提交时检查向量所需空间，文件映射、临时写入和分词差异仍可能导致实际空间不足。实际切块使用模型分词器，包含题名、换行和结束标记在内最多 512 个 token。
+
+回归测试使用 `cargo test --locked -p bib-base --test managed_semantic`。本地有 PR3 离线包与原生 worker 时，运行 `HARRIER_TEST_DIR="$PWD/target/pr3" cargo test --locked -p runtime --test harrier_bibliography -- --ignored`。
+
+### PR5 实施记录
+
+在系统设置安装 Harrier 后，从 Wiki 侧栏的搜索视图打开「本地索引」。预览会显示当前库的词条数、估计分块数及向量占用。标题和别名固定纳入索引，Markdown 正文、批注可以分别选择。确认后后台建库，搜索仍默认使用关键词。勾选「混合检索」后才会编码问题。结果显示两路排名和原文片段。点击命中时，界面重新读取词条和 cell 并比对内容摘要，原文已变化则要求重搜。标题和旧库无实体 cell 的正文打开词条，其余命中打开对应 cell。
+
+旧的 GET 和 POST `/api/v1/wiki/search` 保持不变。新接口通过网关凭据或浏览器会话认证。库绑定指纹还需要与当前宿主和库路径匹配。迁移到新路径后需重新预览并确认。系统沿用网关现有的单用户权限边界。
+
+| 路径（相对 `/api/v1/wiki/search`） | 行为 |
+| --- | --- |
+| POST `/v2` | `mode` 默认 lexical。hybrid 默认严格执行，只有显式传入 `fallback: "lexical"` 才允许索引未就绪等情况回退。授权失败、请求无效或修订冲突不会自动重试。返回实际模式、原因、两路名次和原始 UTF-8 字节范围 |
+| GET `/semantic/v2` | 查询授权、修订、活动代、目标代、回滚代、待处理数、已建块数和错误 |
+| POST `/semantic/v2/plan` | 固定 profile 版本和 include_md、include_notes。预览五分钟有效，每个库句柄只保留最新一份 |
+| PUT `/semantic/v2` | 传入 plan_id 和 If-Match 修订。来源或绑定发生变化后必须重新预览 |
+| POST `/semantic/v2/maintenance` | 传入 action 和 If-Match 修订，支持 pause、resume、retry、rebuild、cancel_build、rollback、disable 和 purge。清除前先停用，清除只影响当前库的语义索引 |
+
+CLI 通过运行中的网关访问当前 Wiki，输出 JSON。可用 `--no-md`、`--no-notes` 缩小预览范围。下面的修订号和计划 ID 需替换为实际返回值。
+
+```sh
+autonomics embedding index --library wiki plan
+autonomics embedding index enable --plan-id PLAN_ID --revision 0
+autonomics embedding index status
+autonomics embedding index search '如何测量单个免疫细胞的基因表达？' --tag 方法 --fallback
+autonomics embedding index maintain pause --revision 2
+```
+
+[存储层](../../crates/wiki/src/storage/turso_wiki_storage.rs)与词条更新同事务写入变更序号及分代队列。[后台任务](../../crates/wiki/src/semantic/worker.rs)使用独立连接和可过期的任务租约，事务外分词和推理。块位置与向量分开保存，库内相同模型空间和输入哈希可复用向量。新代追平后，在业务库事务中检查待处理数和标题覆盖再发布。编辑期间严格混合检索可能短暂不可用，侧栏会标明何时仅返回关键词结果。
+
+首版对过滤后的向量做精确扫描，按词条取最高分块，与 BM25 各取前 100 名，等权 RRF 的 k 为 60。容量预估按字符数近似，未计入数据库开销及旧代。没有使用大规模语料校准耗时或检索增益。离线原生测试可用 `HARRIER_TEST_DIR="$PWD/target/pr3" cargo test --locked -p runtime --test harrier_wiki -- --ignored`，侧栏测试在 `apps/gui` 下运行 `node tests/wiki-semantic.mjs`。
 
 ## 3. 运行时和包管理
 

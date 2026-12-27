@@ -217,6 +217,55 @@ impl EmbeddingManager {
 
 #[async_trait]
 impl EmbeddingResolver for EmbeddingManager {
+    fn describe(&self, pin: &ProfileRef) -> Result<(String, usize, usize), ResolveError> {
+        let p = self.lookup(pin).map_err(|_| ResolveError::UnknownProfile)?;
+        if !self
+            .driver
+            .as_ref()
+            .is_some_and(|d| d.installed(&self.preset))
+        {
+            return Err(ResolveError::ModelMissing);
+        }
+        if self
+            .native
+            .as_ref()
+            .is_some_and(|n| !n.status().worker_available)
+        {
+            return Err(ResolveError::Unavailable);
+        }
+        Ok((
+            p.space_id,
+            self.preset.dimensions,
+            self.preset.max_input_tokens,
+        ))
+    }
+    fn approvals(&self, scope: &str) -> Result<Vec<String>, ResolveError> {
+        self.store
+            .meta(&format!("embedding.binding.{scope}"))
+            .map_err(|_| ResolveError::RegistryUnavailable)?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|_| ResolveError::RegistryUnavailable)
+            .map(Option::unwrap_or_default)
+    }
+    fn set_approvals(&self, scope: &str, allowed: &[String]) -> Result<(), ResolveError> {
+        let key = format!("embedding.binding.{scope}");
+        let value =
+            serde_json::to_string(allowed).map_err(|_| ResolveError::RegistryUnavailable)?;
+        self.store
+            .with_conn(move |db| async move {
+                db.connect()
+                    .await?
+                    .execute(
+                        "INSERT OR REPLACE INTO config_meta(key,value) VALUES(?1,?2)",
+                        (key, value),
+                    )
+                    .await?;
+                Ok(())
+            })
+            .map_err(|_| ResolveError::RegistryUnavailable)
+    }
+
     async fn resolve(
         &self,
         grant: &EmbeddingGrant,
