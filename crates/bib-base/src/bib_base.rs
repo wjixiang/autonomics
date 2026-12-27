@@ -133,6 +133,7 @@ pub enum SearchEngineMode {
 /// queue in FIFO order on the actor — two simultaneous readers can no
 /// longer trip turso's `concurrent use forbidden` guard (issue #143).
 pub struct BibBase {
+    pub(crate) embedding_resolver: Option<std::sync::Arc<dyn text_embedding::EmbeddingResolver>>,
     pub(crate) tx: mpsc::Sender<BibCommand>,
     pub(crate) changes: tokio::sync::watch::Sender<u64>,
     pub(crate) semantic: Option<crate::semantic_service::SemanticService>,
@@ -168,6 +169,30 @@ pub(crate) struct SearchCandidate {
 }
 
 impl BibBase {
+    pub fn with_embedding_resolver(
+        mut self,
+        resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
+    ) -> Self {
+        if let Some(service) = &self.semantic {
+            service.attach(resolver.clone());
+        }
+        self.embedding_resolver = Some(resolver);
+        self
+    }
+
+    pub async fn resolve_embedding(
+        &self,
+        grant: &text_embedding::EmbeddingGrant,
+        purpose: text_embedding::Purpose,
+    ) -> std::result::Result<text_embedding::ResolvedEmbedding, text_embedding::ResolveError> {
+        grant.check(text_embedding::LibraryKind::Bibliography, purpose)?;
+        self.embedding_resolver
+            .as_ref()
+            .ok_or(text_embedding::ResolveError::Unavailable)?
+            .resolve(grant, purpose)
+            .await
+    }
+
     /// Open (or create) a local SQLite database file and run migrations.
     ///
     /// Uses turso's `multiprocess_wal` engine feature so that multiple
@@ -181,6 +206,13 @@ impl BibBase {
     pub async fn open(path: impl AsRef<str>) -> Result<Self> {
         let core = BibCore::open(path).await?;
         Ok(crate::actor::spawn(core))
+    }
+
+    pub async fn open_with_embedding_resolver(
+        path: impl AsRef<str>,
+        resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
+    ) -> Result<Self> {
+        Ok(Self::open(path).await?.with_embedding_resolver(resolver))
     }
 
     /// Select an engine explicitly, bypassing the process rollout flag.
@@ -279,6 +311,9 @@ impl BibCore {
                 )
                 .await?,
             );
+            if path != ":memory:" {
+                base.semantic.as_mut().unwrap().storage = Some((db.clone(), path.to_owned()));
+            }
             let reader = db.connect()?;
             if path != ":memory:" {
                 reader.pragma_update("busy_timeout", 5000).await?;
@@ -314,6 +349,8 @@ impl BibCore {
     pub async fn migrate(&self) -> Result<()> {
         let conn = self.write_conn();
         conn.execute_batch(SCHEMA_SQL).await?;
+        conn.execute_batch(text_embedding::resolver::BINDING_SCHEMA)
+            .await?;
         crate::collection_schema::prepare_legacy(&conn)
             .await
             .map_err(|e| Error::Unknown(format!("prepare collection schema: {e}")))?;

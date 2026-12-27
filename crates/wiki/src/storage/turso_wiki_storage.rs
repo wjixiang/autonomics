@@ -332,6 +332,7 @@ async fn guard_wal(conn: std::sync::Weak<Mutex<Connection>>, wal: PathBuf) {
 
 /// Turso 存储后端。
 pub struct TursoWikiStorage {
+    source: Option<crate::semantic::Source>,
     conn: Arc<Mutex<Connection>>,
     /// 附件 blob 后端;未配置时 attach/get 报错,list(纯元数据)仍可用。
     blob: Option<Arc<dyn BlobStore>>,
@@ -410,7 +411,12 @@ impl TursoWikiStorage {
                 PathBuf::from(format!("{path}-wal")),
             ));
         }
-        Ok(Self { conn, blob: None })
+        let source = (path != ":memory:").then(|| crate::semantic::Source::new(db, path));
+        Ok(Self {
+            conn,
+            blob: None,
+            source,
+        })
     }
 
     /// The connection, with the holder on record.
@@ -487,9 +493,10 @@ impl WikiEntryStorage for TursoWikiStorage {
                 conn.execute(
                     "UPDATE entries SET deleted_at = ?2 \
                      WHERE id = ?1 AND deleted_at IS NULL",
-                    turso::params![id, now],
+                    turso::params![id.as_str(), now],
                 )
                 .await?;
+                crate::semantic::dirty(conn, &id).await?;
                 Ok(())
             })
         })
@@ -519,6 +526,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                         turso::params![id.as_str()],
                     )
                     .await?;
+                    crate::semantic::dirty(conn, &id).await?;
                     let cells = load_cells(conn, &id).await?;
                     if !cells.is_empty() {
                         let entry = load_entry(conn, uuid).await?;
@@ -605,6 +613,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                     turso::params![id.clone()],
                 )
                 .await?;
+                crate::semantic::forget(conn, &id).await?;
                 conn.execute("DELETE FROM entries WHERE id = ?1", turso::params![id])
                     .await?;
                 Ok(())
@@ -962,6 +971,9 @@ impl WikiEntryStorage for TursoWikiStorage {
                     )
                     .await?;
                 if affected > 0 {
+                    for reference in load_cell_references(conn, &id).await? {
+                        crate::semantic::dirty(conn, &reference.entry_id).await?;
+                    }
                     conn.execute(
                         "UPDATE entries SET mtime = max(mtime + 1, ?2)
                      WHERE id IN (SELECT entry_id FROM wiki_entry_cells WHERE id = ?1)
@@ -1225,6 +1237,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                 )
                 .await?;
 
+                crate::semantic::dirty(conn,&entry_id).await?;
                 load_edges(conn, &entry_id).await
             })
         })
@@ -1529,6 +1542,10 @@ impl WikiIndexStorage for TursoWikiStorage {
 
 #[async_trait]
 impl WikiSearchStorage for TursoWikiStorage {
+    fn semantic_source(&self) -> Option<crate::semantic::Source> {
+        self.source.clone()
+    }
+
     async fn search_with_filter(
         &self,
         query: &str,
@@ -1697,6 +1714,9 @@ impl WikiSearchStorage for TursoWikiStorage {
 /// 执行,理由见 [`TursoWikiStorage::open`]。
 async fn init_schema_on(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA_SQL).await?;
+    conn.execute_batch(crate::semantic::SCHEMA).await?;
+    conn.execute_batch(text_embedding::resolver::BINDING_SCHEMA)
+        .await?;
     // Create the artifact table before any `pragma_table_info` read so schema
     // changes propagate to subsequent connections (including `:memory:`).
     conn.execute_batch(crate::artifacts::SCHEMA).await?;
@@ -2141,6 +2161,7 @@ async fn write_derived(conn: &Connection, entry: &KnowledgeEntryData) -> Result<
 /// 重建 `entry` 的检索倒排与别名/标签索引:文档 = title + alias +
 /// content 拼接后分词。幂等:先清该条目旧行再写。
 async fn reindex_entry(conn: &Connection, entry: &KnowledgeEntryData) -> Result<()> {
+    crate::semantic::dirty(conn, &entry.id).await?;
     for table in ["search_postings", "search_docs", "aliases", "tags"] {
         conn.execute(
             &format!("DELETE FROM {table} WHERE entry_id = ?1"),

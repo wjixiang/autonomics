@@ -14,7 +14,7 @@ const calls = [];
 let browser;
 try {
   for (let attempt = 0; !output.includes(origin); attempt++) {
-    if (server.exitCode !== null || attempt > 100) throw new Error(`Vite failed: ${output}`);
+    if (server.exitCode !== null || attempt > 1200) throw new Error(`Vite failed: ${output}`);
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   const executablePath = process.env.PDF_TEST_CHROMIUM || ['/usr/bin/chromium', '/opt/google/chrome/chrome'].find(existsSync);
@@ -28,6 +28,12 @@ try {
     const path = new URL(request.url()).pathname.replace(/^\/api\/v1/, '');
     const body = request.postDataJSON();
     calls.push({ path, method: request.method(), body });
+    if (path === '/embedding/profiles') return route.fulfill({ json: { default_profile: { id: 'harrier', version: 'v1' } } });
+    if (path === '/bib/search/semantic/v2') return route.fulfill({ json: { revision: 0, phase: 'unbound', enabled: false } });
+    if (path === '/bib/search/semantic/v2/plan') return route.fulfill({ json: {
+      plan_id: 'preview', revision: 0, target: { selection: body }, documents: 2, estimated_chunks: 3,
+      vector_bytes: 12288, available_bytes: 1048576, legacy_origin: 'http://localhost:11434',
+    } });
     if (path === '/bib/collections') return route.fulfill({ json: { collections: [] } });
     if (path === '/bib/health') return route.fulfill({ json: { article_count: 2 } });
     if (path === '/bib/collections/changes') return route.fulfill({ json: {} });
@@ -111,6 +117,22 @@ try {
   await alpha().waitFor();
   await input.focus(); await input.press('Escape');
   assert.equal(await input.inputValue(), '');
+  await page.getByRole('combobox', { name: 'Search mode' }).click();
+  await page.getByRole('option', { name: /Topic/ }).click();
+  await page.getByRole('button', { name: 'Local Harrier search' }).click();
+  await page.getByRole('checkbox', { name: 'Include annotations' }).check();
+  await page.getByRole('button', { name: 'Preview indexing' }).click();
+  await page.getByText(/Confirmation stops requests to http/).waitFor();
+  assert.deepEqual(calls.find(c => c.path.endsWith('/semantic/v2/plan')).body, {
+    profile: { id: 'harrier', version: 'v1' }, include_annotations: true, include_fulltext: false, keep_legacy: false,
+  });
+  assert.equal(calls.some(c => c.method === 'PUT' && c.path.endsWith('/semantic/v2')), false);
+  const [commit] = await Promise.all([
+    page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/semantic/v2')),
+    page.getByRole('button', { name: 'Confirm and build' }).click(),
+  ]);
+  assert.equal(commit.headers()['if-match'], '"0"');
+  assert.deepEqual(commit.postDataJSON(), { plan_id: 'preview' });
   assert.deepEqual(errors, []);
   console.log('V2 search, Unicode highlights, exact filters, stale responses, metadata cache and export passed');
 } finally {

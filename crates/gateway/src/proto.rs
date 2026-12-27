@@ -242,3 +242,21 @@ pub struct PutSettingRequest {
     pub key: String,
     pub value: String,
 }
+
+pub use runtime::embedding_runtime::{
+    EmbeddingCatalog, EmbeddingPreset, EmbeddingProfile, EmbeddingProfiles, ProfileSettings,
+};
+pub use text_embedding::ProfileRef;
+
+pub use runtime::embedding_runtime::{InstallJob, RuntimeStatus as EmbeddingRuntimeStatus};
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct EmbeddingProbe {
+    pub profile: ProfileRef,
+    pub device: String,
+    pub dimensions: usize,
+    pub elapsed_ms: u64,
+}
+
+pub use wiki::semantic::{
+    Fallback as WikiFallback, Mode as WikiMode, Search as WikiSearch, Selection as WikiSelection,
+};

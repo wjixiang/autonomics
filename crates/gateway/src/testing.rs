@@ -89,7 +89,12 @@ async fn start_gateway(
     let mut config = RuntimeConfig::default();
     isolate_runtime_paths(&mut config, root.join("data"), root.join("state"));
     config.embedding.enabled = false;
-    let infra = ResearchServices::open(&config).await.unwrap();
+    let config_store = Arc::new(
+        autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
+    );
+    let infra = ResearchServices::open_with_store(&config, config_store.clone())
+        .await
+        .unwrap();
     let hub = EventHub::new();
     let shutdown = CancellationToken::new();
     let token = uuid::Uuid::new_v4().simple().to_string();
@@ -113,9 +118,6 @@ async fn start_gateway(
     acp_manager
         .workspaces()
         .set_datalake(infra.datalake.clone());
-    let config_store = Arc::new(
-        autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
-    );
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()
         .unwrap_or_default();

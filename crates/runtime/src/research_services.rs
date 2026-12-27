@@ -1,5 +1,6 @@
 //! Shared stores and clients used by the gateway and ACP.
 
+use embedding_runtime::EmbeddingManager;
 use local_fs::LocalStore;
 use std::sync::Arc;
 use wiki::service::WikiHandle;
@@ -14,6 +15,7 @@ use crate::storage_dirs::{
 /// Research services shared by the gateway and ACP.
 #[derive(Clone)]
 pub struct ResearchServices {
+    pub embeddings: Arc<EmbeddingManager>,
     pub workspace: Arc<LocalStore>,
     pub browser_downloads: Arc<LocalStore>,
     pub literature_files: Arc<bib_base::LiteratureFiles>,
@@ -26,6 +28,31 @@ pub struct ResearchServices {
 impl ResearchServices {
     /// Open the shared research stores.
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
+        let store = autonomics_config::ConfigStore::open(&config.app_db_path)
+            .map_err(|e| Error::Other(e.to_string()))?;
+        Self::open_with_store(config, Arc::new(store)).await
+    }
+
+    pub async fn open_with_store(
+        config: &RuntimeConfig,
+        store: Arc<autonomics_config::ConfigStore>,
+    ) -> Result<Self> {
+        Self::open_with_embeddings(
+            config,
+            Arc::new(EmbeddingManager::new(store).with_native(
+                embedding_runtime::NativeRuntime::bundled(&config.state_dir).with_libraries(vec![
+                    config.bib_db_path.clone(),
+                    config.wiki_db_path.clone(),
+                ]),
+            )),
+        )
+        .await
+    }
+
+    pub async fn open_with_embeddings(
+        config: &RuntimeConfig,
+        embeddings: Arc<EmbeddingManager>,
+    ) -> Result<Self> {
         ensure_runtime_dirs(config)?;
         let workspace = Arc::new(LocalStore::new(workspace_root(config)));
         let browser_downloads = Arc::new(LocalStore::new(
@@ -35,9 +62,9 @@ impl ResearchServices {
             bib_base::LiteratureFiles::new(literature_root(config))
                 .with_workspace(workspace_root(config)),
         );
-        let bib = open_bibliography(config, &literature_files).await?;
+        let bib = open_bibliography(config, &literature_files, embeddings.clone()).await?;
         bib.apply_external_credentials(&bib_external_credentials(&config.external_resources));
-        let wiki = open_wiki(config).await?;
+        let wiki = open_wiki(config, embeddings.clone()).await?;
         let datalake = Arc::new(
             data_lake::DataLake::open(config.state_dir.join("datalake.db"))
                 .await
@@ -45,6 +72,7 @@ impl ResearchServices {
         );
 
         Ok(Self {
+            embeddings,
             workspace,
             browser_downloads,
             literature_files,
@@ -68,7 +96,10 @@ impl ResearchServices {
 /// `config.wiki_db_path`, blobs under the `/wiki-attachments` VFS mount
 /// (rooted at `state_dir/wiki-attachments`, ensured by `vfs_setup`), every
 /// agent gets the read tool group.
-async fn open_wiki(config: &RuntimeConfig) -> Result<Arc<WikiHandle>> {
+async fn open_wiki(
+    config: &RuntimeConfig,
+    embeddings: Arc<EmbeddingManager>,
+) -> Result<Arc<WikiHandle>> {
     let wiki_db = config.wiki_db_path.clone();
     tracing::info!(
         path = %wiki_db.display(),
@@ -85,7 +116,9 @@ async fn open_wiki(config: &RuntimeConfig) -> Result<Arc<WikiHandle>> {
         .await
         .map_err(|error| Error::Other(format!("open wiki artifact store: {error}")))?;
     Ok(Arc::new(
-        wiki::service::start(Arc::new(storage)).with_artifact_store(artifacts),
+        wiki::service::start(Arc::new(storage))
+            .with_artifact_store(artifacts)
+            .with_embedding_resolver(embeddings),
     ))
 }
 
@@ -110,6 +143,7 @@ fn bib_external_credentials(
 async fn open_bibliography(
     config: &RuntimeConfig,
     files: &Arc<bib_base::LiteratureFiles>,
+    embeddings: Arc<EmbeddingManager>,
 ) -> Result<Arc<bib_base::BibShared>> {
     let bib_db_path = config.bib_db_path.clone();
     tracing::info!(
@@ -117,10 +151,11 @@ async fn open_bibliography(
         bib_db_path.display()
     );
     let bib = Arc::new(
-        bib_base::BibShared::open_with_storage(
+        bib_base::BibShared::open_with_storage_and_embeddings(
             &bib_db_path,
             config.bib_http.clone(),
             Some(files.clone()),
+            Some(embeddings),
         )
         .await?,
     );

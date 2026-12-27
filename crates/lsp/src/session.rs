@@ -260,12 +260,8 @@ async fn run(
                             return settings.clone();
                         }
                         let prefix = format!("{server_id}.");
-                        section
-                            .strip_prefix(&prefix)
-                            .and_then(|path| {
-                                path.split('.')
-                                    .try_fold(&settings, |value, key| value.get(key))
-                            })
+                        section.strip_prefix(&prefix).unwrap_or(section).split('.')
+                            .try_fold(&settings, |value, key| value.get(key))
                             .cloned()
                             .unwrap_or_default()
                     })
@@ -384,7 +380,10 @@ async fn initialize(
         process_id: Some(std::process::id()),
         root_uri: Some(workspace.uri.clone()),
         workspace_folders: Some(vec![workspace]),
-        initialization_options: Some(config.configuration.clone()),
+        initialization_options: config
+            .initialization_options
+            .clone()
+            .or_else(|| Some(config.configuration.clone())),
         capabilities: lsp::ClientCapabilities {
             general: Some(lsp::GeneralClientCapabilities {
                 position_encodings: Some(vec![lsp::PositionEncodingKind::UTF16]),
@@ -831,7 +830,12 @@ fn sync_document(
                 .notify::<notif::DidOpenTextDocument>(lsp::DidOpenTextDocumentParams {
                     text_document: lsp::TextDocumentItem {
                         uri: uri.clone(),
-                        language_id: config.language.clone(),
+                        language_id: config
+                            .languages
+                            .language(&document.path.absolute)
+                            .ok_or(LspError::UnsupportedLanguage)?
+                            .id
+                            .clone(),
                         version: *version,
                         text: document.text.to_string(),
                     },

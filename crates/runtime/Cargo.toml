@@ -16,6 +16,7 @@ serde = { workspace = true }
 fs4 = "0.13"
 local-fs = { path = "../local-fs" }
 text-embedding = { path = "../text-embedding" }
+embedding-runtime = { path = "../embedding-runtime" }
 bib-base = { path = "../bib-base" }
 tokio = { workspace = true }
 thiserror = { workspace = true }

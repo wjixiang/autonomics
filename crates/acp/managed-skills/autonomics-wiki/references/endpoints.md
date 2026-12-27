@@ -1,7 +1,7 @@
 # Wiki API Endpoint Index
 
 Generated from `autonomics-wiki` OpenAPI contract (`/api/v1/wiki/*`).
-Scope: 27 paths, 36 operations, 56 schemas.
+Scope: 31 paths, 41 operations, 70 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -72,6 +72,11 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | --- | --- | --- | --- |
 | GET | `/api/v1/wiki/search` | Search entries (BM25) | — |
 | POST | `/api/v1/wiki/search` | Search entries with tag and mtime filters | application/json → SearchBody |
+| GET | `/api/v1/wiki/search/semantic/v2` | Inspect local Wiki index coverage and binding | — |
+| PUT | `/api/v1/wiki/search/semantic/v2` | Confirm a Wiki indexing plan | application/json → WikiSemanticCommit |
+| POST | `/api/v1/wiki/search/semantic/v2/maintenance` | Maintain a local Wiki index | application/json → WikiSemanticMaintenance |
+| POST | `/api/v1/wiki/search/semantic/v2/plan` | Preview a local Wiki index without running inference | application/json → WikiSemanticSelection |
+| POST | `/api/v1/wiki/search/v2` | Search Wiki by keyword or hybrid rank with cell evidence | application/json → WikiSemanticSearch |
 
 ## wiki-versions
 
