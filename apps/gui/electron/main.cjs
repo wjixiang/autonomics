@@ -585,11 +585,11 @@ app.whenReady().then(async () => {
       const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
       if (!mod) return;
       const key = input.key.toLowerCase();
-      if (!input.shift && key === "f" && tab.view.getVisible()) {
+      if (!input.shift && (key === "f" || key === "l") && tab.view.getVisible()) {
         event.preventDefault();
         if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
           shellContents.focus();
-          shellContents.send("browser:open-find", tab.id);
+          shellContents.send(key === "f" ? "browser:open-find" : "browser:focus-address", tab.id);
         }
       } else if (input.shift && key === "r" && allowedPage(page.getURL())) {
         event.preventDefault();

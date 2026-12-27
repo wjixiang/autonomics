@@ -79,6 +79,8 @@
     "resumeMarkup": "Resume snapshot markup",
     "discardMarkup": "Discard snapshot and markup",
     "annotateElement": "Annotate page element",
+    "ask": "Ask Autonomics",
+    "askHint": "Select a page element, add a question, then attach it to chat",
     "annotateElementHint": "Click an element to box it and add a note. Press Esc to cancel.",
     "profiles": "Browser profiles",
     "currentProfile": "Current profile",

@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
     ipcRenderer.on("browser:downloads-updated", receive);
     return () => ipcRenderer.removeListener("browser:downloads-updated", receive);
   },
+  onFocusAddress: (listener) => {
+    const receive = (_event, tabId) => listener(tabId);
+    ipcRenderer.on("browser:focus-address", receive);
+    return () => ipcRenderer.removeListener("browser:focus-address", receive);
+  },
   onOpenFind: (listener) => {
     const receive = (_event, tabId) => listener(tabId);
     ipcRenderer.on("browser:open-find", receive);
