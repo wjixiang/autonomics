@@ -34,11 +34,12 @@ import {
   useAcpState,
 } from "./acp-store";
 import { leafName } from "@/features/agent";
-import type {
-  HarnessConfig,
-  McpAccessMode,
-  PermissionMode,
-  SessionDetail,
+import {
+  resolveEffectivePermissionMode,
+  type HarnessConfig,
+  type McpAccessMode,
+  type PermissionMode,
+  type SessionDetail,
 } from "./acp-types";
 
 const PERMISSION_MODES: PermissionMode[] = [
@@ -107,6 +108,7 @@ export function NewAcpSessionDialog(props: {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
+  const [permissionOverridden, setPermissionOverridden] = useState(false);
   const [mcpChoice, setMcpChoice] = useState<McpChoice>("inherit");
   const [panel, setPanel] = useState<Panel>(null);
   const [railQuery, setRailQuery] = useState("");
@@ -116,6 +118,14 @@ export function NewAcpSessionDialog(props: {
   const wasOpen = useRef(false);
   const workspaces = useAcpWorkspaces().workspaces ?? [];
   const chosenWorkspace = workspaceId ? workspaces.find((item) => item.id === workspaceId) : undefined;
+  const inheritedPermissionMode = resolveEffectivePermissionMode(
+    chosenWorkspace?.permission_mode,
+    harness?.permission_mode,
+    acp.defaultPermissionMode,
+  );
+  const effectivePermissionMode = permissionOverridden
+    ? permissionMode
+    : inheritedPermissionMode;
   // Workspaces without a session are still places to start one.
   const recentWorkspaces = useMemo(
     () => workspaces.filter((item) => !item.archived).slice(0, 6),
@@ -125,7 +135,6 @@ export function NewAcpSessionDialog(props: {
   const applyHarness = (target: HarnessConfig) => {
     setHarnessId(target.id);
     setCwd(target.default_cwd ?? "");
-    setPermissionMode(target.permission_mode);
     setMcpChoice(target.attach_mcp ? "inherit" : "off");
   };
 
@@ -143,6 +152,7 @@ export function NewAcpSessionDialog(props: {
       setPrompt("");
       setTitle("");
       setAdditionalDirsText("");
+      setPermissionOverridden(false);
       // A session started from a workspace shows which directory it binds to.
       setPanel(props.initialWorkspaceId ? "cwd" : null);
       setRailQuery("");
@@ -187,7 +197,7 @@ export function NewAcpSessionDialog(props: {
         title: title.trim() || undefined,
         cwd: workspaceId ? undefined : cwd.trim() || undefined,
         additional_dirs,
-        permission_mode: permissionMode,
+        permission_mode: permissionOverridden ? permissionMode : undefined,
         attach_mcp: mcpChoice !== "off",
         mcp_access: mcpChoice === "off" || mcpChoice === "inherit" ? undefined : mcpChoice,
         auto_start: true,
@@ -369,9 +379,9 @@ export function NewAcpSessionDialog(props: {
                 title={t("newSessionDialog.options.permission")}
                 onClick={() => togglePanel("permission")}
               >
-                <PermissionModeIcon mode={permissionMode} />
+                <PermissionModeIcon mode={effectivePermissionMode} />
                 <span className={cn("max-w-32 truncate", panel === "permission" && "text-foreground")}>
-                  {t(`permissions.${permissionMode}`)}
+                  {t(`permissions.${effectivePermissionMode}`)}
                 </span>
               </button>
               <button
@@ -420,8 +430,12 @@ export function NewAcpSessionDialog(props: {
                 {PERMISSION_MODES.map((mode) => (
                   <ChoiceRow
                     key={mode}
-                    checked={permissionMode === mode}
-                    onSelect={() => { setPermissionMode(mode); setPanel(null); }}
+                    checked={effectivePermissionMode === mode}
+                    onSelect={() => {
+                      setPermissionMode(mode);
+                      setPermissionOverridden(true);
+                      setPanel(null);
+                    }}
                     icon={<PermissionModeIcon mode={mode} />}
                     label={t(`permissions.${mode}`)}
                     description={t(PERMISSION_DESCRIPTION_KEYS[mode])}

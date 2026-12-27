@@ -2511,3 +2511,238 @@ async fn list_sessions_filters_workspace_family_and_events_endpoint_pages_cleanl
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn runtime_acp_default_permission_mode_and_overrides_via_http() {
+    let daemon = start_test_gateway().await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = reqwest::Client::new();
+
+    // 1. Default runtime.acp config starts at "ask".
+    let cfg: Value = http
+        .get(format!("{base}/config/runtime.acp"))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cfg["values"]["default_permission_mode"], "ask");
+    assert_eq!(cfg["restart_required"], false);
+
+    // 2. Create a harness inheriting the global default, and a workspace inheriting it.
+    let harness: Value = http
+        .post(format!("{base}/acp/harnesses"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "name": "Global Default Test Harness",
+            "command": "true",
+            "args": [],
+            "env": {},
+            "env_remove": [],
+            "permission_mode": null,
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(harness["permission_mode"].is_null());
+    let harness_id = harness["id"].as_str().unwrap().to_string();
+
+    let ws: Value = http
+        .post(format!("{base}/acp/workspaces"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "name": "Perm Inheritance WS" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ws["permission_mode"].is_null());
+    let ws_id = ws["id"].as_str().unwrap().to_string();
+
+    // 3. Update global default live to auto_allow_workspace -> new session picks it up.
+    http.put(format!("{base}/config/runtime.acp"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "default_permission_mode": "auto_allow_workspace" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let s_global: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "harness_id": harness_id,
+            "workspace_id": ws_id,
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(s_global["permission_mode"], "auto_allow_workspace");
+
+    // 4. Harness override beats global default.
+    http.put(format!("{base}/acp/harnesses/{harness_id}"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "name": "Global Default Test Harness",
+            "command": "true",
+            "args": [],
+            "env": {},
+            "env_remove": [],
+            "permission_mode": "auto_allow_all",
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let s_harness: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "harness_id": harness_id,
+            "workspace_id": ws_id,
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(s_harness["permission_mode"], "auto_allow_all");
+
+    // 5. Workspace override beats harness override and global default.
+    let ws_patched: Value = http
+        .patch(format!("{base}/acp/workspaces/{ws_id}"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "permission_mode": "ask" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ws_patched["permission_mode"], "ask");
+
+    let s_ws: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "harness_id": harness_id,
+            "workspace_id": ws_id,
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(s_ws["permission_mode"], "ask");
+
+    // 6. Explicit session permission beats workspace override.
+    let s_explicit: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "harness_id": harness_id,
+            "workspace_id": ws_id,
+            "permission_mode": "auto_allow_all",
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(s_explicit["permission_mode"], "auto_allow_all");
+
+    // 7. Resetting workspace and harness back to inherit restores global default.
+    let ws_cleared: Value = http
+        .patch(format!("{base}/acp/workspaces/{ws_id}"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({ "permission_mode": null }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ws_cleared["permission_mode"].is_null());
+
+    http.put(format!("{base}/acp/harnesses/{harness_id}"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "name": "Global Default Test Harness",
+            "command": "true",
+            "args": [],
+            "env": {},
+            "env_remove": [],
+            "permission_mode": "inherit",
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    let s_back_to_global: Value = http
+        .post(format!("{base}/acp/sessions"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({
+            "harness_id": harness_id,
+            "workspace_id": ws_id,
+            "auto_start": false
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(s_back_to_global["permission_mode"], "auto_allow_workspace");
+
+    tokio::time::timeout(Duration::from_secs(10), daemon.stop())
+        .await
+        .unwrap();
+}

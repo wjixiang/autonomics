@@ -452,6 +452,11 @@ impl AcpProcess {
         ))
     }
 
+    /// OS process ID of the spawned ACP harness root process, if still known.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
+    }
+
     /// Gracefully close an active external session (best effort) and terminate
     /// the entire process group without leaving orphan child processes.
     pub async fn shutdown(&self, external_session_id: Option<&str>, supports_close: bool) {
@@ -688,7 +693,7 @@ mod tests {
             env_remove: vec![],
             default_cwd: None,
             auth_method: None,
-            permission_mode: crate::types::PermissionMode::Ask,
+            permission_mode: Some(crate::types::PermissionMode::Ask),
             description: None,
             tags: vec![],
             attach_mcp: true,
@@ -720,7 +725,7 @@ mod tests {
             env_remove: vec![],
             default_cwd: None,
             auth_method: None,
-            permission_mode: crate::types::PermissionMode::Ask,
+            permission_mode: Some(crate::types::PermissionMode::Ask),
             description: None,
             tags: vec![],
             attach_mcp: false,

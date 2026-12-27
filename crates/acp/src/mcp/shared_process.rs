@@ -525,6 +525,16 @@ impl SharedMcpProcess {
         }
     }
 
+    /// OS process ID of the running child, if currently alive.
+    pub async fn pid(&self) -> Option<u32> {
+        self.child.lock().await.as_ref().and_then(|child| child.pid)
+    }
+
+    /// Number of active agent sessions currently attached to this shared process.
+    pub async fn session_count(&self) -> usize {
+        self.sessions.lock().await.len()
+    }
+
     /// Start the child and initialize it.
     pub fn start(name: &str, fingerprint: String, launch: SharedMcpLaunch) -> Arc<Self> {
         Self::start_with_timeout(name, fingerprint, launch, START_TIMEOUT)
@@ -912,6 +922,15 @@ enum Step {
     Retry,
 }
 
+/// Snapshot of one running shared MCP server child process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedMcpProcessInfo {
+    pub server_id: String,
+    pub name: String,
+    pub pid: Option<u32>,
+    pub session_count: usize,
+}
+
 /// The shared command servers of the host list, as the relay reaches them.
 /// Checked against the list on every request, so an edit made anywhere
 /// applies on the next one.
@@ -971,6 +990,42 @@ impl SharedMcpProcesses {
         }
         self.failed.lock().await.clear();
         self.exiting.lock().await.clear();
+    }
+
+    /// Snapshot of currently running shared MCP server processes.
+    pub async fn list_running(&self) -> Vec<SharedMcpProcessInfo> {
+        let entries: Vec<(String, Arc<SharedMcpProcess>)> = self
+            .running
+            .lock()
+            .await
+            .iter()
+            .map(|(id, process)| (id.clone(), Arc::clone(process)))
+            .collect();
+        let mut out = Vec::with_capacity(entries.len());
+        for (server_id, process) in entries {
+            if process.is_stopped() || process.start_failure().is_some() {
+                continue;
+            }
+            let pid = process.pid().await;
+            let session_count = process.session_count().await;
+            out.push(SharedMcpProcessInfo {
+                server_id,
+                name: process.name.clone(),
+                pid,
+                session_count,
+            });
+        }
+        out
+    }
+
+    /// Stop a single running shared MCP server process by server ID.
+    pub async fn stop_server(&self, server_id: &str) -> bool {
+        let process = self.running.lock().await.remove(server_id);
+        let Some(process) = process else {
+            return false;
+        };
+        process.stop(true).await;
+        true
     }
 
     /// The state of a server's last start, for its row once it has been asked for.

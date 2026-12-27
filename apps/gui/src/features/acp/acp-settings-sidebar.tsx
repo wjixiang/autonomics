@@ -8,7 +8,7 @@ import { SidebarHostActiveContext, useContainerSidebar } from "@/components/ui/c
 import { cn } from "@/lib/utils";
 import { AcpInspector } from "./acp-inspector";
 import { AcpSessionSkillHistory } from "./acp-skill-history";
-import { useAcpState } from "./acp-store";
+import { useAcpSelector } from "./acp-store";
 import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 import { AcpWorkspaceGit } from "./acp-workspace-git";
 import { AcpWorkspacePanel } from "./acp-workspace-panel";
@@ -26,13 +26,12 @@ export function AcpSettingsSidebar({ sessionId, sourceEditorId }: { sessionId: s
   const { t } = useTranslation("acp");
   const { open } = useContainerSidebar();
   const hostActive = useContext(SidebarHostActiveContext);
-  const acp = useAcpState();
+  const detail = useAcpSelector((snap) => snap.details[sessionId]);
   const workspaceState = useAcpWorkspaces();
   const [selected, setSelected] = useState<SettingsTab>("files");
   const panelId = `acp-settings-${useId().replaceAll(":", "")}`;
   // The panel reloads when a recommendation or observation lands, like the
   // former header button, which only appeared once such an event existed.
-  const detail = acp.details[sessionId];
   const latestSkillEvent = useMemo(() => {
     for (let i = (detail?.events.length ?? 0) - 1; i >= 0; i--) {
       const event = detail?.events[i];

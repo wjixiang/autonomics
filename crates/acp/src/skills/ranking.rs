@@ -39,7 +39,7 @@ const CONCEPTS: &[&str] = &[
     "幻灯片|演示文稿|ppt|pptx|slides|presentation",
     "电子表格|工作簿|spreadsheet|excel|xlsx",
     "流程图|flowchart|flow chart",
-    "浏览器|browser",
+    "浏览器|内置浏览器|桌面浏览器|打开网页|网页截图|截图网页|网页交互|填表|表单填写|browser|desktop browser|browser tab|web page|webpage|screenshot|fill form",
     "代码审查|代码评审|code review|review code",
     "单元测试|unit test|unit tests|unit testing",
     "翻译|translate|translation",
@@ -503,6 +503,42 @@ mod tests {
         ] {
             assert!(
                 !rank(unrelated, &candidates).contains(&"autonomics-orchestration".to_string()),
+                "should not match unrelated prompt: {unrelated}"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_prompts_match_across_chinese_and_english() {
+        let candidates = [
+            (
+                "autonomics-browser",
+                "Control, inspect, and verify live web pages in the built-in Autonomics desktop browser via the autonomics browser CLI (snapshot, read, screenshot, click, fill, wait, dialog).",
+            ),
+            (
+                "autonomics-wiki",
+                "Interact with the local Autonomics Wiki daemon HTTP API.",
+            ),
+            ("scanpy", "Single-cell QC, PCA/UMAP and clustering"),
+        ];
+        for prompt in [
+            "请用内置浏览器打开这个网页并截图看看渲染效果",
+            "检查当前浏览器标签页里的表单并填表提交",
+            "Inspect the shared browser tab and take a screenshot of the web page",
+            "Use autonomics browser to click the button and read the rendered page",
+        ] {
+            assert_eq!(
+                rank(prompt, &candidates),
+                ["autonomics-browser"],
+                "{prompt}"
+            );
+        }
+        for unrelated in [
+            "请帮我修改这个函数的返回值",
+            "Send a curl request to the local JSON API",
+        ] {
+            assert!(
+                !rank(unrelated, &candidates).contains(&"autonomics-browser".to_string()),
                 "should not match unrelated prompt: {unrelated}"
             );
         }

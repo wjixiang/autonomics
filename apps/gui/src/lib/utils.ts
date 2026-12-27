@@ -13,3 +13,35 @@ export function newId(): string {
   const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+/**
+ * True when keyboard focus is currently inside a text input, contenteditable
+ * surface, or code/composer editor outside `container`. Async mounts and
+ * background auto-reloads use this guard so they never steal focus from typing.
+ */
+export function isEditingElsewhere(container: Element | null): boolean {
+  const doc = container?.ownerDocument ?? document;
+  const active = doc.activeElement;
+  if (!(active instanceof HTMLElement) || active === doc.body) return false;
+  if (container?.contains(active)) return false;
+  if (active.isContentEditable || active.tagName === "TEXTAREA") return true;
+  if (active.tagName === "INPUT") {
+    return !NON_TEXT_INPUT_TYPES.has((active as HTMLInputElement).type.toLowerCase());
+  }
+  return Boolean(
+    active.closest("[contenteditable='true'], [data-composer-input], .cm-editor, .monaco-editor"),
+  );
+}

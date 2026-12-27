@@ -378,16 +378,6 @@ impl AcpDispatchTool {
                 )));
             }
 
-            let requested_mode = match input.permission_mode.as_deref() {
-                Some(raw) => match parse_requested_permission(raw) {
-                    Ok(mode) => mode,
-                    Err(msg) => return Ok(ToolResult::error(msg)),
-                },
-                None => harness.permission_mode,
-            };
-            let effective_mode = requested_mode.clamp_to_max(harness.permission_mode);
-            let clamped = effective_mode != requested_mode;
-
             // A session runs in one directory: an explicit `cwd`, an existing
             // workspace, or a managed workspace named for this dispatch.
             let named = input
@@ -400,7 +390,7 @@ impl AcpDispatchTool {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let (resolved_cwd, workspace_id) = match (
+            let (resolved_cwd, workspace_id, workspace_permission_mode) = match (
                 input
                     .cwd
                     .as_deref()
@@ -410,8 +400,8 @@ impl AcpDispatchTool {
                 named,
             ) {
                 // The harness's own default directory decides.
-                (None, None, None) => (None, None),
-                (Some(explicit), None, None) => (Some(explicit.to_string()), None),
+                (None, None, None) => (None, None, None),
+                (Some(explicit), None, None) => (Some(explicit.to_string()), None, None),
                 (None, Some(_), None) | (None, None, Some(_)) => {
                     let workspace = match by_id {
                         Some(id) => self.acp.workspaces().get(id).await,
@@ -439,7 +429,7 @@ impl AcpDispatchTool {
                         }
                     };
                     match workspace {
-                        Ok(workspace) => (None, Some(workspace.id)),
+                        Ok(workspace) => (None, Some(workspace.id), workspace.permission_mode),
                         Err(err) => {
                             return Ok(ToolResult::error(format!(
                                 "Failed to open the workspace for this dispatch: {err}"
@@ -453,6 +443,21 @@ impl AcpDispatchTool {
                     ));
                 }
             };
+
+            let configured_mode = self.acp.resolve_permission_mode(
+                None,
+                workspace_permission_mode,
+                harness.permission_mode,
+            );
+            let requested_mode = match input.permission_mode.as_deref() {
+                Some(raw) => match parse_requested_permission(raw) {
+                    Ok(mode) => mode,
+                    Err(msg) => return Ok(ToolResult::error(msg)),
+                },
+                None => configured_mode,
+            };
+            let effective_mode = requested_mode.clamp_to_max(configured_mode);
+            let clamped = effective_mode != requested_mode;
 
             let create_req = acp::CreateSessionRequest {
                 workspace_id,

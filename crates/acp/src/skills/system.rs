@@ -19,6 +19,8 @@ pub enum SystemSkillIntegration {
     DaemonApi,
     /// Calls tools exposed over the built-in Research MCP surface.
     Mcp,
+    /// Invokes the local `autonomics` CLI binary directly.
+    Cli,
 }
 
 /// Whether a bundled system skill only reads state or can mutate it.
@@ -46,6 +48,7 @@ pub struct SystemSkill {
 
 pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
 pub const ORCHESTRATION_SKILL_ID: &str = "autonomics-orchestration";
+pub const BROWSER_SKILL_ID: &str = "autonomics-browser";
 
 const BIBLIOGRAPHY_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
@@ -133,6 +136,23 @@ const ORCHESTRATION_FILES: &[SystemSkillFile] = &[
         path: "references/patterns.md",
         content: include_str!(
             "../../managed-skills/autonomics-orchestration/references/patterns.md"
+        ),
+    },
+];
+
+const BROWSER_FILES: &[SystemSkillFile] = &[
+    SystemSkillFile {
+        path: "SKILL.md",
+        content: include_str!("../../managed-skills/autonomics-browser/SKILL.md"),
+    },
+    SystemSkillFile {
+        path: "references/commands.md",
+        content: include_str!("../../managed-skills/autonomics-browser/references/commands.md"),
+    },
+    SystemSkillFile {
+        path: "references/troubleshooting.md",
+        content: include_str!(
+            "../../managed-skills/autonomics-browser/references/troubleshooting.md"
         ),
     },
 ];
@@ -238,6 +258,20 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
         ],
         required_tools: &[],
         files: ORCHESTRATION_FILES,
+    },
+    SystemSkill {
+        id: BROWSER_SKILL_ID,
+        version: "1.0.0",
+        integration: SystemSkillIntegration::Cli,
+        access: SystemSkillAccess::ReadWrite,
+        api_modules: &[],
+        file_paths: &[
+            "SKILL.md",
+            "references/commands.md",
+            "references/troubleshooting.md",
+        ],
+        required_tools: &[],
+        files: BROWSER_FILES,
     },
 ];
 

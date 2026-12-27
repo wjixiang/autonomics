@@ -27,7 +27,7 @@ import {
   ensureAcpAccountUsageLoaded,
   openAcpUsageSettings,
   setAcpAccountUsage,
-  useAcpState,
+  useAcpSelector,
 } from "./acp-store";
 import {
   USAGE_TONE_CLASS,
@@ -122,8 +122,7 @@ function chipText(
 
 export function AcpUsageStatusSegment() {
   const { t } = useTranslation("acp");
-  const state = useAcpState();
-  const usage = state.accountUsage;
+  const usage = useAcpSelector((snap) => snap.accountUsage);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

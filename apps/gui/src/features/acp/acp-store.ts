@@ -6,7 +6,7 @@
  * and live SSE `acp` frames — completely separate from internal agent runtime state.
  */
 
-import { useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import i18next from "i18next";
 import { toast, toastCardAction } from "@/components/ui/sonner";
 import {
@@ -18,11 +18,13 @@ import {
   fetchAcpSessionCommands,
   fetchAcpSessionDistillations,
   fetchAcpSessions,
+  fetchRuntimeAcpConfig,
   reorderAcpQueuedPromptsApi,
   sendAcpPrompt,
   steerAcpQueuedPromptApi,
   updateAcpQueuedPromptApi,
   updateAcpUsagePreferences,
+  updateRuntimeAcpConfig,
 } from "./acp-api";
 import { applyAcpWorkspaceEvent, refreshAcpWorkspaces } from "./acp-workspace-store";
 import type {
@@ -33,6 +35,7 @@ import type {
   AccountUsageState,
   HarnessPreset,
   PendingPermission,
+  PermissionMode,
   PlanEntry,
   QueuedPrompt,
   SessionActivitySummary,
@@ -88,6 +91,7 @@ export type AcpStoreState = {
   error: string | null;
   presets: HarnessPreset[];
   harnesses: HarnessConfig[];
+  defaultPermissionMode: PermissionMode;
   sessions: SessionSummary[];
   details: Record<string, SessionDetail>;
   detailLoading: Record<string, boolean>;
@@ -113,6 +117,7 @@ let state: AcpStoreState = {
   error: null,
   presets: [],
   harnesses: [],
+  defaultPermissionMode: "ask",
   sessions: [],
   details: {},
   detailLoading: {},
@@ -141,9 +146,24 @@ const notifiedTurnIds = new Set<string>();
 const notifiedPermissionIds = new Set<string>();
 const MAX_NOTIFIED_TURN_IDS = 200;
 
+/** Ephemeral live activity updated on streaming chunks without cloning
+ *  `state.sessions` or notifying global subscribers on every token. */
+type LiveStreamActivity = {
+  turn_started_at: number;
+  last_activity_at: number;
+  last_message_preview: string | null;
+};
+const liveStreamActivity = new Map<string, LiveStreamActivity>();
+
+export function getAcpLiveActivity(sessionId: string): LiveStreamActivity | undefined {
+  return liveStreamActivity.get(sessionId);
+}
+
 function compactPreview(text: string | null | undefined, max = 140): string | null {
   if (!text) return null;
-  const compact = text.replace(/\s+/g, " ").trim();
+  // Bound scanning cost to O(1) even when streaming buffers grow to tens of KB.
+  const head = text.length > max * 3 ? text.slice(0, max * 3) : text;
+  const compact = head.replace(/\s+/g, " ").trim();
   if (!compact) return null;
   return compact.length > max ? `${compact.slice(0, max - 1)}…` : compact;
 }
@@ -244,13 +264,15 @@ export function subscribeAcpActivityTrayOpen(listener: () => void): () => void {
   return () => trayOpenListeners.delete(listener);
 }
 
+const EMPTY_PENDING_PERMISSIONS: PendingPermission[] = [];
+
 export function getAcpSessionPendingPermissions(
   snap: AcpStoreState,
   sessionId: string,
 ): PendingPermission[] {
   const detailPerms = snap.details[sessionId]?.pending_permissions;
   if (detailPerms && detailPerms.length > 0) return detailPerms;
-  return snap.pendingPermissions[sessionId] ?? [];
+  return snap.pendingPermissions[sessionId] ?? EMPTY_PENDING_PERMISSIONS;
 }
 
 export function markAcpSessionRead(sessionId: string): void {
@@ -265,8 +287,7 @@ export function markAllAcpSessionsRead(): void {
 }
 
 export function useAcpUnreadCompletionCount(): number {
-  const snap = useAcpState();
-  return Object.keys(snap.unreadCompletions).length;
+  return useAcpSelector((snap) => Object.keys(snap.unreadCompletions).length);
 }
 
 function isTerminalSessionStatus(status: SessionStatus): boolean {
@@ -318,11 +339,15 @@ function notifyAcpTurnCompleted(
     session?.title?.trim() || i18next.t("workbench:editorKinds.acpSession");
   const isActive = openers?.isSessionActive?.(sessionId) ?? false;
   const finishedAt = Date.now();
-  const startedAt = session?.activity?.turn_started_at ?? undefined;
+  const liveAct = liveStreamActivity.get(sessionId);
+  const startedAt =
+    session?.activity?.turn_started_at ?? liveAct?.turn_started_at ?? undefined;
   const durationMs =
     typeof startedAt === "number" && startedAt > 0 && finishedAt >= startedAt
       ? finishedAt - startedAt
       : undefined;
+  const previewText =
+    session?.activity?.last_message_preview ?? liveAct?.last_message_preview ?? null;
 
   if (!isActive) {
     emit({
@@ -335,7 +360,7 @@ function notifyAcpTurnCompleted(
           durationMs,
           failed,
           error: errorText || null,
-          preview: session?.activity?.last_message_preview ?? null,
+          preview: previewText,
         },
       },
     });
@@ -378,7 +403,7 @@ function notifyAcpTurnCompleted(
 
   const harnessName = session?.harness_name?.trim() || "";
   const description =
-    session?.activity?.last_message_preview ||
+    previewText ||
     (harnessName && !title.toLowerCase().includes(harnessName.toLowerCase())
       ? harnessName
       : undefined);
@@ -505,9 +530,44 @@ export function recordAcpSessionError(sessionId: string, cause: unknown): string
 }
 
 const listeners = new Set<() => void>();
+const streamListeners = new Map<string, Set<() => void>>();
+const EMPTY_UNSUBSCRIBE = () => {};
+
+function emitStream(sessionId: string): void {
+  const bucket = streamListeners.get(sessionId);
+  if (!bucket || bucket.size === 0) return;
+  for (const listener of bucket) listener();
+}
+
+function subscribeStream(sessionId: string, listener: () => void): () => void {
+  let bucket = streamListeners.get(sessionId);
+  if (!bucket) {
+    bucket = new Set();
+    streamListeners.set(sessionId, bucket);
+  }
+  bucket.add(listener);
+  return () => {
+    const current = streamListeners.get(sessionId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) streamListeners.delete(sessionId);
+  };
+}
 
 function emit(patch: Partial<AcpStoreState>): void {
+  const prevStreaming = state.streaming;
   state = { ...state, ...patch, revision: state.revision + 1 };
+  if (patch.streaming && patch.streaming !== prevStreaming) {
+    const nextStreaming = patch.streaming;
+    const changed = new Set<string>();
+    for (const id of Object.keys(prevStreaming)) {
+      if (prevStreaming[id] !== nextStreaming[id]) changed.add(id);
+    }
+    for (const id of Object.keys(nextStreaming)) {
+      if (prevStreaming[id] !== nextStreaming[id]) changed.add(id);
+    }
+    for (const id of changed) emitStream(id);
+  }
   for (const listener of listeners) listener();
 }
 
@@ -524,11 +584,67 @@ export function useAcpState(): AcpStoreState {
   return useSyncExternalStore(subscribe, getAcpState, getAcpState);
 }
 
+/** Fine-grained selector over ACP store state; components only re-render when
+ *  the selected slice changes according to `isEqual` (default `Object.is`). */
+export function useAcpSelector<T>(
+  selector: (snap: AcpStoreState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const selectorRef = useRef(selector);
+  const isEqualRef = useRef(isEqual);
+  selectorRef.current = selector;
+  isEqualRef.current = isEqual;
+  const cacheRef = useRef<{ hasValue: boolean; value: T }>({
+    hasValue: false,
+    value: undefined as T,
+  });
+  const getSnapshot = useCallback(() => {
+    const next = selectorRef.current(getAcpState());
+    if (cacheRef.current.hasValue && isEqualRef.current(cacheRef.current.value, next)) {
+      return cacheRef.current.value;
+    }
+    cacheRef.current = { hasValue: true, value: next };
+    return next;
+  }, []);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Subscribe only to a single session's live streaming buffer. When `enabled`
+ *  is false (e.g. an occluded background tab), updates are suspended and the
+ *  last snapshot is frozen until re-enabled. */
+export function useAcpSessionStream(
+  sessionId: string,
+  enabled = true,
+): AcpStreamingBuffer | undefined {
+  const frozenRef = useRef<{ sessionId: string; value: AcpStreamingBuffer | undefined }>({
+    sessionId,
+    value: undefined,
+  });
+  const subscribeSession = useCallback(
+    (listener: () => void) => {
+      if (!enabled || !sessionId) return EMPTY_UNSUBSCRIBE;
+      return subscribeStream(sessionId, listener);
+    },
+    [enabled, sessionId],
+  );
+  const getSnapshot = useCallback(() => {
+    if (!sessionId) return undefined;
+    if (!enabled && frozenRef.current.sessionId === sessionId) {
+      return frozenRef.current.value;
+    }
+    const next = state.streaming[sessionId];
+    frozenRef.current = { sessionId, value: next };
+    return next;
+  }, [enabled, sessionId]);
+  return useSyncExternalStore(subscribeSession, getSnapshot, getSnapshot);
+}
+
 export function useAcpPendingPermissionCount(): number {
-  const snap = useAcpState();
-  return Array.isArray(snap.sessions)
-    ? snap.sessions.reduce((sum, s) => sum + (s.archived ? 0 : s.pending_permissions_count || 0), 0)
-    : 0;
+  return useAcpSelector((snap) =>
+    Array.isArray(snap.sessions)
+      ? snap.sessions.reduce((sum, s) => sum + (s.archived ? 0 : s.pending_permissions_count || 0), 0)
+      : 0,
+  );
 }
 
 function setSessionPendingPrompts(
@@ -800,10 +916,11 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
   if (!options.silent) emit({ loading: true, error: null });
   const pending = (async () => {
     try {
-      const [presets, harnesses, sessions] = await Promise.all([
+      const [presets, harnesses, sessions, acpConfig] = await Promise.all([
         fetchAcpPresets(),
         fetchAcpHarnesses(),
         fetchAcpSessions(true),
+        fetchRuntimeAcpConfig().catch(() => null),
       ]);
       const nextSessions = Array.isArray(sessions) ? sessions : [];
       updatePeakConcurrentRuns(nextSessions);
@@ -813,6 +930,7 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         error: null,
         presets: Array.isArray(presets) ? presets : [],
         harnesses: Array.isArray(harnesses) ? harnesses : [],
+        ...(acpConfig ? { defaultPermissionMode: acpConfig.default_permission_mode } : {}),
         sessions: nextSessions,
       });
       // Session counts live on the workspace rows, so they follow the sessions.
@@ -835,6 +953,14 @@ export function ensureAcpLoaded(): void {
   if (!state.loaded && !state.loading) {
     void refreshAcpOverview();
   }
+}
+
+export async function updateAcpDefaultPermissionMode(
+  mode: PermissionMode,
+): Promise<PermissionMode> {
+  const updated = await updateRuntimeAcpConfig({ default_permission_mode: mode });
+  emit({ defaultPermissionMode: updated.default_permission_mode });
+  return updated.default_permission_mode;
 }
 
 const suggestionRevisions = new Map<string, number>();
@@ -1201,6 +1327,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
           pendingTurnCompletions.delete(summary.id);
           notifyAcpTurnCompleted(summary.id, completed);
         }
+        liveStreamActivity.delete(summary.id);
       } else {
         pendingTurnCompletions.delete(summary.id);
       }
@@ -1208,6 +1335,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "session_deleted": {
       pendingTurnCompletions.delete(event.session_id);
+      liveStreamActivity.delete(event.session_id);
       suggestionRevisions.delete(event.session_id);
       questionRevisions.delete(event.session_id);
       const sessions = state.sessions.filter((s) => s.id !== event.session_id);
@@ -1234,6 +1362,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "session_rewound": {
       pendingTurnCompletions.delete(event.session_id);
+      liveStreamActivity.delete(event.session_id);
       suggestionRevisions.set(event.session_id, state.revision + 1);
       questionRevisions.set(event.session_id, state.revision + 1);
       const detail = event.detail;
@@ -1273,6 +1402,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       let nextQueuedPrompts = existing.queued_prompts;
       let nextPendingPrompts = state.pendingPrompts;
       if (event.event.kind === "user_prompt" && event.event.turn_id) {
+        liveStreamActivity.delete(event.session_id);
         const turnId = event.event.turn_id;
         const pendingCompletion = pendingTurnCompletions.get(event.session_id);
         if (pendingCompletion && pendingCompletion.turnId !== turnId) {
@@ -1344,37 +1474,57 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         if (status && isTerminalSessionStatus(status)) return;
       }
       const existing = state.streaming[event.session_id];
+      const wasActive = Boolean(existing?.text || existing?.thought);
       const sameTurn =
         existing &&
         (!existing.turnId || !event.turn_id || existing.turnId === event.turn_id);
+      const now = Date.now();
       const current = sameTurn
         ? existing
         : {
             turnId: event.turn_id,
             text: "",
             thought: "",
-            startedAt: Date.now(),
+            startedAt: now,
           };
       const nextText = current.text + event.text;
-      const now = Date.now();
-      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
-        ...act,
-        turn_started_at: act.turn_started_at ?? current.startedAt,
+      const nextBuf: AcpStreamingBuffer = {
+        turnId: event.turn_id || current.turnId,
+        text: nextText,
+        thought: current.thought,
+        startedAt: current.startedAt,
+      };
+      const prevAct = liveStreamActivity.get(event.session_id);
+      const preview =
+        prevAct?.last_message_preview && current.text.length >= 240
+          ? prevAct.last_message_preview
+          : compactPreview(nextText, 160) ?? prevAct?.last_message_preview ?? null;
+      liveStreamActivity.set(event.session_id, {
+        turn_started_at: prevAct?.turn_started_at ?? current.startedAt,
         last_activity_at: now,
-        last_message_preview: compactPreview(nextText, 160) ?? act.last_message_preview,
-      }));
-      emit({
-        sessions,
-        streaming: {
-          ...state.streaming,
-          [event.session_id]: {
-            turnId: event.turn_id || current.turnId,
-            text: nextText,
-            thought: current.thought,
-            startedAt: current.startedAt,
-          },
-        },
+        last_message_preview: preview,
       });
+      const nextStreaming = {
+        ...state.streaming,
+        [event.session_id]: nextBuf,
+      };
+      const turnChanged = Boolean(existing && existing.turnId !== nextBuf.turnId);
+      if (!wasActive || turnChanged) {
+        // First active streaming chunk (or new turn) for this session: notify
+        // global subscribers once so status badges/spinners/turnId update.
+        const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+          ...act,
+          turn_started_at: act.turn_started_at ?? current.startedAt,
+          last_activity_at: now,
+          last_message_preview: preview ?? act.last_message_preview,
+        }));
+        emit({ sessions, streaming: nextStreaming });
+      } else {
+        // Subsequent chunks stay on the per-session stream channel only — no
+        // global store broadcast and no `state.sessions` array cloning.
+        state = { ...state, streaming: nextStreaming };
+        emitStream(event.session_id);
+      }
       return;
     }
     case "thought_chunk": {
@@ -1383,38 +1533,51 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         if (status && isTerminalSessionStatus(status)) return;
       }
       const existing = state.streaming[event.session_id];
+      const wasActive = Boolean(existing?.text || existing?.thought);
       const sameTurn =
         existing &&
         (!existing.turnId || !event.turn_id || existing.turnId === event.turn_id);
+      const now = Date.now();
       const current = sameTurn
         ? existing
         : {
             turnId: event.turn_id,
             text: "",
             thought: "",
-            startedAt: Date.now(),
+            startedAt: now,
           };
       const nextThought = current.thought + event.text;
-      const now = Date.now();
-      const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
-        ...act,
-        turn_started_at: act.turn_started_at ?? current.startedAt,
+      const nextBuf: AcpStreamingBuffer = {
+        turnId: event.turn_id || current.turnId,
+        text: current.text,
+        thought: nextThought,
+        startedAt: current.startedAt,
+      };
+      const prevAct = liveStreamActivity.get(event.session_id);
+      const preview =
+        prevAct?.last_message_preview ?? compactPreview(nextThought, 160);
+      liveStreamActivity.set(event.session_id, {
+        turn_started_at: prevAct?.turn_started_at ?? current.startedAt,
         last_activity_at: now,
-        last_message_preview:
-          act.last_message_preview ?? compactPreview(nextThought, 160),
-      }));
-      emit({
-        sessions,
-        streaming: {
-          ...state.streaming,
-          [event.session_id]: {
-            turnId: event.turn_id || current.turnId,
-            text: current.text,
-            thought: nextThought,
-            startedAt: current.startedAt,
-          },
-        },
+        last_message_preview: preview,
       });
+      const nextStreaming = {
+        ...state.streaming,
+        [event.session_id]: nextBuf,
+      };
+      const turnChanged = Boolean(existing && existing.turnId !== nextBuf.turnId);
+      if (!wasActive || turnChanged) {
+        const sessions = patchSessionActivity(state.sessions, event.session_id, (act) => ({
+          ...act,
+          turn_started_at: act.turn_started_at ?? current.startedAt,
+          last_activity_at: now,
+          last_message_preview: act.last_message_preview ?? preview,
+        }));
+        emit({ sessions, streaming: nextStreaming });
+      } else {
+        state = { ...state, streaming: nextStreaming };
+        emitStream(event.session_id);
+      }
       return;
     }
     case "plan_updated": {
@@ -1629,6 +1792,16 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     case "turn_finished": {
       const streaming = state.streaming[event.session_id]?.turnId === event.turn_id
         ? withoutStreaming(state.streaming, event.session_id) : state.streaming;
+      const liveAct = liveStreamActivity.get(event.session_id);
+      const sessions = liveAct
+        ? patchSessionActivity(state.sessions, event.session_id, (act) => ({
+            ...act,
+            turn_started_at: act.turn_started_at ?? liveAct.turn_started_at,
+            last_activity_at: Math.max(act.last_activity_at ?? 0, liveAct.last_activity_at),
+            last_message_preview: liveAct.last_message_preview ?? act.last_message_preview,
+          }))
+        : state.sessions;
+      liveStreamActivity.delete(event.session_id);
       let nextPendingPrompts = state.pendingPrompts;
       const currentPending = state.pendingPrompts[event.session_id];
       if (currentPending?.some((item) => item.turnId === event.turn_id)) {
@@ -1637,7 +1810,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
         if (remaining.length > 0) nextPendingPrompts[event.session_id] = remaining;
         else delete nextPendingPrompts[event.session_id];
       }
-      emit({ streaming, pendingPrompts: nextPendingPrompts });
+      emit({ sessions, streaming, pendingPrompts: nextPendingPrompts });
       const completion: PendingTurnCompletion = {
         turnId: event.turn_id,
         stopReason: event.stop_reason,

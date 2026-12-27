@@ -152,6 +152,16 @@ try {
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b', batch_size: 32, timeout_secs: 30 } });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
+    if (path === '/config/runtime.acp' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          namespace: 'runtime.acp',
+          restart_required: false,
+          values: { default_permission_mode: 'ask' },
+          sources: { default_permission_mode: { source: 'default' } },
+        },
+      });
+    }
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path.startsWith('/bib/')) return route.fulfill({ json: { collections: [], articles: [], sources: [], rules: [], items: [], total: 0 } });
     if (path === '/acp/presets') return route.fulfill({ json: [] });
@@ -329,6 +339,15 @@ try {
         repo_root: '/data/repo', branch: 'main', head_short: '', dirty_count: 0,
         ahead: null, behind: null, is_worktree: false,
       } : null });
+    }
+    if (/^\/acp\/workspaces\/[^/]+$/.test(path) && method === 'PATCH') {
+      const id = path.split('/').pop();
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      const target = [...workspaces, ...created].find((item) => item.id === id);
+      if (!target) return route.fulfill({ status: 404, json: { error: 'missing' } });
+      Object.assign(target, body);
+      return route.fulfill({ json: target });
     }
     if (/^\/acp\/workspaces\/[^/]+\/(outputs|git)$/.test(path)) return route.fulfill({ json: null });
     if (/^\/acp\/workspaces\/[^/]+\/files$/.test(path) && method === 'GET') return route.fulfill({ json: [] });
@@ -1015,10 +1034,28 @@ try {
   const create = calls.find((call) => call.method === 'POST' && call.path === '/acp/sessions');
   assert.equal(create.body.workspace_id, 'ws-2', 'the session goes into the workspace the "+" sits on');
   assert.equal(create.body.cwd, undefined, 'a session in a workspace sends no cwd of its own');
-  assert.equal(create.body.permission_mode, 'ask', 'the harness default applies');
+  assert.equal(create.body.permission_mode, undefined, 'quick launch defers permission resolution to workspace > harness > global');
   assert.equal(create.body.mcp_access, undefined, 'the gateway resolves inherited MCP access');
   assert.equal(create.body.auto_start, true);
   assert.equal(await page.locator('[data-acp-launch-dialog]').count(), 0, 'no full form on the quick path');
+
+  // Verify workspace default launch permission can be configured and reset to inherit.
+  await tree.locator('[data-acp-workspace-row="ws-1"]').click();
+  const wsPerm = page.getByTestId('acp-workspace-permission').first();
+  await wsPerm.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: 'Auto-allow all', exact: true }).click();
+  for (let n = 0; n < 50 && !calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === 'auto_allow_all'); n++) await page.waitForTimeout(50);
+  assert.ok(
+    calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === 'auto_allow_all'),
+    'workspace permission override is sent to gateway',
+  );
+  await wsPerm.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: /Follow default/i }).click();
+  for (let n = 0; n < 50 && !calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === null); n++) await page.waitForTimeout(50);
+  assert.ok(
+    calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === null),
+    'workspace permission can be reset back to follow global/harness default',
+  );
 
   // The header "+" runs in the active session's workspace; the full form stays reachable from it.
   // Reopen the session's drawer while keeping the session tab active.

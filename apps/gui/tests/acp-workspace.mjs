@@ -139,6 +139,7 @@ try {
     },
   ];
   let harnesses = [];
+  let defaultPermissionMode = 'ask';
   let sessions = [];
   const details = {};
   const calls = [];
@@ -180,6 +181,29 @@ try {
     }
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
+    if (path === '/config/runtime.acp' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          namespace: 'runtime.acp',
+          restart_required: false,
+          values: { default_permission_mode: defaultPermissionMode },
+          sources: { default_permission_mode: { source: 'db' } },
+        },
+      });
+    }
+    if (path === '/config/runtime.acp' && method === 'PUT') {
+      const body = req.postDataJSON();
+      if (body.default_permission_mode) defaultPermissionMode = body.default_permission_mode;
+      calls.push({ method, path, body });
+      return route.fulfill({
+        json: {
+          namespace: 'runtime.acp',
+          restart_required: false,
+          applied: { default_permission_mode: defaultPermissionMode },
+          overridden: {},
+        },
+      });
+    }
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path.startsWith('/bib/')) {
       return route.fulfill({
@@ -218,7 +242,7 @@ try {
           env_remove: [],
           default_cwd: null,
           auth_method: null,
-          permission_mode: 'ask',
+          permission_mode: null,
           attach_mcp: true,
           enabled: true,
           created_at: now,
@@ -492,6 +516,20 @@ try {
   await acpBlock.getByRole('button', { name: 'Scan & import' }).click();
   await acpBlock.getByRole('switch', { name: 'Google Antigravity', exact: true }).waitFor();
   assert.ok(calls.some((c) => c.path === '/acp/harnesses/discover'));
+
+  // Global default launch permission applies to inheriting harnesses immediately.
+  const globalPermCard = acpBlock.getByTestId('acp-default-permission');
+  await globalPermCard.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: 'Auto-allow all', exact: true }).click();
+  await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions · Global \(Auto-allow all\)/ }).waitFor();
+  assert.equal(
+    calls.find((c) => c.method === 'PUT' && c.path === '/config/runtime.acp')?.body?.default_permission_mode,
+    'auto_allow_all',
+  );
+  // Reset global default back to Ask every time.
+  await globalPermCard.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: 'Ask every time', exact: true }).click();
+  await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions · Global \(Ask every time\)/ }).waitFor();
 
   await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions/ }).click();
   await acpBlock.getByRole('combobox', { name: 'Default permission mode' }).click();

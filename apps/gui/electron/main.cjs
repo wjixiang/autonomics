@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeTheme, session, shell } = require("electron");
+const { createProcessSampler } = require("./process-cpu.cjs");
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const os = require("node:os");
@@ -1075,6 +1076,86 @@ app.whenReady().then(async () => {
     return result.filePaths[0];
   });
 
+  const sampleProcesses = createProcessSampler(() => app.getAppMetrics());
+  ipcMain.handle("desktop:process-metrics", async (event) => {
+    if (!fromWorkbench(event)) throw new Error("Invalid desktop process metrics request");
+    const safeNum = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+    const browserPids = new Set();
+    const tabsByPid = new Map();
+    const browserTabsRaw = [];
+    for (const tab of tabs.values()) {
+      if (tab.destroyed || tab.page.isDestroyed()) continue;
+      let pid = null;
+      try {
+        const osPid = tab.page.getOSProcessId();
+        if (typeof osPid === "number" && Number.isFinite(osPid) && osPid > 0) {
+          pid = osPid;
+          browserPids.add(osPid);
+          const list = tabsByPid.get(osPid) || [];
+          list.push(tab.id);
+          tabsByPid.set(osPid, list);
+        }
+      } catch {
+        // Ignore destroyed or not-yet-spawned guest webContents.
+      }
+      browserTabsRaw.push({
+        tabId: tab.id,
+        title: tab.page.getTitle() || "",
+        url: tab.page.getURL() || "",
+        pid,
+        active: tab.active,
+      });
+    }
+
+    const main = { cpu: 0, memory: 0, processCount: 0 };
+    const renderer = { cpu: 0, memory: 0, processCount: 0 };
+    const other = { cpu: 0, memory: 0, processCount: 0 };
+    const browser = { cpu: 0, memory: 0, processCount: 0 };
+    const metricsByPid = new Map();
+
+    for (const metric of await sampleProcesses()) {
+      const cpu = metric.cpuPercent;
+      const memory = safeNum(metric.memory?.workingSetSize) * 1024;
+      metricsByPid.set(metric.pid, { cpu, memory });
+      const kind = typeof metric.type === "string" ? metric.type.toLowerCase() : "";
+      let bucket = other;
+      if (kind === "browser") {
+        bucket = main;
+      } else if (kind === "tab" || kind === "renderer") {
+        bucket = browserPids.has(metric.pid) ? browser : renderer;
+      }
+      bucket.cpu += cpu;
+      bucket.memory += memory;
+      bucket.processCount += 1;
+    }
+
+    const browserTabs = browserTabsRaw.map((item) => {
+      if (!item.pid) return { ...item, cpu: null, memory: null };
+      const proc = metricsByPid.get(item.pid);
+      if (!proc) return { ...item, cpu: null, memory: null };
+      const sharedCount = Math.max(1, (tabsByPid.get(item.pid) || []).length);
+      return {
+        ...item,
+        cpu: proc.cpu / sharedCount,
+        memory: Math.round(proc.memory / sharedCount),
+      };
+    });
+
+    return {
+      collectedAt: Date.now(),
+      app: {
+        cpu: main.cpu + renderer.cpu + other.cpu,
+        memory: main.memory + renderer.memory + other.memory,
+        processCount: main.processCount + renderer.processCount + other.processCount,
+        main,
+        renderer,
+        other,
+      },
+      browser,
+      browserTabs,
+    };
+  });
+
   window.on("closed", () => {
     clearInterval(memoryTimer);
     sleepingTabs.clear();
@@ -1089,6 +1170,7 @@ app.whenReady().then(async () => {
     ipcMain.removeHandler("desktop:save-file");
     ipcMain.removeHandler("desktop:open-acp-workspace-file");
     ipcMain.removeHandler("desktop:pick-folder");
+    ipcMain.removeHandler("desktop:process-metrics");
     for (const tab of tabs.values()) {
       tab.destroyed = true;
       if (!tab.page.isDestroyed()) tab.page.close();

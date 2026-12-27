@@ -39,6 +39,24 @@ impl PermissionMode {
         }
     }
 
+    /// Parse an optional override (`"inherit"` or empty => `None`).
+    pub fn parse_optional(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "ask" => Some(Self::Ask),
+            "auto_allow_workspace" => Some(Self::AutoAllowWorkspace),
+            "auto_allow_all" => Some(Self::AutoAllowAll),
+            _ => None,
+        }
+    }
+
+    /// Database representation for an optional override (`None` => `"inherit"`).
+    pub fn storage_str(mode: Option<Self>) -> &'static str {
+        match mode {
+            Some(mode) => mode.as_str(),
+            None => "inherit",
+        }
+    }
+
     /// Numeric permissiveness rank (`Ask < AutoAllowWorkspace < AutoAllowAll`).
     pub const fn rank(self) -> u8 {
         match self {
@@ -58,6 +76,37 @@ impl PermissionMode {
             max_allowed
         }
     }
+}
+
+/// Deserialize an optional [`PermissionMode`] where `null`, `""`, and `"inherit"`
+/// all mean "follow the next default tier" (`None`).
+pub fn deserialize_optional_permission_mode<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<PermissionMode>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") | Some("inherit") => Ok(None),
+        Some("ask") => Ok(Some(PermissionMode::Ask)),
+        Some("auto_allow_workspace") => Ok(Some(PermissionMode::AutoAllowWorkspace)),
+        Some("auto_allow_all") => Ok(Some(PermissionMode::AutoAllowAll)),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "unknown permission_mode `{other}`; expected `inherit`, `ask`, `auto_allow_workspace`, or `auto_allow_all`"
+        ))),
+    }
+}
+
+/// Deserialize a patchable optional [`PermissionMode`]: omitted => `None`,
+/// `null`/`"inherit"` => `Some(None)`, concrete mode => `Some(Some(mode))`.
+pub fn deserialize_double_option_permission_mode<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<PermissionMode>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_optional_permission_mode(deserializer).map(Some)
 }
 
 /// The persisted scope of a session eligible for the built-in MCP relay.
@@ -171,8 +220,8 @@ pub struct HarnessConfig {
     /// (e.g. `oauth-personal`, `gemini-api-key`, `xai.api_key`, `cached_token`).
     #[serde(default)]
     pub auth_method: Option<String>,
-    #[serde(default)]
-    pub permission_mode: PermissionMode,
+    #[serde(default, deserialize_with = "deserialize_optional_permission_mode")]
+    pub permission_mode: Option<PermissionMode>,
     /// Optional human-readable description of what this harness is best suited for
     /// (surfaced to built-in orchestrator agents for routing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,8 +274,8 @@ pub struct HarnessInput {
     pub default_cwd: Option<String>,
     #[serde(default)]
     pub auth_method: Option<String>,
-    #[serde(default)]
-    pub permission_mode: PermissionMode,
+    #[serde(default, deserialize_with = "deserialize_optional_permission_mode")]
+    pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -1072,7 +1121,7 @@ pub struct CreateSessionRequest {
     pub cwd: Option<String>,
     #[serde(default)]
     pub additional_dirs: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_permission_mode")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub attach_mcp: Option<bool>,
@@ -1104,7 +1153,7 @@ pub struct CreateSessionRequest {
 pub struct UpdateSessionRequest {
     #[serde(default)]
     pub title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_permission_mode")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub attach_mcp: Option<bool>,

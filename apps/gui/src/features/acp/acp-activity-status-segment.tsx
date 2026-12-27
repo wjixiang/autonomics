@@ -41,6 +41,7 @@ import { AcpPermissionGate } from "./acp-permission-gate";
 import { AcpQuestionCard } from "./acp-question-card";
 import {
   ensureAcpLoaded,
+  getAcpLiveActivity,
   getAcpSessionPendingPermissions,
   isAcpSessionWorking,
   loadAcpSessionDetail,
@@ -49,6 +50,7 @@ import {
   openAcpSessionTab,
   refreshAcpOverview,
   subscribeAcpActivityTrayOpen,
+  useAcpSelector,
   useAcpState,
   type AcpUnreadCompletion,
 } from "./acp-store";
@@ -223,22 +225,28 @@ function RunningSessionCard({
   onStopSession: (session: SessionSummary) => void;
 }) {
   const { t } = useTranslation("acp");
-  const acp = useAcpState();
+  const harnesses = useAcpSelector((snap) => snap.harnesses);
   const [stopping, setStopping] = useState(false);
   const activity = session.activity;
+  const liveAct = getAcpLiveActivity(session.id);
   const startedAt =
     activity?.turn_started_at ??
-    acp.streaming[session.id]?.startedAt ??
+    liveAct?.turn_started_at ??
     session.updated_at;
   const elapsed =
     startedAt && startedAt > 0
       ? formatDurationCompact(Math.max(0, nowMs - startedAt))
       : null;
+  const lastActivityAt = Math.max(
+    activity?.last_activity_at ?? 0,
+    liveAct?.last_activity_at ?? 0,
+  ) || session.updated_at;
   const recency = formatRelativeRecency(
-    activity?.last_activity_at ?? session.updated_at,
+    lastActivityAt,
     nowMs,
     t,
   );
+  const livePreview = liveAct?.last_message_preview ?? activity?.last_message_preview;
   const planTotal = activity?.plan_total ?? 0;
   const planDone = activity?.plan_completed ?? 0;
   const planPct = planTotal > 0 ? Math.min(100, Math.round((planDone / planTotal) * 100)) : 0;
@@ -256,7 +264,7 @@ function RunningSessionCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <AcpAgentIcon
-              {...resolveHarnessIconProps(session, acp.harnesses)}
+              {...resolveHarnessIconProps(session, harnesses)}
               variant="inline"
               size={13}
             />
@@ -339,9 +347,9 @@ function RunningSessionCard({
             {activity.last_tool_title}
           </span>
         </div>
-      ) : activity?.last_message_preview ? (
+      ) : livePreview ? (
         <p className="line-clamp-2 pl-5 text-[11px] leading-snug text-muted-foreground">
-          {activity.last_message_preview}
+          {livePreview}
         </p>
       ) : (
         <p className="pl-5 text-[11px] text-muted-foreground/80">

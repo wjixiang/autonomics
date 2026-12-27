@@ -790,7 +790,7 @@ async fn a_session_opened_in_a_workspace_takes_its_directory_defaults_and_mounts
             env_remove: vec![],
             default_cwd: Some(host.path().join("harness-default").display().to_string()),
             auth_method: None,
-            permission_mode: PermissionMode::Ask,
+            permission_mode: Some(PermissionMode::Ask),
             description: None,
             tags: vec![],
             attach_mcp: false,
@@ -830,6 +830,7 @@ async fn a_session_opened_in_a_workspace_takes_its_directory_defaults_and_mounts
                 link_skills: true,
                 ..Default::default()
             }],
+            permission_mode: Some(PermissionMode::AutoAllowWorkspace),
             standing_instructions: Some("Deliverables go in outputs/.".to_owned()),
             ..Default::default()
         })
@@ -1311,7 +1312,7 @@ async fn deleted_workspace_stays_deleted_across_manager_restart() {
                 env_remove: vec![],
                 default_cwd: Some(default_cwd.display().to_string()),
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -1413,4 +1414,166 @@ async fn deleting_managed_workspace_with_delete_files_tolerates_missing_director
         .await
         .unwrap();
     assert!(fx.service.list(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn session_permission_mode_precedence_and_inheritance() {
+    let host = tempfile::TempDir::new().unwrap();
+    let state = tempfile::TempDir::new().unwrap();
+    let storage = AcpStorage::open_in_memory().await.unwrap();
+    let manager = crate::manager::AcpManager::with_state_dir(
+        storage,
+        host.path().join("manager-default"),
+        state.path().to_path_buf(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let h_inherit = manager
+        .create_harness(&HarnessInput {
+            name: "Inherit Harness".into(),
+            preset: None,
+            command: "true".into(),
+            args: vec![],
+            env: Default::default(),
+            env_remove: vec![],
+            default_cwd: None,
+            auth_method: None,
+            permission_mode: None,
+            description: None,
+            tags: vec![],
+            attach_mcp: false,
+            mcp_access: McpAccessMode::ReadOnly,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(h_inherit.permission_mode, None);
+
+    let h_override = manager
+        .create_harness(&HarnessInput {
+            name: "Override Harness".into(),
+            preset: None,
+            command: "true".into(),
+            args: vec![],
+            env: Default::default(),
+            env_remove: vec![],
+            default_cwd: None,
+            auth_method: None,
+            permission_mode: Some(PermissionMode::AutoAllowWorkspace),
+            description: None,
+            tags: vec![],
+            attach_mcp: false,
+            mcp_access: McpAccessMode::ReadOnly,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        h_override.permission_mode,
+        Some(PermissionMode::AutoAllowWorkspace)
+    );
+
+    let ws = manager
+        .workspaces()
+        .create(&CreateWorkspaceInput {
+            name: "Inherit WS".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(ws.permission_mode, None);
+
+    let make_req = |harness_id: &str, workspace_id: Option<&str>, mode: Option<PermissionMode>| {
+        CreateSessionRequest {
+            workspace_id: workspace_id.map(ToOwned::to_owned),
+            harness_id: harness_id.to_owned(),
+            title: None,
+            cwd: None,
+            additional_dirs: vec![],
+            linked_skill_roots: vec![],
+            standing_instructions: None,
+            permission_mode: mode,
+            attach_mcp: Some(false),
+            mcp_access: None,
+            created_by_agent: None,
+            wiki_entry_id: None,
+            auto_start: false,
+        }
+    };
+
+    // 1. Default global policy is Ask.
+    let s1 = manager
+        .create_session(make_req(&h_inherit.id, Some(&ws.id), None))
+        .await
+        .unwrap();
+    assert_eq!(s1.summary.permission_mode, PermissionMode::Ask);
+
+    // 2. Updating global default immediately affects inheriting harness + workspace.
+    manager.set_default_permission_mode(PermissionMode::AutoAllowAll);
+    let s2 = manager
+        .create_session(make_req(&h_inherit.id, Some(&ws.id), None))
+        .await
+        .unwrap();
+    assert_eq!(s2.summary.permission_mode, PermissionMode::AutoAllowAll);
+
+    // 3. Harness override beats global default when workspace inherits.
+    let s3 = manager
+        .create_session(make_req(&h_override.id, Some(&ws.id), None))
+        .await
+        .unwrap();
+    assert_eq!(
+        s3.summary.permission_mode,
+        PermissionMode::AutoAllowWorkspace
+    );
+
+    // 4. Workspace override beats harness override and global default.
+    let ws = manager
+        .workspaces()
+        .update(
+            &ws.id,
+            &UpdateWorkspaceInput {
+                permission_mode: Some(Some(PermissionMode::Ask)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws.permission_mode, Some(PermissionMode::Ask));
+    let s4 = manager
+        .create_session(make_req(&h_override.id, Some(&ws.id), None))
+        .await
+        .unwrap();
+    assert_eq!(s4.summary.permission_mode, PermissionMode::Ask);
+
+    // 5. Explicit session permission beats workspace override.
+    let s5 = manager
+        .create_session(make_req(
+            &h_override.id,
+            Some(&ws.id),
+            Some(PermissionMode::AutoAllowAll),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(s5.summary.permission_mode, PermissionMode::AutoAllowAll);
+
+    // 6. Clearing workspace override back to None restores harness > global fallback.
+    let ws = manager
+        .workspaces()
+        .update(
+            &ws.id,
+            &UpdateWorkspaceInput {
+                permission_mode: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws.permission_mode, None);
+    let s6 = manager
+        .create_session(make_req(&h_inherit.id, Some(&ws.id), None))
+        .await
+        .unwrap();
+    assert_eq!(s6.summary.permission_mode, PermissionMode::AutoAllowAll);
 }

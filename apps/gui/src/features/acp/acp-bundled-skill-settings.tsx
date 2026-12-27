@@ -137,8 +137,17 @@ function SystemSkillEditor({ skill, harnesses, binding, refresh, onApplied }: {
           {t("skills.system.installedVersion", { version: binding?.version ?? t("skills.system.notInstalled") })}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={skill.integration === "daemon_api" ? "secondary" : "outline"} className="h-5 px-2 text-[11px] font-medium">
-            {t(skill.integration === "daemon_api" ? "skills.system.daemonApiBadge" : "skills.system.mcpBadge")}
+          <Badge
+            variant={skill.integration === "daemon_api" || skill.integration === "cli" ? "secondary" : "outline"}
+            className="h-5 px-2 text-[11px] font-medium"
+          >
+            {t(
+              skill.integration === "daemon_api"
+                ? "skills.system.daemonApiBadge"
+                : skill.integration === "cli"
+                  ? "skills.system.cliBadge"
+                  : "skills.system.mcpBadge",
+            )}
           </Badge>
           <Badge variant="outline" className="h-5 px-2 font-mono text-[11px] font-normal text-muted-foreground">
             {t("skills.system.bundledVersion", { version: skill.version })}

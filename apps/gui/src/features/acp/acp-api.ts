@@ -29,6 +29,7 @@ import type {
   McpSignInProgress,
   McpWorkspaces,
   PermissionDecision,
+  PermissionMode,
   ProbeResult,
   QueuedPrompt,
   NativeCliOffer,
@@ -36,6 +37,7 @@ import type {
   RunnerOffer,
   RunnerStatus,
   RegistryAgentEntry,
+  RuntimeAcpConfig,
   RuntimeMcpConfig,
   SessionDetail,
   SessionMcpView,
@@ -430,6 +432,23 @@ export function fetchAcpSessionCommands(
 
 export function fetchAcpMcpServers(): Promise<McpHostList> {
   return gatewayRequest("GET", "/acp/mcp/servers");
+}
+
+export async function fetchRuntimeAcpConfig(): Promise<RuntimeAcpConfig> {
+  const section = (await gatewayRequest("GET", "/config/runtime.acp")) as {
+    values?: Record<string, unknown>;
+  };
+  const raw = String(section?.values?.default_permission_mode ?? "ask");
+  const mode: PermissionMode =
+    raw === "auto_allow_workspace" || raw === "auto_allow_all" ? raw : "ask";
+  return { default_permission_mode: mode };
+}
+
+export async function updateRuntimeAcpConfig(
+  patch: Partial<RuntimeAcpConfig>,
+): Promise<RuntimeAcpConfig> {
+  await gatewayRequest("PUT", "/config/runtime.acp", patch);
+  return fetchRuntimeAcpConfig();
 }
 
 export async function fetchRuntimeMcpConfig(): Promise<RuntimeMcpConfig> {

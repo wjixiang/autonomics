@@ -35,7 +35,7 @@ async fn external_acp_turn_preserves_jsonl_and_the_final_message() {
             env_remove: Vec::new(),
             default_cwd: None,
             auth_method: None,
-            permission_mode: acp::PermissionMode::Ask,
+            permission_mode: Some(acp::PermissionMode::Ask),
             description: None,
             tags: Vec::new(),
             attach_mcp: false,

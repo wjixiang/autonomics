@@ -513,8 +513,28 @@ impl Default for RecommendationConfig {
     }
 }
 
+/// Snapshot of one live ACP session process for the resource monitor.
+#[derive(Debug, Clone)]
+pub struct LiveAcpSessionProcess {
+    pub session_id: String,
+    pub title: String,
+    pub harness_id: String,
+    pub harness_name: String,
+    pub harness_preset: Option<String>,
+    pub workspace_id: Option<String>,
+    pub workspace_name: Option<String>,
+    pub workspace_root: Option<String>,
+    pub parent_workspace_id: Option<String>,
+    pub cwd: String,
+    pub pid: Option<u32>,
+    pub status: SessionStatus,
+    pub active_turn: bool,
+    pub last_activity_at: Option<i64>,
+}
+
 /// Top-level coordinator for independent ACP harnesses and sessions.
 pub struct AcpManager {
+    default_permission_mode: ArcSwap<PermissionMode>,
     recommendation_config: ArcSwap<RecommendationConfig>,
     distillation_config: ArcSwap<crate::distillation::DistillationConfig>,
     distillation_in_flight: std::sync::Mutex<HashSet<String>>,
@@ -547,6 +567,30 @@ pub struct AcpManager {
 }
 
 impl AcpManager {
+    /// Set the global default launch permission mode for new ACP sessions.
+    pub fn set_default_permission_mode(&self, mode: PermissionMode) {
+        self.default_permission_mode.store(Arc::new(mode));
+    }
+
+    /// Current global default launch permission mode.
+    pub fn default_permission_mode(&self) -> PermissionMode {
+        **self.default_permission_mode.load()
+    }
+
+    /// Resolve effective session launch permission with precedence:
+    /// session explicit > workspace override > harness override > global default.
+    pub fn resolve_permission_mode(
+        &self,
+        session_override: Option<PermissionMode>,
+        workspace_override: Option<PermissionMode>,
+        harness_override: Option<PermissionMode>,
+    ) -> PermissionMode {
+        session_override
+            .or(workspace_override)
+            .or(harness_override)
+            .unwrap_or_else(|| self.default_permission_mode())
+    }
+
     pub fn set_recommendation_config(&self, config: RecommendationConfig) {
         self.recommendation_config.store(Arc::new(config));
     }
@@ -722,6 +766,7 @@ impl AcpManager {
             usage_monitor,
             workspaces,
             image_coordinator: crate::media::WorkspaceImageCoordinator::new(),
+            default_permission_mode: ArcSwap::from_pointee(PermissionMode::Ask),
             recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
             distillation_config: ArcSwap::from_pointee(
                 crate::distillation::DistillationConfig::default(),
@@ -1092,7 +1137,7 @@ impl AcpManager {
                     .unwrap_or_default(),
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: None,
                 description: Some(entry.description.clone()),
                 tags: Vec::new(),
                 attach_mcp: true,
@@ -1888,10 +1933,11 @@ impl AcpManager {
             cwd,
             additional_dirs: scope.additional_dirs.clone(),
             external_session_id: None,
-            permission_mode: req
-                .permission_mode
-                .or_else(|| workspace.as_ref().map(|ws| ws.permission_mode))
-                .unwrap_or(harness.permission_mode),
+            permission_mode: self.resolve_permission_mode(
+                req.permission_mode,
+                workspace.as_ref().and_then(|ws| ws.permission_mode),
+                harness.permission_mode,
+            ),
             attach_mcp: req.attach_mcp.unwrap_or(harness.attach_mcp),
             mcp_access: req
                 .mcp_access
@@ -2113,9 +2159,19 @@ impl AcpManager {
             external_session_id = Some(forked_external);
         }
         if let Some(target) = target {
+            let workspace_mode = match source.workspace_id.as_deref() {
+                Some(ws_id) => self
+                    .workspaces
+                    .get(ws_id)
+                    .await
+                    .ok()
+                    .and_then(|ws| ws.permission_mode),
+                None => None,
+            };
             source.harness_id = target.id;
             source.harness_name = target.name;
-            source.permission_mode = target.permission_mode;
+            source.permission_mode =
+                self.resolve_permission_mode(None, workspace_mode, target.permission_mode);
             if !source.citation_verification {
                 source.attach_mcp = target.attach_mcp;
                 source.mcp_access = target.mcp_access;
@@ -2346,10 +2402,22 @@ impl AcpManager {
             }),
             _ => None,
         };
+        let workspace_mode = match row.workspace_id.as_deref() {
+            Some(ws_id) => self
+                .workspaces
+                .get(ws_id)
+                .await
+                .ok()
+                .and_then(|ws| ws.permission_mode),
+            None => None,
+        };
+        let target_permission_mode =
+            self.resolve_permission_mode(None, workspace_mode, target.permission_mode);
         self.storage
             .switch_session_harness(
                 session_id,
                 &target,
+                target_permission_mode,
                 origin_external.as_deref().filter(|_| restore),
                 handoff.as_ref(),
             )
@@ -4505,6 +4573,111 @@ impl AcpManager {
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
         Ok(self.build_summary(row, None).await)
+    }
+
+    /// Snapshot every live ACP session process with workspace and harness metadata.
+    pub async fn live_session_processes(&self) -> Vec<LiveAcpSessionProcess> {
+        let entries: Vec<(String, Arc<LiveSession>)> = self
+            .live
+            .read()
+            .await
+            .iter()
+            .map(|(id, live)| (id.clone(), Arc::clone(live)))
+            .collect();
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        let workspaces_by_id: HashMap<String, Workspace> = self
+            .storage
+            .list_workspaces(true)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ws| (ws.id.clone(), ws))
+            .collect();
+        let harnesses_by_id: HashMap<String, HarnessConfig> = self
+            .storage
+            .list_harnesses()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|h| (h.id.clone(), h))
+            .collect();
+
+        let mut out = Vec::with_capacity(entries.len());
+        for (session_id, live) in entries {
+            let row = self.storage.get_session(&session_id).await.ok().flatten();
+            let (status, cwd, active_turn, last_activity_at) = {
+                let st = live.state.lock().await;
+                (
+                    st.status,
+                    st.cwd.clone(),
+                    st.active_turn.is_some(),
+                    st.last_activity_at,
+                )
+            };
+            let (title, harness_id, workspace_id) = match row {
+                Some(r) => (r.title, r.harness_id, r.workspace_id),
+                None => (session_id.clone(), String::new(), None),
+            };
+            let harness_name = harnesses_by_id
+                .get(&harness_id)
+                .map(|h| h.name.clone())
+                .or_else(|| {
+                    live.agent_info
+                        .as_ref()
+                        .and_then(|info| info.title.clone().or_else(|| Some(info.name.clone())))
+                })
+                .unwrap_or_else(|| {
+                    live.harness_preset
+                        .clone()
+                        .unwrap_or_else(|| harness_id.clone())
+                });
+            let workspace = workspace_id
+                .as_ref()
+                .and_then(|wid| workspaces_by_id.get(wid));
+            out.push(LiveAcpSessionProcess {
+                session_id,
+                title,
+                harness_id,
+                harness_name,
+                harness_preset: live.harness_preset.clone(),
+                workspace_id,
+                workspace_name: workspace.map(|ws| ws.name.clone()),
+                workspace_root: workspace.map(|ws| ws.root_path.clone()),
+                parent_workspace_id: workspace.and_then(|ws| ws.parent_workspace_id.clone()),
+                cwd,
+                pid: live.process.pid(),
+                status,
+                active_turn,
+                last_activity_at,
+            });
+        }
+        out
+    }
+
+    /// Snapshot running shared MCP server child processes managed by the relay.
+    pub async fn shared_mcp_processes(
+        &self,
+    ) -> Vec<crate::mcp::shared_process::SharedMcpProcessInfo> {
+        self.relay.processes.list_running().await
+    }
+
+    /// Stop a single running shared MCP server child process.
+    pub async fn stop_shared_mcp_process(&self, server_id: &str) -> bool {
+        self.relay.processes.stop_server(server_id).await
+    }
+
+    /// Stop all currently live ACP sessions cleanly.
+    pub async fn stop_all_live_sessions(&self) -> usize {
+        let ids: Vec<String> = self.live.read().await.keys().cloned().collect();
+        let mut stopped = 0usize;
+        for id in ids {
+            if self.stop_session_internal(&id, true).await.is_ok() {
+                stopped += 1;
+            }
+        }
+        stopped
     }
 
     async fn stop_session_internal(&self, session_id: &str, emit_update: bool) -> Result<bool> {
@@ -9173,7 +9346,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapab
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: Some("cached_token".into()),
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: Some("Copilot test harness".into()),
                 tags: vec!["coding".into()],
                 attach_mcp: false,
@@ -9310,7 +9483,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapab
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowWorkspace,
+                permission_mode: Some(PermissionMode::AutoAllowWorkspace),
                 description: Some("Bioinformatics Python/R runner".into()),
                 tags: vec!["bioinformatics".into(), "python".into()],
                 attach_mcp: false,
@@ -9468,7 +9641,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapab
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -9623,7 +9796,7 @@ done
                 env_remove: vec![],
                 default_cwd: Some(dir.path().display().to_string()),
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -9772,7 +9945,7 @@ done
                 env_remove: vec![],
                 default_cwd: Some(workdir.path().display().to_string()),
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -9865,7 +10038,7 @@ done
                 env_remove: vec!["CODEX_HOME".into()],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -10738,7 +10911,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -10940,7 +11113,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -11157,7 +11330,7 @@ done
                 env_remove: vec![],
                 default_cwd: Some(dir.path().display().to_string()),
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -11303,7 +11476,7 @@ done
                 env_remove: vec![],
                 default_cwd: Some(dir.path().display().to_string()),
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -11490,7 +11663,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -11684,7 +11857,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -12115,7 +12288,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -12255,7 +12428,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -12558,7 +12731,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -12813,7 +12986,7 @@ done
                         env_remove: vec![],
                         default_cwd: None,
                         auth_method: None,
-                        permission_mode: PermissionMode::AutoAllowAll,
+                        permission_mode: Some(PermissionMode::AutoAllowAll),
                         description: None,
                         tags: vec![],
                         attach_mcp: false,
@@ -13020,7 +13193,7 @@ done
                         env_remove: vec![],
                         default_cwd: None,
                         auth_method: None,
-                        permission_mode: PermissionMode::AutoAllowAll,
+                        permission_mode: Some(PermissionMode::AutoAllowAll),
                         description: None,
                         tags: vec![],
                         attach_mcp: false,
@@ -13147,7 +13320,7 @@ done
                 env_remove: vec![],
                 default_cwd: Some(dir.path().to_string_lossy().into_owned()),
                 auth_method: None,
-                permission_mode: PermissionMode::Ask,
+                permission_mode: Some(PermissionMode::Ask),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -13269,7 +13442,7 @@ done
                 env_remove: vec![],
                 default_cwd: Some(dir.path().to_string_lossy().into_owned()),
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
@@ -13427,7 +13600,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: true,
@@ -13546,7 +13719,7 @@ done
                 env_remove: vec![],
                 default_cwd: None,
                 auth_method: None,
-                permission_mode: PermissionMode::AutoAllowAll,
+                permission_mode: Some(PermissionMode::AutoAllowAll),
                 description: None,
                 tags: vec![],
                 attach_mcp: false,
