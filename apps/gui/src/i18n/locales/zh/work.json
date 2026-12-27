@@ -72,6 +72,8 @@
   "verification": "验证结果",
   "artifacts": "产物路径",
   "session": "打开会话",
+  "sessionUnavailable": "原会话不可用",
+  "emptyEvidence": "请填写非空的证据快照。",
   "missingEvidence": "未记录回复，接受前请补充文本证据。",
   "paths": "涉及文件",
   "accepted": "已接受结果",

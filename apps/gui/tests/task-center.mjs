@@ -131,18 +131,25 @@ try {
   assert.deepEqual(approval, { version: 1, request_id: "read-file", decision: { outcome: "selected", option_id: "once" } });
 
   task.status = "needs_review";
-  Object.assign(task.current, { status: "succeeded", finished_at: now, result: {
-    assistant_text: "Recall@10 improved from 0.72 to 0.81 on 500 queries.", touched_paths: ["reports/recall.csv"],
+  Object.assign(task.current, { status: "succeeded", binding: { session_id: "deleted", turn_id: "turn" }, finished_at: now, result: {
+    assistant_text: "    Recall@10 improved from 0.72 to 0.81 on 500 queries.\r\n", touched_paths: ["reports/recall.csv"],
   } });
   inbox.push({ task_id: task.id, run_id: "run", version: 1, kind: "review", read: false, updated_at: now });
   await button(center, "Refresh").click();
   await tab("Inbox");
   await button(detail, "Mark read").click();
   await button(detail, "Mark unread").waitFor();
+  await detail.getByText("Session unavailable").waitFor();
+  assert.equal(await button(detail, "Open session").count(), 0);
   await screenshot("inbox");
   await button(detail, "Accept result").click();
   await fill("reviewer", "Alex");
   await fill("note", "Reproduced the benchmark");
+  await fill("evidence", "   ");
+  await dialog.locator('[type="submit"]').click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(task.status, "needs_review");
+  await fill("evidence", task.current.result.assistant_text);
   await submit();
   assert.equal(task.current.review.evidence, task.current.result.assistant_text);
   await tab("Goals");

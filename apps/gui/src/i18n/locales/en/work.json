@@ -72,6 +72,8 @@
   "verification": "Verification results",
   "artifacts": "Artifact paths",
   "session": "Open session",
+  "sessionUnavailable": "Session unavailable",
+  "emptyEvidence": "Enter a nonblank evidence snapshot.",
   "missingEvidence": "No reply was recorded. Add a text snapshot before accepting.",
   "paths": "Files touched",
   "accepted": "Result accepted",

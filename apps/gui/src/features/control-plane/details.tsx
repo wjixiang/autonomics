@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, CalendarClock, CheckCircle2, ChevronRight, Circle, Folder, History, Mail, MailOpen, Pause, Pencil, Play, Plus, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AcpPermissionGate, AcpQuestionCard, openAcpSessionTab, type PermissionDecision } from "@/features/acp";
+import { AcpPermissionGate, AcpQuestionCard, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
 import { date, fields, harnessName, progress, workspaceName, type Checkpoint, type Data, type Goal, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
 
 export function Status({ value }: { value: string }) {
@@ -90,11 +90,14 @@ function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
   const { t } = useTranslation("work");
   const result = run.result;
   const review = run.review;
+  const sessionId = run.binding?.session_id;
+  const available = useAcpSelector(s => s.loaded ? s.sessions.some(session => session.id === sessionId) : null);
   return <div className="work-run">
     <div className="work-actions">
       <Status value={run.status} />
       <span>{harnessName(data, run.harness_id ?? task.input.harness_id)} {run.model && " · " + run.model}</span>
-      {run.binding && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => openAcpSessionTab(run.binding!.session_id)}>{t("session")}<ArrowUpRight /></Button>}
+      {sessionId && available && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => openAcpSessionTab(sessionId)}>{t("session")}<ArrowUpRight /></Button>}
+      {sessionId && available === false && <small className="ml-auto">{t("sessionUnavailable")}</small>}
     </div>
     <small className="block">{date(run.created_at)}{run.finished_at && " → " + date(run.finished_at)}</small>
     {result?.error && <p className="text-destructive">{result.error}</p>}

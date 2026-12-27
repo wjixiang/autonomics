@@ -15,6 +15,23 @@ P0.1 至 P0.3 已接入 Gateway 的认证 API 和 OpenAPI。工作台的「任�
 
 在 `apps/gui` 下运行 `npm run test:task-center`，通过模拟 Gateway 响应验证浏览器交互。
 
+### 真实 Harness 端到端测试
+
+测试启动独立的临时 Gateway 和工作区，使用本机已登录的 ACP 适配器，会消耗模型额度。先在 `apps/gui` 下运行 `npm run build:gateway`，确保 Playwright Chromium 可用。然后在仓库根目录运行以下命令。
+
+```sh
+# 默认使用 codex-acp
+cargo test --locked -p gateway --test task_center_live -- --ignored --nocapture
+
+# 先定时执行，再退回结果，保存检查点并交给 Claude Code 接续
+AUTONOMICS_TASK_LIVE_SCHEDULE=1 AUTONOMICS_TASK_LIVE_HANDOFF=1 \
+  cargo test --locked -p gateway --test task_center_live -- --ignored --nocapture
+```
+
+设置 `AUTONOMICS_LIVE_ACP_PRESET=claude-code` 可从 `claude-agent-acp` 开始。开启接续时，第二次尝试使用另一个适配器。`AUTONOMICS_LIVE_ACP_COMMAND` 和 `AUTONOMICS_LIVE_ACP_ARGS`（JSON 字符串数组）只覆盖首个执行器。
+
+测试通过浏览器创建目标和任务，核对实际 ACP 回合及其输出。接续场景还会检查第二次执行是否使用检查点中的调整值，以及第一次的结果和复核意见是否保留。随后测试删除临时会话，重启 Gateway，在收件箱复核并完成验收，检查失效会话入口、证据原文和目标引用的摘要。
+
 ## P0.1 可用的手动任务 API
 
 使用 Gateway 现有的认证方式访问以下路径。客户端生成一个 UUID 作为 Task ID 和创建幂等键。相同 ID 和输入可以安全重发，输入不同会返回 HTTP 409。

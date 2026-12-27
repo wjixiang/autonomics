@@ -86,8 +86,12 @@ export function ActionDialog({ action, data, dismiss, write, navigate, writing, 
         const version = task.version;
         const path = runPath(task);
         if (review) {
+          // Indentation and trailing newlines are part of the evidence digest.
+          const evidence = kind === "accept" ? String(form.get("evidence") ?? "") : null;
+          if (evidence !== null && !evidence.trim()) throw new Error(t("emptyEvidence"));
+          const original = task.current.result?.assistant_text;
           await write("POST", path + "/review", { version, reviewer: text("reviewer"), decision: kind, note: text("note"),
-            evidence: kind === "accept" ? text("evidence") || null : null });
+            evidence: original?.replace(/\r\n?/g, "\n") === evidence ? original : evidence });
         } else if (kind === "checkpoint") {
           const checkpoint = Object.fromEntries(fields.map(key => [key, lines(text(key))]));
           await write("PUT", path + "/checkpoint", { version, checkpoint });
