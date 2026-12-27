@@ -11,7 +11,8 @@ import {
 } from "./agent-markdown";
 
 export type ResponsePart =
-  | { kind: "markdown" | "wiki-demo" | "wiki-demo-pending" | "legacy-ui"; content: string }
+  | { kind: "markdown"; content: string; blocks?: readonly string[] }
+  | { kind: "wiki-demo" | "wiki-demo-pending" | "legacy-ui"; content: string }
   | { kind: "visual"; file: string; title: string | null };
 
 const fenceLanguage = (node: Node | undefined) =>
@@ -35,6 +36,30 @@ const mathFenceProgress: ComarkPlugin<{ mathFence?: { marker: string; closed: bo
 export function createResponseParser() {
   // A parser per message keeps reusable nodes from unrelated streams separate.
   const parse = createSerializedMarkdownParser({ plugins: [...comarkBasePlugins, fileLinkPlugin, wikilinkPlugin(true), createCitationPlugin(), mathFenceProgress] });
+  // Cache sanitized HTML per Comark AST block node. During streaming, Comark
+  // preserves object identity for completed top-level nodes (`reusableNodes`),
+  // so completed blocks skip HTML rendering, KaTeX, and DOMPurify completely.
+  const renderedNodeCache = new WeakMap<object, string>();
+
+  const renderNodeHtml = async (
+    document: Awaited<ReturnType<typeof parse>>,
+    node: Node,
+  ): Promise<string> => {
+    if (typeof node === "object" && node !== null) {
+      const cached = renderedNodeCache.get(node);
+      if (cached !== undefined) return cached;
+    }
+    const html = await renderHtmlFromDocument(
+      { ...document, nodes: [node] },
+      { components: comarkBaseComponents },
+    );
+    const clean = sanitizeAgentHtml(html);
+    if (typeof node === "object" && node !== null) {
+      renderedNodeCache.set(node, clean);
+    }
+    return clean;
+  };
+
   return async (
     text: string,
     streaming: boolean,
@@ -65,8 +90,18 @@ export function createResponseParser() {
       let prose: Node[] = [];
       const flush = async () => {
         if (!prose.length) return;
-        const html = await renderHtmlFromDocument({ ...document, nodes: prose }, { components: comarkBaseComponents });
-        parts.push({ kind: "markdown", content: sanitizeAgentHtml(html) });
+        const blocks: string[] = [];
+        for (const node of prose) {
+          const clean = await renderNodeHtml(document, node);
+          if (clean) blocks.push(clean);
+        }
+        if (blocks.length > 0) {
+          parts.push({
+            kind: "markdown",
+            content: blocks.length === 1 ? blocks[0] : blocks.join(""),
+            ...(streaming && isTail && blocks.length > 1 ? { blocks } : {}),
+          });
+        }
         prose = [];
       };
       for (const [index, node] of document.nodes.entries()) {

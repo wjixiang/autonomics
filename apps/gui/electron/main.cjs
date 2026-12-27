@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeTheme, session, shell } = require("electron");
+const { createProcessSampler } = require("./process-cpu.cjs");
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const os = require("node:os");
@@ -11,7 +12,7 @@ const { canDiscardBrowserDocument } = require("./browser-memory-saver.cjs");
 const { loadBrowserProfiles, TEMPORARY_PROFILE } = require("./browser-profiles.cjs");
 const { createBrowserDownloads } = require("./browser-downloads.cjs");
 const { openWorkspaceApp, workspaceApps } = require("./workspace-apps.cjs");
-const { startAgentBrowser } = require("./agent-browser.cjs");
+const { startAgentBrowser } = require("./agent-browser/index.cjs");
 const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
 
 const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
@@ -225,6 +226,16 @@ app.whenReady().then(async () => {
   const sleepingTabs = new Map();
   const configuredIdle = Number(process.env.AUTONOMICS_BROWSER_IDLE_MS ?? 4 * 60 * 60 * 1000);
   const idleMs = Number.isFinite(configuredIdle) && configuredIdle >= 0 ? configuredIdle : 4 * 60 * 60 * 1000;
+  const downloadBlockedListeners = new Set();
+  const notifyDownloadBlocked = (info) => {
+    for (const listener of downloadBlockedListeners) {
+      try {
+        listener(info);
+      } catch (error) {
+        console.error("agent-browser download-blocked listener failed:", error);
+      }
+    }
+  };
   const downloads = createBrowserDownloads({
     allowedPage,
     canDownload: (contents, profileId, item) => contents && [...tabs.values()].some(tab =>
@@ -233,6 +244,16 @@ app.whenReady().then(async () => {
         || (tab.pendingLoad?.userInitiated && !tab.pendingLoad.stopped
           && tab.pendingLoad.address === item.getURLChain()[0])
         || (isMainFramePdfViewer(tab.page) && sameUrlWithoutHash(item.getURLChain()[0], tab.page.getURL())))),
+    onBlocked: (contents, item) => {
+      const owner = [...tabs.values()].find(tab => tab.page === contents && !tab.destroyed);
+      if (owner) {
+        notifyDownloadBlocked({
+          tabId: owner.id,
+          url: allowedPage(item.getURL()) ? item.getURL() : "",
+          filename: item.getFilename() || "download",
+        });
+      }
+    },
     notify: entries => {
       if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
         shellContents.send("browser:downloads-updated", entries);
@@ -308,7 +329,72 @@ app.whenReady().then(async () => {
     return "";
   }
 
-  agentBrowser = await startAgentBrowser((tabId) => tabs.get(tabId)?.page ?? null, stateDir, allowedPage);
+  const popupListeners = new Set();
+  const notifyPopup = (info) => {
+    for (const listener of popupListeners) {
+      try {
+        listener(info);
+      } catch (error) {
+        console.error("agent-browser popup listener failed:", error);
+      }
+    }
+  };
+  agentBrowser = await startAgentBrowser({
+    listTabs: () => [...tabs.values()]
+      .filter(tab => !tab.destroyed && !tab.page.isDestroyed())
+      .map(tab => ({
+        id: tab.id,
+        url: tab.page.getURL(),
+        title: tab.page.getTitle(),
+        active: tab.active,
+        loading: tab.page.isLoadingMainFrame(),
+        profileId: tab.profileId,
+      })),
+    getPage: (tabId) => {
+      const tab = tabs.get(tabId);
+      return tab && !tab.destroyed && !tab.page.isDestroyed() ? tab.page : null;
+    },
+    isActive: (tabId) => Boolean(tabs.get(tabId)?.active),
+    createTab: async ({ url }) => {
+      const tabId = await openBrowserTabInWorkbench(url, { activate: true });
+      if (!tabId) throw new Error("Workbench is not ready to open a browser tab.");
+      return tabId;
+    },
+    closeTab: async (tabId) => {
+      await closeTab(tabId);
+    },
+    activateTab: (tabId) => {
+      if (!tabs.has(tabId)) return;
+      if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
+        shellContents.send("browser:open", { tabId, activate: true });
+      }
+    },
+    navigate: async (tabId, url) => {
+      const tab = tabs.get(tabId);
+      if (!tab || tab.destroyed || tab.page.isDestroyed()) throw new Error("The shared browser tab is closed.");
+      await loadPage(tab, url, false);
+    },
+    allowedPage,
+    isUserTyping: (tabId) => {
+      const tab = tabs.get(tabId);
+      if (!tab || tab.destroyed || tab.page.isDestroyed() || !tab.view.getVisible()) return false;
+      return Date.now() - (tab.lastUserKeyAt || 0) < 1500;
+    },
+    markAgentInput: (tabId, active) => {
+      const tab = tabs.get(tabId);
+      if (!tab) return;
+      tab.agentInputDepth = Math.max(0, (tab.agentInputDepth || 0) + (active ? 1 : -1));
+    },
+    onPopup: (listener) => {
+      popupListeners.add(listener);
+      return () => popupListeners.delete(listener);
+    },
+    onDownloadBlocked: (listener) => {
+      downloadBlockedListeners.add(listener);
+      return () => downloadBlockedListeners.delete(listener);
+    },
+    publish: (tabId) => publish(tabs.get(tabId)),
+  }, stateDir);
   const fromWorkbench = (event) => event.sender === shellContents && event.senderFrame === shellContents.mainFrame
     && URL.parse(event.senderFrame.url)?.origin === workbench.origin;
 
@@ -322,7 +408,7 @@ app.whenReady().then(async () => {
       canGoBack: tab.page.navigationHistory.canGoBack(),
       canGoForward: tab.page.navigationHistory.canGoForward(),
       error: tab.error,
-      sharedAgent: agentBrowser?.tabId === tab.id ? agentBrowser.agent : null,
+      sharedAgent: agentBrowser?.sharedAgentFor(tab.id) ?? null,
       findResult: tab.findResult,
       zoom: Math.round(tab.page.getZoomFactor() * 100),
       pickingElement: tab.picker !== null,
@@ -423,6 +509,7 @@ app.whenReady().then(async () => {
       active: false, hiddenSince: Date.now(), bounds: null, checking: false, navigationSequence: 0,
       viewport: null, viewportScale: 1, viewportWork: Promise.resolve(),
       pendingLoad: undefined, destroyed: false, findRequestId: null, findResult: null, picker: null,
+      lastUserKeyAt: 0, agentInputDepth: 0,
     };
     tabs.set(tabId, tab);
 
@@ -486,6 +573,9 @@ app.whenReady().then(async () => {
       publish(tab);
     });
     page.on("before-input-event", (event, input) => {
+      if ((input.type === "keyDown" || input.type === "char") && tab.view.getVisible() && !tab.agentInputDepth) {
+        tab.lastUserKeyAt = Date.now();
+      }
       if (tab.picker !== null && input.type === "keyDown" && input.key === "Escape") {
         event.preventDefault();
         cancelElementPick(tab);
@@ -495,11 +585,11 @@ app.whenReady().then(async () => {
       const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
       if (!mod) return;
       const key = input.key.toLowerCase();
-      if (!input.shift && key === "f" && tab.view.getVisible()) {
+      if (!input.shift && (key === "f" || key === "l") && tab.view.getVisible()) {
         event.preventDefault();
         if (!shellContents.isDestroyed() && URL.parse(shellContents.getURL())?.origin === workbench.origin) {
           shellContents.focus();
-          shellContents.send("browser:open-find", tab.id);
+          shellContents.send(key === "f" ? "browser:open-find" : "browser:focus-address", tab.id);
         }
       } else if (input.shift && key === "r" && allowedPage(page.getURL())) {
         event.preventDefault();
@@ -592,7 +682,7 @@ app.whenReady().then(async () => {
       && allowedPage(page.getURL()) && !page.isLoading() && !page.isCurrentlyAudible()
       // CDP viewport emulation keeps an internal capture active while attached.
       && (!page.isBeingCaptured() || tab.viewport !== null) && !page.isDevToolsOpened() && !tab.picker
-      && agentBrowser?.tabId !== tab.id && !downloads.hasActiveFor(page);
+      && !agentBrowser?.isTabShared(tab.id) && !downloads.hasActiveFor(page);
   }
 
   async function checkIdleTab(tab) {
@@ -654,7 +744,7 @@ app.whenReady().then(async () => {
     if (tab.pendingLoad) tab.pendingLoad.stopped = true;
     tab.view.setVisible(false);
     if (!window.isDestroyed()) window.contentView.removeChildView(tab.view);
-    const revoke = agentBrowser?.tabId === tabId ? agentBrowser.share(null) : Promise.resolve();
+    const revoke = agentBrowser?.isTabShared(tabId) ? agentBrowser.share(null, tabId) : Promise.resolve();
     if (!tab.page.isDestroyed()) tab.page.close();
     await revoke;
   }
@@ -665,6 +755,7 @@ app.whenReady().then(async () => {
     }
     const tabId = randomUUID();
     const tab = ensureTab(tabId, tabs.get(sourceTabId)?.profileId);
+    if (sourceTabId) notifyPopup({ sourceTabId, tabId, url: address });
     const loading = loadPage(tab, address);
     if (!shellContents.isDestroyed()) {
       shellContents.send("browser:open", { tabId, url: address, activate, sourceTabId, profileId: tab.profileId });
@@ -708,7 +799,7 @@ app.whenReady().then(async () => {
         cancelElementPick(tab);
         if (!tab.page.isDestroyed()) stopFind(tab);
       }
-      if (agentBrowser?.agent) void agentBrowser.share(null).catch(console.error);
+      agentBrowser?.revokeAll();
     }
   });
 
@@ -779,10 +870,11 @@ app.whenReady().then(async () => {
       cancelId: 0,
     });
     if (confirmation.response === 1) {
-      if (tabs.get(agentBrowser?.tabId)?.profileId === value) {
-        const shared = tabs.get(agentBrowser.tabId);
-        await agentBrowser.share(null);
-        publish(shared);
+      for (const tab of tabs.values()) {
+        if (tab.profileId === value && agentBrowser?.isTabShared(tab.id)) {
+          agentBrowser.revokeTab(tab.id);
+          publish(tab);
+        }
       }
       await profiles.sessionFor(value).clearData({
         dataTypes: ["backgroundFetch", "cache", "cookies", "fileSystems", "indexedDB", "localStorage", "serviceWorkers", "webSQL"],
@@ -872,9 +964,7 @@ app.whenReady().then(async () => {
       page.reloadIgnoringCache();
     } else if (action === "share") {
       if (address !== null && !allowedPage(page.getURL())) throw new Error("Open a page before sharing.");
-      const previousTabId = agentBrowser?.tabId ?? null;
-      await agentBrowser.share(address, address === null ? null : tabId);
-      if (previousTabId && previousTabId !== tabId) publish(tabs.get(previousTabId));
+      await agentBrowser.share(address, tabId);
       publish(tab);
     } else if (action === "go" || action === "start") {
       if (action === "start" && (tab.pendingLoad || allowedPage(page.getURL()) || page.isLoadingMainFrame())) {
@@ -986,6 +1076,86 @@ app.whenReady().then(async () => {
     return result.filePaths[0];
   });
 
+  const sampleProcesses = createProcessSampler(() => app.getAppMetrics());
+  ipcMain.handle("desktop:process-metrics", async (event) => {
+    if (!fromWorkbench(event)) throw new Error("Invalid desktop process metrics request");
+    const safeNum = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+    const browserPids = new Set();
+    const tabsByPid = new Map();
+    const browserTabsRaw = [];
+    for (const tab of tabs.values()) {
+      if (tab.destroyed || tab.page.isDestroyed()) continue;
+      let pid = null;
+      try {
+        const osPid = tab.page.getOSProcessId();
+        if (typeof osPid === "number" && Number.isFinite(osPid) && osPid > 0) {
+          pid = osPid;
+          browserPids.add(osPid);
+          const list = tabsByPid.get(osPid) || [];
+          list.push(tab.id);
+          tabsByPid.set(osPid, list);
+        }
+      } catch {
+        // Ignore destroyed or not-yet-spawned guest webContents.
+      }
+      browserTabsRaw.push({
+        tabId: tab.id,
+        title: tab.page.getTitle() || "",
+        url: tab.page.getURL() || "",
+        pid,
+        active: tab.active,
+      });
+    }
+
+    const main = { cpu: 0, memory: 0, processCount: 0 };
+    const renderer = { cpu: 0, memory: 0, processCount: 0 };
+    const other = { cpu: 0, memory: 0, processCount: 0 };
+    const browser = { cpu: 0, memory: 0, processCount: 0 };
+    const metricsByPid = new Map();
+
+    for (const metric of await sampleProcesses()) {
+      const cpu = metric.cpuPercent;
+      const memory = safeNum(metric.memory?.workingSetSize) * 1024;
+      metricsByPid.set(metric.pid, { cpu, memory });
+      const kind = typeof metric.type === "string" ? metric.type.toLowerCase() : "";
+      let bucket = other;
+      if (kind === "browser") {
+        bucket = main;
+      } else if (kind === "tab" || kind === "renderer") {
+        bucket = browserPids.has(metric.pid) ? browser : renderer;
+      }
+      bucket.cpu += cpu;
+      bucket.memory += memory;
+      bucket.processCount += 1;
+    }
+
+    const browserTabs = browserTabsRaw.map((item) => {
+      if (!item.pid) return { ...item, cpu: null, memory: null };
+      const proc = metricsByPid.get(item.pid);
+      if (!proc) return { ...item, cpu: null, memory: null };
+      const sharedCount = Math.max(1, (tabsByPid.get(item.pid) || []).length);
+      return {
+        ...item,
+        cpu: proc.cpu / sharedCount,
+        memory: Math.round(proc.memory / sharedCount),
+      };
+    });
+
+    return {
+      collectedAt: Date.now(),
+      app: {
+        cpu: main.cpu + renderer.cpu + other.cpu,
+        memory: main.memory + renderer.memory + other.memory,
+        processCount: main.processCount + renderer.processCount + other.processCount,
+        main,
+        renderer,
+        other,
+      },
+      browser,
+      browserTabs,
+    };
+  });
+
   window.on("closed", () => {
     clearInterval(memoryTimer);
     sleepingTabs.clear();
@@ -1000,6 +1170,7 @@ app.whenReady().then(async () => {
     ipcMain.removeHandler("desktop:save-file");
     ipcMain.removeHandler("desktop:open-acp-workspace-file");
     ipcMain.removeHandler("desktop:pick-folder");
+    ipcMain.removeHandler("desktop:process-metrics");
     for (const tab of tabs.values()) {
       tab.destroyed = true;
       if (!tab.page.isDestroyed()) tab.page.close();

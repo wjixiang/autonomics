@@ -28,7 +28,8 @@ export function quickLaunchDir(harness: HarnessConfig, workspace?: AcpWorkspace)
 }
 
 /**
- * Start a session with the harness's launch settings and inherited MCP access.
+ * Start a session with the harness's launch settings and inherited permission
+ * policy (workspace override > harness override > global default) and MCP access.
  */
 export async function launchHarnessSession(
   harness: HarnessConfig,
@@ -38,7 +39,6 @@ export async function launchHarnessSession(
     const detail = await createAcpSession({
       harness_id: harness.id,
       workspace_id: workspace?.id,
-      permission_mode: harness.permission_mode,
       attach_mcp: harness.attach_mcp,
       auto_start: true,
     });

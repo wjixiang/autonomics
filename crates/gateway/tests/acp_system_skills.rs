@@ -43,6 +43,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         "autonomics-curation",
         "wiki-demo",
         "autonomics-orchestration",
+        "autonomics-browser",
     ] {
         assert!(
             ids.contains(&expected),
@@ -93,6 +94,23 @@ async fn bundled_skill_preview_bindings_and_rollback() {
             "SKILL.md",
             "references/api-contract.md",
             "references/patterns.md"
+        ])
+    );
+    let browser_skill = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["id"] == "autonomics-browser")
+        .unwrap();
+    assert_eq!(browser_skill["integration"], "cli");
+    assert_eq!(browser_skill["access"], "read_write");
+    assert_eq!(browser_skill["api_modules"], json!([]));
+    assert_eq!(
+        browser_skill["file_paths"],
+        json!([
+            "SKILL.md",
+            "references/commands.md",
+            "references/troubleshooting.md"
         ])
     );
     let current_version = skill["version"].as_str().unwrap();

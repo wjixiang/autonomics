@@ -86,6 +86,9 @@ pub struct LocalEntry {
     /// Path relative to the store root, without a leading slash.
     pub path: String,
     pub is_dir: bool,
+    pub is_symlink: bool,
+    /// False when a symbolic link has no accessible file or directory target inside the store.
+    pub readable: bool,
     pub len: u64,
     pub modified: Option<SystemTime>,
 }
@@ -134,6 +137,8 @@ fn entry_of(relative: &str, metadata: &std::fs::Metadata) -> LocalEntry {
     LocalEntry {
         path: relative.trim_start_matches('/').to_owned(),
         is_dir: metadata.is_dir(),
+        is_symlink: false,
+        readable: true,
         len: if metadata.is_dir() { 0 } else { metadata.len() },
         modified: metadata.modified().ok(),
     }
@@ -531,20 +536,29 @@ impl LocalStore {
         .await
     }
 
-    /// Type a file: `metadata.is_dir()` tells directories from files.
+    /// Describe an accessible path, using the target metadata for a symbolic link.
     pub async fn stat(&self, path: &str) -> Result<LocalEntry> {
         let relative = self.relative(path)?;
         let _guard = self.object_lock(&relative).read_owned().await;
         let host = self.host_path(relative)?;
         let name = path.to_owned();
         blocking(move || {
-            let metadata = std::fs::metadata(&host).map_err(|e| io_error(&name, e))?;
-            Ok(entry_of(&name, &metadata))
+            let link_metadata = std::fs::symlink_metadata(&host).map_err(|e| io_error(&name, e))?;
+            if link_metadata.is_symlink() {
+                let metadata = std::fs::metadata(&host).map_err(|e| io_error(&name, e))?;
+                Ok(LocalEntry {
+                    is_symlink: true,
+                    ..entry_of(&name, &metadata)
+                })
+            } else {
+                Ok(entry_of(&name, &link_metadata))
+            }
         })
         .await
     }
 
-    /// List one directory, sorted by name. `recursive` walks subdirectories.
+    /// List one directory, sorted by name. `recursive` walks subdirectories but
+    /// does not descend through links found inside them.
     pub async fn list_dir(&self, path: &str, recursive: bool) -> Result<Vec<LocalEntry>> {
         let relative = self.relative(path)?;
         // The empty path addresses the root directory itself.
@@ -553,14 +567,16 @@ impl LocalStore {
         } else {
             self.host_path(relative)?
         };
-        let root = self.root.clone();
+        let store = self.clone();
         blocking(move || {
+            let root = &store.root;
             if !host.is_dir() {
                 return match std::fs::symlink_metadata(&host) {
-                    Ok(_) => Err(LocalFsError::NotDirectory(name_of(&host, &root))),
-                    Err(e) => Err(io_error(&name_of(&host, &root), e)),
+                    Ok(_) => Err(LocalFsError::NotDirectory(name_of(&host, root))),
+                    Err(e) => Err(io_error(&name_of(&host, root), e)),
                 };
             }
+            let mut physical_root = None;
             let mut entries = Vec::new();
             let mut pending = vec![host];
             while let Some(dir) = pending.pop() {
@@ -570,10 +586,33 @@ impl LocalStore {
                     let metadata = entry
                         .metadata()
                         .map_err(|e| io_error(&shown(&entry.path()), e))?;
-                    let is_dir = metadata.is_dir();
-                    entries.push(entry_of(&name_of(&entry.path(), &root), &metadata));
-                    if recursive && is_dir {
-                        pending.push(entry.path());
+                    let host_path = entry.path();
+                    let name = name_of(&host_path, root);
+                    if metadata.is_symlink() {
+                        let physical_root =
+                            physical_root.get_or_insert_with(|| store.physical_root());
+                        let target_metadata = std::fs::canonicalize(&host_path)
+                            .ok()
+                            .filter(|target| target.starts_with(physical_root.as_path()))
+                            .and_then(|target| std::fs::metadata(target).ok())
+                            .filter(|target| target.is_dir() || target.is_file());
+                        entries.push(match target_metadata {
+                            Some(target) => LocalEntry {
+                                is_symlink: true,
+                                ..entry_of(&name, &target)
+                            },
+                            None => LocalEntry {
+                                is_symlink: true,
+                                readable: false,
+                                len: 0,
+                                ..entry_of(&name, &metadata)
+                            },
+                        });
+                    } else {
+                        entries.push(entry_of(&name, &metadata));
+                        if recursive && metadata.is_dir() {
+                            pending.push(host_path);
+                        }
                     }
                 }
             }

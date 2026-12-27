@@ -59,6 +59,7 @@ import {
   ensureAcpLoaded,
   getAcpState,
   refreshAcpOverview,
+  updateAcpDefaultPermissionMode,
   useAcpState,
 } from "./acp-store";
 import type {
@@ -67,6 +68,7 @@ import type {
   HarnessPreset,
   McpAccessMode,
   PermissionMode,
+  PermissionModeChoice,
   ProbeResult,
   RegistryAgentEntry,
 } from "./acp-types";
@@ -85,7 +87,7 @@ type HarnessDraft = {
   envRemoveText: string;
   defaultCwd: string;
   authMethod: string;
-  permissionMode: PermissionMode;
+  permissionMode: PermissionModeChoice;
   attachMcp: boolean;
   mcpAccess: McpAccessMode;
   enabled: boolean;
@@ -118,7 +120,7 @@ function emptyDraft(): HarnessDraft {
     envRemoveText: "",
     defaultCwd: "",
     authMethod: "",
-    permissionMode: "ask",
+    permissionMode: "inherit",
     attachMcp: true,
     mcpAccess: "curate",
     enabled: true,
@@ -140,7 +142,7 @@ function draftFromPreset(preset: HarnessPreset, useFallback: boolean): HarnessDr
     envRemoveText: preset.env_remove.join(", "),
     defaultCwd: "",
     authMethod: "",
-    permissionMode: "ask",
+    permissionMode: "inherit",
     attachMcp: true,
     mcpAccess: "curate",
     enabled: true,
@@ -158,7 +160,7 @@ function draftFromRegistry(entry: RegistryAgentEntry): HarnessDraft {
     envRemoveText: "",
     defaultCwd: "",
     authMethod: "",
-    permissionMode: "ask",
+    permissionMode: "inherit",
     attachMcp: true,
     mcpAccess: "curate",
     enabled: true,
@@ -177,7 +179,7 @@ function draftFromHarness(h: HarnessConfig): HarnessDraft {
     envRemoveText: h.env_remove.join(", "),
     defaultCwd: h.default_cwd ?? "",
     authMethod: h.auth_method ?? "",
-    permissionMode: h.permission_mode,
+    permissionMode: h.permission_mode ?? "inherit",
     attachMcp: h.attach_mcp,
     mcpAccess: h.mcp_access ?? "curate",
     enabled: h.enabled,
@@ -211,7 +213,7 @@ function draftToInput(draft: HarnessDraft): HarnessInput {
     env_remove,
     default_cwd: draft.defaultCwd.trim() || null,
     auth_method: draft.authMethod.trim() || null,
-    permission_mode: draft.permissionMode,
+    permission_mode: draft.permissionMode === "inherit" ? null : draft.permissionMode,
     attach_mcp: draft.attachMcp,
     mcp_access: draft.mcpAccess,
     enabled: draft.enabled,
@@ -364,6 +366,7 @@ function ProbeResultPanel({
 function HarnessInlineForm({
   draft,
   onChange,
+  defaultPermissionMode,
   showNameField = false,
   preset = null,
   probeResult,
@@ -379,6 +382,7 @@ function HarnessInlineForm({
 }: {
   draft: HarnessDraft;
   onChange: (next: HarnessDraft) => void;
+  defaultPermissionMode: PermissionMode;
   showNameField?: boolean;
   preset?: HarnessPreset | null;
   probeResult?: ProbeResult | null;
@@ -398,11 +402,19 @@ function HarnessInlineForm({
     { value: "curate", label: t("mcpAccess.curate") },
     { value: "full", label: t("mcpAccess.full") },
   ];
-  const permissionModeItems = [
+  const permissionModeItems: { value: PermissionModeChoice; label: string }[] = [
+    {
+      value: "inherit",
+      label: t("permissions.inheritWithEffective", {
+        mode: t(`permissions.${defaultPermissionMode}`),
+      }),
+    },
     { value: "ask", label: t("permissions.ask") },
     { value: "auto_allow_workspace", label: t("permissions.auto_allow_workspace") },
     { value: "auto_allow_all", label: t("permissions.auto_allow_all") },
   ];
+  const effectivePermissionMode: PermissionMode =
+    draft.permissionMode === "inherit" ? defaultPermissionMode : draft.permissionMode;
   const [copiedInstall, setCopiedInstall] = useState(false);
   const [envOpen, setEnvOpen] = useState(
     () => draft.envRows.length > 0 || draft.envRemoveText.trim().length > 0,
@@ -449,8 +461,8 @@ function HarnessInlineForm({
 
         <div className="flex items-center gap-2">
           <PermissionModeIcon
-            mode={draft.permissionMode}
-            className={draft.permissionMode === "ask" ? "text-muted-foreground" : undefined}
+            mode={effectivePermissionMode}
+            className={effectivePermissionMode === "ask" ? "text-muted-foreground" : undefined}
           />
           <Select
             items={permissionModeItems}
@@ -458,7 +470,7 @@ function HarnessInlineForm({
             onValueChange={(value) =>
               onChange({
                 ...draft,
-                permissionMode: value as PermissionMode,
+                permissionMode: value as PermissionModeChoice,
               })
             }
           >
@@ -466,7 +478,7 @@ function HarnessInlineForm({
               aria-label={t("harnesses.permissionMode")}
               size="sm"
               className={cn(
-                draft.permissionMode === "auto_allow_all" &&
+                effectivePermissionMode === "auto_allow_all" &&
                   "text-amber-600 dark:text-amber-400",
               )}
             >
@@ -759,6 +771,7 @@ function HarnessInlineForm({
 
 function AgentRow({
   row,
+  defaultPermissionMode,
   expanded,
   draft,
   probeResult,
@@ -784,6 +797,7 @@ function AgentRow({
   deploying = false,
 }: {
   row: UnifiedRow;
+  defaultPermissionMode: PermissionMode;
   expanded: boolean;
   draft: HarnessDraft | null;
   probeResult: ProbeResult | null;
@@ -868,8 +882,15 @@ function AgentRow({
             </p>
             {h && !expanded && (
               <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <PermissionModeIcon mode={h.permission_mode} className="size-3.5 shrink-0" />
-                {t("harnesses.permissionSummary", { mode: t(`permissions.${h.permission_mode}`) })}
+                <PermissionModeIcon
+                  mode={h.permission_mode ?? defaultPermissionMode}
+                  className="size-3.5 shrink-0"
+                />
+                {h.permission_mode
+                  ? t("harnesses.permissionSummary", { mode: t(`permissions.${h.permission_mode}`) })
+                  : t("harnesses.permissionInheritSummary", {
+                      mode: t(`permissions.${defaultPermissionMode}`),
+                    })}
               </span>
             )}
           </div>
@@ -992,6 +1013,7 @@ function AgentRow({
           <HarnessInlineForm
             draft={draft}
             onChange={onDraftChange}
+            defaultPermissionMode={defaultPermissionMode}
             showNameField={isCustom}
             preset={row.preset}
             probeResult={probeResult}
@@ -1012,9 +1034,34 @@ function AgentRow({
 }
 
 /** `embedded`: rendered inside the unified Settings scroll page. */
-export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
+export function AcpHarnessesView({
+  embedded = false,
+  highlightedId = null,
+}: {
+  embedded?: boolean;
+  highlightedId?: string | null;
+}) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
+  const [savingGlobalPerm, setSavingGlobalPerm] = useState(false);
+
+  const globalPermissionItems: { value: PermissionMode; label: string }[] = [
+    { value: "ask", label: t("permissions.ask") },
+    { value: "auto_allow_workspace", label: t("permissions.auto_allow_workspace") },
+    { value: "auto_allow_all", label: t("permissions.auto_allow_all") },
+  ];
+
+  const handleGlobalPermissionChange = async (value: PermissionMode) => {
+    setSavingGlobalPerm(true);
+    try {
+      await updateAcpDefaultPermissionMode(value);
+      toast.success(t("harnesses.globalDefaultPermissionSaved"));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavingGlobalPerm(false);
+    }
+  };
 
   const [query, setQuery] = useState("");
   const [availableSource, setAvailableSource] = useState<AvailableSource>("builtin");
@@ -1554,6 +1601,60 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
         </div>
       )}
 
+      {/* Global default launch permission policy */}
+      <section
+        data-setting-id="acp-default-permission"
+        data-testid="acp-default-permission"
+        className={cn(
+          "rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10 transition-colors",
+          highlightedId === "acp-default-permission" && "bg-primary/8 ring-primary/40",
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h3 className="text-sm font-medium text-foreground">
+              {t("harnesses.globalDefaultPermissionTitle")}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {t("harnesses.globalDefaultPermissionDesc")}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <PermissionModeIcon
+              mode={acp.defaultPermissionMode}
+              className={acp.defaultPermissionMode === "ask" ? "text-muted-foreground" : undefined}
+            />
+            <Select
+              disabled={savingGlobalPerm}
+              items={globalPermissionItems}
+              value={acp.defaultPermissionMode}
+              onValueChange={(value) => {
+                if (value) void handleGlobalPermissionChange(value as PermissionMode);
+              }}
+            >
+              <SelectTrigger
+                aria-label={t("harnesses.globalDefaultPermissionTitle")}
+                size="sm"
+                className={cn(
+                  "min-w-44",
+                  acp.defaultPermissionMode === "auto_allow_all" &&
+                    "text-amber-600 dark:text-amber-400",
+                )}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" alignItemWithTrigger={false}>
+                {globalPermissionItems.map((mode) => (
+                  <SelectItem key={mode.value} value={mode.value}>
+                    {mode.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </section>
+
       {/* Compact top toolbar: search + scan & import + add custom */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="relative min-w-0 w-full flex-1 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
@@ -1621,6 +1722,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
           <HarnessInlineForm
             draft={customDraft}
             onChange={setCustomDraft}
+            defaultPermissionMode={acp.defaultPermissionMode}
             showNameField
             probeResult={customProbe}
             probing={customProbing}
@@ -1672,6 +1774,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
                 {...deployProps(row)}
                 nativeDeployment={nativeProps(row)}
                 row={row}
+                defaultPermissionMode={acp.defaultPermissionMode}
                 expanded={expandedKeys.has(row.key)}
                 draft={drafts[row.key] ?? null}
                 probeResult={probeResults[row.key] ?? null}
@@ -1795,6 +1898,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
                   {...deployProps(row)}
                   nativeDeployment={nativeProps(row)}
                   row={row}
+                  defaultPermissionMode={acp.defaultPermissionMode}
                   expanded={expandedKeys.has(row.key)}
                   draft={drafts[row.key] ?? null}
                   probeResult={probeResults[row.key] ?? null}
@@ -1827,6 +1931,7 @@ export function AcpHarnessesView({ embedded = false }: { embedded?: boolean }) {
                 {...deployProps(row)}
                 nativeDeployment={nativeProps(row)}
                 row={row}
+                defaultPermissionMode={acp.defaultPermissionMode}
                 expanded={expandedKeys.has(row.key)}
                 draft={drafts[row.key] ?? null}
                 probeResult={probeResults[row.key] ?? null}

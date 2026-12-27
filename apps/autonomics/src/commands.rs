@@ -1,6 +1,7 @@
 //! Subcommand implementations.
 
 pub mod bib;
+pub mod browser;
 pub mod config;
 pub mod guide;
 pub mod mcp;

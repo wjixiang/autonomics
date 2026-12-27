@@ -27,7 +27,7 @@ import {
   openAcpSessionTab,
   openAcpWorkspaceTab,
   refreshAcpOverview,
-  useAcpState,
+  useAcpSelector,
 } from "./acp-store";
 import { reportAcpError, reportAcpSessionError } from "./acp-inspector";
 import { AcpSessionRow, AcpWorkspaceTree } from "./acp-workspace-tree";
@@ -58,7 +58,19 @@ export function AcpSidebar(props: {
   onSelectWorkspace?: (workspaceId: string) => void;
 }) {
   const { t } = useTranslation("acp");
-  const acp = useAcpState();
+  const acp = useAcpSelector(
+    (snap) => ({
+      sessions: snap.sessions,
+      harnesses: snap.harnesses,
+      loading: snap.loading,
+      error: snap.error,
+    }),
+    (a, b) =>
+      a.sessions === b.sessions &&
+      a.harnesses === b.harnesses &&
+      a.loading === b.loading &&
+      a.error === b.error,
+  );
   const { editor } = useActiveEditorContext();
   const { closeIfDrawer } = useContainerSidebar();
   const [view, setView] = useState<SidebarView>("workspaces");
@@ -389,7 +401,7 @@ export function AcpSidebar(props: {
                   onLaunched={closeIfDrawer}
                   onCustom={() => openCustomDialog(workspace.id)}
                   label={t("workspace.newSession")}
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent"
                 />
               )}
               onNewWorktree={setWorktreeParent}

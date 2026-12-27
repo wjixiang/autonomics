@@ -152,6 +152,16 @@ try {
     if (path === '/embedding-config') return route.fulfill({ json: { enabled: false, base_url: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b', batch_size: 32, timeout_secs: 30 } });
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
+    if (path === '/config/runtime.acp' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          namespace: 'runtime.acp',
+          restart_required: false,
+          values: { default_permission_mode: 'ask' },
+          sources: { default_permission_mode: { source: 'default' } },
+        },
+      });
+    }
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path.startsWith('/bib/')) return route.fulfill({ json: { collections: [], articles: [], sources: [], rules: [], items: [], total: 0 } });
     if (path === '/acp/presets') return route.fulfill({ json: [] });
@@ -288,6 +298,7 @@ try {
       calls.push({ method, path, dir });
       if (dir === 'docs') return route.fulfill({ json: [file('docs/biomed-harness-comparison-priority.md')] });
       if (dir === 'outputs') return route.fulfill({ json: [file('outputs/plot.png', false, true, 2048)] });
+      if (dir === 'autonomics') return route.fulfill({ json: [file('autonomics/README.md')] });
       return route.fulfill({ json: rootEntries() });
     }
     if (path === '/acp/workspaces/ws-1/dirs' && method === 'POST') {
@@ -328,6 +339,15 @@ try {
         repo_root: '/data/repo', branch: 'main', head_short: '', dirty_count: 0,
         ahead: null, behind: null, is_worktree: false,
       } : null });
+    }
+    if (/^\/acp\/workspaces\/[^/]+$/.test(path) && method === 'PATCH') {
+      const id = path.split('/').pop();
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      const target = [...workspaces, ...created].find((item) => item.id === id);
+      if (!target) return route.fulfill({ status: 404, json: { error: 'missing' } });
+      Object.assign(target, body);
+      return route.fulfill({ json: target });
     }
     if (/^\/acp\/workspaces\/[^/]+\/(outputs|git)$/.test(path)) return route.fulfill({ json: null });
     if (/^\/acp\/workspaces\/[^/]+\/files$/.test(path) && method === 'GET') return route.fulfill({ json: [] });
@@ -507,7 +527,7 @@ try {
   await page.getByRole("dialog", { name: "notes.txt" }).getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await contextPanel.getByRole('combobox').count(), 0);
   await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
-  await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
+  await composer.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
   await linkedFileTab.click();
   await linkedFileTab.getByRole('button', { name: /Close/ }).click();
   await comparisonTab.getByRole('button', { name: /Close/ }).click();
@@ -609,6 +629,31 @@ try {
   rootEntries = initialRootEntries;
   await page.evaluate(() => window.emitWorkspaceFileChanges(['agent-output.txt']));
   await filesTree.locator('[data-file-row="agent-output.txt"]').waitFor({ state: 'detached' });
+
+  // A directory link is expandable; an unavailable link is identified but cannot be opened.
+  rootEntries = () => [
+    ...initialRootEntries(),
+    { ...file('autonomics', true), is_symlink: true, readable: true },
+    { ...file('broken', false, false), is_symlink: true, readable: false },
+  ];
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['autonomics', 'broken']));
+  const linkedDir = filesTree.locator('[data-file-row="autonomics"]');
+  const brokenLink = filesTree.locator('[data-file-row="broken"]');
+  await linkedDir.getByRole('img', { name: 'Symbolic link', exact: true }).waitFor();
+  await brokenLink.getByRole('img', { name: /target is unavailable/ }).waitFor();
+  await brokenLink.click();
+  await page.getByText('Cannot be opened', { exact: true }).waitFor();
+  assert.equal(await brokenLink.getAttribute('aria-selected'), 'false');
+  await linkedDir.getByRole('button', { name: 'Expand folder' }).click();
+  await filesTree.locator('[data-file-row="autonomics/README.md"]').waitFor();
+  assert.equal(await linkedDir.getAttribute('aria-expanded'), 'true');
+  if (process.env.ACP_SYMLINK_SCREENSHOT) {
+    await files.screenshot({ path: process.env.ACP_SYMLINK_SCREENSHOT });
+  }
+  await linkedDir.getByRole('button', { name: 'Collapse folder' }).click();
+  rootEntries = initialRootEntries;
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['autonomics', 'broken']));
+  await linkedDir.waitFor({ state: 'detached' });
 
   // Protected manifest file only offers Download (no Delete/Rename).
   await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
@@ -942,7 +987,7 @@ try {
   const pdfTab = page.getByRole('tab', { name: 'report.pdf', exact: true });
   await pdfTab.waitFor();
   const pdfReader = page.getByRole('region', { name: 'report.pdf', exact: true });
-  await pdfReader.locator('.reader-page-wrapper canvas').waitFor();
+  await pdfReader.locator('.reader-page-wrapper canvas.reader-page-canvas').waitFor();
   await pdfReader.locator('[data-output="page-count"]').filter({ hasText: '/ 1' }).waitFor();
   await pdfReader.locator('[data-action="open-search"]').click();
   await pdfReader.locator('[data-pane="search"] input').waitFor();
@@ -989,14 +1034,35 @@ try {
   const create = calls.find((call) => call.method === 'POST' && call.path === '/acp/sessions');
   assert.equal(create.body.workspace_id, 'ws-2', 'the session goes into the workspace the "+" sits on');
   assert.equal(create.body.cwd, undefined, 'a session in a workspace sends no cwd of its own');
-  assert.equal(create.body.permission_mode, 'ask', 'the harness default applies');
+  assert.equal(create.body.permission_mode, undefined, 'quick launch defers permission resolution to workspace > harness > global');
   assert.equal(create.body.mcp_access, undefined, 'the gateway resolves inherited MCP access');
   assert.equal(create.body.auto_start, true);
   assert.equal(await page.locator('[data-acp-launch-dialog]').count(), 0, 'no full form on the quick path');
 
+  // Verify workspace default launch permission can be configured and reset to inherit.
+  await page.locator('[data-acp-session="s-new"]').waitFor();
+  await backToList();
+  await tree.locator('[data-acp-workspace-open="ws-1"]').click();
+  const wsPerm = page.getByTestId('acp-workspace-permission').filter({visible: true}).first();
+  await wsPerm.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: 'Auto-allow all', exact: true }).click();
+  for (let n = 0; n < 50 && !calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === 'auto_allow_all'); n++) await page.waitForTimeout(50);
+  assert.ok(
+    calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === 'auto_allow_all'),
+    'workspace permission override is sent to gateway',
+  );
+  await wsPerm.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: /Follow default/i }).click();
+  for (let n = 0; n < 50 && !calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === null); n++) await page.waitForTimeout(50);
+  assert.ok(
+    calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === null),
+    'workspace permission can be reset back to follow global/harness default',
+  );
+
   // The header "+" runs in the active session's workspace; the full form stays reachable from it.
   // Reopen the session's drawer while keeping the session tab active.
   const freshSession = page.locator('[data-acp-session="s-new"]');
+  await page.getByRole('tab', { name: 'Fresh run', exact: true }).click();
   await freshSession.waitFor();
   const sidebarToggle = freshSession.getByRole('button', { name: 'Toggle side bar', exact: true });
   if (await sidebarToggle.getAttribute('aria-pressed') !== 'true') await sidebarToggle.click();
@@ -1072,7 +1138,9 @@ try {
   assert.equal(await contextPanel.getByRole('combobox').count(), 0);
   await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
   await contextPanel.waitFor({ state: 'hidden' });
-  await session.locator('[data-composer-input]').fill('Review the marked image');
+  await composer.locator('[data-composer-attachment="image"]').waitFor();
+  await composer.press('Control+End');
+  await page.keyboard.insertText(' Review the marked image');
   const start = session.getByRole('button', { name: /inactive. Click to start/ });
   if (await start.isVisible()) await start.click();
   const posted = page.waitForResponse(response => response.url().endsWith('/acp/sessions/s1/prompt'));

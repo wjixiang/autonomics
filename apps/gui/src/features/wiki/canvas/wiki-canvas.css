@@ -234,7 +234,7 @@
   background: transparent;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 90ms ease-out, background-color 90ms ease-out, color 90ms ease-out;
+  transition: opacity 90ms ease-out, background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out;
 }
 
 .wiki-canvas-node:hover .wiki-canvas-node-expand-btn,
@@ -795,7 +795,7 @@
   line-height: 1.25;
   color: var(--muted-foreground);
   cursor: grab;
-  transition: background-color 90ms ease-out, color 90ms ease-out, transform 90ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out, transform 90ms ease-out;
 }
 
 .wiki-canvas-dock-btn:hover {
@@ -894,7 +894,7 @@
   text-align: left;
   white-space: nowrap;
   cursor: grab;
-  transition: background-color 90ms ease-out, color 90ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out;
 }
 
 .wiki-canvas-dock-overflow-item:hover {
@@ -1001,7 +1001,7 @@
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 90ms ease-out, color 90ms ease-out, border-color 90ms ease-out, opacity 90ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out, border-color var(--hover-transition-duration) ease-out, opacity 90ms ease-out;
 }
 
 .wiki-canvas-node-max-btn:hover:not(:disabled) {
@@ -1098,7 +1098,7 @@
   color: var(--muted-foreground);
   background: transparent;
   cursor: pointer;
-  transition: background-color 90ms ease-out, color 90ms ease-out, box-shadow 90ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out, box-shadow var(--hover-transition-duration) ease-out;
 }
 
 .wiki-tiling-seg-btn:hover {
@@ -1131,7 +1131,7 @@
   color: var(--muted-foreground);
   background: transparent;
   cursor: pointer;
-  transition: background-color 90ms ease-out, color 90ms ease-out, border-color 90ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out, border-color var(--hover-transition-duration) ease-out;
 }
 
 .wiki-tiling-tool-btn:hover:not(:disabled) {
@@ -1228,7 +1228,7 @@
   position: absolute;
   border-radius: 9999px;
   background: transparent;
-  transition: background-color 100ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out;
 }
 
 .wiki-tiling-gutter.is-horizontal::after {
@@ -1338,7 +1338,7 @@
   color: var(--muted-foreground);
   background: transparent;
   cursor: pointer;
-  transition: background-color 90ms ease-out, color 90ms ease-out;
+  transition: background-color var(--hover-transition-duration) ease-out, color var(--hover-transition-duration) ease-out;
 }
 
 .wiki-tiling-pane-btn:hover {

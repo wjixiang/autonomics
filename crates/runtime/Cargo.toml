@@ -25,5 +25,6 @@ wiki = { path = "../wiki" }
 data-lake = { path = "../data-lake" }
 schemars.workspace = true
 tempfile = "3"
+libc.workspace = true
 
 [lints]

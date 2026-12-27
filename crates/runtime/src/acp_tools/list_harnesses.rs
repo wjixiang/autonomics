@@ -61,6 +61,9 @@ impl ToolFunction for AcpListHarnessesTool {
                         .collect()
                 };
                 // Intentionally omit raw `env` so secrets are never leaked into LLM context.
+                let effective_permission_mode =
+                    self.acp
+                        .resolve_permission_mode(None, None, h.permission_mode);
                 json!({
                     "id": h.id,
                     "name": h.name,
@@ -68,7 +71,8 @@ impl ToolFunction for AcpListHarnessesTool {
                     "description": h.description,
                     "tags": h.tags,
                     "default_cwd": h.default_cwd,
-                    "permission_mode": h.permission_mode,
+                    "permission_mode": effective_permission_mode,
+                    "permission_mode_override": h.permission_mode,
                     "attach_mcp": h.attach_mcp,
                     "mcp_access": h.mcp_access,
                     "mcp_supported": policy.bot_tools_off.is_none(),

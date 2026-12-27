@@ -190,7 +190,49 @@ Use when splitting a task into 2–4 independent workstreams:
 
 ---
 
-## Pattern 5: Recovery & Headless CLI Fallback
+## Pattern 5: Peer Awareness — Inspecting Other Agents in the Same Workspace
+
+Use when checking what other agents in the same workspace (or sibling Git worktrees) are currently doing or recently finished, without interrupting them or loading full transcripts:
+
+```python
+import os, urllib.parse
+
+ws_id = os.environ.get("AUTONOMICS_WORKSPACE_ID", "").strip()
+my_sid = os.environ.get("AUTONOMICS_SESSION_ID", "").strip()
+if not ws_id:
+    raise RuntimeError("AUTONOMICS_WORKSPACE_ID is unset; pass a workspace_id explicitly")
+
+qs = urllib.parse.urlencode({
+    "workspace_id": ws_id,
+    "include_worktrees": "true",
+    **({"exclude_session_id": my_sid} if my_sid else {}),
+})
+peers = api("GET", f"/api/v1/acp/sessions?{qs}")
+
+for peer in peers:
+    act = peer.get("activity") or {}
+    print(
+        f"{peer['id']} [{peer['status']}] ({peer['harness_name']}) "
+        f"ws={peer.get('workspace_id')} title={peer['title']!r} "
+        f"step={act.get('current_step')!r} last_tool={act.get('last_tool_title')!r}"
+    )
+    # Inspect compact recent timeline for active or recently stopped peers:
+    ev_qs = urllib.parse.urlencode({
+        "limit": 15,
+        "kinds": "user_prompt,assistant_message,tool_call,turn_end,error",
+        "max_payload_chars": 1500,
+    })
+    page = api("GET", f"/api/v1/acp/sessions/{peer['id']}/events?{ev_qs}")
+    print(f"  last_seq={page['last_seq']} recent_events={len(page['events'])}/{page['total_matching_events']}")
+```
+
+Tips:
+- For incremental monitoring of a specific peer, store `page["last_seq"]` and pass `after_seq=<last_seq>` on the next poll (or subscribe to `GET /api/v1/events` and filter `event: acp` frames by `session_id`).
+- If you want a natural-language summary of what a peer discovered or modified without scanning raw tool events, call `POST /api/v1/acp/sessions/{peer_id}/btw`.
+
+---
+
+## Pattern 6: Recovery & Headless CLI Fallback
 
 - **Worker stalled or going off-track**: call `POST /api/v1/acp/sessions/{id}/cancel` to abort only the active turn, inspect the partial transcript, and either send a corrective follow-up prompt or `POST .../stop`.
 - **Rewinding a bad turn on a worker**: check `GET /api/v1/acp/sessions/{id}/rewind-checkpoint?seq=<user_prompt_seq>`, then `POST /api/v1/acp/sessions/{id}/rewind` with `expected_last_seq` (and `restore_files: true` only when `can_restore_files == true`).

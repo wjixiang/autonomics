@@ -28,9 +28,9 @@ const TOOL_NAME_BY_KIND: Record<string, string> = {
   think: "think",
 };
 
-const LAST_ERROR_ID = -3;
-const STREAM_THOUGHT_ID = -2;
-const STREAM_TEXT_ID = -1;
+export const LAST_ERROR_ID = -3;
+export const STREAM_THOUGHT_ID = -2;
+export const STREAM_TEXT_ID = -1;
 const FORKED_FROM_ID = -4;
 
 /** Coalesce tool and compaction updates and per-turn skill snapshots in place. */
@@ -347,18 +347,25 @@ function compactionViewFromEvent(
   };
 }
 
-export function acpMessages(
+export type AcpHistoryOptions = {
+  sessionStatus?: SessionDetail["status"];
+  lastError?: string | null;
+  localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
+  forkedFrom?: SessionForkedFrom | null;
+  /** Configured harnesses, for the brand glyphs on harness-switch dividers. */
+  harnesses?: readonly HarnessConfig[];
+  /** Current streaming turn id (stable across chunks of the same turn). */
+  streamTurnId?: string;
+};
+
+/** Build the persisted (non-streaming) transcript rows. Kept separate from
+ *  live streaming deltas so every historical `ChatItem` keeps its object
+ *  identity across streaming frames, preserving `MessageItem` memoization and
+ *  `WeakMap` caches. */
+export function acpHistoryMessages(
   events: StoredSessionEvent[],
-  stream: { text: string; thought: string; startedAt?: number; turnId?: string } | undefined,
-  options?: {
-    sessionStatus?: SessionDetail["status"];
-    lastError?: string | null;
-    localErrors?: readonly { id: number; message: string; time: number; afterSeq: number }[];
-    forkedFrom?: SessionForkedFrom | null;
-    /** Configured harnesses, for the brand glyphs on harness-switch dividers. */
-    harnesses?: readonly HarnessConfig[];
-  },
-): { messages: ChatItem[]; streaming: ChatItem | null; waitingForSchedule: boolean } {
+  options?: AcpHistoryOptions,
+): { messages: ChatItem[]; waitingForSchedule: boolean } {
   const messages: ChatItem[] = [];
   const localErrors = options?.localErrors ?? [];
   const forkedFrom = options?.forkedFrom;
@@ -427,7 +434,7 @@ export function acpMessages(
     localIdx += 1;
   }
 
-  const activeTurn = stream?.turnId || latestPromptTurn;
+  const activeTurn = options?.streamTurnId || latestPromptTurn;
   let scheduled = false;
   let foreground = false;
   for (const ev of compactTimeline(events)) {
@@ -716,6 +723,48 @@ export function acpMessages(
     }
   }
 
+  const waitingForSchedule = options?.sessionStatus === "running" &&
+    Boolean(activeTurn && !settledTurns.has(activeTurn) && scheduled && !foreground);
+  return { messages, waitingForSchedule };
+}
+
+/** Append live streaming items to a stable historical `ChatItem[]` without
+ *  cloning or modifying any historical item. */
+export function appendAcpStreamingItems(
+  history: { messages: ChatItem[]; waitingForSchedule: boolean },
+  thoughtItem: ChatItem | null,
+  textItem: ChatItem | null,
+): { messages: ChatItem[]; streaming: ChatItem | null; waitingForSchedule: boolean } {
+  if (!thoughtItem && !textItem) {
+    return {
+      messages: history.messages,
+      streaming: null,
+      waitingForSchedule: history.waitingForSchedule,
+    };
+  }
+  const messages = history.messages.slice();
+  // `AgentTranscript` renders only items in `messages` and uses `streaming?.id`
+  // to mark the active streaming tail row (cursor + auto-scroll). Keep both
+  // active reasoning and answer rows in `messages`; once the first answer chunk
+  // arrives, `streaming` switches to `textItem` so reasoning renders completed.
+  if (thoughtItem) messages.push(thoughtItem);
+  if (textItem) messages.push(textItem);
+  return {
+    messages,
+    streaming: textItem ?? thoughtItem,
+    waitingForSchedule: history.waitingForSchedule,
+  };
+}
+
+export function acpMessages(
+  events: StoredSessionEvent[],
+  stream: { text: string; thought: string; startedAt?: number; turnId?: string } | undefined,
+  options?: Omit<AcpHistoryOptions, "streamTurnId">,
+): { messages: ChatItem[]; streaming: ChatItem | null; waitingForSchedule: boolean } {
+  const history = acpHistoryMessages(events, {
+    ...options,
+    streamTurnId: stream?.turnId,
+  });
   const streamTime = stream?.startedAt ?? Date.now();
   const thoughtItem: ChatItem | null = stream?.thought
     ? { id: STREAM_THOUGHT_ID, role: "thinking", text: stream.thought, time: streamTime }
@@ -723,13 +772,5 @@ export function acpMessages(
   const textItem: ChatItem | null = stream?.text
     ? { id: STREAM_TEXT_ID, role: "assistant", text: stream.text, time: streamTime }
     : null;
-  // `AgentTranscript` renders only items in `messages` and uses `streaming?.id`
-  // to mark the active streaming tail row (cursor + auto-scroll). Keep both
-  // active reasoning and answer rows in `messages`; once the first answer chunk
-  // arrives, `streaming` switches to `textItem` so reasoning renders completed.
-  if (thoughtItem) messages.push(thoughtItem);
-  if (textItem) messages.push(textItem);
-  const waitingForSchedule = options?.sessionStatus === "running" &&
-    Boolean(activeTurn && !settledTurns.has(activeTurn) && scheduled && !foreground);
-  return { messages, streaming: textItem ?? thoughtItem, waitingForSchedule };
+  return appendAcpStreamingItems(history, thoughtItem, textItem);
 }

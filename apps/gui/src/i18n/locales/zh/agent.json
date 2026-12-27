@@ -222,6 +222,7 @@
     "collapseAll": "折叠全部服务商"
   },
   "composer": {
+    "tools": "插入与工具",
     "scheduleSend": "定时发送",
     "scheduleLocalTime": "发送时间（本地时间）",
     "scheduleFutureTime": "请选择未来的发送时间。",
@@ -261,6 +262,8 @@
     "slashCancelDesc": "终止当前正在进行的回复"
   },
   "image": {
+    "choose": "选择图片",
+    "pickerLimit": "最多添加 16 张图片，每张不超过 8 MB",
     "reading": "正在读取图片…",
     "unsupported": "支持 PNG、JPEG、WebP 和 GIF 图片",
     "tooLarge": "图片过大，请缩小图片后重试（总计约 1 MB）",

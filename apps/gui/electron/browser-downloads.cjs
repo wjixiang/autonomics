@@ -1,7 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 
-function createBrowserDownloads({ allowedPage, canDownload, notify, showInFolder, downloadsDirectory }) {
+function createBrowserDownloads({ allowedPage, canDownload, notify, onBlocked, showInFolder, downloadsDirectory }) {
   const downloads = new Map();
   const list = () => [...downloads.values()].reverse().map(entry => entry.status);
   return {
@@ -11,6 +11,7 @@ function createBrowserDownloads({ allowedPage, canDownload, notify, showInFolder
       if (!canDownload(contents, profileId, item) || !item.getURLChain().every(allowedPage)
           || !allowedPage(item.getURL()) || [...downloads.values()].filter(entry => entry.item).length >= 4) {
         event.preventDefault();
+        onBlocked?.(contents, item);
         return;
       }
       const id = randomUUID();

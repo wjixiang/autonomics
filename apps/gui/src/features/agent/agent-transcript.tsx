@@ -60,7 +60,7 @@ import { TranscriptRail } from "./rail/message-rail";
 import { WorkContainer, getToolCallIcon, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
 import { computeTurnDiffs, type TurnDiffSummary } from "./turn-diff";
 import { TurnDiffCard } from "./turn-diff-card";
-import { buildMediaKey, computeTurnMedia, type TurnMediaSummary } from "./turn-media";
+import { buildMediaKey, computeTurnMedia, extractMarkdownImageTargets, type TurnMediaSummary } from "./turn-media";
 import { TurnImageLightbox, TurnMediaStrip } from "./turn-media-strip";
 
 /** Sliding-window transcript rendering: paginate rendered blocks so a work
@@ -68,6 +68,27 @@ import { TurnImageLightbox, TurnMediaStrip } from "./turn-media-strip";
 export const DEFAULT_WINDOW = 60;
 export const LOAD_CHUNK = 80;
 export const MAX_WINDOW = 500;
+
+/** Distance from the bottom edge that still counts as resting at the latest message. */
+const BOTTOM_THRESHOLD_PX = 48;
+/** Exact-bottom tolerance used to re-arm follow after clamping / programmatic pins. */
+const BOTTOM_SNAP_PX = 2;
+
+/** Returns true when a nested scrollable element between `target` and `boundary`
+ *  can consume an upward wheel scroll, so wheeling inside it should not unpin the transcript. */
+function canScrollUpInside(target: EventTarget | null, boundary: HTMLElement): boolean {
+  let node = target instanceof HTMLElement ? target : null;
+  while (node && node !== boundary) {
+    if (node.scrollTop > 0 && node.scrollHeight > node.clientHeight + 1) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+        return true;
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
 
 function formatTime(time: number) {
   return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -77,7 +98,10 @@ function formatTime(time: number) {
  *  messages sit between Trace lists (the shadcn whole-turn shape). */
 export type TranscriptBlock = { message: ChatItem } | { trace: ChatItem[] };
 
-export function groupTraceSteps(messages: ChatItem[]): TranscriptBlock[] {
+export function groupTraceSteps(
+  messages: ChatItem[],
+  previous?: readonly TranscriptBlock[],
+): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   for (const message of messages) {
     const last = blocks[blocks.length - 1];
@@ -88,8 +112,105 @@ export function groupTraceSteps(messages: ChatItem[]): TranscriptBlock[] {
       blocks.push({ message });
     }
   }
+  if (!previous || previous.length === 0) return blocks;
+  // Preserve block & trace-array object identities for unchanged historical
+  // groups so memoized trace/work blocks bail out during streaming.
+  for (let i = 0; i < blocks.length && i < previous.length; i += 1) {
+    const prev = previous[i];
+    const next = blocks[i];
+    if ("message" in prev && "message" in next) {
+      if (prev.message === next.message) blocks[i] = prev;
+    } else if ("trace" in prev && "trace" in next) {
+      if (
+        prev.trace.length === next.trace.length &&
+        prev.trace.every((item, idx) => item === next.trace[idx])
+      ) {
+        blocks[i] = prev;
+      }
+    }
+  }
   return blocks;
 }
+
+/** Memoized trace/work block wrapper so unchanged historical work containers
+ *  and pure thinking traces completely skip reconciliation during streaming. */
+const TraceBlockView = memo(function TraceBlockView({
+  items,
+  hasTools,
+  active,
+  settledAt,
+  open,
+  workId,
+  onToggleWork,
+  streamingId,
+  backgroundWaitLabel,
+  display,
+  expanded,
+  onToggle,
+  onCopy,
+  onBranch,
+  onFork,
+  rewind,
+  renderHandOff,
+  onOpenForkSource,
+  onOpenSkill,
+}: {
+  items: ChatItem[];
+  hasTools: boolean;
+  active: boolean;
+  settledAt: number | null;
+  open: boolean;
+  workId: number;
+  onToggleWork: (id: number, open: boolean) => void;
+  streamingId: number | null;
+  backgroundWaitLabel?: string;
+  display: DisplaySettings;
+  expanded: Record<number, boolean>;
+  onToggle: (id: number, open: boolean) => void;
+  onCopy: (text: string) => void;
+  onBranch?: (role: "user" | "assistant", text: string) => void;
+  onFork?: (message: ChatItem) => void;
+  rewind?: TranscriptRewind;
+  renderHandOff?: (message: ChatItem) => ReactNode;
+  onOpenForkSource?: (sessionId: string) => void;
+  onOpenSkill?: (name: string, turnId?: string) => void;
+}) {
+  const trace = (
+    <Trace>
+      {items.map((message) => (
+        <MessageItem
+          key={message.id}
+          message={message}
+          streamingId={message.id === streamingId ? streamingId : null}
+          backgroundWaitLabel={message.id === streamingId ? backgroundWaitLabel : undefined}
+          display={display}
+          expanded={expanded}
+          onToggle={onToggle}
+          onCopy={onCopy}
+          onBranch={onBranch}
+          onFork={onFork}
+          rewind={rewind}
+          renderHandOff={renderHandOff}
+          onOpenForkSource={onOpenForkSource}
+          onOpenSkill={onOpenSkill}
+        />
+      ))}
+    </Trace>
+  );
+  if (!hasTools) return trace;
+  return (
+    <WorkContainer
+      items={items}
+      active={active}
+      settledAt={settledAt}
+      open={open}
+      workId={workId}
+      onToggleWork={onToggleWork}
+    >
+      {trace}
+    </WorkContainer>
+  );
+});
 
 /** Chat-shaped placeholders shown while a session's history loads; the
  *  block shapes mirror real transcript rows (user bubbles right, assistant
@@ -787,11 +908,14 @@ export function TranscriptArea({
   }, [setViewport]);
   const { t } = useTranslation("agent");
   const lastBlock = blocks[blocks.length - 1];
-  const mountedRail = useMemo<RailItems>(
-    () => buildRailItems(blocks.flatMap((block) => ("trace" in block ? block.trace : [block.message]))),
-    [blocks],
+  const mountedRail = useMemo<RailItems | null>(
+    () =>
+      railProp
+        ? null
+        : buildRailItems(blocks.flatMap((block) => ("trace" in block ? block.trace : [block.message]))),
+    [railProp, blocks],
   );
-  const rail = railProp ?? mountedRail;
+  const rail = railProp ?? mountedRail!;
   const tailOwnsActivity = (() => {
     if (!lastBlock) return false;
     if (!("trace" in lastBlock)) {
@@ -826,7 +950,7 @@ export function TranscriptArea({
               key={diff.turnKey}
               diff={diff}
               open={open}
-              onOpenChange={onToggleTurnDiff ? (next) => onToggleTurnDiff(diff.turnKey, next) : undefined}
+              onToggleTurnDiff={onToggleTurnDiff}
               workspaceRoot={workspaceRoot}
               onOpenFile={onOpenChangedFile}
             />
@@ -844,31 +968,33 @@ export function TranscriptArea({
             />
           );
         };
-        const renderItem = (message: ChatItem) => (
-          <MessageItem
-            key={message.id}
-            message={message}
-            streamingId={streamingId}
-            backgroundWaitLabel={message.id === streamingId ? backgroundWaitLabel : undefined}
-            display={display}
-            expanded={expanded}
-            onToggle={onToggle}
-            onCopy={onCopy}
-            onBranch={onBranch}
-            onFork={onFork}
-            rewind={rewind}
-            renderHandOff={renderHandOff}
-            onOpenForkSource={onOpenForkSource}
-            onOpenSkill={onOpenSkill}
-          />
-        );
         if (!("trace" in block)) {
-          const turnDiff = display.hide_turn_diffs ? undefined : turnDiffs?.get(block.message.id);
-          const media = turnMedia?.get(block.message.id);
-          if (!turnDiff && !media) return renderItem(block.message);
+          const message = block.message;
+          const isRowStreaming = message.id === streamingId;
+          const itemEl = (
+            <MessageItem
+              key={message.id}
+              message={message}
+              streamingId={isRowStreaming ? streamingId : null}
+              backgroundWaitLabel={isRowStreaming ? backgroundWaitLabel : undefined}
+              display={display}
+              expanded={expanded}
+              onToggle={onToggle}
+              onCopy={onCopy}
+              onBranch={onBranch}
+              onFork={onFork}
+              rewind={rewind}
+              renderHandOff={renderHandOff}
+              onOpenForkSource={onOpenForkSource}
+              onOpenSkill={onOpenSkill}
+            />
+          );
+          const turnDiff = display.hide_turn_diffs ? undefined : turnDiffs?.get(message.id);
+          const media = turnMedia?.get(message.id);
+          if (!turnDiff && !media) return itemEl;
           return (
-            <Fragment key={block.message.id}>
-              {renderItem(block.message)}
+            <Fragment key={message.id}>
+              {itemEl}
               {media && renderTurnMediaStrip(media)}
               {turnDiff && renderTurnDiffCard(turnDiff)}
             </Fragment>
@@ -888,42 +1014,42 @@ export function TranscriptArea({
               .filter((m): m is TurnMediaSummary => m !== undefined)
             : [];
         const hasTools = block.trace.some((item) => item.role === "tool");
-        if (!hasTools) {
-          // Pure thinking steps without tool calls stay inline as a Trace.
-          const traceEl = <Trace key={first.id}>{block.trace.map(renderItem)}</Trace>;
-          if (traceTurnDiffs.length === 0 && traceTurnMedia.length === 0) return traceEl;
-          return (
-            <Fragment key={first.id}>
-              {traceEl}
-              {traceTurnMedia.map(renderTurnMediaStrip)}
-              {traceTurnDiffs.map(renderTurnDiffCard)}
-            </Fragment>
-          );
-        }
         const isLast = blockIndex === blocks.length - 1;
         const hasStreaming = streamingId !== null && block.trace.some((item) => item.id === streamingId);
-        const active = isLast && !backgroundWaitLabel && (hasStreaming || (agentWorking && !first.fromHistory));
+        const active = hasTools && isLast && !backgroundWaitLabel && (hasStreaming || (agentWorking && !first.fromHistory));
         const nextBlock = blocks[blockIndex + 1];
         const settledAt =
-          nextBlock && "message" in nextBlock && nextBlock.message.role === "assistant" && !nextBlock.message.fromHistory
+          hasTools && nextBlock && "message" in nextBlock && nextBlock.message.role === "assistant" && !nextBlock.message.fromHistory
             ? nextBlock.message.time
             : null;
-        const workEl = (
-          <WorkContainer
+        const blockEl = (
+          <TraceBlockView
             key={first.id}
             items={block.trace}
+            hasTools={hasTools}
             active={active}
             settledAt={settledAt}
-            open={expandedWork[first.id] ?? false}
-            onOpenChange={(next) => onToggleWork(first.id, next)}
-          >
-            <Trace>{block.trace.map(renderItem)}</Trace>
-          </WorkContainer>
+            open={hasTools ? (expandedWork[first.id] ?? false) : false}
+            workId={first.id}
+            onToggleWork={onToggleWork}
+            streamingId={hasStreaming ? streamingId : null}
+            backgroundWaitLabel={hasStreaming ? backgroundWaitLabel : undefined}
+            display={display}
+            expanded={expanded}
+            onToggle={onToggle}
+            onCopy={onCopy}
+            onBranch={onBranch}
+            onFork={onFork}
+            rewind={rewind}
+            renderHandOff={renderHandOff}
+            onOpenForkSource={onOpenForkSource}
+            onOpenSkill={onOpenSkill}
+          />
         );
-        if (traceTurnDiffs.length === 0 && traceTurnMedia.length === 0) return workEl;
+        if (traceTurnDiffs.length === 0 && traceTurnMedia.length === 0) return blockEl;
         return (
           <Fragment key={first.id}>
-            {workEl}
+            {blockEl}
             {traceTurnMedia.map(renderTurnMediaStrip)}
             {traceTurnDiffs.map(renderTurnDiffCard)}
           </Fragment>
@@ -1038,10 +1164,18 @@ export function AgentTranscript({
   const [expandedWork, setExpandedWork] = useState<Record<number, boolean>>({});
   const [expandedTurnDiffs, setExpandedTurnDiffs] = useState<Record<string, boolean>>({});
   const [atBottom, setAtBottom] = useState(true);
-  const transcriptBlocks = useMemo(() => groupTraceSteps(messages), [messages]);
+  const prevBlocksRef = useRef<readonly TranscriptBlock[]>([]);
+  const transcriptBlocks = useMemo(
+    () => groupTraceSteps(messages, prevBlocksRef.current),
+    [messages],
+  );
+  useEffect(() => {
+    prevBlocksRef.current = transcriptBlocks;
+  }, [transcriptBlocks]);
   const blockCount = transcriptBlocks.length;
   const defaultStart = Math.max(0, blockCount - DEFAULT_WINDOW);
   const [blockWindow, setBlockWindow] = useState(() => ({
+    sessionId,
     length: blockCount,
     start: defaultStart,
   }));
@@ -1052,30 +1186,58 @@ export function AgentTranscript({
     setTranscriptNode(node);
   }, []);
   const atBottomRef = useRef(true);
+  const scrollingToBottomRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const windowStartRef = useRef(0);
   const pendingAnchorRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
+  const suppressAutoPinRef = useRef(false);
+  const suppressAutoPinRafRef = useRef<number | null>(null);
+  const prevSessionIdRef = useRef(sessionId);
 
-  const windowStart = blockWindow.length === blockCount
-    ? blockWindow.start
-    : atBottomRef.current
-      ? defaultStart
-      : Math.min(blockWindow.start, Math.max(0, blockCount - 1));
-  if (blockWindow.length !== blockCount) {
-    setBlockWindow({ length: blockCount, start: windowStart });
+  const sessionChanged = blockWindow.sessionId !== sessionId;
+  const windowStart = sessionChanged
+    ? defaultStart
+    : blockWindow.length === blockCount
+      ? blockWindow.start
+      : atBottomRef.current
+        ? defaultStart
+        : Math.min(blockWindow.start, Math.max(0, blockCount - 1));
+  if (sessionChanged || blockWindow.length !== blockCount) {
+    setBlockWindow({ sessionId, length: blockCount, start: windowStart });
   }
   windowStartRef.current = windowStart;
 
-  const toggleExpand = useCallback((id: number, open: boolean) => {
-    setExpanded((current) => ({ ...current, [id]: open }));
+  const suppressAutoPinForFrame = useCallback(() => {
+    suppressAutoPinRef.current = true;
+    if (suppressAutoPinRafRef.current !== null) {
+      cancelAnimationFrame(suppressAutoPinRafRef.current);
+    }
+    suppressAutoPinRafRef.current = requestAnimationFrame(() => {
+      suppressAutoPinRafRef.current = null;
+      suppressAutoPinRef.current = false;
+    });
   }, []);
+
+  useEffect(() => () => {
+    if (suppressAutoPinRafRef.current !== null) {
+      cancelAnimationFrame(suppressAutoPinRafRef.current);
+    }
+  }, []);
+
+  const toggleExpand = useCallback((id: number, open: boolean) => {
+    if (open) suppressAutoPinForFrame();
+    setExpanded((current) => ({ ...current, [id]: open }));
+  }, [suppressAutoPinForFrame]);
 
   const toggleWork = useCallback((id: number, open: boolean) => {
+    if (open) suppressAutoPinForFrame();
     setExpandedWork((current) => ({ ...current, [id]: open }));
-  }, []);
+  }, [suppressAutoPinForFrame]);
 
   const toggleTurnDiff = useCallback((turnKey: string, open: boolean) => {
+    if (open) suppressAutoPinForFrame();
     setExpandedTurnDiffs((current) => ({ ...current, [turnKey]: open }));
-  }, []);
+  }, [suppressAutoPinForFrame]);
 
   const copyMessage = useCallback((text: string) => {
     void copyText(text).then((outcome) => {
@@ -1087,22 +1249,46 @@ export function AgentTranscript({
 
   const applyWindowStart = useCallback((next: number) => {
     windowStartRef.current = next;
-    setBlockWindow({ length: blockCount, start: next });
-  }, [blockCount]);
+    setBlockWindow({ sessionId, length: blockCount, start: next });
+  }, [blockCount, sessionId]);
+
+  const pinToBottom = useCallback((viewport: HTMLDivElement | null) => {
+    if (!viewport || viewport.clientHeight <= 0 || pendingAnchorRef.current) return;
+    const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    if (viewport.scrollTop < maxTop - 1) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+    lastScrollTopRef.current = viewport.scrollTop;
+  }, []);
 
   const loadEarlier = useCallback(() => {
     const viewport = transcriptRef.current;
     const next = Math.max(0, windowStartRef.current - LOAD_CHUNK);
-    if (next < windowStartRef.current && viewport) {
-      pendingAnchorRef.current = { scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight };
+    if (next < windowStartRef.current) {
+      atBottomRef.current = false;
+      if (viewport) {
+        pendingAnchorRef.current = { scrollTop: viewport.scrollTop, scrollHeight: viewport.scrollHeight };
+      }
     }
     applyWindowStart(next);
   }, [applyWindowStart]);
 
   const scrollToBottom = useCallback(() => {
+    scrollingToBottomRef.current = true;
     applyWindowStart(defaultStart);
     requestAnimationFrame(() => {
-      transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
+      const viewport = transcriptRef.current;
+      if (!viewport || !scrollingToBottomRef.current) return;
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      if (distanceFromBottom <= BOTTOM_SNAP_PX) {
+        scrollingToBottomRef.current = false;
+        atBottomRef.current = true;
+        setAtBottom(true);
+        lastScrollTopRef.current = viewport.scrollTop;
+        return;
+      }
+      viewport.scrollTo({ top: viewport.scrollHeight, behavior: "smooth" });
     });
   }, [applyWindowStart, defaultStart]);
 
@@ -1113,36 +1299,145 @@ export function AgentTranscript({
     const viewport = transcriptRef.current;
     if (viewport) {
       viewport.scrollTop = anchor.scrollTop + viewport.scrollHeight - anchor.scrollHeight;
+      lastScrollTopRef.current = viewport.scrollTop;
     }
   }, [windowStart]);
 
-  useEffect(() => {
-    if (atBottomRef.current) {
-      transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight });
+  // Reset scroll pin whenever a transcript viewport mounts or switches sessions
+  // (load, restore, fork, hand-off, or switching sessions inside a wiki cell).
+  useLayoutEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      setExpanded({});
+      setExpandedWork({});
+      setExpandedTurnDiffs({});
     }
-  }, [messages.length, streaming?.text]);
+    atBottomRef.current = true;
+    scrollingToBottomRef.current = false;
+    pendingAnchorRef.current = null;
+    suppressAutoPinRef.current = false;
+    lastScrollTopRef.current = 0;
+    setAtBottom(true);
+    pinToBottom(transcriptNode);
+  }, [sessionId, transcriptNode, pinToBottom]);
+
+  useLayoutEffect(() => {
+    if (atBottomRef.current && !suppressAutoPinRef.current) {
+      pinToBottom(transcriptRef.current);
+    }
+  }, [messages.length, streaming?.text, historyLoading, pinToBottom]);
 
   useEffect(() => {
     const viewport = transcriptNode;
     if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      if (
+        event.deltaY < 0 &&
+        viewport.scrollHeight > viewport.clientHeight + 1 &&
+        !canScrollUpInside(event.target, viewport)
+      ) {
+        atBottomRef.current = false;
+        scrollingToBottomRef.current = false;
+      }
+    };
     const onScroll = () => {
-      const bottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 48;
-      atBottomRef.current = bottom;
-      setAtBottom(bottom);
-      if (!bottom && viewport.scrollTop <= 32 && windowStartRef.current > 0 && !pendingAnchorRef.current) {
+      if (viewport.clientHeight <= 0) return;
+      const currentTop = viewport.scrollTop;
+      const prevTop = lastScrollTopRef.current;
+      lastScrollTopRef.current = currentTop;
+
+      const distanceFromBottom = viewport.scrollHeight - currentTop - viewport.clientHeight;
+      if (distanceFromBottom <= BOTTOM_SNAP_PX) {
+        scrollingToBottomRef.current = false;
+        atBottomRef.current = true;
+        setAtBottom(true);
+        return;
+      }
+
+      if (distanceFromBottom < BOTTOM_THRESHOLD_PX) {
+        setAtBottom(true);
+        if (currentTop < prevTop - 1) {
+          atBottomRef.current = false;
+          scrollingToBottomRef.current = false;
+        } else if (currentTop > prevTop + 1) {
+          scrollingToBottomRef.current = false;
+          atBottomRef.current = true;
+        }
+        return;
+      }
+
+      if (scrollingToBottomRef.current) {
+        return;
+      }
+
+      if (atBottomRef.current) {
+        if (currentTop < prevTop - 1 || suppressAutoPinRef.current) {
+          atBottomRef.current = false;
+          setAtBottom(false);
+        } else {
+          // Content grew or viewport shrank while a programmatic scroll event was queued;
+          // stay pinned to the latest message instead of falsely unpinning.
+          pinToBottom(viewport);
+          return;
+        }
+      } else {
+        setAtBottom(false);
+      }
+
+      if (!atBottomRef.current && currentTop <= 32 && windowStartRef.current > 0 && !pendingAnchorRef.current) {
         loadEarlier();
       }
     };
+    viewport.addEventListener("wheel", onWheel, { passive: true });
     viewport.addEventListener("scroll", onScroll, { passive: true });
-    return () => viewport.removeEventListener("scroll", onScroll);
-  }, [transcriptNode, loadEarlier]);
+    return () => {
+      viewport.removeEventListener("wheel", onWheel);
+      viewport.removeEventListener("scroll", onScroll);
+    };
+  }, [transcriptNode, loadEarlier, pinToBottom]);
 
-  useLayoutEffect(() => {
-    if (!transcriptNode) return;
-    transcriptNode.scrollTop = transcriptNode.scrollHeight;
-    atBottomRef.current = true;
-    setAtBottom(true);
-  }, [transcriptNode]);
+  // Keep the viewport pinned to the latest message as async Markdown (Comark),
+  // inline images, visual frames, diffs, and portal/tab layout settle.
+  useEffect(() => {
+    const viewport = transcriptNode;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    const content =
+      viewport.querySelector<HTMLElement>('[data-slot="scroll-area-content"]') ??
+      (viewport.firstElementChild instanceof HTMLElement ? viewport.firstElementChild : null);
+
+    const handleResize = () => {
+      if (viewport.clientHeight <= 0) return;
+      if (suppressAutoPinRef.current) {
+        const distanceFromBottom =
+          viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+        if (distanceFromBottom >= BOTTOM_THRESHOLD_PX) {
+          atBottomRef.current = false;
+          setAtBottom(false);
+        }
+        return;
+      }
+      if (atBottomRef.current) {
+        pinToBottom(viewport);
+      } else if (scrollingToBottomRef.current) {
+        viewport.scrollTo({ top: viewport.scrollHeight, behavior: "smooth" });
+      } else {
+        const distanceFromBottom =
+          viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+        if (distanceFromBottom >= BOTTOM_THRESHOLD_PX) {
+          setAtBottom(false);
+        }
+      }
+    };
+
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(viewport);
+    if (content && content !== viewport) {
+      observer.observe(content);
+    }
+    handleResize();
+
+    return () => observer.disconnect();
+  }, [transcriptNode, pinToBottom]);
 
   useEffect(() => {
     const root = containerRef.current;
@@ -1178,9 +1473,54 @@ export function AgentTranscript({
     () => transcriptBlocks.slice(windowStart, windowStart + MAX_WINDOW),
     [transcriptBlocks, windowStart],
   );
+
+  // Structural projection of `messages` that ignores text growth on the active
+  // streaming row: `computeTurnDiffs` only inspects tool calls and turn anchor
+  // IDs, so streaming text deltas must never trigger full-history LCS diffs.
+  const stableDiffMessagesRef = useRef<{
+    nonStreaming: ChatItem[];
+    tailSig: string;
+    result: ChatItem[];
+  } | null>(null);
+  const diffMessages = useMemo(() => {
+    const streamingId = streaming?.id ?? null;
+    const nonStreaming: ChatItem[] = [];
+    let tailItem: ChatItem | null = null;
+    for (const item of messages) {
+      if (streamingId !== null && item.id === streamingId) {
+        tailItem = item;
+      } else {
+        nonStreaming.push(item);
+      }
+    }
+    const tailSig = tailItem
+      ? `${tailItem.id}:${tailItem.role}:${tailItem.turnId ?? ""}:${tailItem.kind ?? ""}:${tailItem.toolStatus ?? ""}:${tailItem.text.trim().length > 0 ? 1 : 0}`
+      : "";
+    const prev = stableDiffMessagesRef.current;
+    if (
+      prev &&
+      prev.tailSig === tailSig &&
+      prev.nonStreaming.length === nonStreaming.length &&
+      prev.nonStreaming.every((item, idx) => item === nonStreaming[idx])
+    ) {
+      return prev.result;
+    }
+    const result = tailItem
+      ? [
+          ...nonStreaming,
+          {
+            ...tailItem,
+            text: tailItem.text.trim().length > 0 ? "x" : "",
+          },
+        ]
+      : nonStreaming;
+    stableDiffMessagesRef.current = { nonStreaming, tailSig, result };
+    return result;
+  }, [messages, streaming?.id]);
+
   const turnDiffs = useMemo(
-    () => (display.hide_turn_diffs ? undefined : computeTurnDiffs(messages, workspaceRoot)),
-    [display.hide_turn_diffs, messages, workspaceRoot],
+    () => (display.hide_turn_diffs ? undefined : computeTurnDiffs(diffMessages, workspaceRoot)),
+    [display.hide_turn_diffs, diffMessages, workspaceRoot],
   );
   const restrictImagesToWorkspace = Boolean(display.restrict_images_to_workspace);
   const resolveSessionImageApiPath = useCallback(
@@ -1205,9 +1545,42 @@ export function AgentTranscript({
   const enableLocalMarkdownImages = !display.disable_markdown_local_images;
   const autoPreviewImageLinks = !display.disable_image_link_previews;
   const enableInlineVisuals = !display.disable_inline_visuals;
+
+  // Only re-scan turn media during streaming if the streaming assistant message
+  // actually adds/changes Markdown image links — avoids full-history regex scans
+  // on every streaming frame.
+  const streamingImageSig = useMemo(() => {
+    if (!streaming || streaming.role !== "assistant" || !streaming.text.includes("](")) {
+      return "";
+    }
+    const targets = extractMarkdownImageTargets(streaming.text, {
+      includeImageLinks: autoPreviewImageLinks && enableLocalMarkdownImages,
+    });
+    return targets.map((target) => `${target.autoFromLink ? "L" : "I"}:${target.src}`).join("\n");
+  }, [streaming, autoPreviewImageLinks, enableLocalMarkdownImages]);
+
+  const stableMediaMessagesRef = useRef<{
+    diffMessages: ChatItem[];
+    streamingImageSig: string;
+    result: ChatItem[];
+  } | null>(null);
+  const mediaMessages = useMemo(() => {
+    const prev = stableMediaMessagesRef.current;
+    if (
+      prev &&
+      prev.diffMessages === diffMessages &&
+      prev.streamingImageSig === streamingImageSig
+    ) {
+      return prev.result;
+    }
+    const result = streamingImageSig ? messages : diffMessages;
+    stableMediaMessagesRef.current = { diffMessages, streamingImageSig, result };
+    return result;
+  }, [diffMessages, streamingImageSig, messages]);
+
   const turnMedia = useMemo(
     () =>
-      computeTurnMedia(messages, {
+      computeTurnMedia(mediaMessages, {
         workspaceRoot: workspaceRoot ?? undefined,
         resolveLocalImageSrc: resolveSessionImageApiPath,
         includeWorkspaceDiskImages: !display.hide_workspace_disk_images,
@@ -1216,7 +1589,7 @@ export function AgentTranscript({
         autoPreviewImageLinks,
       }),
     [
-      messages,
+      mediaMessages,
       workspaceRoot,
       resolveSessionImageApiPath,
       display.hide_workspace_disk_images,
@@ -1225,6 +1598,8 @@ export function AgentTranscript({
       autoPreviewImageLinks,
     ],
   );
+  const turnMediaRef = useRef(turnMedia);
+  turnMediaRef.current = turnMedia;
   const [lightbox, setLightbox] = useState<{ images: ChatImageRef[]; index: number } | null>(null);
   const handleSelectMedia = useCallback((images: ChatImageRef[], index: number) => {
     if (images.length === 0) return;
@@ -1232,12 +1607,13 @@ export function AgentTranscript({
   }, []);
   const handleOpenInlineImage = useCallback<NonNullable<AgentMediaContextValue["onOpenImage"]>>(
     (target) => {
+      const currentTurnMedia = turnMediaRef.current;
       const key = buildMediaKey(
         { path: target.path, src: target.src },
         workspaceRoot ?? undefined,
       );
       if (target.turnId) {
-        for (const summary of turnMedia.values()) {
+        for (const summary of currentTurnMedia.values()) {
           if (summary.turnKey !== target.turnId) continue;
           const idx = summary.allTurnImages.findIndex((img) => img.key === key);
           if (idx >= 0) {
@@ -1246,7 +1622,7 @@ export function AgentTranscript({
           }
         }
       }
-      for (const summary of turnMedia.values()) {
+      for (const summary of currentTurnMedia.values()) {
         const idx = summary.allTurnImages.findIndex((img) => img.key === key);
         if (idx >= 0) {
           setLightbox({ images: summary.allTurnImages, index: idx });
@@ -1266,7 +1642,7 @@ export function AgentTranscript({
         index: 0,
       });
     },
-    [turnMedia, workspaceRoot],
+    [workspaceRoot],
   );
   const mediaContext = useMemo<AgentMediaContextValue>(
     () => ({
@@ -1296,6 +1672,9 @@ export function AgentTranscript({
     );
     if (index < 0) return;
     if (index >= windowStartRef.current && index < windowStartRef.current + MAX_WINDOW) return;
+    atBottomRef.current = false;
+    scrollingToBottomRef.current = false;
+    setAtBottom(false);
     applyWindowStart(Math.max(0, index - 10));
   }, [applyWindowStart, transcriptBlocks]);
   const running = statusLabel(status);

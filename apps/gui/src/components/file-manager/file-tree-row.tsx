@@ -1,6 +1,6 @@
 import { memo, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, CircleAlert, Download, Loader2, Pencil, Trash2 } from "lucide-react";
+import { ChevronRight, CircleAlert, Download, Link, Loader2, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   ContextMenu,
@@ -77,10 +77,13 @@ export const FileTreeRow = memo(function FileTreeRow({
   const loadError = dirState?.error ?? null;
   const protectedEntry = node.entry.writable === false;
   const rowDrop = node.entry.isDir ? node.path : node.parentPath;
-  const hasDownload = !node.entry.isDir && Boolean(source.download);
+  const hasDownload = !node.entry.isDir && node.entry.readable !== false && Boolean(source.download);
   const hasRename = writable && Boolean(source.rename);
   const hasDelete = writable && Boolean(source.delete);
-  const fileMenu = node.entry.isDir ? null : renderFileMenu?.(node.entry);
+  const fileMenu = node.entry.isDir || node.entry.readable === false ? null : renderFileMenu?.(node.entry);
+  const linkLabel = node.entry.isSymlink
+    ? t(node.entry.readable === false ? "unavailableSymlink" : "symlink")
+    : undefined;
   const hasMenu = fileMenu || hasDownload || hasRename || hasDelete;
   const rowButton = (
     <button
@@ -171,6 +174,11 @@ export const FileTreeRow = memo(function FileTreeRow({
           </span>
         ) : null}
       </span>
+      {linkLabel && (
+        <span role="img" aria-label={linkLabel} title={linkLabel} className="shrink-0 text-muted-foreground">
+          <Link aria-hidden className="size-3" />
+        </span>
+      )}
       {loadError ? (
         <span className="w-0 flex-1 truncate text-destructive" title={loadError}>
           {loadError}

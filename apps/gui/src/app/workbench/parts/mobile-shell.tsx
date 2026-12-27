@@ -1,23 +1,17 @@
-/**
- * Mobile workbench chrome (< 768px), replacing the desktop activity rail,
- * editor tab strip and status bar:
- *
- * - MobileAppBar: top app bar — sidebar toggle for the active tab, the
- *   active tab's title (opens the tab switcher), a tab-count button and
- *   search. Mirrors Obsidian mobile's header and the Safari/Chrome mobile
- *   tab button.
- * - MobileNavBar: bottom navigation with the primary destinations plus
- *   "More" (Material 3 navigation bar / iOS tab bar: 3–5 labelled items),
- *   hidden while the on-screen keyboard is up.
- * - MobileTabSwitcher / MobileMoreSheet: modal bottom sheets for open tabs,
- *   secondary destinations and account actions.
- */
-
-import { useState, type ReactNode } from "react";
+/** Phone navigation. The keyboard takes the place of the bottom bar while editing. */
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Compass,
+  Copy,
+  FilePlus2,
+  PanelRight,
+  Network,
+  SlidersHorizontal,
+  Plus,
   Ellipsis,
   Languages,
   Library,
@@ -39,7 +33,9 @@ import { useTheme } from "@/hooks/use-theme";
 import { cycleThemeMode } from "@/lib/theme";
 import { useKeyboardOpen } from "@/lib/viewport";
 import { languages, setLanguage } from "@/i18n";
-import { useAcpPendingPermissionCount } from "@/features/acp";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { createWikiEntry } from "@/features/wiki";
+import { openAcpHarnessesTab, useAcpSelector, useAcpPendingPermissionCount } from "@/features/acp";
 import { openPalette } from "../command-registry";
 import { useActiveEditorContext } from "../active-editor-context";
 import { editorKind } from "../editor-registry";
@@ -53,10 +49,13 @@ import {
   allGroups,
   closeEditor,
   openEditor,
+  stepWikiHistory,
+  type WikiEntryEditorState,
   useWorkbenchState,
   type EditorRef,
   type GroupId,
 } from "../workbench-store";
+import { MobileTabPreview } from "./mobile-tab-preview";
 import { ContextTrayPopover } from "./context-tray-popover";
 
 /** Which bottom-nav destination the active editor belongs to. */
@@ -105,68 +104,50 @@ function useOpenTabs() {
 // Top app bar
 // ---------------------------------------------------------------------------
 
-export function MobileAppBar(props: { onOpenTabs: () => void }) {
+export function MobileAppBar(props: { onOpenTabs: () => void; onMore: () => void }) {
   const { t } = useTranslation("workbench");
   const { t: tc } = useTranslation();
   const runtime = useWorkbenchRuntime();
   const { editor } = useActiveEditorContext();
   const describe = useEditorTitle();
-  const tabs = useOpenTabs();
+  const pending = useAcpPendingPermissionCount();
+  const sessionId = editor?.kind === "acp-session" ? String(editor.params.sessionId) : null;
+  const harness = useAcpSelector(s => sessionId ? s.details[sessionId]?.harness_name : undefined);
+  const status = useAcpSelector(s => sessionId ? s.details[sessionId]?.status : undefined);
+  const rightId = editor && sessionId ? `settings:${editor.id}` : undefined;
+  const hasRight = useHasEditorSidebarToggle(rightId);
   const hasSidebar = useHasEditorSidebarToggle(editor?.id);
   const info = editor ? describe(editor) : null;
-  const Icon = info?.Icon;
 
   return (
     <header
       data-mobile-app-bar=""
-      className="flex shrink-0 flex-col border-b bg-sidebar pt-safe px-safe text-sidebar-foreground"
+      className="shrink-0 bg-background pt-safe px-safe"
     >
-      <div className="flex h-12 items-center gap-1 px-1">
-        {hasSidebar && editor ? (
-          <button
-            type="button"
-            aria-label={t("commands.toggleSidebar")}
-            title={t("commands.toggleSidebar")}
-            onClick={() => toggleEditorSidebar(editor.id)}
-            className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground active:bg-accent"
-          >
-            <PanelLeft className="size-5" />
+      <div className="grid h-13 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-0.5 px-2">
+        <div className="flex flex-1 items-center">
+          {hasSidebar && editor && (
+            <button type="button" aria-label={t("commands.toggleSidebar")} onClick={() => toggleEditorSidebar(editor.id)}
+              className="grid size-11 place-items-center rounded-full active:bg-accent">
+              <PanelLeft className="size-5" />
+            </button>
+          )}
+          <ContextTrayPopover mobile />
+        </div>
+        <button type="button" onClick={props.onOpenTabs} aria-label={t("mobile.openTabs")} title={info?.name}
+          className="flex h-11 min-w-0 max-w-[calc(100vw-12.5rem)] flex-col items-center justify-center rounded-xl px-1 active:bg-accent">
+          <span className="block max-w-full truncate text-[15px] font-semibold">{info?.title ?? "Autonomics ARE"}</span>
+          {harness && <span className="max-w-full truncate text-[11px] text-muted-foreground">{harness}{status && ` · ${t(`acp:status.${status}`)}`}</span>}
+        </button>
+        <div className="flex flex-1 items-center justify-end">
+          <button type="button" data-mobile-nav="more" aria-label={t("mobile.more")} onClick={props.onMore}
+            className="relative grid size-11 place-items-center rounded-full active:bg-accent">
+            <Ellipsis className="size-5" />
+            {pending > 0 && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-destructive" />}
           </button>
-        ) : (
-          <span className="w-2 shrink-0" />
-        )}
-        <button
-          type="button"
-          onClick={props.onOpenTabs}
-          aria-label={t("mobile.openTabs")}
-          title={info?.name}
-          className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left active:bg-accent"
-        >
-          {info?.iconNode ?? (Icon && <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />)}
-          <span className="min-w-0 truncate text-[15px] font-semibold">{info?.title ?? "Autonomics ARE"}</span>
-        </button>
-        <button
-          type="button"
-          aria-label={t("activityBar.search")}
-          title={t("activityBar.search")}
-          onClick={() => openPalette("all")}
-          className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground active:bg-accent"
-        >
-          <Search className="size-5" />
-        </button>
-        <ContextTrayPopover mobile />
-        <button
-          type="button"
-          data-mobile-tab-count=""
-          aria-label={t("mobile.tabCount", { count: tabs.length })}
-          title={t("mobile.tabCount", { count: tabs.length })}
-          onClick={props.onOpenTabs}
-          className="grid size-10 shrink-0 place-items-center rounded-lg active:bg-accent"
-        >
-          <span className="grid h-[22px] min-w-[22px] place-items-center rounded-md border-2 border-current px-1 text-[11px] font-bold tabular-nums leading-none text-muted-foreground">
-            {tabs.length > 99 ? "99+" : tabs.length}
-          </span>
-        </button>
+          {hasRight && rightId && <button type="button" aria-label={t("acp:rightSidebar.toggle")} onClick={() => toggleEditorSidebar(rightId)}
+            className="grid size-11 place-items-center rounded-full active:bg-accent"><PanelRight className="size-5" /></button>}
+        </div>
       </div>
       {!runtime.connected && (
         <div role="status" className="flex items-center gap-2 border-t border-destructive/30 bg-destructive/10 px-3 py-1 text-xs text-destructive">
@@ -187,6 +168,14 @@ export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: b
   const tabs = useOpenTabs();
   const describe = useEditorTitle();
   const dirtyDocuments = useDirtyDocuments();
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!props.open) return;
+    const frame = requestAnimationFrame(() => {
+      list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [props.open]);
 
   const select = (groupId: GroupId, editor: EditorRef) => {
     activateEditor(groupId, editor.id);
@@ -212,8 +201,8 @@ export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: b
             </button>
           )}
         </SheetHeader>
-        <div role="listbox" aria-label={t("mobile.openTabs")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          {tabs.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted-foreground">{t("mobile.noTabs")}</p>}
+        <div ref={list} role="listbox" aria-label={t("mobile.openTabs")} className="grid min-h-0 grid-cols-2 items-start gap-3 overflow-y-auto overscroll-contain px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))] min-[540px]:grid-cols-3">
+          {tabs.length === 0 && <p className="col-span-full px-3 py-8 text-center text-sm text-muted-foreground">{t("mobile.noTabs")}</p>}
           {tabs.map(({ groupId, editor, active }) => {
             const { title, name, Icon, iconNode } = describe(editor);
             const resource = editorKind(editor.kind)?.resource?.(editor);
@@ -224,31 +213,27 @@ export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: b
                 role="option"
                 aria-selected={active}
                 data-mobile-tab={editor.id}
-                className={cn("flex items-center gap-1 rounded-xl", active && "bg-accent")}
+                className={cn("relative min-w-0 overflow-hidden rounded-2xl border bg-background", active && "border-primary ring-1 ring-primary")}
               >
                 <button
                   type="button"
                   title={name}
                   onClick={() => select(groupId, editor)}
-                  className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left"
+                  className="block w-full text-left active:opacity-75"
                 >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background">
-                    {iconNode ?? (Icon ? <Icon className="size-4" aria-hidden /> : null)}
+                  <span className="flex h-11 min-w-0 items-center gap-2 border-b bg-card pl-3 pr-10">
+                    <span className="shrink-0 text-muted-foreground">{iconNode ?? (Icon && <Icon className="size-4" aria-hidden />)}</span>
+                    <span className="truncate text-[13px] font-medium">{title}</span>
+                    {dirty && <span aria-label={t("editorTabs.unsaved")} className="size-1.5 shrink-0 rounded-full bg-current" />}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-medium">{title}</span>
-                      {dirty && <span aria-label={t("editorTabs.unsaved")} className="size-1.5 shrink-0 rounded-full bg-current" />}
-                    </span>
-                    {name !== title && <span className="block truncate text-xs text-muted-foreground">{name}</span>}
-                  </span>
+                  <MobileTabPreview id={editor.id} fallback={iconNode ?? (Icon && <Icon className="size-8" />)} />
                 </button>
                 <button
                   type="button"
                   aria-label={t("editorTabs.close", { title })}
                   disabled={editor.pinned}
                   onClick={() => close(editor)}
-                  className="mr-1 grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground active:bg-background disabled:opacity-30"
+                  className="absolute right-0 top-0 grid size-11 place-items-center rounded-full text-muted-foreground active:bg-accent disabled:opacity-30"
                 >
                   <X className="size-4" />
                 </button>
@@ -265,46 +250,55 @@ export function MobileTabSwitcher(props: { open: boolean; onOpenChange: (open: b
 // Bottom navigation
 // ---------------------------------------------------------------------------
 
-function NavItem(props: { id: string; label: string; icon: LucideIcon; active: boolean; badge?: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      data-mobile-nav={props.id}
-      aria-label={props.label}
-      aria-current={props.active ? "page" : undefined}
-      onClick={props.onClick}
-      className={cn(
-        "relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium",
-        props.active ? "text-primary" : "text-muted-foreground",
-      )}
-    >
-      <span className={cn("relative grid h-7 w-14 place-items-center rounded-full transition-colors", props.active && "bg-primary/12")}>
-        <props.icon className="size-5" aria-hidden />
-        {props.badge && <span aria-hidden className="absolute right-3 top-0.5 size-2 rounded-full bg-destructive ring-2 ring-sidebar" />}
-      </span>
-      <span className="max-w-full truncate px-1">{props.label}</span>
-    </button>
-  );
-}
-
-export function MobileNavBar(props: { onMore: () => void }) {
+export function MobileNavBar(props: { onOpenTabs: () => void; onNewSession: () => void }) {
   const { t } = useTranslation("workbench");
   const keyboardOpen = useKeyboardOpen();
-  const destination = useActiveDestination();
-  const pendingAcp = useAcpPendingPermissionCount();
-
-
+  const tabs = useOpenTabs();
+  const { editor } = useActiveEditorContext();
+  const history = editor?.kind === "wiki-entry" ? editor.state as WikiEntryEditorState | null : null;
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const button = "grid size-11 place-items-center rounded-full active:bg-accent";
   if (keyboardOpen) return null;
   return (
-    <nav
-      aria-label={t("mobile.navAria")}
-      data-mobile-nav-bar=""
-      className="flex shrink-0 items-stretch border-t bg-sidebar pb-safe px-safe text-sidebar-foreground"
-    >
-      <NavItem id="library" label={t("bibViews.library")} icon={Library} active={destination === "library"} onClick={() => openBibliographyEditor("library")} />
-      <NavItem id="wiki" label={t("views.wiki")} icon={BookOpen} active={destination === "wiki"} onClick={() => openEditor({ kind: "wiki" })} />
-      <NavItem id="acp" label={t("mobile.acp")} icon={Terminal} active={destination === "acp"} badge={pendingAcp > 0} onClick={() => openEditor({ kind: "acp" })} />
-      <NavItem id="more" label={t("mobile.more")} icon={Ellipsis} active={destination === "more"} onClick={props.onMore} />
+    <nav aria-label={t("mobile.navAria")} data-mobile-nav-bar=""
+      className="flex touch-pan-y items-center justify-between gap-2 bg-background pb-safe px-safe"
+      onTouchStart={event => {
+        const touch = event.touches[0];
+        start.current = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null;
+      }}
+      onTouchCancel={() => { start.current = null; }}
+      onTouchEnd={event => {
+        const origin = start.current;
+        start.current = null;
+        if (!origin || event.touches.length) return;
+        const touch = event.changedTouches[0];
+        const dx = touch.clientX - origin.x;
+        if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(touch.clientY - origin.y) * 2) return;
+        const index = tabs.findIndex(tab => tab.active);
+        const next = tabs[index + (dx < 0 ? 1 : -1)];
+        if (index >= 0 && next) activateEditor(next.groupId, next.editor.id);
+      }}>
+      <div className="my-2 ml-3 flex items-center gap-1 rounded-full border bg-card px-1 py-0.5 shadow-sm">
+        <button type="button" data-mobile-tab-count="" className={cn(button, "relative")}
+          aria-label={t("mobile.tabCount", { count: tabs.length })} onClick={props.onOpenTabs}>
+          <Copy className="size-5" />
+          <span className="absolute right-1 top-1 rounded-full bg-card px-0.5 text-[10px] font-semibold tabular-nums">{tabs.length}</span>
+        </button>
+        <button type="button" className={button} aria-label={t("activityBar.search")} onClick={() => openPalette("all")}><Search className="size-5" /></button>
+        {editor && history && history.cursor > 0 &&
+          <button type="button" className={button} aria-label={t("navigation.back")} onClick={() => stepWikiHistory(editor, -1)}><ChevronLeft className="size-5" /></button>}
+        {editor && history && history.cursor < history.stack.length - 1 &&
+          <button type="button" className={button} aria-label={t("navigation.forward")} onClick={() => stepWikiHistory(editor, 1)}><ChevronRight className="size-5" /></button>}
+      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger aria-label={t("mobile.new")} className="mr-3 grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-sm active:scale-95">
+          <Plus className="size-6" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="end" className="w-52 rounded-2xl p-1.5">
+          <DropdownMenuItem className="min-h-11" onClick={() => void createWikiEntry()}><FilePlus2 />{t("commands.newWikiEntry")}</DropdownMenuItem>
+          <DropdownMenuItem className="min-h-11" onClick={props.onNewSession}><Terminal />{t("acp:sidebar.newSession")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </nav>
   );
 }
@@ -351,6 +345,8 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
   const runtime = useWorkbenchRuntime();
   const { editor } = useActiveEditorContext();
   const { mode } = useTheme();
+  const destination = useActiveDestination();
+  const pending = useAcpPendingPermissionCount();
   const workspace = editor?.kind === "bibliography" ? String(editor.params.workspace ?? "library") : null;
   const theme =
     mode === "light"
@@ -371,13 +367,18 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
           <SheetHeader className="px-4 pb-3">
             <SheetTitle>{t("mobile.workspaces")}</SheetTitle>
           </SheetHeader>
-          <div className="grid grid-cols-4 gap-2 px-4">
+          <div className="grid grid-cols-3 gap-2 px-4">
+            <MoreTile label={t("bibViews.library")} icon={Library} active={destination === "library"} onClick={() => go(() => openBibliographyEditor("library"))} />
+            <MoreTile label={t("views.wiki")} icon={BookOpen} active={destination === "wiki"} onClick={() => go(() => openEditor({ kind: "wiki" }))} />
+            <MoreTile label={t("mobile.acp")} icon={Terminal} active={destination === "acp"} badge={pending > 0} onClick={() => go(() => openEditor({ kind: "acp" }))} />
             <MoreTile label={t("bibViews.discover")} icon={Compass} active={workspace === "discover"} onClick={() => go(() => openBibliographyEditor("discover"))} />
             <MoreTile label={t("bibViews.subscriptions")} icon={Rss} active={workspace === "subscriptions"} onClick={() => go(() => openBibliographyEditor("subscriptions"))} />
             <MoreTile label={t("activityBar.configTitle")} icon={Settings} active={editor?.kind === "config"} onClick={() => go(() => openEditor({ kind: "config" }))} />
           </div>
 
           <div className="mt-4 border-y">
+            {destination === "wiki" && <MoreRow icon={Network} label={t("views.wikiGraph")} onClick={() => go(() => openEditor({ kind: "wiki-graph" }))} />}
+            {destination === "acp" && <MoreRow icon={SlidersHorizontal} label={t("acp:sidebar.manageHarnesses")} onClick={() => go(openAcpHarnessesTab)} />}
             <MoreRow icon={theme.icon} label={t("mobile.theme")} detail={<span className="text-xs text-muted-foreground">{theme.label}</span>} onClick={cycleThemeMode} />
             <div className="flex min-h-12 items-center gap-3 px-4 text-sm">
               <Languages className="size-5 shrink-0 text-muted-foreground" aria-hidden />

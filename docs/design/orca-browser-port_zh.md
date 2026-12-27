@@ -19,7 +19,7 @@
 
 - [Electron 主进程](../../apps/gui/electron/main.cjs) 按 tab ID 持有 `WebContentsView`，已有导航、弹窗路由和页面事件。网页共用内存 partition `autonomics-browser`，现有 `will-download` 会阻止网页下载。工作台本身使用独立 partition。
 - [BrowserPane](../../apps/gui/src/features/browser/browser-pane.tsx) 已有地址栏、导航、搜索与选区交互。网页选区经 [browser-selection.cjs](../../apps/gui/electron/browser-selection.cjs) 采集，并通过现有 Selection Assistant 送入上下文。元素标注可以复用这条交付路径。
-- [Electron Agent bridge](../../apps/gui/electron/agent-browser.cjs) 和 [Rust desktop tool](../../crates/runtime/src/desktop_browser.rs) 支持显式共享一张标签，当前操作为 read/click/type/scroll。独立的 [Rust 浏览器工具](../../crates/browser-use/src/browser.rs) 已经基于 chromiumoxide 提供标签、页面操作、截图和下载。两者的目标页生命周期和登录上下文不同。
+- [Electron Agent bridge](../../apps/gui/electron/agent-browser.cjs) 和 [Rust desktop tool](../../crates/runtime/src/desktop_browser.rs) 支持显式共享一张标签，当前操作为 read/click/type/scroll。原独立的 `crates/browser-use`（chromiumoxide）已移除，目前没有无桌面环境下的浏览器后端。
 - Orca 的桌面布局代码包含对 `<webview>` 重挂载行为的处理。Autonomics 可继续由主进程持有原生视图，用自己的布局、焦点和视图边界更新机制承接功能。React 浮层与原生页面可能发生遮挡，页内高亮应在网页层实现，评论编辑可放进工作台侧栏。
 
 ## 移植顺序与验收
@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | P1 日常浏览 | 沿现有 browser IPC 加页内查找及匹配数、强制刷新、缩放、关闭后重新打开、地址历史。历史仅记录允许的顶层导航，对敏感 URL 数据做裁剪。 | 两张标签的查找与导航事件彼此独立。验证关闭、切换、失焦、重定向后的 UI 状态，以及工作台内部地址依然受现有策略约束。 |
 | P2 元素抓取 | 先做悬停高亮、点击抓取、Escape 退出。抓取结构包含页面 URL、选择器、文本、截断 HTML 和有限样式。接入 Selection Assistant 后再补裁剪截图、多条草稿和涂画。 | 本地测试页覆盖滚动、缩放、跨文档导航取消旧抓取、敏感字段遮蔽以及截图对齐。先交付主文档，跨域 frame 和 shadow DOM 单独验证后扩展。 |
-| P3 Agent 共享页 | 在当前共享授权上增加带引用的可访问性快照、目标页识别和按标签排序的变更操作。将引用绑定到标签及文档代次，在导航或撤销共享时失效。 | 未共享或已撤销的动作被拒绝，旧快照引用不能作用于新文档。Rust 独立浏览器的调用路径继续通过原有测试。 |
+| P3 Agent 共享页 | 在当前共享授权上增加带引用的可访问性快照、目标页识别和按标签排序的变更操作。将引用绑定到标签及文档代次，在导航或撤销共享时失效。 | 未共享或已撤销的动作被拒绝，旧快照引用不能作用于新文档。`desktop_browser` 工具的现有测试继续通过。 |
 | P4 Profile 与下载 | 定义 profile ID 到持久 partition 的映射、切换和清除站点数据。恢复标签时保存 profile ID。网页下载通过明确的用户操作进入下载栏或保存对话框。 | 重启后同一 profile 保留会话，两个 profile 的站点状态隔离。验证下载取消、同名文件和失败状态。首版保留当前临时会话语义，持久会话由用户选择启用。 |
 | 后续 | 按需求评估 viewport 模拟、后台页面回收、远端渲染与设备侧渲染。密码库、Cookie 导入、Chrome 扩展和公开发布分别立项。 | 远端方案先定义页面宿主、出网位置、文件落点和 agent 授权，再决定传输与渲染方式。 |
 

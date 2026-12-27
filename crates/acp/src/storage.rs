@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS acp_harnesses (
     env_remove_json TEXT NOT NULL DEFAULT '[]',
     default_cwd     TEXT,
     auth_method     TEXT,
-    permission_mode TEXT NOT NULL DEFAULT 'ask',
+    permission_mode TEXT NOT NULL DEFAULT 'inherit',
     description     TEXT,
     tags_json       TEXT NOT NULL DEFAULT '[]',
     attach_mcp      INTEGER NOT NULL DEFAULT 1,
@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS acp_workspaces (
     base_branch             TEXT,
     mounts_json             TEXT NOT NULL DEFAULT '[]',
     default_harness_id      TEXT,
-    default_permission_mode TEXT NOT NULL DEFAULT 'auto_allow_workspace',
+    default_permission_mode TEXT NOT NULL DEFAULT 'inherit',
     standing_instructions   TEXT,
     wiki_entry_id           TEXT,
     target_location_id      TEXT,
@@ -446,6 +446,39 @@ impl AcpStorage {
                     }
                 }
             }
+            // Legacy workspaces had no UI for default_permission_mode and were
+            // auto-populated with 'auto_allow_workspace'. Migrate them once to
+            // 'inherit' so the global default launch permission takes effect.
+            let migrated = {
+                let mut rows = init
+                    .query(
+                        "SELECT value FROM acp_meta_counters WHERE key = 'workspace_permission_inherit_v1'",
+                        (),
+                    )
+                    .await
+                    .map_err(storage_err)?;
+                match rows.next().await.map_err(storage_err)? {
+                    Some(row) => col_i64(&row, 0)? > 0,
+                    None => false,
+                }
+            };
+            if !migrated {
+                init.execute(
+                    "UPDATE acp_workspaces SET default_permission_mode = 'inherit'
+                     WHERE default_permission_mode = 'auto_allow_workspace'",
+                    (),
+                )
+                .await
+                .map_err(storage_err)?;
+                init.execute(
+                    "INSERT INTO acp_meta_counters (key, value)
+                     VALUES ('workspace_permission_inherit_v1', 1)
+                     ON CONFLICT(key) DO UPDATE SET value = 1",
+                    (),
+                )
+                .await
+                .map_err(storage_err)?;
+            }
         }
 
         let conn = db
@@ -557,7 +590,7 @@ impl AcpStorage {
             SqlValue::Text(env_remove_json),
             opt_sql_text(config.default_cwd.as_deref()),
             opt_sql_text(config.auth_method.as_deref()),
-            SqlValue::Text(config.permission_mode.as_str().to_string()),
+            SqlValue::Text(PermissionMode::storage_str(config.permission_mode).to_string()),
             opt_sql_text(config.description.as_deref()),
             SqlValue::Text(tags_json),
             SqlValue::Integer(bool_i64(config.attach_mcp)),
@@ -631,7 +664,7 @@ impl AcpStorage {
             SqlValue::Text(env_remove_json),
             opt_sql_text(validated.default_cwd.as_deref()),
             opt_sql_text(validated.auth_method.as_deref()),
-            SqlValue::Text(validated.permission_mode.as_str().to_string()),
+            SqlValue::Text(PermissionMode::storage_str(validated.permission_mode).to_string()),
             opt_sql_text(validated.description.as_deref()),
             SqlValue::Text(tags_json),
             SqlValue::Integer(bool_i64(validated.attach_mcp)),
@@ -1081,6 +1114,7 @@ impl AcpStorage {
         &self,
         id: &str,
         harness: &HarnessConfig,
+        permission_mode: PermissionMode,
         external_session_id: Option<&str>,
         handoff: Option<&HarnessHandoff>,
     ) -> Result<()> {
@@ -1105,7 +1139,7 @@ impl AcpStorage {
                 harness.id.as_str(),
                 harness.name.as_str(),
                 external_session_id,
-                harness.permission_mode.as_str(),
+                permission_mode.as_str(),
                 bool_i64(harness.attach_mcp),
                 harness.mcp_access.as_str(),
                 handoff_json.as_deref(),
@@ -1231,6 +1265,11 @@ impl AcpStorage {
                      status = 'stopped',
                      last_error = NULL,
                      fork_context_pending = 0,
+                     forked_from_event_seq = CASE
+                         WHEN forked_from_event_seq IS NOT NULL AND forked_from_event_seq >= ?5
+                         THEN COALESCE((SELECT MAX(seq) FROM acp_events WHERE session_id = ?4), 0)
+                         ELSE forked_from_event_seq
+                     END,
                      rewind_context_pending = ?1,
                      handoff_json = ?2,
                      updated_at = ?3
@@ -1240,6 +1279,7 @@ impl AcpStorage {
                     handoff_json.as_deref(),
                     now,
                     id,
+                    target_seq,
                 ),
             )
             .await
@@ -2037,7 +2077,7 @@ impl AcpStorage {
             opt_sql_text(ws.base_branch.as_deref()),
             SqlValue::Text(mounts_json),
             opt_sql_text(ws.default_harness_id.as_deref()),
-            SqlValue::Text(ws.permission_mode.as_str().to_string()),
+            SqlValue::Text(PermissionMode::storage_str(ws.permission_mode).to_string()),
             opt_sql_text(ws.standing_instructions.as_deref()),
             opt_sql_text(ws.wiki_entry_id.as_deref()),
             SqlValue::Text(tags_json),
@@ -2214,7 +2254,7 @@ impl AcpStorage {
     }
 
     /// Count completed turns (`turn_end`) with `seq > after_seq` and return the
-    /// timestamp (unix ms) of the session's most recent `turn_end` event.
+    /// timestamp (unix ms) of the most recent `turn_end` event after `after_seq`.
     pub async fn session_turn_end_stats(
         &self,
         session_id: &str,
@@ -2224,10 +2264,10 @@ impl AcpStorage {
         let mut rows = conn
             .query(
                 "SELECT
-                    SUM(CASE WHEN seq > ?2 THEN 1 ELSE 0 END),
+                    COUNT(*),
                     MAX(created_at)
                  FROM acp_events
-                 WHERE session_id = ?1 AND kind = 'turn_end'",
+                 WHERE session_id = ?1 AND kind = 'turn_end' AND seq > ?2",
                 (session_id, after_seq),
             )
             .await
@@ -2546,14 +2586,22 @@ impl AcpStorage {
     }
 
     pub async fn list_events(&self, session_id: &str) -> Result<Vec<StoredSessionEvent>> {
+        self.list_events_after(session_id, 0).await
+    }
+
+    pub async fn list_events_after(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+    ) -> Result<Vec<StoredSessionEvent>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT seq, session_id, turn_id, kind, payload_json, created_at
                  FROM acp_events
-                 WHERE session_id = ?1
+                 WHERE session_id = ?1 AND seq > ?2
                  ORDER BY seq ASC",
-                [session_id],
+                (session_id, after_seq),
             )
             .await
             .map_err(storage_err)?;
@@ -2571,6 +2619,21 @@ impl AcpStorage {
             });
         }
         Ok(out)
+    }
+
+    pub async fn max_event_seq(&self, session_id: &str) -> Result<i64> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT COALESCE(MAX(seq), 0) FROM acp_events WHERE session_id = ?1",
+                [session_id],
+            )
+            .await
+            .map_err(storage_err)?;
+        match rows.next().await.map_err(storage_err)? {
+            Some(row) => col_i64(&row, 0),
+            None => Ok(0),
+        }
     }
 
     #[cfg(test)]
@@ -2715,7 +2778,7 @@ fn decode_harness(row: &turso::Row) -> Result<HarnessConfig> {
         env_remove,
         default_cwd: col_opt_text(row, 7)?,
         auth_method: col_opt_text(row, 8)?,
-        permission_mode: PermissionMode::parse(&col_text(row, 9)?),
+        permission_mode: PermissionMode::parse_optional(&col_text(row, 9)?),
         description: col_opt_text(row, 10)?,
         tags,
         attach_mcp: col_i64(row, 12)? != 0,
@@ -2841,7 +2904,7 @@ fn decode_workspace(row: &turso::Row) -> Result<Workspace> {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default(),
         default_harness_id: col_opt_text(row, 9)?,
-        permission_mode: PermissionMode::parse(&col_text(row, 10)?),
+        permission_mode: PermissionMode::parse_optional(&col_text(row, 10)?),
         standing_instructions: col_opt_text(row, 11)?,
         wiki_entry_id: col_opt_text(row, 12)?,
         tags: col_opt_text(row, 13)?
@@ -3143,7 +3206,7 @@ mod tests {
                 env_remove: vec![],
                 default_cwd: Some("/tmp".into()),
                 auth_method: Some("oauth-personal".into()),
-                permission_mode: PermissionMode::AutoAllowWorkspace,
+                permission_mode: Some(PermissionMode::AutoAllowWorkspace),
                 description: Some("Local Antigravity harness".into()),
                 tags: vec!["flagship".into(), "research".into()],
                 attach_mcp: true,
@@ -3497,6 +3560,96 @@ mod tests {
                 .await
                 .unwrap(),
             20
+        );
+    }
+
+    #[tokio::test]
+    async fn session_turn_end_stats_ignores_turns_at_or_before_after_seq() {
+        let store = AcpStorage::open_in_memory().await.unwrap();
+        let ev1 = StoredSessionEvent {
+            session_id: "sess-parent".into(),
+            seq: 2,
+            turn_id: Some("t1".into()),
+            kind: "turn_end".into(),
+            payload: json!({}),
+            created_at: 1_000,
+        };
+        let ev2 = StoredSessionEvent {
+            session_id: "sess-parent".into(),
+            seq: 5,
+            turn_id: Some("t2".into()),
+            kind: "turn_end".into(),
+            payload: json!({}),
+            created_at: 2_500,
+        };
+        let row = StoredSessionRow {
+            id: "sess-fork".into(),
+            citation_verification: false,
+            harness_id: "h1".into(),
+            harness_name: "Harness".into(),
+            title: "Forked".into(),
+            cwd: "/tmp".into(),
+            additional_dirs: vec![],
+            external_session_id: None,
+            permission_mode: PermissionMode::AutoAllowAll,
+            attach_mcp: false,
+            mcp_access: McpAccessMode::ReadOnly,
+            status: SessionStatus::Stopped,
+            agent_info: None,
+            capabilities: None,
+            config_options: vec![],
+            modes: None,
+            models: None,
+            last_error: None,
+            created_by_agent: None,
+            wiki_entry_id: None,
+            mcp_delivered: None,
+            mcp_resume_cursor: None,
+            linked_skill_roots: vec![],
+            standing_instructions: None,
+            skill_guidance: false,
+            workspace_id: None,
+            read_only_dirs: vec![],
+            forked_from_session_id: Some("sess-parent".into()),
+            forked_from_event_seq: Some(5),
+            fork_kind: Some(SessionForkKind::Portable),
+            fork_context_pending: true,
+            rewind_context_pending: false,
+            handoff: None,
+            archived: false,
+            distillation_opt_out: false,
+            experience_distillation: false,
+            created_at: 3_000,
+            updated_at: 3_000,
+        };
+        store
+            .insert_session_with_events(&row, &[ev1, ev2])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 5).await.unwrap(),
+            (0, None)
+        );
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 2).await.unwrap(),
+            (1, Some(2_500))
+        );
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 0).await.unwrap(),
+            (2, Some(2_500))
+        );
+
+        // Rewinding into the inherited prefix clamps forked_from_event_seq to the kept prefix.
+        store
+            .rewind_session_transcript("sess-fork", 5, None, true)
+            .await
+            .unwrap();
+        let rewound = store.get_session("sess-fork").await.unwrap().unwrap();
+        assert_eq!(rewound.forked_from_event_seq, Some(2));
+        assert_eq!(
+            store.session_turn_end_stats("sess-fork", 2).await.unwrap(),
+            (0, None)
         );
     }
 }

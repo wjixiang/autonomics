@@ -27,6 +27,7 @@ mod folder_context;
 mod fs_util;
 mod instruction_files;
 mod opencode;
+mod wiki;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,7 @@ pub use instruction_files::{
     make_instructions_folder, remove_tree_keeping_link_targets, session_file_name,
     write_instructions_file, write_instructions_folder,
 };
+pub use wiki::{WikiInstructionContext, wiki_system_instruction};
 
 /// How a harness takes standing instructions. One channel per preset; each names Orca's deliver
 /// function in `src/main/acp/launch/acp-instructions.ts`.

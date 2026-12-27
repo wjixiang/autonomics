@@ -26,6 +26,7 @@ apply-patch = { path = "../apply-patch" }
 quick-xml = "0.38"
 sha2.workspace = true
 base64 = "0.22"
+tempfile = "3"
 # 附件 blob 的生产后端:固定的本地目录。
 local-fs = { path = "../local-fs" }
 schemars.workspace = true
@@ -35,9 +36,6 @@ utoipa = { version = "5", optional = true, features = ["uuid"] }
 [features]
 default = []
 schema = ["dep:utoipa"]
-
-[dev-dependencies]
-tempfile = "3"
 
 [lints]
 workspace = true

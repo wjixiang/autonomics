@@ -4,7 +4,7 @@
 // stage or unstage, discard). The right-click menu lists the same actions
 // with "Add to .gitignore" and copying the path.
 import { useTranslation } from "react-i18next";
-import { Eye, FilePenLine, RotateCcw, Trash2 } from "lucide-react";
+import { Eye, Plus, Trash2, X } from "lucide-react";
 import { FileEntryIcon } from "@/components/file-manager/file-icon";
 import {
   ContextMenu,
@@ -65,9 +65,9 @@ export function AcpGitChangeRow(props: {
   const color = statusColor(status);
   const { added, removed } = sideCounts(entry, side);
   const moveLabel = side === "staged" ? t("workspace.git.unstage") : t("workspace.git.stage");
-  const MoveIcon = side === "staged" ? Trash2 : FilePenLine;
+  const MoveIcon = side === "staged" ? Trash2 : Plus;
   const actionClass =
-    "grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground";
+    "grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground";
   const stop = (action: () => void) => (event: React.MouseEvent) => {
     event.stopPropagation();
     action();
@@ -139,7 +139,7 @@ export function AcpGitChangeRow(props: {
               className={actionClass}
               onClick={stop(() => props.onDiscard(entry))}
             >
-              <RotateCcw className="size-3" />
+              <X className="size-3" />
             </button>
           ) : null}
         </span>

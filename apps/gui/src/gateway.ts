@@ -19,6 +19,33 @@ let webEventsStarted = false;
 
 export type AcpFileOpenAction = "default_app" | "containing_folder" | "terminal" | "vscode" | "rstudio";
 
+export type DesktopProcessBucket = {
+  cpu: number;
+  memory: number;
+  processCount: number;
+};
+
+export type DesktopBrowserTabMetric = {
+  tabId: string;
+  title: string;
+  url: string;
+  pid: number | null;
+  active: boolean;
+  cpu: number | null;
+  memory: number | null;
+};
+
+export type DesktopProcessMetrics = {
+  collectedAt: number;
+  app: DesktopProcessBucket & {
+    main: DesktopProcessBucket;
+    renderer: DesktopProcessBucket;
+    other: DesktopProcessBucket;
+  };
+  browser: DesktopProcessBucket;
+  browserTabs: DesktopBrowserTabMetric[];
+};
+
 declare global {
   interface Window {
     autonomicsDesktop?: {
@@ -26,6 +53,7 @@ declare global {
       saveFile(filename: string, bytes: Uint8Array): Promise<string | null>;
       openAcpWorkspaceFile?(workspaceId: string, path: string, action: AcpFileOpenAction): Promise<void>;
       pickFolder?(title?: string): Promise<string | null>;
+      getProcessMetrics?(): Promise<DesktopProcessMetrics>;
     };
   }
 }
@@ -190,6 +218,47 @@ export async function startGatewayEvents(
   return true;
 }
 
+/** Merge adjacent ACP streaming delta frames for the same session & turn so a
+ *  burst of token frames within a single animation frame becomes one store update. */
+function coalesceAcpChunkFrames(batch: GatewayFrame[]): GatewayFrame[] {
+  if (batch.length <= 1) return batch;
+  const merged: GatewayFrame[] = [];
+  for (const frame of batch) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.kind === "acp" &&
+      frame.kind === "acp" &&
+      prev.data &&
+      frame.data &&
+      typeof prev.data === "object" &&
+      typeof frame.data === "object"
+    ) {
+      const prevData = prev.data as { kind?: unknown; session_id?: unknown; turn_id?: unknown; text?: unknown };
+      const nextData = frame.data as { kind?: unknown; session_id?: unknown; turn_id?: unknown; text?: unknown };
+      if (
+        (prevData.kind === "message_chunk" || prevData.kind === "thought_chunk") &&
+        prevData.kind === nextData.kind &&
+        prevData.session_id === nextData.session_id &&
+        prevData.turn_id === nextData.turn_id &&
+        typeof prevData.text === "string" &&
+        typeof nextData.text === "string"
+      ) {
+        merged[merged.length - 1] = {
+          ...frame,
+          data: {
+            ...nextData,
+            text: prevData.text + nextData.text,
+          },
+        };
+        continue;
+      }
+    }
+    merged.push(frame);
+  }
+  return merged;
+}
+
 /** Wraps frame handlers so onFrame calls land in a buffer flushed once per
  *  animation frame (order preserved). rAF is suspended in background tabs,
  *  so an independent 50ms timer drains the queue there — frames still get
@@ -199,19 +268,31 @@ function coalesceFrameHandlers(handlers: {
   onStatus: GatewayStatusHandler;
 }): { onFrame: GatewayFrameHandler; onStatus: GatewayStatusHandler } {
   let pending: GatewayFrame[] = [];
-  let scheduled = false;
+  let rafId: number | null = null;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const cancelScheduled = () => {
+    if (rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = null;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+    timerId = null;
+  };
   const flush = () => {
-    scheduled = false;
+    cancelScheduled();
     if (!pending.length) return;
-    const batch = pending;
+    const batch = coalesceAcpChunkFrames(pending);
     pending = [];
     for (const frame of batch) handlers.onFrame(frame);
   };
   const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(flush);
-    setTimeout(flush, 50);
+    if (rafId !== null || timerId !== null) return;
+    if (typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(flush);
+    }
+    timerId = setTimeout(flush, 50);
   };
   return {
     onFrame: (frame) => {

@@ -40,6 +40,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
   basketRef.current = basket;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<PdfReaderHandle | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reopenTick, setReopenTick] = useState(0);
 
@@ -50,6 +51,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    setLoading(true);
     const selectionReference = (selection: ReaderSelection) => readerSelectionReference(params, selection);
     let disposed = false;
     let handle: PdfReaderHandle | null = null;
@@ -102,6 +104,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
           handle.close();
         } else {
           handleRef.current = handle;
+          setLoading(false);
         }
       } catch (cause) {
         // AbortError = this tab was closed while the reader was still
@@ -132,7 +135,7 @@ function ReaderEditorBody({ editor }: EditorContext) {
   }
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      {!error && <Loader2 className="pointer-events-none absolute left-1/2 top-1/2 -ml-4 -mt-4 size-8 animate-spin text-muted-foreground" />}
+      {loading && <Loader2 data-reader-loading="" className="pointer-events-none absolute left-1/2 top-1/2 -ml-4 -mt-4 size-8 animate-spin text-muted-foreground" />}
       <div ref={hostRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-reader-host={params.articleId} />
     </div>
   );

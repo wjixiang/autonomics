@@ -595,6 +595,49 @@ impl Section for WikiDistillationConfig {
     }
 }
 
+/// `runtime.acp` — default launch settings for external ACP sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeAcpConfig {
+    /// Global default permission mode for newly created ACP sessions when
+    /// neither the session request, workspace, nor harness overrides it:
+    /// `"ask"`, `"auto_allow_workspace"`, or `"auto_allow_all"`.
+    pub default_permission_mode: String,
+}
+
+impl Default for RuntimeAcpConfig {
+    fn default() -> Self {
+        Self {
+            default_permission_mode: "ask".to_string(),
+        }
+    }
+}
+
+impl Section for RuntimeAcpConfig {
+    const SPEC: SectionSpec = SectionSpec {
+        namespace: "runtime.acp",
+        restart_required: false,
+        fields: &[field(
+            "default_permission_mode",
+            Some("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE"),
+            Kind::Str,
+        )],
+    };
+
+    fn validate(&self) -> Result<()> {
+        if !matches!(
+            self.default_permission_mode.as_str(),
+            "ask" | "auto_allow_workspace" | "auto_allow_all"
+        ) {
+            return Err(ConfigError::Invalid(format!(
+                "default_permission_mode must be ask, auto_allow_workspace or auto_allow_all, found {:?}",
+                self.default_permission_mode
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Every section kept in `config_sections`.
 pub const SECTIONS: &[SectionSpec] = &[
     <RuntimeHttpConfig as Section>::SPEC,
@@ -604,6 +647,7 @@ pub const SECTIONS: &[SectionSpec] = &[
     <WikiPreferencesConfig as Section>::SPEC,
     <WikiDistillationConfig as Section>::SPEC,
     <RuntimeMcpConfig as Section>::SPEC,
+    <RuntimeAcpConfig as Section>::SPEC,
 ];
 
 /// The spec of the section named `namespace`.
@@ -777,6 +821,10 @@ macro_rules! per_section {
             }
             "runtime.mcp" => {
                 type $t = RuntimeMcpConfig;
+                $body
+            }
+            "runtime.acp" => {
+                type $t = RuntimeAcpConfig;
                 $body
             }
             other => return Err(ConfigError::UnknownNamespace(other.to_string())),
@@ -1034,5 +1082,55 @@ mod tests {
         assert!(parsed.enable_host_mcp_write);
         assert!(!RuntimeMcpConfig::default().enable_host_mcp_write);
         assert_eq!(parsed.max_body_mb, 32);
+    }
+
+    #[test]
+    fn runtime_acp_defaults_validation_and_env_override() {
+        let _guard = env_lock();
+        let r = resolve::<RuntimeAcpConfig>(None, None);
+        assert_eq!(
+            r.typed::<RuntimeAcpConfig>().unwrap(),
+            RuntimeAcpConfig::default()
+        );
+        assert_eq!(
+            r.typed::<RuntimeAcpConfig>()
+                .unwrap()
+                .default_permission_mode,
+            "ask"
+        );
+        assert!(
+            validate::<RuntimeAcpConfig>(&db(&[(
+                "default_permission_mode",
+                Value::String("inherit".into()),
+            )]))
+            .is_err()
+        );
+        for mode in ["ask", "auto_allow_workspace", "auto_allow_all"] {
+            let parsed = validate::<RuntimeAcpConfig>(&db(&[(
+                "default_permission_mode",
+                Value::String(mode.into()),
+            )]))
+            .unwrap();
+            assert_eq!(parsed.default_permission_mode, mode);
+        }
+
+        let stored = db(&[(
+            "default_permission_mode",
+            Value::String("auto_allow_workspace".into()),
+        )]);
+        unsafe { std::env::set_var("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE", "auto_allow_all") };
+        let overridden = resolve::<RuntimeAcpConfig>(Some(&stored), None);
+        unsafe { std::env::remove_var("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE") };
+        assert_eq!(
+            overridden.values["default_permission_mode"],
+            "auto_allow_all"
+        );
+        assert_eq!(
+            overridden.origins["default_permission_mode"],
+            FieldOrigin {
+                source: ConfigSource::Env,
+                env: Some("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE".into()),
+            }
+        );
     }
 }

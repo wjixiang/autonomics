@@ -45,6 +45,16 @@ impl Drop for DistillationInFlightGuard {
     }
 }
 
+/// Minimum event sequence already accounted for by automatic idle distillation.
+///
+/// For a forked session, events copied from the source session
+/// (`seq <= forked_from_event_seq`) belong to the parent timeline and must not
+/// trigger automatic idle distillation until the fork completes new turns of
+/// its own.
+fn effective_distillation_baseline(row: &StoredSessionRow, settled_seq: i64) -> i64 {
+    settled_seq.max(row.forked_from_event_seq.unwrap_or(0))
+}
+
 impl AcpManager {
     /// Update the live idle-distillation configuration (takes effect immediately).
     pub fn set_distillation_config(&self, config: DistillationConfig) {
@@ -196,9 +206,10 @@ impl AcpManager {
             else {
                 continue;
             };
+            let baseline_seq = effective_distillation_baseline(&row, settled_seq);
             let Ok((new_turns, Some(last_turn_end_at))) = self
                 .storage
-                .session_turn_end_stats(&row.id, settled_seq)
+                .session_turn_end_stats(&row.id, baseline_seq)
                 .await
             else {
                 continue;
@@ -304,12 +315,13 @@ impl AcpManager {
             .storage
             .latest_settled_distillation_seq(&source.id)
             .await?;
+        let baseline_seq = effective_distillation_baseline(&source, previous_settled_seq);
         if trigger == DistillationTriggerKind::Idle
             && !force
-            && boundary.through_seq <= previous_settled_seq
+            && boundary.through_seq <= baseline_seq
         {
             return Err(AcpError::InvalidConfig(
-                "no new completed turns since the previous distillation".into(),
+                "no new completed turns since the previous distillation or fork".into(),
             ));
         }
 

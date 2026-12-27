@@ -135,11 +135,30 @@ try {
     base_branch: null, mounts: [], default_harness_id: null, permission_mode: 'auto_allow_workspace',
     mcp_access: 'read_only', standing_instructions: null, wiki_entry_id: null, tags: [],
     pinned: false, archived: false, created_by_agent: null, created_at: now, updated_at: now,
-    session_count: 0,
+    session_count: 1,
   }];
+  const sessionSummary = {
+    id: 'sess-1', workspace_id: 'ws-1', harness_id: 'harness-1', harness_name: 'Viewport Harness',
+    title: 'Draft Session', cwd: '/data/workspaces/Manuscript', additional_dirs: [],
+    external_session_id: 'ext-1', permission_mode: 'auto_allow_workspace', attach_mcp: false,
+    mcp_attached: false, status: 'idle', live: true, pending_permissions_count: 0,
+    last_error: null, created_at: now, updated_at: now,
+  };
+  const sessionDetail = {
+    ...sessionSummary,
+    agent_info: { name: 'mock', title: 'Viewport Harness', version: '1.0.0' },
+    capabilities: { load_session: true, mcp_http: false },
+    config_options: [], modes: null, models: null, available_commands: [], plan: [],
+    usage: null, pending_permissions: [], queued_prompts: [], stderr: [],
+    events: [
+      { seq: 1, session_id: 'sess-1', turn_id: 't0', kind: 'user_prompt', payload: { text: 'Check outputs' }, created_at: now },
+    ],
+  };
   const fileEntry = (path, len = 1024) => ({ path, is_dir: false, len, modified_at: now, writable: true });
 
   let pdfBytes = multiPagePdf(['PDF_V1_PAGE_1', 'PDF_V1_PAGE_2', 'PDF_V1_PAGE_3', 'PDF_V1_PAGE_4', 'PDF_V1_PAGE_5']);
+  let latePdfBytes = Buffer.from('corrupt-initial-pdf');
+  let lateTextReady = false;
   let csvText = makeCsv('CSV_V1');
   let xlsxBytes = makeWorkbook('XLSX_V1');
   let textContent = makeText('TXT_V1');
@@ -178,7 +197,11 @@ try {
     if (path === '/settings') return route.fulfill({ json: {} });
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path.startsWith('/bib/')) return route.fulfill({ json: { collections: [], articles: [], sources: [], rules: [], items: [], total: 0 } });
-    if (path === '/acp/presets' || path === '/acp/registry' || path === '/acp/sessions') return route.fulfill({ json: [] });
+    if (path === '/acp/presets' || path === '/acp/registry') return route.fulfill({ json: [] });
+    if (path === '/acp/sessions' && method === 'GET') return route.fulfill({ json: [sessionSummary] });
+    if (path === '/acp/sessions/sess-1' && method === 'GET') return route.fulfill({ json: sessionDetail });
+    if (path === '/acp/sessions/sess-1/mcp' && method === 'GET') return route.fulfill({ json: { servers: [], running: true, restart_recommended: false } });
+    if (path === '/acp/sessions/sess-1/distillations' && method === 'GET') return route.fulfill({ json: [] });
     if (path === '/acp/harnesses') return route.fulfill({ json: [harness] });
     if (path === '/acp/usage') {
       return route.fulfill({ json: {
@@ -196,6 +219,8 @@ try {
         fileEntry('results.csv', csvText.length),
         fileEntry('workbook.xlsx', xlsxBytes.length),
         fileEntry('plot.png', 4096),
+        fileEntry('late.pdf', latePdfBytes.length),
+        fileEntry('late.txt', 256),
       ] });
     }
     if (path === '/acp/workspaces/ws-1/file' && method === 'GET') {
@@ -207,8 +232,15 @@ try {
         }
         return route.fulfill({ contentType: 'text/plain', body: textContent });
       }
+      if (filename === 'late.txt') {
+        if (!lateTextReady) return route.fulfill({ status: 500, json: { error: 'initial read error' } });
+        return route.fulfill({ contentType: 'text/plain', body: 'LATE_TEXT_RECOVERED\n' });
+      }
       if (filename === 'report.pdf') {
         return route.fulfill({ contentType: 'application/pdf', body: pdfBytes });
+      }
+      if (filename === 'late.pdf') {
+        return route.fulfill({ contentType: 'application/pdf', body: latePdfBytes });
       }
       if (filename === 'results.csv') {
         return route.fulfill({ contentType: 'text/csv', body: csvText });
@@ -477,6 +509,120 @@ try {
   await page.locator('[data-editor-tabs-scroll]').getByRole('tab', { name: 'notes.txt', exact: true }).click();
   await monacoHost.locator('.view-line').filter({ hasText: 'TXT_V4' }).first().waitFor();
   await waitForMonacoViewport(textTarget, 'Background Monaco');
+
+  // 7. Composer input continuity: live reload, transient parse errors, background reloads,
+  //    and initial-error recovery in open PDF / Monaco viewers must never clear the composer's
+  //    DOM selection or steal focus away while the user is typing.
+  await workspaceTab.click();
+  await page.locator('[data-acp-sidebar-tab="list"]').click();
+  await page.getByText('Draft Session', { exact: true }).first().click();
+  const sessionRoot = page.locator('[data-acp-session="sess-1"]');
+  const composerInput = sessionRoot.locator('[data-composer-input]');
+  await composerInput.waitFor();
+
+  // Open the session's right sidebar files tab and click `report.pdf` so it opens beside the session.
+  const rightSidebar = page.locator('[data-acp-settings-sidebar]');
+  const rightFilesTree = rightSidebar.locator('[data-testid="acp-workspace-files"]').getByTestId('file-manager');
+  const openRightSidebarFile = async (name) => {
+    if (!(await rightFilesTree.isVisible())) {
+      await sessionRoot.getByRole('button', { name: 'Toggle session settings', exact: true }).click();
+    }
+    const row = rightFilesTree.locator(`[data-file-row="${name}"]`);
+    await row.waitFor();
+    await row.click();
+    const scrim = page.getByRole('button', { name: 'Collapse side bar', exact: true });
+    if (await scrim.isVisible()) await scrim.click();
+  };
+  await openRightSidebarFile('report.pdf');
+  await pdfRegion.locator('.reader-page-wrapper[data-page="1"] canvas').waitFor();
+
+  const assertComposerOwnsFocusAndSelection = async (stage) => {
+    const state = await composerInput.evaluate((el) => {
+      const sel = window.getSelection();
+      const active = document.activeElement;
+      return {
+        focused: Boolean(active && (active === el || el.contains(active))),
+        rangeCount: sel?.rangeCount ?? 0,
+        selectionInComposer: Boolean(
+          sel &&
+          sel.rangeCount > 0 &&
+          sel.anchorNode &&
+          el.contains(sel.anchorNode) &&
+          sel.focusNode &&
+          el.contains(sel.focusNode),
+        ),
+        value: el.dataset.composerValue ?? el.textContent ?? '',
+      };
+    });
+    assert.equal(state.focused, true, `${stage}: composer must keep DOM focus`);
+    assert.equal(state.rangeCount, 1, `${stage}: composer must keep active selection range`);
+    assert.equal(state.selectionInComposer, true, `${stage}: window selection must stay inside composer`);
+    return state.value;
+  };
+
+  await composerInput.click();
+  await page.keyboard.type('Hello ');
+  assert.equal(await assertComposerOwnsFocusAndSelection('initial typing'), 'Hello ');
+
+  // 7a. Split-pane live PDF reload must not clear composer selection or focus.
+  pdfBytes = multiPagePdf(['PDF_V5_PAGE_1', 'PDF_V5_PAGE_2', 'PDF_V5_PAGE_3', 'PDF_V5_PAGE_4', 'PDF_V5_PAGE_5']);
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['report.pdf']));
+  await pdfRegion.locator('.reader-text-layer').getByText(/PDF_V5_PAGE_\d+/).first().waitFor();
+  assert.equal(await assertComposerOwnsFocusAndSelection('split PDF live reload'), 'Hello ');
+  await page.keyboard.type('world ');
+  assert.equal(await assertComposerOwnsFocusAndSelection('typing after split PDF reload'), 'Hello world ');
+
+  // 7b. Transient corrupt PDF mid-write (`closeSilently` -> `dispose()`) + recovery must not steal focus.
+  pdfBytes = Buffer.from('corrupt-mid-write-while-typing');
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['report.pdf']));
+  await pdfRegion.getByRole('alert').waitFor();
+  assert.equal(await assertComposerOwnsFocusAndSelection('corrupt PDF mid-write'), 'Hello world ');
+  pdfBytes = multiPagePdf(['PDF_V6_PAGE_1', 'PDF_V6_PAGE_2', 'PDF_V6_PAGE_3', 'PDF_V6_PAGE_4', 'PDF_V6_PAGE_5']);
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['report.pdf']));
+  await pdfRegion.locator('.reader-text-layer').getByText(/PDF_V6_PAGE_\d+/).first().waitFor();
+  assert.equal(await assertComposerOwnsFocusAndSelection('recovered PDF reload'), 'Hello world ');
+  await page.keyboard.type('again ');
+  assert.equal(await assertComposerOwnsFocusAndSelection('typing after PDF recovery'), 'Hello world again ');
+
+  // 7c. Occluded background PDF tab live reload must not interrupt composer either.
+  await openRightSidebarFile('notes.txt');
+  await monacoHost.locator('.view-line').first().waitFor();
+  await composerInput.click();
+  await page.keyboard.press('End');
+  pdfBytes = multiPagePdf(['PDF_V7_PAGE_1', 'PDF_V7_PAGE_2', 'PDF_V7_PAGE_3', 'PDF_V7_PAGE_4', 'PDF_V7_PAGE_5']);
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['report.pdf']));
+  await page.waitForTimeout(300);
+  assert.equal(await assertComposerOwnsFocusAndSelection('background PDF reload'), 'Hello world again ');
+  await page.keyboard.type('bg ');
+  assert.equal(await assertComposerOwnsFocusAndSelection('typing after background PDF reload'), 'Hello world again bg ');
+
+  // 7d. Initial-error PDF (`late.pdf`) recovering via auto-refresh must not auto-focus away from composer.
+  await openRightSidebarFile('late.pdf');
+  const latePdfRegion = page.getByRole('region', { name: 'late.pdf', exact: true });
+  await latePdfRegion.getByRole('alert').waitFor();
+  await composerInput.click();
+  await page.keyboard.press('End');
+  assert.equal(await assertComposerOwnsFocusAndSelection('before initial-error PDF recovery'), 'Hello world again bg ');
+  latePdfBytes = multiPagePdf(['LATE_PDF_READY']);
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['late.pdf']));
+  await latePdfRegion.locator('.reader-text-layer').getByText('LATE_PDF_READY').first().waitFor();
+  assert.equal(await assertComposerOwnsFocusAndSelection('after initial-error PDF recovery'), 'Hello world again bg ');
+  await page.keyboard.type('pdf ');
+  assert.equal(await assertComposerOwnsFocusAndSelection('typing after initial-error PDF recovery'), 'Hello world again bg pdf ');
+
+  // 7e. Initial-error Monaco (`late.txt`) recovering via auto-refresh must not auto-focus away from composer.
+  await openRightSidebarFile('late.txt');
+  const lateTextRegion = page.getByRole('region', { name: 'late.txt', exact: true });
+  await lateTextRegion.getByRole('alert').waitFor();
+  await composerInput.click();
+  await page.keyboard.press('End');
+  assert.equal(await assertComposerOwnsFocusAndSelection('before initial-error Monaco recovery'), 'Hello world again bg pdf ');
+  lateTextReady = true;
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['late.txt']));
+  await lateTextRegion.getByTestId('monaco-text-editor').locator('.view-line').filter({ hasText: 'LATE_TEXT_RECOVERED' }).first().waitFor();
+  assert.equal(await assertComposerOwnsFocusAndSelection('after initial-error Monaco recovery'), 'Hello world again bg pdf ');
+  await page.keyboard.type('done');
+  assert.equal(await assertComposerOwnsFocusAndSelection('final typing'), 'Hello world again bg pdf done');
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-file-reload-viewport.mjs');

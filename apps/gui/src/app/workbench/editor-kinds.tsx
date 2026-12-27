@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
-import { toast } from "sonner";
 import {
   ArrowLeft,
   ArrowRight,
@@ -29,6 +28,7 @@ import {
   Terminal,
 } from "lucide-react";
 import {
+  AcpDashboard,
   AcpSidebar,
   AcpSkillBrowser,
   AcpSessionTabIcon,
@@ -49,13 +49,10 @@ import { BrowserPane, BrowserTabIcon, clearBrowserMarkup, clearBrowserTabFavicon
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
-  PAGE_SIZE,
+  WikiGlobalGraph,
   WikiEntrySurface,
   WikiSidebarView,
   createWikiEntry,
-  listEntries,
-  useWikiRevision,
-  type EntrySummary,
 } from "@/features/wiki";
 import { WikiCellTab, registerWikiCellOpener } from "@/features/wiki";
 import { registerWikiOpener, resolveTitleCached } from "@/features/wiki/wiki-state";
@@ -63,6 +60,7 @@ import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
 import { ConfigView } from "@/features/system";
 import { Button } from "@/components/ui/button";
+import { MOBILE_QUERY } from "@/hooks/use-mobile";
 import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { boundedContextText } from "./editor-context-snapshots";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
@@ -86,6 +84,7 @@ import {
   openWikiEntryEditor,
   patchEditorParams,
   patchEditorState,
+  stepWikiHistory,
   pruneUnknownEditors,
   useWorkbenchState,
   type BrowserEditorState,
@@ -141,12 +140,9 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
 // ACP workspace & session tabs
 // ---------------------------------------------------------------------------
 
-// The ACP tab's main area: one workspace's settings, laid out like the
-// Settings screen. The left sidebar only navigates; picking a workspace there
-// (or from the palette) selects what this area shows.
 function AcpWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(MOBILE_QUERY).matches);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const focusWorkspaceId =
     typeof editor.params.workspaceId === "string" ? editor.params.workspaceId : null;
@@ -180,7 +176,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
         />
       }
     >
-      <div className="tab-header flex items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2" data-mobile-page-actions={workspace ? undefined : ""}>
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
@@ -190,6 +186,12 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
         >
           <PanelLeft />
         </Button>
+        {workspace && (
+          <Button size="icon-sm" variant="ghost" title={t("acp:dashboard.back")} aria-label={t("acp:dashboard.back")}
+            onClick={() => patchEditorState(editor.id, { workspaceId: null })}>
+            <ArrowLeft />
+          </Button>
+        )}
         <Terminal className="size-4 text-muted-foreground" />
         <span className="min-w-0 truncate text-xs font-medium">
           {workspace ? workspace.name : t("workbench:views.acp")}
@@ -207,13 +209,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
           </div>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-          <div className="max-w-sm space-y-2">
-            <p className="text-sm font-medium">{t("acp:sidebar.title")}</p>
-            <p className="text-xs text-muted-foreground">{t("acp:workspace.selectPrompt")}</p>
-            <p className="text-xs text-muted-foreground">{t("acp:sidebar.noSessionsDesc")}</p>
-          </div>
-        </div>
+        <AcpDashboard onWorkspace={selectWorkspace} />
       )}
     </ContainerSidebarLayout>
   );
@@ -252,6 +248,7 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
   const sessionId = String(editor.params.sessionId ?? "");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  useEditorSidebarToggle(`settings:${editor.id}`, () => setSettingsOpen(open => !open));
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {
@@ -331,33 +328,9 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
 
 function WikiWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "wiki"]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [entries, setEntries] = useState<EntrySummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const revision = useWikiRevision();
-
+  const openGraph = () => openEditor({ kind: "wiki-graph" });
+  const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(MOBILE_QUERY).matches);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
-
-  const loadPage = useCallback(async (offset = 0) => {
-    if (offset === 0) setLoading(true);
-    else setLoadingMore(true);
-    try {
-      const page = await listEntries({ limit: PAGE_SIZE, offset });
-      setEntries((prev) => (offset > 0 ? [...prev, ...page] : page));
-      setHasMore(page.length === PAGE_SIZE);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadPage(0);
-  }, [loadPage, revision]);
 
   return (
     <ContainerSidebarLayout
@@ -368,7 +341,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
       defaultWidth={240}
       sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
     >
-      <div className="tab-header flex items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2" data-mobile-page-actions="">
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
@@ -381,7 +354,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
         <BookOpen className="size-4 text-muted-foreground" />
         <span className="text-xs font-medium">{t("workbench:views.wiki")}</span>
         <span className="flex-1" />
-        <Button size="sm" variant="ghost" onClick={() => openEditor({ kind: "wiki-graph" })}>
+        <Button size="sm" variant="ghost" onClick={openGraph}>
           <Network className="size-3.5" />
           {t("workbench:views.wikiGraph")}
         </Button>
@@ -390,14 +363,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
           {t("wiki:sidebar.newEntry")}
         </Button>
       </div>
-      <HomeView
-        entries={entries}
-        loading={loading}
-        hasMore={hasMore}
-        loadingMore={loadingMore}
-        onLoadMore={() => void loadPage(entries.length)}
-        onOpen={(id, title) => openWikiEntryEditor(id, { title })}
-      />
+      <HomeView onOpenGraph={openGraph} onOpen={(id, title) => openWikiEntryEditor(id, { title })} />
     </ContainerSidebarLayout>
   );
 }
@@ -440,17 +406,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
     [current.entryId, editor],
   );
 
-  const step = useCallback(
-    (delta: -1 | 1) => {
-      const snapshot = stateOf(editor);
-      const next = snapshot.cursor + delta;
-      if (next < 0 || next >= snapshot.stack.length) return;
-      if (editorKind(editor.kind)?.confirmLeave?.(editor)) return;
-      patchEditorState(editor.id, { ...snapshot, cursor: next, mode: "read" });
-    },
-    [editor],
-  );
-
   const canBack = state.cursor > 0;
   const canForward = state.cursor < state.stack.length - 1;
 
@@ -466,7 +421,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
       <section aria-label={i18n.t("workbench:views.wiki")} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WikiEntrySurface
           navigation={
-            <span className="flex shrink-0 items-center gap-0.5">
+            <span className="hidden shrink-0 items-center gap-0.5 md:flex">
               <button
                 type="button"
                 aria-label={i18n.t("workbench:commands.toggleSidebar")}
@@ -482,7 +437,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
                 aria-label={i18n.t("workbench:navigation.back")}
                 title={i18n.t("workbench:navigation.back")}
                 disabled={!canBack}
-                onClick={() => step(-1)}
+                onClick={() => stepWikiHistory(editor, -1)}
                 className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
                 <ArrowLeft className="size-3.5" />
@@ -492,7 +447,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
                 aria-label={i18n.t("workbench:navigation.forward")}
                 title={i18n.t("workbench:navigation.forward")}
                 disabled={!canForward}
-                onClick={() => step(1)}
+                onClick={() => stepWikiHistory(editor, 1)}
                 className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
                 <ArrowRight className="size-3.5" />
@@ -711,7 +666,7 @@ export function registerWorkbenchEditorKinds(): void {
     title: () => i18n.t("workbench:views.wikiGraph"),
     name: () => i18n.t("workbench:editorKinds.wikiGraphName"),
     icon: () => Network,
-    body: WikiLocalGraph,
+    body: WikiGlobalGraph,
     mount: "keep-alive",
   });
   registerEditorKind({
@@ -855,6 +810,7 @@ export function registerWorkbenchEditorKinds(): void {
     renderIcon: (editor) => <AcpSessionTabIcon sessionId={String(editor.params.sessionId ?? "")} />,
     body: AcpSessionEditorBody,
     mount: "keep-alive",
+    hideMode: "visibility",
   });
 
   pruneUnknownEditors();

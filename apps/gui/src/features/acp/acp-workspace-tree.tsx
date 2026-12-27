@@ -18,7 +18,7 @@ import type { AcpWorkspace, SessionSummary } from "./acp-types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpExternalOpenContextMenu } from "./acp-workspace-external";
 import { acpAgentStatus } from "./acp-transcript";
-import { useAcpState } from "./acp-store";
+import { useAcpSelector } from "./acp-store";
 
 export type AcpWorkspaceGroup = {
   workspace: AcpWorkspace;
@@ -43,8 +43,9 @@ export function AcpSessionRow(props: {
 }) {
   const { t } = useTranslation("acp");
   const { session } = props;
-  const acp = useAcpState();
-  const unread = session.archived ? undefined : acp.unreadCompletions[session.id];
+  const unread = useAcpSelector((snap) =>
+    session.archived ? undefined : snap.unreadCompletions[session.id],
+  );
   const archiveLabel = session.archived
     ? t("sidebar.unarchiveSession")
     : t("sidebar.archiveSession");
@@ -126,7 +127,7 @@ export function AcpSessionRow(props: {
               aria-label={archiveLabel}
               title={archiveLabel}
               data-acp-session-archive={session.id}
-              className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-transparent dark:hover:bg-transparent"
               onClick={() => props.onArchive?.(session)}
             >
               {session.archived ? (

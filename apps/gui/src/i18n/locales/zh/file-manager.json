@@ -4,6 +4,8 @@
   "protectedHint": "受保护路径:只读",
   "uploaded": "已上传 {{count}} 个文件",
   "unreadable": "无法打开",
+  "symlink": "软链接",
+  "unavailableSymlink": "软链接：目标不可访问或位于工作区外",
   "search": "搜索文件",
   "searchPlaceholder": "搜索文件",
   "clearSearch": "清除搜索",

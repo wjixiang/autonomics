@@ -35,6 +35,7 @@ Authentication:
 - List entries or exact-title lookup: `GET /api/v1/wiki/entries` (with optional `title=<Exact Title>`, `tags=...`, `limit`, `offset`).
 - Read full entry: `GET /api/v1/wiki/entries/{id}` (includes `mtime`, `title`, `tags`, `alias`, `content`).
 - Read cells & canvas edges: `GET /api/v1/wiki/entries/{id}/cells` (preferred for card-level inspection and editing).
+- Preview a saved canvas as PNG: `GET /api/v1/wiki/entries/{id}/canvas/preview`. Omit the crop for an overview, or append `?x=-100&y=0&region_width=800&region_height=500` in canvas pixels. Optional `width` and `height` control the PNG size (256–2048 each, default 1600×1000). Save the binary response and inspect it with an image viewer. The `X-Wiki-Preview` header includes bounds, scale and revision. The gateway needs Chromium on PATH or `AUTONOMICS_CHROMIUM` set to the executable. Interactive cells and drawings are static summaries.
 - Search standalone/shared cells: `GET /api/v1/wiki/cells?q=...`, inspect one with `GET /api/v1/wiki/cells/{cell_id}`.
 - Graph & backlinks: `GET /api/v1/wiki/entries/{id}/links`, `/mentions`, and `GET /api/v1/wiki/graph`.
 - Versions & recycle bin: `GET /api/v1/wiki/entries/{id}/versions`, `/versions/{version}`, and `GET /api/v1/wiki/recycle`.

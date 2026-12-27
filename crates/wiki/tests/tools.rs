@@ -484,7 +484,7 @@ async fn registrations_cover_all_tools() {
     let handle = Arc::new(start(storage));
     let read = wiki_read_registrations(handle.clone());
     let write = wiki_write_registrations(handle);
-    assert_eq!(read.len(), 11);
+    assert_eq!(read.len(), 12);
     assert_eq!(write.len(), 17);
     assert!(
         write
@@ -1005,7 +1005,12 @@ async fn cell_tools_preserve_structure_and_check_revisions_and_anchors() {
     let empty = &created["cell_ids"][3];
     let original = json_of(find("wiki_get").execute(json!({"id": id})).await.unwrap());
     let revision = &original["revision"];
-    assert_eq!(original["cells"].as_array().unwrap().len(), 4);
+    let cards = original["cells"].as_array().unwrap();
+    assert_eq!(cards.len(), 4);
+    assert!(cards.iter().all(|c| c["layout"]["x"].is_number()));
+    assert!(cards.windows(2).all(|pair| {
+        pair[0]["layout"]["y"].as_f64().unwrap() < pair[1]["layout"]["y"].as_f64().unwrap()
+    }));
     let selected = json_of(
         find("wiki_get")
             .execute(json!({
@@ -1483,4 +1488,82 @@ async fn canvas_tools_create_connect_edit_note_stow_and_layout() {
     assert_eq!(img["cell_body"]["entry_id"], entry_id);
     assert_eq!(img["cell_body"]["filename"], "basis.svg");
     assert_eq!(img["cell_body"]["attachment_id"], img["attachment_id"]);
+}
+
+#[tokio::test]
+async fn canvas_preview_rejects_invalid_viewport_before_launch() {
+    let (handle, create, _) = fixture().await;
+    create
+        .execute(json!({"title":"Preview","content":"Test"}))
+        .await
+        .unwrap();
+    let tool = wiki::tools::WikiPreviewCanvasTool { handle };
+    for args in [
+        json!({"title":"Preview","region":{"x":-10,"y":0,"width":0,"height":100}}),
+        json!({"title":"Preview","width":8000}),
+    ] {
+        assert!(matches!(
+            tool.execute(args).await,
+            Err(research_tools::tools::ToolError::ValidationFailed { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Chromium"]
+async fn canvas_preview_png_and_crop_are_read_only() {
+    use research_tools::ToolResultBlock;
+    let (handle, create, get) = fixture().await;
+    let created = json_of(
+        create.execute(json!({
+            "title": "Preview",
+            "cells": [
+                {"ref_id":"left", "kind":"md", "body":"# Test\n\n</script><script>document.title = 'oops'</script>",
+                 "layout":{"x":-400,"y":-150,"width":300}},
+                {"ref_id":"right", "kind":"note", "body":"Second card",
+                 "layout":{"x":400,"y":150,"width":300}},
+                {"kind":"md", "body":"Stored", "stored":true, "layout":{"x":9000,"y":0}}
+            ],
+            "edges": [{"from":"left","to":"right","label":"Example"}]
+        })).await.unwrap()
+    );
+    let tool = wiki::tools::WikiPreviewCanvasTool { handle };
+    let before = json_of(get.execute(json!({"id":created["id"]})).await.unwrap());
+    let region = json!({"x":-100,"y":-50,"width":300,"height":200});
+    for args in [
+        json!({"title":"Preview"}),
+        json!({"id":created["id"],"region":region,"width":600,"height":400}),
+    ] {
+        let out = tool.execute(args.clone()).await.unwrap();
+        let ToolResultContent::Blocks(blocks) = out.content else {
+            panic!()
+        };
+        let [
+            ToolResultBlock::Text { text },
+            ToolResultBlock::Image {
+                source: research_tools::ImageSource::Base64 { media_type, data },
+            },
+        ] = &blocks[..]
+        else {
+            panic!()
+        };
+        let info: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(info["cells"], 2);
+        assert_eq!(info["revision"], before["revision"]);
+        assert_eq!(media_type, "image/png");
+        assert!(data.starts_with("iVBORw0KGgo"));
+        if args["region"].is_object() {
+            assert_eq!(info["bounds"], region);
+            assert_eq!(info["scale"], 2);
+        } else {
+            let bounds = &info["bounds"];
+            assert!(bounds["x"].as_f64().unwrap() <= -400.0);
+            assert!(bounds["y"].as_f64().unwrap() <= -150.0);
+            assert!((1100.0..1500.0).contains(&bounds["width"].as_f64().unwrap()));
+        }
+    }
+    assert_eq!(
+        before,
+        json_of(get.execute(json!({"id":created["id"]})).await.unwrap())
+    );
 }

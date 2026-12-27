@@ -139,6 +139,7 @@ try {
     },
   ];
   let harnesses = [];
+  let defaultPermissionMode = 'ask';
   let sessions = [];
   const details = {};
   const calls = [];
@@ -180,6 +181,29 @@ try {
     }
     if (path === '/storage/agents') return route.fulfill({ json: [] });
     if (path === '/settings') return route.fulfill({ json: {} });
+    if (path === '/config/runtime.acp' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          namespace: 'runtime.acp',
+          restart_required: false,
+          values: { default_permission_mode: defaultPermissionMode },
+          sources: { default_permission_mode: { source: 'db' } },
+        },
+      });
+    }
+    if (path === '/config/runtime.acp' && method === 'PUT') {
+      const body = req.postDataJSON();
+      if (body.default_permission_mode) defaultPermissionMode = body.default_permission_mode;
+      calls.push({ method, path, body });
+      return route.fulfill({
+        json: {
+          namespace: 'runtime.acp',
+          restart_required: false,
+          applied: { default_permission_mode: defaultPermissionMode },
+          overridden: {},
+        },
+      });
+    }
     if (path === '/gateway/status') return route.fulfill({ json: { running: true } });
     if (path.startsWith('/bib/')) {
       return route.fulfill({
@@ -195,6 +219,7 @@ try {
       calls.push({ method, path });
       return route.fulfill({ json: registry });
     }
+    if (path === '/acp/skills/history') return route.fulfill({ json: [] });
     if (path === '/acp/harnesses' && method === 'GET') {
       return route.fulfill({ json: harnesses });
     }
@@ -218,7 +243,7 @@ try {
           env_remove: [],
           default_cwd: null,
           auth_method: null,
-          permission_mode: 'ask',
+          permission_mode: null,
           attach_mcp: true,
           enabled: true,
           created_at: now,
@@ -493,6 +518,20 @@ try {
   await acpBlock.getByRole('switch', { name: 'Google Antigravity', exact: true }).waitFor();
   assert.ok(calls.some((c) => c.path === '/acp/harnesses/discover'));
 
+  // Global default launch permission applies to inheriting harnesses immediately.
+  const globalPermCard = acpBlock.getByTestId('acp-default-permission');
+  await globalPermCard.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: 'Auto-allow all', exact: true }).click();
+  await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions · Global \(Auto-allow all\)/ }).waitFor();
+  assert.equal(
+    calls.find((c) => c.method === 'PUT' && c.path === '/config/runtime.acp')?.body?.default_permission_mode,
+    'auto_allow_all',
+  );
+  // Reset global default back to Ask every time.
+  await globalPermCard.getByRole('combobox', { name: 'Default launch permission' }).click();
+  await page.getByRole('option', { name: 'Ask every time', exact: true }).click();
+  await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions · Global \(Ask every time\)/ }).waitFor();
+
   await acpBlock.getByRole('button', { name: /Google Antigravity.*Default permissions/ }).click();
   await acpBlock.getByRole('combobox', { name: 'Default permission mode' }).click();
   await page.getByRole('option', { name: 'Auto-allow workspace', exact: true }).click();
@@ -562,6 +601,32 @@ try {
   assert.equal(await composer.getAttribute('data-composer-value'), 'Keep this draft through startup');
   assert.equal(calls.filter((call) => call.path === '/acp/sessions/sess-1/start').length, 1);
   assert.equal(calls.some((call) => call.path === '/acp/sessions/sess-1/prompt'), false);
+  // A pasted image belongs to the caret, even with a matching plain-text label.
+  await composer.fill('Inspect  here');
+  await composer.press('Home');
+  for (let i = 0; i < 8; i++) await composer.press('ArrowRight');
+  await composer.evaluate(el => {
+    const png = document.createElement('canvas').toDataURL().split(',')[1];
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], 'plot.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const imageChip = composer.locator('[data-composer-attachment="image"]');
+  await imageChip.waitFor();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Inspect [Image #1] here');
+  await composer.press('Backspace');
+  await imageChip.waitFor({ state: 'detached' });
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Inspect  here');
+  await composer.press('Control+z');
+  await imageChip.waitFor();
+  await imageChip.getByRole('button').click();
+  await page.getByRole('dialog', { name: 'plot.png' }).waitFor();
+  await page.keyboard.press('Escape');
+  await composer.press('Home');
+  await page.keyboard.insertText('[Image #1]');
+  await sessionView.getByRole('button', { name: 'Remove this attachment: plot.png' }).click();
+  await imageChip.waitFor({ state: 'detached' });
+  assert.equal(await composer.getAttribute('data-composer-value'), '[Image #1]Inspect  here');
   await composer.fill('');
 
   const stopProcess = sessionView.getByRole('button', { name: 'Stop process', exact: true });
@@ -607,7 +672,7 @@ try {
   }
 
   // Open the session's own collapsible navigation sidebar; the settings
-  // inspector moved to the right sidebar, docked by default on wide panes.
+  // inspector opens independently in the right sidebar.
   const navToggle = sessionView.getByRole('button', { name: 'Toggle side bar' });
   if ((await navToggle.getAttribute('aria-pressed')) !== 'true') await navToggle.click();
   const visibleSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').first();
@@ -619,13 +684,14 @@ try {
   );
   assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').count(), 0);
   assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="overview"]').count(), 0, 'session settings moved to the right sidebar');
+  const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
+  await settingsToggle.click();
   const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
   await settingsSidebar.getByRole('tab', { name: 'Session settings' }).click();
   await settingsSidebar.getByText('0 / 1 completed').waitFor();
   await settingsSidebar.getByText('Run differential expression script').waitFor();
   await settingsSidebar.getByText('Collapse thinking').waitFor();
   // The status-row toggle collapses and restores the settings sidebar.
-  const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
   await settingsToggle.click();
   await settingsSidebar.waitFor({ state: 'detached' });
   await settingsToggle.click();

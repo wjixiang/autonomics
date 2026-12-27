@@ -232,6 +232,31 @@ async fn browse_skill_files_within_the_selected_installation() {
             .unwrap()
             .contains("wait_turn")
     );
+    let browser_skill = read("autonomics-browser", None, "SKILL.md").await.unwrap();
+    assert!(
+        browser_skill.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("autonomics-browser")
+    );
+    let browser_commands = read("autonomics-browser", None, "references/commands.md")
+        .await
+        .unwrap();
+    assert!(
+        browser_commands.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("autonomics browser")
+    );
+    let browser_troubleshooting = read("autonomics-browser", None, "references/troubleshooting.md")
+        .await
+        .unwrap();
+    assert!(
+        browser_troubleshooting.json::<Value>().await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("browser_not_shared")
+    );
     std::os::unix::fs::symlink(source.path(), root.join("outside")).unwrap();
     std::os::unix::fs::symlink(source.path().join("SKILL.md"), root.join("link")).unwrap();
     for file in [

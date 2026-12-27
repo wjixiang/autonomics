@@ -42,22 +42,56 @@ type AnnotationTool = "underline" | "area" | "pointer" | "highlight" | "note";
 
 type FitMode = "width" | "page" | "custom";
 
+const MAX_BASE_CANVAS_PIXELS = 4_500_000;
+const MAX_FALLBACK_BASE_PIXELS = 2_000_000;
+const MAX_TILE_CANVAS_PIXELS = 4_500_000;
+const TILE_OVERSCAN_PX = 220;
+const BUTTON_ZOOM_DEBOUNCE_MS = 120;
+const WHEEL_ZOOM_DEBOUNCE_MS = 150;
+const SCROLL_REFRESH_DEBOUNCE_MS = 80;
+const MAX_CACHED_BASE_PAGES = 16;
+
 type PageInfo = {
   width: number;
   height: number;
+  baseViewport: PageViewport;
+};
+
+type TileState = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  zoom: number;
+  rotation: number;
+  outputScale: number;
 };
 
 type PageView = {
   wrapper: HTMLDivElement;
   canvas: HTMLCanvasElement;
+  tileCanvas: HTMLCanvasElement;
   text: HTMLDivElement;
   viewport: PageViewport | null;
   markup?: HTMLDivElement;
   task: RenderTask | null;
+  tileTask: RenderTask | null;
   textTask: TextLayer | null;
-  rendered: boolean;
+  textLayer: TextLayer | null;
+  hasBitmap: boolean;
+  renderedZoom: number;
+  renderedRotation: number;
+  renderedBaseScale: number;
+  baseDirty: boolean;
+  tile: TileState | null;
+  tileDirty: boolean;
+  textRendered: boolean;
+  textRotation: number;
+  textScaleZoom: number;
   rendering: boolean;
   generation: number;
+  tileGeneration: number;
+  renderPromise: Promise<void> | null;
 };
 
 type SelectionAnchor = {
@@ -162,6 +196,7 @@ export async function openPdfDocument(
 }
 
 export type StandalonePdfReaderHandle = PdfReaderHandle & {
+  dispose: () => void;
   getViewportState: () => PdfViewportState;
   reload: (bytes: Uint8Array, signal?: AbortSignal) => Promise<void>;
 };
@@ -179,6 +214,7 @@ export async function openStandalonePdf(
   );
   return {
     ...readerHandle(reader),
+    dispose: () => reader.destroy(false),
     getViewportState: () => reader.getViewportState(),
     reload: (nextBytes, reloadSignal) => reader.reload(nextBytes, reloadSignal),
   };
@@ -209,13 +245,33 @@ class ZoteroStylePdfReader {
   private rootResizeObserver: ResizeObserver | null = null;
   private lastPageAreaSize: { width: number; height: number } | null = null;
   private relayoutTimer: number | null = null;
+  private zoomRenderTimer: number | null = null;
+  private scrollRefreshTimer: number | null = null;
   private layoutGeneration = 0;
   private reloadGeneration = 0;
+  private lastLayoutZoom = 0;
+  private lastLayoutRotation = -1;
+  private renderQueueRunning = false;
+  private renderQueuePending = false;
+  private pageInfosPromise: Promise<void> | null = null;
   private restoringViewport = false;
   private lastViewport: PdfViewportState | null = null;
-  private wheelZoomFactor = 1;
-  private wheelZoomAnchor: { x: number; y: number } | null = null;
-  private wheelZoomRunning = false;
+  private wheelZoomRaf: number | null = null;
+  private interactiveZoomCommitTimer: number | null = null;
+  private interactiveZoom: {
+    baseZoom: number;
+    targetZoom: number;
+    tx: number;
+    ty: number;
+    scrollLeft: number;
+    scrollTop: number;
+    areaLeft: number;
+    areaTop: number;
+    areaWidth: number;
+    areaHeight: number;
+    viewportX: number;
+    viewportY: number;
+  } | null = null;
 
   private root: HTMLDivElement;
   private alertDialog: AlertDialog;
@@ -476,7 +532,7 @@ class ZoteroStylePdfReader {
     this.annotationInspector = new AnnotationInspector(this.root,
       (id, patch) => this.updateAnnotation(id, patch),
       id => this.deleteAnnotation(id),
-      () => { this.hideSelectionPopup(); window.getSelection()?.removeAllRanges(); },
+      () => { this.hideSelectionPopup(); this.clearOwnedSelection(); },
       this.workspace.onReference ? annotation => this.workspace.onReference?.({
         text: annotation.content, page: annotation.page, annotationId: annotation.id,
         description: annotation.comment,
@@ -562,7 +618,10 @@ class ZoteroStylePdfReader {
       if (reader.destroyed) return reader;
       await reader.load(fulltext.bytes);
       if (!isReaderSession(sessionToken) || reader.destroyed) throw new DOMException("Reader closed", "AbortError");
-      if (workspace.autoFocus !== false) reader.root.focus({preventScroll:true});
+      const shouldFocus = typeof workspace.autoFocus === "function"
+        ? workspace.autoFocus()
+        : workspace.autoFocus !== false;
+      if (shouldFocus) reader.root.focus({preventScroll:true});
       if (initialSearch) await reader.revealSearch(initialSearch);
       return reader;
     } catch (error) {
@@ -570,6 +629,15 @@ class ZoteroStylePdfReader {
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  private clearOwnedSelection() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const owned = (node: Node | null) => Boolean(node && this.root.contains(node));
+    if (owned(selection.anchorNode) || owned(selection.focusNode)) {
+      selection.removeAllRanges();
     }
   }
 
@@ -680,7 +748,7 @@ class ZoteroStylePdfReader {
     this.hideSelectionPopup();
     this.annotationInspector.close();
     this.citationController.hideImmediate();
-    window.getSelection()?.removeAllRanges();
+    this.clearOwnedSelection();
     try {
       if (enabled) {
         this.readingLoading = true;
@@ -931,7 +999,7 @@ class ZoteroStylePdfReader {
 
     action("tool-clear", () => {
       this.setAnnotationTool("pointer");
-      window.getSelection()?.removeAllRanges();
+      this.clearOwnedSelection();
       this.hideSelectionPopup();
     });
     action("open-search", () => {
@@ -1034,9 +1102,10 @@ class ZoteroStylePdfReader {
     });
 
     this.pageArea.addEventListener("scroll", () => {
-      if (this.restoringViewport) return;
+      if (this.restoringViewport || this.interactiveZoom) return;
       this.updateCurrentFromScroll();
       this.emitViewportChange();
+      this.scheduleScrollRefresh();
       if (this.chromeVisible && Date.now() >= this.programmaticScrollUntil) this.setChromeVisible(false);
     });
     this.readingArea.addEventListener("scroll", () => {
@@ -1074,7 +1143,10 @@ class ZoteroStylePdfReader {
       this.chromePointers.delete(event.pointerId);
       this.chromeTapStart = null;
     });
-    this.pageArea.addEventListener("pointerdown", event => this.placeNote(event));
+    this.pageArea.addEventListener("pointerdown", event => {
+      if (this.interactiveZoom) this.commitInteractiveZoom();
+      this.placeNote(event);
+    });
     this.pageArea.addEventListener("mouseup", event => {
       if (event.button === 0 && this.annotationTool !== "note") window.setTimeout(() => this.finishTextSelection(), 0);
     });
@@ -1149,7 +1221,11 @@ class ZoteroStylePdfReader {
   };
 
   private readonly handleWheelZoom = (event: WheelEvent) => {
-    if (!event.ctrlKey || event.deltaY === 0) return;
+    if (!event.ctrlKey) {
+      if (this.interactiveZoom) this.commitInteractiveZoom();
+      return;
+    }
+    if (event.deltaY === 0) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -1159,56 +1235,144 @@ class ZoteroStylePdfReader {
       return;
     }
 
-    const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-    this.wheelZoomFactor = Math.min(Math.max(this.wheelZoomFactor * factor, 0.2 / this.zoom), 6 / this.zoom);
-    const areaRect = this.pageArea.getBoundingClientRect();
-    const localX = event.clientX - areaRect.left;
-    const localY = event.clientY - areaRect.top;
-    const overPageArea = localX >= 0 && localY >= 0
-      && localX <= areaRect.width
-      && localY <= areaRect.height;
-    this.wheelZoomAnchor = overPageArea ? { x: localX, y: localY } : null;
+    if (!this.document || this.pageInfos.size < this.pageCount) return;
 
-    if (!this.wheelZoomRunning) void this.applyWheelZoom();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.pageArea.clientHeight : 1);
+    const factor = Math.abs(delta) >= 50
+      ? (delta < 0 ? 1.1 : 1 / 1.1)
+      : Math.exp(-delta * 0.002);
+
+    let state = this.interactiveZoom;
+    if (!state) {
+      const areaRect = this.pageArea.getBoundingClientRect();
+      const localX = event.clientX - areaRect.left;
+      const localY = event.clientY - areaRect.top;
+      const overPageArea = localX >= 0 && localY >= 0
+        && localX <= areaRect.width
+        && localY <= areaRect.height;
+      state = {
+        baseZoom: this.zoom,
+        targetZoom: this.zoom,
+        tx: 0,
+        ty: 0,
+        scrollLeft: this.pageArea.scrollLeft,
+        scrollTop: this.pageArea.scrollTop,
+        areaLeft: areaRect.left,
+        areaTop: areaRect.top,
+        areaWidth: areaRect.width,
+        areaHeight: areaRect.height,
+        viewportX: overPageArea ? localX : areaRect.width / 2,
+        viewportY: overPageArea ? localY : areaRect.height / 2,
+      };
+      this.interactiveZoom = state;
+      this.hideSelectionPopup();
+      this.citationController.hideImmediate();
+      if (this.zoomRenderTimer !== null) {
+        window.clearTimeout(this.zoomRenderTimer);
+        this.zoomRenderTimer = null;
+      }
+      for (const view of this.pageViews.values()) {
+        this.cancelCanvasTasks(view);
+      }
+      this.pages.style.transformOrigin = "0 0";
+      this.pages.style.willChange = "transform";
+    }
+
+    const localX = event.clientX - state.areaLeft;
+    const localY = event.clientY - state.areaTop;
+    const overPageArea = localX >= 0 && localY >= 0
+      && localX <= state.areaWidth
+      && localY <= state.areaHeight;
+    const viewportX = overPageArea ? localX : state.areaWidth / 2;
+    const viewportY = overPageArea ? localY : state.areaHeight / 2;
+
+    const oldScale = state.targetZoom / state.baseZoom;
+    const nextZoom = Math.min(Math.max(state.targetZoom * factor, 0.2), 6);
+    const newScale = nextZoom / state.baseZoom;
+    const docX = (state.scrollLeft + viewportX - state.tx) / oldScale;
+    const docY = (state.scrollTop + viewportY - state.ty) / oldScale;
+    state.tx = state.scrollLeft + viewportX - docX * newScale;
+    state.ty = state.scrollTop + viewportY - docY * newScale;
+    state.targetZoom = nextZoom;
+    state.viewportX = viewportX;
+    state.viewportY = viewportY;
+
+    if (this.wheelZoomRaf === null) {
+      this.wheelZoomRaf = window.requestAnimationFrame(() => {
+        this.wheelZoomRaf = null;
+        this.paintInteractiveZoom();
+      });
+    }
+
+    if (this.interactiveZoomCommitTimer !== null) {
+      window.clearTimeout(this.interactiveZoomCommitTimer);
+    }
+    this.interactiveZoomCommitTimer = window.setTimeout(() => {
+      this.interactiveZoomCommitTimer = null;
+      this.commitInteractiveZoom();
+    }, WHEEL_ZOOM_DEBOUNCE_MS);
   };
 
-  private async applyWheelZoom() {
-    if (this.wheelZoomRunning) return;
-    this.wheelZoomRunning = true;
+  private paintInteractiveZoom() {
+    const state = this.interactiveZoom;
+    if (this.destroyed || !state) return;
+    const scale = state.targetZoom / state.baseZoom;
+    this.pages.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0) scale(${scale})`;
+    this.zoomLabel.textContent = `${Math.round(state.targetZoom * 100)}%`;
+  }
 
-    try {
-      while (this.wheelZoomFactor !== 1 && !this.destroyed) {
-        const factor = this.wheelZoomFactor;
-        const anchor = this.wheelZoomAnchor;
-        this.wheelZoomFactor = 1;
-
-        const oldScrollWidth = Math.max(1, this.pageArea.scrollWidth);
-        const oldScrollHeight = Math.max(1, this.pageArea.scrollHeight);
-        const oldRatioX = this.pageArea.scrollLeft / oldScrollWidth;
-        const oldRatioY = this.pageArea.scrollTop / oldScrollHeight;
-        const pointer = anchor ?? {
-          x: this.pageArea.clientWidth / 2,
-          y: this.pageArea.clientHeight / 2,
-        };
-
-        await this.setZoom(this.zoom * factor);
-        if (this.destroyed) return;
-
-        const newScrollWidth = Math.max(1, this.pageArea.scrollWidth);
-        const newScrollHeight = Math.max(1, this.pageArea.scrollHeight);
-        const focusRatioX = anchor
-          ? (oldRatioX * oldScrollWidth + pointer.x) / oldScrollWidth
-          : oldRatioX;
-        const focusRatioY = anchor
-          ? (oldRatioY * oldScrollHeight + pointer.y) / oldScrollHeight
-          : oldRatioY;
-        this.pageArea.scrollLeft = focusRatioX * newScrollWidth - pointer.x;
-        this.pageArea.scrollTop = focusRatioY * newScrollHeight - pointer.y;
-        this.emitViewportChange();
-      }
-    } finally {
-      this.wheelZoomRunning = false;
+  private clearInteractiveZoomPreview() {
+    if (this.interactiveZoomCommitTimer !== null) {
+      window.clearTimeout(this.interactiveZoomCommitTimer);
+      this.interactiveZoomCommitTimer = null;
     }
+    if (this.wheelZoomRaf !== null) {
+      window.cancelAnimationFrame(this.wheelZoomRaf);
+      this.wheelZoomRaf = null;
+    }
+    this.interactiveZoom = null;
+    this.pages.style.transform = "";
+    this.pages.style.transformOrigin = "";
+    this.pages.style.willChange = "";
+  }
+
+  private commitInteractiveZoom() {
+    const state = this.interactiveZoom;
+    if (this.destroyed || !state) return;
+    // Apply final pending preview transform before measuring visual anchor.
+    this.paintInteractiveZoom();
+
+    const areaRect = this.pageArea.getBoundingClientRect();
+    const clientX = areaRect.left + state.viewportX;
+    const clientY = areaRect.top + state.viewportY;
+    let anchor: { page: number; u: number; v: number; clientX: number; clientY: number } | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const [page, view] of this.pageViews) {
+      const rect = view.wrapper.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const dx = clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0;
+      const dy = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0;
+      const dist = dx + dy;
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        anchor = {
+          page,
+          u: (clientX - rect.left) / rect.width,
+          v: (clientY - rect.top) / rect.height,
+          clientX,
+          clientY,
+        };
+        if (dist === 0) break;
+      }
+    }
+
+    const targetZoom = state.targetZoom;
+    this.clearInteractiveZoomPreview();
+    this.fitMode = "custom";
+    this.updateFitButtons();
+    this.zoom = targetZoom;
+    this.zoomLabel.textContent = `${Math.round(this.zoom * 100)}%`;
+    void this.relayout(undefined, { debounceMs: 0, pageAnchor: anchor ?? undefined });
   }
 
   private metadataRow(label: string, value?: string | number | null) {
@@ -1311,8 +1475,15 @@ class ZoteroStylePdfReader {
     void previousTask?.destroy().catch(() => undefined);
 
     this.restoringViewport = true;
+    this.clearScheduledTimers();
+    this.lastLayoutZoom = 0;
+    this.lastLayoutRotation = -1;
+    this.pageInfosPromise = null;
     for (const view of this.pageViews.values()) {
-      this.cancelRender(view);
+      this.cancelAllTasks(view);
+      this.clearTile(view);
+      view.canvas.width = 0;
+      view.canvas.height = 0;
       view.text.replaceChildren();
     }
     this.pageObserver?.disconnect();
@@ -1376,20 +1547,30 @@ class ZoteroStylePdfReader {
     this.restoringViewport = Boolean(initialViewport);
 
     this.pageObserver = new IntersectionObserver((entries) => {
-      if (this.restoringViewport) return;
+      // Offscreen pages can stay unrendered indefinitely. Avoid animating
+      // every placeholder in a long document while the reader is idle.
+      let anyIntersecting = false;
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        void this.renderPage(Number((entry.target as HTMLElement).dataset.page));
+        entry.target.toggleAttribute("data-near-viewport", entry.isIntersecting);
+        if (entry.isIntersecting) anyIntersecting = true;
+      }
+      if (this.restoringViewport) return;
+      if (anyIntersecting && this.zoomRenderTimer === null) {
+        this.requestRenderQueue();
       }
       this.updateCurrentFromScroll();
     }, { root: this.pageArea, rootMargin: "600px 300px" });
     this.lastPageAreaSize = { width: this.pageArea.clientWidth, height: this.pageArea.clientHeight };
     this.resizeObserver = new ResizeObserver(() => {
-      if (this.destroyed || this.readingEnabled || this.fitMode === "custom") return;
+      if (this.destroyed || this.readingEnabled) return;
       const width = this.pageArea.clientWidth;
       const height = this.pageArea.clientHeight;
       if (this.lastPageAreaSize && this.lastPageAreaSize.width === width && this.lastPageAreaSize.height === height) return;
       this.lastPageAreaSize = { width, height };
+      if (this.fitMode === "custom") {
+        this.scheduleScrollRefresh();
+        return;
+      }
       if (this.relayoutTimer !== null) window.clearTimeout(this.relayoutTimer);
       this.relayoutTimer = window.setTimeout(() => {
         this.relayoutTimer = null;
@@ -1415,14 +1596,43 @@ class ZoteroStylePdfReader {
     this.pages.replaceChildren();
     for (let page = 1; page <= this.pageCount; page += 1) {
       const wrapper = document.createElement("div");
-      wrapper.className = "reader-page-wrapper";
+      wrapper.className = "reader-page-wrapper rendering";
       wrapper.dataset.page = String(page);
       const canvas = document.createElement("canvas");
+      canvas.className = "reader-page-canvas";
+      const tileCanvas = document.createElement("canvas");
+      tileCanvas.className = "reader-page-tile";
+      tileCanvas.hidden = true;
+      tileCanvas.setAttribute("aria-hidden", "true");
       const text = document.createElement("div");
       text.className = "reader-text-layer";
-      wrapper.append(canvas, text);
+      wrapper.append(canvas, tileCanvas, text);
       this.pages.append(wrapper);
-      this.pageViews.set(page, { wrapper, canvas, text, viewport: null, task: null, textTask: null, rendered: false, rendering: false, generation: 0 });
+      this.pageViews.set(page, {
+        wrapper,
+        canvas,
+        tileCanvas,
+        text,
+        viewport: null,
+        task: null,
+        tileTask: null,
+        textTask: null,
+        textLayer: null,
+        hasBitmap: false,
+        renderedZoom: 0,
+        renderedRotation: -1,
+        renderedBaseScale: 0,
+        baseDirty: true,
+        tile: null,
+        tileDirty: false,
+        textRendered: false,
+        textRotation: -1,
+        textScaleZoom: 0,
+        rendering: false,
+        generation: 0,
+        tileGeneration: 0,
+        renderPromise: null,
+      });
       this.pageObserver?.observe(wrapper);
     }
   }
@@ -2009,7 +2219,7 @@ class ZoteroStylePdfReader {
       }
       // Do not clear a newer selection made while this write was in flight.
       if (this.anchor === anchor) {
-        this.hideSelectionPopup(); window.getSelection()?.removeAllRanges();
+        this.hideSelectionPopup(); this.clearOwnedSelection();
       }
       if (!this.destroyed) toast.success(i18next.t("reader:toasts.highlightSaved"));
     } finally {
@@ -2056,7 +2266,7 @@ class ZoteroStylePdfReader {
     }
     this.setAnnotationTool("pointer");
     this.hideSelectionPopup();
-    window.getSelection()?.removeAllRanges();
+    this.clearOwnedSelection();
     this.noteComposer.open(point ?? target, async content => {
       const annotation = await this.saveAnnotation({ content, kind: "comment", page: target.page, rects: target.rects, color: defaultAnnotationColor() });
       if (!annotation) return false;
@@ -2179,7 +2389,11 @@ class ZoteroStylePdfReader {
       window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
     }
     this.emitViewportChange();
-    window.setTimeout(() => void this.refit(), 170);
+    window.setTimeout(() => {
+      if (this.destroyed || this.readingEnabled) return;
+      if (this.fitMode !== "custom") void this.refit();
+      else this.scheduleScrollRefresh();
+    }, 170);
   }
 
   // Mobile immersive mode: the chrome (top toolbar + bottom control bar) is
@@ -2282,16 +2496,39 @@ class ZoteroStylePdfReader {
     if (force || current !== this.currentPage) this.setCurrentPage(current, true, force);
   }
 
-  private async setZoom(zoom: number) {
+  private async setZoom(
+    zoom: number,
+    options: { anchor?: { x: number; y: number } | null; debounceMs?: number } = {},
+  ) {
     if (this.readingEnabled) {
       this.changeReadingAppearance({ fontSize: this.readingAppearance.fontSize + (zoom > this.zoom ? 1 : -1) });
       return;
     }
+    if (this.interactiveZoom) {
+      this.commitInteractiveZoom();
+    }
+    const oldScrollWidth = Math.max(1, this.pageArea.scrollWidth);
+    const oldScrollHeight = Math.max(1, this.pageArea.scrollHeight);
+    const oldScrollLeft = this.pageArea.scrollLeft;
+    const oldScrollTop = this.pageArea.scrollTop;
+    const pointer = options.anchor ?? {
+      x: this.pageArea.clientWidth / 2,
+      y: this.pageArea.clientHeight / 2,
+    };
+    const preserveScroll = this.lastLayoutZoom > 0 ? {
+      focusRatioX: (oldScrollLeft + pointer.x) / oldScrollWidth,
+      focusRatioY: (oldScrollTop + pointer.y) / oldScrollHeight,
+      pointer,
+    } : undefined;
+
     this.fitMode = "custom";
     this.updateFitButtons();
     this.zoom = Math.min(Math.max(zoom, 0.2), 6);
     this.zoomLabel.textContent = `${Math.round(this.zoom * 100)}%`;
-    await this.relayout();
+    await this.relayout(undefined, {
+      debounceMs: options.debounceMs ?? BUTTON_ZOOM_DEBOUNCE_MS,
+      preserveScroll,
+    });
   }
 
   private updateFitButtons() {
@@ -2301,58 +2538,224 @@ class ZoteroStylePdfReader {
     }
   }
 
+  private async ensurePageInfos(): Promise<boolean> {
+    if (!this.document || this.destroyed) return false;
+    if (this.pageCount > 0 && this.pageInfos.size === this.pageCount) return true;
+    if (!this.pageInfosPromise) {
+      const pdfDocument = this.document;
+      const total = this.pageCount;
+      this.pageInfosPromise = (async () => {
+        const batchSize = 16;
+        for (let start = 1; start <= total; start += batchSize) {
+          if (this.destroyed || this.document !== pdfDocument) return;
+          const end = Math.min(total, start + batchSize - 1);
+          const batch = await Promise.all(
+            Array.from({ length: end - start + 1 }, async (_, offset) => {
+              const page = start + offset;
+              const proxy = await pdfDocument.getPage(page);
+              const baseViewport = proxy.getViewport({ scale: 1, rotation: proxy.rotate });
+              return [page, baseViewport] as const;
+            }),
+          );
+          if (this.destroyed || this.document !== pdfDocument) return;
+          for (const [page, baseViewport] of batch) {
+            this.pageInfos.set(page, {
+              width: baseViewport.width,
+              height: baseViewport.height,
+              baseViewport,
+            });
+          }
+        }
+      })().finally(() => {
+        if (this.document === pdfDocument) this.pageInfosPromise = null;
+      });
+    }
+    await this.pageInfosPromise;
+    return !this.destroyed && this.pageInfos.size === this.pageCount;
+  }
+
   private async refit(restoreViewport?: PdfViewportState) {
     this.updateFitButtons();
     if (!this.document || this.destroyed || this.readingEnabled) return;
+    if (this.interactiveZoom) this.clearInteractiveZoomPreview();
+    if (!(await this.ensurePageInfos())) return;
     if (this.fitMode !== "custom") {
-      const proxy = await this.document.getPage(1);
-      const base = proxy.getViewport({ scale: 1, rotation: (proxy.rotate + this.rotation) % 360 });
-      const pagesStyle = getComputedStyle(this.pages);
-      const horizontalPadding = parseFloat(pagesStyle.paddingLeft) + parseFloat(pagesStyle.paddingRight);
-      const availableWidth = Math.max(1, this.pageArea.clientWidth - horizontalPadding);
-      const availableHeight = Math.max(180, this.pageArea.clientHeight - 72);
-      this.zoom = this.fitMode === "page"
-        ? Math.min(availableWidth / base.width, availableHeight / base.height)
-        : availableWidth / base.width;
+      const firstInfo = this.pageInfos.get(1);
+      if (firstInfo) {
+        const base = firstInfo.baseViewport.clone({
+          scale: 1,
+          rotation: (firstInfo.baseViewport.rotation + this.rotation) % 360,
+        });
+        const pagesStyle = getComputedStyle(this.pages);
+        const horizontalPadding = parseFloat(pagesStyle.paddingLeft) + parseFloat(pagesStyle.paddingRight);
+        const availableWidth = Math.max(1, this.pageArea.clientWidth - horizontalPadding);
+        const availableHeight = Math.max(180, this.pageArea.clientHeight - 72);
+        this.zoom = this.fitMode === "page"
+          ? Math.min(availableWidth / base.width, availableHeight / base.height)
+          : availableWidth / base.width;
+      }
     }
     this.zoomLabel.textContent = `${Math.round(this.zoom * 100)}%`;
-    await this.relayout(restoreViewport);
+    if (
+      !restoreViewport
+      && this.lastLayoutRotation === this.rotation
+      && Math.abs(this.lastLayoutZoom - this.zoom) < 1e-4
+    ) {
+      this.scheduleScrollRefresh();
+      return;
+    }
+    await this.relayout(restoreViewport, { debounceMs: 0 });
   }
 
-  private async relayout(restoreViewport?: PdfViewportState) {
+  private pageHasNoteIndicators(page: number): boolean {
+    for (const annotation of this.annotations) {
+      if (Number(annotation.page) === page && annotation.kind === "highlight" && annotation.comment) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private syncTextLayerScale(view: PageView) {
+    if (!view.textRendered || view.textRotation !== this.rotation || !view.viewport) return;
+    if (view.textScaleZoom !== this.zoom) {
+      view.text.style.setProperty("--total-scale-factor", String(view.viewport.scale * view.viewport.userUnit));
+      view.textLayer?.update({ viewport: view.viewport });
+      view.textScaleZoom = this.zoom;
+    }
+    if (view.text.hidden) view.text.hidden = false;
+  }
+
+  private baseOutputScaleFor(viewport: PageViewport, maxPixels = MAX_BASE_CANVAS_PIXELS): { scale: number; capped: boolean } {
+    const desired = Math.min(window.devicePixelRatio || 1, 2);
+    const fullPixels = viewport.width * viewport.height * desired * desired;
+    if (fullPixels <= maxPixels) {
+      return { scale: desired, capped: false };
+    }
+    return {
+      scale: desired * Math.sqrt(maxPixels / fullPixels),
+      capped: true,
+    };
+  }
+
+  private async relayout(
+    restoreViewport?: PdfViewportState,
+    options: {
+      debounceMs?: number;
+      preserveScroll?: { focusRatioX: number; focusRatioY: number; pointer: { x: number; y: number } };
+      pageAnchor?: { page: number; u: number; v: number; clientX: number; clientY: number };
+    } = {},
+  ) {
     if (!this.document || this.destroyed) return;
     const layoutGeneration = ++this.layoutGeneration;
-    this.textSelection.clear();
-    this.citationController.clearPages();
+    if (this.pageInfos.size < this.pageCount) {
+      this.setStatus(i18next.t("reader:status.rendering"));
+      if (!(await this.ensurePageInfos()) || layoutGeneration !== this.layoutGeneration) return;
+    }
+
+    const rotationChanged = this.lastLayoutRotation !== this.rotation;
+    const oldZoom = this.lastLayoutZoom;
+    this.lastLayoutRotation = this.rotation;
+    this.lastLayoutZoom = this.zoom;
+
     this.hideSelectionPopup();
-    window.getSelection()?.removeAllRanges();
-    this.setStatus(i18next.t("reader:status.rendering"));
-    for (let page = 1; page <= this.pageCount; page += 1) {
-      const proxy = await this.document.getPage(page);
-      if (this.destroyed || layoutGeneration !== this.layoutGeneration) return;
-      const base = proxy.getViewport({ scale: 1, rotation: (proxy.rotate + this.rotation) % 360 });
-      this.pageInfos.set(page, { width: base.width, height: base.height });
+    if (rotationChanged) {
+      this.textSelection.clear();
+      this.citationController.clearPages();
+      this.clearOwnedSelection();
+    } else if (oldZoom > 0 && oldZoom !== this.zoom) {
+      this.citationController.rescalePages(this.zoom / oldZoom);
     }
 
     for (const [page, view] of this.pageViews) {
       const info = this.pageInfos.get(page);
       if (!info) continue;
-      const width = info.width * this.zoom;
-      const height = info.height * this.zoom;
-      view.wrapper.style.width = `${width}px`;
-      view.wrapper.style.height = `${height}px`;
-      view.canvas.style.width = `${width}px`;
-      view.canvas.style.height = `${height}px`;
-      view.text.style.width = `${width}px`;
-      view.text.style.height = `${height}px`;
-      this.cancelRender(view);
-      view.viewport = null;
-      if (view.markup) view.markup.hidden = true;
-      view.wrapper.querySelectorAll(".reader-annotation,.reader-highlight-note-indicator").forEach((node) => node.remove());
-      view.text.replaceChildren();
-      view.canvas.width = 0;
-      view.canvas.height = 0;
-      view.wrapper.classList.add("rendering");
+      const viewport = info.baseViewport.clone({
+        scale: this.zoom,
+        rotation: (info.baseViewport.rotation + this.rotation) % 360,
+      });
+      view.viewport = viewport;
+      view.wrapper.style.width = `${viewport.width}px`;
+      view.wrapper.style.height = `${viewport.height}px`;
+      view.canvas.style.width = `${viewport.width}px`;
+      view.canvas.style.height = `${viewport.height}px`;
+
+      const { scale: targetBaseScale, capped } = this.baseOutputScaleFor(viewport);
+      if (rotationChanged) {
+        this.cancelAllTasks(view);
+        this.clearTile(view);
+        view.canvas.width = 0;
+        view.canvas.height = 0;
+        view.hasBitmap = false;
+        view.renderedZoom = 0;
+        view.renderedRotation = -1;
+        view.renderedBaseScale = 0;
+        delete view.wrapper.dataset.hasBitmap;
+        view.text.replaceChildren();
+        view.text.hidden = false;
+        view.textRendered = false;
+        view.textLayer = null;
+        view.textRotation = -1;
+        view.textScaleZoom = 0;
+        view.text.style.width = `${viewport.width}px`;
+        view.text.style.height = `${viewport.height}px`;
+        view.baseDirty = true;
+        view.tileDirty = capped;
+        if (view.markup) this.renderPageMarkup(page);
+        if (this.annotations.some(annotation => Number(annotation.page) === page)) {
+          this.renderPageAnnotations(page, view);
+        }
+      } else {
+        this.cancelCanvasTasks(view);
+        if (view.textRendered && view.textRotation === this.rotation) {
+          if (Math.abs(page - this.currentPage) <= 2) {
+            this.syncTextLayerScale(view);
+          } else if (view.textScaleZoom !== this.zoom) {
+            // Defer style recalc on far off-screen pages and keep them from
+            // overflowing the resized wrapper until scrolled near the viewport.
+            view.text.hidden = true;
+          }
+        } else if (!view.textTask) {
+          view.text.style.width = `${viewport.width}px`;
+          view.text.style.height = `${viewport.height}px`;
+        }
+        if (view.markup) {
+          const sideways = this.rotation % 180 !== 0;
+          view.markup.style.width = `${sideways ? viewport.height : viewport.width}px`;
+          view.markup.style.height = `${sideways ? viewport.width : viewport.height}px`;
+        }
+        if (this.pageHasNoteIndicators(page)) {
+          this.renderPageAnnotations(page, view);
+        }
+        if (view.tile && !view.tileCanvas.hidden && view.tile.rotation === this.rotation) {
+          const ratio = this.zoom / view.tile.zoom;
+          view.tileCanvas.style.left = `${view.tile.left * ratio}px`;
+          view.tileCanvas.style.top = `${view.tile.top * ratio}px`;
+          view.tileCanvas.style.width = `${view.tile.width * ratio}px`;
+          view.tileCanvas.style.height = `${view.tile.height * ratio}px`;
+        } else {
+          this.clearTile(view);
+        }
+        if (capped && view.hasBitmap && view.renderedRotation === this.rotation) {
+          // Keep the existing base bitmap as a fast pan backing store and let
+          // the high-DPI viewport tile provide crisp pixels in a single pass.
+          view.baseDirty = false;
+          view.tileDirty = true;
+        } else {
+          const targetW = Math.max(1, Math.floor(viewport.width * targetBaseScale));
+          const targetH = Math.max(1, Math.floor(viewport.height * targetBaseScale));
+          view.baseDirty = !view.hasBitmap
+            || view.renderedRotation !== this.rotation
+            || view.canvas.width < targetW * 0.98
+            || view.canvas.width > targetW * 1.8
+            || view.canvas.height < targetH * 0.98
+            || view.canvas.height > targetH * 1.8;
+          view.tileDirty = capped;
+          if (!view.baseDirty && !capped) {
+            this.clearTile(view);
+          }
+        }
+      }
     }
 
     if (restoreViewport) {
@@ -2361,31 +2764,269 @@ class ZoteroStylePdfReader {
       this.programmaticScrollUntil = Date.now() + 600;
       this.pageArea.scrollTop = Math.min(Math.max(0, restoreViewport.scrollTop), maxTop);
       this.pageArea.scrollLeft = Math.min(Math.max(0, restoreViewport.scrollLeft), maxLeft);
+    } else if (options.pageAnchor) {
+      const { page, u, v, clientX, clientY } = options.pageAnchor;
+      const anchorView = this.pageViews.get(page);
+      if (anchorView) {
+        const afterRect = anchorView.wrapper.getBoundingClientRect();
+        this.pageArea.scrollLeft += afterRect.left + u * afterRect.width - clientX;
+        this.pageArea.scrollTop += afterRect.top + v * afterRect.height - clientY;
+      }
+    } else if (options.preserveScroll) {
+      const { focusRatioX, focusRatioY, pointer } = options.preserveScroll;
+      const newScrollWidth = Math.max(1, this.pageArea.scrollWidth);
+      const newScrollHeight = Math.max(1, this.pageArea.scrollHeight);
+      this.pageArea.scrollLeft = focusRatioX * newScrollWidth - pointer.x;
+      this.pageArea.scrollTop = focusRatioY * newScrollHeight - pointer.y;
     }
+
+    // Update TextLayer CSS scale only for visible/nearby pages so far-away
+    // pages don't trigger style recalculation on thousands of off-screen spans.
+    const area = this.pageArea.getBoundingClientRect();
+    for (const view of this.pageViews.values()) {
+      const rect = view.wrapper.getBoundingClientRect();
+      const visible = rect.bottom > area.top && rect.top < area.bottom
+        && rect.right > area.left && rect.left < area.right;
+      if (rect.bottom >= area.top - 1000 && rect.top <= area.bottom + 1000) {
+        this.syncTextLayerScale(view);
+      }
+      this.syncWrapperRenderingClass(view, visible);
+    }
+
     this.restoringViewport = false;
     this.updateCurrentFromScroll(Boolean(restoreViewport));
     this.emitViewportChange();
-    this.renderVisiblePages();
-  }
 
-  private renderVisiblePages() {
-    if (this.readingEnabled) return;
-    const area = this.pageArea.getBoundingClientRect();
-    for (const [page, view] of this.pageViews) {
-      const rect = view.wrapper.getBoundingClientRect();
-      const visible = rect.bottom >= area.top - 800 && rect.top <= area.bottom + 800;
-      if (visible) void this.renderPage(page);
+    const debounceMs = options.debounceMs ?? 0;
+    if (debounceMs > 0) {
+      this.scheduleZoomRender(debounceMs);
+    } else {
+      if (this.zoomRenderTimer !== null) {
+        window.clearTimeout(this.zoomRenderTimer);
+        this.zoomRenderTimer = null;
+      }
+      this.requestRenderQueue();
     }
   }
 
-  private cancelRender(view: PageView) {
+  private clearScheduledTimers() {
+    this.clearInteractiveZoomPreview();
+    if (this.zoomRenderTimer !== null) {
+      window.clearTimeout(this.zoomRenderTimer);
+      this.zoomRenderTimer = null;
+    }
+    if (this.scrollRefreshTimer !== null) {
+      window.clearTimeout(this.scrollRefreshTimer);
+      this.scrollRefreshTimer = null;
+    }
+  }
+
+  private scheduleZoomRender(delayMs: number) {
+    if (this.zoomRenderTimer !== null) window.clearTimeout(this.zoomRenderTimer);
+    this.zoomRenderTimer = window.setTimeout(() => {
+      this.zoomRenderTimer = null;
+      if (!this.destroyed && !this.readingEnabled) {
+        this.requestRenderQueue();
+      }
+    }, delayMs);
+  }
+
+  private scheduleScrollRefresh() {
+    if (this.destroyed || this.readingEnabled) return;
+    if (this.scrollRefreshTimer !== null) window.clearTimeout(this.scrollRefreshTimer);
+    this.scrollRefreshTimer = window.setTimeout(() => {
+      this.scrollRefreshTimer = null;
+      if (this.destroyed || this.readingEnabled || this.interactiveZoom) return;
+      this.evictOffscreenTiles();
+      const area = this.pageArea.getBoundingClientRect();
+      for (const view of this.pageViews.values()) {
+        if (!view.viewport) continue;
+        const rect = view.wrapper.getBoundingClientRect();
+        if (rect.bottom >= area.top - 1000 && rect.top <= area.bottom + 1000) {
+          this.syncTextLayerScale(view);
+        }
+        const visible = rect.bottom > area.top && rect.top < area.bottom
+          && rect.right > area.left && rect.left < area.right;
+        if (!visible) continue;
+        if (this.baseOutputScaleFor(view.viewport).capped && !this.tileCoversVisibleRect(view)) {
+          view.tileDirty = true;
+          this.syncWrapperRenderingClass(view, true);
+        }
+      }
+      if (this.zoomRenderTimer === null) {
+        this.requestRenderQueue();
+      }
+    }, SCROLL_REFRESH_DEBOUNCE_MS);
+  }
+
+  private isPageNearViewport(view: PageView, marginPx: number): boolean {
+    const area = this.pageArea.getBoundingClientRect();
+    const rect = view.wrapper.getBoundingClientRect();
+    return rect.bottom >= area.top - marginPx
+      && rect.top <= area.bottom + marginPx
+      && rect.right >= area.left - marginPx
+      && rect.left <= area.right + marginPx;
+  }
+
+  private syncWrapperRenderingClass(view: PageView, inViewport?: boolean) {
+    const visible = inViewport ?? this.isPageNearViewport(view, 0);
+    const needsWork = !view.hasBitmap
+      || !view.textRendered
+      || (visible && (view.baseDirty || view.tileDirty));
+    view.wrapper.classList.toggle("rendering", needsWork);
+  }
+
+  private clearTile(view: PageView) {
+    view.tileGeneration += 1;
+    view.tileTask?.cancel();
+    view.tileTask = null;
+    view.tile = null;
+    view.tileCanvas.hidden = true;
+    view.tileCanvas.width = 0;
+    view.tileCanvas.height = 0;
+  }
+
+  private cancelCanvasTasks(view: PageView) {
     view.generation += 1;
     view.task?.cancel();
+    view.task = null;
+    if (!view.textRendered && view.textTask) {
+      view.textTask.cancel();
+      view.textTask = null;
+    }
+    view.tileGeneration += 1;
+    view.tileTask?.cancel();
+    view.tileTask = null;
+    view.rendering = false;
+  }
+
+  private cancelAllTasks(view: PageView) {
+    this.cancelCanvasTasks(view);
     view.textTask?.cancel();
     view.textTask = null;
-    view.rendered = false;
-    view.task = null;
-    view.rendering = false;
+    view.renderPromise = null;
+  }
+
+  private evictOffscreenTiles() {
+    const area = this.pageArea.getBoundingClientRect();
+    for (const view of this.pageViews.values()) {
+      if (!view.tile && view.tileCanvas.hidden) continue;
+      const rect = view.wrapper.getBoundingClientRect();
+      const near = rect.bottom >= area.top - 50
+        && rect.top <= area.bottom + 50
+        && rect.right >= area.left - 50
+        && rect.left <= area.right + 50;
+      if (!near) {
+        this.clearTile(view);
+      }
+    }
+  }
+
+  private evictDistantBaseCanvases() {
+    const area = this.pageArea.getBoundingClientRect();
+    const centerY = (area.top + area.bottom) / 2;
+    const cached: Array<{ page: number; view: PageView; distance: number }> = [];
+    for (const [page, view] of this.pageViews) {
+      if (!view.hasBitmap || view.rendering) continue;
+      const rect = view.wrapper.getBoundingClientRect();
+      const distance = Math.abs((rect.top + rect.bottom) / 2 - centerY);
+      cached.push({ page, view, distance });
+    }
+    if (cached.length <= MAX_CACHED_BASE_PAGES) return;
+    cached.sort((a, b) => b.distance - a.distance);
+    let remaining = cached.length;
+    for (const entry of cached) {
+      if (remaining <= MAX_CACHED_BASE_PAGES) break;
+      if (entry.distance < 3000 || Math.abs(entry.page - this.currentPage) <= 6) continue;
+      this.cancelCanvasTasks(entry.view);
+      this.clearTile(entry.view);
+      entry.view.canvas.width = 0;
+      entry.view.canvas.height = 0;
+      entry.view.hasBitmap = false;
+      entry.view.renderedZoom = 0;
+      entry.view.renderedRotation = -1;
+      entry.view.renderedBaseScale = 0;
+      entry.view.baseDirty = true;
+      delete entry.view.wrapper.dataset.hasBitmap;
+      this.syncWrapperRenderingClass(entry.view, false);
+      remaining -= 1;
+    }
+  }
+
+  private requestRenderQueue() {
+    if (this.destroyed || this.readingEnabled) return;
+    if (this.renderQueueRunning) {
+      this.renderQueuePending = true;
+      return;
+    }
+    void this.pumpRenderQueue();
+  }
+
+  private async pumpRenderQueue() {
+    if (this.renderQueueRunning) return;
+    this.renderQueueRunning = true;
+    try {
+      do {
+        this.renderQueuePending = false;
+        while (!this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null) {
+          this.evictOffscreenTiles();
+          const job = this.pickNextRenderJob();
+          if (!job) break;
+          if (job.kind === "tile") {
+            await this.renderPageTile(job.page);
+          } else {
+            await this.renderPageBaseAndText(job.page);
+          }
+        }
+        if (!this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null) {
+          this.evictDistantBaseCanvases();
+        }
+      } while (this.renderQueuePending && !this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null);
+    } finally {
+      this.renderQueueRunning = false;
+    }
+  }
+
+  private pickNextRenderJob(): { page: number; kind: "tile" | "base" } | null {
+    const area = this.pageArea.getBoundingClientRect();
+    const centerY = (area.top + area.bottom) / 2;
+    let bestVisibleTile: { page: number; distance: number } | null = null;
+    let bestVisibleBase: { page: number; distance: number } | null = null;
+    let bestBufferBase: { page: number; distance: number } | null = null;
+
+    for (const [page, view] of this.pageViews) {
+      if (!view.viewport) continue;
+      const rect = view.wrapper.getBoundingClientRect();
+      const visible = rect.bottom > area.top && rect.top < area.bottom
+        && rect.right > area.left && rect.left < area.right;
+      const distance = Math.abs((rect.top + rect.bottom) / 2 - centerY);
+
+      if (visible) {
+        if (view.hasBitmap && view.tileDirty) {
+          if (!bestVisibleTile || distance < bestVisibleTile.distance) {
+            bestVisibleTile = { page, distance };
+          }
+        }
+        if (view.baseDirty || !view.textRendered) {
+          if (!bestVisibleBase || distance < bestVisibleBase.distance) {
+            bestVisibleBase = { page, distance };
+          }
+        }
+        continue;
+      }
+
+      const buffered = rect.bottom >= area.top - 600 && rect.top <= area.bottom + 600;
+      if (buffered && (view.baseDirty || !view.textRendered)) {
+        if (!bestBufferBase || distance < bestBufferBase.distance) {
+          bestBufferBase = { page, distance };
+        }
+      }
+    }
+
+    if (bestVisibleTile) return { page: bestVisibleTile.page, kind: "tile" };
+    if (bestVisibleBase) return { page: bestVisibleBase.page, kind: "base" };
+    if (bestBufferBase) return { page: bestBufferBase.page, kind: "base" };
+    return null;
   }
 
   private loadPageMarkup() {
@@ -2527,76 +3168,296 @@ class ZoteroStylePdfReader {
     view.markup.hidden = false;
   }
 
-  private async renderPage(page: number) {
+  private computeTileSpec(view: PageView): {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    outputScale: number;
+  } | null {
+    if (!view.viewport) return null;
+    const { scale: baseScale, capped } = this.baseOutputScaleFor(view.viewport);
+    if (!capped) return null;
+    const area = this.pageArea.getBoundingClientRect();
+    const rect = view.wrapper.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const visLeft = Math.max(0, area.left - rect.left);
+    const visTop = Math.max(0, area.top - rect.top);
+    const visRight = Math.min(view.viewport.width, area.right - rect.left);
+    const visBottom = Math.min(view.viewport.height, area.bottom - rect.top);
+    if (visRight <= visLeft + 1 || visBottom <= visTop + 1) return null;
+
+    const tileLeft = Math.floor(Math.max(0, visLeft - TILE_OVERSCAN_PX));
+    const tileTop = Math.floor(Math.max(0, visTop - TILE_OVERSCAN_PX));
+    const tileRight = Math.ceil(Math.min(view.viewport.width, visRight + TILE_OVERSCAN_PX));
+    const tileBottom = Math.ceil(Math.min(view.viewport.height, visBottom + TILE_OVERSCAN_PX));
+    const width = Math.max(1, tileRight - tileLeft);
+    const height = Math.max(1, tileBottom - tileTop);
+
+    const desired = Math.min(window.devicePixelRatio || 1, 2);
+    const rawPixels = width * height * desired * desired;
+    const outputScale = rawPixels > MAX_TILE_CANVAS_PIXELS
+      ? desired * Math.sqrt(MAX_TILE_CANVAS_PIXELS / rawPixels)
+      : desired;
+    const actualBaseScale = view.hasBitmap && !view.baseDirty
+      ? view.canvas.width / Math.max(1, view.viewport.width)
+      : baseScale;
+    if (outputScale <= actualBaseScale * 1.05) return null;
+    return { left: tileLeft, top: tileTop, width, height, outputScale };
+  }
+
+  private tileCoversVisibleRect(view: PageView): boolean {
+    const tile = view.tile;
+    if (!tile || view.tileCanvas.hidden || !view.viewport) return false;
+    if (tile.rotation !== this.rotation || Math.abs(tile.zoom - this.zoom) > 1e-4) return false;
+    const area = this.pageArea.getBoundingClientRect();
+    const rect = view.wrapper.getBoundingClientRect();
+    const visLeft = Math.max(0, area.left - rect.left);
+    const visTop = Math.max(0, area.top - rect.top);
+    const visRight = Math.min(view.viewport.width, area.right - rect.left);
+    const visBottom = Math.min(view.viewport.height, area.bottom - rect.top);
+    if (visRight <= visLeft || visBottom <= visTop) return false;
+    return visLeft >= tile.left - 1
+      && visTop >= tile.top - 1
+      && visRight <= tile.left + tile.width + 1
+      && visBottom <= tile.top + tile.height + 1;
+  }
+
+  private async renderPageTile(page: number): Promise<void> {
     const view = this.pageViews.get(page);
-    const document = this.document;
-    if (!document || this.destroyed || !view || view.rendering || view.rendered || !view.wrapper.style.width) return;
-    const generation = view.generation;
-    view.rendering = true;
+    const pdfDocument = this.document;
+    if (!pdfDocument || this.destroyed || !view || !view.viewport || !view.tileDirty) return;
+
+    if (this.tileCoversVisibleRect(view)) {
+      view.tileDirty = false;
+      this.syncWrapperRenderingClass(view);
+      return;
+    }
+
+    const spec = this.computeTileSpec(view);
+    if (!spec) {
+      view.tileDirty = false;
+      if (!this.baseOutputScaleFor(view.viewport).capped) {
+        this.clearTile(view);
+      }
+      this.syncWrapperRenderingClass(view);
+      return;
+    }
+
+    const tileGeneration = ++view.tileGeneration;
+    view.tileTask?.cancel();
+    view.tileTask = null;
+
+    let offscreen: HTMLCanvasElement | null = null;
     try {
-      const proxy = await document.getPage(page);
-      if (this.destroyed || view.generation !== generation) return;
-      const viewport = proxy.getViewport({ scale: this.zoom, rotation: (proxy.rotate + this.rotation) % 360 });
-      view.viewport = viewport;
-      const outputScale = Math.min(window.devicePixelRatio || 1, 2);
-      view.canvas.width = Math.floor(viewport.width * outputScale);
-      view.canvas.height = Math.floor(viewport.height * outputScale);
-      const context = view.canvas.getContext("2d")!;
-      const scaleX = view.canvas.width / viewport.width;
-      const scaleY = view.canvas.height / viewport.height;
-      context.clearRect(0, 0, view.canvas.width, view.canvas.height);
+      const proxy = await pdfDocument.getPage(page);
+      if (this.destroyed || view.tileGeneration !== tileGeneration || !view.viewport) return;
+      const viewport = view.viewport;
+
+      const tileCanvas = document.createElement("canvas");
+      offscreen = tileCanvas;
+      tileCanvas.className = "reader-page-tile";
+      tileCanvas.setAttribute("aria-hidden", "true");
+      tileCanvas.width = Math.max(1, Math.round(spec.width * spec.outputScale));
+      tileCanvas.height = Math.max(1, Math.round(spec.height * spec.outputScale));
+      const sx = tileCanvas.width / spec.width;
+      const sy = tileCanvas.height / spec.height;
 
       const task = proxy.render({
-        canvas: view.canvas,
+        canvas: tileCanvas,
         viewport,
-        transform: [scaleX, 0, 0, scaleY, 0, 0],
+        transform: [sx, 0, 0, sy, -spec.left * sx, -spec.top * sy],
       });
-      view.task = task;
+      view.tileTask = task;
       await task.promise;
-      if (this.destroyed || view.generation !== generation) return;
-
-      view.text.replaceChildren();
-      view.text.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
-      const textContent = await proxy.getTextContent();
-      if (this.destroyed || view.generation !== generation) return;
-      // Match the language of PDF.js's measurement canvas. Inheriting the UI
-      // language (zh-CN) can select a different generic font and stretch every line.
-      view.text.lang = textContent.lang ?? "";
-      const textLayer = new TextLayer({
-        textContentSource: textContent,
-        container: view.text,
-        viewport,
-      });
-      view.textTask = textLayer;
-      await textLayer.render();
-      if (this.destroyed || view.generation !== generation) return;
-      this.textSelection.register(view.text);
-      view.rendered = true;
-      this.renderPageAnnotations(page, view);
-      this.renderPageMarkup(page);
-      void this.citationController.indexRenderedPage(
-        page,
-        proxy,
-        viewport,
-        textContent.items,
-        view.text,
-        view.wrapper,
-      );
-      view.wrapper.classList.remove("rendering");
-      if (page === this.currentPage) {
-        this.setStatus(i18next.t("reader:status.pageOf", { page: page.toLocaleString(), total: this.pageCount.toLocaleString() }));
+      if (this.destroyed || view.tileGeneration !== tileGeneration) {
+        tileCanvas.width = 0;
+        tileCanvas.height = 0;
+        return;
       }
+
+      tileCanvas.style.left = `${spec.left}px`;
+      tileCanvas.style.top = `${spec.top}px`;
+      tileCanvas.style.width = `${spec.width}px`;
+      tileCanvas.style.height = `${spec.height}px`;
+      tileCanvas.hidden = false;
+      const oldTile = view.tileCanvas;
+      oldTile.replaceWith(tileCanvas);
+      oldTile.width = 0;
+      oldTile.height = 0;
+      view.tileCanvas = tileCanvas;
+      offscreen = null;
+      view.tile = {
+        left: spec.left,
+        top: spec.top,
+        width: spec.width,
+        height: spec.height,
+        zoom: this.zoom,
+        rotation: this.rotation,
+        outputScale: spec.outputScale,
+      };
+      view.tileDirty = false;
+      this.syncWrapperRenderingClass(view);
     } catch (error) {
-      if (view.generation === generation && !this.destroyed &&
-          !["RenderingCancelledException", "AbortException"].includes((error as any)?.name)) {
-        this.setStatus(i18next.t("reader:status.renderFailed", { error: String(error) }));
+      if (offscreen) {
+        offscreen.width = 0;
+        offscreen.height = 0;
+      }
+      if (view.tileGeneration === tileGeneration && !this.destroyed
+          && !["RenderingCancelledException", "AbortException"].includes((error as any)?.name)) {
+        view.tileDirty = false;
+        this.syncWrapperRenderingClass(view);
       }
     } finally {
-      if (view.generation === generation) {
-        view.rendering = false;
-        view.task = null;
-        view.textTask = null;
+      if (view.tileGeneration === tileGeneration) {
+        view.tileTask = null;
       }
+    }
+  }
+
+  private async renderPageBaseAndText(page: number): Promise<void> {
+    const view = this.pageViews.get(page);
+    const pdfDocument = this.document;
+    if (!pdfDocument || this.destroyed || !view || !view.viewport) return;
+    if (!view.baseDirty && view.textRendered) {
+      this.syncWrapperRenderingClass(view);
+      return;
+    }
+    if (view.rendering && view.renderPromise) {
+      await view.renderPromise;
+      return;
+    }
+
+    const generation = view.generation;
+    view.rendering = true;
+    let offscreen: HTMLCanvasElement | null = null;
+    const run = (async () => {
+      try {
+        const proxy = await pdfDocument.getPage(page);
+        if (this.destroyed || view.generation !== generation || !view.viewport) return;
+        const viewport = view.viewport;
+
+        if (view.baseDirty) {
+          const { capped } = this.baseOutputScaleFor(viewport);
+          const { scale: baseOutputScale } = this.baseOutputScaleFor(
+            viewport,
+            capped ? MAX_FALLBACK_BASE_PIXELS : MAX_BASE_CANVAS_PIXELS,
+          );
+          const targetW = Math.max(1, Math.floor(viewport.width * baseOutputScale));
+          const targetH = Math.max(1, Math.floor(viewport.height * baseOutputScale));
+
+          const baseCanvas = document.createElement("canvas");
+          offscreen = baseCanvas;
+          baseCanvas.className = "reader-page-canvas";
+          baseCanvas.width = targetW;
+          baseCanvas.height = targetH;
+          baseCanvas.style.width = `${viewport.width}px`;
+          baseCanvas.style.height = `${viewport.height}px`;
+          const scaleX = targetW / viewport.width;
+          const scaleY = targetH / viewport.height;
+
+          const task = proxy.render({
+            canvas: baseCanvas,
+            viewport,
+            transform: [scaleX, 0, 0, scaleY, 0, 0],
+          });
+          view.task = task;
+          await task.promise;
+          if (this.destroyed || view.generation !== generation) {
+            baseCanvas.width = 0;
+            baseCanvas.height = 0;
+            return;
+          }
+
+          const oldCanvas = view.canvas;
+          oldCanvas.replaceWith(baseCanvas);
+          oldCanvas.width = 0;
+          oldCanvas.height = 0;
+          view.canvas = baseCanvas;
+          offscreen = null;
+          view.hasBitmap = true;
+          view.wrapper.dataset.hasBitmap = "true";
+          view.renderedZoom = this.zoom;
+          view.renderedRotation = this.rotation;
+          view.renderedBaseScale = baseOutputScale;
+          view.baseDirty = false;
+          if (!capped) {
+            view.tileDirty = false;
+            this.clearTile(view);
+          } else if (!this.tileCoversVisibleRect(view)) {
+            view.tileDirty = true;
+          }
+        }
+
+        if (!view.textRendered || view.textRotation !== this.rotation) {
+          view.textTask?.cancel();
+          view.textTask = null;
+          view.text.replaceChildren();
+          view.text.style.setProperty("--total-scale-factor", String(viewport.scale * viewport.userUnit));
+          const textContent = await proxy.getTextContent();
+          if (this.destroyed || view.generation !== generation) return;
+          // Match the language of PDF.js's measurement canvas. Inheriting the UI
+          // language (zh-CN) can select a different generic font and stretch every line.
+          view.text.lang = textContent.lang ?? "";
+          const textLayer = new TextLayer({
+            textContentSource: textContent,
+            container: view.text,
+            viewport,
+          });
+          view.textTask = textLayer;
+          await textLayer.render();
+          if (this.destroyed || view.generation !== generation) return;
+          view.textLayer = textLayer;
+          view.textRendered = true;
+          view.textRotation = this.rotation;
+          view.textScaleZoom = this.zoom;
+          this.textSelection.register(view.text);
+          this.renderPageAnnotations(page, view);
+          this.renderPageMarkup(page);
+          void this.citationController.indexRenderedPage(
+            page,
+            proxy,
+            viewport,
+            textContent.items,
+            view.text,
+            view.wrapper,
+          );
+        } else {
+          this.renderPageAnnotations(page, view);
+          this.renderPageMarkup(page);
+        }
+
+        this.syncWrapperRenderingClass(view);
+        if (page === this.currentPage) {
+          this.setStatus(i18next.t("reader:status.pageOf", { page: page.toLocaleString(), total: this.pageCount.toLocaleString() }));
+        }
+      } catch (error) {
+        if (offscreen) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+        }
+        if (view.generation === generation && !this.destroyed
+            && !["RenderingCancelledException", "AbortException"].includes((error as any)?.name)) {
+          this.setStatus(i18next.t("reader:status.renderFailed", { error: String(error) }));
+        }
+      } finally {
+        if (view.generation === generation) {
+          view.rendering = false;
+          view.task = null;
+          view.textTask = null;
+          view.renderPromise = null;
+        }
+      }
+    })();
+    view.renderPromise = run;
+    await run;
+  }
+
+  private async renderPage(page: number) {
+    await this.renderPageBaseAndText(page);
+    const view = this.pageViews.get(page);
+    if (view?.tileDirty && this.isPageNearViewport(view, 0)) {
+      await this.renderPageTile(page);
     }
   }
 
@@ -2651,6 +3512,7 @@ class ZoteroStylePdfReader {
     this.readingView?.destroy();
     if (notify || this.root.contains(document.activeElement)) restoreReaderFocus(this.returnFocus);
     if (this.relayoutTimer !== null) window.clearTimeout(this.relayoutTimer);
+    this.clearScheduledTimers();
     this.root.removeEventListener("wheel", this.handleWheelZoom);
     document.removeEventListener("keydown", this.handleToolEscape);
     document.removeEventListener("pointerdown", this.handlePointerType, true);
@@ -2662,7 +3524,10 @@ class ZoteroStylePdfReader {
     this.pageObserver?.disconnect();
     this.thumbnailObserver?.disconnect();
     for (const view of this.pageViews.values()) {
-      this.cancelRender(view);
+      this.cancelAllTasks(view);
+      this.clearTile(view);
+      view.canvas.width = 0;
+      view.canvas.height = 0;
       view.text.replaceChildren();
     }
     void this.documentTask?.destroy().catch(() => undefined);

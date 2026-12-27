@@ -391,12 +391,32 @@ try {
   // 4) Clicking an image opens the unified TurnImageLightbox (`ImageMarkupDialog`).
   await inlineImg.click();
   await page.locator('[data-testid="turn-image-lightbox"]').waitFor({ state: 'visible', timeout: 10000 });
+  const lightbox = page.getByTestId('turn-image-lightbox');
+  const saveToTray = lightbox.getByRole('button', { name: 'Add to context tray' });
+  await lightbox.getByRole('button', { name: 'Annotate', exact: true }).click();
+  await lightbox.getByLabel('Image viewport', { exact: true }).press('Enter');
+  assert.equal(await saveToTray.isDisabled(), true);
+  await lightbox.getByRole('textbox', { name: 'Write a note' }).fill('Check this point');
+  await saveToTray.click();
+  await lightbox.getByRole('button', { name: 'Note 1 · Check this point' }).waitFor();
+  await page.getByText('Added to context tray', { exact: true }).first().waitFor();
   // Counter shows all 4 turn images (1 inline + 2 surfaced + 1 viewed) and Next advances to 2 / 4.
   await page.getByText('1 / 4', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
   await page.getByRole('button', { name: 'Next' }).click();
   await page.getByText('2 / 4', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
   await page.keyboard.press('Escape');
   await page.locator('[data-testid="turn-image-lightbox"]').waitFor({ state: 'hidden', timeout: 5000 });
+
+  await page.locator('footer [data-selection-tray-drop]').click();
+  const tray = page.getByTestId('context-tray-popover');
+  await tray.locator('[data-context-card]').filter({ hasText: 'figures/km_plot.png' }).waitFor();
+  await tray.getByRole('button', { name: 'Preview', exact: true }).click();
+  const preview = page.getByRole('dialog').filter({ hasText: '1. Check this point' });
+  await preview.waitFor();
+  assert.match(await preview.getByRole('img').getAttribute('src'), /^data:image\/png;base64,/);
+  await page.keyboard.press('Escape');
+  await preview.waitFor({ state: 'hidden' });
+  if (await tray.isVisible()) await page.keyboard.press('Escape');
 
   // Viewed-image collapsible toggle is present alongside surfaced tiles.
   const viewedToggle = strip.getByRole('button', { name: /Viewed 1 image/i });

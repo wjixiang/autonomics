@@ -526,8 +526,65 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     assert!(raw.path().join("raw.tsv").is_file());
     assert!(!root.join("work").join("escape.txt").exists());
 
-    // A link out of the workspace cannot be written through.
-    std::os::unix::fs::symlink(raw.path(), root.join("work").join("escape")).unwrap();
+    // Directory aliases can be expanded and file aliases can be read. Links
+    // with unavailable targets are distinguished from ordinary files.
+    api.upload(&base, "work/alias-target/deep.txt", b"deep", false)
+        .await
+        .error_for_status()
+        .unwrap();
+    std::os::unix::fs::symlink("alias-target", root.join("work/alias")).unwrap();
+    std::os::unix::fs::symlink("alias/deep.txt", root.join("work/linked.txt")).unwrap();
+    std::os::unix::fs::symlink("missing", root.join("work/broken")).unwrap();
+    std::os::unix::fs::symlink(".", root.join("work/back")).unwrap();
+    std::os::unix::fs::symlink(raw.path(), root.join("work/escape")).unwrap();
+    let work = api.ok(reqwest::Method::GET, &files("work")).await;
+    let entry = |name: &str| {
+        work.as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["path"] == name)
+            .unwrap()
+    };
+    assert_eq!(entry("work/alias")["is_dir"], true);
+    assert_eq!(entry("work/alias")["is_symlink"], true);
+    assert_eq!(entry("work/alias")["readable"], true);
+    assert_eq!(entry("work/alias")["children"], 1);
+    assert_eq!(entry("work/linked.txt")["len"], 4);
+    for path in ["work/broken", "work/escape"] {
+        assert_eq!(entry(path)["is_symlink"], true);
+        assert_eq!(entry(path)["readable"], false);
+        assert_eq!(entry(path)["writable"], false);
+    }
+    let alias = api.ok(reqwest::Method::GET, &files("work/alias")).await;
+    assert_eq!(alias[0]["path"], "work/alias/deep.txt");
+    let linked = api
+        .request(
+            reqwest::Method::GET,
+            &format!("{base}/file?path=work/linked.txt"),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(linked.text().await.unwrap(), "deep");
+    let matches = api
+        .ok(
+            reqwest::Method::GET,
+            &format!("{base}/files?path=work&search=back"),
+        )
+        .await;
+    assert_eq!(matches.as_array().unwrap().len(), 1);
+    assert_eq!(matches[0]["is_symlink"], true);
+
+    // A link out of the workspace cannot be browsed or written through.
+    expect(
+        reqwest::Method::GET,
+        files("work/escape"),
+        StatusCode::BAD_REQUEST,
+        "invalid_path",
+    )
+    .await;
     expect(
         reqwest::Method::POST,
         format!("{base}/files/upload?path=work%2Fescape%2Fnew.tsv"),
@@ -1796,6 +1853,185 @@ async fn failed_idle_distillation_consumes_quota_and_does_not_retry() {
     assert_eq!(rec2["summary"], "Recovered distillation");
 
     // And once settled again, no further automatic distillation runs.
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
+
+    daemon.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forked_session_does_not_immediately_trigger_idle_distillation() {
+    let daemon = start_test_gateway().await;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", daemon.addr),
+        auth: format!("Bearer {}", daemon.token),
+    };
+
+    let script = r#"
+        IFS= read -r init_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"fork-distill-mock","title":"Fork Distill Mock","version":"1.0"},"agentCapabilities":{"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
+        IFS= read -r new_line
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-fork-distill-1"}}'
+        while IFS= read -r line; do
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+            case "$line" in
+                *'"method":"session/prompt"'*)
+                    case "$line" in
+                        *'wiki-distillation-result'*)
+                            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-fork-distill-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Distilled.\n```wiki-distillation-result\n{\"status\":\"completed\",\"summary\":\"Captured fork findings\",\"entries\":[]}\n```"}}}}'
+                            ;;
+                        *)
+                            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-fork-distill-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Recorded answer."}}}}'
+                            ;;
+                    esac
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+                    ;;
+            esac
+        done
+    "#;
+
+    let harness = api
+        .request(reqwest::Method::POST, "/acp/harnesses")
+        .json(&json!({
+            "name": "Fork Distill Mock",
+            "command": "sh",
+            "args": ["-c", script],
+            "attach_mcp": false,
+            "enabled": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let harness_id = harness["id"].as_str().unwrap().to_owned();
+
+    let source = api
+        .request(reqwest::Method::POST, "/acp/sessions")
+        .json(&json!({
+            "harness_id": harness_id,
+            "title": "Source Session"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let source_id = source["id"].as_str().unwrap().to_owned();
+
+    // Complete one turn on the source session and settle its idle distillation first.
+    let tracked = daemon
+        .acp
+        .send_prompt_tracked(&source_id, "Original investigation".into())
+        .await
+        .unwrap();
+    assert_eq!(tracked.outcome.await.unwrap().stop_reason, "end_turn");
+
+    daemon.acp.set_distillation_config(acp::DistillationConfig {
+        enabled: true,
+        idle_threshold_secs: 0,
+        min_turns_since_last: 1,
+        cooldown_secs: 0,
+        max_concurrent: 2,
+        default_tags: vec!["experience".into(), "distilled".into()],
+        prompt_template: String::new(),
+    });
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 1);
+
+    for _ in 0..100 {
+        let list: Vec<Value> = api
+            .ok(
+                reqwest::Method::GET,
+                &format!("/acp/sessions/{source_id}/distillations"),
+            )
+            .await
+            .as_array()
+            .unwrap()
+            .clone();
+        if let Some(first) = list.first()
+            && first["status"] != "running"
+        {
+            assert_eq!(first["status"], "completed");
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    // Fork the source session. Even with idle_threshold_secs = 0, the newly forked
+    // session has no turns of its own and MUST NOT immediately trigger auto-distillation.
+    let forked = api
+        .request(
+            reqwest::Method::POST,
+            format!("/acp/sessions/{source_id}/fork"),
+        )
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let fork_id = forked["id"].as_str().unwrap().to_owned();
+
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
+    let err = daemon
+        .acp
+        .trigger_distillation(&fork_id, acp::DistillationTriggerKind::Idle, false)
+        .await
+        .expect_err("idle trigger must reject a fork with no new turns");
+    assert!(matches!(err, acp::AcpError::InvalidConfig(_)));
+    let fork_distillations: Vec<Value> = api
+        .ok(
+            reqwest::Method::GET,
+            &format!("/acp/sessions/{fork_id}/distillations"),
+        )
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(fork_distillations.is_empty());
+
+    // Once the forked session completes a new turn of its own, idle distillation runs.
+    let fork_turn = daemon
+        .acp
+        .send_prompt_tracked(&fork_id, "Explore alternative approach".into())
+        .await
+        .unwrap();
+    assert_eq!(fork_turn.outcome.await.unwrap().stop_reason, "end_turn");
+
+    assert_eq!(daemon.acp.sweep_idle_distillations().await, 1);
+
+    let mut settled_fork_distill: Option<Value> = None;
+    for _ in 0..100 {
+        let list: Vec<Value> = api
+            .ok(
+                reqwest::Method::GET,
+                &format!("/acp/sessions/{fork_id}/distillations"),
+            )
+            .await
+            .as_array()
+            .unwrap()
+            .clone();
+        if let Some(first) = list.first()
+            && first["status"] != "running"
+        {
+            settled_fork_distill = Some(first.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let rec = settled_fork_distill.expect("fork distillation should complete after new turn");
+    assert_eq!(rec["status"], "completed");
+    assert_eq!(rec["trigger_kind"], "idle");
     assert_eq!(daemon.acp.sweep_idle_distillations().await, 0);
 
     daemon.stop().await;

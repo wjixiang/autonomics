@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, LoaderCircle, MessageCircleQuestion, ShieldAlert, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
-  combineResources, DraftContextAttachments, parseContextMessage, restoreFailedContextDraft,
+  combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
 } from "@/features/context";
 import type { ChatItem, QueuedMessage } from "@/types";
@@ -37,7 +38,13 @@ import { acpEffortSource, acpModelSource, reportAcpSessionError } from "./acp-in
 import { AcpQuestionCard } from "./acp-question-card";
 import { AcpPermissionGate } from "./acp-permission-gate";
 import { AcpRewindDialog, type AcpRewindTarget } from "./acp-rewind-dialog";
-import { acpAgentStatus, acpMessages } from "./acp-transcript";
+import {
+  acpAgentStatus,
+  acpHistoryMessages,
+  appendAcpStreamingItems,
+  STREAM_TEXT_ID,
+  STREAM_THOUGHT_ID,
+} from "./acp-transcript";
 import {
   applyAcpEvent,
   cacheAcpSessionDetail,
@@ -55,7 +62,8 @@ import {
   steerAcpQueuedPrompt,
   submitAcpPrompt,
   updateAcpQueuedPrompt,
-  useAcpState,
+  useAcpSelector,
+  useAcpSessionStream,
 } from "./acp-store";
 import { fetchAcpWorkspaceFiles, searchAcpWorkspaceFiles } from "./acp-workspace-api";
 import { isFileLink } from "@/lib/file-links";
@@ -74,6 +82,120 @@ const PERMISSION_DESCRIPTION_KEYS = {
   auto_allow_workspace: "permissions.autoAllowWorkspaceDesc",
   auto_allow_all: "permissions.autoAllowAllDesc",
 } as const;
+
+/** Streaming-isolated transcript wrapper:
+ *  - Owns the per-session `useAcpSessionStream` subscription so token deltas
+ *    never re-render `AcpSessionBody` or `AgentComposer` (CodeMirror 6).
+ *  - Suspends stream updates while the host tab is occluded (`SidebarHostActiveContext`
+ *    is false) and catches up immediately when the tab becomes active again.
+ *  - Memoized so typing into the composer (`draft` changes) never reconciles
+ *    the transcript tree. */
+const AcpSessionTranscript = memo(function AcpSessionTranscript({
+  sessionId,
+  historyTranscript,
+  hasPendingPermissions,
+  status,
+  harnessName,
+  cwd,
+  display,
+  autoHeight,
+  contentClassName,
+  emptyMessage,
+  trailing,
+  onOpenSkill,
+  onFork,
+  rewind,
+  renderHandOff,
+  onOpenForkSource,
+  resolveFileLink,
+  onFileLinkContextMenu,
+  onOpenChangedFile,
+}: {
+  sessionId: string;
+  historyTranscript: { messages: ChatItem[]; waitingForSchedule: boolean };
+  hasPendingPermissions: boolean;
+  status: string;
+  harnessName: string;
+  cwd: string;
+  display: DisplaySettings;
+  autoHeight: boolean;
+  contentClassName?: string;
+  emptyMessage: ReactNode;
+  trailing: ReactNode;
+  onOpenSkill: (name: string) => void;
+  onFork: (message: ChatItem) => void;
+  rewind?: TranscriptRewind;
+  renderHandOff: (message: ChatItem) => ReactNode;
+  onOpenForkSource: (sourceId: string) => void;
+  resolveFileLink: (href: string) => AgentFileLink | undefined;
+  onFileLinkContextMenu: (href: string, anchor: HTMLAnchorElement) => boolean;
+  onOpenChangedFile?: (path: string) => void;
+}) {
+  const { t } = useTranslation(["acp", "agent"]);
+  const hostActive = useContext(SidebarHostActiveContext);
+  const stream = useAcpSessionStream(sessionId, hostActive);
+
+  const streamThoughtItem = useMemo<ChatItem | null>(
+    () =>
+      stream?.thought
+        ? {
+            id: STREAM_THOUGHT_ID,
+            role: "thinking",
+            text: stream.thought,
+            time: stream.startedAt,
+            ...(stream.turnId ? { turnId: stream.turnId } : {}),
+          }
+        : null,
+    [stream?.thought, stream?.startedAt, stream?.turnId],
+  );
+  const streamTextItem = useMemo<ChatItem | null>(
+    () =>
+      stream?.text
+        ? {
+            id: STREAM_TEXT_ID,
+            role: "assistant",
+            text: stream.text,
+            time: stream.startedAt,
+            ...(stream.turnId ? { turnId: stream.turnId } : {}),
+          }
+        : null,
+    [stream?.text, stream?.startedAt, stream?.turnId],
+  );
+  const transcript = useMemo(
+    () => appendAcpStreamingItems(historyTranscript, streamThoughtItem, streamTextItem),
+    [historyTranscript, streamThoughtItem, streamTextItem],
+  );
+
+  return (
+    <AgentTranscript
+      sessionId={sessionId}
+      onOpenSkill={onOpenSkill}
+      messages={transcript.messages}
+      historyLoading={false}
+      streaming={transcript.streaming}
+      backgroundWaitLabel={
+        transcript.waitingForSchedule && !hasPendingPermissions
+          ? t("session.waitingForSchedule")
+          : undefined
+      }
+      status={status}
+      onFork={onFork}
+      rewind={rewind}
+      renderHandOff={renderHandOff}
+      onOpenForkSource={onOpenForkSource}
+      resolveFileLink={resolveFileLink}
+      onFileLinkContextMenu={onFileLinkContextMenu}
+      workspaceRoot={cwd}
+      onOpenChangedFile={onOpenChangedFile}
+      workingLabel={t("agent:work.waitingFor", { agent: harnessName })}
+      display={display}
+      autoHeight={autoHeight}
+      contentClassName={contentClassName}
+      emptyMessage={emptyMessage}
+      trailing={trailing}
+    />
+  );
+});
 
 /**
  * Status row, transcript, permission gates and composer of one ACP session.
@@ -107,10 +229,24 @@ export function AcpSessionBody({
 }) {
   const { t } = useTranslation(["acp", "agent"]);
   const runtime = useWorkbenchRuntime();
-  const acpState = useAcpState();
-  const stream = acpState.streaming[detail.id];
-  const localErrors = acpState.localErrors[detail.id];
-  const pendingPrompts = acpState.pendingPrompts[detail.id];
+  const harnesses = useAcpSelector((snap) => snap.harnesses);
+  const localErrors = useAcpSelector((snap) => snap.localErrors[detail.id]);
+  const pendingPrompts = useAcpSelector((snap) => snap.pendingPrompts[detail.id]);
+  const distillationsEntry = useAcpSelector((snap) => snap.distillations[detail.id]);
+  // Coarse streaming flags only: changes at turn start/end, never on token chunks,
+  // so `AcpSessionBody` and `AgentComposer` stay completely idle while streaming.
+  const streamMeta = useAcpSelector(
+    (snap) => {
+      const buf = snap.streaming[detail.id];
+      return {
+        turnId: buf?.turnId,
+        active: Boolean(buf?.text || buf?.thought),
+      };
+    },
+    (a, b) => a.turnId === b.turnId && a.active === b.active,
+  );
+  const streamTurnId = streamMeta.turnId;
+  const hasActiveStream = streamMeta.active;
 
   const [draft, setDraft] = useState("");
   const [startingSessionId, setStartingSessionId] = useState<string>();
@@ -127,7 +263,7 @@ export function AcpSessionBody({
   const [archiving, setArchiving] = useState(false);
   const [distilling, setDistilling] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const distillations = acpState.distillations[detail.id] ?? [];
+  const distillations = distillationsEntry ?? [];
   const canDistill =
     detail.research_task !== "experience_distillation" &&
     detail.research_task !== "verify_citations";
@@ -145,10 +281,10 @@ export function AcpSessionBody({
       : t("session.distillNow");
 
   useEffect(() => {
-    if (canDistill && acpState.distillations[detail.id] === undefined) {
+    if (canDistill && distillationsEntry === undefined) {
       void loadAcpSessionDistillations(detail.id);
     }
-  }, [acpState.distillations, canDistill, detail.id]);
+  }, [distillationsEntry, canDistill, detail.id]);
 
   const handleToggleArchived = useCallback(async () => {
     if (archiving) return;
@@ -266,13 +402,13 @@ export function AcpSessionBody({
         <AcpHandOffMenu
           sessionId={detail.id}
           point={point}
-          harnesses={acpState.harnesses}
+          harnesses={harnesses}
           currentHarnessId={detail.harness_id}
           onHandedOff={runHandoff}
         />
       );
     },
-    [acpState.harnesses, detail.harness_id, detail.id, handOffPoints, runHandoff],
+    [harnesses, detail.harness_id, detail.id, handOffPoints, runHandoff],
   );
 
   const handleForkResponse = useCallback(
@@ -282,7 +418,7 @@ export function AcpSessionBody({
     },
     [runFork],
   );
-  const skillPreset = acpState.harnesses.find(harness => harness.id === detail.harness_id)?.preset;
+  const skillPreset = harnesses.find(harness => harness.id === detail.harness_id)?.preset;
   const openSkill = useCallback((name: string) => {
     openAcpSkillBrowser({ name, cwd: detail.cwd, ...(skillPreset && { preset: skillPreset }) });
   }, [detail.cwd, skillPreset]);
@@ -290,16 +426,17 @@ export function AcpSessionBody({
     openAcpSessionTab(sourceId);
   }, []);
 
-  const transcript = useMemo(
+  const historyTranscript = useMemo(
     () =>
-      acpMessages(detail.events, stream, {
+      acpHistoryMessages(detail.events, {
         sessionStatus: detail.status,
         lastError: detail.status === "error" ? detail.last_error : null,
         localErrors,
         forkedFrom: detail.forked_from,
-        harnesses: acpState.harnesses,
+        harnesses,
+        streamTurnId,
       }),
-    [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, stream, acpState.harnesses],
+    [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, harnesses, streamTurnId],
   );
 
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
@@ -451,8 +588,8 @@ export function AcpSessionBody({
     [detail.id],
   );
   const harnessIcon = useMemo(
-    () => resolveHarnessIconProps(detail, acpState.harnesses),
-    [acpState.harnesses, detail],
+    () => resolveHarnessIconProps(detail, harnesses),
+    [harnesses, detail],
   );
 
   const basket = useContextBasket()?.forScope(`acp:${detail.id}`, detail.title);
@@ -606,7 +743,7 @@ export function AcpSessionBody({
       detail.status === "waiting_permission" ||
       queuedMessages.length > 0 ||
       detail.pending_permissions.length > 0 ||
-      Boolean(stream?.text || stream?.thought);
+      hasActiveStream;
     return busy ? t("rewind.busy") : null;
   }, [
     detail.id,
@@ -616,8 +753,7 @@ export function AcpSessionBody({
     queuedMessages.length,
     rewinding,
     stoppingSessionId,
-    stream?.text,
-    stream?.thought,
+    hasActiveStream,
     t,
   ]);
 
@@ -691,17 +827,60 @@ export function AcpSessionBody({
       }
       : undefined;
 
-  const permissions = detail.pending_permissions.filter((request) => !request.question);
-  const questions = detail.pending_permissions
-    .filter((request) => request.question)
-    .sort((a, b) => a.created_at - b.created_at || a.request_id.localeCompare(b.request_id))
-    .map((request) => <AcpQuestionCard key={request.request_id} request={request} />);
+  const permissions = useMemo(
+    () => detail.pending_permissions.filter((request) => !request.question),
+    [detail.pending_permissions],
+  );
+  const questions = useMemo(
+    () =>
+      detail.pending_permissions
+        .filter((request) => request.question)
+        .sort((a, b) => a.created_at - b.created_at || a.request_id.localeCompare(b.request_id))
+        .map((request) => <AcpQuestionCard key={request.request_id} request={request} />),
+    [detail.pending_permissions],
+  );
   const queuedCompaction = [...(pendingPrompts ?? []), ...(detail.queued_prompts ?? [])]
     .some(({ text }) => /^[/$]compact(?:\s|$)/i.test(text.trimStart()));
-  const compacting = queuedCompaction || transcript.messages.some((message) => message.compaction?.running);
+  const compacting = queuedCompaction || historyTranscript.messages.some((message) => message.compaction?.running);
+  const resolvedEmptyMessage = useMemo(
+    () =>
+      emptyMessage ?? (
+        <div className="mx-auto flex max-w-md flex-col items-center gap-2.5 py-6 text-center">
+          <AcpAgentIcon {...harnessIcon} variant="badge" size={20} />
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              {detail.harness_name} · {t("session.emptyTitle")}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("session.emptyHint")}
+            </p>
+          </div>
+        </div>
+      ),
+    [detail.harness_name, emptyMessage, harnessIcon, t],
+  );
+  const transcriptTrailing = useMemo(
+    () => (
+      <>
+        {!showComposer && questions}
+        {permissions.map((permission, index) => (
+          <AcpPermissionGate
+            key={permission.request_id}
+            permission={permission}
+            sessionId={detail.id}
+            queueIndex={index}
+            queueTotal={permissions.length}
+            onResolved={() => void loadAcpSessionDetail(detail.id)}
+          />
+        ))}
+      </>
+    ),
+    [detail.id, permissions, questions, showComposer],
+  );
   const composer = showComposer ? (
     <AgentComposer
-      hasAssignedContext={Boolean(basket?.resources.length)}
+      contextAttachments={basket?.resources.filter(item => !inFlightAttachments.current.has(item))}
+      onRemoveContext={basket?.remove}
       onPasteContext={basket?.addMany}
       activeAgent={detail.id}
       searchWorkspaceFiles={workspaceId ? searchWorkspaceFiles : undefined}
@@ -710,7 +889,7 @@ export function AcpSessionBody({
       pendingQuestions={questions.length ? questions : undefined}
       replaceCancelWithSend
       busy={null}
-      streamingActive={Boolean(stream?.text || stream?.thought)}
+      streamingActive={hasActiveStream}
       status={status}
       activation={stoppingSessionId === detail.id
         ? { label: t("session.harnessStopping", { name: detail.harness_name }), pending: true }
@@ -776,7 +955,7 @@ export function AcpSessionBody({
             data-testid="acp-session-distill"
             aria-label={distillLabel}
             title={distillLabel}
-            className="size-7 shrink-0 rounded-md pointer-coarse:size-11"
+            className="min-h-12 w-full justify-start gap-3 rounded-xl px-3 text-sm md:size-7 md:min-h-0 md:justify-center md:px-0 md:pointer-coarse:size-11"
             onClick={() => {
               if (distillDisabled) return;
               setDistilling(true);
@@ -794,10 +973,10 @@ export function AcpSessionBody({
             ) : (
               <Sparkles className="size-3.5" />
             )}
+            <span className="truncate md:hidden">{distillLabel}</span>
           </Button>
         ) : null
       }
-      contextAttachments={<DraftContextAttachments resources={basket?.resources ?? []} onRemove={item => basket?.remove(item)} />}
       onDraftChange={setDraft}
       onSend={(textOverride) => void handleSend(textOverride)}
       onSchedule={harnessStarting || stoppingSessionId === detail.id
@@ -828,7 +1007,7 @@ export function AcpSessionBody({
       data-acp-session={detail.id}
       data-context-drop={basket?.scope ?? undefined}
     >
-      <div className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
+      <div data-session-header={sourceEditorId && !detail.handoff?.context_pending ? "standalone" : undefined} className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         {headerStart}
         <AgentStatusIcon status={status} />
         {detail.forked_from && (
@@ -933,59 +1112,28 @@ export function AcpSessionBody({
         </DropdownMenuContent>}
       </DropdownMenu>
 
-      {/* Shared agent transcript: same message rows, trace grouping, work
-          containers, markdown, code copy and scroll-to-bottom behavior. */}
-      <AgentTranscript
+      {/* Shared agent transcript: isolated from composer & suspended when
+          its workbench tab is occluded. */}
+      <AcpSessionTranscript
         sessionId={detail.id}
-        onOpenSkill={openSkill}
-        messages={transcript.messages}
-        historyLoading={false}
-        streaming={transcript.streaming}
-        backgroundWaitLabel={transcript.waitingForSchedule && !detail.pending_permissions.length
-          ? t("session.waitingForSchedule") : undefined}
+        historyTranscript={historyTranscript}
+        hasPendingPermissions={detail.pending_permissions.length > 0}
         status={status}
+        harnessName={detail.harness_name}
+        cwd={detail.cwd}
+        display={runtime.display}
+        autoHeight={autoHeight}
+        contentClassName={contentClassName}
+        emptyMessage={resolvedEmptyMessage}
+        trailing={transcriptTrailing}
+        onOpenSkill={openSkill}
         onFork={handleForkResponse}
         rewind={transcriptRewind}
         renderHandOff={renderHandOff}
         onOpenForkSource={handleOpenForkSource}
         resolveFileLink={describeFileLink}
         onFileLinkContextMenu={showFileLinkMenu}
-        workspaceRoot={detail.cwd}
         onOpenChangedFile={workspaceId ? openMessageFileLink : undefined}
-        workingLabel={t("agent:work.waitingFor", { agent: detail.harness_name })}
-        display={runtime.display}
-        autoHeight={autoHeight}
-        contentClassName={contentClassName}
-        emptyMessage={
-          emptyMessage ?? (
-            <div className="mx-auto flex max-w-md flex-col items-center gap-2.5 py-6 text-center">
-              <AcpAgentIcon {...harnessIcon} variant="badge" size={20} />
-              <div className="space-y-1">
-                <p className="text-sm font-medium text-foreground">
-                  {detail.harness_name} · {t("session.emptyTitle")}
-                </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("session.emptyHint")}
-                </p>
-              </div>
-            </div>
-          )
-        }
-        trailing={
-          <>
-            {!showComposer && questions}
-            {permissions.map((permission, index) => (
-              <AcpPermissionGate
-                key={permission.request_id}
-                permission={permission}
-                sessionId={detail.id}
-                queueIndex={index}
-                queueTotal={permissions.length}
-                onResolved={() => void loadAcpSessionDetail(detail.id)}
-              />
-            ))}
-          </>
-        }
       />
 
       {/* Queued prompts + shared agent composer: users can keep sending while a
@@ -1051,9 +1199,13 @@ export function AcpSessionView(props: {
   onTitleChange?: (title: string) => void;
 }) {
   const { t } = useTranslation("acp");
-  const acp = useAcpState();
-  const detail = acp.details[props.sessionId];
-  const loading = acp.detailLoading[props.sessionId] ?? false;
+  const { detail, loading } = useAcpSelector(
+    (snap) => ({
+      detail: snap.details[props.sessionId],
+      loading: snap.detailLoading[props.sessionId] ?? false,
+    }),
+    (a, b) => a.detail === b.detail && a.loading === b.loading,
+  );
 
   useEffect(() => {
     ensureAcpLoaded();
@@ -1092,15 +1244,38 @@ export function AcpSessionView(props: {
 /** Reactive harness icon and status indicator for an ACP workbench tab. */
 export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation("acp");
-  const acp = useAcpState();
+  const snap = useAcpSelector(
+    (state) => {
+      const detail = state.details[sessionId];
+      const session = detail ?? state.sessions.find((item) => item.id === sessionId);
+      const requests = getAcpSessionPendingPermissions(state, sessionId);
+      const unread = state.unreadCompletions[sessionId];
+      const streaming = Boolean(state.streaming[sessionId]);
+      const sending = Boolean(
+        state.pendingPrompts[sessionId]?.some((item) => item.status === "sending"),
+      );
+      return {
+        session,
+        requests,
+        unread,
+        streaming,
+        sending,
+        harnesses: state.harnesses,
+      };
+    },
+    (a, b) =>
+      a.session === b.session &&
+      a.requests === b.requests &&
+      a.unread === b.unread &&
+      a.streaming === b.streaming &&
+      a.sending === b.sending &&
+      a.harnesses === b.harnesses,
+  );
   useEffect(() => {
     ensureAcpLoaded();
   }, []);
-  const detail = acp.details[sessionId];
-  const session = detail ?? acp.sessions.find((item) => item.id === sessionId);
+  const { session, requests, unread, streaming, sending, harnesses } = snap;
   const pending = session?.pending_permissions_count ?? 0;
-  const requests = getAcpSessionPendingPermissions(acp, sessionId);
-  const unread = acp.unreadCompletions[sessionId];
   // A session summary reports the count before request details are available.
   const attention = pending === 0
     ? null
@@ -1115,15 +1290,11 @@ export function AcpSessionTabIcon({ sessionId }: { sessionId: string }) {
       ? t(unread.failed ? "activity.unreadFailed" : "activity.unreadDone")
       : undefined;
   const AttentionIcon = attention === "question" ? MessageCircleQuestion : ShieldAlert;
-  const streaming = Boolean(acp.streaming[sessionId]);
-  const sending = Boolean(
-    acp.pendingPrompts[sessionId]?.some((item) => item.status === "sending"),
-  );
   const working = !attention && isAcpSessionWorking(session?.status, { streaming, sending });
   const glyphSize = working ? 10 : 14;
   const iconNode = session ? (
     <AcpAgentIcon
-      {...resolveHarnessIconProps(session, acp.harnesses)}
+      {...resolveHarnessIconProps(session, harnesses)}
       variant="inline"
       size={glyphSize}
     />

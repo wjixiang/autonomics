@@ -4,6 +4,8 @@
   "protectedHint": "Protected: read-only",
   "uploaded": "{{count}} file(s) uploaded",
   "unreadable": "Cannot be opened",
+  "symlink": "Symbolic link",
+  "unavailableSymlink": "Symbolic link: target is unavailable or outside the workspace",
   "search": "Search files",
   "searchPlaceholder": "Search files",
   "clearSearch": "Clear search",

@@ -245,6 +245,47 @@ fn symlinks_leaving_the_root_are_refused_but_internal_ones_work() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn directory_listings_describe_links_without_recursing_through_them() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = LocalStore::new(root);
+    std::fs::create_dir(root.join("real")).unwrap();
+    std::fs::write(root.join("real/note.txt"), b"notes").unwrap();
+    symlink("real", root.join("alias")).unwrap();
+    symlink("real/note.txt", root.join("note.txt")).unwrap();
+    symlink(".", root.join("back")).unwrap();
+    symlink("missing", root.join("broken")).unwrap();
+    symlink("loop", root.join("loop")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), root.join("external")).unwrap();
+
+    let entries = store.list_dir("", true).await.unwrap();
+    let entry = |path: &str| entries.iter().find(|entry| entry.path == path).unwrap();
+    assert!(entry("alias").is_dir && entry("alias").is_symlink && entry("alias").readable);
+    assert!(entry("back").is_dir && entry("back").readable);
+    assert!(entry("note.txt").is_symlink && entry("note.txt").readable);
+    assert_eq!(entry("note.txt").len, 5);
+    assert!(!entry("real/note.txt").is_symlink);
+    for path in ["broken", "loop", "external"] {
+        let entry = entry(path);
+        assert!(entry.is_symlink && !entry.readable && !entry.is_dir);
+    }
+    assert_eq!(entries.len(), 8);
+    assert_eq!(
+        store.list_dir("alias", false).await.unwrap()[0].path,
+        "alias/note.txt"
+    );
+    assert!(store.list_dir("external", false).await.is_err());
+    assert_eq!(
+        store.read_text_bounded("note.txt", 100).await.unwrap(),
+        "notes"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn the_root_itself_may_be_a_symlink() {
     use std::os::unix::fs::symlink;
     let real = tempfile::tempdir().unwrap();

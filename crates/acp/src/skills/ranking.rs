@@ -39,11 +39,11 @@ const CONCEPTS: &[&str] = &[
     "幻灯片|演示文稿|ppt|pptx|slides|presentation",
     "电子表格|工作簿|spreadsheet|excel|xlsx",
     "流程图|flowchart|flow chart",
-    "浏览器|browser",
+    "浏览器|内置浏览器|桌面浏览器|打开网页|网页截图|截图网页|网页交互|填表|表单填写|browser|desktop browser|browser tab|web page|webpage|screenshot|fill form",
     "代码审查|代码评审|code review|review code",
     "单元测试|unit test|unit tests|unit testing",
     "翻译|translate|translation",
-    "编排|多代理|多智能体|跨harness|acp调度|调度harness|调度代理|代理任务|其他harness|另一个harness|另一个agent|不同harness|委派|分派|交接|切换harness|并行代理|工作树|orchestrate|orchestration|cross harness|multi agent|acp harness|acp harnesses|another harness|other harness|different harness|delegate|delegated|delegation|dispatch|handoff|hand off|second opinion|worktree|worktrees|fan out",
+    "编排|多代理|多智能体|跨harness|acp调度|调度harness|调度代理|代理任务|其他harness|另一个harness|另一个agent|其他agent|其他代理|其他会话|同workspace|同工作区|工作区其他|agent活动|代理活动|不同harness|委派|分派|交接|切换harness|并行代理|工作树|orchestrate|orchestration|cross harness|multi agent|acp harness|acp harnesses|another harness|other harness|different harness|other agent|other agents|peer agent|peer agents|sibling session|sibling sessions|agent activity|workspace agents|delegate|delegated|delegation|dispatch|handoff|hand off|second opinion|worktree|worktrees|fan out",
 ];
 
 // Actions alone are too general to trigger a topic match.
@@ -472,7 +472,7 @@ mod tests {
         let candidates = [
             (
                 "autonomics-orchestration",
-                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses via the local daemon HTTP API.",
+                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses via the local daemon HTTP API, and inspect peer agent sessions or activity in the same workspace.",
             ),
             (
                 "autonomics-wiki",
@@ -484,8 +484,11 @@ mod tests {
             "请委派另一个 harness 帮我评审这个架构方案",
             "把当前任务拆成多个工作树并行处理，通过 ACP 调度不同 harness",
             "把会话交接给其他 harness 继续推进",
+            "查询同 workspace 下其他 agent 的活动",
+            "看看同工作区其他代理现在在做什么",
             "Delegate this subtask to another harness and get a second opinion",
             "Orchestrate a multi-agent cross-harness discussion across worktrees",
+            "Check what other agents in this workspace are doing",
         ] {
             assert_eq!(
                 rank(prompt, &candidates),
@@ -500,6 +503,42 @@ mod tests {
         ] {
             assert!(
                 !rank(unrelated, &candidates).contains(&"autonomics-orchestration".to_string()),
+                "should not match unrelated prompt: {unrelated}"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_prompts_match_across_chinese_and_english() {
+        let candidates = [
+            (
+                "autonomics-browser",
+                "Control, inspect, and verify live web pages in the built-in Autonomics desktop browser via the autonomics browser CLI (snapshot, read, screenshot, click, fill, wait, dialog).",
+            ),
+            (
+                "autonomics-wiki",
+                "Interact with the local Autonomics Wiki daemon HTTP API.",
+            ),
+            ("scanpy", "Single-cell QC, PCA/UMAP and clustering"),
+        ];
+        for prompt in [
+            "请用内置浏览器打开这个网页并截图看看渲染效果",
+            "检查当前浏览器标签页里的表单并填表提交",
+            "Inspect the shared browser tab and take a screenshot of the web page",
+            "Use autonomics browser to click the button and read the rendered page",
+        ] {
+            assert_eq!(
+                rank(prompt, &candidates),
+                ["autonomics-browser"],
+                "{prompt}"
+            );
+        }
+        for unrelated in [
+            "请帮我修改这个函数的返回值",
+            "Send a curl request to the local JSON API",
+        ] {
+            assert!(
+                !rank(unrelated, &candidates).contains(&"autonomics-browser".to_string()),
                 "should not match unrelated prompt: {unrelated}"
             );
         }

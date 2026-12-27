@@ -37,9 +37,10 @@ pub mod workspace;
 pub use distillation::DistillationConfig;
 pub use error::{AcpError, Result};
 pub use manager::{
-    AcpManager, McpEndpointConfig, McpInstallRequest, McpInstallStarted, McpInstallStatus,
-    RecommendationConfig, TrackedTurn,
+    AcpManager, LiveAcpSessionProcess, McpEndpointConfig, McpInstallRequest, McpInstallStarted,
+    McpInstallStatus, RecommendationConfig, TrackedTurn,
 };
+pub use mcp::shared_process::SharedMcpProcessInfo;
 pub use media::{LocalImagePayload, ResolvedSessionVisual, TurnDiskImage};
 pub use storage::AcpStorage;
 pub use types::*;

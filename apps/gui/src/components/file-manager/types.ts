@@ -7,13 +7,14 @@ export interface FileManagerEntry {
   /** Path relative to the source root; no leading slash (`""` is the root). */
   path: string;
   isDir: boolean;
+  isSymlink?: boolean;
   /** Size in bytes for files. */
   size?: number;
   /** Unix modification time in seconds. */
   modifiedAt?: number | null;
   /** `false` marks a protected entry: listed and previewable, never writable. */
   writable?: boolean;
-  /** `false` marks an unreadable folder: listed with a lock icon and not enterable. */
+  /** `false` marks an entry that is listed but cannot be opened. */
   readable?: boolean;
   /** Number of direct children for folders, when the backend reports it. */
   children?: number | null;

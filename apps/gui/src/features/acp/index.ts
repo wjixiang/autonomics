@@ -10,6 +10,7 @@ if (!i18next.hasResourceBundle("en", "acp")) {
 }
 
 export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
+export { AcpDashboard } from "./acp-dashboard";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
@@ -28,7 +29,9 @@ export {
   distillAcpSession,
   fetchAcpGlobalSystemSkillInstallations,
   fetchAcpSessionDistillations,
+  fetchRuntimeAcpConfig,
   fetchWikiDistillationConfig,
+  updateRuntimeAcpConfig,
   updateWikiDistillationConfig,
 } from "./acp-api";
 export { AcpPermissionGate } from "./acp-permission-gate";
@@ -48,6 +51,7 @@ export {
   deleteAcpQueuedPrompt,
   ensureAcpAccountUsageLoaded,
   ensureAcpLoaded,
+  getAcpLiveActivity,
   isAcpSessionWorking,
   loadAcpSessionDetail,
   loadAcpSessionDistillations,
@@ -62,9 +66,12 @@ export {
   reorderAcpQueuedPrompts,
   steerAcpQueuedPrompt,
   submitAcpPrompt,
+  updateAcpDefaultPermissionMode,
   updateAcpQueuedPrompt,
   registerAcpOpeners,
   useAcpPendingPermissionCount,
+  useAcpSelector,
+  useAcpSessionStream,
   useAcpState,
   useAcpUnreadCompletionCount,
   type AcpUnreadCompletion,
@@ -76,8 +83,10 @@ export type {
   HarnessInput,
   HarnessPreset,
   PermissionMode,
+  PermissionModeChoice,
   ProbeResult,
   ResearchTask,
+  RuntimeAcpConfig,
   SessionActivitySummary,
   SessionDetail,
   SessionStatus,
@@ -86,6 +95,7 @@ export type {
   WikiDistillationRecord,
 } from "./acp-types";
 
+export { resolveEffectivePermissionMode } from "./acp-types";
 export { acpFileLocation, acpFileReference } from "./acp-file-context";
 export { AcpWorkspaceFile } from "./acp-workspace-file";
 export { registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";

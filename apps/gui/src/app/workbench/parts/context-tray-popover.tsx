@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { Paperclip, X } from "lucide-react";
+import { Layers, Paperclip, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -36,10 +36,10 @@ export function ContextTrayPopover({ mobile = false }: { mobile?: boolean }) {
         "data-open:bg-sidebar-accent data-open:text-sidebar-foreground",
         isDragging && dragState !== "over" && "ring-1 ring-primary",
         dragState === "over" && "bg-primary text-primary-foreground ring-2 ring-primary",
-        mobile ? "h-10 px-2 text-xs" : "h-5 text-[11px]",
+        mobile ? "size-11 justify-center text-xs" : "h-5 text-[11px]",
       )} />}>
-        <Paperclip className={mobile ? "size-5" : "size-3"} aria-hidden />
-        <span aria-hidden>{count}</span>
+        {mobile ? <Layers className="size-5" aria-hidden /> : <Paperclip className="size-3" aria-hidden />}
+        {(!mobile || count > 0) && <span aria-hidden>{count}</span>}
       </PopoverTrigger>
       <PopoverContent side={mobile ? "bottom" : "top"} align="end" initialFocus={isDragging ? false : undefined}
         positionerClassName="has-[[data-context-dragging]]:pointer-events-none has-[[data-context-dragging]]:opacity-0"

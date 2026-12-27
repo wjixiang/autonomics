@@ -48,7 +48,9 @@ function makeWorkspaceSource(workspaceId: string): FileManagerSource {
       return entries.map((entry) => ({
         path: entry.path,
         isDir: entry.is_dir,
-        size: entry.len,
+        isSymlink: entry.is_symlink,
+        readable: entry.readable,
+        size: entry.readable === false ? undefined : entry.len,
         modifiedAt: entry.modified_at == null ? null : entry.modified_at / 1000,
         writable: entry.writable,
         children: entry.children ?? undefined,
@@ -182,7 +184,12 @@ export function AcpWorkspaceFiles(props: {
 
   const openFile = (entry: FileManagerEntry) => {
     setExpanded(false);
-    openAcpWorkspaceFile({ workspaceId: props.workspaceId, path: entry.path, writable: entry.writable !== false }, props.sourceEditorId);
+    openAcpWorkspaceFile({
+      workspaceId: props.workspaceId,
+      path: entry.path,
+      // The atomic text editor does not replace symlinks.
+      writable: entry.writable !== false && !entry.isSymlink,
+    }, props.sourceEditorId);
   };
   return (
     <div className={props.fillHeight ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"} data-testid="acp-workspace-files">

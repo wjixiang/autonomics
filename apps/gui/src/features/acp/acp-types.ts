@@ -1,5 +1,20 @@
 export type PermissionMode = "ask" | "auto_allow_workspace" | "auto_allow_all";
 
+export type PermissionModeChoice = "inherit" | PermissionMode;
+
+export type RuntimeAcpConfig = {
+  default_permission_mode: PermissionMode;
+};
+
+/** Resolve effective launch permission: workspace override > harness override > global default. */
+export function resolveEffectivePermissionMode(
+  workspaceMode: PermissionMode | null | undefined,
+  harnessMode: PermissionMode | null | undefined,
+  globalDefault: PermissionMode,
+): PermissionMode {
+  return workspaceMode ?? harnessMode ?? globalDefault;
+}
+
 export type McpAccessMode = "read_only" | "curate" | "full";
 
 export type RuntimeMcpConfig = {
@@ -35,7 +50,7 @@ export type HarnessConfig = {
   env_remove: string[];
   default_cwd?: string | null;
   auth_method?: string | null;
-  permission_mode: PermissionMode;
+  permission_mode: PermissionMode | null;
   attach_mcp: boolean;
   mcp_access: McpAccessMode;
   enabled: boolean;
@@ -105,7 +120,7 @@ export type HarnessInput = {
   env_remove: string[];
   default_cwd?: string | null;
   auth_method?: string | null;
-  permission_mode: PermissionMode;
+  permission_mode: PermissionMode | null;
   attach_mcp: boolean;
   mcp_access?: McpAccessMode;
   enabled: boolean;
@@ -575,7 +590,7 @@ export type AcpWorkspace = {
   base_branch?: string | null;
   mounts: AcpWorkspaceMount[];
   default_harness_id?: string | null;
-  permission_mode: PermissionMode;
+  permission_mode: PermissionMode | null;
   standing_instructions?: string | null;
   wiki_entry_id?: string | null;
   target_location_id?: string | null;
@@ -993,7 +1008,7 @@ export type BulkSkillAdoptionResult = {
 export type AcpSystemSkill = {
   id: string;
   version: string;
-  integration: "daemon_api" | "mcp";
+  integration: "daemon_api" | "mcp" | "cli";
   access: "read_only" | "read_write";
   api_modules: string[];
   file_paths: string[];

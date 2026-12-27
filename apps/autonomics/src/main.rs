@@ -112,6 +112,13 @@ fn main() -> color_eyre::Result<()> {
                 .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
             runtime.block_on(commands::bib::run_bib(bib))
         }
+        Some(Command::Browser(browser)) => {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| color_eyre::eyre::eyre!("failed to build tokio runtime: {e}"))?;
+            runtime.block_on(commands::browser::run_browser(browser))
+        }
         Some(Command::Run(args)) => commands::run::run_headless(args),
         Some(Command::Config(args)) => commands::config::run_config(args),
         Some(Command::Skill(args)) => commands::skill::run_skill(args),

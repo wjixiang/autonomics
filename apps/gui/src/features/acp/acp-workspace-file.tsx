@@ -278,6 +278,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
             position={position}
             appliedPositionRef={appliedPositionRef}
             viewStateRef={monacoViewStateRef}
+            autoFocus={visible}
             ariaLabel={writable ? t("workspace.editFile") : path}
             readOnly={!writable}
             onChange={updateDraft}
@@ -312,7 +313,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     body = (
       <Suspense fallback={loading}>
         <EmbeddedPdfReader bytes={loaded.bytes} title={path.split("/").at(-1) ?? path}
-          markupSource={acpFileLocation(workspaceId, path).uri} readerRef={pdfReaderRef}
+          markupSource={acpFileLocation(workspaceId, path).uri} visible={visible} readerRef={pdfReaderRef}
           viewportRef={pdfViewportRef} onClose={onPdfClose} />
       </Suspense>
     );

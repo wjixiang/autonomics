@@ -2734,6 +2734,150 @@
         ]
       }
     },
+    "/api/v1/wiki/entries/{id}/canvas/preview": {
+      "get": {
+        "operationId": "wiki_preview_canvas",
+        "parameters": [
+          {
+            "description": "Entry id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Canvas left, top, width and height in world pixels. Supply all four or none.",
+            "in": "query",
+            "name": "x",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "y",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "region_width",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "region_height",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "PNG width (256–2048, default 1600).",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "PNG height (256–2048, default 1000).",
+            "in": "query",
+            "name": "height",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Canvas preview"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Invalid rectangle or output dimensions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Entry not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiError"
+                }
+              }
+            },
+            "description": "Chromium renderer unavailable"
+          }
+        },
+        "summary": "Render a static PNG of the saved canvas or a world-coordinate rectangle",
+        "tags": [
+          "wiki-cells"
+        ]
+      }
+    },
     "/api/v1/wiki/entries/{id}/cells": {
       "get": {
         "operationId": "wiki_get_cells",

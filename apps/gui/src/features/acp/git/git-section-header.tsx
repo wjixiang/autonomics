@@ -19,7 +19,7 @@ export function AcpGitSectionHeader(props: {
           type="button"
           variant="ghost"
           size="xs"
-          className="h-auto min-h-6 min-w-0 flex-1 justify-start text-left"
+          className="h-auto min-h-6 min-w-0 flex-1 justify-start text-left hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent"
           aria-expanded={!props.collapsed}
           onClick={props.onToggle}
         >

@@ -50,7 +50,7 @@ pub(super) async fn collect(workspace: &Workspace) -> crate::Result<WorkspaceOut
             .await
             .map_err(super::fs_error)?
         {
-            if entry.is_dir {
+            if entry.is_dir || !entry.readable {
                 continue;
             }
             found.push((

@@ -75,6 +75,7 @@ struct Request {
 #[derive(Clone)]
 pub(crate) struct Session {
     launch: Arc<Launch>,
+    pid: Option<u32>,
     queries: mpsc::Sender<Request>,
     state: Arc<ServerState>,
     stop: CancellationToken,
@@ -112,6 +113,7 @@ impl Session {
                 tracing::warn!(server = config.id, %error, "language server launch failed");
                 LspError::ServerUnavailable
             })?;
+        let pid = child.id();
         let (tx, rx) = mpsc::channel(MAX_IN_FLIGHT);
         let finished = CancellationToken::new();
         let finished_guard = finished.clone().drop_guard();
@@ -131,6 +133,7 @@ impl Session {
         });
         Ok(Self {
             launch: Arc::new(launch),
+            pid,
             queries: tx,
             state,
             stop,
@@ -140,6 +143,10 @@ impl Session {
 
     pub fn launch(&self) -> &Launch {
         &self.launch
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     pub async fn wait_ready(&self) -> bool {

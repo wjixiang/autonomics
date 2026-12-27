@@ -26,7 +26,7 @@ export type ReaderWorkspaceOptions = {
   markupSource?: string;
   expectedHash?: string | null;
   initialViewport?: PdfViewportState | null;
-  autoFocus?: boolean;
+  autoFocus?: boolean | (() => boolean);
   onViewportChange?: (viewport: PdfViewportState) => void;
   onCollectMarkup?: (resource: ContextResource) => boolean;
   onReference?: (selection: ReaderSelection) => void;

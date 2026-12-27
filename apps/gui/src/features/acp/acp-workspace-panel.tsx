@@ -20,8 +20,9 @@ import {
   SettingsSection,
 } from "@/features/system";
 import { cn } from "@/lib/utils";
-import type { AcpMountAccess, AcpWorkspace, WorkspaceLspAccess } from "./acp-types";
-import { refreshAcpOverview } from "./acp-store";
+import type { AcpMountAccess, AcpWorkspace, PermissionMode, PermissionModeChoice, WorkspaceLspAccess } from "./acp-types";
+import { PermissionModeIcon } from "./acp-permission-icon";
+import { ensureAcpLoaded, refreshAcpOverview, useAcpSelector } from "./acp-store";
 import { refreshAcpWorkspaces, upsertAcpWorkspace } from "./acp-workspace-store";
 import {
   fetchDatalakeLocations,
@@ -138,6 +139,25 @@ export function AcpWorkspacePanel(props: {
     targetRoot !== (workspace.remote_root_path ?? null);
   const lspOptions = (["disabled", "editor", "editor_and_agent"] satisfies WorkspaceLspAccess[])
     .map((value) => ({ value, label: t(`workspace.lspAccess.${value}`) }));
+  const defaultPermissionMode = useAcpSelector((snap) => snap.defaultPermissionMode);
+  const workspacePermissionValue: PermissionModeChoice = workspace.permission_mode ?? "inherit";
+  const effectiveWorkspacePermission: PermissionMode =
+    workspace.permission_mode ?? defaultPermissionMode;
+  const workspacePermissionItems: { value: PermissionModeChoice; label: string }[] = [
+    {
+      value: "inherit",
+      label: t("permissions.inheritWorkspaceWithEffective", {
+        mode: t(`permissions.${defaultPermissionMode}`),
+      }),
+    },
+    { value: "ask", label: t("permissions.ask") },
+    { value: "auto_allow_workspace", label: t("permissions.auto_allow_workspace") },
+    { value: "auto_allow_all", label: t("permissions.auto_allow_all") },
+  ];
+
+  useEffect(() => {
+    ensureAcpLoaded();
+  }, []);
 
   useEffect(() => {
     if (!showSettings) return;
@@ -748,6 +768,117 @@ export function AcpWorkspacePanel(props: {
                 </div>
               </Card>
             </section>
+          )}
+
+          {!workspace.archived && (
+            page ? (
+              <SettingsSection heading={t("workspace.permissionMode")}>
+                <SettingsCard>
+                  <SettingsRow
+                    title={t("workspace.permissionMode")}
+                    description={t("workspace.permissionModeDesc")}
+                  >
+                    <div className="flex items-center gap-2" data-testid="acp-workspace-permission">
+                      <PermissionModeIcon
+                        mode={effectiveWorkspacePermission}
+                        className={effectiveWorkspacePermission === "ask" ? "text-muted-foreground" : undefined}
+                      />
+                      <Select
+                        disabled={busy}
+                        items={workspacePermissionItems}
+                        value={workspacePermissionValue}
+                        onValueChange={(value) => {
+                          if (!value) return;
+                          const next = value === "inherit" ? null : (value as PermissionMode);
+                          void run(
+                            async () => {
+                              upsertAcpWorkspace(
+                                await updateAcpWorkspace(workspace.id, { permission_mode: next }),
+                              );
+                            },
+                            () => {
+                              toast.success(t("workspace.permissionModeSaved"));
+                            },
+                          );
+                        }}
+                      >
+                        <SelectTrigger
+                          aria-label={t("workspace.permissionMode")}
+                          className={cn(
+                            sel,
+                            effectiveWorkspacePermission === "auto_allow_all" &&
+                              "text-amber-600 dark:text-amber-400",
+                          )}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {workspacePermissionItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </SettingsRow>
+                </SettingsCard>
+              </SettingsSection>
+            ) : (
+              <section data-testid="acp-workspace-permission">
+                <InspectorHeading>{t("workspace.permissionMode")}</InspectorHeading>
+                <Card size="sm" className="gap-0 py-0">
+                  <CardContent className="space-y-1.5 p-2.5 text-xs">
+                    {!props.compact && (
+                      <p className="text-muted-foreground">{t("workspace.permissionModeDesc")}</p>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <PermissionModeIcon
+                        mode={effectiveWorkspacePermission}
+                        className={effectiveWorkspacePermission === "ask" ? "text-muted-foreground" : undefined}
+                      />
+                      <Select
+                        disabled={busy}
+                        items={workspacePermissionItems}
+                        value={workspacePermissionValue}
+                        onValueChange={(value) => {
+                          if (!value) return;
+                          const next = value === "inherit" ? null : (value as PermissionMode);
+                          void run(
+                            async () => {
+                              upsertAcpWorkspace(
+                                await updateAcpWorkspace(workspace.id, { permission_mode: next }),
+                              );
+                            },
+                            () => {
+                              toast.success(t("workspace.permissionModeSaved"));
+                            },
+                          );
+                        }}
+                      >
+                        <SelectTrigger
+                          aria-label={t("workspace.permissionMode")}
+                          className={cn(
+                            sel,
+                            effectiveWorkspacePermission === "auto_allow_all" &&
+                              "text-amber-600 dark:text-amber-400",
+                          )}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {workspacePermissionItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </CardContent>
+                </Card>
+              </section>
+            )
           )}
 
           {!workspace.archived && !workspace.remote_root_path && (
