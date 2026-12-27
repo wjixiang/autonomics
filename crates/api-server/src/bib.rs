@@ -79,6 +79,7 @@ pub fn router(shared: BibShared) -> Router {
         .merge(crate::bib_transfer::router())
         .merge(crate::rss::router())
         .route("/health", get(health))
+        .route("/research-notes", get(daily::notes).put(daily::save_note))
         .route("/inbox", post(daily::inbox))
         .route("/maintenance/attachments", post(daily::attachments))
         .route("/collections/membership", post(daily::membership))
@@ -3119,6 +3120,42 @@ struct AddAnnotationRequest {
     attachment_key: Option<String>,
 }
 
+impl AddAnnotationRequest {
+    fn checked_kind(&self) -> Result<AnnotationKind, (StatusCode, Json<ApiError>)> {
+        let kind = AnnotationKind::from_str(
+            &self
+                .kind
+                .as_deref()
+                .unwrap_or("comment")
+                .to_ascii_lowercase(),
+        );
+        if kind == AnnotationKind::Unknown {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "unsupported annotation type",
+            ));
+        }
+        if matches!(kind, AnnotationKind::Area | AnnotationKind::Underline)
+            && (self.page.unwrap_or_default() == 0
+                || !self.rects.as_ref().is_some_and(|rs| {
+                    !rs.is_empty()
+                        && rs.iter().all(|r| {
+                            r.space.as_deref() == Some("pdf")
+                                && r.left >= 0.
+                                && r.top >= 0.
+                                && r.width > 0.
+                                && r.height > 0.
+                                && r.left + r.width <= 1.001
+                                && r.top + r.height <= 1.001
+                        })
+                }))
+        {
+            return Err(error(StatusCode::BAD_REQUEST, "PDF selection required"));
+        }
+        Ok(kind)
+    }
+}
+
 #[utoipa::path(method(post), path = "/api/v1/bib/articles/{id}/annotations", tag = "bibliography-annotations",
     operation_id = "bib_bib_add_annotation",
     summary = "Add annotation",
@@ -3135,10 +3172,7 @@ async fn add_annotation(
     if input.content.trim().is_empty() {
         return Err(error(StatusCode::BAD_REQUEST, "content is required"));
     }
-    let kind = match input.kind.as_deref().map(str::to_ascii_lowercase) {
-        Some(ref kind) if kind == "highlight" => AnnotationKind::Highlight,
-        _ => AnnotationKind::Comment,
-    };
+    let kind = input.checked_kind()?;
     let annotation = shared
         .bib
         .add_annotation_with_metadata(
@@ -3211,7 +3245,7 @@ async fn update_annotation(
         .bib
         .update_annotation(&id, patch)
         .await
-        .map_err(internal)?
+        .map_err(reliability_error)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "Annotation not found"))?;
     Ok(Json(json!({ "annotation": annotation })))
 }
@@ -3226,7 +3260,11 @@ async fn delete_annotation(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    shared.bib.delete_annotation(&id).await.map_err(internal)?;
+    shared
+        .bib
+        .delete_annotation(&id)
+        .await
+        .map_err(reliability_error)?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
@@ -3277,10 +3315,7 @@ async fn add_attachment_annotation(
     if input.content.trim().is_empty() {
         return Err(error(StatusCode::BAD_REQUEST, "content is required"));
     }
-    let kind = match input.kind.as_deref().map(str::to_ascii_lowercase) {
-        Some(ref kind) if kind == "highlight" => AnnotationKind::Highlight,
-        _ => AnnotationKind::Comment,
-    };
+    let kind = input.checked_kind()?;
     let annotation = shared
         .bib
         .add_annotation_with_metadata(

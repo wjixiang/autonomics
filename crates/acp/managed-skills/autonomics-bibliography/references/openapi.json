@@ -207,8 +207,11 @@
       "AnnotationKind": {
         "description": "The kind of user-added annotation. Notes never exist on their own: a\nremark is always the `comment` of the highlighted passage it explains\n(`Highlight`), or a free-standing remark on the article (`Comment`).",
         "enum": [
+          "underline",
+          "area",
           "highlight",
-          "comment"
+          "comment",
+          "unknown"
         ],
         "type": "string"
       },
@@ -8056,6 +8059,53 @@
           }
         },
         "summary": "List requests",
+        "tags": [
+          "bibliography"
+        ]
+      }
+    },
+    "/api/v1/bib/research-notes": {
+      "get": {
+        "operationId": "bib_research_notes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "List research notes with evidence snapshots",
+        "tags": [
+          "bibliography"
+        ]
+      },
+      "put": {
+        "operationId": "bib_save_research_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "Concurrent edit"
+          }
+        },
+        "summary": "Save a research note at the expected revision",
         "tags": [
           "bibliography"
         ]

@@ -10,3 +10,4 @@ export { searchLibraryForPalette, snippetRanges, type PaletteLiteratureResult } 
 
 /** `[@` citation completion for Markdown editors. */
 export { searchLibraryForCitation, type CitationSuggestion } from "./citation-suggest-search";
+export { ResearchNotes } from "./research-notes";

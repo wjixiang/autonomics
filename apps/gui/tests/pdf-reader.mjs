@@ -82,7 +82,7 @@ try {
       await page.waitForTimeout(200);
       await ready();
       assert.equal(await page.locator('[data-output=zoom]').textContent(), '100%');
-      for (const zoomed of [false, true]) {
+      for (const [zoomed,underline] of [[false,false],[false,true],[true,false],[false,true]]) {
         if (zoomed) {
           await page.locator('[data-action=zoom-in]').evaluate(button => button.click());
           await ready();
@@ -120,8 +120,11 @@ try {
           `Glyph/selection mismatch DPR=${dpr} rotation=${rotation}: ${JSON.stringify(geometry)}`);
         await page.waitForFunction(() => !document.querySelector('.reader-selection-popup').hidden);
         const annotationId = annotations.length;
-        await page.locator('[data-color]').first().evaluate(button => button.click());
+        const tool = underline ? '[data-action=tool-underline]' : '[data-color]';
+        await page.locator(tool).first().evaluate(button => button.click());
         await page.waitForFunction(count => document.querySelectorAll(`[data-annotation-id="${count}"]`).length > 0, annotationId);
+        assert.equal(annotations[annotationId].kind, underline ? 'underline' : 'highlight');
+        if (underline) await page.locator(tool).evaluate(button => button.click());
         const highlight = await page.evaluate(() => {
           const nodes = [...document.querySelectorAll('.reader-annotation')];
           const latest = nodes.at(-1).dataset.annotationId;

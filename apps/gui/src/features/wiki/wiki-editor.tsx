@@ -1,3 +1,4 @@
+import { EvidenceLinks } from "./evidence-links";
 /**
  * Wiki entry editor surface: the body of one workbench editor tab. Fetches
  * the entry through the shared cache, renders its cells and the
@@ -115,10 +116,23 @@ export function WikiEntrySurface({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" onClickCapture={event=>{
+      const href=(event.target as Element).closest("a")?.getAttribute("href");
+      if(!href || !/^#evidence-[a-f0-9-]{36}\.[a-f0-9-]{36}$/i.test(href))return;
+      const ref=event.currentTarget.querySelector<HTMLDetailsElement>("#"+CSS.escape(href.slice(1)));
+      if(!ref)return;
+      event.preventDefault();
+      event.stopPropagation();
+      const panel=ref.closest<HTMLDetailsElement>("details[data-evidence]");
+      if(panel)panel.open=true;
+      ref.open=true;
+      ref.scrollIntoView({block:"center"});
+      ref.querySelector<HTMLButtonElement>("button[data-source]")?.click();
+    }}>
       {/* The entry is a list of cells and each is edited on its own; there is
           no whole-document editor. */}
       <div className="flex min-h-0 flex-1 flex-col">
+        <EvidenceLinks content={entry.content} />
         <ReadingView
           entry={entry}
           navigation={navigation}

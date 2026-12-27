@@ -472,9 +472,9 @@ export async function migrateZoteroBundle({
               const data = child.data;
               const kind = data.annotationType;
               const content = String(
-                kind === "highlight" ? (data.annotationText ?? "") : (data.annotationComment ?? ""),
+                kind === "note" ? (data.annotationComment ?? "") : kind === "image" ? "Region" : (data.annotationText ?? ""),
               ).trim();
-              if (!file || !target || !openPdf || !content || (kind !== "highlight" && kind !== "note")) {
+              if (!file || !target || !openPdf || !content || !["highlight", "underline", "image", "note"].includes(String(kind))) {
                 report.mappings.push({
                   type: "annotation",
                   key: child.key,
@@ -521,13 +521,13 @@ export async function migrateZoteroBundle({
                   "POST",
                   `${path}/attachments/${encodeURIComponent(target)}/annotations`,
                   {
-                    kind: kind === "note" ? "comment" : "highlight",
+                    kind: kind === "note" ? "comment" : kind === "image" ? "area" : kind,
                     content,
                     rects,
                     page,
                     tags: [marker, ...tags],
                     color: data.annotationColor,
-                    comment: kind === "highlight" ? data.annotationComment : undefined,
+                    comment: kind !== "note" ? data.annotationComment : undefined,
                   },
                 );
                 if (!annotation.tags?.includes(marker))

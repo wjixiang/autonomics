@@ -241,3 +241,38 @@ pub(super) async fn attachments(
     report["orphans"] = json!(orphans);
     Ok(Json(report))
 }
+
+#[utoipa::path(get,path="/api/v1/bib/research-notes",tag="bibliography",operation_id="bib_research_notes",summary="List research notes with evidence snapshots",responses((status=200,body=Value)))]
+pub(super) async fn notes(State(shared): State<Arc<BibShared>>) -> ApiResult {
+    shared
+        .bib
+        .manage(Action::ResearchNotes)
+        .await
+        .map(Json)
+        .map_err(reliability_error)
+}
+
+#[utoipa::path(put,path="/api/v1/bib/research-notes",tag="bibliography",operation_id="bib_save_research_note",summary="Save a research note at the expected revision",request_body=Value,responses((status=200,body=Value),(status=409,description="Concurrent edit")))]
+pub(super) async fn save_note(
+    State(shared): State<Arc<BibShared>>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let id = field(&body, "id")?.to_owned();
+    field(&body, "title")?;
+    let revision = body["revision"]
+        .as_i64()
+        .filter(|n| *n >= 0 && *n < i64::MAX)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid note revision"))?;
+    if !body["paragraphs"].is_array()
+        || !body["matrix"].is_object()
+        || !body["relations"].is_array()
+    {
+        return Err(error(StatusCode::BAD_REQUEST, "invalid note"));
+    }
+    shared
+        .bib
+        .manage(Action::SaveResearchNote { id, revision, body })
+        .await
+        .map(Json)
+        .map_err(reliability_error)
+}

@@ -397,8 +397,11 @@ impl BibCore {
         let conn = self.write_conn();
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
         let outcome: Result<Option<String>> = async {
-        let mut rows = tx.query("SELECT article_id FROM annotations WHERE id = ?1", turso::params![id]).await?;
+        let mut rows = tx.query("SELECT article_id,kind FROM annotations WHERE id = ?1", turso::params![id]).await?;
         let Some(row) = rows.next().await? else { return Ok(None); };
+        if AnnotationKind::from_str(&row.get::<String>(1)?) == AnnotationKind::Unknown {
+            return Err(crate::Error::MetadataConflict("Unsupported annotation is read-only".into()));
+        }
         let article_id = row.get::<String>(0)?;
         drop(rows);
         if let Some(comment) = patch.comment {
@@ -448,17 +451,20 @@ impl BibCore {
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
         let mut rows = tx
             .query(
-                "SELECT article_id FROM annotations WHERE id = ?1",
+                "SELECT article_id,kind FROM annotations WHERE id = ?1",
                 turso::params![id],
             )
             .await?;
-        let article_id = rows
-            .next()
-            .await?
-            .map(|row| row.get::<String>(0))
-            .transpose()?;
+        let record = rows.next().await?;
         drop(rows);
-        if let Some(article_id) = article_id {
+        if let Some(row) = record {
+            if AnnotationKind::from_str(&row.get::<String>(1)?) == AnnotationKind::Unknown {
+                tx.rollback().await?;
+                return Err(crate::Error::MetadataConflict(
+                    "Unsupported annotation is read-only".into(),
+                ));
+            }
+            let article_id = row.get::<String>(0)?;
             crate::zotero_model::delete_annotation_item(&tx, id).await?;
             tx.execute("DELETE FROM annotations WHERE id = ?1", turso::params![id])
                 .await?;
@@ -771,6 +777,25 @@ fn parse_dt(s: &str) -> Option<chrono::DateTime<Utc>> {
 mod tests {
     use super::*;
     use crate::types::{AnnotationUpdate, Article, FileFormat, FullText, FullTextSource};
+
+    #[tokio::test]
+    async fn future_annotation_remains_read_only() {
+        let core = BibCore::open(":memory:").await.unwrap();
+        core.upsert_article(&Article::new("test", "Future"))
+            .await
+            .unwrap();
+        core.write_conn().execute("INSERT INTO annotations(id,article_id,kind,content) VALUES ('x','test','future','snapshot')",()).await.unwrap();
+        let patch = AnnotationUpdate {
+            comment: Some("overwrite".into()),
+            ..Default::default()
+        };
+        assert!(core.update_annotation("x", patch).await.is_err());
+        assert!(core.delete_annotation("x").await.is_err());
+        let records = core.list_annotations("test", None).await.unwrap();
+        assert_eq!(records[0].kind, AnnotationKind::Unknown);
+        assert_eq!(records[0].content, "snapshot");
+        assert!(records[0].comment.is_empty());
+    }
 
     #[tokio::test]
     async fn metadata_is_mirrored_into_zotero_items_without_replacing_highlight_text() {

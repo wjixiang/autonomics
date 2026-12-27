@@ -1290,3 +1290,21 @@
 .reader-citation-highlight[hidden] {
   display: none;
 }
+
+[data-annotation-tool="area"] .reader-page-wrapper {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.reader-annotation-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 8px;
+}
+.reader-annotation-filters select { max-width: 100%; }
+.reader-annotation-filters button, .reader-tool-center button[aria-pressed="true"] {
+  background: var(--accent);
+  border-radius: 4px;
+  padding: 4px;
+}

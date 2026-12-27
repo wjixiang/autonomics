@@ -5,7 +5,7 @@ import { defaultAnnotationColor, annotationPalette } from '@/lib/annotation-colo
 import { AnnotationHoverCard } from './annotation-hover-card';
 
 export type ReaderAnnotation = {
-  id: string; content: string; kind?: "highlight" | "comment"; page?: number; color?: string;
+  id: string; content: string; kind?: "highlight" | "comment" | "underline" | "area"; page?: number; color?: string;
   comment?: string; tags?: string[];
   rects?: Array<{ left: number; top: number; width: number; height: number; space?: string; text_range?: ReadingTextRange }>;
 };
@@ -73,7 +73,7 @@ export class AnnotationInspector {
     }, { signal });
     root.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('.reader-annotation-popup,.reader-annotation-context-menu')) return;
-      if (root.dataset.annotationTool === 'highlight' || root.dataset.annotationTool === 'note') { this.down = null; this.close(); return; }
+      if (['area','underline','highlight','note'].includes(root.dataset.annotationTool ?? '')) { this.down = null; this.close(); return; }
       if (!(event.target as Element).closest('.reader-page-area,.reader-reflow')) { this.close(); return; }
       if (root.dataset.annotationTool && root.dataset.annotationTool !== 'pointer') {
         this.down = null; this.close(); return;
@@ -108,7 +108,7 @@ export class AnnotationInspector {
   }
 
   setAnnotations(annotations: ReaderAnnotation[]) {
-    this.annotations = new Map(annotations.map(annotation => [annotation.id, annotation]));
+    this.annotations = new Map(annotations.filter(a => !a.kind || ["comment","highlight","underline","area"].includes(a.kind)).map(annotation => [annotation.id, annotation]));
     if (this.selected && !this.annotations.has(this.selected)) this.close();
     if (this.contextTarget && !this.annotations.has(this.contextTarget)) this.closeContextMenu();
     this.scheduleLayout();

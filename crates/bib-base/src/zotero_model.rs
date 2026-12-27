@@ -970,12 +970,19 @@ pub(crate) async fn sync_annotation_item(
     let item_id = if let Some(attachment) = attachment {
         let annotation_type = match annotation.kind {
             AnnotationKind::Highlight => 1,
+            AnnotationKind::Underline => 5,
+            AnnotationKind::Area => 3,
+            AnnotationKind::Unknown => {
+                return Err(crate::Error::MetadataConflict(
+                    "unknown annotation type".into(),
+                ));
+            }
             AnnotationKind::Comment => 2,
         };
         let annotation_item = insert_item(conn, ITEM_TYPE_ANNOTATION).await?;
         let (text, comment) = match annotation.kind {
             AnnotationKind::Comment => (None, Some(annotation.content.clone())),
-            AnnotationKind::Highlight => (Some(annotation.content.clone()), None),
+            _ => (Some(annotation.content.clone()), None),
         };
         // An explicit comment (agent note on a highlight) wins over the
         // kind-based default, but `text` keeps the quoted source text.

@@ -8,6 +8,12 @@ use turso::{
 
 #[derive(Debug)]
 pub enum Action {
+    ResearchNotes,
+    SaveResearchNote {
+        id: String,
+        revision: i64,
+        body: Value,
+    },
     Inventory,
     References,
     Rename {
@@ -33,6 +39,36 @@ impl BibBase {
 impl BibCore {
     pub(crate) async fn manage(&self, action: Action) -> Result<Value> {
         let conn = self.write_conn();
+        if matches!(action, Action::ResearchNotes) {
+            let mut rows = conn
+                .query(
+                    "SELECT id,revision,body FROM researchNotes ORDER BY rowid DESC",
+                    (),
+                )
+                .await?;
+            let mut notes = Vec::new();
+            while let Some(row) = rows.next().await? {
+                let mut note: Value = serde_json::from_str(&row.get::<String>(2)?)?;
+                note["id"] = json!(row.get::<String>(0)?);
+                note["revision"] = json!(row.get::<i64>(1)?);
+                notes.push(note);
+            }
+            return Ok(json!({"notes":notes}));
+        }
+        if let Action::SaveResearchNote { id, revision, body } = action {
+            let data = serde_json::to_string(&body)?;
+            let changed = if revision == 0 {
+                conn.execute("INSERT INTO researchNotes(id,revision,body) VALUES(?1,1,?2) ON CONFLICT(id) DO NOTHING",params![id,data]).await?
+            } else {
+                conn.execute("UPDATE researchNotes SET body=?1,revision=revision+1 WHERE id=?2 AND revision=?3",params![data,id,revision]).await?
+            };
+            if changed != 1 {
+                return Err(Error::MetadataConflict(
+                    "Note changed. Reload before editing.".into(),
+                ));
+            }
+            return Ok(json!({"revision":revision+1}));
+        }
         if matches!(action, Action::References) {
             let mut rows=conn.query("SELECT vfsPath FROM itemAttachments WHERE vfsPath IS NOT NULL UNION SELECT file_path FROM fulltexts UNION SELECT vfsExtractedPath FROM fulltextItems WHERE vfsExtractedPath IS NOT NULL",()).await?;
             let mut paths = vec![];
@@ -91,7 +127,7 @@ impl BibCore {
                 Ok(json!({"updated":true}))
             }
             Action::Membership{id,collection,expected,value}=>crate::collections::guard_membership(&tx,&id,&collection,expected,value).await,
-            Action::Inventory | Action::References=>unreachable!(),
+            Action::ResearchNotes | Action::SaveResearchNote{..} | Action::Inventory | Action::References=>unreachable!(),
         }}.await;
         match result {
             Ok(v) => {

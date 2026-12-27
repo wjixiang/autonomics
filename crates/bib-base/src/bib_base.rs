@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS identifiers (
 
 CREATE INDEX IF NOT EXISTS idx_identifiers_value ON identifiers(value);
 
+CREATE TABLE IF NOT EXISTS researchNotes (
+    id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    body TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS annotations (
     id          TEXT PRIMARY KEY,
     article_id  TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,

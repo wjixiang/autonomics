@@ -1,7 +1,7 @@
 # Bibliography API Endpoint Index
 
 Generated from `autonomics-bibliography` OpenAPI contract (`/api/v1/bib/*`).
-Scope: 93 paths, 133 operations, 124 schemas.
+Scope: 94 paths, 135 operations, 124 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -32,6 +32,8 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | POST | `/api/v1/bib/maintenance/snapshots/{id}/restore` | Restore to a new state directory | application/json → RestoreSnapshotRequest |
 | POST | `/api/v1/bib/maintenance/snapshots/{id}/verify` | Verify backup contents against the manifest | — |
 | GET | `/api/v1/bib/requests` | List requests | — |
+| GET | `/api/v1/bib/research-notes` | List research notes with evidence snapshots | — |
+| PUT | `/api/v1/bib/research-notes` | Save a research note at the expected revision | application/json → object |
 
 ## bibliography-annotations
 
