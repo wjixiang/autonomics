@@ -47,7 +47,7 @@ impl TestGateway {
     pub async fn restart_after(self, downtime: Duration) -> Self {
         let dir = self.stop_and_keep_state().await;
         tokio::time::sleep(downtime).await;
-        start_gateway(dir, None, None).await
+        start_gateway(dir, None, None, false).await
     }
 
     async fn stop_and_keep_state(self) -> tempfile::TempDir {
