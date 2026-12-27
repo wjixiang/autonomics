@@ -15,7 +15,7 @@ use super::{
 };
 use crate::cells::{
     CanvasEdge, CanvasEdgeInput, CanvasPatch, Cell, CellInput, CellKind, GroupCell,
-    arrange_canvas_layouts, auto_place_layout, compute_group_bounds, default_dimensions,
+    arrange_canvas_layouts, compute_group_bounds, default_dimensions, place_missing,
 };
 use crate::service::WikiHandle;
 use crate::storage::types::KnowledgeEntryData;
@@ -258,11 +258,6 @@ impl ToolFunction for WikiCreateTool {
             .iter()
             .filter(|c| !c.stored && c.kind != GroupCell::NAME)
             .any(|c| c.layout.x.is_some() && c.layout.y.is_some());
-        let all_explicit_xy = cells
-            .iter()
-            .filter(|c| !c.stored && c.kind != GroupCell::NAME)
-            .all(|c| c.layout.x.is_some() && c.layout.y.is_some());
-
         let auto_mode: Option<&str> = if let Some(mode) = input.arrange.as_deref() {
             Some(mode)
         } else if !preview_edges.is_empty() && !any_explicit_xy {
@@ -306,25 +301,14 @@ impl ToolFunction for WikiCreateTool {
                     }
                 }
             }
-        } else if any_explicit_xy && !all_explicit_xy {
-            // 混合情况：为缺少坐标的卡片防重叠补位
-            for idx in 0..cells.len() {
-                if cells[idx].stored || cells[idx].kind == GroupCell::NAME {
-                    continue;
-                }
-                if cells[idx].layout.x.is_none() || cells[idx].layout.y.is_none() {
-                    let placed = auto_place_layout(&cells[..idx], &cells[idx].kind, None, None);
-                    if cells[idx].layout.x.is_none() {
-                        cells[idx].layout.x = placed.x;
-                    }
-                    if cells[idx].layout.y.is_none() {
-                        cells[idx].layout.y = placed.y;
-                    }
-                    if cells[idx].layout.width.is_none() {
-                        cells[idx].layout.width = placed.width;
-                    }
-                }
-            }
+        } else if !resolved_wraps.is_empty() {
+            // Resolve member positions before computing their enclosing group.
+            place_missing(
+                cells
+                    .iter_mut()
+                    .filter(|c| !c.stored && c.kind != GroupCell::NAME)
+                    .map(|c| (c.kind.as_str(), c.content.as_str(), &mut c.layout)),
+            );
         }
 
         // 计算 group.wrap_ref_ids 包络坐标

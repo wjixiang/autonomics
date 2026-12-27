@@ -1,5 +1,6 @@
 {
   "dashboard": {
+    "noNew": "No new sessions in this period",
     "title": "Session overview",
     "back": "Back to session overview",
     "launch": "Start session",

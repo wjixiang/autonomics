@@ -305,6 +305,7 @@
     "forward": "前进"
   },
   "mobile": {
+    "new": "新建",
     "openTabs": "打开的标签页",
     "tabCount_other": "{{count}} 个标签页",
     "closeOthers": "关闭其他",

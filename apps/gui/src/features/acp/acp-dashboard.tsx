@@ -69,7 +69,7 @@ function SessionChart({ sessions, selected, select }: {
           {[14, 30].map(value => (
             <button key={value} type="button" aria-pressed={period === value}
               onClick={() => { setPeriod(value); if (selected !== undefined) select(); }}
-              className="rounded-md px-2 py-1 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground">
+              className="rounded-md px-2 py-1 max-md:min-h-9 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground">
               {t("dashboard.days", { count: value })}
             </button>
           ))}
@@ -100,7 +100,7 @@ function SessionChart({ sessions, selected, select }: {
             );
           })}
         </div>
-      ) : <p className="py-10 text-center text-sm text-muted-foreground">{t("dashboard.noNew")}</p>}
+      ) : <p className="py-10 max-md:py-3 text-center text-sm text-muted-foreground">{t("dashboard.noNew")}</p>}
     </section>
   );
 }
@@ -183,18 +183,18 @@ export function AcpDashboard({ onWorkspace }: { onWorkspace: (id: string) => voi
           {error || workspaceError}<Button variant="outline" size="xs" onClick={() => void refreshAcpOverview()}>{t("sidebar.refresh")}</Button>
         </div>}
         {loading && !sessions.length ? <Skeleton className="h-56" /> : <>
-          <div className="grid grid-cols-2 gap-2 @min-[640px]:grid-cols-5 @min-[840px]:gap-4">
+          <div className="grid grid-cols-2 gap-2 max-md:grid-cols-5 max-md:gap-1 @min-[640px]:grid-cols-5 @min-[840px]:gap-4">
             {metrics.map(([key, Icon, color]) => (
               <button key={key} type="button" aria-pressed={filter === key} onClick={() => select(filter === key ? "current" : key)}
-                className={cn(panel, "flex flex-col gap-2 p-3 text-left hover:bg-muted aria-pressed:border-primary/50 aria-pressed:bg-primary/5 @min-[740px]:p-4", key === "current" && "col-span-2 @min-[640px]:col-span-1")}>
-                <span className="flex items-center gap-2 text-xs text-muted-foreground"><Icon className={cn("size-4", color)} />{t(`dashboard.${key}`)}</span>
-                <span className="text-2xl font-semibold tabular-nums">{buckets[key].length}</span>
+                className={cn(panel, "flex min-w-0 flex-col gap-2 p-3 text-left max-md:items-center max-md:justify-between max-md:gap-1 max-md:px-0.5 max-md:py-2 max-md:text-center hover:bg-muted aria-pressed:border-primary/50 aria-pressed:bg-primary/5 @min-[740px]:p-4", key === "current" && "md:col-span-2 md:@min-[640px]:col-span-1")}>
+                <span className="flex max-w-full items-center gap-2 text-xs text-muted-foreground max-md:flex-col max-md:gap-1 max-md:text-[11px] max-md:[overflow-wrap:anywhere]"><Icon className={cn("size-4", color)} />{t(`dashboard.${key}`)}</span>
+                <span className="text-2xl font-semibold tabular-nums max-md:text-lg">{buckets[key].length}</span>
               </button>
             ))}
           </div>
           {sessions.length > 0 && <SessionChart sessions={sessions} selected={typeof filter === "object" && "day" in filter ? filter.day : undefined}
             select={day => select(day === undefined ? "current" : { day })} />}
-          <div className="grid gap-4 @min-[580px]:grid-cols-2">
+          <div className="grid gap-4 max-md:order-last @min-[580px]:grid-cols-2">
             <section className={cn(panel, "p-4")}>
               <h2 className={cn(heading, "mb-2")}><FolderOpen className="size-4 text-chart-1" />{t("dashboard.workspaces")}</h2>
               <div className="max-h-44 overflow-y-auto">

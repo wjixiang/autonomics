@@ -60,6 +60,7 @@ import { findWikiDocument } from "@/features/wiki/wiki-document";
 import { getEntryDemoDiagnostics } from "@/features/wiki/demo-diagnostics";
 import { ConfigView } from "@/features/system";
 import { Button } from "@/components/ui/button";
+import { MOBILE_QUERY } from "@/hooks/use-mobile";
 import { ContainerSidebarLayout } from "@/components/ui/container-sidebar";
 import { boundedContextText } from "./editor-context-snapshots";
 import { registerEditorKind, editorKind, type EditorContext } from "./editor-registry";
@@ -83,6 +84,7 @@ import {
   openWikiEntryEditor,
   patchEditorParams,
   patchEditorState,
+  stepWikiHistory,
   pruneUnknownEditors,
   useWorkbenchState,
   type BrowserEditorState,
@@ -140,7 +142,7 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
 
 function AcpWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(MOBILE_QUERY).matches);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const focusWorkspaceId =
     typeof editor.params.workspaceId === "string" ? editor.params.workspaceId : null;
@@ -174,7 +176,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
         />
       }
     >
-      <div className="tab-header flex items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2" data-mobile-page-actions={workspace ? undefined : ""}>
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
@@ -246,6 +248,7 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
   const sessionId = String(editor.params.sessionId ?? "");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  useEditorSidebarToggle(`settings:${editor.id}`, () => setSettingsOpen(open => !open));
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {
@@ -326,7 +329,7 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
 function WikiWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "wiki"]);
   const openGraph = () => openEditor({ kind: "wiki-graph" });
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(MOBILE_QUERY).matches);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
 
   return (
@@ -338,7 +341,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
       defaultWidth={240}
       sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
     >
-      <div className="tab-header flex items-center gap-2 border-b px-2">
+      <div className="tab-header flex items-center gap-2 border-b px-2" data-mobile-page-actions="">
         <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
@@ -403,17 +406,6 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
     [current.entryId, editor],
   );
 
-  const step = useCallback(
-    (delta: -1 | 1) => {
-      const snapshot = stateOf(editor);
-      const next = snapshot.cursor + delta;
-      if (next < 0 || next >= snapshot.stack.length) return;
-      if (editorKind(editor.kind)?.confirmLeave?.(editor)) return;
-      patchEditorState(editor.id, { ...snapshot, cursor: next, mode: "read" });
-    },
-    [editor],
-  );
-
   const canBack = state.cursor > 0;
   const canForward = state.cursor < state.stack.length - 1;
 
@@ -429,7 +421,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
       <section aria-label={i18n.t("workbench:views.wiki")} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WikiEntrySurface
           navigation={
-            <span className="flex shrink-0 items-center gap-0.5">
+            <span className="hidden shrink-0 items-center gap-0.5 md:flex">
               <button
                 type="button"
                 aria-label={i18n.t("workbench:commands.toggleSidebar")}
@@ -445,7 +437,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
                 aria-label={i18n.t("workbench:navigation.back")}
                 title={i18n.t("workbench:navigation.back")}
                 disabled={!canBack}
-                onClick={() => step(-1)}
+                onClick={() => stepWikiHistory(editor, -1)}
                 className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
                 <ArrowLeft className="size-3.5" />
@@ -455,7 +447,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
                 aria-label={i18n.t("workbench:navigation.forward")}
                 title={i18n.t("workbench:navigation.forward")}
                 disabled={!canForward}
-                onClick={() => step(1)}
+                onClick={() => stepWikiHistory(editor, 1)}
                 className="grid size-6 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
               >
                 <ArrowRight className="size-3.5" />

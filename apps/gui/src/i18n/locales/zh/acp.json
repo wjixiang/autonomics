@@ -1,5 +1,6 @@
 {
   "dashboard": {
+    "noNew": "这段时间没有新增会话",
     "title": "会话概览",
     "back": "返回会话概览",
     "launch": "新建会话",

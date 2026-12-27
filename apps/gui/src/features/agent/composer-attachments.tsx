@@ -1,6 +1,7 @@
 import { ChangeSet, type EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { invertedEffects, isolateHistory } from "@codemirror/commands";
+import { useEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -19,14 +20,14 @@ function Attachment({ chip, remove }: { chip: Chip; remove: () => void }) {
   const { resource, token, preview } = chip;
   const { title } = resource;
   return (
-    <span className="mx-0.5 inline-flex max-w-full items-center rounded-md border border-border bg-secondary align-middle text-xs text-muted-foreground">
-      <button type="button" className="flex min-w-0 items-center gap-1 px-1.5 hover:text-foreground"
+    <span className="mx-0.5 inline-flex max-w-full max-md:my-0.5 items-center rounded-md border border-border bg-secondary align-middle text-xs text-muted-foreground">
+      <button type="button" className="flex min-w-0 items-center gap-1 px-1.5 max-md:min-h-7 max-md:px-2 max-md:text-[13px] hover:text-foreground"
         title={t("draftAttachments.previewTitle", { title })} onClick={() => preview(resource)}>
         <ContextResourceIcon resource={resource} />
         <span className="max-w-48 truncate">{token.slice(1, -1)}</span>
       </button>
       {resource.kind !== "image" && (
-        <button type="button" className="grid size-4 shrink-0 place-items-center hover:text-foreground"
+        <button type="button" className="grid size-8 md:size-4 shrink-0 place-items-center hover:text-foreground"
           aria-label={t("draftAttachments.removeAttachment", { title })} onClick={remove}>
           <X className="size-3" />
         </button>
@@ -162,18 +163,24 @@ export function AttachmentPreviews({ chips, preview, setPreview, remove }: {
 }) {
   const { t } = useTranslation("context");
   const images = chips.filter(chip => chip.resource.kind === "image");
+  const strip = useRef<HTMLElement>(null);
+  const lastImage = images.at(-1)?.resource.id;
+  useEffect(() => {
+    const el = strip.current;
+    if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
+  }, [lastImage]);
   return <>
     {images.length > 0 && (
-      <section aria-label={t("draftAttachments.sectionLabel")} className="flex flex-wrap gap-2 px-3 pt-3">
+      <section ref={strip} aria-label={t("draftAttachments.sectionLabel")} className="flex gap-3 overflow-x-auto overscroll-x-contain px-3 pt-3 [scrollbar-width:none] md:flex-wrap md:gap-2 md:overflow-visible">
         {images.map(({ resource, token }) => (
-          <div key={resourceKey(resource)} className="relative size-12">
+          <div key={resourceKey(resource)} className="relative size-14 shrink-0 md:size-12">
             <button type="button" className="size-full overflow-hidden rounded-lg border border-border"
               aria-label={resource.title} title={t("draftAttachments.previewTitle", { title: resource.title })}
               onClick={() => setPreview(resource)}>
               <img alt="" className="size-full object-cover" src={resource.content} />
               <span className="absolute bottom-0 left-0 rounded bg-black/75 px-1 text-[10px] text-white">{token.slice(token.lastIndexOf("#"), -1)}</span>
             </button>
-            <button type="button" className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
+            <button type="button" className="absolute -right-1 -top-1 grid size-6 md:size-4 max-md:after:absolute max-md:after:-inset-1.5 place-items-center rounded-full border border-border bg-card text-muted-foreground hover:text-foreground"
               aria-label={t("draftAttachments.removeAttachment", { title: resource.title })} onClick={() => remove(resource)}>
               <X className="size-3" />
             </button>
@@ -183,7 +190,7 @@ export function AttachmentPreviews({ chips, preview, setPreview, remove }: {
     )}
     {preview && (
       <Dialog open onOpenChange={open => { if (!open) setPreview(null); }}>
-        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[calc(var(--app-height,100dvh)*0.85)] overflow-y-auto overscroll-contain sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="break-words pr-6">{preview.title}</DialogTitle>
             <DialogDescription>{contextKindLabel[preview.kind]} · {preview.scope}</DialogDescription>

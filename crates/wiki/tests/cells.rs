@@ -30,6 +30,69 @@ fn cell(kind: &str, content: &str) -> CellInput {
 }
 
 #[tokio::test]
+async fn batch_creation_persists_positions_and_body_edits_keep_them() {
+    let storage = TursoWikiStorage::open_in_memory().await.unwrap();
+    let id = uuid::Uuid::new_v4();
+    let mut hidden = cell("md", "stored");
+    hidden.stored = true;
+    let mut inputs = vec![cell("md", "first"), hidden, cell("md", "last")];
+    storage
+        .create_entry_with_cells(entry(id, "Canvas", ""), &inputs)
+        .await
+        .unwrap();
+    let saved = storage.list_cells(id).await.unwrap();
+    assert_eq!(saved[0].layout.x, Some(-384.0));
+    assert_eq!(saved[0].layout.y, Some(0.0));
+    assert!(saved[0].layout.height.is_none());
+    assert!(saved[1].layout.is_empty());
+    assert_eq!(saved[2].layout.y, Some(252.0));
+
+    for (input, old) in inputs.iter_mut().zip(&saved) {
+        input.id = Some(old.id.clone());
+    }
+    inputs[0].content = "longer body
+"
+    .repeat(15);
+    inputs[1].stored = false;
+    inputs.insert(0, cell("note", "new"));
+    storage
+        .set_cells(storage.get_entry(id).await.unwrap(), &inputs)
+        .await
+        .unwrap();
+    let next = storage.list_cells(id).await.unwrap();
+    assert_eq!(next[1].layout, saved[0].layout);
+    assert_eq!(next[3].layout, saved[2].layout);
+    assert!(next[0].layout.y.unwrap() > next[3].layout.y.unwrap());
+    assert!(next[2].layout.y.unwrap() > next[0].layout.y.unwrap());
+    assert!(
+        next.iter()
+            .all(|c| c.layout.x.is_some() && c.layout.y.is_some())
+    );
+}
+
+#[test]
+fn automatic_positions_respect_later_rectangles_and_partial_coordinates() {
+    let mut inputs = vec![
+        cell("md", "auto"),
+        cell("md", "x"),
+        cell("md", "y"),
+        cell("md", "fixed"),
+    ];
+    inputs[1].layout.x = Some(12.0);
+    inputs[2].layout.y = Some(40.0);
+    inputs[3].layout.x = Some(10.0);
+    inputs[3].layout.y = Some(40.0);
+    inputs[3].layout.height = Some(500.0);
+    let saved = wiki::cells::materialize(&inputs).unwrap();
+    assert_eq!(saved[3].layout, inputs[3].layout);
+    assert_eq!(saved[2].layout.y, Some(40.0));
+    assert!(saved[2].layout.x.unwrap() > 778.0);
+    assert_eq!(saved[1].layout.x, Some(12.0));
+    assert!(saved[0].layout.y.unwrap() > 540.0);
+    assert!(saved[1].layout.y.unwrap() > saved[0].layout.y.unwrap() + 220.0);
+}
+
+#[tokio::test]
 async fn empty_cells_keep_their_ids_and_can_be_filled_later() {
     let storage = TursoWikiStorage::open_in_memory().await.unwrap();
     let id = uuid::Uuid::new_v4();
@@ -770,7 +833,10 @@ async fn shared_cells_keep_identity_and_refresh_every_entry_projection() {
     assert_eq!(second_cells.len(), 2);
     assert_eq!(second_cells[1].id, id);
     assert_eq!(second_cells[1].title, "Shared title");
-    assert_eq!(second_cells[1].layout.x, None);
+    // References use the destination canvas, independent of the source x=42.
+    assert_eq!(second_cells[1].layout.x, second_cells[0].layout.x);
+    assert_ne!(second_cells[1].layout.x, Some(42.0));
+    assert!(second_cells[1].layout.y.unwrap() > second_cells[0].layout.y.unwrap());
     let second_before = storage.get_entry(second).await.unwrap();
     assert_eq!(second_before.content, "Existing body\n\nOriginal cell body");
 

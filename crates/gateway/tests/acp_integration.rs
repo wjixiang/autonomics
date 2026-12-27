@@ -720,6 +720,7 @@ async fn research_info_mcp_endpoint_defaults_to_curate() {
     for expected in [
         "wiki_search",
         "wiki_get",
+        "wiki_preview_canvas",
         "wiki_list",
         "wiki_attach_artifact",
         "wiki_create",

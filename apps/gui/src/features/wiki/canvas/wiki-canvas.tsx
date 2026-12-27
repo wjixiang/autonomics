@@ -498,6 +498,18 @@ export function WikiCanvas({
     return resolveCellRects(doc?.cells ?? [], measuredHeightsRef.current);
   }, [doc, measureVersion]);
 
+  // Moving any positioned cell changes the origin of the automatic stack.
+  // Capture its current positions before the first manual move.
+  const automaticPositions = useCallback(() => {
+    const positions = new Map<string, Partial<CellLayout>>();
+    for (const cell of visibleCells) {
+      if (typeof cell.layout?.x === "number" && typeof cell.layout.y === "number") continue;
+      const rect = nodeRects.get(cell.id);
+      if (rect) positions.set(cell.id, { x: rect.x, y: rect.y });
+    }
+    return positions;
+  }, [visibleCells, nodeRects]);
+
   const snapshotOf = useCallback(
     (cells: WikiCell[], edgeList: CanvasEdge[]): CanvasSnapshot => {
       const rects = resolveCellRects(cells, measuredHeightsRef.current);
@@ -1799,7 +1811,7 @@ export function WikiCanvas({
         const step = gridSpacingForZoom(vpRef.current.zoom) * (e.shiftKey ? 5 : 1);
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
         const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-        const updates = new Map<string, Partial<CellLayout>>();
+        const updates = automaticPositions();
         selectedIds.forEach((id) => {
           const r = nodeRects.get(id);
           if (r) updates.set(id, { x: Math.round(r.x + dx), y: Math.round(r.y + dy) });
@@ -1820,6 +1832,7 @@ export function WikiCanvas({
     };
   }, [
     applyLocalLayouts,
+    automaticPositions,
     deleteSelection,
     editingCellId,
     editingEdgeId,
@@ -2088,6 +2101,7 @@ export function WikiCanvas({
       const maxZ = visibleCells.reduce((acc, c) => Math.max(acc, c.layout?.z_index ?? 0), 0);
       let moved = false;
       let ended = false;
+      const positions = automaticPositions();
       let lastUpdates = new Map<string, Partial<CellLayout>>();
 
       const onUp = () => {
@@ -2102,7 +2116,7 @@ export function WikiCanvas({
         setIsDragging(false);
         setDraggingNodeIds(new Set());
         if (moved && lastUpdates.size > 0) {
-          applyLocalLayouts(lastUpdates, true, true);
+          applyLocalLayouts(new Map([...positions, ...lastUpdates]), true, true);
         }
       };
 
@@ -2158,8 +2172,8 @@ export function WikiCanvas({
             z_index: maxZ + zOffset++,
           });
         });
+        applyLocalLayouts(lastUpdates.size ? updates : new Map([...positions, ...updates]));
         lastUpdates = updates;
-        applyLocalLayouts(updates, false, false);
       };
 
       window.addEventListener("pointermove", onMove);
@@ -2169,6 +2183,7 @@ export function WikiCanvas({
     },
     [
       applyLocalLayouts,
+      automaticPositions,
       beginDragSelectionGuard,
       editingCellId,
       isHoldingSpace,

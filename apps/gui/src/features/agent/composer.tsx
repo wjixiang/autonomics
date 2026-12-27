@@ -41,6 +41,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, leafName, statusLabel } from "./agent";
+import { MobileComposerTools } from "./mobile-composer-tools";
 import { AttachmentPreviews, type Chip } from "./composer-attachments";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { composerIndicatorColor } from "./composer-indicator-color";
@@ -248,7 +249,7 @@ export function AgentComposer(props: AgentComposerProps) {
     props.permissionOptions?.find((option) => option.value === props.permission?.value)?.icon ??
     <Shield className="size-3.5" />;
   const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
-  const showToolbar = showModelSettings || showPermission || showCompact || props.contextUsage ||
+  const showToolbar = (isMobile && imagePaste) || showModelSettings || showPermission || showCompact || props.contextUsage ||
     props.contextControl || props.slashCommands?.length || props.onSlashOpen;
   const effortItems: EffortOption[] = (props.effortOptions ?? EFFORT_OPTIONS).map((option) => {
     const labelKey = option.value === "default"
@@ -554,9 +555,15 @@ export function AgentComposer(props: AgentComposerProps) {
     }
   };
 
-  const handlePasteImages = async (files: File[], pastedText: string) => {
+  const handlePasteImages = async (files: File[], pastedText: string, fromPicker = false) => {
     if (!files.length || !imagePaste || pasting) return;
     const agent = activeAgent;
+    const nativeImages = fromPicker && Boolean(props.onPasteContext);
+    if (nativeImages && (files.length + resources.filter(item => item.kind === "image").length > 16 ||
+      files.some(file => file.size > 8 * 1024 * 1024))) {
+      toast.error(t("image.pickerLimit"));
+      return;
+    }
     setPasting(true);
     try {
       const images = await Promise.all(
@@ -564,19 +571,23 @@ export function AgentComposer(props: AgentComposerProps) {
           if (!supportsContextImage(file.type)) {
             throw new Error(t("image.unsupported"));
           }
-          if (file.size > 1300000) throw new Error(t("image.tooLarge"));
+          if (!nativeImages && file.size > 1300000) throw new Error(t("image.tooLarge"));
           const content = await readContextImage(file).catch(() => { throw new Error(t("image.readFailed")); });
           return {
             kind: "image" as const,
             id: crypto.randomUUID(),
             title: file.name || t("image.pastedTitle"),
             scope: t("image.scope"),
-            source: "clipboard",
+            source: fromPicker ? "file" : "clipboard",
             content,
           };
         }),
       );
       if (latestDraft.current.activeAgent !== agent) return;
+      if (nativeImages && props.onPasteContext) {
+        props.onPasteContext(images);
+        return;
+      }
       const current = parseContextMessage(latestDraft.current.draft);
       const resources = [...(current?.resources ?? []), ...images];
       const next = (current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(resources);
@@ -822,6 +833,16 @@ export function AgentComposer(props: AgentComposerProps) {
       )}
     </>
   );
+
+  const toggleSlash = () => {
+    if (slashOpen) {
+      setSlashQuery(null);
+      return;
+    }
+    dismissedSlashRef.current = null;
+    editorRef.current?.insertSlashTrigger();
+  };
+  const hasSlash = allSlashCommands.length > 0 || props.onSlashOpen;
 
   const renderSendButton = (size: "icon" | "icon-sm", className?: string) => {
     const button = (
@@ -1106,12 +1127,12 @@ export function AgentComposer(props: AgentComposerProps) {
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
         <AttachmentPreviews chips={chips} preview={preview} setPreview={setPreview}
           remove={item => editorRef.current?.removeAttachment(item)} />
-        <div className={cn("flex items-end gap-2 px-3 pt-2.5", showToolbar ? "pb-1.5" : "pb-2")}>
+        <div className={cn("flex items-end gap-2 px-3 pt-1.5 md:pt-2.5", showToolbar ? "md:pb-1.5" : "pb-2")}>
           <ComposerEditor
             ref={editorRef}
             value={visibleDraft}
             ariaLabel={props.inputLabel ?? t("composer.placeholder")}
-            placeholder={promptSuggestion ?? props.placeholder ?? t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
+            placeholder={promptSuggestion ?? props.placeholder ?? (isMobile ? t("composer.placeholder") : t("composer.inputPlaceholder", { prompt: t("composer.placeholder") }))}
             slashCommands={allSlashCommands}
             resources={resources}
             onPreview={setPreview}
@@ -1191,10 +1212,18 @@ export function AgentComposer(props: AgentComposerProps) {
             renderSendButton("icon", "mb-0.5")
           ))}
         </div>
-        {Boolean(showToolbar) && <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 pt-1 text-xs text-muted-foreground md:text-[11px]">
+        {Boolean(showToolbar) && <div className="flex items-center gap-x-1 gap-y-1 px-1.5 pb-1 text-xs text-muted-foreground md:flex-wrap md:gap-x-1.5 md:px-2.5 md:pb-2 md:pt-1 md:text-[11px]">
           {/* Left utility controls: context attachment, permission policy and slash commands. */}
           <div className="flex shrink-0 items-center gap-0.5">
-            {props.contextControl}
+            {isMobile ? (
+              <MobileComposerTools
+                resources={resources}
+                onAttach={props.onPasteContext}
+                onImages={imagePaste && !pasting ? files => void handlePasteImages(files, "", true) : undefined}
+                onSlash={hasSlash && activeAgent ? toggleSlash : undefined}
+                contextControl={props.contextControl}
+              />
+            ) : props.contextControl}
             {showPermission && <DropdownMenu>
               <DropdownMenuTrigger
                 type="button"
@@ -1232,7 +1261,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>}
-            {(allSlashCommands.length > 0 || props.onSlashOpen) && (
+            {!isMobile && hasSlash && (
               <Button
                 type="button"
                 size="icon-xs"
@@ -1243,14 +1272,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 title={t("composer.slashCommandsTitle")}
                 aria-expanded={slashOpen}
                 disabled={!activeAgent}
-                onClick={() => {
-                  if (slashOpen) {
-                    setSlashQuery(null);
-                    return;
-                  }
-                  dismissedSlashRef.current = null;
-                  editorRef.current?.insertSlashTrigger();
-                }}
+                onClick={toggleSlash}
               >
                 <SquareSlash className="size-3.5" />
               </Button>
@@ -1258,7 +1280,7 @@ export function AgentComposer(props: AgentComposerProps) {
           </div>
 
           {/* Right controls: model settings, context ring, and primary send/cancel button. */}
-          <div className="ml-auto flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1.5">
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-0.5 md:flex-[1_1_16rem] md:gap-1.5">
             {showModelSettings && <button
               type="button"
               data-composer-popover=""
@@ -1268,7 +1290,7 @@ export function AgentComposer(props: AgentComposerProps) {
               aria-describedby={showEffortIcon ? `${effortGroupName}-label` : undefined}
               title={showEffortIcon ? `${modelTitle} · ${effortDescription}` : modelTitle}
               className={cn(
-                "flex min-h-7 min-w-12 max-w-44 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-56 md:min-h-0 md:px-1.5 md:py-1",
+                "flex min-h-11 min-w-12 max-w-44 md:min-h-7 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-56 md:px-1.5 md:py-1",
                 showEffortIcon && "min-w-14",
                 modelPickerOpen && "bg-accent",
               )}

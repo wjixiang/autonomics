@@ -211,6 +211,14 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       view.contentDOM.dataset.composerValue = initialValueRef.current;
       viewRef.current = view;
 
+      // Mobile keyboards resize the scroller without changing the selection.
+      const resize = new ResizeObserver(() => {
+        if (!disposed && view.hasFocus && !view.composing) {
+          view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) });
+        }
+      });
+      resize.observe(view.scrollDOM);
+
       // Capture-phase image paste listener (runs before CodeMirror's text paste).
       const onPaste = (event: ClipboardEvent) => {
         if (!event.clipboardData || event.defaultPrevented) return;
@@ -241,6 +249,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 
       return () => {
         disposed = true;
+        resize.disconnect();
         viewRef.current = null;
         mount.removeEventListener("paste", onPaste, true);
         releaseWikilinkHover();

@@ -240,6 +240,7 @@
     "collapseAll": "Collapse all providers"
   },
   "composer": {
+    "tools": "Insert and tools",
     "scheduleSend": "Schedule send",
     "scheduleLocalTime": "Send at (local time)",
     "scheduleFutureTime": "Choose a future send time.",
@@ -279,6 +280,8 @@
     "slashCancelDesc": "Cancel the current turn"
   },
   "image": {
+    "choose": "Choose photos",
+    "pickerLimit": "Choose up to 16 images, 8 MB each",
     "reading": "Reading image…",
     "unsupported": "Only PNG, JPEG, WebP and GIF images are supported",
     "tooLarge": "Image is too large — shrink it and try again (about 1 MB total)",

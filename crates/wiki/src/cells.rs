@@ -1424,6 +1424,57 @@ pub fn estimate_cell_height(kind: &str, content: &str, layout: &CellLayout) -> f
     }
 }
 
+/// Fill only missing axes. Reserve all explicit rectangles first, including
+/// those later in the batch. Auto-height cards keep their height unset.
+pub(crate) fn place_missing<'a>(
+    visible: impl Iterator<Item = (&'a str, &'a str, &'a mut CellLayout)>,
+) {
+    const GAP: f64 = 32.0;
+    let mut cells: Vec<_> = visible.collect();
+    if cells.iter().all(|(_, _, l)| l.x.is_some() && l.y.is_some()) {
+        return;
+    }
+    let mut anchor = None;
+    let mut next_y = 0.0_f64;
+    let mut next_x = 0.0_f64;
+    for (kind, content, layout) in &cells {
+        if let (Some(x), Some(y)) = (layout.x, layout.y) {
+            anchor.get_or_insert(x);
+            next_x = next_x.max(x + layout.width.unwrap_or(default_dimensions(kind).0) + GAP);
+            next_y = next_y.max(y + estimate_cell_height(kind, content, layout) + GAP);
+        }
+    }
+    // If only y was supplied, use a free column to the right of the canvas.
+    for (kind, content, layout) in &mut cells {
+        if let (None, Some(y)) = (layout.x, layout.y) {
+            layout.x = Some(next_x.ceil());
+            next_x = next_x.ceil() + layout.width.unwrap_or(default_dimensions(kind).0) + GAP;
+            next_y = next_y.max(y + estimate_cell_height(kind, content, layout) + GAP);
+        }
+    }
+    for (kind, content, layout) in cells {
+        if layout.y.is_some() {
+            continue;
+        }
+        let width = layout.width.unwrap_or(default_dimensions(kind).0);
+        layout
+            .x
+            .get_or_insert_with(|| anchor.unwrap_or(-(width / 2.0).round()));
+        let y = next_y.ceil();
+        layout.y = Some(y);
+        next_y = y + estimate_cell_height(kind, content, layout) + GAP;
+    }
+}
+
+pub(crate) fn position_cells(cells: &mut [Cell]) {
+    place_missing(
+        cells
+            .iter_mut()
+            .filter(|c| !c.stored)
+            .map(|c| (c.kind.as_str(), c.content.as_str(), &mut c.layout)),
+    );
+}
+
 fn resolve_input_boxes(cells: &[CellInput], gap: f64) -> Vec<(usize, (f64, f64, f64, f64))> {
     let mut out = Vec::new();
     let mut fallback_y = 0.0_f64;
@@ -1889,6 +1940,14 @@ pub struct CellInput {
 /// 给待写入的 cell 定稿:类型必须已注册(正文可以为空),id 缺省则新分、
 /// 重复则拒绝;位置按给出顺序编号。
 pub fn materialize(cells: &[CellInput]) -> Result<Vec<Cell>> {
+    let mut cells = materialize_unplaced(cells)?;
+    position_cells(&mut cells);
+    Ok(cells)
+}
+
+/// Delay placement until a full-document write has restored existing coordinates
+/// and split embedded attachments into their final cards.
+pub(crate) fn materialize_unplaced(cells: &[CellInput]) -> Result<Vec<Cell>> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::with_capacity(cells.len());
     for (position, cell) in cells.iter().enumerate() {

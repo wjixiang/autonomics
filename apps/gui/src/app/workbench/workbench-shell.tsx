@@ -110,14 +110,14 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
         >
           <div className={cn("flex min-h-0 min-w-0", mobile && "flex-col")}>
             {mobile ? (
-              <MobileAppBar onOpenTabs={() => sheets.setTabsOpen(true)} />
+              <MobileAppBar onMore={() => sheets.setMoreOpen(true)} onOpenTabs={() => sheets.setTabsOpen(true)} />
             ) : (
               <ActivityBar mobile={false} onLogout={logout} />
             )}
             <EditorArea />
           </div>
 
-          {mobile ? <MobileNavBar onMore={() => sheets.setMoreOpen(true)} /> : <StatusBar runtime={runtime} />}
+          {mobile ? <MobileNavBar onOpenTabs={() => sheets.setTabsOpen(true)} onNewSession={openSpawnDialog} /> : <StatusBar runtime={runtime} />}
           {mobile && (
             <>
               <MobileTabSwitcher open={sheets.tabsOpen} onOpenChange={sheets.setTabsOpen} />

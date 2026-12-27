@@ -955,7 +955,7 @@ export function AcpSessionBody({
             data-testid="acp-session-distill"
             aria-label={distillLabel}
             title={distillLabel}
-            className="size-7 shrink-0 rounded-md pointer-coarse:size-11"
+            className="min-h-12 w-full justify-start gap-3 rounded-xl px-3 text-sm md:size-7 md:min-h-0 md:justify-center md:px-0 md:pointer-coarse:size-11"
             onClick={() => {
               if (distillDisabled) return;
               setDistilling(true);
@@ -973,6 +973,7 @@ export function AcpSessionBody({
             ) : (
               <Sparkles className="size-3.5" />
             )}
+            <span className="truncate md:hidden">{distillLabel}</span>
           </Button>
         ) : null
       }
@@ -1006,7 +1007,7 @@ export function AcpSessionBody({
       data-acp-session={detail.id}
       data-context-drop={basket?.scope ?? undefined}
     >
-      <div className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
+      <div data-session-header={sourceEditorId && !detail.handoff?.context_pending ? "standalone" : undefined} className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         {headerStart}
         <AgentStatusIcon status={status} />
         {detail.forked_from && (

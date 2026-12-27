@@ -317,6 +317,7 @@ pub(crate) struct DetachResponse {
         crate::wiki::get_cells,
         crate::wiki::put_cells,
         crate::wiki::patch_canvas,
+        crate::wiki::preview_canvas,
         crate::wiki::list_artifacts,
         crate::wiki::create_artifact,
     ),

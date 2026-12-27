@@ -1,7 +1,7 @@
 # Wiki API Endpoint Index
 
 Generated from `autonomics-wiki` OpenAPI contract (`/api/v1/wiki/*`).
-Scope: 26 paths, 35 operations, 56 schemas.
+Scope: 27 paths, 36 operations, 56 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -41,6 +41,7 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | PUT | `/api/v1/wiki/cells/{id}` | Edit the shared cell body and refresh its referencing entries | application/json → CellBodyEdit |
 | PUT | `/api/v1/wiki/entries/{entry}/cell-references/{cell}` | Append a reference to an existing cell | — |
 | PATCH | `/api/v1/wiki/entries/{id}/canvas` | Incrementally update 2D canvas layouts and edges | application/json → PatchCanvasBody |
+| GET | `/api/v1/wiki/entries/{id}/canvas/preview` | Render a static PNG of the saved canvas or a world-coordinate rectangle | — |
 | GET | `/api/v1/wiki/entries/{id}/cells` | The cells and canvas edges of an entry | — |
 | PUT | `/api/v1/wiki/entries/{id}/cells` | Replace every cell (and optionally every edge) of an entry | application/json → PutCellsBody |
 

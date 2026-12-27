@@ -305,6 +305,7 @@
     "forward": "Forward"
   },
   "mobile": {
+    "new": "New",
     "openTabs": "Open tabs",
     "tabCount_one": "{{count}} open tab",
     "tabCount_other": "{{count}} open tabs",
