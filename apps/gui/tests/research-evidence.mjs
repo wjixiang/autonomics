@@ -114,7 +114,7 @@ try {
   });
   for (let n = 0; n < 20; n++) {
     const { article } = await api("bib/articles/manual", {
-      title: "Paper " + n,
+      title: "Paper " + n + (n === 19 ? " 合成证据" : ""),
       id: "",
       source: "manual",
       authors: [],
@@ -206,6 +206,64 @@ try {
     args: ["--no-sandbox"],
   });
   await open();
+  await page.evaluate(async () => {
+    window.qa = await import("/src/features/bibliography/answer.ts");
+  });
+  const answers = await page.evaluate(async () => {
+    const summary = [];
+    for (const query of [
+      "Conclusion",
+      "Conclusion NOT refutes",
+      "10.1000/phase3.0",
+      "合成证据",
+      "nonexistentxyz",
+      "Design",
+    ]) {
+      const result = await qa.answer(query, true);
+      const anchors = [];
+      for (const s of result.quotes) {
+        const target = await e.resolve(s);
+        anchors.push([
+          target.articleId,
+          target.attachmentKey,
+          target.expectedHash,
+          target.search.annotationId,
+          target.search.page,
+        ]);
+      }
+      summary.push({
+        query,
+        anchors,
+        gaps: result.gaps.length,
+        stances: result.quotes.map((s) => qa.stance(s.mark.content)),
+      });
+    }
+    return summary;
+  });
+  console.log(answers.map((a) => [a.query, a.anchors.length, a.gaps]));
+  for (const answer of answers)
+    for (const [article, key, hash, id, page] of answer.anchors)
+      assert.ok(
+        expected.some(
+          (m) =>
+            m.article === article &&
+            m.id === id &&
+            m.page === page &&
+            m.hash === hash &&
+            m.key === key,
+        ),
+      );
+  assert.deepEqual(
+    answers.map((a) => a.anchors.length),
+    [20, 10, 2, 0, 0, 20],
+  );
+  assert.equal(answers[3].gaps, 1);
+  assert.equal(
+    answers[0].stances.filter((s) => s.includes("Refutes")).length,
+    10,
+  );
+  assert.ok(answers[1].stances.every((s) => s.includes("Supports")));
+  assert.ok(answers[5].stances.every((s) => s.includes("Insufficient")));
   const note = await page.evaluate(
     async ({ ids, entry }) => {
       const pool = [];
@@ -245,6 +303,47 @@ try {
       return result;
     },
     { ids, entry },
+  );
+  await page.evaluate(
+    ({ note, ids }) => {
+      const claim = e.matrixFor({ ...note, question: "Conclusion" })[ids[0]]
+        .evidence;
+      if (
+        claim.value !== "Conclusion: supports" ||
+        claim.paragraph !== note.paragraphs[1].id ||
+        claim.verified
+      )
+        throw Error("matrix provenance");
+      const notice = e.newNote();
+      notice.relations = ["correction", "retraction", "new version"].map(
+        (kind) => ({
+          kind,
+          basis: "source",
+          from: ids[1],
+          to: ids[0],
+          checked: "2026-01-01",
+        }),
+      );
+      const before = JSON.stringify(note);
+      const tasks = e.reviewTasks([note, notice]);
+      if (
+        tasks.length !== 3 ||
+        tasks.some(
+          (t) =>
+            t.paragraphs.length !== 4 ||
+            t.cells.length !== 5 ||
+            !t.paragraphs[0].source.citekey,
+        ) ||
+        before !== JSON.stringify(note)
+      )
+        throw Error("impact");
+      if (
+        !qa.stance("结论：补充证据").includes("Supplements") ||
+        !qa.stance("Conclusion: does not support").includes("Insufficient")
+      )
+        throw Error("unsupported statement");
+    },
+    { note, ids },
   );
   assert.equal(note.paragraphs[0].text, "Manual change");
   assert.equal(note.matrix[ids[0]].sample.value, "41");
@@ -344,6 +443,12 @@ try {
   assert.ok(original);
   await rename(join(library, original), join(root, "missing.pdf"));
   assert.match(await check(source), /Attachment unavailable/);
+  const gap = await page.evaluate(async () => {
+    const { answer } = await import("/src/features/bibliography/answer.ts");
+    const { gaps, quotes } = await answer("10.1000/phase3.0");
+    return [gaps.length, quotes.length];
+  });
+  assert.deepEqual(gap, [1, 0]);
   await rename(join(root, "missing.pdf"), join(library, original));
   await api("bib/articles/" + ids[0], undefined, "DELETE");
   assert.match(await check(source), /unavailable/);
@@ -489,6 +594,12 @@ try {
   await page
     .getByRole("menuitem", { name: "Research notes", exact: true })
     .click();
+  await page.getByText("证据问答 / Evidence Q&A").click();
+  await page.getByPlaceholder(/问题关键词/).fill("10.1000/phase3.3");
+  await button("查找原文 / Find evidence").click();
+  await button("预览引用 / Preview excerpts").click();
+  await button("Cancel").last().click();
+  await page.getByText("证据问答 / Evidence Q&A").click();
   await page.getByLabel("Note title").fill("GUI draft");
   await button("Preview draft").click();
   await button("Apply draft").click();
@@ -588,6 +699,19 @@ try {
       [2, "Conclusion: supports"],
     ],
   );
+  const anchors = await page.evaluate(async () => {
+    const { answer } = await import("/src/features/bibliography/answer.ts");
+    const { quotes } = await answer("10.1000/phase3.0");
+    return quotes.map((s) => [s.mark.id, s.mark.page, s.hash]);
+  });
+  for (const mark of newLines)
+    assert.ok(
+      anchors.some(
+        ([id, page, hash]) =>
+          mark.id === id && mark.page === page && hash === source.hash,
+      ),
+    );
+  assert.equal(new Set(anchors.map(([id]) => id)).size, 4);
   console.log("PASS · native cross-page underline stores separate page quotes");
 } catch (e) {
   console.error(

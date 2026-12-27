@@ -41,6 +41,8 @@ export interface Feed {
   last_success_ms: number | null;
   last_error: string | null;
   next_due_ms: number;
+  last_added: number;
+  last_changed: number;
   item_count: number;
   unread_count: number;
 }
@@ -429,16 +431,21 @@ export function RssSubscriptions({
               let newItems = 0;
               const failures: string[] = [];
               for (const feed of feeds.filter((f) => f.spec.enabled)) {
-                const result = await gatewayRequest(
-                  "POST",
-                  api(feedPath(feed.id)),
-                  undefined,
-                  { signal },
-                );
-                const outcome = result.outcome as CheckOutcome;
-                if (outcome.status === "error")
-                  failures.push(`${feed.spec.name}: ${outcome.error}`);
-                else newItems += outcome.new_items;
+                try {
+                  const result = await gatewayRequest(
+                    "POST",
+                    api(feedPath(feed.id)),
+                    undefined,
+                    { signal },
+                  );
+                  const outcome = result.outcome as CheckOutcome;
+                  if (outcome.status === "error")
+                    failures.push(`${feed.spec.name}: ${outcome.error}`);
+                  else newItems += outcome.new_items;
+                } catch (error) {
+                  if (signal.aborted) throw error;
+                  failures.push(feed.spec.name + " · " + String(error));
+                }
               }
               if (failures.length) toast.error(failures.join("; "));
               else
@@ -523,6 +530,12 @@ export function RssSubscriptions({
               <Trash2 />
             </Button>
           </div>
+          {feed.last_success_ms != null && (
+            <p className="text-xs text-muted-foreground">
+              {l("Last success", "上次成功检查")} · {new Date(feed.last_success_ms).toLocaleString()}
+              {" · "}{l("New", "新增")} {feed.last_added ?? 0} · {l("Changed", "变更")} {feed.last_changed ?? 0}
+            </p>
+          )}
           <details className="rss-feed-settings">
             <summary>
               {t("rss.manageSubscription")}

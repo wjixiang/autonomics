@@ -251,6 +251,18 @@ try {
     alerts.items[1].alerts = ["correction"];
     alerts.items[0].DOI = alerts.items[1].DOI = "10.1/test";
     ok(m.check(alerts).length === 2, "correction and duplicate");
+    const affected = alerts.clusters.filter((c) =>
+      c.refs.some((r) => r.id === alerts.items[1].id),
+    );
+    ok(
+      affected.length &&
+        affected.every((c) =>
+          m
+            .check(alerts)
+            .some((w) => w.includes("correction") && w.includes(c.id)),
+        ),
+      "affected citation clusters",
+    );
     const copy = staticWord(w.wordFile(first));
     fails(() => w.readWord(copy));
     const bib = await f.bibtex(first);

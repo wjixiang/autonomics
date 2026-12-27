@@ -4,8 +4,8 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/build-icons.mjs",
-    "prebuild": "node scripts/build-icons.mjs",
+    "predev": "node scripts/build-icons.mjs && npm run build:replica",
+    "prebuild": "node scripts/build-icons.mjs && npm run build:replica",
     "preelectron:dev": "node scripts/build-icons.mjs",
     "predesktop": "node scripts/build-icons.mjs",
     "pretest:electron": "node scripts/build-icons.mjs",
@@ -60,7 +60,9 @@
     "desktop:package": "node scripts/package-desktop.mjs",
     "test:electron": "node tests/electron-browser.mjs",
     "build:writing": "node scripts/build-writing.mjs",
-    "test:writing": "npm run build:writing && node tests/writing.mjs"
+    "test:writing": "npm run build:writing && node tests/writing.mjs",
+    "build:replica": "node scripts/build-replica.mjs",
+    "test:replica": "npm run build:replica && node tests/replica.mjs --ui"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

@@ -96,6 +96,10 @@ pub fn router_with_bib(
                 .is_some_and(|token| !token.trim().is_empty()),
         ),
     );
+    let provision = api_server::replica::admin(bib_shared.clone()).layer(
+        axum::middleware::from_fn_with_state(auth.clone(), bearer_or_session),
+    );
+    let members = api_server::replica::members(bib_shared.clone());
     let bib = api_server::bib::router(bib_shared).layer(axum::Extension(wiki.clone()));
     let wiki_router = api_server::wiki::router(wiki);
     let gated = env_token.filter(|t| !t.trim().is_empty());
@@ -123,6 +127,8 @@ pub fn router_with_bib(
         .with_state(auth.clone());
     Router::new()
         .merge(docs)
+        .merge(provision)
+        .merge(members)
         .merge(session)
         .merge(mcp_relay_router)
         .merge(mcp_router)

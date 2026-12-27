@@ -420,3 +420,45 @@ async fn tracked_search_is_incremental_and_does_not_archive() {
     );
     assert_eq!(shared.bib.article_count().await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn check_delta_survives_replays_edits_and_pause() {
+    let shared = BibShared::open_in_memory().await.unwrap();
+    let store = &shared.rss;
+    let feed = store
+        .create_feed(spec("https://example.org/feed"))
+        .await
+        .unwrap();
+    let mut items = rss::parse_feed(
+        "<rss><channel><item><guid>same</guid><title>First</title></item></channel></rss>",
+    )
+    .unwrap();
+    let outcome = rss::CheckOutcome {
+        feed_id: feed.id.clone(),
+        status: "fetched",
+        new_items: 0,
+        total_items: 1,
+        error: None,
+    };
+    for (title, expected) in [("First", (1, 0)), ("First", (0, 0)), ("Revised", (0, 1))] {
+        items[0].title = title.into();
+        store.commit_check(&feed, &outcome, &items).await.unwrap();
+        let current = store.get_feed(&feed.id).await.unwrap();
+        assert_eq!((current.last_added, current.last_changed), expected);
+    }
+    let (rows, _) = store.items(None, None, 10).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        store.versions(&rows[0].id).await.unwrap()[0]["title"],
+        "First"
+    );
+    store.delete_item(&rows[0].id).await.unwrap();
+    store.commit_check(&feed, &outcome, &items).await.unwrap();
+    assert_eq!(store.total_items().await.unwrap(), 0);
+    store
+        .set_enabled(&feed.id, feed.version, false)
+        .await
+        .unwrap();
+    assert!(store.commit_check(&feed, &outcome, &items).await.is_err());
+    assert!(store.due_feeds(i64::MAX, 10).await.unwrap().is_empty());
+}

@@ -1,6 +1,7 @@
 import {lazy,Suspense} from "react";
 import {SearchDialog} from "./search-dialog";
 const WritingEditor=lazy(()=>import("./writing/editor"));
+const PublishReplica=lazy(()=>import("./replica/publish"));
 import { ResearchNotes } from "./research-notes";
 import { DailyInbox } from "./daily-inbox";
 import { useDaily, useColumnLayout } from "./daily-workspace";
@@ -670,6 +671,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const articleLoaderRef = useRef<HTMLDivElement | null>(null);
   const resultsViewport = useRef<HTMLDivElement | null>(null);
   const [inbox, setInbox] = useState(false);
+  const [sharing,setSharing]=useState(false);
   const [writing,setWriting]=useState(false);
   const [research, setResearch] = useState(false);
   const [compare,setCompare]=useState<ManagedFile[]>([]);
@@ -1303,6 +1305,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
 
   return (
     <div ref={libraryContainer} className={cn("relative isolate grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", roomy && (sidebarOpen ? "grid-cols-[216px_minmax(0,1fr)_336px] grid-rows-1" : "grid-cols-[minmax(0,1fr)_336px] grid-rows-1"))}>
+      {sharing && <SearchDialog title={l("Devices and teams","多端与团队")} onClose={()=>setSharing(false)}><Suspense fallback="…"><PublishReplica ids={checkedIds.length?checkedIds:selectedArticle?[selectedArticle]:[]}/></Suspense></SearchDialog>}
       {writing && <SearchDialog title={l("Academic writing","学术写作")} onClose={()=>setWriting(false)}><Suspense fallback="…"><WritingEditor ids={checkedIds.length?checkedIds:selectedArticle?[selectedArticle]:[]} request={(method,path,body)=>gatewayRequest(method,"/bib"+path,body)}/></Suspense></SearchDialog>}
       {research && <ResearchNotes ids={checkedIds.length ? checkedIds : selectedArticle ? [selectedArticle] : []} close={()=>setResearch(false)}/>}
       {inbox && <DailyInbox onClose={()=>setInbox(false)} onChanged={()=>latestReload.current()}/>}
@@ -1464,6 +1467,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
               <DropdownMenuItem onClick={() => setTransferMode("import")}><Upload />{t("main.importFile")}</DropdownMenuItem>
               <DropdownMenuItem disabled={!checkedIds.length && !selected} title={t("main.exportCheckedTitle")} onClick={() => { setExportIds(checkedIds.length ? [...checkedIds] : selected ? [selected.id] : []); setTransferMode("export"); }}><Quote />{t("main.exportAndCite")}</DropdownMenuItem>
               <DropdownMenuItem onClick={()=>setInbox(true)}>{l("PDF & identifier inbox","PDF 与标识符收件箱")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={()=>setSharing(true)}>{l("Devices and teams","多端与团队")}</DropdownMenuItem>
               <DropdownMenuItem onClick={()=>setWriting(true)}><Quote />{l("Academic writing","学术写作")}</DropdownMenuItem>
               <DropdownMenuItem onClick={()=>setResearch(true)}>{l("Research notes","研究笔记")}</DropdownMenuItem>
               <DropdownMenuItem disabled={!total||loading||!!error} onClick={()=>setGather(true)}>{l("Organize all matches","整理全部命中")}</DropdownMenuItem>

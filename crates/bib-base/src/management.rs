@@ -8,6 +8,7 @@ use turso::{
 
 #[derive(Debug)]
 pub enum Action {
+    Replica(Box<crate::replica::Call>),
     ResearchNotes,
     SaveResearchNote {
         id: String,
@@ -39,6 +40,9 @@ impl BibBase {
 impl BibCore {
     pub(crate) async fn manage(&self, action: Action) -> Result<Value> {
         let conn = self.write_conn();
+        if let Action::Replica(call) = action {
+            return crate::replica::execute(&conn, *call).await;
+        }
         if matches!(action, Action::ResearchNotes) {
             let mut rows = conn
                 .query(
@@ -127,7 +131,7 @@ impl BibCore {
                 Ok(json!({"updated":true}))
             }
             Action::Membership{id,collection,expected,value}=>crate::collections::guard_membership(&tx,&id,&collection,expected,value).await,
-            Action::ResearchNotes | Action::SaveResearchNote{..} | Action::Inventory | Action::References=>unreachable!(),
+            Action::Replica(_) | Action::ResearchNotes | Action::SaveResearchNote{..} | Action::Inventory | Action::References=>unreachable!(),
         }}.await;
         match result {
             Ok(v) => {

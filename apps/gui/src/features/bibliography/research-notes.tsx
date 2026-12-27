@@ -15,6 +15,7 @@ import {
   generate,
   markdown,
   matrixFor,
+  reviewTasks,
   newNote,
   notes,
   saveNote,
@@ -25,12 +26,14 @@ import {
   type Source,
   type Page,
 } from "@/features/research";
+import { EvidenceQA } from "./evidence-qa";
 import { SearchDialog } from "./search-dialog";
 
 const l = (en: string, zh: string) =>
   i18next.language?.startsWith("zh") ? zh : en;
 const border = "rounded border bg-background p-1";
 const labels = {
+  evidence: "原文摘录 / Excerpt",
   design: "研究设计 / Design",
   sample: "样本量 / Sample",
   conclusion: "结论 / Conclusion",
@@ -258,6 +261,36 @@ export function ResearchNotes({
       }
     >
       <fieldset disabled={busy} className="space-y-3 text-sm">
+        <EvidenceQA
+          key={draft.id}
+          run={run}
+          onPreview={async (question, selection) =>
+            preview(
+              generate({ ...draft, question }, await withPageLabels(selection)),
+            )
+          }
+        />
+        {reviewTasks([...saved.filter((n) => n.id !== draft.id), draft]).map(
+          ({ relation: r, note, paragraphs, cells }, i) => (
+            <details key={i} className="break-words rounded border p-2">
+              <summary>
+                {l("Review", "待复核")} · {r.kind} · {note} · @
+                {paragraphs[0].source.citekey}
+              </summary>
+              <p>
+                {r.from} → {r.to} · {r.basis} · {r.checked}
+              </p>
+              {paragraphs.map((p) => (
+                <div key={p.id}>
+                  {p.id} · {p.source.mark.content} {backlinks(p.id)}
+                </div>
+              ))}
+              <p>
+                {l("Matrix", "矩阵")} · {cells.join(", ") || "—"}
+              </p>
+            </details>
+          ),
+        )}
         <div className="flex flex-wrap gap-2">
           <select
             className={border}

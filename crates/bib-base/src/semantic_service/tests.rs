@@ -641,6 +641,14 @@ async fn hybrid_actor_merges_recall_with_real_evidence_and_candidate_pagination(
     let library = fixture.library(&service).await;
     service.configure(enabled()).await.unwrap();
     synchronized(&service, &library).await;
+    for (query, lexical, mixed) in [("xylophone", 0, 2), ("Canonical", 2, 2)] {
+        let exact = bib_types::SearchRequestV2 {
+            query: query.into(),
+            ..Default::default()
+        };
+        assert_eq!(library.search_v2(exact).await.unwrap().total, lexical);
+        assert_eq!(library.search_v2(hybrid(query)).await.unwrap().total, mixed);
+    }
     let mut request = hybrid("xylophone");
     request.page_size = 1;
     let first = library.search_v2(request.clone()).await.unwrap();

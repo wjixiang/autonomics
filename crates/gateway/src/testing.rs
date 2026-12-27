@@ -63,22 +63,28 @@ pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, stat
 
 pub async fn start_test_gateway() -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
-    start_gateway(dir, None, None).await
+    start_gateway(dir, None, None, false).await
 }
 
 pub async fn start_test_gateway_with_adapter_registry(registry: reqwest::Url) -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
-    start_gateway(dir, Some(registry), None).await
+    start_gateway(dir, Some(registry), None, false).await
 }
 
 pub async fn start_test_gateway_with_lsp(catalog: &str) -> TestGateway {
-    start_gateway(tempfile::tempdir().unwrap(), None, Some(catalog)).await
+    start_gateway(tempfile::tempdir().unwrap(), None, Some(catalog), false).await
+}
+
+/// Match an installation with a configured HTTP API token, including bibliography and Wiki.
+pub async fn start_gated_test_gateway() -> TestGateway {
+    start_gateway(tempfile::tempdir().unwrap(), None, None, true).await
 }
 
 async fn start_gateway(
     dir: tempfile::TempDir,
     adapter_registry: Option<reqwest::Url>,
     lsp_catalog: Option<&str>,
+    gated: bool,
 ) -> TestGateway {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -182,7 +188,13 @@ async fn start_gateway(
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::attach_acp_to_wiki(wiki_shared.clone(), acp_manager.clone()).await;
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    let router = router_with_bib(state, token.clone(), bib_shared, wiki_shared, None);
+    let router = router_with_bib(
+        state,
+        token.clone(),
+        bib_shared,
+        wiki_shared,
+        gated.then(|| token.clone()),
+    );
     let server = api_server::server::start(router, "127.0.0.1:0")
         .await
         .unwrap();

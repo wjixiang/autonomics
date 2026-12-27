@@ -10197,6 +10197,66 @@
           "bibliography-import-export"
         ]
       }
+    },
+    "/api/v1/replica": {
+      "post": {
+        "operationId": "replica_exchange",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "description": "Missing or revoked membership"
+          },
+          "409": {
+            "description": "Stale or conflicting operation"
+          }
+        },
+        "summary": "Library-scoped replica exchange (X-Library-Key)",
+        "tags": [
+          "bibliography"
+        ]
+      }
+    },
+    "/api/v1/replica/admin": {
+      "post": {
+        "operationId": "replica_admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          }
+        },
+        "summary": "Provision or rekey an isolated replica library (Gateway administrator)",
+        "tags": [
+          "bibliography"
+        ]
+      }
     }
   },
   "tags": [

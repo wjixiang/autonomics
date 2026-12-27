@@ -141,7 +141,16 @@ export function check(doc: Manuscript) {
     if (
       /retract|撤稿|correction|erratum|更正|new version|refutes/i.test(status)
     )
-      warnings.push(id + " · Review / 复核 " + status);
+      warnings.push(
+        id +
+          " · Review / 复核 " +
+          status +
+          " · " +
+          doc.clusters
+            .filter((c) => c.refs.some((r) => r.id === id))
+            .map((c) => c.id)
+            .join(", "),
+      );
     for (const warning of item.alerts ?? [])
       if (warning.startsWith("Unresolved")) warnings.push(id + " · " + warning);
   }

@@ -123,4 +123,5 @@ pub mod library_undo;
 pub mod migration_rollback;
 
 pub mod management;
+pub mod replica;
 pub mod snapshot;

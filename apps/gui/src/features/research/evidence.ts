@@ -1,3 +1,4 @@
+import { excerptFields } from "@/lib/research-excerpt";
 import { gatewayRequest, fetchBibFulltextRaw } from "@/gateway";
 import type { ReaderEditorSpec } from "@/features/reader";
 import type { BibArticle } from "@/types";
@@ -44,6 +45,7 @@ export const columns = [
   "sample",
   "conclusion",
   "limitations",
+  "evidence",
 ] as const;
 export type Field = (typeof columns)[number];
 export type Cell = {
@@ -218,15 +220,17 @@ export function generate(note: ResearchNote, selected: Source[]) {
 }
 export function matrixFor(note: ResearchNote) {
   const matrix: ResearchNote["matrix"] = {};
-  const expressions = {
-    design: /(?:study design|design|研究设计)\s*[：:]\s*([^;；\n。]+)/i,
-    sample: /(?:sample size|\bn|样本量)\s*[：:=]\s*(\d+)/i,
-    conclusion: /(?:conclusion|结论)\s*[：:]\s*([^;；\n。]+)/i,
-    limitations: /(?:limitations?|局限性?)\s*[：:]\s*([^;；\n。]+)/i,
-  };
-  for (const p of note.paragraphs) {
+  const terms = note.question.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const rank = (p: Paragraph) =>
+    terms.filter((t) => p.source.mark.content.toLowerCase().includes(t)).length;
+  for (const p of [...note.paragraphs].sort((a, b) => rank(b) - rank(a))) {
     const id = p.source.article;
     const row = (matrix[id] ??= {});
+    const fields = excerptFields(
+      ["highlight", "underline"].includes(p.source.mark.kind)
+        ? p.source.mark.content
+        : "",
+    );
     for (const field of columns) {
       const old = note.matrix[id]?.[field];
       if (old?.edited || old?.verified) {
@@ -234,8 +238,7 @@ export function matrixFor(note: ResearchNote) {
         continue;
       }
       if (row[field]?.value) continue;
-      const value =
-        p.source.mark.content.match(expressions[field])?.[1]?.trim() ?? "";
+      const value = fields[field];
       row[field] = { value, paragraph: value ? p.id : "", verified: false };
     }
   }
@@ -342,4 +345,29 @@ export function reverseIndex(
       }
     }
   return index;
+}
+
+// A relation points from the notice or newer study to the affected article.
+export function reviewTasks(notes: ResearchNote[]) {
+  const relations = notes
+    .flatMap((n) => n.relations)
+    .filter((r) =>
+      ["refutes", "correction", "retraction", "new version"].includes(r.kind),
+    );
+  return relations.flatMap((relation) =>
+    notes.flatMap((n) => {
+      const paragraphs = n.paragraphs.filter(
+        (p) => p.source.article === relation.to,
+      );
+      if (!paragraphs.length) return [];
+      return [
+        {
+          relation,
+          note: n.title,
+          paragraphs,
+          cells: Object.keys(n.matrix[relation.to] ?? {}),
+        },
+      ];
+    }),
+  );
 }

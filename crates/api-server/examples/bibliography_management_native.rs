@@ -29,6 +29,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     println!("BIB_MANAGEMENT_ADDR={}", listener.local_addr()?);
     let app = Router::new()
+        .merge(api_server::replica::admin(shared.clone()))
+        .merge(api_server::replica::members(shared.clone()))
         .nest("/api/v1/wiki", api_server::wiki::router(wiki))
         .nest("/api/v1/bib", api_server::bib::router(shared));
     axum::serve(listener, app).await?;

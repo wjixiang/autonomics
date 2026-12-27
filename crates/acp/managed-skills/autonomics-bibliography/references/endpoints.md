@@ -1,7 +1,7 @@
 # Bibliography API Endpoint Index
 
 Generated from `autonomics-bibliography` OpenAPI contract (`/api/v1/bib/*`).
-Scope: 94 paths, 135 operations, 124 schemas.
+Scope: 96 paths, 137 operations, 124 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -34,6 +34,8 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | GET | `/api/v1/bib/requests` | List requests | — |
 | GET | `/api/v1/bib/research-notes` | List research notes with evidence snapshots | — |
 | PUT | `/api/v1/bib/research-notes` | Save a research note at the expected revision | application/json → object |
+| POST | `/api/v1/replica` | Library-scoped replica exchange (X-Library-Key) | application/json → object |
+| POST | `/api/v1/replica/admin` | Provision or rekey an isolated replica library (Gateway administrator) | application/json → object |
 
 ## bibliography-annotations
 

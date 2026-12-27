@@ -96,6 +96,8 @@ pub(crate) struct CollectionPatch {
 #[openapi(
     modifiers(&BibliographyMetadata),
     paths(
+        crate::replica::provision,
+        crate::replica::exchange,
         crate::bib::health,
         crate::bib::daily::notes,
         crate::bib::daily::save_note,
@@ -305,8 +307,14 @@ mod tests {
                 let mut methods = RouteMethods::default();
                 methods.visit_expr(&node.args[1]);
                 for method in methods.0 {
-                    self.0
-                        .insert((format!("/api/v1/bib{}", path.value()), method));
+                    self.0.insert((
+                        if path.value().starts_with("/api/v1/") {
+                            path.value()
+                        } else {
+                            format!("/api/v1/bib{}", path.value())
+                        },
+                        method,
+                    ));
                 }
             }
             syn::visit::visit_expr_method_call(self, node);
@@ -316,6 +324,7 @@ mod tests {
     #[test]
     fn every_bibliography_route_is_documented_with_the_correct_method() {
         let mut routes = Routes::default();
+        routes.visit_file(&syn::parse_file(include_str!("replica.rs")).unwrap());
         for source in [
             include_str!("bib.rs"),
             include_str!("discovery.rs"),

@@ -99,6 +99,7 @@ pub struct ExternalResourceCredentials {
 /// (`Arc`-backed).
 #[derive(Clone)]
 pub struct BibShared {
+    pub(crate) replica_root: std::path::PathBuf,
     /// RSS/Atom feed subscriptions: feeds, inbox items and scheduler state.
     pub rss: crate::rss::RssStore,
     rss_scheduler: Arc<tokio::sync::OnceCell<crate::rss::RssScheduler>>,
@@ -249,6 +250,7 @@ impl BibShared {
             snapshot_schedule: Default::default(),
             snapshot_scheduler: Default::default(),
             bib,
+            replica_root: path.as_ref().to_owned(),
             file_storage: files,
             gateway,
             eutils,
@@ -311,6 +313,7 @@ impl BibShared {
             snapshot_schedule: Default::default(),
             snapshot_scheduler: Default::default(),
             bib,
+            replica_root: Default::default(),
             file_storage: None,
             gateway,
             eutils,
