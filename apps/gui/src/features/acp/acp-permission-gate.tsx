@@ -232,12 +232,14 @@ export function AcpPermissionGate({
   queueIndex,
   queueTotal,
   onResolved,
+  onDecision,
 }: {
   permission: PendingPermission;
   sessionId: string;
   queueIndex?: number;
   queueTotal?: number;
   onResolved: () => void;
+  onDecision?: (decision: PermissionDecision) => Promise<void>;
 }) {
   const { t } = useTranslation("acp");
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
@@ -249,10 +251,11 @@ export function AcpPermissionGate({
     if (submitting) return;
     setSubmittingKey(key);
     try {
-      await respondAcpPermission(sessionId, permission.request_id, decision);
+      if (onDecision) await onDecision(decision);
+      else await respondAcpPermission(sessionId, permission.request_id, decision);
       onResolved();
     } catch (cause) {
-      reportAcpSessionError(sessionId, cause);
+      if (!onDecision) reportAcpSessionError(sessionId, cause);
     } finally {
       setSubmittingKey(null);
     }

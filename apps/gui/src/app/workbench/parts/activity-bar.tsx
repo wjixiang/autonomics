@@ -18,6 +18,7 @@ import {
   Search,
   Settings,
   Sun,
+  Target,
   Terminal,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -136,6 +137,14 @@ export function ActivityBar(props: {
           icon={BookOpen}
           active={wikiActive}
           onClick={() => openEditor({ kind: "wiki" })}
+        />
+        <RailButton
+          mobile={props.mobile}
+          label={t("work:hub")}
+          title={t("work:hubTitle")}
+          icon={Target}
+          active={activeEditor?.kind === "task-center"}
+          onClick={() => openEditor({ kind: "task-center" })}
         />
         <RailButton
           mobile={props.mobile}
