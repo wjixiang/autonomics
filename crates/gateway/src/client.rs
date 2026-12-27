@@ -128,6 +128,12 @@ impl GatewayClient {
         if let Some(body) = body {
             builder = builder.json(body);
         }
+        // A cold probe verifies the complete model before the first inference.
+        if (path.starts_with("/embedding/profiles/") && path.ends_with("/probe"))
+            || path == "/embedding/runtime/unload"
+        {
+            builder = builder.timeout(Duration::from_secs(185));
+        }
         let response = builder.send().await?;
         let status = response.status();
         if !status.is_success() {
@@ -245,6 +251,50 @@ impl GatewayClient {
     }
 
     // ── model config ──
+
+    pub async fn embedding_runtime(&self) -> Result<EmbeddingRuntimeStatus> {
+        self.get("/embedding/runtime").await
+    }
+    pub async fn install_embedding(&self, pin: &ProfileRef) -> Result<InstallJob> {
+        self.send(reqwest::Method::POST, "/embedding/installations", Some(pin))
+            .await
+    }
+    pub async fn embedding_job(&self, id: &str) -> Result<InstallJob> {
+        self.get(&format!("/embedding/jobs/{}", encode_segment(id)))
+            .await
+    }
+    pub async fn cancel_embedding(&self, id: &str) -> Result<InstallJob> {
+        self.send(
+            reqwest::Method::POST,
+            &format!("/embedding/jobs/{}/cancel", encode_segment(id)),
+            None::<&()>,
+        )
+        .await
+    }
+    pub async fn probe_embedding(&self, pin: &ProfileRef) -> Result<EmbeddingProbe> {
+        self.send(
+            reqwest::Method::POST,
+            &format!("/embedding/profiles/{}/probe", encode_segment(&pin.id)),
+            Some(pin),
+        )
+        .await
+    }
+    pub async fn unload_embedding(&self) -> Result<EmbeddingRuntimeStatus> {
+        self.send(
+            reqwest::Method::POST,
+            "/embedding/runtime/unload",
+            None::<&()>,
+        )
+        .await
+    }
+    pub async fn remove_embedding(&self, pin: &ProfileRef) -> Result<EmbeddingRuntimeStatus> {
+        self.send(
+            reqwest::Method::DELETE,
+            &format!("/embedding/installations/{}", encode_segment(&pin.id)),
+            Some(pin),
+        )
+        .await
+    }
 
     pub async fn embedding_catalog(&self) -> Result<EmbeddingCatalog> {
         self.get("/embedding/catalog").await

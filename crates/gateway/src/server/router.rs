@@ -33,6 +33,28 @@ pub fn api_router(state: GatewayState) -> Router {
         // ── hydration ──
         .route("/state", get(hydration::get_state))
         .route("/events", get(events::get_events))
+        .route("/embedding/runtime", get(embedding::embedding_runtime))
+        .route(
+            "/embedding/runtime/unload",
+            post(embedding::unload_embedding),
+        )
+        .route(
+            "/embedding/installations",
+            post(embedding::install_embedding),
+        )
+        .route(
+            "/embedding/installations/{id}",
+            axum::routing::delete(embedding::remove_embedding),
+        )
+        .route("/embedding/jobs/{id}", get(embedding::embedding_job))
+        .route(
+            "/embedding/jobs/{id}/cancel",
+            post(embedding::cancel_embedding),
+        )
+        .route(
+            "/embedding/profiles/{id}/probe",
+            post(embedding::probe_embedding),
+        )
         .route("/embedding/catalog", get(embedding::embedding_catalog))
         .route(
             "/embedding/profiles",

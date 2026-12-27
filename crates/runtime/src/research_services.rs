@@ -37,7 +37,16 @@ impl ResearchServices {
         config: &RuntimeConfig,
         store: Arc<autonomics_config::ConfigStore>,
     ) -> Result<Self> {
-        Self::open_with_embeddings(config, Arc::new(EmbeddingManager::new(store))).await
+        Self::open_with_embeddings(
+            config,
+            Arc::new(EmbeddingManager::new(store).with_native(
+                embedding_runtime::NativeRuntime::bundled(&config.state_dir).with_libraries(vec![
+                    config.bib_db_path.clone(),
+                    config.wiki_db_path.clone(),
+                ]),
+            )),
+        )
+        .await
     }
 
     pub async fn open_with_embeddings(

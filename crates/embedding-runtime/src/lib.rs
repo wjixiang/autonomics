@@ -2,7 +2,12 @@
 //! reaches a driver. The legacy Ollama JSON and library configs are separate.
 mod catalog;
 mod checked;
+mod install;
+mod native;
+mod worker;
 pub use catalog::*;
+pub use install::InstallJob;
+pub use native::{NativeRuntime, RuntimeStatus};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -45,6 +50,7 @@ pub struct EmbeddingManager {
     store: Arc<ConfigStore>,
     preset: EmbeddingPreset,
     builtin: EmbeddingProfile,
+    native: Option<Arc<NativeRuntime>>,
     driver: Option<Arc<dyn ManagedDriver>>,
 }
 
@@ -57,13 +63,25 @@ impl EmbeddingManager {
             store,
             preset,
             builtin,
+            native: None,
             driver: None,
         }
     }
 
     pub fn with_driver(mut self, driver: Arc<dyn ManagedDriver>) -> Self {
+        self.native = None;
         self.driver = Some(driver);
         self
+    }
+
+    pub fn with_native(mut self, native: NativeRuntime) -> Self {
+        let native = Arc::new(native);
+        self.driver = Some(native.clone());
+        self.native = Some(native);
+        self
+    }
+    pub fn native(&self) -> Option<&Arc<NativeRuntime>> {
+        self.native.as_ref()
     }
 
     pub fn catalog(&self) -> EmbeddingCatalog {

@@ -16,9 +16,14 @@ thiserror.workspace = true
 turso.workspace = true
 utoipa = "5"
 
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+fs4 = "0.13"
+tokio = { workspace = true, features = ["fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+uuid = { version = "1", features = ["v4"] }
+
 [dev-dependencies]
 tempfile = "3"
-tokio.workspace = true
 
 [lints]
 workspace = true

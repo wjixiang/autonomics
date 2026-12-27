@@ -1,6 +1,6 @@
 # Harrier 0.6B 默认嵌入模型实施方案
 
-2026-12-27 · 默认模型已选定，下文为分阶段设计，已落地范围见 PR2 记录。配套阅读 [公共检索设计](embedding-retrieval_zh.md) 和 [三模型实测记录](../benchmarks/harrier-embedding-baseline-linux.json)。
+2026-12-27 · 默认模型已选定，下文为分阶段设计，已落地范围见 PR2 与 PR3 记录。配套阅读 [公共检索设计](embedding-retrieval_zh.md) 和 [三模型实测记录](../benchmarks/harrier-embedding-baseline-linux.json)。
 
 ## 1. 产品决定
 
@@ -46,7 +46,7 @@
 
 ### PR2 实施记录
 
-[本地目录和配置注册表](../../crates/embedding-runtime/src/lib.rs) 固定 [PR1 实测](../benchmarks/harrier-gguf-pr1_zh.md) 的 Q8_0 候选。预设可选，未随程序安装。生产环境暂未接入模型驱动，解析预设返回 `ModelMissing`。不自动下载，不探测 Ollama，不改变库的默认搜索模式。
+[本地目录和配置注册表](../../crates/embedding-runtime/src/lib.rs) 固定 [PR1 实测](../benchmarks/harrier-gguf-pr1_zh.md) 的 Q8_0 候选。预设可选，未随程序安装。在 PR2 阶段尚未接入模型驱动，解析预设返回 `ModelMissing`。不自动下载，不探测 Ollama，不改变库的默认搜索模式。
 
 以下路径均位于已认证的 `/api/v1` 下。
 
@@ -60,6 +60,10 @@
 系统库以 `embedding_profiles` 保存自定义版本，`embedding_preferences` 保存预选。调整运行参数生成新版本，向量空间保持不变。Wiki 和文献库各增加空的 `semantic_binding_v2`，原 `/embedding-config` 和文献库 v1 继续独立工作。
 
 [ResearchServices](../../crates/runtime/src/research_services.rs) 向两个库注入同一个管理器。可信宿主按库和用途传入授权，解析器逐次返回查询或建库句柄。单独打开库时缺少解析器会返回 `Unavailable`。PR3 接入安装和真实推理，后续库级接口负责生成、核对与撤销授权，当前不从库文件自动创建授权。
+
+### PR3 实施记录
+
+[构建、安装、运维与离线测试](../../crates/embedding-runtime/README.md) 覆盖原生 CPU 推理、安装任务与进程管理。系统设置和 `autonomics embedding` 共用 Gateway。新增运行状态 `GET /api/v1/embedding/runtime` 和手动卸载进程 `POST /api/v1/embedding/runtime/unload`。安装、固定输入自检和删除均需要精确的配置引用。当前只使用内置可信目录，未发布独立签名目录和公共权重地址。库级启用和检索分别由 PR4、PR5 接入。
 
 ## 3. 运行时和包管理
 

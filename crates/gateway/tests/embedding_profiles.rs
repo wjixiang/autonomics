@@ -33,3 +33,37 @@ async fn authenticated_profile_selection_is_independent_of_ollama() {
     );
     gateway.stop().await;
 }
+
+#[tokio::test]
+async fn managed_runtime_is_lazy_and_requires_pinned_installation() {
+    let host = start_test_gateway().await;
+    let client = host.client();
+    let status = client.embedding_runtime().await.unwrap();
+    assert!(!status.installed && status.pid.is_none() && status.job.is_none());
+    let mut pin = client.embedding_catalog().await.unwrap().builtin_default;
+    assert_eq!(
+        client.probe_embedding(&pin).await.unwrap_err().status(),
+        Some(404)
+    );
+    assert!(client.unload_embedding().await.unwrap().pid.is_none());
+    assert_eq!(
+        client
+            .cancel_embedding("unknown")
+            .await
+            .unwrap_err()
+            .status(),
+        Some(404)
+    );
+    assert!(!client.remove_embedding(&pin).await.unwrap().installed);
+    pin.version.clear();
+    assert_eq!(
+        client.install_embedding(&pin).await.unwrap_err().status(),
+        Some(404)
+    );
+    assert_eq!(
+        client.remove_embedding(&pin).await.unwrap_err().status(),
+        Some(409)
+    );
+    assert!(client.embedding_runtime().await.unwrap().job.is_none());
+    host.stop().await;
+}

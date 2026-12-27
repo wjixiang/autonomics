@@ -105,3 +105,124 @@ pub(crate) async fn set_default_embedding_profile(
         .map_err(registry_error)?;
     Ok(Json(input))
 }
+
+use crate::proto::{EmbeddingProbe, EmbeddingRuntimeStatus, InstallJob};
+use axum::extract::Path;
+use runtime::embedding_runtime::NativeRuntime;
+use std::sync::Arc;
+
+fn managed(state: &GatewayState) -> GatewayResult<&Arc<NativeRuntime>> {
+    state
+        .infra
+        .embeddings
+        .native()
+        .ok_or_else(|| runtime_error("runtime_unavailable"))
+}
+
+fn runtime_error(code: &'static str) -> GatewayError {
+    let status = match code {
+        "unknown_job" | "model_missing" => StatusCode::NOT_FOUND,
+        "model_referenced" | "model_busy" | "queue_busy" | "version_mismatch" => {
+            StatusCode::CONFLICT
+        }
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    GatewayError::Status(status, code.into())
+}
+
+#[utoipa::path(get,path="/api/v1/embedding/runtime",tag="embedding",responses((status=200,body=EmbeddingRuntimeStatus)))]
+pub(crate) async fn embedding_runtime(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<EmbeddingRuntimeStatus>> {
+    Ok(Json(managed(&state)?.status()))
+}
+
+#[utoipa::path(post,path="/api/v1/embedding/installations",tag="embedding",request_body=ProfileRef,responses((status=202,body=InstallJob)))]
+pub(crate) async fn install_embedding(
+    State(state): State<GatewayState>,
+    Json(pin): Json<ProfileRef>,
+) -> GatewayResult<(StatusCode, Json<InstallJob>)> {
+    state
+        .infra
+        .embeddings
+        .lookup(&pin)
+        .map_err(registry_error)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(managed(&state)?.install().map_err(runtime_error)?),
+    ))
+}
+
+#[utoipa::path(get,path="/api/v1/embedding/jobs/{id}",tag="embedding",params(("id"=String,Path)),responses((status=200,body=InstallJob)))]
+pub(crate) async fn embedding_job(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<InstallJob>> {
+    managed(&state)?
+        .status()
+        .job
+        .filter(|j| j.job_id == id)
+        .map(Json)
+        .ok_or_else(|| runtime_error("unknown_job"))
+}
+
+#[utoipa::path(post,path="/api/v1/embedding/jobs/{id}/cancel",tag="embedding",params(("id"=String,Path)),responses((status=200,body=InstallJob)))]
+pub(crate) async fn cancel_embedding(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> GatewayResult<Json<InstallJob>> {
+    managed(&state)?
+        .cancel(&id)
+        .map(Json)
+        .map_err(runtime_error)
+}
+
+#[utoipa::path(post,path="/api/v1/embedding/profiles/{id}/probe",tag="embedding",params(("id"=String,Path)),request_body=ProfileRef,responses((status=200,body=EmbeddingProbe)))]
+pub(crate) async fn probe_embedding(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(pin): Json<ProfileRef>,
+) -> GatewayResult<Json<EmbeddingProbe>> {
+    if id != pin.id {
+        return Err(runtime_error("version_mismatch"));
+    }
+    let profile = state
+        .infra
+        .embeddings
+        .lookup(&pin)
+        .map_err(registry_error)?;
+    let host = managed(&state)?;
+    if !host.status().installed {
+        return Err(runtime_error("model_missing"));
+    }
+    let elapsed_ms = host.probe(&profile).await.map_err(runtime_error)?;
+    Ok(Json(EmbeddingProbe {
+        profile: pin,
+        device: "cpu".into(),
+        dimensions: state.infra.embeddings.catalog().presets[0].dimensions,
+        elapsed_ms,
+    }))
+}
+
+#[utoipa::path(post,path="/api/v1/embedding/runtime/unload",tag="embedding",responses((status=200,body=EmbeddingRuntimeStatus)))]
+pub(crate) async fn unload_embedding(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<EmbeddingRuntimeStatus>> {
+    let host = managed(&state)?;
+    host.unload().await.map_err(runtime_error)?;
+    Ok(Json(host.status()))
+}
+
+#[utoipa::path(delete,path="/api/v1/embedding/installations/{id}",tag="embedding",params(("id"=String,Path)),request_body=ProfileRef,responses((status=200,body=EmbeddingRuntimeStatus)))]
+pub(crate) async fn remove_embedding(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(pin): Json<ProfileRef>,
+) -> GatewayResult<Json<EmbeddingRuntimeStatus>> {
+    if id != pin.id || pin != state.infra.embeddings.catalog().builtin_default {
+        return Err(runtime_error("version_mismatch"));
+    }
+    let host = managed(&state)?;
+    host.uninstall().await.map_err(runtime_error)?;
+    Ok(Json(host.status()))
+}

@@ -48,6 +48,10 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Manage the local Harrier CPU model through the gateway.
+    #[command(subcommand)]
+    Embedding(EmbeddingAction),
+
     /// Bibliography management — upload full-text PDFs, list pending requests.
     Bib(BibArgs),
 
@@ -79,3 +83,19 @@ pub enum Command {
 #[cfg(test)]
 #[path = "cli_tests.rs"]
 mod cli_tests;
+
+#[derive(Debug, Subcommand)]
+pub enum EmbeddingAction {
+    /// Print local installation, job and worker status.
+    Status,
+    /// Verify and install from embeddings/inbox or the configured HTTPS mirror.
+    Install,
+    /// Stop the current installation by its job ID.
+    Cancel { job_id: String },
+    /// Run fixed input through the CPU worker.
+    Probe,
+    /// Release the resident worker without deleting weights.
+    Unload,
+    /// Remove installed model files only. Unload a running worker first.
+    Uninstall,
+}

@@ -27,6 +27,13 @@ use crate::proto::*;
 
 
 
+        embedding::embedding_runtime,
+        embedding::unload_embedding,
+        embedding::install_embedding,
+        embedding::remove_embedding,
+        embedding::embedding_job,
+        embedding::cancel_embedding,
+        embedding::probe_embedding,
         embedding::embedding_catalog,
         embedding::embedding_profiles,
         embedding::register_embedding_profile,
@@ -199,6 +206,9 @@ use crate::proto::*;
         resources::StopResourceProcessResponse,
         resources::StopBulkProcessesResponse,
 
+        InstallJob,
+        EmbeddingRuntimeStatus,
+        EmbeddingProbe,
         EmbeddingCatalog,
         EmbeddingProfile,
         EmbeddingProfiles,

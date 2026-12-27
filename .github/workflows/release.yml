@@ -68,19 +68,26 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           RUSTFLAGS: ${{ matrix.rustflags }}
+      - name: Build pinned CPU embedding sidecar
+        run: |
+          cmake -S crates/embedding-runtime/native -B target/embed-worker -DCMAKE_BUILD_TYPE=Release
+          cmake --build target/embed-worker --config Release --target autonomics-embed-worker --parallel 3
+          cmake --install target/embed-worker --config Release --prefix target/embed-dist --component worker
       - name: Package release binary
         run: |
           set -euo pipefail
           mkdir dist
+          cp target/embed-dist/bin/autonomics-embed-worker* dist/
+          cp -R target/embed-dist/share/licenses dist/embedding-licenses
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp "target/$TARGET/release/autonomics.exe" dist/autonomics.exe
             dist/autonomics.exe --help >/dev/null
             # shellcheck disable=SC2016
-            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/autonomics.exe -DestinationPath "dist/autonomics-$env:TARGET.zip"'
+            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/autonomics.exe,dist/autonomics-embed-worker.exe,dist/embedding-licenses -DestinationPath "dist/autonomics-$env:TARGET.zip"'
           else
             cp "target/$TARGET/release/autonomics" dist/autonomics
             dist/autonomics --help >/dev/null
-            tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics
+            tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics autonomics-embed-worker embedding-licenses
           fi
         env:
           TARGET: ${{ matrix.target }}
@@ -97,7 +104,7 @@ jobs:
           fi
         env:
           TARGET: ${{ matrix.target }}
-          AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/release/autonomics${{ runner.os == 'Windows' && '.exe' || '' }}
+          AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/dist/autonomics${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: autonomics-${{ matrix.target }}

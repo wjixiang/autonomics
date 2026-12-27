@@ -106,6 +106,9 @@ fn main() -> color_eyre::Result<()> {
     init_frontend_logging()?;
 
     match cli.command {
+        Some(Command::Embedding(action)) => {
+            tokio::runtime::Runtime::new()?.block_on(commands::embedding::run(action))
+        }
         None => commands::guide::run_guide(),
         Some(Command::Bib(bib)) => {
             let runtime = tokio::runtime::Runtime::new()

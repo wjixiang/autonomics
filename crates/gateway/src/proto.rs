@@ -247,3 +247,12 @@ pub use runtime::embedding_runtime::{
     EmbeddingCatalog, EmbeddingPreset, EmbeddingProfile, EmbeddingProfiles, ProfileSettings,
 };
 pub use text_embedding::ProfileRef;
+
+pub use runtime::embedding_runtime::{InstallJob, RuntimeStatus as EmbeddingRuntimeStatus};
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct EmbeddingProbe {
+    pub profile: ProfileRef,
+    pub device: String,
+    pub dimensions: usize,
+    pub elapsed_ms: u64,
+}
