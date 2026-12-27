@@ -27,6 +27,10 @@ use crate::proto::*;
 
 
 
+        embedding::embedding_catalog,
+        embedding::embedding_profiles,
+        embedding::register_embedding_profile,
+        embedding::set_default_embedding_profile,
         embedding::get_embedding_config,
         embedding::put_embedding_config,
         settings::get_settings,
@@ -195,6 +199,12 @@ use crate::proto::*;
         resources::StopResourceProcessResponse,
         resources::StopBulkProcessesResponse,
 
+        EmbeddingCatalog,
+        EmbeddingProfile,
+        EmbeddingProfiles,
+        EmbeddingPreset,
+        ProfileSettings,
+        ProfileRef,
         EmbeddingConfigView,
         SaveEmbeddingConfigRequest,
         SettingsMap,

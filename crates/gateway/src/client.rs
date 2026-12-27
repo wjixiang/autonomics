@@ -246,6 +246,31 @@ impl GatewayClient {
 
     // ── model config ──
 
+    pub async fn embedding_catalog(&self) -> Result<EmbeddingCatalog> {
+        self.get("/embedding/catalog").await
+    }
+
+    pub async fn embedding_profiles(&self) -> Result<EmbeddingProfiles> {
+        self.get("/embedding/profiles").await
+    }
+
+    pub async fn register_embedding_profile(
+        &self,
+        input: &ProfileSettings,
+    ) -> Result<EmbeddingProfile> {
+        self.send(reqwest::Method::POST, "/embedding/profiles", Some(input))
+            .await
+    }
+
+    pub async fn set_default_embedding_profile(&self, input: &ProfileRef) -> Result<ProfileRef> {
+        self.send(
+            reqwest::Method::PUT,
+            "/embedding/profiles/default",
+            Some(input),
+        )
+        .await
+    }
+
     pub async fn embedding_config(&self) -> Result<EmbeddingConfigView> {
         self.get("/embedding-config").await
     }

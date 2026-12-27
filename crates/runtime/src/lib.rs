@@ -13,3 +13,5 @@ pub use config::{RuntimeConfig, RuntimeConfigBuilder};
 pub use error::{Error, Result};
 pub use research_services::ResearchServices;
 pub use storage_dirs::bibliography_file_storage;
+
+pub use embedding_runtime;

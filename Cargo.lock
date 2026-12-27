@@ -1894,6 +1894,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "embedding-runtime"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "autonomics-config",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "text-embedding",
+ "thiserror 2.0.21",
+ "tokio",
+ "turso",
+ "utoipa",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5218,6 +5235,7 @@ dependencies = [
  "autonomics-config",
  "bib-base",
  "data-lake",
+ "embedding-runtime",
  "fs4",
  "libc",
  "local-fs",
@@ -6428,6 +6446,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
+ "utoipa",
 ]
 
 [[package]]
@@ -7630,6 +7649,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "text-embedding",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

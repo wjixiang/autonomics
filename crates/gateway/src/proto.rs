@@ -242,3 +242,8 @@ pub struct PutSettingRequest {
     pub key: String,
     pub value: String,
 }
+
+pub use runtime::embedding_runtime::{
+    EmbeddingCatalog, EmbeddingPreset, EmbeddingProfile, EmbeddingProfiles, ProfileSettings,
+};
+pub use text_embedding::ProfileRef;

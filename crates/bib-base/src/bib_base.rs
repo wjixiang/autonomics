@@ -133,6 +133,7 @@ pub enum SearchEngineMode {
 /// queue in FIFO order on the actor — two simultaneous readers can no
 /// longer trip turso's `concurrent use forbidden` guard (issue #143).
 pub struct BibBase {
+    pub(crate) embedding_resolver: Option<std::sync::Arc<dyn text_embedding::EmbeddingResolver>>,
     pub(crate) tx: mpsc::Sender<BibCommand>,
     pub(crate) changes: tokio::sync::watch::Sender<u64>,
     pub(crate) semantic: Option<crate::semantic_service::SemanticService>,
@@ -168,6 +169,27 @@ pub(crate) struct SearchCandidate {
 }
 
 impl BibBase {
+    pub fn with_embedding_resolver(
+        mut self,
+        resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
+    ) -> Self {
+        self.embedding_resolver = Some(resolver);
+        self
+    }
+
+    pub async fn resolve_embedding(
+        &self,
+        grant: &text_embedding::EmbeddingGrant,
+        purpose: text_embedding::Purpose,
+    ) -> std::result::Result<text_embedding::ResolvedEmbedding, text_embedding::ResolveError> {
+        grant.check(text_embedding::LibraryKind::Bibliography, purpose)?;
+        self.embedding_resolver
+            .as_ref()
+            .ok_or(text_embedding::ResolveError::Unavailable)?
+            .resolve(grant, purpose)
+            .await
+    }
+
     /// Open (or create) a local SQLite database file and run migrations.
     ///
     /// Uses turso's `multiprocess_wal` engine feature so that multiple
@@ -314,6 +336,8 @@ impl BibCore {
     pub async fn migrate(&self) -> Result<()> {
         let conn = self.write_conn();
         conn.execute_batch(SCHEMA_SQL).await?;
+        conn.execute_batch(text_embedding::resolver::BINDING_SCHEMA)
+            .await?;
         crate::collection_schema::prepare_legacy(&conn)
             .await
             .map_err(|e| Error::Unknown(format!("prepare collection schema: {e}")))?;

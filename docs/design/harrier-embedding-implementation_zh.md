@@ -1,6 +1,6 @@
 # Harrier 0.6B 默认嵌入模型实施方案
 
-2026-12-27 · 默认模型已选定，以下接口、数据表和发行组件均为设计。配套阅读 [公共检索设计](embedding-retrieval_zh.md) 和 [三模型实测记录](../benchmarks/harrier-embedding-baseline-linux.json)。
+2026-12-27 · 默认模型已选定，下文为分阶段设计，已落地范围见 PR2 记录。配套阅读 [公共检索设计](embedding-retrieval_zh.md) 和 [三模型实测记录](../benchmarks/harrier-embedding-baseline-linux.json)。
 
 ## 1. 产品决定
 
@@ -43,6 +43,23 @@
 **容易产生错误的细节。** 实测修订的 tokenizer 后处理会追加 `<|endoftext|>`（151643），config.json 中 eos_token_id 为 151645。以分词器输出为准。字符串 `test` 应得到 `[1944,151643]`，`单细胞 RNA-seq` 应得到 `[23990,102150,40114,7806,80,151643]`。运行时接收已处理好的 ID，禁用二次加 BOS/EOS、聊天模板和隐式指令。对照单条、带 padding 批次和不同顺序下的最后有效位置。
 
 查询统一渲染为 `Instruct: {instruction}\nQuery: {text}`，文档直接编码。文献沿用 [SemanticProfile::query_input](../../crates/bib-base/src/semantic_index.rs) 的英文指令 `Given a scientific claim, retrieve scientific papers that provide relevant evidence.`。Wiki 首版候选为 `Given a question, retrieve relevant knowledge base passages that answer it.`。在领域入口渲染一次，驱动只分词。空查询、纯筛选和精确导航走原入口。超长查询返回允许长度和实际长度，文档按结构重新切分。禁止用题名填满整个窗口，前缀先限长并记录策略。
+
+### PR2 实施记录
+
+[本地目录和配置注册表](../../crates/embedding-runtime/src/lib.rs) 固定 [PR1 实测](../benchmarks/harrier-gguf-pr1_zh.md) 的 Q8_0 候选。预设可选，未随程序安装。生产环境暂未接入模型驱动，解析预设返回 `ModelMissing`。不自动下载，不探测 Ollama，不改变库的默认搜索模式。
+
+以下路径均位于已认证的 `/api/v1` 下。
+
+| 方法与路径 | 行为 |
+|---|---|
+| GET `/embedding/catalog` | 读取内置预设、模型与分词器摘要、大小、许可、输出契约、安装状态和内置默认引用 |
+| GET `/embedding/profiles` | 列出内置和已注册的全部版本，以及新库预选引用 |
+| POST `/embedding/profiles` | 提交 `id`、`preset_id`、`cpu_threads`（1–8）、`batch_size`（1–4）、`idle_timeout_secs`（1–86400）。同一配置重复提交返回同一版本。保留 `managed.` 前缀，不接收文件路径、端点或凭据 |
+| PUT `/embedding/profiles/default` | 提交精确的 `id` 和 `version`。可用目录返回的 `builtin_default` 恢复预选。版本不存在时拒绝修改 |
+
+系统库以 `embedding_profiles` 保存自定义版本，`embedding_preferences` 保存预选。调整运行参数生成新版本，向量空间保持不变。Wiki 和文献库各增加空的 `semantic_binding_v2`，原 `/embedding-config` 和文献库 v1 继续独立工作。
+
+[ResearchServices](../../crates/runtime/src/research_services.rs) 向两个库注入同一个管理器。可信宿主按库和用途传入授权，解析器逐次返回查询或建库句柄。单独打开库时缺少解析器会返回 `Unavailable`。PR3 接入安装和真实推理，后续库级接口负责生成、核对与撤销授权，当前不从库文件自动创建授权。
 
 ## 3. 运行时和包管理
 

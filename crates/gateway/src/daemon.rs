@@ -135,7 +135,7 @@ pub async fn run_daemon(
         path
     };
     let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
-    let infra = ResearchServices::open(&config).await?;
+    let infra = ResearchServices::open_with_store(&config, config_store.clone()).await?;
     let hub = EventHub::new();
 
     // The bound address is only known after `start()` — bind resolves

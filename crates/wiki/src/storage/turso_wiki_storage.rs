@@ -1697,6 +1697,8 @@ impl WikiSearchStorage for TursoWikiStorage {
 /// 执行,理由见 [`TursoWikiStorage::open`]。
 async fn init_schema_on(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA_SQL).await?;
+    conn.execute_batch(text_embedding::resolver::BINDING_SCHEMA)
+        .await?;
     // Create the artifact table before any `pragma_table_info` read so schema
     // changes propagate to subsequent connections (including `:memory:`).
     conn.execute_batch(crate::artifacts::SCHEMA).await?;

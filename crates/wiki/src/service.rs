@@ -268,6 +268,7 @@ pub fn start<T: WikiStorage + ?Sized + 'static>(store: Arc<T>) -> WikiHandle {
     WikiHandle {
         tx,
         changes,
+        embedding_resolver: None,
         artifact_store: None,
     }
 }
@@ -988,12 +989,34 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
 /// 后通道关闭,worker 在处理完当前命令后退出。
 #[derive(Clone)]
 pub struct WikiHandle {
+    pub(crate) embedding_resolver: Option<std::sync::Arc<dyn text_embedding::EmbeddingResolver>>,
     artifact_store: Option<crate::artifacts::ArtifactStore>,
     tx: mpsc::Sender<WikiCommand>,
     changes: broadcast::Sender<WikiChange>,
 }
 
 impl WikiHandle {
+    pub fn with_embedding_resolver(
+        mut self,
+        resolver: std::sync::Arc<dyn text_embedding::EmbeddingResolver>,
+    ) -> Self {
+        self.embedding_resolver = Some(resolver);
+        self
+    }
+
+    pub async fn resolve_embedding(
+        &self,
+        grant: &text_embedding::EmbeddingGrant,
+        purpose: text_embedding::Purpose,
+    ) -> std::result::Result<text_embedding::ResolvedEmbedding, text_embedding::ResolveError> {
+        grant.check(text_embedding::LibraryKind::Wiki, purpose)?;
+        self.embedding_resolver
+            .as_ref()
+            .ok_or(text_embedding::ResolveError::Unavailable)?
+            .resolve(grant, purpose)
+            .await
+    }
+
     pub fn with_artifact_store(mut self, store: crate::artifacts::ArtifactStore) -> Self {
         self.artifact_store = Some(store);
         self
