@@ -26,7 +26,7 @@ server.stderr.on('data', chunk => { output += chunk; });
 let browser;
 try {
   for (let attempt = 0; ; attempt++) {
-    if (server.exitCode !== null || attempt > 100) throw new Error(`Vite failed: ${output}`);
+    if (server.exitCode !== null || attempt > 1200) throw new Error(`Vite failed: ${output}`);
     if (output.includes(origin)) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   }

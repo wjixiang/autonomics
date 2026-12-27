@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::types::{Annotation, AnnotationKind};
 
 impl BibCore {
+    #[cfg(test)]
     /// Add an annotation to an article.
     #[allow(clippy::too_many_arguments)]
     pub async fn add_annotation(
@@ -28,12 +29,40 @@ impl BibCore {
         rects: Option<Vec<crate::types::AnnotationRect>>,
         attachment_key: Option<&str>,
     ) -> Result<Annotation> {
+        self.add_annotation_with_metadata(
+            article_id,
+            kind,
+            content,
+            page,
+            color,
+            rects,
+            attachment_key,
+            None,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// Persist imported comments and tags atomically with their geometry.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_annotation_with_metadata(
+        &self,
+        article_id: &str,
+        kind: AnnotationKind,
+        content: &str,
+        page: Option<u32>,
+        color: Option<String>,
+        rects: Option<Vec<crate::types::AnnotationRect>>,
+        attachment_key: Option<&str>,
+        comment: Option<String>,
+        tags: Vec<String>,
+    ) -> Result<Annotation> {
         self.insert_annotation(AnnotationDraft {
             article_id,
             kind,
             content,
-            comment: None,
-            tags: Vec::new(),
+            comment: comment.as_deref(),
+            tags,
             page,
             color,
             rects,
@@ -219,6 +248,34 @@ impl BibCore {
 
         let conn = self.write_conn();
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
+        if let Some(expected) = tags
+            .iter()
+            .find_map(|tag| tag.strip_prefix("edition-target:"))
+        {
+            let key = draft.attachment_key.unwrap_or_default();
+            let source = tags
+                .iter()
+                .find_map(|tag| tag.strip_prefix("edition-source:"))
+                .unwrap_or_default();
+            let mut rows = tx.query(
+                "SELECT 1 FROM annotations n JOIN annotationItems m ON m.annotation_id=n.id
+                 JOIN itemAnnotations a ON a.itemID=m.itemID JOIN itemAttachments old ON old.itemID=a.parentItemID
+                 JOIN itemAttachments dest ON dest.parentItemID=old.parentItemID JOIN items i ON i.itemID=dest.itemID
+                 WHERE n.article_id=?1 AND n.id=?2 AND i.key=?3 AND dest.storageHash=?4 AND old.storageHash<>?4
+                 AND NOT EXISTS (SELECT 1 FROM itemAnnotations other JOIN annotationItems link ON link.itemID=other.itemID
+                 JOIN annotations x ON x.id=link.annotation_id JOIN json_each(x.tags) t
+                 WHERE other.parentItemID=dest.itemID AND t.value=?5)",
+                turso::params![draft.article_id,source,key,expected,format!("edition-source:{source}")],
+            ).await?;
+            let valid = rows.next().await?.is_some();
+            drop(rows);
+            if !valid {
+                tx.rollback().await?;
+                return Err(crate::Error::MetadataConflict(
+                    "Edition changed or annotation already relocated".into(),
+                ));
+            }
+        }
         tx.execute(
             "INSERT INTO annotations (id, article_id, kind, content, page, color, rects, comment, tags, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -600,6 +657,34 @@ impl BibBase {
         rects: Option<Vec<crate::types::AnnotationRect>>,
         attachment_key: Option<&str>,
     ) -> Result<Annotation> {
+        self.add_annotation_with_metadata(
+            article_id,
+            kind,
+            content,
+            page,
+            color,
+            rects,
+            attachment_key,
+            None,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// Persist imported comments and tags atomically with their geometry.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_annotation_with_metadata(
+        &self,
+        article_id: &str,
+        kind: AnnotationKind,
+        content: &str,
+        page: Option<u32>,
+        color: Option<String>,
+        rects: Option<Vec<crate::types::AnnotationRect>>,
+        attachment_key: Option<&str>,
+        comment: Option<String>,
+        tags: Vec<String>,
+    ) -> Result<Annotation> {
         self.call(|reply| BibCommand::AddAnnotation {
             article_id: article_id.to_owned(),
             kind,
@@ -608,6 +693,8 @@ impl BibBase {
             color,
             rects,
             attachment_key: attachment_key.map(str::to_owned),
+            comment,
+            tags,
             reply,
         })
         .await

@@ -23,6 +23,16 @@ use bib_types::{Article, ArticleSource, Author, CollectionStatus, IdKind, Identi
 // ---------------------------------------------------------------------------
 
 const SCHEMA_SQL: &str = "\
+CREATE TABLE IF NOT EXISTS duplicateDecisions (
+    members TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS articleRedirects (
+    oldID TEXT PRIMARY KEY,
+    oldKey TEXT UNIQUE,
+    targetID TEXT REFERENCES articles(id) ON DELETE SET NULL,
+    mergedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_redirect_target ON articleRedirects(targetID);
 CREATE TABLE IF NOT EXISTS articles (
     id          TEXT PRIMARY KEY,
     citekey     TEXT UNIQUE,
@@ -314,6 +324,11 @@ impl BibCore {
     pub async fn migrate(&self) -> Result<()> {
         let conn = self.write_conn();
         conn.execute_batch(SCHEMA_SQL).await?;
+        conn.execute_batch(crate::library_undo::SCHEMA).await?;
+        conn.execute_batch(crate::zotero_migration::SCHEMA).await?;
+        conn.execute_batch(crate::library_merge::DUPLICATE_SCHEMA)
+            .await?;
+        crate::library_merge::backfill_duplicate_keys(&conn).await?;
         crate::collection_schema::prepare_legacy(&conn)
             .await
             .map_err(|e| Error::Unknown(format!("prepare collection schema: {e}")))?;
@@ -433,6 +448,7 @@ impl BibCore {
                  CREATE UNIQUE INDEX IF NOT EXISTS idx_articles_citekey ON articles(citekey);",
             )
             .await?;
+            crate::zotero_model::ensure_schema(&conn).await?;
             // Backfill from hydrated articles (cite_key needs first author
             // + year + first title word, all from child/joined rows).
             let ids = {
@@ -470,6 +486,7 @@ impl BibCore {
         // item tables exist, so the mirror propagates to
         // `fulltextItems.textContent` in the same pass.
         crate::fulltext::migrate_normalize_text(&conn).await?;
+        crate::item_cutover::verify(&conn).await?;
         // Re-attach pre-unification floating agent notes to their quoted
         // passages; needs the item tables above to already exist.
         crate::annotations::migrate_floating_notes(&conn).await?;
@@ -506,14 +523,14 @@ impl BibCore {
             .transpose()?
             .is_some_and(|token| uuid::Uuid::parse_str(&token).is_ok());
         drop(rows);
-        if version != "13" || !token_valid {
+        if version != "15" || !token_valid {
             let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
             let result = async {
                 crate::search_projection::ensure(&tx,true).await?;
                 tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(bib_meta.value AS INTEGER)+1",()).await?;
                 tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_revision_token',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",turso::params![uuid::Uuid::new_v4().to_string()]).await?;
                 tx.execute("INSERT INTO searchOutbox(articleID,revision) SELECT id,(SELECT CAST(value AS INTEGER) FROM bib_meta WHERE key='search_revision') FROM articles WHERE 1=1 ON CONFLICT(articleID) DO UPDATE SET revision=excluded.revision",()).await?;
-                tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_index_version','13') ON CONFLICT(key) DO UPDATE SET value=excluded.value",()).await?;
+                tx.execute("INSERT INTO bib_meta(key,value) VALUES ('search_index_version','15') ON CONFLICT(key) DO UPDATE SET value=excluded.value",()).await?;
                 Ok::<_,Error>(())
             }.await;
             if let Err(error) = result {
@@ -525,6 +542,7 @@ impl BibCore {
             crate::search_projection::ensure(&conn, false).await?;
         }
         crate::search_projection::ensure(&read_conn, false).await?;
+        crate::migration_rollback::install(&conn).await?;
 
         Ok(())
     }
@@ -554,9 +572,11 @@ impl BibCore {
         let mut result = Ok(());
         for article in articles {
             if let Err(err) = async {
+                let protected = crate::reliability::refresh_metadata(&tx, article).await?;
+                let article = protected.as_ref();
                 Self::upsert_article_in_tx(&tx, article).await?;
                 crate::zotero_model::ensure_article_item(&tx, &article.id).await?;
-                crate::zotero_model::sync_article_item(&tx, &article.id).await?;
+                crate::zotero_model::write_article_item(&tx, article).await?;
                 sync_search_index(&tx, &article.id).await
             }
             .await
@@ -610,53 +630,38 @@ impl BibCore {
             }
         };
 
+        // Retire identities even after permanent deletion of the destination.
+        let mut reserved = conn
+            .query(
+                "SELECT 1 FROM articleRedirects WHERE oldID=?1 OR oldKey=?2 LIMIT 1",
+                turso::params![article.id.as_str(), citekey.clone()],
+            )
+            .await?;
+        if reserved.next().await?.is_some() {
+            return Err(Error::MetadataConflict(
+                "A merged record owns this historical ID or citation key".into(),
+            ));
+        }
+        drop(reserved);
+
         // A real UPSERT is important here. `INSERT OR REPLACE` deletes the old
         // parent row first, which can cascade to annotations, fulltexts, and
         // collection memberships that should survive a metadata refresh.
         conn.execute(
-            "INSERT INTO articles \
-             (id, citekey, title, abstract, year, month, journal, volume, issue, pages, \
-              issn, essn, language, pub_types, keywords, source, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) \
-             ON CONFLICT(id) DO UPDATE SET \
-                title = excluded.title, \
-                abstract = excluded.abstract, \
-                year = excluded.year, \
-                month = excluded.month, \
-                journal = excluded.journal, \
-                volume = excluded.volume, \
-                issue = excluded.issue, \
-                pages = excluded.pages, \
-                issn = excluded.issn, \
-                essn = excluded.essn, \
-                language = excluded.language, \
-                pub_types = excluded.pub_types, \
-                keywords = excluded.keywords, \
-                source = excluded.source, \
-                created_at = COALESCE(articles.created_at, excluded.created_at), \
-                updated_at = excluded.updated_at",
+            "INSERT INTO articles
+             (id,citekey,title,year,month,pub_types,keywords,source,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(id) DO UPDATE SET title=excluded.title,year=excluded.year,month=excluded.month,
+                pub_types=excluded.pub_types,keywords=excluded.keywords,source=excluded.source,
+                created_at=COALESCE(articles.created_at,excluded.created_at),updated_at=excluded.updated_at",
             turso::params![
-                article.id.clone(),
-                citekey,
-                article.title.clone(),
-                article.abstract_text.clone(),
-                article.year.map(|y| y as i64),
-                article.month.map(|m| m as i64),
-                article.journal.clone(),
-                article.volume.clone(),
-                article.issue.clone(),
-                article.pages.clone(),
-                article.issn.clone(),
-                article.essn.clone(),
-                article.language.clone(),
-                serde_json::to_string(&article.pub_types)?,
-                serde_json::to_string(&article.keywords)?,
+                article.id.clone(),citekey,article.title.clone(),
+                article.year.map(i64::from),article.month.map(i64::from),
+                serde_json::to_string(&article.pub_types)?,serde_json::to_string(&article.keywords)?,
                 serde_json::to_string(&article.source)?,
-                article.created_at.map(|t| t.to_rfc3339()),
-                article.updated_at.map(|t| t.to_rfc3339()),
+                article.created_at.map(|t| t.to_rfc3339()),article.updated_at.map(|t| t.to_rfc3339()),
             ],
-        )
-        .await?;
+        ).await?;
 
         // Replace synchronized child rows with one statement per table.
         conn.execute(
@@ -735,6 +740,7 @@ impl BibCore {
         } else {
             conn.execute("INSERT INTO articleExtraFields(articleID,data) VALUES (?1,?2) ON CONFLICT(articleID) DO UPDATE SET data=excluded.data", turso::params![article.id.as_str(),serde_json::to_string(&article.extra_fields)?]).await?;
         }
+        crate::library_merge::update_duplicate_keys(conn, article).await?;
         Ok(())
     }
 
@@ -746,7 +752,7 @@ impl BibCore {
         for id in ids {
             let mut rows = conn
                 .query(
-                    "SELECT citekey FROM articles WHERE id = ?1",
+                    "SELECT citekey FROM articles WHERE id = ?1 OR (id IN (SELECT targetID FROM articleRedirects WHERE oldID=?1) AND id NOT IN (SELECT articleID FROM articleTrash))",
                     turso::params![id.clone()],
                 )
                 .await?;
@@ -775,14 +781,25 @@ impl BibCore {
         Self::get_article_on(&conn, id).await
     }
 
-    pub(crate) async fn get_article_on(conn: &Connection, id: &str) -> Result<Option<Article>> {
+    async fn redirected_id(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn();
         let mut rows = conn
             .query(
-                "SELECT id, title, abstract, year, month, journal, volume, issue, pages, \
-                 issn, essn, language, pub_types, keywords, source, created_at, updated_at, COALESCE((SELECT data FROM articleExtraFields e WHERE e.articleID=articles.id),'{}'), COALESCE(citekey, '') \
-                 FROM articles WHERE id = ?1",
+                "SELECT targetID FROM articleRedirects WHERE oldID=?1 AND targetID IS NOT NULL",
                 turso::params![id],
             )
+            .await?;
+        Ok(rows.next().await?.map(|r| r.get::<String>(0)).transpose()?)
+    }
+
+    pub(crate) async fn resolve_article_link(&self, id: &str) -> Result<Option<Article>> {
+        let target = self.redirected_id(id).await?;
+        self.get_article(target.as_deref().unwrap_or(id)).await
+    }
+
+    pub(crate) async fn get_article_on(conn: &Connection, id: &str) -> Result<Option<Article>> {
+        let mut rows = conn
+            .query(crate::item_cutover::articles("a.id=?1"), turso::params![id])
             .await?;
 
         let row = match rows.next().await? {
@@ -808,15 +825,15 @@ impl BibCore {
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_default();
 
-        article.extra_fields = serde_json::from_str(&row.get::<String>(17)?)?;
-        article.citekey = match row.get::<String>(18)? {
+        article.extra_fields = serde_json::from_str(&row.get::<String>(15)?)?;
+        article.citekey = match row.get::<String>(16)? {
             s if !s.is_empty() => Some(s),
             _ => None,
         };
-        article.created_at = opt_string(row.get_value(15)?)
+        article.created_at = opt_string(row.get_value(17)?)
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
             .map(|d| d.with_timezone(&chrono::Utc));
-        article.updated_at = opt_string(row.get_value(16)?)
+        article.updated_at = opt_string(row.get_value(18)?)
             .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
             .map(|d| d.with_timezone(&chrono::Utc));
 
@@ -896,7 +913,7 @@ impl BibCore {
                 .collect::<Vec<_>>()
                 .join(",");
             let sql = format!(
-                "SELECT id FROM articles WHERE citekey IN ({placeholders}) \
+                "SELECT id FROM articles WHERE (citekey IN ({placeholders}) OR id IN (SELECT targetID FROM articleRedirects WHERE oldKey IN ({placeholders}))) \
                  AND id NOT IN (SELECT articleID FROM articleTrash)"
             );
             let mut rows = conn.query(sql, turso::params_from_iter(params)).await?;
@@ -944,7 +961,7 @@ impl BibCore {
         let conn = self.conn();
         let mut rows = conn
             .query(
-                "SELECT citekey, id FROM articles WHERE citekey IS NOT NULL \
+                "SELECT oldKey, targetID FROM articleRedirects JOIN articles ON targetID=articles.id WHERE oldKey IS NOT NULL AND targetID NOT IN (SELECT articleID FROM articleTrash) UNION ALL SELECT citekey, id FROM articles WHERE citekey IS NOT NULL \
                  AND id NOT IN (SELECT articleID FROM articleTrash)",
                 turso::params![],
             )
@@ -962,7 +979,7 @@ impl BibCore {
     ) -> Result<Option<Article>> {
         let mut rows = conn
             .query(
-                "SELECT id FROM articles WHERE citekey = ?1 AND id NOT IN (SELECT articleID FROM articleTrash) LIMIT 1",
+                "SELECT id FROM articles WHERE (citekey = ?1 OR id IN (SELECT targetID FROM articleRedirects WHERE oldKey=?1)) AND id NOT IN (SELECT articleID FROM articleTrash) LIMIT 1",
                 turso::params![citekey],
             )
             .await?;
@@ -1014,6 +1031,7 @@ impl BibCore {
                     "Move the article to trash before permanently deleting it.".into(),
                 ));
             }
+            crate::library_undo::forget_article(&tx, id).await?;
             crate::zotero_model::delete_article_item(&tx, id).await?;
             let n = tx
                 .execute("DELETE FROM articles WHERE id = ?1", turso::params![id])
@@ -1078,13 +1096,7 @@ impl BibCore {
     /// libraries prefer [`list_article_ids`] + selective [`get_article`].
     pub async fn list_all_articles(&self) -> Result<Vec<Article>> {
         let ids = self.list_article_ids().await?;
-        let mut articles = Vec::with_capacity(ids.len());
-        for id in &ids {
-            if let Some(article) = self.get_article(id).await? {
-                articles.push(article);
-            }
-        }
-        Ok(articles)
+        Self::hydrate_article_ids_on(&self.conn(), &ids).await
     }
 
     // -----------------------------------------------------------------------
@@ -1133,6 +1145,15 @@ impl BibBase {
     /// Look up a single article by its internal ID.
     pub async fn get_article(&self, id: &str) -> Result<Option<Article>> {
         self.call(|reply| BibCommand::GetArticle {
+            id: id.to_owned(),
+            reply,
+        })
+        .await
+    }
+
+    /// Resolve historical links for reading. Writes must use a live article ID.
+    pub async fn resolve_article_link(&self, id: &str) -> Result<Option<Article>> {
+        self.call(|reply| BibCommand::ResolveArticleLink {
             id: id.to_owned(),
             reply,
         })
@@ -1378,7 +1399,7 @@ pub(crate) async fn sync_legacy_search_terms(conn: &Connection, article_id: &str
 
     let mut article_rows = conn
         .query(
-            "SELECT a.title, COALESCE(a.abstract,''), I.key FROM articles a JOIN articleItems MAP ON MAP.article_id=a.id JOIN items I ON I.itemID=MAP.itemID WHERE a.id=?1 AND a.id NOT IN (SELECT articleID FROM articleTrash)",
+            "SELECT a.title, COALESCE((SELECT v.value FROM itemData d JOIN itemDataValues v ON v.valueID=d.valueID WHERE d.itemID=MAP.itemID AND d.fieldID=2),''), I.key FROM articles a JOIN articleItems MAP ON MAP.article_id=a.id JOIN items I ON I.itemID=MAP.itemID WHERE a.id=?1 AND a.id NOT IN (SELECT articleID FROM articleTrash)",
             turso::params![article_id],
         )
         .await?;

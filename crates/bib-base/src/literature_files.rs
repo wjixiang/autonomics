@@ -28,6 +28,7 @@ pub const LITERATURE_URI_PREFIX: &str = "local://literature/";
 #[derive(Clone)]
 pub struct LiteratureFiles {
     literature: Arc<LocalStore>,
+    mutations: Arc<tokio::sync::RwLock<()>>,
     /// Where addresses outside `literature/` are read; absent in hosts that
     /// offer no workspace.
     workspace: Option<Arc<LocalStore>>,
@@ -91,12 +92,23 @@ pub fn literature_address(raw: &str) -> Option<String> {
         .then(|| raw.to_owned())
 }
 
+// LocalStore may finish its atomic rename in a blocking task after the
+// caller drops its future. Retain the barrier until that rename completes.
+async fn finish_mutation<T: Send + 'static>(
+    operation: impl std::future::Future<Output = Result<T, LocalFsError>> + Send + 'static,
+) -> Result<T, LocalFsError> {
+    tokio::spawn(operation)
+        .await
+        .map_err(|error| LocalFsError::Io(std::io::Error::other(error)))?
+}
+
 impl LiteratureFiles {
     /// Address `literature_root` without creating it.
     pub fn new(literature_root: impl Into<PathBuf>) -> Self {
         Self {
             literature: Arc::new(LocalStore::new(literature_root)),
             workspace: None,
+            mutations: Default::default(),
         }
     }
 
@@ -113,6 +125,7 @@ impl LiteratureFiles {
         Self {
             literature: store.clone(),
             workspace: Some(store),
+            mutations: Default::default(),
         }
     }
 
@@ -134,7 +147,12 @@ impl LiteratureFiles {
     /// Atomically replace the stored file with `content`.
     pub async fn write_bytes(&self, address: &str, content: Vec<u8>) -> Result<(), LocalFsError> {
         let (store, path) = self.split(address)?;
-        store.write_bytes(&path, content).await
+        let permit = self.mutations.clone().read_owned().await;
+        finish_mutation(async move {
+            let _permit = permit;
+            store.write_bytes(&path, content).await
+        })
+        .await
     }
 
     /// Store `content` only when the file is absent; never overwrite.
@@ -144,7 +162,12 @@ impl LiteratureFiles {
         content: Vec<u8>,
     ) -> Result<(), LocalFsError> {
         let (store, path) = self.split(address)?;
-        store.write_bytes_if_absent(&path, content).await
+        let permit = self.mutations.clone().read_owned().await;
+        finish_mutation(async move {
+            let _permit = permit;
+            store.write_bytes_if_absent(&path, content).await
+        })
+        .await
     }
 
     pub async fn read_bytes(&self, address: &str) -> Result<Vec<u8>, LocalFsError> {
@@ -203,14 +226,82 @@ impl LiteratureFiles {
     /// Delete a stored file. A missing file is not an error.
     pub async fn delete(&self, address: &str) -> Result<(), LocalFsError> {
         let (store, path) = self.split(address)?;
-        store.delete(&path).await
+        let permit = self.mutations.clone().read_owned().await;
+        finish_mutation(async move {
+            let _permit = permit;
+            store.delete(&path).await
+        })
+        .await
+    }
+
+    /// Remove only the transient chunk tree for a verified migration identity.
+    pub async fn remove_migration_stage(&self, key: &str) -> Result<(), LocalFsError> {
+        if key.len() != 64
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(LocalFsError::InvalidPath(
+                key.into(),
+                "invalid migration staging identity",
+            ));
+        }
+        let path = self.host_path(&format!("local://literature/.migration/jobs/{key}"))?;
+        let permit = self.mutations.clone().write_owned().await;
+        finish_mutation(async move {
+            let _permit = permit;
+            match tokio::fs::remove_dir_all(path).await {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(LocalFsError::Io(error)),
+            }
+        })
+        .await
+    }
+
+    pub(crate) async fn freeze_writes(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.mutations.clone().write_owned().await
     }
 
     /// A streaming atomic writer; nothing is visible at `address` until the
     /// writer commits.
-    pub async fn atomic_writer(&self, address: &str) -> Result<AtomicLocalWriter, LocalFsError> {
+    pub async fn atomic_writer(&self, address: &str) -> Result<LiteratureWriter, LocalFsError> {
         let (store, path) = self.split(address)?;
-        store.atomic_writer(&path).await
+        let permit = self.mutations.clone().read_owned().await;
+        let writer = store.atomic_writer(&path).await?;
+        Ok(LiteratureWriter {
+            writer,
+            _permit: permit,
+        })
+    }
+}
+
+/// The write barrier remains held until commit or abort completes.
+pub struct LiteratureWriter {
+    writer: AtomicLocalWriter,
+    _permit: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+impl LiteratureWriter {
+    pub async fn write(&mut self, chunk: impl Into<Bytes>) -> Result<(), LocalFsError> {
+        self.writer.write(chunk).await
+    }
+
+    pub fn bytes_written(&self) -> u64 {
+        self.writer.bytes_written()
+    }
+
+    pub async fn commit(self) -> Result<u64, LocalFsError> {
+        finish_mutation(async move {
+            let Self { writer, _permit } = self;
+            writer.commit().await
+        })
+        .await
+    }
+
+    pub async fn abort(self) -> Result<(), LocalFsError> {
+        let Self { writer, _permit } = self;
+        writer.abort().await
     }
 }
 

@@ -51,6 +51,8 @@ regex = "1"
 base64 = "0.22"
 local-fs = { path = "../local-fs" }
 bytes = "1"
+tempfile = "3"
+fs4 = "0.13.1"
 
 # Local PubMed DuckDB mirror (feature `pubmed_local`). Links the **system**
 # DuckDB (Arch: `pacman -S duckdb`) — the bundled engine is 5–20× slower on
@@ -73,4 +75,3 @@ pubmed_local = ["dep:duckdb"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util"] }
-tempfile = "3"

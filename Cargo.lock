@@ -853,6 +853,7 @@ dependencies = [
  "duckdb",
  "europepmc",
  "eutils",
+ "fs4",
  "futures",
  "hex",
  "html-escape",

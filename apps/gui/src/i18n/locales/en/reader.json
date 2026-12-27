@@ -1,4 +1,5 @@
 {
+  "edition": {"repair": "Relocate", "onePage": "Select one page at a time.", "none": "No unresolved annotations on other editions.", "choose": "Copy to page {{page}} ({{text}}). Choose the original annotation. The original will remain unchanged.", "cancel": "Cancel", "copy": "Copy from {{key}} · p. {{page}} · {{text}} · {{comment}}", "failed": "Could not verify PDF version. Reopen the PDF."},
   "pageMarkup": {
     "open": "Image markup",
     "title": "Image markup · Page {{page}}",

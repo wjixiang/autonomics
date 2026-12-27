@@ -534,9 +534,11 @@ impl BibCore {
             assignments: &[CollectionAssignment],
         ) -> Result<Vec<CollectionAssignmentOutcome>> {
             for article in articles {
+                let protected = crate::reliability::refresh_metadata(tx, article).await?;
+                let article = protected.as_ref();
                 BibCore::upsert_article_in_tx(tx, article).await?;
                 crate::zotero_model::ensure_article_item(tx, &article.id).await?;
-                crate::zotero_model::sync_article_item(tx, &article.id).await?;
+                crate::zotero_model::write_article_item(tx, article).await?;
                 crate::bib_base::sync_search_index(tx, &article.id).await?;
             }
 
@@ -878,11 +880,7 @@ impl BibCore {
                 .collect();
             let mut rows = conn
                 .query(
-                    &format!(
-                        "SELECT id, title, abstract, year, month, journal, volume, issue, pages, \
-                         issn, essn, language, pub_types, keywords, source, COALESCE((SELECT data FROM articleExtraFields e WHERE e.articleID=articles.id),'{{}}'), COALESCE(citekey, '') \
-                         FROM articles WHERE id IN ({placeholders}) AND id NOT IN (SELECT articleID FROM articleTrash)"
-                    ),
+                    crate::item_cutover::articles(&format!("a.id IN ({placeholders}) AND a.id NOT IN (SELECT articleID FROM articleTrash)")),
                     turso::params_from_iter(params),
                 )
                 .await?;
@@ -914,6 +912,13 @@ impl BibCore {
                     s if !s.is_empty() => Some(s),
                     _ => None,
                 };
+                let date = |index| {
+                    crate::bib_base::opt_string(row.get_value(index).ok()?)
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                        .map(|d| d.with_timezone(&chrono::Utc))
+                };
+                article.created_at = date(17);
+                article.updated_at = date(18);
                 articles_by_id.insert(article.id.clone(), article);
             }
         }

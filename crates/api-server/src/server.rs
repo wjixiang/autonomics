@@ -102,7 +102,10 @@ pub fn api_router_with_auth(
     Router::new()
         .route("/api/v1", get(api_index))
         .route("/api/health", get(health))
-        .nest("/api/v1/bib", crate::bib::router(shared))
+        .nest(
+            "/api/v1/bib",
+            crate::bib::router(shared).layer(axum::Extension(wiki.clone())),
+        )
         .nest("/api/v1/wiki", crate::wiki::router(wiki))
         .layer(axum::middleware::from_fn_with_state(
             auth_state,

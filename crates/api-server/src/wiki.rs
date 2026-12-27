@@ -235,6 +235,7 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
             "/entries/{id}/attachments/{attachment_id}",
             rdelete(detach_attachment),
         )
+        .route("/citations/impact", post(citation_impact))
         .route("/graph", get(graph))
         .route("/search", get(search_get).post(search_post))
         .route("/recycle", get(recycle))
@@ -617,6 +618,40 @@ async fn link_refs(handle: &WikiHandle, ids: Vec<String>) -> Vec<serde_json::Val
         .into_iter()
         .map(|(id, title)| json!({ "id": id, "title": title }))
         .collect()
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+struct CitationImpactRequest {
+    citekeys: Vec<String>,
+}
+
+#[utoipa::path(method(post),path="/api/v1/wiki/citations/impact",tag="wiki-links",
+    operation_id="wiki_citation_impact",summary="Find Wiki entries citing any of the supplied keys",
+    request_body=CitationImpactRequest,
+    responses((status=200,description="Citing entries and total count",body=Value),(status=400,description="Invalid citation keys")))]
+async fn citation_impact(
+    State(handle): State<Arc<WikiHandle>>,
+    Json(input): Json<CitationImpactRequest>,
+) -> ApiResult {
+    let keys = input
+        .citekeys
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    if keys.is_empty()
+        || keys.len() > 200
+        || keys
+            .iter()
+            .any(|key| key.trim().is_empty() || key.len() > 180)
+    {
+        return Err(error(StatusCode::BAD_REQUEST, "Supply 1–200 citation keys"));
+    }
+    let mut entries = std::collections::BTreeSet::new();
+    for key in keys {
+        entries.extend(handle.get_citing_entries(&key).await.map_err(api_err)?);
+    }
+    let count = entries.len();
+    let titles = link_refs(&handle, entries.into_iter().take(12).collect()).await;
+    Ok(Json(json!({"total":count,"entries":titles})))
 }
 
 #[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/mentions", tag = "wiki-links",

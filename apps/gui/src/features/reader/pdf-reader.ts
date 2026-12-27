@@ -440,6 +440,15 @@ class ZoteroStylePdfReader {
     this.applyTheme();
     this.returnFocus = document.activeElement;
     this.root.append(this.selectionPopup);
+    if (articleId && attachmentKey && workspace.expectedHash) {
+      const repair = document.createElement("button");
+      repair.className = "reader-popup-action";
+      repair.type = "button";
+      repair.dataset.action = "repair-edition";
+      repair.textContent = i18next.t("reader:edition.repair");
+      repair.addEventListener("click", () => void this.repairEdition(repair));
+      this.selectionPopup.append(repair);
+    }
     this.readingArea = document.createElement("div");
     this.readingArea.className = "reader-reflow";
     this.readingArea.hidden = true;
@@ -1838,7 +1847,66 @@ class ZoteroStylePdfReader {
     }
   }
 
-  private async saveAnnotation(input: { content: string; kind: "highlight" | "comment"; page: number; rects: PdfAnnotationRect[]; color?: string }): Promise<ReaderAnnotation | null> {
+  // Deliberately require a user selection on the new PDF. Never paint an old
+  // rectangle on a different edition, even if a quote matches exactly.
+  private async repairEdition(button: HTMLButtonElement) {
+    const anchor = this.anchor;
+    const hash = this.workspace.expectedHash;
+    if (!this.articleId || !this.attachmentKey || !hash || !anchor) return;
+    if (anchor.extraPages?.length) {
+      toast.info(i18next.t("reader:edition.onePage"));
+      return;
+    }
+    button.disabled = true;
+    try {
+      const detail = await gatewayRequest("GET", "/bib/articles/" + encodeURIComponent(this.articleId));
+      if (this.destroyed || this.anchor !== anchor) return;
+      const files = new Map<string,string>(detail.attachments.map((a: {key:string; storage_hash:string})=>[a.key,a.storage_hash]));
+      if (files.get(this.attachmentKey) !== hash) throw new Error("Changed PDF");
+      const choices = detail.annotations.filter((a:ReaderAnnotation & {attachment_key:string}) =>
+        files.get(a.attachment_key) && files.get(a.attachment_key) !== hash &&
+        a.page && !this.annotations.some(n => n.tags?.includes("edition-source:"+a.id)));
+      if (!choices.length) {
+        toast.info(i18next.t("reader:edition.none"));
+        return;
+      }
+      const dialog = document.createElement("dialog");
+      dialog.className = "m-auto max-h-[70vh] max-w-lg overflow-auto rounded-lg bg-background p-4 text-foreground";
+      const heading = document.createElement("p");
+      heading.textContent = i18next.t("reader:edition.choose",{page:anchor.page,text:anchor.text});
+      dialog.append(heading);
+      dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+      const cancel = document.createElement("button");
+      cancel.textContent = i18next.t("reader:edition.cancel");
+      cancel.onclick = () => dialog.close();
+      dialog.append(cancel);
+      for (const old of choices) {
+        const select = document.createElement("button");
+        select.className = "block w-full border-t py-3 text-left";
+        select.textContent = i18next.t("reader:edition.copy",{
+          key:old.attachment_key,page:old.page,text:old.content,comment:old.comment,
+        });
+        select.onclick = async () => {
+          dialog.close();
+          if (this.destroyed || this.anchor !== anchor) return;
+          const saved = await this.saveAnnotation({
+            content:old.kind === "comment" ? old.content : anchor.text, kind:old.kind, page:anchor.page,
+            rects:anchor.rects, color:old.color, comment:old.comment,
+            tags:[...old.tags.filter((tag:string)=>!tag.startsWith("edition-") && !tag.startsWith("zotero-annotation:")),
+              "edition-source:"+old.id,"edition-target:"+hash],
+          });
+          if (saved && this.anchor===anchor) this.hideSelectionPopup();
+        };
+        dialog.append(select);
+      }
+      this.root.append(dialog);
+      dialog.showModal();
+    } catch {
+      toast.error(i18next.t("reader:edition.failed"));
+    } finally { button.disabled=false; }
+  }
+
+  private async saveAnnotation(input: { tags?: string[]; comment?: string; content: string; kind: "highlight" | "comment"; page: number; rects: PdfAnnotationRect[]; color?: string }): Promise<ReaderAnnotation | null> {
     if (this.articleId === null) return null;
     try {
       const response = await gatewayRequest("POST", annotationPath(this.articleId, this.attachmentKey), input);

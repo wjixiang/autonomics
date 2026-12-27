@@ -203,6 +203,16 @@ impl Article {
 // Author
 // ---------------------------------------------------------------------------
 
+/// Protected extension containing the source and last change of normalized fields.
+pub const FIELD_PROVENANCE_KEY: &str = "zotero.field_provenance";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldProvenance {
+    pub source: String,
+    pub updated_at: Option<String>,
+    pub manual: bool,
+}
+
 /// A single author / contributor on an article.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Author {

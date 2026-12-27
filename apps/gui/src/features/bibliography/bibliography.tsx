@@ -49,6 +49,7 @@ import { parseImportIdentifier } from "./import-identifier";
 import { ZoteroBundleImport } from "./zotero-bundle-import";
 import { BrowserConnectorHelp } from "./browser-connector-help";
 import { LibraryTransferDialog } from "./library-transfer-dialog";
+import { LibraryMaintenance } from "./library-maintenance";
 import { DuplicateReview } from "./duplicate-review";
 import { BatchOrganize } from "./batch-organize";
 import { ArticleTrash } from "./article-trash";
@@ -629,6 +630,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const [creatingArticle, setCreatingArticle] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
   const [zoteroOpen, setZoteroOpen] = useState(false);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [transferMode, setTransferMode] = useState<"import" | "export" | null>(null);
   const [exportIds, setExportIds] = useState<string[]>([]);
   const [duplicatesOpen, setDuplicatesOpen] = useState(false);
@@ -1261,6 +1263,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
 
   return (
     <div ref={libraryContainer} className={cn("relative isolate grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", roomy && (sidebarOpen ? "grid-cols-[216px_minmax(0,1fr)_336px] grid-rows-1" : "grid-cols-[minmax(0,1fr)_336px] grid-rows-1"))}>
+      {maintenanceOpen && <LibraryMaintenance onClose={() => setMaintenanceOpen(false)} />}
       {transferMode && <LibraryTransferDialog mode={transferMode} articleIds={exportIds} collectionId={selectedCollection === "@unfiled" ? null : selectedCollection} onClose={() => setTransferMode(null)} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />}
       {duplicatesOpen && <DuplicateReview onClose={() => setDuplicatesOpen(false)} onMerged={() => { selectArticle(null); setCheckedIds([]); invalidateMetadata(); void loadLibrary(query); }} />}
       {organizingIds && <BatchOrganize ids={organizingIds} collections={collections} onClose={() => setOrganizingIds(null)} onChanged={() => { if (selectionRef.current && organizingIds.includes(selectionRef.current)) selectArticle(selectionRef.current); invalidateMetadata(); void loadLibrary(query); }} />}
@@ -1415,6 +1418,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => setTransferMode("import")}><Upload />{t("main.importFile")}</DropdownMenuItem>
               <DropdownMenuItem disabled={!checkedIds.length && !selected} title={t("main.exportCheckedTitle")} onClick={() => { setExportIds(checkedIds.length ? [...checkedIds] : selected ? [selected.id] : []); setTransferMode("export"); }}><Quote />{t("main.exportAndCite")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setMaintenanceOpen(true)}>{t("maintenance.title")}</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setDuplicatesOpen(true)}><Copy />{t("main.findDuplicates")}</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => setConnectorOpen(true)}><Puzzle />{t("browserConnector.buttonTitle")}</DropdownMenuItem>
@@ -1422,7 +1426,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             </DropdownMenuContent>
           </DropdownMenu>
           <BrowserConnectorHelp trigger={false} open={connectorOpen} onOpenChange={setConnectorOpen} />
-          <ZoteroBundleImport trigger={false} open={zoteroOpen} onOpenChange={setZoteroOpen} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
+          <ZoteroBundleImport trigger={false} open={zoteroOpen} onOpenChange={setZoteroOpen} onOpenArticle={selectArticle} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
         </div>
 
         {!isMobile && checkedIds.length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
