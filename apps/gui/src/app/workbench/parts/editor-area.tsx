@@ -31,6 +31,7 @@ import {
   type EditorRef,
   type GroupId,
 } from "../workbench-store";
+import { useMobilePreviewHost } from "./mobile-tab-preview";
 import { EditorTabs } from "./editor-tabs";
 import type { EditorLayout, DropDirection } from "../editor-layout";
 
@@ -208,6 +209,7 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
     element.className = "absolute inset-0 min-h-0 min-w-0";
     return element;
   });
+  useMobilePreviewHost(editor.id, host);
   useLayoutEffect(() => {
     registry.hosts.set(editor.id, host);
     const zone = registry.zones.get(groupId);

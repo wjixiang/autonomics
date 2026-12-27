@@ -6,12 +6,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { editorDrag, setEditorDrag } from "../editor-drag";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { editorKind } from "../editor-registry";
 import { getEditorTitleOverride, useEditorTitleVersion } from "../editor-tab-api";
 import { useDirtyDocuments } from "../dirty-documents";
-import { activateEditor, moveEditor, closeEditor, type EditorGroup, type GroupId } from "../workbench-store";
+import { activateEditor, browserTabId, openBrowserTab, moveEditor, closeEditor, type EditorGroup, type GroupId } from "../workbench-store";
 
 export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
   const { t } = useTranslation("workbench");
@@ -99,6 +99,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
     stopDragScroll();
     setDropIndex(null);
   };
+  const browser = props.group.editors.find(editor => editor.id === props.group.activeId && editor.kind === "browser");
   const isMain = props.groupId === "main";
 
   return (
@@ -108,7 +109,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
       onDragOver={(event) => { if (!editorDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropIndex(props.group.editors.length); }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { stopDragScroll(); setDropIndex(null); } }}
       onDrop={(event) => { if (!editorDrag) return; event.preventDefault(); drop(dropIndex ?? props.group.editors.length); }}
-      className="relative z-10 flex h-9 min-w-0 shrink-0 items-stretch border-b bg-muted/40"
+      className={cn("relative z-10 flex h-9 min-w-0 shrink-0 items-stretch border-b", browser ? "bg-background" : "bg-muted/40")}
     >
       <div ref={stripRef} data-editor-tabs-scroll className="editor-tabs-scroll min-w-0 flex-1 overflow-x-auto overflow-y-hidden" onDragOver={(event) => { if (editorDrag) autoScroll(event.clientX); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) stopDragScroll(); }}>
       <div className="flex h-full w-full min-w-full items-stretch">
@@ -123,9 +124,6 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
         const resource = kind.resource?.(editor);
         const dirty = resource ? dirtyDocuments.includes(resource) : Boolean((editor.state as { dirty?: boolean } | null)?.dirty);
         return (
-          // VSCode-shaped tab: flat cells on the strip; the active tab
-          // lifts to the background color with a 2px accent on top. The
-          // title attribute carries the long name (agent = full path).
           <div
             key={editor.id}
             role="tab"
@@ -158,7 +156,9 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
               "group/tab relative flex min-w-20 max-w-48 shrink cursor-pointer items-center gap-1.5 border-r px-2.5 text-xs",
               dropIndex === index && "before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-0.5 before:bg-primary",
               dropIndex === props.group.editors.length && index === props.group.editors.length - 1 && "after:absolute after:inset-y-0 after:right-0 after:z-10 after:w-0.5 after:bg-primary",
-              active
+              browser
+                ? cn("mx-0.5 my-1 rounded-lg border-r-0", active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60")
+                : active
                 ? "bg-background text-foreground shadow-[inset_0_2px_0_0] shadow-primary"
                 : "text-muted-foreground hover:bg-accent/60",
             )}
@@ -182,6 +182,13 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
           </div>
         );
       })}
+      {browser && (
+        <button type="button" aria-label={t("context:browser.newTab")} title={t("context:browser.newTab")}
+          className="sticky right-0 mx-1 grid size-7 shrink-0 place-items-center self-center rounded-full bg-background hover:bg-accent"
+          onClick={() => openBrowserTab({ sourceTabId: browserTabId(browser) })}>
+          <Plus aria-hidden size={16} />
+        </button>
+      )}
       </div>
       </div>
       <div className="flex shrink-0 items-center gap-0.5 px-1.5">

@@ -1,4 +1,4 @@
-import { DraftContextAttachments, readContextImage, supportsContextImage, parseContextMessage, resourceKey, serializeContext, type ContextResource } from "@/features/context";
+import { combineResources, readContextImage, supportsContextImage, parseContextMessage, resourceKey, serializeContext, type ContextResource } from "@/features/context";
 import {
   applyWikiLinkCompletion,
   findActiveWikiLinkQuery,
@@ -41,6 +41,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, leafName, statusLabel } from "./agent";
+import { MobileComposerTools } from "./mobile-composer-tools";
+import { AttachmentPreviews, type Chip } from "./composer-attachments";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { composerIndicatorColor } from "./composer-indicator-color";
 import { ContextUsageRing } from "./context-usage-ring";
@@ -109,7 +111,8 @@ export type AgentComposerProps = {
   /** Context-window usage for the ring beside the model pill. Omit or pass
    *  null to hide it (no response yet, or no known window). */
   contextUsage?: ContextUsageSummary | null;
-  contextAttachments?: ReactNode;
+  contextAttachments?: ContextResource[];
+  onRemoveContext?: (resource: ContextResource) => void;
   draft: string;
   promptSuggestion?: string | null;
   pendingQuestions?: ReactNode;
@@ -160,7 +163,6 @@ export type AgentComposerProps = {
   /** Accept pasted images as context attachments. Off for backends whose
    *  prompt is plain text — the attachment markup would be sent verbatim. */
   imagePaste?: boolean;
-  hasAssignedContext?: boolean;
   onPasteContext?: (resources: ContextResource[]) => void;
   /** Permission policy of the active backend (e.g. ACP `permission_mode`).
    *  Omit to hide the pill. */
@@ -186,13 +188,18 @@ export function AgentComposer(props: AgentComposerProps) {
   const showEffort = Boolean(props.onChangeEffort) && props.showEffort !== false;
   const showCompact = Boolean(props.onCompact) && props.showCompact !== false;
   const imagePaste = props.imagePaste !== false;
-  const attachedDraft = parseContextMessage(draft), visibleDraft = attachedDraft?.text ?? draft;
+  const attachedDraft = useMemo(() => parseContextMessage(draft), [draft]);
+  const visibleDraft = attachedDraft?.text ?? draft;
+  const resources = useMemo(() => combineResources(attachedDraft?.resources ?? [], props.contextAttachments ?? []),
+    [attachedDraft, props.contextAttachments]);
+  const [chips, setChips] = useState<Chip[]>([]);
+  const [preview, setPreview] = useState<ContextResource | null>(null);
 
   const latestDraft = useRef({ draft, activeAgent });
   latestDraft.current = { draft, activeAgent };
   const [pasting, setPasting] = useState(false);
   const [compactRequestPending, setCompactRequestPending] = useState(false);
-  const hasContent = Boolean(props.hasAssignedContext || visibleDraft.trim() || attachedDraft?.resources.some(item => item.kind === "image"));
+  const hasContent = Boolean(resources.length || visibleDraft.trim());
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const effortGroupName = useId();
@@ -242,7 +249,7 @@ export function AgentComposer(props: AgentComposerProps) {
     props.permissionOptions?.find((option) => option.value === props.permission?.value)?.icon ??
     <Shield className="size-3.5" />;
   const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
-  const showToolbar = showModelSettings || showPermission || showCompact || props.contextUsage ||
+  const showToolbar = (isMobile && imagePaste) || showModelSettings || showPermission || showCompact || props.contextUsage ||
     props.contextControl || props.slashCommands?.length || props.onSlashOpen;
   const effortItems: EffortOption[] = (props.effortOptions ?? EFFORT_OPTIONS).map((option) => {
     const labelKey = option.value === "default"
@@ -514,7 +521,7 @@ export function AgentComposer(props: AgentComposerProps) {
     setFileQuery(null);
     setSlashQuery(null);
     setWikiQuery(null);
-    const hasImages = Boolean(props.hasAssignedContext || attachedDraft?.resources.some((item) => item.kind === "image"));
+    const hasImages = Boolean(resources.length);
     if (submittedSlash?.command.onRun && (independentSlash || !hasImages)) {
       props.onDraftChange(serializeContext(attachedDraft?.resources ?? []));
       void submittedSlash.command.onRun(submittedSlash.args);
@@ -548,9 +555,15 @@ export function AgentComposer(props: AgentComposerProps) {
     }
   };
 
-  const handlePasteImages = async (files: File[], pastedText: string) => {
+  const handlePasteImages = async (files: File[], pastedText: string, fromPicker = false) => {
     if (!files.length || !imagePaste || pasting) return;
     const agent = activeAgent;
+    const nativeImages = fromPicker && Boolean(props.onPasteContext);
+    if (nativeImages && (files.length + resources.filter(item => item.kind === "image").length > 16 ||
+      files.some(file => file.size > 8 * 1024 * 1024))) {
+      toast.error(t("image.pickerLimit"));
+      return;
+    }
     setPasting(true);
     try {
       const images = await Promise.all(
@@ -558,26 +571,30 @@ export function AgentComposer(props: AgentComposerProps) {
           if (!supportsContextImage(file.type)) {
             throw new Error(t("image.unsupported"));
           }
-          if (file.size > 1300000) throw new Error(t("image.tooLarge"));
+          if (!nativeImages && file.size > 1300000) throw new Error(t("image.tooLarge"));
           const content = await readContextImage(file).catch(() => { throw new Error(t("image.readFailed")); });
           return {
             kind: "image" as const,
             id: crypto.randomUUID(),
             title: file.name || t("image.pastedTitle"),
             scope: t("image.scope"),
-            source: "clipboard",
+            source: fromPicker ? "file" : "clipboard",
             content,
           };
         }),
       );
       if (latestDraft.current.activeAgent !== agent) return;
+      if (nativeImages && props.onPasteContext) {
+        props.onPasteContext(images);
+        return;
+      }
       const current = parseContextMessage(latestDraft.current.draft);
       const resources = [...(current?.resources ?? []), ...images];
       const next = (current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(resources);
       if (new TextEncoder().encode(next).length > 1800000) throw new Error(t("image.totalTooLarge"));
       if (props.onPasteContext) {
         props.onPasteContext(images);
-        if (pastedText) props.onDraftChange((current?.text ?? latestDraft.current.draft) + pastedText + serializeContext(current?.resources ?? []));
+        if (pastedText) editorRef.current?.insertText(pastedText);
       } else {
         props.onDraftChange(next);
       }
@@ -816,6 +833,16 @@ export function AgentComposer(props: AgentComposerProps) {
       )}
     </>
   );
+
+  const toggleSlash = () => {
+    if (slashOpen) {
+      setSlashQuery(null);
+      return;
+    }
+    dismissedSlashRef.current = null;
+    editorRef.current?.insertSlashTrigger();
+  };
+  const hasSlash = allSlashCommands.length > 0 || props.onSlashOpen;
 
   const renderSendButton = (size: "icon" | "icon-sm", className?: string) => {
     const button = (
@@ -1098,18 +1125,29 @@ export function AgentComposer(props: AgentComposerProps) {
         }}
       >
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
-        <DraftContextAttachments resources={attachedDraft?.resources ?? []} onRemove={resource => props.onDraftChange(visibleDraft + serializeContext((attachedDraft?.resources ?? []).filter(item => resourceKey(item) !== resourceKey(resource))))}>
-          {props.contextAttachments}
-        </DraftContextAttachments>
-        <div className={cn("flex items-end gap-2 px-3 pt-2.5", showToolbar ? "pb-1.5" : "pb-2")}>
+        <AttachmentPreviews chips={chips} preview={preview} setPreview={setPreview}
+          remove={item => editorRef.current?.removeAttachment(item)} />
+        <div className={cn("flex items-end gap-2 px-3 pt-1.5 md:pt-2.5", showToolbar ? "md:pb-1.5" : "pb-2")}>
           <ComposerEditor
             ref={editorRef}
             value={visibleDraft}
             ariaLabel={props.inputLabel ?? t("composer.placeholder")}
-            placeholder={promptSuggestion ?? props.placeholder ?? t("composer.inputPlaceholder", { prompt: t("composer.placeholder") })}
+            placeholder={promptSuggestion ?? props.placeholder ?? (isMobile ? t("composer.placeholder") : t("composer.inputPlaceholder", { prompt: t("composer.placeholder") }))}
             slashCommands={allSlashCommands}
-            onChange={(nextValue) => {
-              props.onDraftChange(nextValue + serializeContext(attachedDraft?.resources ?? []));
+            resources={resources}
+            onPreview={setPreview}
+            onChips={setChips}
+            onChange={(nextValue, remaining) => {
+              const keys = new Set(remaining.map(resourceKey));
+              for (const item of props.contextAttachments ?? []) {
+                if (!keys.has(resourceKey(item))) props.onRemoveContext?.(item);
+              }
+              const added = remaining.filter(item => !resources.some(old => resourceKey(old) === resourceKey(item)));
+              if (added.length) props.onPasteContext?.(added);
+              const embedded = props.onPasteContext
+                ? attachedDraft?.resources.filter(item => keys.has(resourceKey(item))) ?? []
+                : remaining;
+              props.onDraftChange(nextValue + serializeContext(embedded));
             }}
             onSelectionChange={syncComposerQueries}
             onPasteImages={imagePaste ? (files, pastedText) => void handlePasteImages(files, pastedText) : undefined}
@@ -1174,10 +1212,18 @@ export function AgentComposer(props: AgentComposerProps) {
             renderSendButton("icon", "mb-0.5")
           ))}
         </div>
-        {Boolean(showToolbar) && <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 pb-2 pt-1 text-xs text-muted-foreground md:text-[11px]">
+        {Boolean(showToolbar) && <div className="flex items-center gap-x-1 gap-y-1 px-1.5 pb-1 text-xs text-muted-foreground md:flex-wrap md:gap-x-1.5 md:px-2.5 md:pb-2 md:pt-1 md:text-[11px]">
           {/* Left utility controls: context attachment, permission policy and slash commands. */}
           <div className="flex shrink-0 items-center gap-0.5">
-            {props.contextControl}
+            {isMobile ? (
+              <MobileComposerTools
+                resources={resources}
+                onAttach={props.onPasteContext}
+                onImages={imagePaste && !pasting ? files => void handlePasteImages(files, "", true) : undefined}
+                onSlash={hasSlash && activeAgent ? toggleSlash : undefined}
+                contextControl={props.contextControl}
+              />
+            ) : props.contextControl}
             {showPermission && <DropdownMenu>
               <DropdownMenuTrigger
                 type="button"
@@ -1215,7 +1261,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>}
-            {(allSlashCommands.length > 0 || props.onSlashOpen) && (
+            {!isMobile && hasSlash && (
               <Button
                 type="button"
                 size="icon-xs"
@@ -1226,14 +1272,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 title={t("composer.slashCommandsTitle")}
                 aria-expanded={slashOpen}
                 disabled={!activeAgent}
-                onClick={() => {
-                  if (slashOpen) {
-                    setSlashQuery(null);
-                    return;
-                  }
-                  dismissedSlashRef.current = null;
-                  editorRef.current?.insertSlashTrigger();
-                }}
+                onClick={toggleSlash}
               >
                 <SquareSlash className="size-3.5" />
               </Button>
@@ -1241,7 +1280,7 @@ export function AgentComposer(props: AgentComposerProps) {
           </div>
 
           {/* Right controls: model settings, context ring, and primary send/cancel button. */}
-          <div className="ml-auto flex min-w-0 flex-[1_1_16rem] items-center justify-end gap-1.5">
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-0.5 md:flex-[1_1_16rem] md:gap-1.5">
             {showModelSettings && <button
               type="button"
               data-composer-popover=""
@@ -1251,7 +1290,7 @@ export function AgentComposer(props: AgentComposerProps) {
               aria-describedby={showEffortIcon ? `${effortGroupName}-label` : undefined}
               title={showEffortIcon ? `${modelTitle} · ${effortDescription}` : modelTitle}
               className={cn(
-                "flex min-h-7 min-w-12 max-w-44 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-56 md:min-h-0 md:px-1.5 md:py-1",
+                "flex min-h-11 min-w-12 max-w-44 md:min-h-7 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-56 md:px-1.5 md:py-1",
                 showEffortIcon && "min-w-14",
                 modelPickerOpen && "bg-accent",
               )}

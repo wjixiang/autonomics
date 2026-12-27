@@ -997,6 +997,7 @@ impl WikiEntryStorage for TursoWikiStorage {
                 }
                 cell.position = cells.last().map_or(0, |last| last.position + 1);
                 cells.push(cell);
+                crate::cells::position_cells(&mut cells);
                 replace_cells(conn, &entry.id, &cells).await?;
                 refresh_cell_projection(conn, &entry.id).await
             })
@@ -1040,7 +1041,7 @@ impl WikiEntryStorage for TursoWikiStorage {
         expected_revision: Option<i64>,
     ) -> Result<()> {
         let entry = normalize_entry(entry)?;
-        let cells = crate::cells::materialize(cells)?;
+        let cells = crate::cells::materialize_unplaced(cells)?;
         let edges_owned = edges.map(|e| e.to_vec());
         let conn = self.locked().await;
         run_in_txn(&conn, |conn| {
@@ -1051,7 +1052,8 @@ impl WikiEntryStorage for TursoWikiStorage {
                     }
                     protect_cell_anchors(conn, &entry.id, &cells).await?;
                 }
-                let cells = split_embedded_cells_in_txn(conn, &entry.id, cells).await?;
+                let mut cells = split_embedded_cells_in_txn(conn, &entry.id, cells).await?;
+                resolve_cell_positions(conn, &entry.id, &mut cells).await?;
                 let visible_ids: HashSet<&str> = cells
                     .iter()
                     .filter(|c| !c.stored)
@@ -2676,7 +2678,42 @@ async fn split_embedded_cells_in_txn(
             all.push(stored);
         }
     }
-    crate::cells::materialize(&all)
+    crate::cells::materialize_unplaced(&all)
+}
+
+async fn resolve_cell_positions(
+    conn: &Connection,
+    entry_id: &str,
+    cells: &mut [crate::cells::Cell],
+) -> Result<()> {
+    if cells
+        .iter()
+        .all(|c| c.layout.x.is_some() && c.layout.y.is_some())
+    {
+        return Ok(());
+    }
+    // A body-only PUT may omit layout even for existing placements.
+    let mut rows = conn
+        .query(
+            "SELECT id, x, y FROM wiki_entry_cells WHERE entry_id = ?1",
+            turso::params![entry_id],
+        )
+        .await?;
+    let mut previous = HashMap::new();
+    while let Some(row) = rows.next().await? {
+        previous.insert(
+            text_col(&row, 0)?,
+            (opt_real_col(&row, 1)?, opt_real_col(&row, 2)?),
+        );
+    }
+    for cell in cells.iter_mut() {
+        if let Some(&(x, y)) = previous.get(&cell.id) {
+            cell.layout.x = cell.layout.x.or(x);
+            cell.layout.y = cell.layout.y.or(y);
+        }
+    }
+    crate::cells::position_cells(cells);
+    Ok(())
 }
 
 async fn replace_cells(conn: &Connection, id: &str, cells: &[crate::cells::Cell]) -> Result<()> {
@@ -2915,6 +2952,7 @@ async fn split_embedded_attachments_of<'a>(
                 .find(|cell| cell.kind == crate::cells::MdCell::NAME && !cell.stored)
             {
                 piece.id = Some(markdown.id.clone());
+                piece.layout = markdown.layout.clone();
             }
             // A stored piece is only added when no cell owns that attachment yet.
             let owned = |piece: &crate::cells::CellInput| {

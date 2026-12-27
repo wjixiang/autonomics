@@ -593,3 +593,11 @@ export function setEditorLayoutRatio(path: string, ratio: number): void {
   commit({ ...state, editorLayout: resizeLayout(state.editorLayout, path, ratio), splitRatio: path === "" ? ratio : state.splitRatio });
 }
 export function setEditorSplitRatio(percentMain: number): void { setEditorLayoutRatio("", percentMain); }
+
+export function stepWikiHistory(editor: EditorRef, delta: -1 | 1) {
+  const state = editor.state as WikiEntryEditorState | null;
+  if (editor.kind !== "wiki-entry" || !state) return;
+  const cursor = state.cursor + delta;
+  if (!state.stack[cursor] || editorKind(editor.kind)?.confirmLeave?.(editor)) return;
+  patchEditorState(editor.id, { ...state, cursor, mode: "read" });
+}

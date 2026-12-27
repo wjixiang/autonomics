@@ -11,7 +11,7 @@
     "pretest:electron": "node scripts/build-icons.mjs",
     "dev": "node scripts/sync-excalidraw-assets.mjs && vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "node scripts/sync-excalidraw-assets.mjs && tsc --noEmit && vite build",
-    "build:gateway": "npm run build && node scripts/build-wiki-demo-preview.mjs && node scripts/sync-gateway-dist.mjs",
+    "build:gateway": "npm run build && npm run build:canvas-preview && node scripts/build-wiki-demo-preview.mjs && node scripts/sync-gateway-dist.mjs",
     "preview": "node scripts/sync-excalidraw-assets.mjs && vite preview --host 127.0.0.1 --port 1420 --strictPort",
     "electron:dev": "electron electron/main.cjs --vite",
     "test:intelligent-ui": "node tests/intelligent-ui-production.mjs",
@@ -60,7 +60,8 @@
     "desktop": "electron electron/main.cjs",
     "desktop:package": "node scripts/package-desktop.mjs",
     "test:agent-browser": "node tests/agent-browser-bridge.mjs",
-    "test:electron": "node tests/agent-browser-bridge.mjs && node tests/electron-browser.mjs"
+    "test:electron": "node tests/agent-browser-bridge.mjs && node tests/electron-browser.mjs",
+    "build:canvas-preview": "esbuild src/features/wiki/canvas/preview.ts --bundle --minify --outfile=../../crates/wiki/assets/canvas-preview.js"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

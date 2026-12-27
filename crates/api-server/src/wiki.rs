@@ -198,6 +198,7 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
         )
         .route("/entries/{id}/cells", get(get_cells).put(put_cells))
         .route("/entries/{id}/canvas", patch(patch_canvas))
+        .route("/entries/{id}/canvas/preview", get(preview_canvas))
         .route("/entries", get(list_entries).post(create_entry))
         .route(
             "/entries/{id}",
@@ -1127,6 +1128,74 @@ pub(crate) struct CellBodyIn {
     stored: bool,
     #[serde(default)]
     layout: wiki::cells::CellLayout,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PreviewQuery {
+    /// Canvas left, top, width and height in world pixels. Supply all four or none.
+    x: Option<f64>,
+    y: Option<f64>,
+    region_width: Option<f64>,
+    region_height: Option<f64>,
+    /// PNG width (256–2048, default 1600).
+    width: Option<u32>,
+    /// PNG height (256–2048, default 1000).
+    height: Option<u32>,
+}
+
+#[utoipa::path(method(get), path = "/api/v1/wiki/entries/{id}/canvas/preview", tag = "wiki-cells",
+    operation_id = "wiki_preview_canvas",
+    summary = "Render a static PNG of the saved canvas or a world-coordinate rectangle",
+    params(("id" = String, Path, description = "Entry id"), PreviewQuery),
+    responses((status = 200, description = "Canvas preview", content_type = "image/png", body = Vec<u8>),
+        (status = 400, description = "Invalid rectangle or output dimensions", body = ApiError),
+        (status = 404, description = "Entry not found", body = ApiError),
+        (status = 503, description = "Chromium renderer unavailable", body = ApiError))
+)]
+async fn preview_canvas(
+    State(handle): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    Query(q): Query<PreviewQuery>,
+) -> Result<Response, ApiErr> {
+    let region = match (q.x, q.y, q.region_width, q.region_height) {
+        (None, None, None, None) => None,
+        (Some(x), Some(y), Some(width), Some(height)) => Some(wiki::tools::CanvasRegion {
+            x,
+            y,
+            width,
+            height,
+        }),
+        _ => {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "Specify x, y, region_width and region_height together",
+            ));
+        }
+    };
+    let opts = wiki::tools::CanvasPreviewOptions {
+        region,
+        width: q.width,
+        height: q.height,
+    };
+    opts.dimensions()
+        .map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
+    let doc = handle
+        .get_cell_document(parse_uuid(&id, "entry")?)
+        .await
+        .map_err(api_err)?;
+    let (png, info) = wiki::tools::preview_canvas(&handle, doc, opts)
+        .await
+        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        [("x-wiki-preview", info.to_string())],
+        png,
+    )
+        .into_response())
 }
 
 /// The cells and canvas edges of an entry. An entry that has none yet reports

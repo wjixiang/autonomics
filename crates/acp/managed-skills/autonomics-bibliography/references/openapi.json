@@ -2371,10 +2371,6 @@
           },
           "format": {
             "type": "string"
-          },
-          "use_stored_citekeys": {
-            "description": "Render BibTeX with the keys stored in the library, as used by Wiki citations.",
-            "type": "boolean"
           }
         },
         "required": [

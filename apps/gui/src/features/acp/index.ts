@@ -10,6 +10,7 @@ if (!i18next.hasResourceBundle("en", "acp")) {
 }
 
 export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
+export { AcpDashboard } from "./acp-dashboard";
 export { AcpSidebar, NewAcpSessionDialog } from "./acp-sidebar";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";

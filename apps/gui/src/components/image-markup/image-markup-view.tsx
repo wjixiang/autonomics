@@ -1,7 +1,7 @@
 import { readContextImage, supportsContextImage, useContextCollector, type ContextResource } from "@/features/context";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type PointerEvent, type ReactNode } from "react";
 import {
-  ArrowUpRight, Circle, Copy, Download, Eraser, Hand, Highlighter, MessageSquarePlus, Minus, Pencil,
+  ArrowUpRight, Check, Circle, Copy, Download, Eraser, Hand, Highlighter, LoaderCircle, MessageSquarePlus, Minus, Pencil,
   Plus, Redo2, Square, Trash2, Type, Undo2, Paperclip,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -88,6 +88,12 @@ export function ImageMarkupView({
     return mark?.kind === "note" ? { mark, index: initialNoteIndex, anchor: mark.points[0] } : undefined;
   });
   const [collecting, setCollecting] = useState(false);
+  const [collected, setCollected] = useState<Mark[]>();
+  useEffect(() => {
+    if (!collected) return;
+    const timer = window.setTimeout(() => setCollected(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [collected]);
   const textInput = useRef<HTMLTextAreaElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -126,8 +132,8 @@ export function ImageMarkupView({
   const drawingPreview = notePreview ? undefined : preview?.mark;
   const drawingEditor = draft ? undefined : editor;
 
-  function describeMarks() {
-    return [previousDescription, ...marks.map(mark =>
+  function describeMarks(items = marks) {
+    return [previousDescription, ...items.map(mark =>
       mark.kind === "note" ? `${mark.number}. ${mark.text}` : mark.text)].filter(Boolean).join("\n");
   }
 
@@ -187,16 +193,19 @@ export function ImageMarkupView({
   }
 
   function saveEditor() {
-    if (!editor) return;
+    if (!editor) return marks;
     const mark = { ...editor.mark, text: editor.mark.text?.trim() };
-    if (mark.text === "") return;
-    if (editor.index === undefined) edit([...marks, mark]);
+    if (mark.text === "") return marks;
+    let next = marks;
+    if (editor.index === undefined) next = [...marks, mark];
     else if (mark.text !== marks[editor.index].text || mark.color !== marks[editor.index].color ||
         mark.points !== marks[editor.index].points) {
-      edit(marks.map((item, index) => index === editor.index ? mark : item));
+      next = marks.map((item, index) => index === editor.index ? mark : item);
     }
+    if (next !== marks) edit(next);
     if (mark.kind === "note") setNoteColor(mark.color);
     closeEditor();
+    return next;
   }
 
   function point(event: PointerEvent<HTMLDivElement>): Point {
@@ -308,7 +317,7 @@ export function ImageMarkupView({
     }
   }
 
-  function snapshot() {
+  function snapshot(items = marks) {
     if (!image.current || !natural) throw new Error(t("loadFailed"));
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -316,28 +325,31 @@ export function ImageMarkupView({
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error(t("exportFailed"));
     ctx.drawImage(image.current, 0, 0, width, height);
-    drawMarks(ctx, marks, { width, height });
+    drawMarks(ctx, items, { width, height });
     return canvas;
   }
 
   async function collect() {
-    if (!contextSource) return;
+    if (!contextSource || collecting) return;
     setCollecting(true);
     try {
-      const original = !marks.length && bytes && contentType && supportsContextImage(contentType);
-      const content = original ? await readContextImage(new Blob([bytes as BlobPart], { type: contentType })) : snapshot().toDataURL("image/png");
+      // Include a pending note in both the rendered PNG and its text metadata.
+      const items = draft ? saveEditor() : marks;
+      const original = !items.length && bytes && contentType && supportsContextImage(contentType);
+      const content = original ? await readContextImage(new Blob([bytes as BlobPart], { type: contentType })) : snapshot(items).toDataURL("image/png");
       if (content === "data:,") throw new Error(t("exportFailed"));
       const resource: ContextResource = {
         kind: "image", id: crypto.randomUUID(), title,
         scope: original && natural ? `${natural.width} × ${natural.height}` : `${width} × ${height}`, source: contextSource.source,
-        location: { ...contextSource.location, originalSize: natural, markupCanvas: { width, height }, marks },
+        location: { ...contextSource.location, originalSize: natural, markupCanvas: { width, height }, marks: items },
         content,
-        description: describeMarks(),
+        description: describeMarks(items),
       };
       if (!add?.(resource)) {
         toast.error(contextText("workbench:reader.selectAgentFirst"));
         return;
       }
+      setCollected(items);
       toast.success(contextText("tray.collected"));
     } catch {
       toast.error(t("exportFailed"));
@@ -382,6 +394,8 @@ export function ImageMarkupView({
   if (draft) visible[editor?.index ?? visible.length] = draft;
   if (notePreview) visible[preview?.index ?? visible.length] = notePreview;
   const busy = Boolean(editor || preview);
+  const saved = collected === marks && !busy;
+  const canCollect = natural && !failed && !collecting && !preview && (!editor || draft?.text?.trim());
   const noteCount = marks.filter(mark => mark.kind === "note").length;
 
   return (
@@ -480,8 +494,14 @@ export function ImageMarkupView({
             {toolButton(t("clear"), Trash2, () => edit([]), { disabled: !marks.length || busy })}
             {toolButton(t("copy"), Copy, () => void copy(), { disabled: !natural || busy })}
             {toolButton(t("download"), Download, download, { disabled: !natural || busy })}
-            {contextSource && add && toolButton(contextText("tray.add"), Paperclip, () => void collect(),
-              { disabled: !natural || collecting || busy })}
+            {contextSource && add && (
+              <Button size="sm" variant="secondary" className="px-1.5 text-primary @min-[760px]/stage:px-2"
+                aria-label={contextText("tray.add")} title={contextText(saved ? "tray.collected" : "tray.add")}
+                disabled={!canCollect || saved} onClick={() => void collect()}>
+                {collecting ? <LoaderCircle className="animate-spin" /> : saved ? <Check /> : <Paperclip />}
+                <span className="hidden @min-[760px]/stage:inline">{contextText(saved ? "tray.collected" : "tray.add")}</span>
+              </Button>
+            )}
           </MarkupToolbar>
         </div>
         {mode === "annotate" && <NotesPanel marks={marks} active={active} draft={draft}

@@ -207,10 +207,31 @@ try {
   }, fixture.origin);
   const browserRegion = shell.locator('section[aria-label="Browser"]');
   const activeTabId = () => browserRegion.getAttribute("data-browser-tab-id");
+  async function expectNativeView(visible) {
+    // The renderer synchronizes native view bounds on the next animation frame.
+    await app.evaluate(async ({ BrowserWindow }, expected) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const deadline = Date.now() + 3000;
+      while (win.contentView.children.some(view => view.getVisible()) !== expected) {
+        if (Date.now() >= deadline) throw new Error(`Expected native browser visibility: ${expected}`);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }, visible);
+  }
+
+  function toolsMenu(pane) {
+    return pane.page().getByRole("menu", { name: "Browser tools", exact: true });
+  }
   async function openBrowserTools(pane = browserRegion) {
     const toggle = pane.getByRole("button", { name: "Browser tools", exact: true });
-    if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
-    await pane.getByRole("group", { name: "Browser tools", exact: true }).waitFor();
+    await toggle.click();
+    await toolsMenu(pane).waitFor();
+    await pane.locator("canvas").waitFor({ state: "visible" });
+  }
+  async function useTool(name, pane = browserRegion) {
+    await openBrowserTools(pane);
+    await toolsMenu(pane).getByRole("menuitem", { name, exact: true }).click();
+    await toolsMenu(pane).waitFor({ state: "detached" });
   }
 
   await shell.getByRole("link", { name: "Open fixture in new tab" }).click();
@@ -219,12 +240,30 @@ try {
   await secondTab.waitFor();
   await secondTab.locator('img[src^="data:image/svg+xml,"]').waitFor();
   await shell.getByRole("link", { name: "Open fixture in same tab" }).click();
+  await shell.getByRole("link", { name: /Open fixture in/ }).evaluateAll(links => links.forEach(link => link.remove()));
   await browserRegion.getByLabel("First fixture").waitFor();
   const firstTab = shell.getByRole("tab", { name: "First fixture", exact: true });
   await firstTab.waitFor();
   await firstTab.locator('img[src^="data:image/svg+xml;base64,"]').waitFor();
   await secondTab.waitFor();
   assert.equal(new URL(shell.url()).origin, gateway.origin);
+
+  const locationField = browserRegion.getByRole("textbox", { name: "Address" });
+  const fixtureHost = new URL(fixture.origin).host;
+  assert.equal(await locationField.inputValue(), fixtureHost);
+  await locationField.click();
+  assert.equal(await locationField.inputValue(), fixture.origin + "/");
+  assert.equal(await locationField.evaluate(el => el.selectionEnd - el.selectionStart), fixture.origin.length + 1);
+  await locationField.fill("unfinished search");
+  await locationField.press("Escape");
+  assert.equal(await locationField.inputValue(), fixtureHost);
+  await app.evaluate(({ BrowserWindow }) => {
+    const page = BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents;
+    page.focus();
+    page.sendInputEvent({ type: "keyDown", keyCode: "L", modifiers: [process.platform === "darwin" ? "meta" : "control"] });
+  });
+  await shell.waitForFunction(url => document.activeElement?.value === url, fixture.origin + "/");
+  await locationField.press("Escape");
 
   const expectBrowserTheme = async (mode) => {
     await app.evaluate(async ({ BrowserWindow, nativeTheme }, expected) => {
@@ -246,6 +285,19 @@ try {
   await shell.getByRole("button", { name: /Color theme: Follow system/ }).click();
   await expectBrowserTheme("light");
 
+  for (const [trigger, popup] of [
+    [shell.locator("footer [data-selection-tray-drop]"), shell.getByTestId("context-tray-popover")],
+    [shell.getByTestId("resource-monitor-trigger"), shell.getByTestId("resource-monitor-popover")],
+  ]) {
+    await trigger.click();
+    await popup.waitFor();
+    await expectNativeView(false);
+    await browserRegion.locator("canvas").waitFor({ state: "visible" });
+    await shell.keyboard.press("Escape");
+    await popup.waitFor({ state: "detached" });
+    await expectNativeView(true);
+  }
+
   const annotatePage = browserRegion.getByRole("button", { name: "Annotate current page" });
   const pageShot = shell.getByTestId("browser-markup");
   const backToPage = pageShot.getByRole("button", { name: "Back to page" });
@@ -254,8 +306,7 @@ try {
   await pageShot.getByRole("textbox", { name: "Write a note" }).fill("Move heading");
   await shell.keyboard.press("Enter");
   await pageShot.getByRole("button", { name: "Note 1 · Move heading" }).waitFor();
-  assert.equal(await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].contentView.children.some(view => view.getVisible())), false);
+  await expectNativeView(false);
   await backToPage.click();
   await browserRegion.getByLabel("First fixture").waitFor();
   await secondTab.click();
@@ -328,7 +379,7 @@ try {
   await browserRegion.getByLabel("Sixth fixture").waitFor();
   await shell.getByRole("tab", { name: "Sixth fixture", exact: true }).waitFor();
 
-  // Toolbar "+" button opens a new browser tab with the configured startup page
+  // Tab strip "+" button opens a new browser tab with the configured startup page
   const tabsBeforePlus = await shell.getByRole("tab", { name: "First fixture", exact: true }).count();
   await shell.getByRole("button", { name: "New browser tab", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
@@ -345,6 +396,13 @@ try {
     await mainBrowser.getAttribute("data-browser-tab-id"),
     await secondaryBrowser.getAttribute("data-browser-tab-id"),
   );
+  for (const pane of [mainBrowser, secondaryBrowser]) {
+    assert.ok(await pane.locator("form").first().evaluate(form => form.scrollWidth <= form.clientWidth));
+  }
+  await openBrowserTools(secondaryBrowser);
+  assert.equal(await mainBrowser.locator("canvas").count(), 0);
+  await secondaryBrowser.locator("canvas").click({ position: { x: 12, y: 24 } });
+  await toolsMenu(secondaryBrowser).waitFor({ state: "detached" });
   const mainBox = await mainBrowser.boundingBox();
   const secondaryBox = await secondaryBrowser.boundingBox();
   assert.ok(mainBox && secondaryBox && mainBox.width > 0 && secondaryBox.width > 0);
@@ -386,8 +444,8 @@ try {
       type: "keyDown", keyCode: "F", modifiers: [process.platform === "darwin" ? "meta" : "control"],
     });
   });
-  assert.equal(await browserRegion.getByRole("group", { name: "Browser tools", exact: true }).count(), 0);
-  assert.equal(await browserRegion.getByRole("button", { name: "Hard reload", exact: true }).count(), 0);
+  assert.equal(await toolsMenu(browserRegion).count(), 0);
+  assert.equal(await shell.getByRole("menuitem", { name: "Hard reload", exact: true }).count(), 0);
   const find = browserRegion.getByRole("searchbox", { name: "Find in page" });
   await find.fill("needle");
   await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
@@ -399,40 +457,40 @@ try {
   await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
   await find.press("Escape");
   await find.waitFor({ state: "detached" });
+  const pageBounds = await browserRegion.getByLabel("First fixture").boundingBox();
   await openBrowserTools();
-  await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
+  assert.deepEqual(await browserRegion.getByLabel("First fixture").boundingBox(), pageBounds);
+  await expectNativeView(false);
+  await shell.keyboard.press("Escape");
+  await toolsMenu(browserRegion).waitFor({ state: "detached" });
+  await useTool("Find in page");
   await find.fill("needle");
   await browserRegion.getByText("1 of 2", { exact: true }).waitFor();
   await secondTab.click();
   await browserRegion.getByLabel("Second fixture").waitFor();
-  await openBrowserTools();
-  await browserRegion.getByRole("button", { name: "Find in page", exact: true }).click();
+  await useTool("Find in page");
   await find.fill("needle");
   await browserRegion.getByText("0 of 0", { exact: true }).waitFor();
   await firstTab.click();
   await browserRegion.getByLabel("First fixture").waitFor();
   await find.waitFor({ state: "detached" });
 
-  await openBrowserTools();
-  await browserRegion.getByRole("button", { name: "Zoom in", exact: true }).click();
-  const resetZoom = browserRegion.getByRole("button", { name: "Reset zoom (110%)", exact: true });
-  await resetZoom.waitFor();
+  await useTool("Zoom in");
   const guestZoom = () => app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].contentView.children.find(view => view.getVisible()).webContents.getZoomFactor());
   assert.equal(await guestZoom(), 1.1);
   await secondTab.click();
   await openBrowserTools();
-  await browserRegion.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
+  await toolsMenu(browserRegion).getByRole("menuitem", { name: "Reset zoom (100%)" }).waitFor();
   await firstTab.click();
-  await openBrowserTools();
-  await resetZoom.click();
-  await browserRegion.getByRole("button", { name: "Zoom out", exact: true }).click();
-  await browserRegion.getByRole("button", { name: "Reset zoom (90%)", exact: true }).click();
+  await useTool("Reset zoom (110%)");
+  await useTool("Zoom out");
+  await useTool("Reset zoom (90%)");
   assert.equal(await guestZoom(), 1);
 
   const reload = shell.getByRole("button", { name: "Reload", exact: true });
   const previousHardReloads = hardReloadRequests;
-  await browserRegion.getByRole("button", { name: "Hard reload", exact: true }).click();
+  await useTool("Hard reload");
   await shell.waitForFunction(() => document.querySelector('button[aria-label="Reload"]')?.disabled === false);
   assert.equal(hardReloadRequests, previousHardReloads + 1);
 
@@ -484,7 +542,11 @@ try {
     }, action);
   }
 
-  await browserRegion.getByRole("button", { name: "Annotate page element" }).click();
+  await useTool("Annotate page element");
+  await browserRegion.getByRole("status").waitFor();
+  await browserRegion.getByRole("button", { name: "Ask Autonomics", pressed: true }).click();
+  await browserRegion.getByRole("status").waitFor({ state: "detached" });
+  await browserRegion.getByRole("button", { name: "Ask Autonomics" }).click();
   await browserRegion.getByRole("status").waitFor();
   await interactWithPicker("annotate");
   await pageShot.getByText("#next", { exact: true }).waitFor();
@@ -550,7 +612,14 @@ try {
   assert.ok(fullTree.result.nodes.some(node => node.role === "StaticText" && node.name.includes("Visible fixture text")));
   const v1NoteRef = fullTree.result.nodes.find(node => node.role === "textbox" && node.name === "Shared note")?.ref;
   assert.ok(v1NoteRef, JSON.stringify(fullTree.result.nodes));
-  const v1Filled = await v1("fill", { args: { ref: `@${v1NoteRef}`, value: "Filled via v1" } });
+  // A recent guest shortcut can still be within the user typing protection window.
+  const fillNote = () => v1("fill", { args: { ref: `@${v1NoteRef}`, value: "Filled via v1" } });
+  const deadline = Date.now() + 2500;
+  let v1Filled = await fillNote();
+  while (v1Filled.error?.code === "browser_user_busy" && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    v1Filled = await fillNote();
+  }
   assert.equal(v1Filled.ok, true, JSON.stringify(v1Filled));
   assert.equal(v1Filled.effects.page, "changed");
   assert.equal((await v1("scroll", { args: { direction: "down", amount: 120 } })).ok, true);
@@ -742,9 +811,7 @@ try {
   await shell.locator("nav").first().getByRole("button", { name: "Browser", exact: true }).click();
   await browserRegion.getByLabel("First fixture").waitFor();
   assert.equal(await shell.getByRole("tab", { name: "First fixture", exact: true }).count(), tabsBeforeSidebar + 1);
-  const profileButton = browserRegion.getByRole("button", { name: "Browser profiles", exact: true });
-  await openBrowserTools();
-  await profileButton.click();
+  await useTool("Browser profiles");
   const profilePanel = browserRegion.getByRole("region", { name: "Browser profiles" });
   const selectProfile = profilePanel.getByRole("combobox", { name: "Current profile" });
   const createProfile = async name => {
@@ -813,7 +880,7 @@ try {
       };
     });
   }, stateDir);
-  await browserRegion.getByRole("button", { name: "Downloads", exact: true }).click();
+  await useTool("Downloads");
   const downloadPanel = browserRegion.getByRole("region", { name: "Downloads" });
   const startDownload = suffix => guestEvaluate(`(() => {
     const link = document.createElement("a");
@@ -848,8 +915,7 @@ try {
   const restoredBrowser = restored.locator(`section[data-browser-tab-id="${persistedTabId}"]`);
   await restoredBrowser.getByLabel("First fixture").waitFor();
   assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "profile=work", marker: "work" });
-  await openBrowserTools(restoredBrowser);
-  await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
+  await useTool("Browser profiles", restoredBrowser);
   const restoredProfile = restoredBrowser.getByRole("combobox", { name: "Current profile" });
   await restored.waitForFunction(expected => document.querySelector('select[aria-label="Current profile"]')?.value === expected, workProfile);
   await restoredProfile.selectOption("temporary");
@@ -859,7 +925,7 @@ try {
   await restoredAddress.fill(fixture.origin + "/memory");
   await restoredAddress.press("Enter");
   await restoredBrowser.getByLabel("Memory fixture").waitFor();
-  await restoredBrowser.getByRole("button", { name: "Browser profiles", exact: true }).click();
+  await useTool("Browser profiles", restoredBrowser);
 
   const visibleGuest = expression => app.evaluate(async ({ BrowserWindow }, script) => {
     const win = BrowserWindow.getAllWindows()[0];
@@ -874,19 +940,17 @@ try {
     throw new Error("No visible loaded browser view");
   }, expression);
   const getMetrics = () => visibleGuest('({ width: innerWidth, height: innerHeight, narrow: matchMedia("(max-width: 400px)").matches })');
-  await restoredBrowser.getByRole("button", { name: "Viewport simulation", exact: true }).click();
+  await useTool("Viewport simulation", restoredBrowser);
   const viewportControls = restoredBrowser.getByRole("form", { name: "Viewport simulation" });
   await viewportControls.getByRole("spinbutton", { name: "Width" }).fill("360");
   await viewportControls.getByRole("spinbutton", { name: "Height" }).fill("900");
   await viewportControls.getByRole("button", { name: "Apply viewport" }).click();
   await viewportControls.getByText("360 × 900 px").waitFor();
   assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
-  await restoredBrowser.getByRole("button", { name: "Zoom in", exact: true }).click();
-  const zoomed = restoredBrowser.getByRole("button", { name: "Reset zoom (110%)", exact: true });
-  await zoomed.waitFor();
+  await useTool("Zoom in", restoredBrowser);
   assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
-  await zoomed.click();
-  await restoredBrowser.getByRole("button", { name: "Reset zoom (100%)", exact: true }).waitFor();
+  await useTool("Reset zoom (110%)", restoredBrowser);
+  assert.equal(await guestZoom(), 1);
   await viewportControls.getByRole("button", { name: "Reset viewport" }).click();
   await viewportControls.getByText("360 × 900 px").waitFor({ state: "hidden" });
   assert.ok((await getMetrics()).value.width > 400);
@@ -908,7 +972,7 @@ try {
   });
   assert.equal(snapshotDuringEmulation.status, 200, await snapshotDuringEmulation.text());
   assert.deepEqual((await getMetrics()).value, { width: 360, height: 900, narrow: true });
-  await restoredBrowser.getByRole("button", { name: "New browser tab", exact: true }).click();
+  await restored.getByRole("button", { name: "New browser tab", exact: true }).click();
   await restoredBrowser.waitFor({ state: "detached" });
   const foregroundBrowser = restored.locator('section[aria-label="Browser"]');
   await foregroundBrowser.getByLabel("First fixture").waitFor();
@@ -990,8 +1054,7 @@ try {
       };
     });
   }, stateDir);
-  await openBrowserTools(foregroundBrowser);
-  await foregroundBrowser.getByRole("button", { name: "Downloads", exact: true }).click();
+  await useTool("Downloads", foregroundBrowser);
   const pdfDownloads = foregroundBrowser.getByRole("region", { name: "Downloads" });
   await app.evaluate(async ({ BrowserWindow }) => {
     const viewerUrl = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html";

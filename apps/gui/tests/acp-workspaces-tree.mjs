@@ -527,7 +527,7 @@ try {
   await page.getByRole("dialog", { name: "notes.txt" }).getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await contextPanel.getByRole('combobox').count(), 0);
   await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
-  await session.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
+  await composer.getByRole('button', { name: 'notes.txt', exact: true }).waitFor();
   await linkedFileTab.click();
   await linkedFileTab.getByRole('button', { name: /Close/ }).click();
   await comparisonTab.getByRole('button', { name: /Close/ }).click();
@@ -987,7 +987,7 @@ try {
   const pdfTab = page.getByRole('tab', { name: 'report.pdf', exact: true });
   await pdfTab.waitFor();
   const pdfReader = page.getByRole('region', { name: 'report.pdf', exact: true });
-  await pdfReader.locator('.reader-page-wrapper canvas').waitFor();
+  await pdfReader.locator('.reader-page-wrapper canvas.reader-page-canvas').waitFor();
   await pdfReader.locator('[data-output="page-count"]').filter({ hasText: '/ 1' }).waitFor();
   await pdfReader.locator('[data-action="open-search"]').click();
   await pdfReader.locator('[data-pane="search"] input').waitFor();
@@ -1040,8 +1040,10 @@ try {
   assert.equal(await page.locator('[data-acp-launch-dialog]').count(), 0, 'no full form on the quick path');
 
   // Verify workspace default launch permission can be configured and reset to inherit.
-  await tree.locator('[data-acp-workspace-row="ws-1"]').click();
-  const wsPerm = page.getByTestId('acp-workspace-permission').first();
+  await page.locator('[data-acp-session="s-new"]').waitFor();
+  await backToList();
+  await tree.locator('[data-acp-workspace-open="ws-1"]').click();
+  const wsPerm = page.getByTestId('acp-workspace-permission').filter({visible: true}).first();
   await wsPerm.getByRole('combobox', { name: 'Default launch permission' }).click();
   await page.getByRole('option', { name: 'Auto-allow all', exact: true }).click();
   for (let n = 0; n < 50 && !calls.some((call) => call.method === 'PATCH' && call.path === '/acp/workspaces/ws-1' && call.body?.permission_mode === 'auto_allow_all'); n++) await page.waitForTimeout(50);
@@ -1060,6 +1062,7 @@ try {
   // The header "+" runs in the active session's workspace; the full form stays reachable from it.
   // Reopen the session's drawer while keeping the session tab active.
   const freshSession = page.locator('[data-acp-session="s-new"]');
+  await page.getByRole('tab', { name: 'Fresh run', exact: true }).click();
   await freshSession.waitFor();
   const sidebarToggle = freshSession.getByRole('button', { name: 'Toggle side bar', exact: true });
   if (await sidebarToggle.getAttribute('aria-pressed') !== 'true') await sidebarToggle.click();
@@ -1135,7 +1138,9 @@ try {
   assert.equal(await contextPanel.getByRole('combobox').count(), 0);
   await contextPanel.locator('[data-context-card]:has(input:checked)').first().dragTo(sessionTab);
   await contextPanel.waitFor({ state: 'hidden' });
-  await session.locator('[data-composer-input]').fill('Review the marked image');
+  await composer.locator('[data-composer-attachment="image"]').waitFor();
+  await composer.press('Control+End');
+  await page.keyboard.insertText(' Review the marked image');
   const start = session.getByRole('button', { name: /inactive. Click to start/ });
   if (await start.isVisible()) await start.click();
   const posted = page.waitForResponse(response => response.url().endsWith('/acp/sessions/s1/prompt'));

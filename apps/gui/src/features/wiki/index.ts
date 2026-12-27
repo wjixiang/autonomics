@@ -1,3 +1,4 @@
+export { WikiGlobalGraph } from "./wiki-graph";
 export { WikiSidebarView } from "./wiki-sidebar-view";
 export { WikiEntrySurface } from "./wiki-editor";
 export { HomeView, PAGE_SIZE } from "./home-view";

@@ -63,10 +63,29 @@ try {
     }
     if (path === "/bib/rss/items") return route.fulfill({ json: { items: [], next: null } });
     if (path === "/bib/rss/status") return route.fulfill({ json: { scheduler: { running: true, active_checks: 0, last_error: null } } });
-    if (path === "/wiki/entries") {
-      return route.fulfill({
-        json: { entries: [{ id: "w1", title: "Spatial Transcriptomics", mtime: 1700000000, tags: ["bio"] }] },
-      });
+    if (path === "/wiki/recycle") {
+      const now = Math.floor(Date.now() / 1000);
+      return route.fulfill({ json: { items: [
+        { entry: { id: "old", title: "Old deletion" }, deleted_at: now - 20 * 86400 },
+        { entry: { id: "recent", title: "Recent deletion" }, deleted_at: now },
+      ] } });
+    }
+    if (path === "/wiki/entries" || path === "/wiki/graph") {
+      const offset = Number(url.searchParams.get("offset"));
+      const now = Math.floor(Date.now() / 1000);
+      const entries = Array.from({ length: 201 }, (_, index) => ({
+        id: `w${index + 1}`, title: index ? `Wiki note ${index}` : "Spatial Transcriptomics",
+        ctime: index ? 1700000000 : now, mtime: index > 1 ? 1700000000 : now,
+        tags: index === 200 ? ["last-page"] : index ? [] : ["bio"],
+      }));
+      if (path === "/wiki/graph") {
+        return route.fulfill({ json: {
+          nodes: entries.slice(offset, offset + 200),
+          edges: offset ? [] : [{ source: "w1", target: "w201" }, { source: "w1", target: "missing" }],
+          next_offset: offset ? null : 200,
+        } });
+      }
+      return route.fulfill({ json: { entries: entries.slice(offset, offset + 200) } });
     }
     if (path === "/wiki/entries/w1") {
       return route.fulfill({
@@ -76,7 +95,7 @@ try {
     if (path === "/wiki/entries/w1/links") return route.fulfill({ json: { outgoing: [], incoming: [] } });
     if (path === "/wiki/entries/w1/mentions") return route.fulfill({ json: { mentions: [] } });
     if (path === "/wiki/entries/w1/versions") return route.fulfill({ json: { versions: [] } });
-    if (["/acp/presets", "/acp/harnesses", "/acp/workspaces"].includes(path)) {
+    if (["/acp/skills/history", "/acp/presets", "/acp/harnesses", "/acp/workspaces"].includes(path)) {
       return route.fulfill({ json: [] });
     }
     if (path === "/acp/usage") {
@@ -122,6 +141,42 @@ try {
 
   // 3. Wiki workspace has its sidebar open by default; wiki-entry tab toggles its own sidebar on demand.
   await rail.getByRole("button", { name: "Knowledge base", exact: true }).click();
+  const dashboard = page.getByTestId("wiki-dashboard");
+  await dashboard.getByRole("button", { name: "All entries 201" }).waitFor();
+  const rows = dashboard.getByRole("listitem");
+  assert.equal(await rows.count(), 8);
+  await dashboard.getByRole("button", { name: "New in 7 days 1", exact: true }).waitFor();
+  await dashboard.getByRole("button", { name: "Edited in 7 days 1", exact: true }).click();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("Wiki note 1", { exact: true }).waitFor();
+  await dashboard.getByRole("button", { name: "Deleted in 7 days 1", exact: true }).click();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("Recent deletion").waitFor();
+  assert.equal(await rows.getByRole("button").count(), 0);
+  await dashboard.getByRole("button", { name: "last-page 1" }).click();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("Wiki note 200").waitFor();
+  await dashboard.getByRole("button", { name: "Clear filter" }).click();
+  await dashboard.getByRole("button", { name: "30 days" }).click();
+  await dashboard.getByRole("button", { name: /· Edited 1$/ }).click();
+  await rows.getByText("Wiki note 1", { exact: true }).waitFor();
+  await dashboard.getByRole("button", { name: /· Deleted 1$/ }).first().click();
+  await rows.getByText("Old deletion").waitFor();
+  await dashboard.getByRole("button", { name: /· New 1$/ }).click();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("Spatial Transcriptomics").waitFor();
+  await dashboard.getByRole("button", { name: "Clear filter" }).click();
+  await dashboard.getByRole("button", { name: "View all" }).click();
+  await dashboard.getByRole("button", { name: /Load more/ }).click();
+  assert.equal(await rows.count(), 201);
+  const preview = dashboard.getByRole("button", { name: "Open full graph" });
+  assert.equal(await preview.locator(".wiki-graph-links line").count(), 1);
+  await preview.click();
+  const graph = page.getByRole("region", { name: "Knowledge graph" });
+  await graph.locator('[data-node-id="w201"]').waitFor();
+  assert.equal(await graph.locator(".wiki-graph-node").count(), 201);
+  assert.equal(await graph.locator(".wiki-graph-links line").count(), 1);
+  await page.getByRole("tab", { name: "Knowledge base", exact: true }).click();
   const wikiSidebar = page.locator("aside[data-container-sidebar]:visible");
   await wikiSidebar.getByText("Spatial Transcriptomics", { exact: true }).waitFor();
   await wikiSidebar.getByRole("button", { name: "Spatial Transcriptomics" }).click();
@@ -131,15 +186,24 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByText("Spatial Transcriptomics", { exact: true }).waitFor();
 
-  // 4. ACP workspace has its sidebar open; opening a session keeps the sidebar
-  //    open, and the session tab still toggles it on demand. Session settings
-  //    dock in a right-hand sidebar of their own.
+  // 4. Session tabs start with both sidebars closed. Toggle each independently.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
+  const acpHome = page.getByTestId("acp-dashboard");
+  await acpHome.getByRole("button", { name: "Unarchived 1" }).waitFor();
+  await acpHome.getByRole("button", { name: "Running 0" }).click();
+  await acpHome.getByText("No matching sessions").waitFor();
+  await acpHome.getByRole("button", { name: "Clear filter" }).click();
+  await acpHome.getByRole("button", { name: "Claude 1" }).click();
+  await acpHome.getByText("Analysis Run").waitFor();
+  await acpHome.getByRole("button", { name: "Start session" }).click();
+  await page.getByRole("dialog", { name: "New ACP session" }).waitFor();
+  await page.keyboard.press("Escape");
   await page.locator('[data-acp-sidebar-tab="list"]').click();
   await page.locator("aside[data-container-sidebar]:visible").getByText("Analysis Run").click();
   await page.locator('[data-acp-session="s1"]').waitFor();
+  await page.getByRole("button", { name: "Toggle session settings", exact: true }).click();
   await page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible').getByRole("tab", { name: "Session settings" }).waitFor();
-  await page.keyboard.press("Control+b");
+  await page.getByRole("button", { name: "Toggle session settings", exact: true }).click();
   assert.equal(await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').count(), 0);
   await page.keyboard.press("Control+b");
   await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible [data-acp-sidebar-tab="list"]').waitFor();

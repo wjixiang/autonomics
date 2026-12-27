@@ -11,6 +11,7 @@
 mod artifacts;
 mod attachments;
 mod canvas_layout;
+mod canvas_preview;
 mod cell_write;
 mod citations;
 mod create;
@@ -37,6 +38,10 @@ pub use attachments::{
     WikiDetachInput, WikiDetachTool, WikiGetAttachmentInput, WikiGetAttachmentTool,
 };
 pub use canvas_layout::{WikiLayoutCanvasInput, WikiLayoutCanvasTool};
+pub use canvas_preview::{
+    CanvasPreviewOptions, CanvasRegion, WikiPreviewCanvasInput, WikiPreviewCanvasTool,
+    preview_canvas,
+};
 pub use cell_write::{WikiWriteCellInput, WikiWriteCellTool};
 pub use citations::{WikiCitationsInput, WikiCitationsTool};
 pub use create::{WikiCreateInput, WikiCreateTool};
@@ -455,6 +460,10 @@ impl EditableCells {
 pub fn wiki_read_registrations(handle: Arc<WikiHandle>) -> Vec<ToolRegistration> {
     vec![
         WikiSearchTool {
+            handle: handle.clone(),
+        }
+        .into(),
+        WikiPreviewCanvasTool {
             handle: handle.clone(),
         }
         .into(),

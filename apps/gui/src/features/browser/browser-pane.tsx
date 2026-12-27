@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, MessageSquarePlus, Minus, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Download, Ellipsis, LoaderCircle, MessageSquarePlus, Minus, MousePointerSquareDashed, Plus, RotateCw, Search, TabletSmartphone, UserRound, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { ThemeMode } from "@/lib/theme";
 import { readBrowserPreferences, resolveBrowserInput } from "./browser-preferences";
 import { BrowserDownloads, BrowserProfiles, type BrowserDownload, type BrowserProfile } from "./browser-session-controls";
@@ -50,6 +54,7 @@ declare global {
       subscribe(listener: (tabId: string, state: BrowserState) => void): () => void;
       snapshot(tabId: string, pickElement: boolean): Promise<BrowserSnapshot | null>;
       onOpen(listener: (request?: BrowserOpenRequest) => void): () => void;
+      onFocusAddress(listener: (tabId: string) => void): () => void;
       onOpenFind(listener: (tabId: string) => void): () => void;
     };
   }
@@ -72,11 +77,15 @@ export function BrowserPane({
   const initialTab = useRef({ url: initialUrl, profileId: initialProfileId });
   initialTab.current = { url: initialUrl, profileId: initialProfileId };
   const [state, setState] = useState<BrowserState>();
-  const [address, setAddress] = useState(initialUrl);
+  const [focusOnMount] = useState(() => !initialUrl && !readBrowserPreferences().homePage);
+  const addressInput = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const editing = draft !== null;
   const [commandError, setCommandError] = useState("");
   const [capturing, setCapturing] = useState(false);
   const [snapshot, setSnapshot] = useState<BrowserSnapshot>();
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [popoverOverlaps, setPopoverOverlaps] = useState(false);
   const toolsButton = useRef<HTMLButtonElement>(null);
   const [toolPanel, setToolPanel] = useState<"viewport" | "profiles" | "downloads" | null>(null);
   const viewportOpen = toolPanel === "viewport";
@@ -86,8 +95,9 @@ export function BrowserPane({
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const findInput = useRef<HTMLInputElement>(null);
-  const findButton = useRef<HTMLButtonElement>(null);
+  const preview = useRef<HTMLCanvasElement>(null);
   const url = state?.url;
+  const showPreview = (toolsOpen || popoverOverlaps) && !!url && !snapshot;
   const loading = state?.loading ?? false;
   const findReady = Boolean(url) && !loading;
   const zoom = state?.zoom ?? 100;
@@ -115,14 +125,48 @@ export function BrowserPane({
     };
   }, [bridge, tabId]);
 
+  const focusAddress = useCallback(() => {
+    addressInput.current?.focus();
+    addressInput.current?.select();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (editing) addressInput.current?.select();
+  }, [editing]);
+
+  useEffect(() => bridge?.onFocusAddress(incomingTabId => {
+    if (incomingTabId === tabId) focusAddress();
+  }), [bridge, focusAddress, tabId]);
+
+  // WebContentsView stacks above DOM portals. Cover the viewport with its
+  // last frame so the bounds observer hides the native view under the overlay.
   useEffect(() => {
-    if (url) setAddress(url);
-    else if (url === "" && !state?.loading) setAddress("");
-  }, [url, state?.loading]);
+    const canvas = preview.current;
+    if (!bridge || !showPreview || !canvas || !url) return;
+    let cancelled = false;
+    void bridge.snapshot(tabId, false).then(async frame => {
+      if (!frame || cancelled || frame.url !== url) return;
+      const image = await createImageBitmap(new Blob([frame.bytes as BlobPart], { type: "image/png" }));
+      if (!cancelled) {
+        canvas.width = image.width;
+        canvas.height = image.height;
+        canvas.getContext("2d")?.drawImage(image, 0, 0);
+      }
+      image.close();
+    }).catch(() => {
+      // Overlays must remain usable even when the page cannot be captured.
+    }).finally(() => {
+      if (!cancelled) canvas.hidden = false;
+    });
+    return () => { cancelled = true; };
+  }, [bridge, tabId, showPreview, url]);
 
   useEffect(() => {
     if (!bridge || snapshot || !url || !viewport.current) return;
     const element = viewport.current;
+    // A live collection tracks portal mounts without scanning the workbench each frame.
+    const popovers = document.getElementsByClassName("ui-popover-content");
+    let overlapping = false;
     let frame = 0;
     let previous = "";
     const sync = () => {
@@ -131,10 +175,25 @@ export function BrowserPane({
       const y = Math.ceil(Math.max(0, rect.top));
       const width = Math.floor(Math.min(innerWidth, rect.right)) - x;
       const height = Math.floor(Math.min(innerHeight, rect.bottom)) - y;
-      // Native child views sit above the DOM. Hide the guest when an overlay
-      // such as the command palette covers its viewport.
+      // Bottom tray popovers can cover just a corner, missing the center hit test.
+      let covered = false;
+      for (const popover of popovers) {
+        const box = popover.getBoundingClientRect();
+        if (box.width && box.height && box.left < rect.right && box.right > rect.left
+          && box.top < rect.bottom && box.bottom > rect.top) {
+          covered = true;
+          break;
+        }
+      }
+      if (covered !== overlapping) {
+        overlapping = covered;
+        setPopoverOverlaps(covered);
+      }
+      // Keep the native view visible until we have captured its last frame.
+      // Other overlays (e.g. the command palette) still use the center hit test.
       const visible = width > 0 && height > 0
-        && document.elementFromPoint(x + width / 2, y + height / 2) === element;
+        && (preview.current ? preview.current.hidden
+          : covered || document.elementFromPoint(x + width / 2, y + height / 2) === element);
       const bounds = visible ? { x, y, width, height } : null;
       const signature = JSON.stringify(bounds);
       if (signature !== previous) {
@@ -146,6 +205,7 @@ export function BrowserPane({
     sync();
     return () => {
       cancelAnimationFrame(frame);
+      if (overlapping) setPopoverOverlaps(false);
       bridge.setBounds(tabId, null);
     };
   }, [bridge, tabId, url, snapshot]);
@@ -194,7 +254,7 @@ export function BrowserPane({
     setFindOpen(false);
     setQuery("");
     run("find-stop");
-    (findButton.current ?? toolsButton.current)?.focus();
+    toolsButton.current?.focus();
   }
 
   if (!bridge) return <p className="p-4 text-sm">The browser preview is available in the Electron desktop shell.</p>;
@@ -224,10 +284,14 @@ export function BrowserPane({
   const loadButtonLabel = t(loading ? "browser.stopLoading" : "browser.reload");
   const findResult = state?.findResult;
   const hasActiveDownload = downloadEntries.some(entry => entry.state === "progressing" || entry.state === "interrupted");
-  const toolClass = "inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs hover:bg-accent aria-expanded:bg-accent aria-pressed:bg-accent disabled:opacity-40";
+  const address = url ?? initialUrl;
+  const host = URL.parse(address)?.host || address;
+  const pill = "rounded-full border border-foreground/[0.07] bg-background shadow-[0_2px_14px_rgba(0,0,0,0.045)]";
+  const captureButton = "relative grid size-[34px] place-items-center rounded-full text-blue-600 transition-colors hover:bg-blue-500/10 aria-pressed:bg-blue-600 aria-pressed:text-white disabled:opacity-45 dark:text-blue-400 dark:aria-pressed:text-white";
+  const iconButton = "relative grid size-8 shrink-0 @max-[360px]:size-7 place-items-center rounded-full transition-colors hover:bg-accent active:bg-muted aria-expanded:bg-accent disabled:pointer-events-none disabled:opacity-25";
   return (
     <section
-      className="flex h-full min-h-0 flex-col bg-background"
+      className="@container flex h-full min-h-0 flex-col bg-background"
       aria-label="Browser"
       data-browser-tab-id={tabId}
       onKeyDown={(event) => {
@@ -237,13 +301,14 @@ export function BrowserPane({
           run("cancel-element-pick");
           return;
         }
+        if (toolsOpen) return;
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
           closeFind();
           return;
         }
-        if (toolsOpen && event.key === "Escape") {
+        if (toolPanel && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
           closeTools();
@@ -252,7 +317,10 @@ export function BrowserPane({
         }
         if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
         const key = event.key.toLowerCase();
-        if (!event.shiftKey && key === "t" && onNewTab) {
+        if (!event.shiftKey && key === "l") {
+          event.preventDefault();
+          focusAddress();
+        } else if (!event.shiftKey && key === "t" && onNewTab) {
           event.preventDefault();
           onNewTab();
         } else if (!event.shiftKey && key === "f" && url) {
@@ -265,101 +333,125 @@ export function BrowserPane({
       }}
     >
       <form
-        className="tab-header flex items-center gap-2 border-b px-2"
-        onSubmit={(event) => {
+        className="flex h-12 shrink-0 items-center gap-1 border-b px-2 text-[13px] @min-[560px]:gap-2 [&_svg]:stroke-[1.65]"
+        onSubmit={event => {
           event.preventDefault();
-          const input = address.trim();
-          if (input) run("go", resolveBrowserInput(input));
+          const input = draft?.trim();
+          if (!input) return;
+          addressInput.current?.blur();
+          run("go", resolveBrowserInput(input));
         }}
       >
-        <button type="button" aria-label="Back" disabled={!state?.canGoBack} onClick={() => run("back")} className="p-1 disabled:opacity-40"><ArrowLeft size={16} /></button>
-        <button type="button" aria-label="Forward" disabled={!state?.canGoForward} onClick={() => run("forward")} className="p-1 disabled:opacity-40"><ArrowRight size={16} /></button>
-        <button type="button" aria-label={loadButtonLabel} title={loadButtonLabel}
-          disabled={!loading && !url} onClick={() => run(loading ? "stop" : "reload")}
-          className="relative grid size-6 shrink-0 place-items-center disabled:opacity-40">
-          {loading ? (
-            <>
-              <LoaderCircle aria-hidden size={20} strokeWidth={1.75} className="absolute animate-spin" />
-              <X aria-hidden size={11} />
-            </>
-          ) : <RotateCw aria-hidden size={16} />}
-        </button>
-        <input aria-label="Address" autoFocus value={address} onChange={(event) => setAddress(event.target.value)}
-          placeholder={t("browser.addressPlaceholder")} className="min-w-0 flex-1 rounded border bg-muted px-2 py-1 text-sm" />
-        <button type="button" aria-label={annotateLabel} title={annotateLabel}
-          disabled={!url || loading || capturing || state?.pickingElement}
-          className="relative grid size-7 shrink-0 place-items-center rounded hover:bg-accent disabled:opacity-40"
-          onClick={() => void annotate()}>
-          {capturing ? <LoaderCircle aria-hidden size={16} className="animate-spin" /> : <MessageSquarePlus aria-hidden size={16} />}
-          {saved && <span aria-hidden className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-blue-500" />}
-        </button>
-        {onNewTab && (
-          <button
-            type="button"
-            aria-label={t("browser.newTab")}
-            title={t("browser.newTab")}
-            onClick={onNewTab}
-            className="grid size-6 shrink-0 place-items-center rounded hover:bg-accent"
-          >
-            <Plus aria-hidden size={16} />
-          </button>
-        )}
-        <button type="button" ref={toolsButton} aria-label={t("browser.tools")} title={t("browser.tools")}
-          aria-expanded={toolsOpen} aria-controls={toolsOpen ? `browser-tools-${tabId}` : undefined}
-          className="relative grid size-7 shrink-0 place-items-center rounded hover:bg-accent aria-expanded:bg-accent"
-          onClick={toolsOpen ? closeTools : () => setToolsOpen(true)}>
-          <Ellipsis aria-hidden size={18} />
-          {hasActiveDownload && <span aria-hidden className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary" />}
-        </button>
-      </form>
-      {toolsOpen && (
-        <div id={`browser-tools-${tabId}`} role="group" aria-label={t("browser.tools")}
-          className="flex flex-wrap items-center gap-1 border-b bg-muted/35 px-2 py-1">
-          {!saved && !state?.pickingElement && <button type="button" className={toolClass}
-            disabled={!url || loading || capturing} onClick={() => void annotate(true)}>
-            <MessageSquarePlus aria-hidden size={14} />{t("browser.annotateElement")}
-          </button>}
-          {saved && <button type="button" className={toolClass} onClick={() => {
-            if (window.confirm(t("browser.discardMarkup"))) {
-              clearBrowserMarkup(tabId);
-              closeTools();
-            }
-          }}><X aria-hidden size={14} />{t("browser.discardMarkup")}</button>}
-          <button type="button" className={toolClass} disabled={!url || loading} onClick={() => run("hard-reload")}>
-            <Zap aria-hidden size={14} />{t("browser.hardReload")}
-          </button>
-          <button type="button" ref={findButton} className={toolClass} aria-expanded={findOpen}
-            disabled={!url} onClick={findOpen ? closeFind : openFind}>
-            <Search aria-hidden size={14} />{t("browser.find")}
-          </button>
-          <div className="inline-flex shrink-0 items-center rounded border bg-background">
-            <button type="button" aria-label={t("browser.zoomOut")} title={t("browser.zoomOut")}
-              disabled={!url || zoom <= 25} onClick={() => run("zoom-out")} className={toolClass}>
-              <Minus aria-hidden size={14} />
-            </button>
-            <button type="button" aria-label={t("browser.resetZoom", { zoom })} title={t("browser.resetZoom", { zoom })}
-              disabled={!url} onClick={() => run("zoom-reset")} className={`${toolClass} min-w-12 justify-center tabular-nums`}>
-              {zoom}%
-            </button>
-            <button type="button" aria-label={t("browser.zoomIn")} title={t("browser.zoomIn")}
-              disabled={!url || zoom >= 500} onClick={() => run("zoom-in")} className={toolClass}>
-              <Plus aria-hidden size={14} />
+        <div className="flex min-w-max flex-1 items-center gap-1">
+          <div className={`${pill} flex h-[34px] items-center px-0.5`}>
+            <button type="button" aria-label="Back" disabled={!state?.canGoBack} onClick={() => run("back")} className={iconButton}><ArrowLeft size={16} /></button>
+            <button type="button" aria-label="Forward" disabled={!state?.canGoForward} onClick={() => run("forward")} className={iconButton}><ArrowRight size={16} /></button>
+            <span className="mx-0.5 h-4 border-l" />
+            <button type="button" aria-label={loadButtonLabel} title={loadButtonLabel}
+              disabled={!loading && !url} onClick={() => run(loading ? "stop" : "reload")} className={iconButton}>
+              {loading ? (
+                <>
+                  <LoaderCircle aria-hidden size={20} strokeWidth={1.75} className="absolute animate-spin" />
+                  <X aria-hidden size={11} />
+                </>
+              ) : <RotateCw aria-hidden size={16} />}
             </button>
           </div>
-          <button type="button" className={toolClass} aria-expanded={viewportOpen} disabled={!url}
-            onClick={() => setToolPanel(viewportOpen ? null : "viewport")}>
-            <TabletSmartphone aria-hidden size={14} />{t("browser.viewport")}
-            {state?.viewport && <span aria-hidden className="size-1.5 rounded-full bg-primary" />}
+          <button type="button" aria-label={t("browser.ask")} title={saved ? annotateLabel : t("browser.askHint")}
+            aria-pressed={!!state?.pickingElement}
+            disabled={!url || loading || (capturing && !state?.pickingElement)}
+            onClick={() => state?.pickingElement ? run("cancel-element-pick") : void annotate(!saved)}
+            className={captureButton}>
+            <MousePointerSquareDashed aria-hidden size={16} />
           </button>
-          <button type="button" className={toolClass} aria-expanded={profilesOpen} onClick={() => setToolPanel(profilesOpen ? null : "profiles")}>
-            <UserRound aria-hidden size={14} />{t("browser.profiles")}
-          </button>
-          <button type="button" className={toolClass} aria-expanded={downloadsOpen} onClick={() => setToolPanel(downloadsOpen ? null : "downloads")}>
-            <Download aria-hidden size={14} />{t("browser.downloads")}
-            {hasActiveDownload && <span aria-hidden className="size-1.5 rounded-full bg-primary" />}
+          <button type="button" aria-label={annotateLabel} title={annotateLabel}
+            disabled={!url || loading || capturing || state?.pickingElement}
+            className={captureButton}
+            onClick={() => void annotate()}>
+            {capturing && !state?.pickingElement ? <LoaderCircle aria-hidden size={16} className="animate-spin" /> : <MessageSquarePlus aria-hidden size={16} />}
+            {saved && <span aria-hidden className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-blue-500" />}
           </button>
         </div>
-      )}
+        <input ref={addressInput} aria-label="Address" autoFocus={focusOnMount}
+          value={draft ?? host} title={editing ? undefined : address} spellCheck={false} autoComplete="off"
+          onFocus={() => setDraft(address)}
+          onChange={event => setDraft(event.target.value)}
+          onBlur={() => setDraft(null)}
+          onKeyDown={event => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.stopPropagation();
+            event.currentTarget.blur();
+          }}
+          placeholder={t("browser.addressPlaceholder")}
+          className={`${pill} h-[34px] w-full min-w-0 truncate px-3 text-center outline-none transition-[width,box-shadow] focus:w-full focus:border-blue-500/50 focus:text-left focus:ring-2 focus:ring-blue-500/15 @min-[560px]:w-[47%]`} />
+        <div className="flex min-w-max flex-1 justify-end gap-1">
+          <DropdownMenu open={toolsOpen} onOpenChange={setToolsOpen} modal={false}>
+            <DropdownMenuTrigger ref={toolsButton} aria-label={t("browser.tools")} title={t("browser.tools")}
+              disabled={capturing || state?.pickingElement}
+              className={`${pill} ${iconButton} size-[34px]`}>
+              <Ellipsis aria-hidden size={18} />
+              {hasActiveDownload && <span aria-hidden className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary" />}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={6} className="w-56 data-closed:pointer-events-none" aria-label={t("browser.tools")}
+              finalFocus={() => findInput.current ?? true}>
+              <DropdownMenuGroup>
+                {onNewTab && <DropdownMenuItem className="md:hidden" onClick={onNewTab}>
+                  <Plus />{t("browser.newTab")}
+                </DropdownMenuItem>}
+                {saved ? (
+                  <DropdownMenuItem onClick={() => {
+                    if (window.confirm(t("browser.discardMarkup"))) clearBrowserMarkup(tabId);
+                  }}>
+                    <X />{t("browser.discardMarkup")}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem disabled={!url || loading || capturing} onClick={() => {
+                    // Allow the bounds observer to restore the native view before picking.
+                    requestAnimationFrame(() => void annotate(true));
+                  }}>
+                    <MousePointerSquareDashed />{t("browser.annotateElement")}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem disabled={!url || loading} onClick={() => run("hard-reload")}>
+                  <Zap />{t("browser.hardReload")}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!url} onClick={openFind}>
+                  <Search />{t("browser.find")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup className="grid grid-cols-3">
+                <DropdownMenuItem aria-label={t("browser.zoomOut")} title={t("browser.zoomOut")}
+                  disabled={!url || zoom <= 25} onClick={() => run("zoom-out")} className="justify-center">
+                  <Minus />
+                </DropdownMenuItem>
+                <DropdownMenuItem aria-label={t("browser.resetZoom", { zoom })} title={t("browser.resetZoom", { zoom })}
+                  disabled={!url} onClick={() => run("zoom-reset")} className="justify-center tabular-nums">
+                  {zoom}%
+                </DropdownMenuItem>
+                <DropdownMenuItem aria-label={t("browser.zoomIn")} title={t("browser.zoomIn")}
+                  disabled={!url || zoom >= 500} onClick={() => run("zoom-in")} className="justify-center">
+                  <Plus />
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem disabled={!url} onClick={() => setToolPanel(viewportOpen ? null : "viewport")}>
+                  <TabletSmartphone />{t("browser.viewport")}
+                  {state?.viewport && <span aria-hidden className="ml-auto size-1.5 rounded-full bg-primary" />}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setToolPanel(profilesOpen ? null : "profiles")}>
+                  <UserRound />{t("browser.profiles")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setToolPanel(downloadsOpen ? null : "downloads")}>
+                  <Download />{t("browser.downloads")}
+                  {hasActiveDownload && <span aria-hidden className="ml-auto size-1.5 rounded-full bg-primary" />}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </form>
       {viewportOpen && (
         <ViewportControls dimensions={state?.viewport ?? null} onApply={value => run("viewport", value)} />
       )}
@@ -403,7 +495,9 @@ export function BrowserPane({
         </div>
       )}
       {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{error}</p>}
-      <div ref={viewport} className="relative min-h-0 flex-1 overflow-hidden" aria-label={state?.title || "Web page"} />
+      <div ref={viewport} className="relative min-h-0 flex-1 overflow-hidden" aria-label={state?.title || "Web page"}>
+        {showPreview && <canvas key={url} hidden ref={preview} aria-hidden className="absolute inset-0 size-full" />}
+      </div>
     </section>
   );
 }

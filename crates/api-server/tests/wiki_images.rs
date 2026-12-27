@@ -152,3 +152,61 @@ async fn wiki_image_upload_cache_and_delete_protection() {
             .contains("图片笔记")
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Chromium"]
+async fn canvas_preview_returns_png_and_rejects_partial_crops() {
+    let handle = Arc::new(service::start(Arc::new(
+        TursoWikiStorage::open_in_memory().await.unwrap(),
+    )));
+    let app = api_server::wiki::router(handle);
+    let entry = json(
+        app.clone()
+            .oneshot(
+                Request::post("/entries")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"title":"Canvas","content":"Heading"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let path = format!("/entries/{}/canvas/preview", entry["id"].as_str().unwrap());
+    for query in [
+        "?x=1",
+        "?x=-5&y=0&region_width=-1&region_height=200",
+        "?height=99999",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("{path}{query}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let response = app
+        .oneshot(
+            Request::get(format!(
+                "{path}?x=-5&y=0&region_width=100&region_height=200&width=512&height=512"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let info: serde_json::Value =
+        serde_json::from_slice(response.headers()["x-wiki-preview"].as_bytes()).unwrap();
+    assert_eq!(info["bounds"]["x"], -5);
+    assert_eq!(info["scale"], 2.56);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&bytes[16..24], b"\x00\x00\x02\x00\x00\x00\x02\x00");
+}

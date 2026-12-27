@@ -1,4 +1,27 @@
 {
+  "dashboard": {
+    "noNew": "这段时间没有新增会话",
+    "title": "会话概览",
+    "back": "返回会话概览",
+    "launch": "新建会话",
+    "current": "未归档",
+    "running": "运行中",
+    "waiting": "待处理",
+    "error": "异常",
+    "archived": "已归档",
+    "new": "新增会话",
+    "days": "{{count}} 天",
+    "total": "共 {{count}} 个会话，含已归档",
+    "day": "{{date}} 新增 {{count}} 个会话",
+    "createdOn": "{{date}} 新增的会话",
+    "workspaces": "工作区",
+    "harnesses": "Harness 分布",
+    "noWorkspaces": "暂无工作区",
+    "empty": "暂无匹配会话",
+    "recent": "最近会话",
+    "clear": "清除筛选",
+    "more": "显示更多"
+  },
   "skillHistory": {
     "session": "本次对话的技能",
     "recent": "最近的同名技能记录",

@@ -66,6 +66,14 @@ pub fn wiki_system_instruction(ctx: &WikiInstructionContext<'_>) -> String {
         ));
     }
 
+    if !ctx.citation_verification {
+        lines.push(if ctx.mcp_attached {
+            "- Use `wiki_preview_canvas` for a static PNG of a saved canvas. Omit region for the whole canvas or pass region {x,y,width,height} in canvas pixels.".to_string()
+        } else {
+            "- Preview a saved canvas with `GET /api/v1/wiki/entries/{id}/canvas/preview` (PNG). Add x, y, region_width and region_height together to crop in canvas pixels.".to_string()
+        });
+    }
+
     // Permission-aware capabilities.
     match effective_access {
         McpAccessMode::ReadOnly => {

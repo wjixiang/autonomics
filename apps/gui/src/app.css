@@ -1556,3 +1556,27 @@ body {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
+
+@media (max-width: 767px) {
+  /* The phone app bar already owns session navigation and the inspector. */
+  [data-mobile] [data-mobile-page-actions],
+  [data-mobile] [data-session-header="standalone"] {
+    display: none;
+  }
+
+  .agent-composer-editor .cm-scroller {
+    max-height: clamp(3rem, calc(var(--app-height, 100dvh) * 0.2), 9rem);
+    overscroll-behavior: contain;
+  }
+
+  .agent-composer-card [data-composer-send-group] button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+
+  .agent-content-width [data-composer-popover][role="listbox"],
+  .agent-content-width [data-composer-popover][role="listbox"] > div {
+    max-height: clamp(5rem, calc(var(--app-height, 100dvh) * 0.32), 14rem);
+    overscroll-behavior: contain;
+  }
+}
