@@ -58,10 +58,14 @@
     "test:acp-usage": "node tests/acp-account-usage.mjs",
     "desktop": "electron electron/main.cjs",
     "desktop:package": "node scripts/package-desktop.mjs",
-    "test:electron": "node tests/electron-browser.mjs"
+    "test:electron": "node tests/electron-browser.mjs",
+    "build:writing": "node scripts/build-writing.mjs",
+    "test:writing": "npm run build:writing && node tests/writing.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@citation-js/core": "^0.9.0",
+    "@citation-js/plugin-bibtex": "^0.9.0",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
@@ -117,6 +121,7 @@
     "@electron/packager": "20.3.1",
     "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/office-js": "^1.0.618",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

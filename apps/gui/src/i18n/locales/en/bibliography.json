@@ -533,6 +533,7 @@
     "formatApa": "APA 7 (CSL)",
     "formatVancouver": "NLM / Vancouver (CSL)",
     "formatGb7714": "GB/T 7714-2015 顺序编码 (CSL)",
+    "formatAuthorDate": "GB/T 7714-2015 Author-date (CSL)",
     "formatZoteroJson": "Zotero JSON metadata",
     "working": "Working…",
     "importHint": "Preview before importing. Existing records are skipped. Up to 2,000 records / 8 MiB per file.",

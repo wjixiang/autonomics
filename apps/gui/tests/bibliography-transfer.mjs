@@ -48,7 +48,7 @@ try{
  await page.getByRole('combobox',{name:'Bibliography format'}).click();await page.getByRole('option',{name:'NLM / Vancouver (CSL)',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('[aria-label="Bibliography preview"]')?.value.startsWith('1.'));
  assert.notEqual(await page.getByRole('textbox',{name:'Bibliography preview'}).inputValue(),apa);
- await page.getByRole('combobox',{name:'Bibliography format'}).click();await page.getByRole('option',{name:/GB\/T 7714/}).click();
+ await page.getByRole('combobox',{name:'Bibliography format'}).click();await page.getByRole('option',{name:/GB\/T 7714-2015 顺序编码/}).click();
  await page.waitForFunction(()=>document.querySelector('[aria-label="Bibliography preview"]')?.value.includes('[1]'));
  assert.match(await page.getByRole('textbox',{name:'Bibliography preview'}).inputValue(),/\[J/);
  await page.getByRole('combobox',{name:'Bibliography format'}).click();await page.getByRole('option',{name:'BibTeX',exact:true}).click();

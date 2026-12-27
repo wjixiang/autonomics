@@ -533,6 +533,7 @@
     "formatApa": "APA 7（CSL）",
     "formatVancouver": "NLM / Vancouver（CSL）",
     "formatGb7714": "GB/T 7714-2015 顺序编码（CSL）",
+    "formatAuthorDate": "GB/T 7714-2015 著者-出版年（CSL）",
     "formatZoteroJson": "Zotero JSON 元数据",
     "working": "处理中…",
     "importHint": "导入前先预览。已存在的记录会被跳过。每个文件最多 2,000 条记录 / 8 MiB。",
