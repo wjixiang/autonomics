@@ -149,6 +149,7 @@ try {
       return;
     }
     // The shell reads account usage on startup and crashes without a reply.
+    if (path.endsWith('/acp/workspaces')) return route.fulfill({ json: [] });
     if (path.endsWith('/acp/usage')) {
       await route.fulfill({ json: { preferences: { status_bar_mode: 'compact', pinned_providers: [], enabled_providers: {} }, providers: {} } });
       return;
@@ -297,6 +298,7 @@ try {
     await route.fulfill(path.includes('/articles/') ? { status: 404, json: { error: 'not found' } } : { json: {} });
   });
 
+  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "zh"));
   await page.goto(origin, { timeout: 90_000 });
   await page.locator('input[type="password"]').fill(TOKEN);
   await page.locator('button[type="submit"]').click();

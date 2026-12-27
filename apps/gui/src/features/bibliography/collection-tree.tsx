@@ -17,6 +17,7 @@ type Props = {
   selected: string | null;
   total: number;
   onSelect: (id: string | null) => void;
+  onDropArticle?: (id:string, collection:string)=>void;
   onAction: (action: CollectionAction) => Promise<void>;
 };
 const storageKey = "autonomics.collections.expanded.v1";
@@ -24,7 +25,7 @@ function readExpanded(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(storageKey) ?? "[]")); } catch { return new Set(); }
 }
 
-export function CollectionTree({ collections, selected, total, onSelect, onAction }: Props) {
+export function CollectionTree({ collections, selected, total, onSelect, onAction, onDropArticle }: Props) {
   const { t } = useTranslation("bibliography");
   const [expanded, setExpanded] = useState(readExpanded);
   const [focused, setFocused] = useState<string | null>(null);
@@ -124,6 +125,7 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
       } catch { /* error is visible */ }
     }
     const articleId = event.dataTransfer.getData("application/x-autonomics-article");
+    if (articleId && parentId && onDropArticle) return onDropArticle(articleId,parentId);
     if (articleId && parentId) try { await action({ method: "POST", path: `/bib/collections/${encodeURIComponent(parentId)}/articles`, body: { article_id: articleId } }); } catch { /* error is visible */ }
   }
   return <>

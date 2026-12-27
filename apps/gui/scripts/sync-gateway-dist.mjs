@@ -20,6 +20,7 @@ await cp(source, destination, { recursive: true });
 
 // The generated table is the complete allowlist for Vite's hashed assets.
 const mimeTypes = new Map(Object.entries({
+  ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",

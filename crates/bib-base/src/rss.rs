@@ -63,7 +63,7 @@ impl FeedSpec {
         }
         let parsed = reqwest::Url::parse(self.url.trim())
             .map_err(|_| RssError::Invalid("feed URL is not a valid absolute URL".into()))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
+        if !matches!(parsed.scheme(), "http" | "https") && search_spec(&parsed).is_none() {
             return Err(RssError::Invalid("feed URL must be http(s)".into()));
         }
         if !(MIN_INTERVAL_SECONDS..=MAX_INTERVAL_SECONDS).contains(&self.interval_seconds) {
@@ -95,6 +95,10 @@ pub struct Feed {
     pub next_due_ms: i64,
     pub item_count: i64,
     pub unread_count: i64,
+    #[serde(default)]
+    pub last_added: i64,
+    #[serde(default)]
+    pub last_changed: i64,
 }
 
 /// One feed item waiting in the inbox.
@@ -159,7 +163,12 @@ impl RssStore {
              firstSeenMs INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,\
              importedArticleId TEXT);\
              CREATE UNIQUE INDEX IF NOT EXISTS rssItemsFeedGuid ON rssItems(feedId,guid);\
-             CREATE INDEX IF NOT EXISTS rssItemsFeedSeen ON rssItems(feedId,seq DESC);",
+             CREATE INDEX IF NOT EXISTS rssItemsFeedSeen ON rssItems(feedId,seq DESC);
+             CREATE TABLE IF NOT EXISTS rssVersions(seq INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL REFERENCES rssItems(id) ON DELETE CASCADE, recorded INTEGER NOT NULL, title TEXT NOT NULL, link TEXT, summary TEXT, authors TEXT, published INTEGER);
+             CREATE TABLE IF NOT EXISTS rssCheckDelta(feed TEXT PRIMARY KEY,added INTEGER,changed INTEGER);
+             CREATE TABLE IF NOT EXISTS rssSeen(feed TEXT,guid TEXT,PRIMARY KEY(feed,guid));
+             INSERT OR IGNORE INTO rssSeen SELECT feedId,guid FROM rssItems;
+             CREATE INDEX IF NOT EXISTS rssVersionsItem ON rssVersions(item,seq DESC);",
         )
         .await?;
         Ok(Self {
@@ -174,7 +183,9 @@ impl RssStore {
                 "SELECT f.id,f.version,f.name,f.url,f.enabled,f.intervalSeconds,f.maxItemsPerFeed,\
                  f.etag,f.lastModified,f.lastCheckedMs,f.lastSuccessMs,f.lastError,f.nextDueMs,\
                  (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id),\
-                 (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id AND i.read=0)\
+                 (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id AND i.read=0),\
+                 COALESCE((SELECT added FROM rssCheckDelta WHERE feed=f.id),0),\
+                 COALESCE((SELECT changed FROM rssCheckDelta WHERE feed=f.id),0)\
                  FROM rssFeeds f ORDER BY f.createdAt",
                 params![],
             )
@@ -194,7 +205,9 @@ impl RssStore {
                 "SELECT f.id,f.version,f.name,f.url,f.enabled,f.intervalSeconds,f.maxItemsPerFeed,\
                  f.etag,f.lastModified,f.lastCheckedMs,f.lastSuccessMs,f.lastError,f.nextDueMs,\
                  (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id),\
-                 (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id AND i.read=0)\
+                 (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id AND i.read=0),\
+                 COALESCE((SELECT added FROM rssCheckDelta WHERE feed=f.id),0),\
+                 COALESCE((SELECT changed FROM rssCheckDelta WHERE feed=f.id),0)\
                  FROM rssFeeds f WHERE f.id=?1",
                 params![id],
             )
@@ -303,6 +316,10 @@ impl RssStore {
             )
             .await?;
         if changed > 0 {
+            conn.execute("DELETE FROM rssCheckDelta WHERE feed=?1", [id])
+                .await?;
+            conn.execute("DELETE FROM rssSeen WHERE feed=?1", [id])
+                .await?;
             conn.execute("DELETE FROM rssItems WHERE feedId=?1", params![id])
                 .await?;
         }
@@ -330,7 +347,9 @@ impl RssStore {
                 "SELECT f.id,f.version,f.name,f.url,f.enabled,f.intervalSeconds,f.maxItemsPerFeed,\
                  f.etag,f.lastModified,f.lastCheckedMs,f.lastSuccessMs,f.lastError,f.nextDueMs,\
                  (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id),\
-                 (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id AND i.read=0)\
+                 (SELECT COUNT(*) FROM rssItems i WHERE i.feedId=f.id AND i.read=0),\
+                 COALESCE((SELECT added FROM rssCheckDelta WHERE feed=f.id),0),\
+                 COALESCE((SELECT changed FROM rssCheckDelta WHERE feed=f.id),0)\
                  FROM rssFeeds f WHERE f.enabled=1 AND f.nextDueMs<=?1 ORDER BY f.nextDueMs LIMIT ?2",
                 params![now, limit as i64],
             )
@@ -350,8 +369,74 @@ impl RssStore {
         outcome: &CheckOutcome,
         items: &[ParsedItem],
     ) -> Result<()> {
-        let conn = self.conn.lock().await;
+        self.record_check(feed, outcome, items).await.map(|_| ())
+    }
+
+    async fn record_check(
+        &self,
+        feed: &Feed,
+        outcome: &CheckOutcome,
+        items: &[ParsedItem],
+    ) -> Result<usize> {
+        use turso::transaction::{Transaction, TransactionBehavior};
+        let guard = self.conn.lock().await;
+        let tx = Transaction::new_unchecked(&guard, TransactionBehavior::Immediate).await?;
+        let result = Self::write_check(&tx, feed, outcome, items).await;
+        match result {
+            Ok(count) => {
+                tx.commit().await?;
+                Ok(count)
+            }
+            Err(e) => {
+                tx.rollback().await?;
+                Err(e)
+            }
+        }
+    }
+
+    async fn write_check(
+        conn: &Connection,
+        feed: &Feed,
+        outcome: &CheckOutcome,
+        items: &[ParsedItem],
+    ) -> Result<usize> {
+        // A pause, edit or delete invalidates the in-flight fetch.
+        let mut current = conn
+            .query(
+                "SELECT 1 FROM rssFeeds WHERE id=?1 AND version=?2",
+                params![feed.id.as_str(), feed.version as i64],
+            )
+            .await?;
+        if current.next().await?.is_none() {
+            return Err(RssError::Conflict("stale feed check".into()));
+        }
+        drop(current);
+        let mut added = 0;
+        let mut changed = 0;
         for item in items {
+            // Pruning a read candidate must not make it new on the next poll.
+            let fresh = conn
+                .execute(
+                    "INSERT INTO rssSeen VALUES(?1,?2) ON CONFLICT DO NOTHING",
+                    params![feed.id.as_str(), item.guid.as_str()],
+                )
+                .await?;
+            added += fresh;
+            if fresh == 0 {
+                let mut rows = conn
+                    .query(
+                        "SELECT 1 FROM rssItems WHERE feedId=?1 AND guid=?2",
+                        params![feed.id.as_str(), item.guid.as_str()],
+                    )
+                    .await?;
+                if rows.next().await?.is_none() {
+                    continue;
+                }
+            }
+            changed+=conn.execute("INSERT INTO rssVersions(item,recorded,title,link,summary,authors,published)
+                SELECT id,?3,title,link,summary,authors,publishedMs FROM rssItems WHERE feedId=?1 AND guid=?2 AND
+                (title<>?4 OR (?5 IS NOT NULL AND link IS NOT ?5) OR (?6 IS NOT NULL AND summary IS NOT ?6) OR (?7<>'[]' AND authors<>?7) OR (?8 IS NOT NULL AND publishedMs IS NOT ?8))",
+                params![feed.id.as_str(),item.guid.as_str(),now_ms(),item.title.as_str(),item.link.as_deref(),item.summary.as_deref(),serde_json::to_string(&item.authors).unwrap_or_default(),item.published_ms]).await?;
             conn.execute(
                 "INSERT INTO rssItems\
                  (id,feedId,guid,title,link,summary,authors,publishedMs,firstSeenMs,read)\
@@ -375,6 +460,9 @@ impl RssStore {
             )
             .await?;
         }
+        if outcome.error.is_none() {
+            conn.execute("INSERT INTO rssCheckDelta VALUES(?1,?2,?3) ON CONFLICT(feed) DO UPDATE SET added=excluded.added,changed=excluded.changed",params![feed.id.as_str(),added as i64,changed as i64]).await?;
+        }
         // Prune oldest read items beyond the per-feed budget: drop read items
         // older than the newest `max_items_per_feed` retained rows.
         conn.execute(
@@ -387,8 +475,8 @@ impl RssStore {
         )
         .await?;
         conn.execute(
-            "UPDATE rssFeeds SET etag=?2,lastModified=?3,lastCheckedMs=?4,lastSuccessMs=?5,\
-             lastError=NULL,nextDueMs=?4+?6 WHERE id=?1",
+            "UPDATE rssFeeds SET etag=?2,lastModified=?3,lastCheckedMs=?4,lastSuccessMs=COALESCE(?5,lastSuccessMs),\
+             lastError=NULL,nextDueMs=?4+1000*?6 WHERE id=?1",
             params![
                 feed.id.as_str(),
                 feed.etag.as_deref(),
@@ -410,8 +498,7 @@ impl RssStore {
             )
             .await?;
         }
-        drop(conn);
-        Ok(())
+        Ok(added as usize)
     }
 
     pub async fn items(
@@ -449,6 +536,16 @@ impl RssStore {
         }
         drop(rows);
         Ok((items, next))
+    }
+
+    pub async fn versions(&self, id: &str) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().await;
+        let mut rows=conn.query("SELECT recorded,title,link,summary,authors,published FROM rssVersions WHERE item=?1 ORDER BY seq DESC LIMIT 50",params![id]).await?;
+        let mut history = Vec::new();
+        while let Some(r) = rows.next().await? {
+            history.push(serde_json::json!({"recorded":r.get::<i64>(0)?,"title":r.get::<String>(1)?,"link":r.get::<Option<String>>(2)?,"summary":r.get::<Option<String>>(3)?,"authors":serde_json::from_str::<Vec<String>>(&r.get::<String>(4)?).unwrap_or_default(),"published_ms":r.get::<Option<i64>>(5)?}));
+        }
+        Ok(history)
     }
 
     pub async fn get_item(&self, id: &str) -> Result<FeedItem> {
@@ -559,6 +656,8 @@ fn feed_from_row(row: turso::Row) -> Result<Feed> {
         next_due_ms: row.get(12)?,
         item_count: row.get(13)?,
         unread_count: row.get(14)?,
+        last_added: row.get(15)?,
+        last_changed: row.get(16)?,
     })
 }
 
@@ -901,7 +1000,7 @@ fn parse_time(value: &str) -> Option<i64> {
 
 /// Fetch one feed now and persist new items.
 pub async fn check_feed(shared: &crate::shared::BibShared, feed_id: &str) -> Result<CheckOutcome> {
-    check_feed_with_cache(shared, feed_id, true).await
+    check_feed_with_cache(shared, feed_id, true, None).await
 }
 
 /// Re-fetch the feed body on an explicit check to repair cached item metadata.
@@ -909,23 +1008,93 @@ pub async fn refresh_feed(
     shared: &crate::shared::BibShared,
     feed_id: &str,
 ) -> Result<CheckOutcome> {
-    check_feed_with_cache(shared, feed_id, false).await
+    check_feed_with_cache(shared, feed_id, false, None).await
+}
+
+fn search_spec(url: &reqwest::Url) -> Option<(String, String)> {
+    if url.scheme() != "autonomics-search" {
+        return None;
+    }
+    let source = url.host_str()?;
+    let (_, query) = url
+        .query_pairs()
+        .find(|(k, v)| k == "q" && !v.trim().is_empty() && v.len() <= 2048)?;
+    Some((source.into(), query.into_owned()))
+}
+
+async fn search_feed(
+    shared: &crate::shared::BibShared,
+    source: String,
+    query: String,
+) -> Result<Option<FetchedFeed>> {
+    let request = bib_types::StructuredSearch {
+        keywords: Some(vec![query]),
+        ..Default::default()
+    };
+    let batch = shared
+        .gateway
+        .search_from(&source, &request, 50)
+        .await
+        .map_err(|e| RssError::Fetch(e.to_string()))?;
+    if let Some(e) = batch.error {
+        return Err(RssError::Fetch(e));
+    }
+    let items = batch
+        .articles
+        .into_iter()
+        .map(|a| {
+            let doi = crate::discovery_merge::identity_keys(&a)
+                .into_iter()
+                .find_map(|k| {
+                    k.strip_prefix("doi:")
+                        .map(|d| format!("https://doi.org/{d}"))
+                });
+            ParsedItem {
+                guid: doi.clone().unwrap_or_else(|| format!("{source}:{}", a.id)),
+                link: doi.or_else(|| {
+                    a.pmid()
+                        .map(|p| format!("https://pubmed.ncbi.nlm.nih.gov/{p}/"))
+                }),
+                title: a.title,
+                summary: a.abstract_text,
+                authors: a.authors.into_iter().map(|a| a.last_name).collect(),
+                published_ms: None,
+            }
+        })
+        .collect();
+    Ok(Some(FetchedFeed {
+        etag: None,
+        last_modified: None,
+        items,
+    }))
 }
 
 async fn check_feed_with_cache(
     shared: &crate::shared::BibShared,
     feed_id: &str,
     use_validators: bool,
+    scheduled_version: Option<u64>,
 ) -> Result<CheckOutcome> {
     let mut feed = shared.rss.get_feed(feed_id).await?;
-    let fetched = match fetch_feed(
-        &shared.http,
-        &feed.spec.url,
-        feed.etag.as_deref().filter(|_| use_validators),
-        feed.last_modified.as_deref().filter(|_| use_validators),
-    )
-    .await
+    if scheduled_version.is_some_and(|version| !feed.spec.enabled || version != feed.version) {
+        return Err(RssError::Conflict("stale schedule".into()));
+    }
+    let result = if let Some((source, query)) = reqwest::Url::parse(&feed.spec.url)
+        .ok()
+        .as_ref()
+        .and_then(search_spec)
     {
+        search_feed(shared, source, query).await
+    } else {
+        fetch_feed(
+            &shared.http,
+            &feed.spec.url,
+            feed.etag.as_deref().filter(|_| use_validators),
+            feed.last_modified.as_deref().filter(|_| use_validators),
+        )
+        .await
+    };
+    let fetched = match result {
         Ok(Some(fetched)) => fetched,
         Ok(None) => {
             let outcome = CheckOutcome {
@@ -952,23 +1121,18 @@ async fn check_feed_with_cache(
     };
     feed.etag = fetched.etag;
     feed.last_modified = fetched.last_modified;
-    let mut known = shared.rss.known_guids(&feed.id).await?;
-    let new_items = fetched
-        .items
-        .iter()
-        .filter(|item| known.insert(item.guid.clone()))
-        .count();
-    let outcome = CheckOutcome {
+    let mut outcome = CheckOutcome {
         feed_id: feed.id.clone(),
         status: "fetched",
-        new_items,
-        total_items: feed.item_count as usize + new_items,
+        new_items: 0,
+        total_items: feed.item_count as usize,
         error: None,
     };
-    shared
+    outcome.new_items = shared
         .rss
-        .commit_check(&feed, &outcome, &fetched.items)
+        .record_check(&feed, &outcome, &fetched.items)
         .await?;
+    outcome.total_items += outcome.new_items;
     Ok(outcome)
 }
 
@@ -1107,7 +1271,9 @@ impl RssScheduler {
                         if let Ok(mut current) = status.lock() {
                             current.active_checks += 1;
                         }
-                        let result = check_feed(&shared, &feed.id).await;
+                        let result =
+                            check_feed_with_cache(&shared, &feed.id, true, Some(feed.version))
+                                .await;
                         if let Ok(mut current) = status.lock() {
                             current.active_checks -= 1;
                         }

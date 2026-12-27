@@ -514,6 +514,20 @@
         ],
         "type": "object"
       },
+      "CitationImpactRequest": {
+        "properties": {
+          "citekeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "citekeys"
+        ],
+        "type": "object"
+      },
       "CreateEntryBody": {
         "properties": {
           "alias": {
@@ -2118,6 +2132,38 @@
         "summary": "Edit the shared cell body and refresh its referencing entries",
         "tags": [
           "wiki-cells"
+        ]
+      }
+    },
+    "/api/v1/wiki/citations/impact": {
+      "post": {
+        "operationId": "wiki_citation_impact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CitationImpactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Citing entries and total count"
+          },
+          "400": {
+            "description": "Invalid citation keys"
+          }
+        },
+        "summary": "Find Wiki entries citing any of the supplied keys",
+        "tags": [
+          "wiki-links"
         ]
       }
     },

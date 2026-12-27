@@ -35,6 +35,7 @@ try {
       if(path==='/bib/collections/changes')return reply({});
       if(path==='/bib/health')return reply({article_count:3});
       if(path==='/bib/search/status')return reply({engine:'tantivy',source_revision:1,indexed_revision:1,indexed_documents:3,pending_articles:0,building:false,processed_documents:0,durable:true});
+      if(path==='/bib/maintenance/attachments')return reply({files:[],tags:[],pending:[]});
       if(path==='/bib/articles')return reply({articles,total:3});
       if(path==='/bib/search/cancel')return reply({},202);
       if(path==='/bib/search/semantic/maintenance') {

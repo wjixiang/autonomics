@@ -1,5 +1,7 @@
 //! Bounded, previewable interchange import. Unsupported fields are reported, not silently claimed migrated.
-use bib_types::{Article, ArticleSource, Author, IdKind, Identifier};
+use bib_types::{
+    Article, ArticleSource, Author, FIELD_PROVENANCE_KEY, FieldProvenance, IdKind, Identifier,
+};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -85,6 +87,34 @@ fn item_type(kind: &str) -> String {
         "dataset" | "data" => "Dataset",
         "article" | "journalarticle" | "jour" => "Journal Article",
         _ => kind,
+    }
+    .to_owned()
+}
+// New type labels change the projection, while old unkeyed Zotero exports
+// must still resolve to the IDs derived using the historical type labels.
+fn zotero_item_type(kind: &str) -> String {
+    match kind
+        .to_ascii_lowercase()
+        .replace([' ', '_', '-'], "")
+        .as_str()
+    {
+        "preprint" => "Preprint",
+        "software" | "computerprogram" => "Software",
+        "standard" => "Standard",
+        "statute" => "Statute",
+        "bill" => "Bill",
+        "case" | "legalcase" => "Case",
+        "manuscript" => "Manuscript",
+        "newspaperarticle" => "Newspaper Article",
+        "encyclopediaarticle" => "Encyclopedia Article",
+        "blogpost" => "Blog Post",
+        "presentation" => "Presentation",
+        "map" => "Map",
+        "audiorecording" => "Audio Recording",
+        "videorecording" => "Video Recording",
+        "interview" => "Interview",
+        "artwork" => "Artwork",
+        _ => return item_type(kind),
     }
     .to_owned()
 }
@@ -396,20 +426,203 @@ fn zotero(contents: &str) -> Result<Vec<ImportedRecord>, String> {
         .as_array()
         .or_else(|| value.get("items").and_then(Value::as_array))
         .ok_or("Expected a Zotero JSON array or object with items")?;
-    items.iter().map(|item|item.get("data").unwrap_or(item)).filter(|item|!matches!(item.get("itemType").and_then(Value::as_str),Some("note"|"attachment"|"annotation"))).map(|item|{
-        let item=item.get("data").unwrap_or(item);let string=|key:&str|item.get(key).and_then(Value::as_str).map(str::to_owned);
-        let mut a=Article::new("",string("title").unwrap_or_default());a.source=ArticleSource::Zotero;
-        a.journal=string("publicationTitle").or_else(||string("bookTitle"));a.abstract_text=string("abstractNote");a.volume=string("volume");a.issue=string("issue");a.pages=string("pages");a.issn=string("ISSN");a.language=string("language");
-        a.year=string("date").and_then(|s|s.split(|c:char|!c.is_ascii_digit()).find(|s|s.len()==4).and_then(|s|s.parse().ok()));
-        if let Some(kind)=string("itemType"){a.pub_types.push(item_type(&kind));}
-        identifier(&mut a,IdKind::Doi,string("DOI").as_deref());identifier(&mut a,IdKind::Other,string("ISBN").as_deref());
-        for (key,source) in [("publisher","publisher"),("place","place"),("edition","edition"),("book_title","bookTitle"),("university","university"),("institution","institution"),("report_type","reportType"),("patent_number","patentNumber"),("website_title","websiteTitle"),("access_date","accessDate"),("url","url")] { if let Some(value)=string(source) { a.extra_fields.insert(key.into(),value); } }
-        let mut warnings=Vec::new();
-        if let Some(creators)=item.get("creators").and_then(Value::as_array){for creator in creators {if creator.get("creatorType").and_then(Value::as_str).is_some_and(|t|t!="author"){warnings.push("Non-author contributor roles are not mapped".into());continue;}a.authors.push(Author{last_name:creator.get("lastName").or_else(||creator.get("name")).and_then(Value::as_str).unwrap_or("").into(),fore_name:creator.get("firstName").and_then(Value::as_str).map(str::to_owned),initials:None,affiliation:None,orcid:None,corresponding:false});}}
-        a.keywords=item.get("tags").and_then(Value::as_array).into_iter().flatten().filter_map(|tag|tag.as_str().or_else(||tag.get("tag").and_then(Value::as_str))).map(str::to_owned).collect();
-        warnings.push("Standard import transfers metadata only. Use the Zotero bundle importer for supplied files, notes and collections. Document citation links are not migrated".into());
-        finish(a,warnings)
-    }).collect()
+    let mut records = Vec::new();
+    for raw in items {
+        let item = raw.get("data").unwrap_or(raw);
+        if matches!(
+            item.get("itemType").and_then(Value::as_str),
+            Some("note" | "attachment" | "annotation")
+        ) {
+            continue;
+        }
+        let string = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
+        let mut a = Article::new("", string("title").unwrap_or_default());
+        a.source = ArticleSource::Zotero;
+        a.journal = string("publicationTitle").or_else(|| string("bookTitle"));
+        a.abstract_text = string("abstractNote");
+        a.volume = string("volume");
+        a.issue = string("issue");
+        a.pages = string("pages");
+        a.issn = string("ISSN");
+        a.language = string("language");
+        a.year = string("date").and_then(|s| {
+            s.split(|c: char| !c.is_ascii_digit())
+                .find(|s| s.len() == 4)
+                .and_then(|s| s.parse().ok())
+        });
+        if let Some(kind) = string("itemType") {
+            a.pub_types.push(item_type(&kind));
+        }
+        identifier(&mut a, IdKind::Doi, string("DOI").as_deref());
+        identifier(&mut a, IdKind::Other, string("ISBN").as_deref());
+        for (key, source) in [
+            ("publisher", "publisher"),
+            ("place", "place"),
+            ("edition", "edition"),
+            ("book_title", "bookTitle"),
+            ("university", "university"),
+            ("institution", "institution"),
+            ("report_type", "reportType"),
+            ("patent_number", "patentNumber"),
+            ("website_title", "websiteTitle"),
+            ("access_date", "accessDate"),
+            ("url", "url"),
+        ] {
+            if let Some(value) = string(source) {
+                a.extra_fields.insert(key.into(), value);
+            }
+        }
+        let creators = item.get("creators").and_then(Value::as_array);
+        if let Some(creators) = creators {
+            for creator in creators {
+                if creator
+                    .get("creatorType")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t != "author")
+                {
+                    continue;
+                }
+                a.authors.push(Author {
+                    last_name: creator
+                        .get("lastName")
+                        .or_else(|| creator.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .into(),
+                    fore_name: creator
+                        .get("firstName")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    initials: None,
+                    affiliation: None,
+                    orcid: None,
+                    corresponding: false,
+                });
+            }
+        }
+        a.keywords = item
+            .get("tags")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|tag| {
+                tag.as_str()
+                    .or_else(|| tag.get("tag").and_then(Value::as_str))
+            })
+            .map(str::to_owned)
+            .collect();
+
+        // Preserve idempotency for old unscoped imports: generate their historical
+        // content ID before adding the new fidelity fields. Keyed bundles override it.
+        let mut record=finish(a,vec!["Standard import transfers metadata only. Use the Zotero bundle importer for supplied files, notes and collections. Document citation links are not migrated".into()])?;
+        let a = &mut record.article;
+        if let Some(kind) = string("itemType") {
+            a.pub_types = vec![zotero_item_type(&kind)];
+        }
+        a.extra_fields.insert("zotero.raw".into(), raw.to_string());
+        for key in [
+            "date",
+            "originalDate",
+            "series",
+            "conferenceName",
+            "ISBN",
+            "itemType",
+        ] {
+            if let Some(value) = string(key) {
+                a.extra_fields.insert(format!("zotero.{key}"), value);
+            }
+        }
+        if let Some(key) = raw
+            .get("key")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| string("key"))
+        {
+            a.extra_fields.insert("zotero.key".into(), key);
+        }
+        identifier(a, IdKind::Pmid, string("PMID").as_deref());
+        if let Some(creators) = creators {
+            a.extra_fields.insert(
+                "zotero.creators".into(),
+                serde_json::to_string(creators).map_err(|e| e.to_string())?,
+            );
+            for (author, creator) in a.authors.iter_mut().zip(creators.iter().filter(|creator| {
+                creator
+                    .get("creatorType")
+                    .and_then(Value::as_str)
+                    .is_none_or(|t| t == "author")
+            })) {
+                author.orcid = creator
+                    .get("ORCID")
+                    .or_else(|| creator.get("orcid"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
+        }
+        // Only restore editable fields. IDs, source, raw data and storage paths
+        // must always be derived from this import.
+        if let Some(payload) = item.get("autonomicsV1") {
+            #[derive(serde::Deserialize)]
+            struct Supplement {
+                fields: BTreeMap<String, String>,
+                identifiers: Vec<bib_types::Identifier>,
+                authors: Vec<Author>,
+                pub_types: Vec<String>,
+                year: Option<u16>,
+                month: Option<u8>,
+                essn: Option<String>,
+                journal: Option<String>,
+            }
+            let ext: Supplement =
+                serde_json::from_value(payload.clone()).map_err(|e| e.to_string())?;
+            if ext.month.is_some_and(|m| !(1..=12).contains(&m))
+                || ext.identifiers.iter().any(|i| i.value.trim().is_empty())
+            {
+                return Err("Invalid native Zotero supplement".into());
+            }
+            a.extra_fields.extend(
+                ext.fields
+                    .into_iter()
+                    .filter(|(k, _)| !k.starts_with("zotero.")),
+            );
+            a.authors = ext.authors;
+            a.identifiers = ext.identifiers;
+            a.pub_types = ext.pub_types;
+            a.year = ext.year;
+            a.month = ext.month;
+            a.essn = ext.essn;
+            a.journal = ext.journal;
+        }
+        let updated_at = string("dateModified");
+        let fields = serde_json::to_value(&*a).map_err(|error| error.to_string())?;
+        let mut origins = BTreeMap::new();
+        let source_field = || FieldProvenance {
+            source: "zotero".into(),
+            updated_at: updated_at.clone(),
+            manual: false,
+        };
+        for (name, value) in fields.as_object().into_iter().flatten() {
+            if !value.is_null()
+                && !value.as_array().is_some_and(Vec::is_empty)
+                && !matches!(name.as_str(), "id" | "citekey" | "source" | "extra_fields")
+            {
+                origins.insert(name.clone(), source_field());
+            }
+        }
+        for key in a
+            .extra_fields
+            .keys()
+            .filter(|key| !key.starts_with("zotero."))
+        {
+            origins.insert(format!("extra_fields.{key}"), source_field());
+        }
+        a.extra_fields.insert(
+            FIELD_PROVENANCE_KEY.into(),
+            serde_json::to_string(&origins).map_err(|error| error.to_string())?,
+        );
+        records.push(record);
+    }
+    Ok(records)
 }
 pub(crate) fn parse(format: &str, contents: &str) -> Result<Vec<ImportedRecord>, String> {
     if contents.len() > 8 * 1024 * 1024 {
@@ -451,6 +664,31 @@ mod tests {
         let r=parse("zotero_json",r#"{"items":[{"itemType":"journalArticle","title":"Study","DOI":"10.1/a","tags":[{"tag":"中文"}],"creators":[{"creatorType":"author","lastName":"Li","firstName":"Ming"}]}]}"#).unwrap();
         assert_eq!(r[0].article.keywords, vec!["中文"]);
         assert!(!r[0].warnings.is_empty());
+    }
+    #[test]
+    fn new_zotero_types_keep_historical_unkeyed_ids() {
+        let mut old = Article::new("", "Synthetic tool");
+        old.source = ArticleSource::Zotero;
+        old.pub_types.push("computerProgram".into());
+        let historical = finish(old, Vec::new()).unwrap().article.id;
+        let content = r#"[{"itemType":"computerProgram","title":"Synthetic tool"}]"#;
+        let imported = parse("zotero_json", content).unwrap();
+        assert_eq!(imported[0].article.id, historical);
+        assert_eq!(imported[0].article.pub_types, vec!["Software"]);
+    }
+
+    #[test]
+    fn zotero_roles_and_raw_values_survive_projection() {
+        let raw = serde_json::json!({"title":"译著","date":"2020-02-03/2021","unknown":{"x":1},"creators":[{"name":"研究所","creatorType":"author"},{"name":"李","creatorType":"translator"}]});
+        let records = parse("zotero_json", &serde_json::json!([raw]).to_string()).unwrap();
+        let article = &records[0].article;
+        assert_eq!(article.authors.len(), 1);
+        assert_eq!(article.year, Some(2020));
+        assert_eq!(
+            serde_json::from_str::<Value>(&article.extra_fields["zotero.raw"]).unwrap(),
+            raw
+        );
+        assert!(article.extra_fields["zotero.creators"].contains("translator"));
     }
     #[test]
     fn reject_malformed_and_macros() {

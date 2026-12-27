@@ -10,12 +10,34 @@ import {createHash} from 'node:crypto';
 const origin='http://127.0.0.1:1448';
 const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1448','--strictPort'],{stdio:['ignore','pipe','pipe']});
 let output='';server.stdout.on('data',value=>output+=value);server.stderr.on('data',value=>output+=value);
-const folder=await mkdtemp(join(tmpdir(),'zotero-bundle-'));const file='PDF original fixture';
+// A real PDF with an offset crop box and a rotated first page.
+const objects=[
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /CropBox [10 20 210 220] /Rotate 90 /Resources << >> /Contents 5 0 R >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /CropBox [10 20 210 220] /Resources << >> /Contents 5 0 R >>',
+  '<< /Length 0 >>\nstream\nendstream',
+];
+let pdf='%PDF-1.4\n';
+const offsets=[];
+for (const object of objects) {
+  offsets.push(pdf.length);
+  pdf+=`${offsets.length} 0 obj\n${object}\nendobj\n`;
+}
+const xref=pdf.length;
+pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`;
+for(const entry of offsets) pdf+=`${String(entry).padStart(10,'0')} 00000 n \n`;
+pdf+=`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+const folder=await mkdtemp(join(tmpdir(),'zotero-bundle-'));const file=pdf;
 await mkdir(join(folder,'files','PAPER'),{recursive:true});await writeFile(join(folder,'files','PAPER','paper.pdf'),file);
-const contents=JSON.stringify({items:[{key:'PAPER',itemType:'journalArticle',title:'Sample',collections:['C'],notes:[{key:'N',note:'<p>Hello &amp; science</p><script>bad()</script>'}],attachments:[{key:'A',path:'files/PAPER/paper.pdf',title:'Paper PDF'}]}],collections:{C:{name:'Research'}}});
+const contents=JSON.stringify({items:[{key:'PAPER',itemType:'journalArticle',title:'Sample',collections:['C'],notes:[{key:'N',note:'<p>Hello &amp; science</p><script>bad()</script>'}],attachments:[{key:'A',path:'files/PAPER/paper.pdf',title:'Paper PDF'}]},
+  {key:'H',itemType:'annotation',parentItem:'A',annotationType:'highlight',annotationText:'Cross-page excerpt',
+    annotationComment:'User comment',annotationColor:'#ff9900',
+    annotationPosition:JSON.stringify({pageIndex:0,rects:[[10,20,110,120]],nextPageRects:[[10,20,30,40]]})},
+],collections:{C:{name:'Research'}}});
 let browser;
 try {
-  for(let n=0;!output.includes(origin);n++){if(server.exitCode!==null||n>100)throw new Error(output);await new Promise(resolve=>setTimeout(resolve,50));}
+  for(let n=0;!output.includes(origin);n++){if(server.exitCode!==null||n>1200)throw new Error(output);await new Promise(resolve=>setTimeout(resolve,50));}
   browser=await chromium.launch({executablePath:process.env.PDF_TEST_CHROMIUM||['/usr/bin/chromium','/opt/google/chrome/chrome'].find(existsSync),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width:1200,height:900}});const errors=[],notes=[],collections=[],attachments=[];let imported=false,uploads=0;
   page.on('pageerror',error=>errors.push(error.message));
@@ -25,7 +47,7 @@ try {
     window.fetch = async (url, options) => {
       if (options?.body instanceof FormData && String(url).endsWith('/attachments')) {
         const file = options.body.get('file');
-        window.uploadedFiles.push({ content: await file.text(), title: options.body.get('title'), preferred: options.body.get('preferred') });
+        window.uploadedFiles.push({ content: await file.text(), title: options.body.get('title'), preferred: options.body.get('preferred'), key: options.body.get('migration_key') });
       }
       return original(url, options);
     };
@@ -34,15 +56,54 @@ try {
   await page.route('**/api/v1/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname.replace('/api/v1','');
     const body=req.headers()['content-type']?.includes('application/json')?req.postDataJSON():null;
+    if(path==='/bib/import/zotero-rollback'){
+      if(req.method()==='GET')return route.fulfill({json:{generation:1,revision:50,writes:12}});
+      assert.deepEqual(body,{generation:1,revision:50});
+      return route.fulfill({json:{cleanup_pending:false}});
+    }
+    if(path==='/bib/import/zotero-notes/n/view'){
+      if(req.method()==='PUT'){
+        assert.equal(body.expected_revision,'note-version-1');
+        assert.equal(body.plain.trim(),'Edited rich note');
+        return route.fulfill({json:{html:body.html,plain:body.plain,revision:'note-version-2'}});
+      }
+      return route.fulfill({json:{html:'<p>Hello <em>rich note</em> <a href="zotero://select/library/items/N">Source note</a></p><script>bad()</script>', revision:'note-version-1'}});
+    }
+    if(path==='/bib/import/zotero-notes/n')return route.fulfill({json:{itemType:'note',note:'<p>Hello <em>rich note</em> <a href="zotero://select/library/items/N">Source note</a></p><script>bad()</script>'}});
+    if(path==='/bib/import/zotero-reference')return route.fulfill({json:{kind:'note',id:'n'}});
+    if(path==='/bib/import/zotero-notes'){
+      if(req.method()==='GET')return route.fulfill({json:{notes:[{key:'n',title:'Hello & science',plain:'Hello & science'}],next_after:null}});
+      assert.equal(body.article_id,'a');
+      assert.match(body.original.note,/<[^>]+>/);
+      const created=!notes.some(note=>note.id==='n');
+      if(created)notes.push({id:'n',content:body.plain});
+      return route.fulfill({json:{key:'n',created}});
+    }
+    if(path==='/bib/import/zotero-source')return route.fulfill({json:{stored:true}});
+    if(path==='/bib/import/zotero-migration'){
+      return route.fulfill({json:{generation:1,sequence:(body.sequence??-1)+1}});
+    }
+    const operation={id:'batch-one',label:'Sample source',created_at:'2026-01-01T00:00:00Z',article_ids:['a']};
+    if(path==='/bib/undo/import_batch')return route.fulfill({json:{operations:[operation]}});
+    if(path==='/bib/undo/import_batch/batch-one'){
+      if(req.method()==='GET')return route.fulfill({json:{operation,revision:'verified',citation_keys:[]}});
+      assert.deepEqual(body,{revision:'verified'});
+      return route.fulfill({json:{operation}});
+    }
     if(path==='/bib/import/preview')return route.fulfill({json:{records:[{index:0,article:{id:'a',title:'Sample'},duplicate_id:imported?'a':null,warnings:['Non-author contributor roles are not mapped']}]}});
     if(path==='/bib/import/commit'){const imported_ids=imported?[]:['a'];imported=true;return route.fulfill({json:{imported_ids,skipped_ids:[]}});}
     if(path==='/bib/collections'&&req.method()==='GET')return route.fulfill({json:{collections}});
     if(path==='/bib/collections'&&req.method()==='POST'){const collection={...body,id:'c'};collections.push(collection);return route.fulfill({json:{collection}});}
     if(path==='/bib/articles/a')return route.fulfill({json:{article:{id:'a',title:'Sample'},annotations:notes,attachments,fulltext:null}});
+    if (/^\/bib\/articles\/a\/attachments\/zt-[a-f0-9]+\/annotations$/.test(path)) {
+      const annotation={...body,id:'page-'+body.page};
+      notes.push(annotation);
+      return route.fulfill({json:{annotation}});
+    }
     if(path==='/bib/articles/a/annotations'){const annotation={...body,id:'n',tags:[]};notes.push(annotation);return route.fulfill({json:{annotation}});}
     if(path==='/bib/annotations/n'){notes[0].tags=body.tags;return route.fulfill({json:{annotation:notes[0]}});}
     if(path==='/bib/articles/a/attachments'){
-      uploads++;attachments.push({key:'attachment',storage_hash:createHash('sha256').update(file).digest('hex')});return route.fulfill({json:{attachment:attachments[0]}});
+      uploads++;attachments.push({key:(await page.evaluate(()=>window.uploadedFiles.at(-1).key)),storage_hash:createHash('sha256').update(file).digest('hex')});return route.fulfill({json:{attachment:attachments[0]}});
     }
     if(path==='/bib/collections/c/articles')return route.fulfill({json:{ok:true}});
     return route.fulfill({status:404,json:{error:`Unexpected ${path}`}});
@@ -61,10 +122,33 @@ try {
   await dialog.getByRole('button',{name:'Import metadata, notes and files',exact:true}).click();
   await dialog.getByRole('status').filter({hasText:'Imported 1 records, 1 collections, 1 notes and 1 files.'}).waitFor();
   await dialog.getByRole('status').getByText('Sample: Non-author contributor roles are not mapped',{exact:true}).waitFor();
-  assert.equal(notes[0].content,'Hello & science');assert.deepEqual(await page.evaluate(() => window.uploadedFiles), [{content:file,title:'Paper PDF',preferred:'true'}]);assert.equal(uploads,1);assert.equal(collections.length,1);
+  assert.equal(notes[0].content,'Hello & science');assert.deepEqual(await page.evaluate(() => window.uploadedFiles.map(({key,...file})=>file)), [{content:file,title:'Paper PDF',preferred:'true'}]);assert.equal(uploads,1);assert.equal(collections.length,1);
   await dialog.getByRole('button',{name:'Preview migration',exact:true}).click();
   await dialog.getByRole('button',{name:'Import metadata, notes and files',exact:true}).click();
   await dialog.getByRole('status').filter({hasText:'Imported 0 records, 0 collections, 0 notes and 0 files.'}).waitFor();
-  assert.equal(notes.length,1);assert.equal(uploads,1);assert.deepEqual(errors,[]);
-  console.log('PASS Zotero bundle GUI: file/directory selection, preview, metadata + collection + plain notes + original attachment upload, retry without duplicates');
+  assert.equal(notes.length,3);
+  assert.deepEqual(notes.slice(1).map(note=>note.page),[1,2]);
+  assert.deepEqual(notes[1].rects,[{left:0,top:0,width:0.5,height:0.5,space:'pdf'}]);
+  assert.deepEqual(notes[2].rects,[{left:0,top:0,width:0.1,height:0.1,space:'pdf'}]);
+  assert.equal(notes[1].comment,'User comment');
+  assert.equal(notes[1].content,'Cross-page excerpt');
+  await dialog.getByRole('button',{name:'Recent Zotero import batches',exact:true}).click();
+  await dialog.getByRole('button',{name:'Preview undo',exact:true}).click();
+  await dialog.getByRole('button',{name:'Confirm undo',exact:true}).click();
+  await dialog.getByText('Undo completed.',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'Browse imported notes',exact:true}).click();
+  await dialog.getByText('Hello & science',{exact:true}).first().click();
+  await dialog.getByRole('button',{name:'Read note',exact:true}).click();
+  await dialog.locator('em').getByText('rich note',{exact:true}).waitFor();
+  assert.equal(await dialog.locator('script').count(),0);
+  await dialog.getByRole('button',{name:'Source note (N)',exact:true}).click();
+  await dialog.getByRole('button',{name:'Edit note',exact:true}).click();
+  await dialog.getByLabel('Note HTML',{exact:true}).fill('<p>Edited <em>rich note</em></p>');
+  await dialog.getByRole('button',{name:'Save note',exact:true}).click();
+  await dialog.getByText('Edited rich note',{exact:true}).first().waitFor();
+  await dialog.getByRole('button',{name:'Preview migration rollback',exact:true}).click();
+  await dialog.getByRole('button',{name:'Undo this migration',exact:true}).click();
+  await dialog.getByText('Undo completed.',{exact:true}).waitFor();
+  assert.equal(uploads,1);assert.deepEqual(errors,[]);
+  console.log('PASS Zotero bundle GUI: file/directory selection, preview, metadata + collection + rich note preservation + rotated PDF cross-page annotation, original bytes and retry without duplicates');
 } finally {await browser?.close();server.kill();if(server.exitCode===null)await once(server,'exit');await rm(folder,{recursive:true,force:true});}

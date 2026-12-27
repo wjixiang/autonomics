@@ -203,6 +203,16 @@ impl Article {
 // Author
 // ---------------------------------------------------------------------------
 
+/// Protected extension containing the source and last change of normalized fields.
+pub const FIELD_PROVENANCE_KEY: &str = "zotero.field_provenance";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldProvenance {
+    pub source: String,
+    pub updated_at: Option<String>,
+    pub manual: bool,
+}
+
 /// A single author / contributor on an article.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct Author {
@@ -359,15 +369,23 @@ pub enum ArticleSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AnnotationKind {
+    Underline,
+    Area,
+
     /// A highlighted excerpt from the text.
     Highlight,
     /// A comment or critique.
     Comment,
+    #[serde(other)]
+    Unknown,
 }
 
 impl AnnotationKind {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Underline => "underline",
+            Self::Area => "area",
+            Self::Unknown => "unknown",
             Self::Highlight => "highlight",
             Self::Comment => "comment",
         }
@@ -378,7 +396,10 @@ impl AnnotationKind {
             "comment" => Self::Comment,
             // Legacy spellings ("note" among them) read back as the only
             // kind that can carry quoted text; migrate() rewrites the rows.
-            _ => Self::Highlight,
+            "note" | "highlight" => Self::Highlight,
+            "underline" => Self::Underline,
+            "area" => Self::Area,
+            _ => Self::Unknown,
         }
     }
 }

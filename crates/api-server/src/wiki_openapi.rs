@@ -306,6 +306,7 @@ pub(crate) struct DetachResponse {
         crate::wiki::graph,
         crate::wiki::links,
         crate::wiki::mentions,
+        crate::wiki::citation_impact,
         crate::wiki::list_attachments,
         crate::wiki::upload_attachment,
         crate::wiki::download_attachment,
@@ -374,6 +375,49 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeSet;
     use syn::visit::Visit;
+
+    #[tokio::test]
+    async fn citation_impact_returns_distinct_wiki_entries() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Request, StatusCode};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+        use wiki::storage::turso_wiki_storage::TursoWikiStorage;
+        let store = TursoWikiStorage::open_in_memory().await.unwrap();
+        let handle = Arc::new(wiki::service::start(Arc::new(store)));
+        let id = uuid::Uuid::new_v4().to_string();
+        handle
+            .create_entry(wiki::storage::types::KnowledgeEntryData {
+                id: id.clone(),
+                title: "Review".into(),
+                alias: vec![],
+                tags: vec![],
+                content: "Cited findings [@smith2020; @curie2024].".into(),
+                ctime: 1,
+                mtime: 1,
+            })
+            .await
+            .unwrap();
+        let reply = crate::wiki::router(handle)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/citations/impact")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"citekeys":["smith2020","curie2024","missing"]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let result: serde_json::Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 1 << 20).await.unwrap()).unwrap();
+        assert_eq!(result["total"], 1);
+        assert_eq!(result["entries"][0]["id"], id);
+        assert_eq!(result["entries"][0]["title"], "Review");
+    }
 
     #[tokio::test]
     async fn demo_attachment_source_roundtrip_and_inert_download() {

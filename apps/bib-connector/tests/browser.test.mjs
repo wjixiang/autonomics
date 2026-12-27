@@ -97,7 +97,7 @@ test('popup preview, credentials, save with PDF attachment and offline retry', a
       const store = data => ({ get: async keys => Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map(key => [key, data[key]])), set: async value => Object.assign(data, value), remove: async key => delete data[key], setAccessLevel: async () => {} });
       window.chrome = {
         storage: { local: store(window.localData), session: store(window.sessionData) },
-        permissions: { request: async request => { window.permissions.push(request); return true; } },
+        permissions: { request: async request => { window.permissions.push(request); return window.permissions.length > 1; } },
         runtime: { sendMessage: async () => ({ translator: 'PubMed', capture: { title: 'Captured paper', authors: ['Ada'], doi: '10.1000/example', keywords: [], source_url: 'https://pubmed.ncbi.nlm.nih.gov/1/', pdf_url: 'https://pubmed.ncbi.nlm.nih.gov/1.pdf' } }) },
       };
     });
@@ -109,7 +109,9 @@ test('popup preview, credentials, save with PDF attachment and offline retry', a
       const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization,Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' };
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       if (req.url().endsWith('/collections')) return route.fulfill({ headers, json: { collections: [{ id: 'c1', name: 'Research' }] } });
-      if (req.url().endsWith('/articles/manual')) return route.fulfill({ headers, status: fail ? 503 : 201, json: fail ? { error: 'Try later' } : { article: { id: 'saved' } } });
+      if(req.url().endsWith('/import/preview'))return route.fulfill({headers,json:{records:[{index:0,article:{title:'Paper'}}]}});
+      if(req.url().endsWith('/import/commit'))return route.fulfill({headers,json:{imported_ids:['a'],skipped_ids:[]}});
+      if (req.url().endsWith('/inbox')) return route.fulfill({ headers, status: fail ? 503 : 201, json: fail ? { error: 'Try later' } : { article: { id: 'saved' } } });
       return route.fulfill({ headers, json: { ok: true } });
     });
     await page.route('https://pubmed.ncbi.nlm.nih.gov/1.pdf', route => route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4 fake' }));
@@ -117,21 +119,38 @@ test('popup preview, credentials, save with PDF attachment and offline retry', a
     await page.waitForFunction(() => document.getElementById('title').value === 'Captured paper');
     await page.locator('#token').fill('private-token');
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await page.getByRole('status').filter({hasText:'not granted'}).waitFor();
+    assert.equal(requests.length,0);
+    await page.getByRole('button',{name:'Connect',exact:true}).click();
     await page.getByRole('status').filter({ hasText: 'Connected' }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.permissions[0].origins.slice(0, 1)), ['http://127.0.0.1:8765/*']);
     assert.equal((await page.evaluate(() => window.sessionData)).token, 'private-token');
     await page.locator('#collection').selectOption('c1');
+    await page.locator('#pair').click();
+    await page.getByRole('status').filter({hasText:'Paired'}).waitFor();
+    assert.equal((await page.evaluate(()=>window.localData)).target.collection,'c1');
     await page.getByRole('button', { name: 'Save metadata', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Saved to your library' }).waitFor();
-    const saved = requests.find(req => req.url.endsWith('/articles/manual') && req.method === 'POST');
-    assert.equal(saved.body.title, 'Captured paper'); assert.equal(saved.auth, 'Bearer private-token');
-    assert.ok(requests.some(req => req.url.endsWith('/collections/c1/articles')));
+    const saved = requests.find(req => req.url.endsWith('/inbox') && req.method === 'POST');
+    assert.equal(saved.body.article.title, 'Captured paper'); assert.equal(saved.auth, 'Bearer private-token');
+    assert.equal(saved.body.collection,"c1");
     const upload = requests.find(req => req.url.includes('/articles/saved/attachments'));
     assert.ok(upload, 'attachment upload happened'); assert.match(upload.type, /multipart\/form-data/);
     assert.deepEqual((await page.evaluate(() => window.localData)).outbox, []);
     fail = true; await page.getByRole('button', { name: 'Save metadata', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Try later' }).waitFor();
     assert.equal((await page.evaluate(() => window.localData)).outbox.length, 1);
+    fail=false;
+    await page.getByRole('button',{name:'Retry'}).click();
+    await page.getByRole('status').filter({hasText:'Saved to your library'}).waitFor();
+    assert.equal((await page.evaluate(()=>window.localData)).outbox.length,0);
+    assert.deepEqual(requests.filter(r=>r.method==='POST'&&r.url.endsWith('/inbox')).map(r=>r.body.key),Array(3).fill(saved.body.key));
+    for(const extension of ['ris','bib']){
+      await page.locator('#references').setInputFiles({name:'fixture.'+extension,mimeType:'text/plain',buffer:Buffer.from('fixture')});
+      await page.getByRole('button',{name:'Import selected'}).click();
+      await page.getByRole('status').filter({hasText:'Imported 1'}).waitFor();
+    }
+    assert.deepEqual(requests.filter(r=>r.method==='POST'&&r.url.endsWith('/import/commit')).map(r=>r.body.format),['ris','bibtex']);
   } finally { await browser.close(); server.close(); }
 });
 

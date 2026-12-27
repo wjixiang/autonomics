@@ -99,12 +99,17 @@ pub struct ExternalResourceCredentials {
 /// (`Arc`-backed).
 #[derive(Clone)]
 pub struct BibShared {
+    pub(crate) replica_root: std::path::PathBuf,
     /// RSS/Atom feed subscriptions: feeds, inbox items and scheduler state.
     pub rss: crate::rss::RssStore,
     rss_scheduler: Arc<tokio::sync::OnceCell<crate::rss::RssScheduler>>,
     pub discovery_acquisitions: crate::discovery_acquisition::DiscoveryAcquisitions,
     pub discovery_sessions: crate::discovery_sessions::DiscoverySessions,
     pub search_cancellations: Arc<crate::search_cancellation::SearchCancellationRegistry>,
+    /// Order migration generation changes with their HTTP object writes.
+    pub migration_requests: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) snapshot_schedule: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) snapshot_scheduler: Arc<std::sync::atomic::AtomicBool>,
     /// Storage handle for the bibliography library (articles, collections,
     /// fulltexts, annotations, …).
     pub bib: Arc<BibBase>,
@@ -254,7 +259,11 @@ impl BibShared {
             discovery_acquisitions: Default::default(),
             discovery_sessions: Default::default(),
             search_cancellations: Default::default(),
+            migration_requests: Default::default(),
+            snapshot_schedule: Default::default(),
+            snapshot_scheduler: Default::default(),
             bib,
+            replica_root: path.as_ref().to_owned(),
             file_storage: files,
             gateway,
             eutils,
@@ -313,7 +322,11 @@ impl BibShared {
             discovery_acquisitions: Default::default(),
             discovery_sessions: Default::default(),
             search_cancellations: Default::default(),
+            migration_requests: Default::default(),
+            snapshot_schedule: Default::default(),
+            snapshot_scheduler: Default::default(),
             bib,
+            replica_root: Default::default(),
             file_storage: None,
             gateway,
             eutils,

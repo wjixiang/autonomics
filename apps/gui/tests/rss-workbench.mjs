@@ -19,6 +19,7 @@ try {
     if (path === '/state') return r.fulfill({ json: { last_seq: 0, agents: [], contexts: {}, display_settings: {} } });
     if (path === '/bib/rss/items/one' && r.request().method() === 'POST') item.imported_article_id = 'paper';
     const data = {
+      '/acp/workspaces': [], '/acp/sessions': [], '/acp/presets': [],
       '/acp/usage': { providers: {}, preferences: { status_bar_mode: 'off', pinned_providers: [], enabled_providers: {} } },
       '/bib/rss/feeds': { feeds: [feed] }, '/bib/rss/items': { items: [item], next: null },
       '/bib/rss/status': { scheduler: { running: true, active_checks: 0, last_error: null } },

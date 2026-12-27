@@ -1,7 +1,7 @@
 # Wiki API Endpoint Index
 
 Generated from `autonomics-wiki` OpenAPI contract (`/api/v1/wiki/*`).
-Scope: 31 paths, 41 operations, 70 schemas.
+Scope: 32 paths, 42 operations, 71 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -62,6 +62,7 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 
 | Method | Path | Summary | Request Body |
 | --- | --- | --- | --- |
+| POST | `/api/v1/wiki/citations/impact` | Find Wiki entries citing any of the supplied keys | application/json → CitationImpactRequest |
 | GET | `/api/v1/wiki/entries/{id}/links` | Outgoing and incoming wiki links | — |
 | GET | `/api/v1/wiki/entries/{id}/mentions` | Entries naming this one without a link | — |
 | GET | `/api/v1/wiki/graph` | Page through entries and their outgoing edges | — |
