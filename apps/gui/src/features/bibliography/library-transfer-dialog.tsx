@@ -22,7 +22,7 @@ export function LibraryTransferDialog({ mode, articleIds = [], collectionId, onC
   const [output, setOutput] = useState("");
   const formatItems: Record<string, string> = {
     ...(mode === "export"
-      ? { apa: t("libraryTransfer.formatApa"), vancouver: t("libraryTransfer.formatVancouver"), authorDate: t("libraryTransfer.formatAuthorDate"), gb7714: t("libraryTransfer.formatGb7714") }
+      ? { apa: t("libraryTransfer.formatApa"), vancouver: t("libraryTransfer.formatVancouver"), gb7714: t("libraryTransfer.formatGb7714") }
       : {}),
     bibtex: "BibTeX",
     ris: "RIS",
@@ -37,7 +37,7 @@ export function LibraryTransferDialog({ mode, articleIds = [], collectionId, onC
     let active = true;
     setBusy(true); setOutput(""); setCitation(""); setError("");
     void (async () => {
-      const styled = format === "apa" || format === "vancouver" || format === "gb7714" || format === "authorDate";
+      const styled = format === "apa" || format === "vancouver" || format === "gb7714";
       const response = await gatewayRequest("POST", "/bib/citations/render", { article_ids: articleIds, format: styled ? "csl_json" : format });
       if (!active) return;
       if (styled) {
@@ -82,7 +82,7 @@ export function LibraryTransferDialog({ mode, articleIds = [], collectionId, onC
         <Select items={formatItems} value={format} onValueChange={next => { setFormat(next as typeof format); invalidate(); }}>
           <SelectTrigger aria-label={t("libraryTransfer.formatAria")} disabled={busy}><SelectValue /></SelectTrigger>
           <SelectContent>
-            {mode === "export" && <><SelectItem value="apa">{t("libraryTransfer.formatApa")}</SelectItem><SelectItem value="vancouver">{t("libraryTransfer.formatVancouver")}</SelectItem><SelectItem value="authorDate">{t("libraryTransfer.formatAuthorDate")}</SelectItem><SelectItem value="gb7714">{t("libraryTransfer.formatGb7714")}</SelectItem></>}
+            {mode === "export" && <><SelectItem value="apa">{t("libraryTransfer.formatApa")}</SelectItem><SelectItem value="vancouver">{t("libraryTransfer.formatVancouver")}</SelectItem><SelectItem value="gb7714">{t("libraryTransfer.formatGb7714")}</SelectItem></>}
             <SelectItem value="bibtex">BibTeX</SelectItem><SelectItem value="ris">RIS</SelectItem>
             {mode === "import" ? <SelectItem value="zotero_json">{t("libraryTransfer.formatZoteroJson")}</SelectItem> : <><SelectItem value="csl_json">CSL-JSON</SelectItem><SelectItem value="markdown">Markdown</SelectItem></>}
           </SelectContent>

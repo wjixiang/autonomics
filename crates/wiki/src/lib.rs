@@ -6,7 +6,6 @@ pub mod error;
 pub mod markdown;
 pub mod quiz;
 pub mod search;
-pub mod semantic;
 pub mod service;
 pub mod storage;
 pub mod tools;

@@ -9,4 +9,3 @@ pnpm-lock.yaml
 
 # Raster exports of public/icons/autonomics.svg
 /public/icons/*.png
-/public/assets/replica/

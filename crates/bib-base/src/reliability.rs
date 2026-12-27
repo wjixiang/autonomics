@@ -59,107 +59,6 @@ pub(crate) async fn ensure_identifiers_available(
     Ok(())
 }
 
-pub(crate) fn record_zotero_manual_fields(
-    current: &Article,
-    article: &mut Article,
-    updated_at: &str,
-) -> Result<()> {
-    use bib_types::{FIELD_PROVENANCE_KEY, FieldProvenance};
-    if !current.extra_fields.contains_key("zotero.raw") {
-        return Ok(());
-    }
-    let old = serde_json::to_value(current)?;
-    let edited = serde_json::to_value(&*article)?;
-    let mut origins = current
-        .extra_fields
-        .get(FIELD_PROVENANCE_KEY)
-        .map(|value| {
-            serde_json::from_str::<std::collections::BTreeMap<String, FieldProvenance>>(value)
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let manual = || FieldProvenance {
-        source: "manual".into(),
-        updated_at: Some(updated_at.to_owned()),
-        manual: true,
-    };
-    for (name, value) in edited.as_object().into_iter().flatten() {
-        if !matches!(name.as_str(), "id" | "citekey" | "source" | "extra_fields")
-            && old.get(name) != Some(value)
-        {
-            origins.insert(name.clone(), manual());
-        }
-    }
-    for key in current
-        .extra_fields
-        .keys()
-        .chain(article.extra_fields.keys())
-        .filter(|key| !key.starts_with("zotero."))
-    {
-        if current.extra_fields.get(key) != article.extra_fields.get(key) {
-            origins.insert(format!("extra_fields.{key}"), manual());
-        }
-    }
-    article.extra_fields.insert(
-        FIELD_PROVENANCE_KEY.into(),
-        serde_json::to_string(&origins)?,
-    );
-    Ok(())
-}
-
-// Unattended refreshes may add new metadata, but cannot replace explicit
-// edits or erase source extensions omitted by older clients.
-pub(crate) async fn refresh_metadata<'a>(
-    conn: &Connection,
-    incoming: &'a Article,
-) -> Result<std::borrow::Cow<'a, Article>> {
-    use bib_types::{FIELD_PROVENANCE_KEY, FieldProvenance};
-    use std::borrow::Cow;
-    let mut rows = conn
-        .query(
-            "SELECT data FROM articleExtraFields WHERE articleID=?1",
-            turso::params![incoming.id.as_str()],
-        )
-        .await?;
-    let Some(row) = rows.next().await? else {
-        return Ok(Cow::Borrowed(incoming));
-    };
-    let extra: std::collections::BTreeMap<String, String> =
-        serde_json::from_str(&row.get::<String>(0)?)?;
-    drop(rows);
-    let mut merged = incoming.clone();
-    for (key, value) in &extra {
-        if key.starts_with("zotero.") || !merged.extra_fields.contains_key(key) {
-            merged.extra_fields.insert(key.clone(), value.clone());
-        }
-    }
-    if let Some(origins) = extra.get(FIELD_PROVENANCE_KEY) {
-        let origins: std::collections::BTreeMap<String, FieldProvenance> =
-            serde_json::from_str(origins)?;
-        let old = BibCore::get_article_on(conn, &incoming.id)
-            .await?
-            .ok_or_else(|| Error::NotFound(incoming.id.clone()))?;
-        let previous = serde_json::to_value(&old)?;
-        let update = serde_json::to_value(&merged)?;
-        for (name, field) in origins {
-            if !field.manual {
-                continue;
-            }
-            let changed = if let Some(key) = name.strip_prefix("extra_fields.") {
-                old.extra_fields.get(key) != merged.extra_fields.get(key)
-            } else {
-                previous.get(&name) != update.get(&name)
-            };
-            if changed {
-                return Err(Error::MetadataConflict(format!(
-                    "Refresh conflicts with manual field {name}"
-                )));
-            }
-        }
-    }
-    Ok(Cow::Owned(merged))
-}
-
 impl BibCore {
     pub(crate) async fn create_manual_article_checked(
         &self,
@@ -174,7 +73,7 @@ impl BibCore {
             ensure_identifiers_available(&tx, &article).await?;
             Self::upsert_article_in_tx(&tx, &article).await?;
             crate::zotero_model::ensure_article_item(&tx, &article.id).await?;
-            crate::zotero_model::write_article_item(&tx, &article).await?;
+            crate::zotero_model::sync_article_item(&tx, &article.id).await?;
             sync_search_index(&tx, &article.id).await?;
             Self::get_article_on(&tx, &article.id)
                 .await?
@@ -220,39 +119,11 @@ impl BibCore {
                 return Err(Error::Unknown("title cannot be empty".into()));
             }
             ensure_identifiers_available(&tx, &article).await?;
-            // Source fields are immutable. An older client may omit fields
-            // it does not know about even when it sends other extension data.
-            let omitted = article.extra_fields.is_empty();
-            let clearable = [
-                "publisher",
-                "place",
-                "edition",
-                "book_title",
-                "university",
-                "institution",
-                "report_type",
-                "patent_number",
-                "website_title",
-                "access_date",
-                "url",
-            ];
-            for (key, value) in &current.extra_fields {
-                if key.starts_with("zotero.") {
-                    article.extra_fields.insert(key.clone(), value.clone());
-                } else if omitted || !clearable.contains(&key.as_str()) {
-                    article
-                        .extra_fields
-                        .entry(key.clone())
-                        .or_insert_with(|| value.clone());
-                }
-            }
             article.created_at = current.created_at;
-            let now = chrono::Utc::now();
-            record_zotero_manual_fields(&current, &mut article, &now.to_rfc3339())?;
-            article.updated_at = Some(now);
+            article.updated_at = Some(chrono::Utc::now());
             Self::upsert_article_in_tx(&tx, &article).await?;
             crate::zotero_model::ensure_article_item(&tx, &article.id).await?;
-            crate::zotero_model::write_article_item(&tx, &article).await?;
+            crate::zotero_model::sync_article_item(&tx, &article.id).await?;
             sync_search_index(&tx, &article.id).await?;
             // Return canonical storage order (identifiers are keyed by kind).
             Self::get_article_on(&tx, &article.id)

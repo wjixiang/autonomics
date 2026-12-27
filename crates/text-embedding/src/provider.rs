@@ -35,12 +35,6 @@ pub trait TextEmbedder: Send + Sync {
     /// key on it to detect mixing.
     fn signature(&self) -> String;
 
-    /// Count final input tokens, including model-specific suffixes. The default
-    /// is a conservative bound for byte-level BPE with one end token.
-    fn input_tokens(&self, text: &str) -> Result<usize> {
-        Ok(text.len() + 1)
-    }
-
     /// Embed one text and return its vector stamped with the model
     /// signature.
     ///

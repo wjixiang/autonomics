@@ -18,20 +18,7 @@ const coarsen = node => {
 };
 structure.content.slice(0, 4).forEach(coarsen);
 let annotations = [];
-const server = await createServer({
-  configFile: false,
-  cacheDir: 'node_modules/.vite-reading-selection',
-  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
-  optimizeDeps: {
-    noDiscovery: true,
-    include: [
-      'pdfjs-dist', 'sonner', 'cn', 'i18next', 'katex', 'lucide-react', 'marked',
-      'react', 'react-dom', 'react-dom/client', 'react-i18next', 'react/jsx-dev-runtime',
-      '@base-ui/react/button', '@base-ui/react/dialog', '@base-ui/react/popover', '@base-ui/react/preview-card',
-    ],
-  },
-  server: { host: '127.0.0.1', port: 1426, strictPort: true },
-});
+const server = await createServer({ configFile: false, resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } }, optimizeDeps: { entries: [] }, server: { host: '127.0.0.1', port: 1426, strictPort: true } });
 await server.listen();
 let browser;
 try {
@@ -41,11 +28,7 @@ try {
   await page.route('http://127.0.0.1:1426/', route => route.fulfill({ contentType: 'text/html', body: '<html><style>*{box-sizing:border-box}</style><body></body></html>' }));
   await page.route('**/api/v1/**', route => {
     const request = route.request();
-    if (request.url().endsWith('/articles/reading-selection')) return route.fulfill({json:{
-      attachments:[{key:'old',storage_hash:'old-hash'},{key:'current',storage_hash:'current-hash'}],
-      annotations:[{id:'old-1',attachment_key:'old',kind:'highlight',page:9,content:'old quote',comment:'retain me',tags:['review'],color:'#ffff00'}]
-    }});
-    if (request.url().includes('/raw')) return route.fulfill({ contentType: 'application/pdf', body: pdf });
+    if (request.url().endsWith('/fulltext/raw')) return route.fulfill({ contentType: 'application/pdf', body: pdf });
     if (request.url().endsWith('/fulltext/structured')) return route.fulfill({ json: { structure } });
     if (request.method() === 'POST') {
       const annotation = { ...request.postDataJSON(), id: String(annotations.length) };
@@ -54,14 +37,14 @@ try {
     return route.fulfill({ json: { annotations } });
   });
   await page.goto('http://127.0.0.1:1426/');
-  const open = async (edition=false) => {
-    const restoresReadingMode = await page.evaluate(async edition => {
+  const open = async () => {
+    const restoresReadingMode = await page.evaluate(async () => {
       localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
       const restores = JSON.parse(localStorage.getItem('autonomics.pdf.readingLocation.reading-selection') ?? 'null')?.enabled;
       const { openPdfReader } = await import('/src/features/reader/pdf-reader.ts');
-      window.reader = await openPdfReader({ articleId: 'reading-selection', title: 'Precise partial highlights',...(edition ? {attachmentKey:'current',expectedHash:'current-hash'} : {}) });
-      return edition ? false : restores;
-    },edition);
+      window.reader = await openPdfReader({ articleId: 'reading-selection', title: 'Precise partial highlights' });
+      return restores;
+    });
     if (!restoresReadingMode) await page.locator('[data-action=reading-mode]').click();
     await page.waitForSelector('.reader-reflow-article');
     await page.waitForFunction(() => !document.querySelector('[data-action=reading-mode]').disabled);
@@ -86,10 +69,9 @@ try {
     return { text: range.toString().replace(/\s+/g, ' ').trim(), rects: [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height })) };
     }, { start, end, select });
   };
-  const comparePaint = async (start, end, extra) => {
+  const comparePaint = async (start, end) => {
     await page.waitForTimeout(150);
     const expected = await makeRange(start, end);
-    if (extra) expected.rects.push(...(await makeRange(extra.start, extra.end)).rects);
     const marks = await page.locator('.reader-reflow-highlight').evaluateAll(elements => elements.map(element => {
       const rect = element.getBoundingClientRect(); return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
     }));
@@ -145,30 +127,12 @@ try {
   const acrossStart = [3, 0, 10], acrossEnd = [7, 1, 15];
   await makeRange(acrossStart, acrossEnd, true);
   await page.waitForFunction(() => !document.querySelector('.reader-selection-popup').hidden);
-  const saved = page.waitForResponse(response => response.request().method() === 'POST' && response.status() === 201 && annotations.length === 2);
   await page.locator('[data-color=yellow]').click();
-  await saved;
-  await page.waitForSelector('.reader-reflow-highlight');
+  await page.waitForFunction(() => document.querySelector('.app-toast-message')?.textContent === 'Highlight saved');
   assert.equal(annotations.length, 2);
   const firstRange = annotations[0].rects[0].text_range, secondRange = annotations[1].rects[0].text_range;
   assert.deepEqual(firstRange.start, acrossStart); assert.deepEqual(secondRange.end, acrossEnd);
   assert.ok(firstRange.end[0] < secondRange.start[0], 'Per-page selectors must not duplicate the entire cross-page selection');
-  await page.evaluate(() => window.reader.close());
-  await open();
-  await page.setViewportSize({ width: 1100, height: 2400 });
-  await comparePaint(firstRange.start, firstRange.end, secondRange);
-  await page.evaluate(() => window.reader.close());
-  annotations=[];
-  await open(true);
-  await makeRange(start,end,true);
-  await page.locator('[data-action=repair-edition]').click({timeout:5000});
-  assert.equal(annotations.length,0);
-  await page.locator('dialog button').last().click({timeout:5000});
-  await page.waitForSelector('.reader-reflow-highlight',{timeout:5000});
-  assert.equal(annotations.length,1);
-  assert.equal(annotations[0].comment,'retain me');
-  assert.equal(annotations[0].content,selected.text);
-  assert.deepEqual(annotations[0].tags,['review','edition-source:old-1','edition-target:current-hash']);
   assert.deepEqual(errors, []);
   console.log('PASS exact partial/inline ranges, coarse PDF maps, typography reflow, reopen, legacy quotes, stale selectors identical repeated phrases and two-page selections');
 } finally { await browser?.close(); await server.close(); }

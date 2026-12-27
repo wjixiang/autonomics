@@ -120,10 +120,7 @@ function isFieldValid(field: QuestionField, value: QuestionValue | undefined): b
   return true;
 }
 
-export function AcpQuestionCard({ request, onDecision }: {
-  request: PendingPermission;
-  onDecision?: (decision: PermissionDecision) => Promise<void>;
-}) {
+export function AcpQuestionCard({ request }: { request: PendingPermission }) {
   const { t } = useTranslation("acp");
   const fields = useMemo(() => request.question?.fields ?? [], [request.question]);
   const groups = useMemo(() => groupQuestionFields(fields), [fields]);
@@ -201,8 +198,7 @@ export function AcpQuestionCard({ request, onDecision }: {
     setPending(true);
     setError(undefined);
     try {
-      if (onDecision) await onDecision(decision);
-      else await respondAcpPermission(request.session_id, request.request_id, decision);
+      await respondAcpPermission(request.session_id, request.request_id, decision);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setPending(false);

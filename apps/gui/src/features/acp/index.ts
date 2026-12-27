@@ -34,8 +34,6 @@ export {
   updateRuntimeAcpConfig,
   updateWikiDistillationConfig,
 } from "./acp-api";
-export { AcpQuestionCard } from "./acp-question-card";
-export type { PendingPermission, PermissionDecision } from "./acp-types";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
 export { NewAcpWorktreeDialog } from "./acp-workspace-dialogs";

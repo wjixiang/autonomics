@@ -32,7 +32,6 @@ import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
   openBrowserTab,
-  openEditor,
   syncBrowserEditorState,
 } from "./workbench-store";
 
@@ -88,7 +87,6 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   useEffect(
     () =>
       registerCommands("shell-runtime", [
-        { id: "work.open", title: t("work:hubTitle"), category: "agent", keywords: "goals tasks inbox 研究目标 任务 收件箱", run: () => { openEditor({ kind: "task-center" }); } },
         { id: "acp.new", title: t("acp:sidebar.newSession"), category: "agent", keywords: "create start new ACP session", run: openSpawnDialog },
         { id: "acp.activityTray", title: t("acp:activity.openCommand"), category: "agent", keywords: "agent tasks status progress inbox running approvals", run: openAcpActivityTray },
         { id: "view.thinking", title: t("commands.toggleThinking"), category: "view", keywords: "collapse fold reasoning", run: () => void runtime.toggleDisplay("collapse_thinking") },

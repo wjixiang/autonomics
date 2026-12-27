@@ -63,7 +63,6 @@ pub mod stored_files;
 pub mod unified_search;
 pub mod unified_tools;
 pub mod zotero_extract;
-pub mod zotero_migration;
 pub mod zotero_model;
 pub use zotero_extract::{RustPdfExtractor, ZoteroExtractor};
 
@@ -117,11 +116,4 @@ pub use bib_types::*;
 mod reliability;
 pub use reliability::{TrashedArticle, article_revision};
 
-mod item_cutover;
 pub mod library_merge;
-pub mod library_undo;
-pub mod migration_rollback;
-
-pub mod management;
-pub mod replica;
-pub mod snapshot;

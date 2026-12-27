@@ -135,7 +135,7 @@ pub async fn run_daemon(
         path
     };
     let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
-    let infra = ResearchServices::open_with_store(&config, config_store.clone()).await?;
+    let infra = ResearchServices::open(&config).await?;
     let hub = EventHub::new();
 
     // The bound address is only known after `start()` — bind resolves
@@ -174,14 +174,7 @@ pub async fn run_daemon(
         initial_mcp_config,
         GATEWAY_VERSION,
     );
-    let registry = config.data_dir.join("languages.toml");
-    let overrides = match std::fs::read_to_string(&registry) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(DaemonError::Message(format!("{}: {e}", registry.display()))),
-    };
-    let service = autonomics_lsp::LspService::with_overrides(&overrides, shutdown.child_token())
-        .map_err(|e| DaemonError::Message(format!("{}: {e}", registry.display())))?;
+    let service = autonomics_lsp::LspService::new(shutdown.child_token());
     let lsp_installs = Arc::new(
         crate::server::workspace_lsp::install::LanguageServerInstalls::new(
             config.data_dir.join("language-servers"),
@@ -220,15 +213,7 @@ pub async fn run_daemon(
         .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?;
     #[cfg(unix)]
     crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
-    let tasks = crate::control_plane::ControlPlane::open(
-        &config.state_dir,
-        acp_manager.clone(),
-        shutdown.clone(),
-    )
-    .await
-    .map_err(DaemonError::Message)?;
     let state = GatewayState {
-        tasks: tasks.clone(),
         #[cfg(unix)]
         remote_hosts,
         hub: hub.clone(),
@@ -275,8 +260,6 @@ pub async fn run_daemon(
     // filesystem permission gate for local processes.
     let bound_address = server.addr().to_string();
     addr_slot.store(Some(Arc::new(bound_address.clone())));
-    tasks.resume_preparing().await;
-    tasks.start_scheduler();
     if env_token.is_none() {
         let token_path = token_path(&config);
         write_private_file(&token_path, &gateway_token);

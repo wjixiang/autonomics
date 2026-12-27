@@ -17,7 +17,6 @@ acp = { path = "../acp", features = ["schema"] }
 # Workspace file operations behind `/api/v1/acp/workspaces/*/files`.
 local-fs = { path = "../local-fs" }
 autonomics-lsp = { path = "../lsp", features = ["schema"] }
-turso.workspace = true
 notify = "8.2"
 data-lake = { path = "../data-lake" }
 bib-base = { path = "../bib-base" }

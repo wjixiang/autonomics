@@ -99,26 +99,15 @@ pub fn api_router_with_auth(
     let auth_state = BearerAuthState {
         token: Arc::new(bearer_token.filter(|token| !token.trim().is_empty())),
     };
-    let members = crate::replica::members(shared.clone());
-    let provision = if auth_state.token.is_some() {
-        crate::replica::admin(shared.clone())
-    } else {
-        Router::new()
-    };
     Router::new()
-        .merge(provision)
         .route("/api/v1", get(api_index))
         .route("/api/health", get(health))
-        .nest(
-            "/api/v1/bib",
-            crate::bib::router(shared).layer(axum::Extension(wiki.clone())),
-        )
+        .nest("/api/v1/bib", crate::bib::router(shared))
         .nest("/api/v1/wiki", crate::wiki::router(wiki))
         .layer(axum::middleware::from_fn_with_state(
             auth_state,
             bearer_auth,
         ))
-        .merge(members)
 }
 
 async fn bearer_auth(

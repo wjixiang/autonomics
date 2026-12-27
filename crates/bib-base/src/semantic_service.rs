@@ -12,7 +12,6 @@ use std::{sync::Arc, time::Duration};
 use text_embedding::{OllamaInferenceOptions, PinnedOllamaEmbedder, TextEmbedder};
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use turso::Connection;
-pub mod bound;
 mod maintenance;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -295,7 +294,6 @@ struct VersionedConfig {
     maintenance: Option<SemanticMaintenance>,
 }
 enum Control {
-    Reload(oneshot::Sender<()>),
     Configure {
         config: SemanticConfig,
         reply: oneshot::Sender<Result<String>>,
@@ -308,21 +306,15 @@ enum Control {
 
 #[derive(Clone)]
 pub struct SemanticService {
-    pub(crate) storage: Option<(turso::Database, String)>,
-    pub(crate) bound: Arc<std::sync::OnceLock<bound::Bound>>,
     controls: mpsc::Sender<Control>,
     state: watch::Receiver<State>,
     query_slots: Arc<Semaphore>,
 }
 /// Internal prepared input; the search actor must validate its source revision,
 /// commit token and configuration generation before returning results.
-pub enum QueryConfiguration {
-    LegacyOllama(Box<SemanticConfig>),
-    BoundProfile { fingerprint: String },
-}
 pub struct PreparedSemanticQuery {
     pub query: String,
-    pub configuration: QueryConfiguration,
+    pub configuration: SemanticConfig,
     pub configuration_generation: String,
     pub snapshot: Arc<SemanticSnapshot>,
     pub store_generation: String,
@@ -474,12 +466,7 @@ impl SemanticService {
             .await?;
         config_connection.execute_batch("CREATE TABLE IF NOT EXISTS bibliographySemanticConfig (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, generation TEXT NOT NULL);").await?;
         config_connection.execute_batch(maintenance::SCHEMA).await?;
-        let bound = Arc::new(std::sync::OnceLock::new());
-        let bindings = Arc::downgrade(&bound);
-        config_connection
-            .execute_batch(text_embedding::resolver::BINDING_SCHEMA)
-            .await?;
-        let (config, load_error) = match bound::effective(&config_connection, None).await {
+        let (config, load_error) = match read_configuration(&config_connection).await {
             Ok(Some(config)) => (config, None),
             result => (
                 VersionedConfig {
@@ -509,9 +496,9 @@ impl SemanticService {
                     command=rx.recv()=>match command {Some(command)=>command,None=>break},
                     _=poll.tick()=>{
                         if let Err(error)=maintenance::cleanup(&config_connection,&cleanup_path).await {tracing::warn!(%error,"semantic staging cleanup will retry");}
-                        match bound::effective(&config_connection,bindings.upgrade().as_ref().and_then(|cell|cell.get())).await {
+                        match read_configuration(&config_connection).await {
                             Ok(Some(next))=>{
-                                if next.generation!=config_tx.borrow().generation || next.config.enabled!=config_tx.borrow().config.enabled {
+                                if next.generation!=config_tx.borrow().generation {
                                     activate_configuration(&state_tx,&next);
                                     config_tx.send_replace(next);
                                 }
@@ -532,22 +519,6 @@ impl SemanticService {
                     },
                 };
                 match command {
-                    Control::Reload(reply) => {
-                        if let Ok(Some(next)) = bound::effective(
-                            &config_connection,
-                            bindings.upgrade().as_ref().and_then(|cell| cell.get()),
-                        )
-                        .await
-                        {
-                            if next.generation != config_tx.borrow().generation
-                                || next.config.enabled != config_tx.borrow().config.enabled
-                            {
-                                activate_configuration(&state_tx, &next);
-                                config_tx.send_replace(next);
-                            }
-                        }
-                        let _ = reply.send(());
-                    }
                     Control::Configure { config, reply } => {
                         let result = async {
                             let next = maintenance::configure(&config_connection, config).await?;
@@ -582,8 +553,6 @@ impl SemanticService {
             worker_state,
         ));
         Ok(Self {
-            bound,
-            storage: None,
             controls,
             state,
             query_slots: Arc::new(Semaphore::new(4)),
@@ -614,11 +583,6 @@ impl SemanticService {
         result.await.map_err(|_| Error::ActorStopped)?
     }
     pub async fn prepare(&self, text: &str) -> Result<PreparedSemanticQuery> {
-        if let Some(binding) = self.bound.get()
-            && let Some(query) = binding.prepare(text).await?
-        {
-            return Ok(query);
-        }
         let state = self.state.borrow().clone();
         let ready = state.ready.ok_or_else(|| {
             Error::SemanticUnavailable("disabled or index not ready; check semantic status".into())
@@ -677,7 +641,7 @@ impl SemanticService {
         crate::semantic_index::validate_query_vector(&output.vector, ready.profile.dimensions)?;
         Ok(PreparedSemanticQuery {
             query: text.into(),
-            configuration: QueryConfiguration::LegacyOllama(Box::new(state.status.config)),
+            configuration: state.status.config,
             configuration_generation: generation,
             snapshot: ready.snapshot,
             store_generation: ready.store_generation,

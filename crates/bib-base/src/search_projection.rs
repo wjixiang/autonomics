@@ -32,31 +32,12 @@ pub(crate) async fn ensure(conn: &Connection, replace: bool) -> Result<()> {
 /// Put article constraints inside every UNION branch rather than relying on
 /// a backend-specific view predicate push-down optimization.
 pub(crate) fn select(article_predicate: Option<&str>) -> String {
-    let extra = |field: &str| {
-        format!(
-            "json_extract((SELECT data FROM articleExtraFields WHERE articleID=a.id), '$.\"{field}\"')"
-        )
-    };
-    let editor = extra("editors");
-    let translator = extra("translators");
-    let creators = extra("zotero.creators");
-    let contributor_text = format!(
-        "COALESCE({editor},'') || char(30) || COALESCE({translator},'') || char(30) || COALESCE((
-            SELECT GROUP_CONCAT(COALESCE(json_extract(c.value,'$.name'),
-                COALESCE(json_extract(c.value,'$.lastName'),'') || ' ' || COALESCE(json_extract(c.value,'$.firstName'),'')),char(30))
-            FROM json_each(CASE WHEN json_valid({creators}) THEN {creators} ELSE '[]' END) c
-            WHERE c.type='object'
-                AND COALESCE(json_extract(c.value,'$.creatorType'),'author')<>'author'
-                AND NOT ({editor} IS NOT NULL AND json_extract(c.value,'$.creatorType') IN ('editor','seriesEditor'))
-                AND NOT ({translator} IS NOT NULL AND json_extract(c.value,'$.creatorType')='translator')
-        ),'')"
-    );
     let columns = |anchor: &str, kind: &str, body: &str| {
         format!(
             "SELECT {anchor} || ':{kind}' AS docID,a.id AS articleID,{anchor} AS anchorKey,'{kind}' AS kind, \
-         a.title,COALESCE((SELECT v.value FROM itemData d JOIN itemDataValues v ON v.valueID=d.valueID WHERE d.itemID=m.itemID AND d.fieldID=2),'') AS abstract,'' AS metadata,{body} AS body, \
-         COALESCE((SELECT GROUP_CONCAT(last_name || ' ' || COALESCE(fore_name,''),char(30)) FROM authors WHERE article_id=a.id),'') || char(30) || ({contributor_text}) AS creatorText, \
-         COALESCE((SELECT v.value FROM itemData d JOIN itemDataValues v ON v.valueID=d.valueID WHERE d.itemID=m.itemID AND d.fieldID=4),'') AS publicationText, \
+         a.title,COALESCE(a.abstract,'') AS abstract,'' AS metadata,{body} AS body, \
+         COALESCE((SELECT GROUP_CONCAT(last_name || ' ' || COALESCE(fore_name,''),char(30)) FROM authors WHERE article_id=a.id),'') AS creatorText, \
+         COALESCE(a.journal,'') AS publicationText, \
          COALESCE((SELECT GROUP_CONCAT(kind || ' ' || value,char(30)) FROM identifiers WHERE article_id=a.id),'') || \n         CASE WHEN COALESCE(a.citekey,'')='' THEN '' ELSE char(30) || 'citekey ' || a.citekey END AS identifierText, \
          COALESCE(a.keywords,'[]') AS keywordText, \
          COALESCE((SELECT GROUP_CONCAT(t.name,char(30)) FROM itemTags it JOIN tags t ON t.tagID=it.tagID WHERE it.itemID=m.itemID),'') AS tagText, \

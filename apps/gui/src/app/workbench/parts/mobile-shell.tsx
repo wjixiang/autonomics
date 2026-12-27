@@ -23,7 +23,6 @@ import {
   Search,
   Settings,
   Sun,
-  Target,
   Terminal,
   X,
 } from "lucide-react";
@@ -371,7 +370,6 @@ export function MobileMoreSheet(props: { open: boolean; onOpenChange: (open: boo
           <div className="grid grid-cols-3 gap-2 px-4">
             <MoreTile label={t("bibViews.library")} icon={Library} active={destination === "library"} onClick={() => go(() => openBibliographyEditor("library"))} />
             <MoreTile label={t("views.wiki")} icon={BookOpen} active={destination === "wiki"} onClick={() => go(() => openEditor({ kind: "wiki" }))} />
-            <MoreTile label={t("work:hub")} icon={Target} active={editor?.kind === "task-center"} onClick={() => go(() => openEditor({ kind: "task-center" }))} />
             <MoreTile label={t("mobile.acp")} icon={Terminal} active={destination === "acp"} badge={pending > 0} onClick={() => go(() => openEditor({ kind: "acp" }))} />
             <MoreTile label={t("bibViews.discover")} icon={Compass} active={workspace === "discover"} onClick={() => go(() => openBibliographyEditor("discover"))} />
             <MoreTile label={t("bibViews.subscriptions")} icon={Rss} active={workspace === "subscriptions"} onClick={() => go(() => openBibliographyEditor("subscriptions"))} />

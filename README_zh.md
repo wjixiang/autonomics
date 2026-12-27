@@ -337,8 +337,6 @@ Autonomics ARE 通过 Agent Client Protocol（ACP）接入智能体，内置 [37
 
 在服务器上安装网关后，可用浏览器访问工作台。在有图形界面的电脑上，可安装桌面版，打开应用时会启动内置网关。预编译版支持 Ubuntu 24.04 或兼容的 Linux x86_64 发行版、搭载 Apple 芯片的 Mac 和 Windows x64。 [发布包下载](https://github.com/wjixiang/autonomics/releases)
 
-[本地语义检索指南](docs/harrier_zh.md)介绍如何安装可选的 Harrier 0.6B 模型，分别为文献库和 Wiki 建立索引，以及如何停用和恢复。
-
 ### 服务器安装
 
 在 Linux 或 macOS 上运行：

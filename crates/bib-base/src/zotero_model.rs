@@ -209,18 +209,6 @@ CREATE TABLE IF NOT EXISTS itemNotes (
     title TEXT
 );
 CREATE INDEX IF NOT EXISTS itemNotes_parentItemID ON itemNotes(parentItemID);
-CREATE TABLE IF NOT EXISTS zoteroNoteSources (
-    sourceLibrary TEXT NOT NULL,
-    sourceKey TEXT NOT NULL,
-    itemID INTEGER NOT NULL UNIQUE REFERENCES itemNotes(itemID) ON DELETE CASCADE,
-    original TEXT NOT NULL,
-    PRIMARY KEY(sourceLibrary,sourceKey)
-);
-
-CREATE TABLE IF NOT EXISTS zoteroNoteEdits (
-    itemID INTEGER PRIMARY KEY REFERENCES itemNotes(itemID) ON DELETE CASCADE,
-    html TEXT NOT NULL
-);
 
 CREATE TABLE IF NOT EXISTS annotationItems (
     annotation_id TEXT PRIMARY KEY REFERENCES annotations(id) ON DELETE CASCADE,
@@ -474,10 +462,7 @@ pub(crate) async fn migrate(conn: &Connection) -> Result<()> {
     let mut articles: Vec<String> = Vec::new();
     {
         let mut rows = tx
-            .query(
-                "SELECT id FROM articles WHERE id NOT IN (SELECT article_id FROM articleItems)",
-                turso::params![],
-            )
+            .query("SELECT id FROM articles", turso::params![])
             .await?;
         while let Some(row) = rows.next().await? {
             articles.push(row.get::<String>(0)?);
@@ -493,7 +478,7 @@ pub(crate) async fn migrate(conn: &Connection) -> Result<()> {
             .query(
                 "SELECT article_id, file_path, file_format, text_content, file_hash, \
                         extract_status, text_format, extracted_by, extract_error \
-                 FROM fulltexts WHERE article_id NOT IN (SELECT article_id FROM articleItems WHERE attachmentItemID IS NOT NULL)",
+                 FROM fulltexts",
                 turso::params![],
             )
             .await?;
@@ -524,7 +509,7 @@ pub(crate) async fn migrate(conn: &Connection) -> Result<()> {
         let mut rows = tx
             .query(
                 "SELECT id, article_id, kind, content, page, color, rects, comment, created_at \
-                 FROM annotations WHERE id NOT IN (SELECT annotation_id FROM annotationItems)",
+                 FROM annotations",
                 turso::params![],
             )
             .await?;
@@ -970,19 +955,12 @@ pub(crate) async fn sync_annotation_item(
     let item_id = if let Some(attachment) = attachment {
         let annotation_type = match annotation.kind {
             AnnotationKind::Highlight => 1,
-            AnnotationKind::Underline => 5,
-            AnnotationKind::Area => 3,
-            AnnotationKind::Unknown => {
-                return Err(crate::Error::MetadataConflict(
-                    "unknown annotation type".into(),
-                ));
-            }
             AnnotationKind::Comment => 2,
         };
         let annotation_item = insert_item(conn, ITEM_TYPE_ANNOTATION).await?;
         let (text, comment) = match annotation.kind {
             AnnotationKind::Comment => (None, Some(annotation.content.clone())),
-            _ => (Some(annotation.content.clone()), None),
+            AnnotationKind::Highlight => (Some(annotation.content.clone()), None),
         };
         // An explicit comment (agent note on a highlight) wins over the
         // kind-based default, but `text` keeps the quoted source text.
@@ -1190,7 +1168,16 @@ pub(crate) async fn restart_attachment_extraction(
     if n == 0 {
         return Ok(None);
     }
-
+    conn.execute(
+        "UPDATE fulltexts SET text_content = NULL, extract_status = 'pending', \
+                text_format = NULL, extracted_by = NULL, extract_error = NULL \
+         WHERE article_id = ?1 \
+           AND EXISTS (SELECT 1 FROM articleItems MAP \
+                       WHERE MAP.article_id = ?1 \
+                         AND MAP.attachmentItemID = (SELECT itemID FROM items WHERE key = ?2))",
+        turso::params![article_id.clone(), attachment_key],
+    )
+    .await?;
     crate::bib_base::sync_search_index(conn, &article_id).await?;
     Ok(Some(article_id))
 }
@@ -1199,6 +1186,7 @@ pub(crate) async fn mark_attachment_extraction_running(
     conn: &Connection,
     attachment_key: &str,
 ) -> Result<bool> {
+    let article_id = article_id_for_attachment(conn, attachment_key).await?;
     let n = conn
         .execute(
             "UPDATE fulltextItems SET extractionStatus = 'running' \
@@ -1207,6 +1195,19 @@ pub(crate) async fn mark_attachment_extraction_running(
             turso::params![attachment_key],
         )
         .await?;
+    if n > 0
+        && let Some(article_id) = article_id
+    {
+        conn.execute(
+            "UPDATE fulltexts SET extract_status = 'running' \
+             WHERE article_id = ?1 \
+               AND EXISTS (SELECT 1 FROM articleItems MAP \
+                           WHERE MAP.article_id = ?1 \
+                             AND MAP.attachmentItemID = (SELECT itemID FROM items WHERE key = ?2))",
+            turso::params![article_id, attachment_key],
+        )
+        .await?;
+    }
     Ok(n > 0)
 }
 
@@ -1242,7 +1243,22 @@ pub(crate) async fn record_attachment_extraction_success(
     if n == 0 {
         return Ok(None);
     }
-
+    conn.execute(
+        "UPDATE fulltexts SET text_content = ?2, extract_status = 'done', \
+                text_format = ?3, extracted_by = ?4, extract_error = NULL \
+         WHERE article_id = ?1 \
+           AND EXISTS (SELECT 1 FROM articleItems MAP \
+                       WHERE MAP.article_id = ?1 \
+                         AND MAP.attachmentItemID = (SELECT itemID FROM items WHERE key = ?5))",
+        turso::params![
+            article_id.clone(),
+            text,
+            format.as_str(),
+            extracted_by,
+            attachment_key
+        ],
+    )
+    .await?;
     conn.execute(
         "UPDATE collectionItems SET fetch_status = 'fulltext_available' \
          WHERE itemID = (SELECT itemID FROM articleItems WHERE article_id=?1) AND fetch_status != 'fulltext_available'",
@@ -1268,7 +1284,15 @@ pub(crate) async fn record_attachment_extraction_failure(
         turso::params![attachment_key, error],
     )
     .await?;
-
+    conn.execute(
+        "UPDATE fulltexts SET extract_status = 'failed', extract_error = ?2 \
+         WHERE article_id = ?1 \
+           AND EXISTS (SELECT 1 FROM articleItems MAP \
+                       WHERE MAP.article_id = ?1 \
+                         AND MAP.attachmentItemID = (SELECT itemID FROM items WHERE key = ?3))",
+        turso::params![article_id.clone(), error, attachment_key],
+    )
+    .await?;
     crate::bib_base::sync_search_index(conn, &article_id).await?;
     Ok(Some(article_id))
 }
@@ -1391,97 +1415,33 @@ pub(crate) async fn sync_article_item(conn: &Connection, article_id: &str) -> Re
         )
     };
 
-    write_fields(
-        conn,
-        item_id,
-        article_id,
-        [
-            Some(title),
-            abstract_text,
-            None,
-            journal,
-            volume,
-            issue,
-            pages,
-            issn,
-            essn,
-            language,
-            source,
-        ],
-        year,
-        month,
-        keywords,
-    )
-    .await
-}
-
-pub(crate) async fn write_article_item(
-    conn: &Connection,
-    article: &bib_types::Article,
-) -> Result<i64> {
-    let item_id = ensure_article_item(conn, &article.id).await?;
-    write_fields(
-        conn,
-        item_id,
-        &article.id,
-        [
-            Some(article.title.clone()),
-            article.abstract_text.clone(),
-            None,
-            article.journal.clone(),
-            article.volume.clone(),
-            article.issue.clone(),
-            article.pages.clone(),
-            article.issn.clone(),
-            article.essn.clone(),
-            article.language.clone(),
-            Some(serde_json::to_string(&article.source)?),
-        ],
-        article.year.map(i64::from),
-        article.month.map(i64::from),
-        article.keywords.clone(),
-    )
-    .await
-}
-
-async fn write_fields(
-    conn: &Connection,
-    item_id: i64,
-    article_id: &str,
-    mut data: [Option<String>; 11],
-    year: Option<i64>,
-    month: Option<i64>,
-    keywords: Vec<String>,
-) -> Result<i64> {
     let date = match (year, month) {
         (Some(year), Some(month)) => Some(format!("{year:04}-{month:02}")),
         (Some(year), None) => Some(year.to_string()),
         _ => None,
     };
-    data[2] = date;
     let values = [
-        FIELD_TITLE,
-        FIELD_ABSTRACT,
-        FIELD_DATE,
-        FIELD_JOURNAL,
-        FIELD_VOLUME,
-        FIELD_ISSUE,
-        FIELD_PAGES,
-        FIELD_ISSN,
-        FIELD_EISSN,
-        FIELD_LANGUAGE,
-        FIELD_SOURCE,
-    ]
-    .into_iter()
-    .zip(data);
+        (FIELD_TITLE, Some(title)),
+        (FIELD_ABSTRACT, abstract_text),
+        (FIELD_DATE, date),
+        (FIELD_JOURNAL, journal),
+        (FIELD_VOLUME, volume),
+        (FIELD_ISSUE, issue),
+        (FIELD_PAGES, pages),
+        (FIELD_ISSN, issn),
+        (FIELD_EISSN, essn),
+        (FIELD_LANGUAGE, language),
+        (FIELD_SOURCE, source),
+    ];
 
     conn.execute(
-        "DELETE FROM itemData WHERE itemID = ?1 AND fieldID BETWEEN 1 AND 11",
+        "DELETE FROM itemData WHERE itemID = ?1",
         turso::params![item_id],
     )
     .await?;
-    for (field_id, value) in
-        values.filter_map(|(field_id, value)| value.map(|value| (field_id, value)))
+    for (field_id, value) in values
+        .into_iter()
+        .filter_map(|(field_id, value)| value.map(|value| (field_id, value)))
     {
         let value_id = item_data_value_id(conn, &value).await?;
         conn.execute(
@@ -1969,268 +1929,6 @@ fn opt_int(value: turso::Value) -> Option<i64> {
     match value {
         turso::Value::Integer(value) => Some(value),
         _ => None,
-    }
-}
-
-/// The imported payload is inert JSON. Only the plain projection enters itemNotes.
-#[derive(Debug, Clone)]
-pub struct StandaloneNoteInput {
-    pub library: String,
-    pub key: String,
-    pub plain: String,
-    pub original: serde_json::Value,
-    pub article_id: Option<String>,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct ImportedNote {
-    pub key: String,
-    pub title: String,
-    pub article_id: Option<String>,
-    pub plain: String,
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct ImportedNoteView {
-    pub html: String,
-    pub plain: String,
-    pub revision: String,
-}
-
-pub struct ImportedNoteEdit {
-    pub html: String,
-    pub plain: String,
-    pub expected_revision: String,
-}
-
-async fn imported_note_view(
-    conn: &Connection,
-    key: &str,
-) -> Result<Option<(i64, Option<String>, ImportedNoteView)>> {
-    use sha2::{Digest, Sha256};
-    let mut rows = conn
-        .query(
-            "SELECT i.itemID,a.article_id,s.original,e.html,n.note FROM zoteroNoteSources s
-         JOIN items i ON i.itemID=s.itemID JOIN itemNotes n ON n.itemID=i.itemID
-         LEFT JOIN zoteroNoteEdits e ON e.itemID=i.itemID
-         LEFT JOIN articleItems a ON a.itemID=n.parentItemID
-         WHERE i.key=?1 AND i.libraryID=?2
-          AND (a.article_id IS NULL OR a.article_id NOT IN (SELECT articleID FROM articleTrash))",
-            turso::params![key, DEFAULT_LIBRARY_ID],
-        )
-        .await?;
-    let Some(row) = rows.next().await? else {
-        return Ok(None);
-    };
-    let original: serde_json::Value = serde_json::from_str(&row.get::<String>(2)?)?;
-    let html = row
-        .get::<Option<String>>(3)?
-        .unwrap_or_else(|| original["note"].as_str().unwrap_or_default().to_owned());
-    let plain = row.get::<String>(4)?;
-    let revision = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(&html, &plain))?)
-    );
-    Ok(Some((
-        row.get(0)?,
-        row.get(1)?,
-        ImportedNoteView {
-            html,
-            plain,
-            revision,
-        },
-    )))
-}
-
-impl crate::BibBase {
-    pub async fn import_standalone_note(
-        &self,
-        input: StandaloneNoteInput,
-    ) -> Result<(String, bool)> {
-        self.call(|reply| crate::actor::BibCommand::ImportStandaloneNote { input, reply })
-            .await
-    }
-    pub async fn imported_note_view(
-        &self,
-        key: &str,
-        edit: Option<ImportedNoteEdit>,
-    ) -> Result<ImportedNoteView> {
-        self.call(|reply| crate::actor::BibCommand::ImportedNoteView {
-            key: key.to_owned(),
-            edit,
-            reply,
-        })
-        .await
-    }
-
-    pub async fn imported_notes(
-        &self,
-        library: &str,
-        after: Option<String>,
-    ) -> Result<Vec<ImportedNote>> {
-        self.call(|reply| crate::actor::BibCommand::ImportedNotes {
-            library: library.to_owned(),
-            after,
-            reply,
-        })
-        .await
-    }
-
-    pub async fn standalone_note_source(&self, key: &str) -> Result<Option<serde_json::Value>> {
-        self.call(|reply| crate::actor::BibCommand::StandaloneNoteSource {
-            key: key.to_owned(),
-            reply,
-        })
-        .await
-    }
-}
-
-impl crate::bib_base::BibCore {
-    pub(crate) async fn imported_note_view(
-        &self,
-        key: &str,
-        edit: Option<ImportedNoteEdit>,
-    ) -> Result<ImportedNoteView> {
-        let Some(edit) = edit else {
-            return imported_note_view(&self.conn(), key)
-                .await?
-                .map(|(_, _, view)| view)
-                .ok_or_else(|| crate::Error::NotFound(key.to_owned()));
-        };
-        let conn = self.write_conn();
-        let tx = turso::transaction::Transaction::new_unchecked(
-            &conn,
-            turso::transaction::TransactionBehavior::Immediate,
-        )
-        .await?;
-        let result = async {
-            let (id,article,current) = imported_note_view(&tx,key).await?
-                .ok_or_else(|| crate::Error::NotFound(key.to_owned()))?;
-            if current.revision != edit.expected_revision {
-                return Err(crate::Error::MetadataConflict("Note changed after it was opened. Reload to review the latest content.".into()));
-            }
-            tx.execute("INSERT INTO zoteroNoteEdits VALUES(?1,?2) ON CONFLICT(itemID) DO UPDATE SET html=excluded.html",
-                turso::params![id,edit.html]).await?;
-            tx.execute("UPDATE itemNotes SET note=?2,title=?3 WHERE itemID=?1",
-                turso::params![id,edit.plain.as_str(),edit.plain.chars().take(100).collect::<String>()]).await?;
-            if let Some(article) = article {
-                tx.execute("UPDATE annotations SET content=?2 WHERE id IN (SELECT annotation_id FROM annotationItems WHERE itemID=?1)",
-                    turso::params![id,edit.plain]).await?;
-                crate::bib_base::sync_search_index(&tx,&article).await?;
-            }
-            imported_note_view(&tx,key).await?.map(|(_,_,view)|view).ok_or_else(||crate::Error::NotFound(key.to_owned()))
-        }.await;
-        match result {
-            Ok(view) => {
-                tx.commit().await?;
-                Ok(view)
-            }
-            Err(error) => {
-                tx.rollback().await?;
-                Err(error)
-            }
-        }
-    }
-
-    pub(crate) async fn imported_notes(
-        &self,
-        library: &str,
-        after: Option<String>,
-    ) -> Result<Vec<ImportedNote>> {
-        let mut rows = self.conn().query(
-            "SELECT i.key,n.title,a.article_id,substr(n.note,1,4000)
-             FROM zoteroNoteSources s JOIN itemNotes n ON n.itemID=s.itemID JOIN items i ON i.itemID=s.itemID
-             LEFT JOIN articleItems a ON a.itemID=n.parentItemID
-             WHERE s.sourceLibrary=?1 AND i.key>?2
-             AND (a.article_id IS NULL OR a.article_id NOT IN (SELECT articleID FROM articleTrash))
-             ORDER BY i.key LIMIT 51",
-            turso::params![library,after.unwrap_or_default()],
-        ).await?;
-        let mut notes = Vec::new();
-        while let Some(row) = rows.next().await? {
-            notes.push(ImportedNote {
-                key: row.get(0)?,
-                title: row.get(1)?,
-                article_id: row.get(2)?,
-                plain: row.get(3)?,
-            });
-        }
-        Ok(notes)
-    }
-
-    pub(crate) async fn standalone_note_source(
-        &self,
-        key: &str,
-    ) -> Result<Option<serde_json::Value>> {
-        let conn = self.conn();
-        let mut rows=conn.query("SELECT s.original FROM zoteroNoteSources s JOIN items i ON s.itemID=i.itemID WHERE i.key=?1 AND i.libraryID=?2",turso::params![key,DEFAULT_LIBRARY_ID]).await?;
-        if let Some(row) = rows.next().await? {
-            return Ok(Some(serde_json::from_str(&row.get::<String>(0)?)?));
-        }
-        Ok(None)
-    }
-    pub(crate) async fn import_standalone_note(
-        &self,
-        input: StandaloneNoteInput,
-    ) -> Result<(String, bool)> {
-        let conn = self.write_conn();
-        let tx = turso::transaction::Transaction::new_unchecked(
-            &conn,
-            turso::transaction::TransactionBehavior::Immediate,
-        )
-        .await?;
-        let mut rows=tx.query("SELECT i.key,s.original,a.article_id FROM zoteroNoteSources s JOIN items i ON i.itemID=s.itemID JOIN itemNotes n ON n.itemID=s.itemID LEFT JOIN articleItems a ON a.itemID=n.parentItemID WHERE sourceLibrary=?1 AND sourceKey=?2",turso::params![input.library.as_str(),input.key.as_str()]).await?;
-        let old = rows.next().await?;
-        drop(rows);
-        if let Some(row) = old {
-            tx.rollback().await?;
-            if serde_json::from_str::<serde_json::Value>(&row.get::<String>(1)?)? != input.original
-                || row.get::<Option<String>>(2)? != input.article_id
-            {
-                return Err(crate::Error::MetadataConflict(
-                    "Source note changed. Existing note preserved.".into(),
-                ));
-            }
-            return Ok((row.get(0)?, false));
-        }
-        let parent = match input.article_id.as_deref() {
-            Some(article)
-                if Self::get_article_on(&tx, article).await?.is_some()
-                    && !crate::reliability::is_trashed(&tx, article).await? =>
-            {
-                Some(ensure_article_item(&tx, article).await?)
-            }
-            Some(article) => return Err(crate::Error::NotFound(article.to_owned())),
-            None => None,
-        };
-        let id = insert_item(&tx, ITEM_TYPE_NOTE).await?;
-        let key = item_key(&tx, id).await?;
-        tx.execute(
-            "INSERT INTO itemNotes(itemID,parentItemID,note,title) VALUES(?1,?2,?3,?4)",
-            turso::params![
-                id,
-                parent,
-                input.plain.as_str(),
-                input.plain.chars().take(100).collect::<String>()
-            ],
-        )
-        .await?;
-        tx.execute("INSERT INTO zoteroNoteSources(sourceLibrary,sourceKey,itemID,original) VALUES(?1,?2,?3,?4)",turso::params![input.library,input.key,id,input.original.to_string()]).await?;
-        if let Some(article) = input.article_id {
-            let annotation = format!("note-{}", uuid::Uuid::new_v4());
-            tx.execute(
-                "INSERT INTO annotations(id,article_id,kind,content,created_at) VALUES(?1,?2,'comment',?3,?4)",
-                turso::params![annotation.as_str(),article.as_str(),input.plain,chrono::Utc::now().to_rfc3339()],
-            ).await?;
-            tx.execute(
-                "INSERT INTO annotationItems(annotation_id,itemID) VALUES(?1,?2)",
-                turso::params![annotation, id],
-            )
-            .await?;
-            crate::bib_base::sync_search_index(&tx, &article).await?;
-        }
-        tx.commit().await?;
-        Ok((key, true))
     }
 }
 

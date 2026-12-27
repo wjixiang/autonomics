@@ -38,19 +38,3 @@ with zipfile.ZipFile(archive) as bundle:
     assert sorted(bundle.namelist()) == sorted(files)
     assert bundle.testzip() is None
 print(f"Built {archive.relative_to(root)} and dist/unpacked ({checksum})")
-
-# Edge accepts the Chromium package. Firefox MV3 uses an event page.
-for browser in ('chrome', 'edge', 'firefox'):
-    target = output / f'autonomics-bib-connector-{browser}.zip'
-    if browser != 'firefox':
-        shutil.copyfile(archive, target)
-    else:
-        manifest.pop('minimum_chrome_version', None)
-        manifest['background'] = {'scripts': ['background.js'], 'type': 'module'}
-        manifest['browser_specific_settings'] = {'gecko': {'id': 'library-connector@autonomics.local', 'strict_min_version': '142.0', 'data_collection_permissions': {'required': ['websiteContent']}}}
-        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(target,'w') as bundle:
-            for member in source.infolist():
-                data = json.dumps(manifest, indent=2).encode() if member.filename=='manifest.json' else source.read(member)
-                bundle.writestr(member,data)
-    with (output/'SHA256SUMS').open('a') as sums:
-        sums.write(f'{hashlib.sha256(target.read_bytes()).hexdigest()}  {target.name}\n')

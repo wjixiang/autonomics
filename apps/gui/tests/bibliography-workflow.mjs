@@ -27,7 +27,6 @@ try {
       if(path==='/bib/collections')return route.fulfill({json:{collections:[]}});
       if(path==='/bib/collections/changes')return route.fulfill({json:{}});
       if(path==='/bib/health')return route.fulfill({json:{article_count:1001}});
-      if(path==='/bib/maintenance/attachments'&&request.method()==='POST'&&body.scan===false)return route.fulfill({json:{files:[],tags:[],pending:[]}});
       if(path==='/bib/search/status')return route.fulfill({json:{engine:'tantivy',source_revision:1,indexed_revision:1,indexed_documents:1003,pending_articles:0,building:false,processed_documents:0,durable:true}});
       if(path==='/bib/search/cancel')return route.fulfill({status:202,json:{}});
       if(path==='/bib/search/parse') {

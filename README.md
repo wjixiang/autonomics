@@ -337,8 +337,6 @@ In **Settings → ACP Harnesses**, add more agents from the [ACP Registry](https
 
 Choose the server install for a browser workbench, or the desktop install for an application that starts its bundled gateway when opened. Releases support Linux x86_64 on Ubuntu 24.04 or compatible distributions, Apple Silicon Macs, and Windows x64. [Release downloads](https://github.com/wjixiang/autonomics/releases)
 
-Optional [local semantic search](docs/harrier.md) uses Harrier 0.6B on CPU. Install the model once, then enable each library separately.
-
 ### Server install
 
 On Linux or macOS, run:

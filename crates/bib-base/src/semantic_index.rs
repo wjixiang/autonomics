@@ -17,7 +17,6 @@ use turso::{
 };
 
 mod cleanup;
-mod managed;
 #[cfg(test)]
 mod tests;
 
@@ -274,7 +273,6 @@ struct InputChunk {
 }
 
 pub struct SemanticIndex {
-    token_budget: Option<usize>,
     source: Connection,
     store: Connection,
     provider: Arc<dyn TextEmbedder>,
@@ -399,7 +397,6 @@ impl SemanticIndex {
             .err()
             .map(|error| format!("semantic cleanup pending: {error}"));
         Ok(Self {
-            token_budget: None,
             source,
             store,
             provider,
@@ -412,22 +409,6 @@ impl SemanticIndex {
             limits: SemanticLimits::default(),
             disk_family: (path != ":memory:").then(|| path.into()),
         })
-    }
-
-    pub(crate) fn managed(mut self, budget: usize) -> Result<Self> {
-        if !(32..=32768).contains(&budget) {
-            return Err(invalid("invalid managed token budget"));
-        }
-        self.token_budget = Some(budget);
-        self.signature = hash(
-            serde_json::to_string(&(
-                "bib-managed-v1:sentence-title-quarter-overlap48bytes",
-                budget,
-                &self.signature,
-            ))?
-            .as_bytes(),
-        );
-        Ok(self)
     }
 
     pub fn with_limits(mut self, limits: SemanticLimits) -> Result<Self> {
@@ -722,7 +703,6 @@ impl SemanticIndex {
         token: &str,
         max_chunks: usize,
     ) -> Result<Vec<InputChunk>> {
-        let mut docs = Vec::new();
         let tx = Transaction::new_unchecked(&self.source, TransactionBehavior::Deferred).await?;
         let result=async {
             if source_version(&self.source).await?!=(revision,token.to_owned()) { return Err(conflict()); }
@@ -737,10 +717,6 @@ impl SemanticIndex {
                 let title:String=row.get(4)?;
                 let body:String=row.get(if kind=="item"{5}else{6})?;
                 if body.trim().is_empty() && (kind!="item" || title.trim().is_empty()) { continue; }
-                if self.token_budget.is_some(){
-                    docs.push(managed::Document{doc_id,article_id,anchor,kind,title,body});
-                    continue;
-                }
                 let content_hash=hash(format!("{title}\n{body}").as_bytes());
                 let chars=body.chars().count();
                 let count=match self.profile.chunk_chars {
@@ -762,14 +738,6 @@ impl SemanticIndex {
         match result {
             Ok(inputs) => {
                 tx.commit().await?;
-                if let Some(budget) = self.token_budget {
-                    let provider = self.provider.clone();
-                    return tokio::task::spawn_blocking(move || {
-                        managed::split(docs, provider.as_ref(), budget, max_chunks)
-                    })
-                    .await
-                    .map_err(|e| Error::Unknown(e.to_string()))?;
-                }
                 Ok(inputs)
             }
             Err(error) => {

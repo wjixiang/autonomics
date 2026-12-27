@@ -39,7 +39,7 @@ export function readSearchLocation(): { request: SearchRequest; savedId: string 
   try {
     const url = new URL(window.location.href);
     const text = url.searchParams.get("bib_search");
-    const value = text ? JSON.parse(text) : window.history.state?.bibSearch ?? JSON.parse(localStorage.getItem("bib.last-view")??"null");
+    const value = text ? JSON.parse(text) : window.history.state?.bibSearch;
     if (!value) return { request: {}, savedId: null, error: "" };
     if (value.version !== 1 || !validate(value.request)) throw new Error(i18next.t("bibliography:searchLocation.invalidUrl"));
     return { request: value.request, savedId: typeof value.savedId === "string" ? value.savedId : null, error: "" };
@@ -48,7 +48,6 @@ export function readSearchLocation(): { request: SearchRequest; savedId: string 
 export function writeSearchLocation(request: SearchRequest, savedId: string | null) {
   const value = { version: 1, request: { ...request, cursor: null }, savedId };
   const text = JSON.stringify(value);
-  if(text.length<=6000)localStorage.setItem("bib.last-view",text);
   const url = new URL(window.location.href);
   if (encodeURIComponent(text).length <= 6000) url.searchParams.set("bib_search", text);
   else url.searchParams.delete("bib_search"); // Large trees remain in session history.

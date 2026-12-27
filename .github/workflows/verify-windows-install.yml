@@ -35,11 +35,6 @@ jobs:
           Write-Host "Installing public release $env:EXPECTED_RELEASE"
           $env:AUTONOMICS_VERSION = $env:EXPECTED_RELEASE
           scripts/install.ps1 -Verbose
-          foreach ($item in 'autonomics-embed-worker.exe', 'embedding-licenses\harrier\MODEL-LICENSE.txt') {
-            if (!(Test-Path -LiteralPath (Join-Path $env:AUTONOMICS_INSTALL_DIR $item) -PathType Leaf)) {
-              throw "Missing installed file $item"
-            }
-          }
           Remove-Item Env:AUTONOMICS_VERSION
           $binary = Join-Path $env:AUTONOMICS_INSTALL_DIR 'autonomics.exe'
           $hash = (Get-FileHash -LiteralPath $binary).Hash

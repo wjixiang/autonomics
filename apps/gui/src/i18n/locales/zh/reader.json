@@ -1,5 +1,4 @@
 {
-  "edition": {"repair": "换版定位", "onePage": "请逐页选择新位置。", "none": "其他版本没有待定位的批注。", "choose": "复制到第 {{page}} 页的「{{text}}」。请选择原批注，旧版保留不变。", "cancel": "取消", "copy": "复制 {{key}} 第 {{page}} 页的「{{text}}」 {{comment}}", "failed": "无法核对 PDF 版本，请重新打开。"},
   "pageMarkup": {
     "open": "图像批注",
     "title": "图像批注 · 第 {{page}} 页",

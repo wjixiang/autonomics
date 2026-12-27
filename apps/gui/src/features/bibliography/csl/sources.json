@@ -23,10 +23,5 @@
     "file": "locales-zh-CN.xml",
     "source": "https://raw.githubusercontent.com/citation-style-language/locales/14940e56f7c783e4173cafbd92e0f5856f2caa14/locales-zh-CN.xml",
     "sha256": "95cebc667f2da8fb5b9864e49941e3f867d59f79feba929bc58e8ed6bfd4d582"
-  },
-  {
-    "file": "china-national-standard-gb-t-7714-2015-author-date.csl",
-    "source": "https://raw.githubusercontent.com/citation-style-language/styles/3c3995baaa0c4fe1e5c6328027ff6d985c07bfde/china-national-standard-gb-t-7714-2015-author-date.csl",
-    "sha256": "7665fb1198c3dd3684b5a8238d019420baf0b53ad4694876b796255d6aa389a1"
   }
 ]

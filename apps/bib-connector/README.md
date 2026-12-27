@@ -6,7 +6,7 @@
 
 1. 启动含 `/api/v1/bib/*` 接口的 Autonomics 网关。
 2. `chrome://extensions`（Edge 为 `edge://extensions`）启用开发者模式，"加载已解压的扩展程序"选择本目录（或 `dist/unpacked`）。
-3. 首次使用右键工具栏图标 → "Connector settings…"（或未配置时直接点按钮）打开设置页：填网关地址（如 `http://127.0.0.1:8765`）与 token（网关机器的 `~/.autonomics/gateway.token`），点 **Connect**。核对网关、默认库和目标集合，点 **Confirm target**。更换网关后重新确认。
+3. 首次使用右键工具栏图标 → "Connector settings…"（或未配置时直接点按钮）打开设置页：填网关地址（如 `http://127.0.0.1:8765`）与 token（网关机器的 `~/.autonomics/gateway.token`），点 **Connect**。
 4. 勾选 **Detect pages automatically** 后，插件会申请全站读取权限并在每次导航后自动检测页面；工具栏按钮显示检测结果：绿点 `●` 表示可保存条目、数字角标表示多结果列表页、灰 `×` 表示网关不可达。
 5. 在论文页点击工具栏按钮或按 **Ctrl+Shift+S**（或右键菜单 "Save to Autonomics"）即保存：页面内弹出进度窗，元数据入库后自动下载 `citation_pdf_url` 指向的 PDF 并作为首选附件上传。
 6. 列表页（PubMed 检索、arXiv 列表、COinS 页面）会在进度窗内给出勾选列表，确认后逐条抓取保存。
@@ -14,13 +14,13 @@
 
 ## 架构（对齐 Zotero Connector）
 
-- **`background.js`** — MV3 service worker，是保存管线的中枢：网关探活（`GET /health`）驱动每 tab 图标状态、tabInfo 序列化到 `storage.session` 以扛 SW 重启、右键菜单按导航重建、元数据建档（`POST /inbox`）与 PDF 附件上传（multipart → `/articles/{id}/attachments`）都在 worker 内完成，token 不进页面。
+- **`background.js`** — MV3 service worker，是保存管线的中枢：网关探活（`GET /health`）驱动每 tab 图标状态、tabInfo 序列化到 `storage.session` 以扛 SW 重启、右键菜单按导航重建、元数据建档（`POST /articles/manual`）与 PDF 附件上传（multipart → `/articles/{id}/attachments`）都在 worker 内完成，token 不进页面。
 - **`translators.js`** — 翻译器注册表，契约模仿 Zotero 的 `detectWeb`/`doWeb`：PubMed、arXiv、COinS、Embedded Metadata（Highwire/Dublin Core/PRISM/Open Graph/JSON-LD）、Web Page 回退，按 priority 排序，`detect` 返回 `"multiple"` 时进入条目选择流程。因为翻译器是第一方代码，无需 Zotero 的 repo 分发与沙箱 translate host。
 - **`content.js`** — 内容脚本（仅在全站权限授予后注入）：在页面 DOM 上跑检测与翻译（MV3 service worker 没有 `DOMParser`，这是 Zotero 需要 offscreen host 的原因；我们把 DOM 工作留在页面内解决），并在 closed shadow root 中挂载进度窗 iframe，页面脚本无法触及。
 - **`progress.html/progress.js`** — 页内进度窗（web-accessible iframe + nonce 鉴权）：保存进度逐条显示，多结果时内嵌 Zotero itemSelector 式勾选列表。
 - **`popup.html/popup.js`** — 设置页兼离线队列管理；未配置网关时兼作按钮弹窗。
 
-可选择附加纯文本快照，清除脚本和表单后保存。正文可能含敏感信息，仅在有权保存时勾选。设置页支持手选 RIS 或 BibTeX 文件，预览后确认导入。没有自动拦截浏览器下载。受浏览器保护页面不能注入。授权全站权限后，已打开的页面需刷新才会注入内容脚本。
+不包含：站点专用抓取器全集、网页快照（SingleFile）、RIS/BibTeX 文件拦截导入、Google Docs 集成、扩展商店发布。受浏览器保护页面不能注入。授权全站权限后，已打开的页面需刷新才会注入内容脚本。
 
 ## 凭据与存储
 
@@ -35,11 +35,5 @@ node --test tests/*.test.mjs
 ```
 
 测试（headless Chromium，经 apps/gui 的 Playwright，可用 `PDF_TEST_CHROMIUM` 指定可执行文件）覆盖：翻译器真实 DOM 检测（出版社/PubMed/arXiv/COinS/普通页面）、popup 凭据与含 PDF 附件的保存重试、进度窗渲染与选择、以及真实扩展加载的 E2E（检测→图标→保存→附件上传）。真实 Chrome 的权限弹窗与工具栏点击仍需人工验收。
-
-构建还生成 `dist/autonomics-bib-connector-{chrome,edge,firefox}.zip`，可在 dist 目录运行 `sha256sum -c SHA256SUMS`。Firefox 142+ 可用解压后的 manifest.json 临时加载。各平台包均未上架。
-
-升级前保留旧包。开发者模式下关闭浏览器，在原路径替换解压目录，使用原配置文件重新打开并核对待发送列表。回退时原路径换回旧包，不卸载扩展、不清除本地存储。旧版不支持的新任务先保留，恢复新版并核对目标后再重试。
-
-用 `BIB_PREVIOUS_ZIP` 指定旧版压缩包绝对路径启动升级回退测试，用 `BIB_EDGE` 指定 Edge 可执行文件进行页面测试。缺失平台或旧包时相应用例会跳过。见[合成库验收记录](../../docs/engineering/bibliography-phase2-validation_zh.md)。
 
 实现参考：[Zotero Connector 源码](https://github.com/zotero/zotero-connectors)、[Chrome activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)、[扩展跨源请求](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests)、[session 存储](https://developer.chrome.com/docs/extensions/reference/api/storage)。

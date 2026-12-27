@@ -6,62 +6,22 @@ import type { BibArticle } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { manualTags } from "./batch-organize";
 import { SearchDialog } from "./search-dialog";
 
 const textFields = ["title", "journal", "volume", "issue", "pages", "language", "issn", "essn"] as const;
 export const extraFieldLabels: Record<string, string> = {
   publisher: "Publisher", place: "Place", edition: "Edition", book_title: "Book title",
   university: "University", report_type: "Report type", institution: "Institution",
-  publication_date: "Publication date", original_date: "Original publication date",
-  series: "Series", conference_name: "Conference name",
   patent_number: "Patent number", website_title: "Website title", access_date: "Access date", url: "URL",
 };
 const typeFields: Record<string, string[]> = {
-  Preprint:["institution","series"],Software:["publisher","edition"],Standard:["institution","edition"],
-  Statute:["place","series"], Bill:["institution","series"],Case:["institution","place"], Manuscript:["institution","place"],
-  "Newspaper Article":["publisher","place"],"Encyclopedia Article":["book_title","publisher","edition"],
-  "Blog Post":["website_title"],Presentation:["conference_name","place"],Map:["publisher","place","edition"],
-  "Audio Recording":["publisher","series"],"Video Recording":["publisher","series"], Interview:["place","institution"],Archive:["institution","place","series"],
   Book: ["publisher", "place", "edition"], "Book Section": ["book_title", "publisher", "place", "edition"],
   Thesis: ["university", "place"], Report: ["institution", "report_type", "place"],
   Patent: ["patent_number", "institution", "place"], "Web Page": ["website_title"],
-  "Conference Paper": ["book_title", "conference_name", "publisher", "place"], Dataset: ["publisher"],
+  "Conference Paper": ["book_title", "publisher", "place"], Dataset: ["publisher"],
 };
 const identifierKinds = ["doi", "pmid", "pmc", "arxiv", "embase", "biorxiv", "s2", "openalex", "other"];
-const itemTypes = [
-  "Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper",
-  "Dataset", "Preprint", "Software", "Standard", "Statute", "Bill", "Case", "Manuscript", "Newspaper Article",
-  "Encyclopedia Article", "Blog Post", "Presentation", "Map", "Audio Recording", "Video Recording", "Interview", "Artwork", "Archive",
-];
-const contributorRoles = {
-  editors: ["editor", "seriesEditor"],
-  translators: ["translator"],
-  compilers: ["compiler"],
-  inventors: ["inventor"],
-} as const;
-type ContributorField = keyof typeof contributorRoles;
-
 const textareaClass = "min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm";
-
-function contributorText(article: BibArticle, field: ContributorField) {
-  const fields = article.extra_fields ?? {};
-  if (field in fields) return fields[field];
-  try {
-    const creators = JSON.parse(fields["zotero.creators"] ?? "[]") as Array<{
-      creatorType?: string;
-      name?: string;
-      lastName?: string;
-      firstName?: string;
-    }>;
-    return creators
-      .filter((value) => (contributorRoles[field] as readonly string[]).includes(value.creatorType ?? ""))
-      .map(value => value.name ?? [value.lastName, value.firstName].filter(Boolean).join(", "))
-      .join("\n");
-  } catch {
-    return "";
-  }
-}
 
 export function MetadataEditor({ article, revision, create = false, onClose, onSaved }: {
   article: BibArticle;
@@ -83,10 +43,6 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
   const change = (patch: Partial<BibArticle>) => { setDraft(current => ({ ...current, ...patch })); setDirty(true); };
-  const editExtra = (field: string, value: string) => {
-    // Empty remains an explicit override of source metadata.
-    change({ extra_fields: { ...draft.extra_fields, [field]: value } });
-  };
   const close = () => {
     if (!saving.current && (!dirty || window.confirm(t("metadataEditor.discardConfirm")))) onClose();
   };
@@ -112,16 +68,12 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
     }
     saving.current = true; setBusy(true); setError(null);
     try {
-      const nextTags=[...new Set(keywords.split(/\r?\n/).map(value=>value.trim()).filter(Boolean))];
-      const manual=manualTags(article);
-      const manualChange=keywords!==(article.keywords??[]).join("\n");
       const response = await gatewayRequest(create ? "POST" : "PUT", create ? "/bib/articles/manual" : `/bib/articles/${encodeURIComponent(article.id)}`, {
         ...(currentRevision ? { expected_revision: currentRevision } : {}),
         ...draft, title: draft.title.trim(), year: year.trim() ? Number(year) : null,
         authors: (draft.authors ?? []).map(author => ({ ...author, last_name: (author.last_name || author.name || "").trim() })),
         identifiers: (draft.identifiers ?? []).map(identifier => ({ ...identifier, value: identifier.value.trim() })),
-        keywords:nextTags,
-        ...(manualChange?{extra_fields:{...draft.extra_fields,"tags.manual":JSON.stringify(nextTags.filter(tag=>manual.includes(tag)||!article.keywords?.includes(tag)))}}:{}),
+        keywords: [...new Set(keywords.split(/\r?\n/).map(value => value.trim()).filter(Boolean))],
       });
       onSaved(response.article, response.revision);
     } catch (failure) {
@@ -156,10 +108,10 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
       {error && <div role="alert" className="mb-3 rounded border border-destructive/40 p-2 text-sm text-destructive">{error}{conflict && <div className="mt-2"><p>{t("metadataEditor.conflictNotice")}</p><Button size="xs" variant="outline" disabled={busy} onClick={() => void reload()}>{t("metadataEditor.loadLatest")}</Button></div>}</div>}
       <fieldset disabled={busy} className="space-y-4">
         <label className="block space-y-1"><span className="text-xs font-medium">{t("metadataEditor.itemType")}</span>
-          <Select items={Array.from(new Set([...itemTypes, ...(draft.pub_types ?? [])])).map(type => ({ value: type, label: type }))} value={draft.pub_types?.[0] ?? "Journal Article"}
+          <Select items={Array.from(new Set(["Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper", "Dataset", ...(draft.pub_types ?? [])])).map(type => ({ value: type, label: type }))} value={draft.pub_types?.[0] ?? "Journal Article"}
             onValueChange={next => next && change({ pub_types: [next, ...(draft.pub_types ?? []).slice(1)] })}>
             <SelectTrigger aria-label={t("metadataEditor.itemType")} className="block w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>{Array.from(new Set([...itemTypes, ...(draft.pub_types ?? [])])).map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent>
+            <SelectContent>{Array.from(new Set(["Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper", "Dataset", ...(draft.pub_types ?? [])])).map(type => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent>
           </Select>
         </label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -172,19 +124,7 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
           </label>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {([
-            ["publication_date", "zotero.date"],
-            ["original_date", "zotero.originalDate"],
-            ["series", "zotero.series"],
-            ["conference_name", "zotero.conferenceName"],
-          ] as const).filter(([field]) => field !== "conference_name" || ["Conference Paper","Presentation"].includes(draft.pub_types?.[0] ?? "") ||
-            Boolean(draft.extra_fields?.conference_name ?? draft.extra_fields?.["zotero.conferenceName"]))
-            .map(([field, source]) => <label key={field} className="space-y-1">
-              <span className="text-xs font-medium">{extraFieldLabel(field)}</span>
-              <Input value={draft.extra_fields?.[field] ?? draft.extra_fields?.[source] ?? ""}
-                onChange={event => editExtra(field, event.target.value)} />
-            </label>)}
-          {[...(typeFields[draft.pub_types?.[0] ?? "Journal Article"] ?? []).filter(field => field !== "conference_name" && field !== "series"), "url", "access_date"].map(field => <label key={field} className="space-y-1">
+          {[...(typeFields[draft.pub_types?.[0] ?? "Journal Article"] ?? []), "url", "access_date"].map(field => <label key={field} className="space-y-1">
             <span className="text-xs font-medium">{extraFieldLabel(field)}</span>
             <Input aria-label={extraFieldLabel(field)} value={draft.extra_fields?.[field] ?? ""} placeholder={field === "access_date" ? "YYYY-MM-DD" : undefined}
               onChange={event => { const extra_fields = { ...draft.extra_fields }; if (event.target.value) extra_fields[field] = event.target.value; else delete extra_fields[field]; change({ extra_fields }); }} />
@@ -202,14 +142,6 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
           </div>)}
           <Button type="button" size="xs" variant="outline" onClick={() => change({ authors: [...(draft.authors ?? []), { last_name: "", fore_name: "" }] })}><Plus />{t("metadataEditor.addAuthor")}</Button>
         </fieldset>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {(Object.keys(contributorRoles) as ContributorField[]).map(field => <label key={field} className="space-y-1">
-            <span className="text-xs font-medium">{t(`metadataEditor.${field}`)}</span>
-            <textarea className={textareaClass} value={contributorText(draft, field)}
-              onChange={event => editExtra(field, event.target.value)}
-              placeholder={t("metadataEditor.contributorHint")} />
-          </label>)}
-        </div>
         <fieldset className="space-y-2"><legend className="text-xs font-medium">{t("metadataEditor.identifiersLegend")}</legend>
           {(draft.identifiers ?? []).map((identifier, index) => <div key={index} className="flex items-center gap-2">
             <Select items={Array.from(new Set([...identifierKinds, identifier.kind])).map(kind => ({ value: kind, label: kind.toUpperCase() }))} value={identifier.kind}

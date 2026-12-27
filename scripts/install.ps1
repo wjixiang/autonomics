@@ -116,15 +116,7 @@ try {
     & $candidate --help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "The $version binary cannot run on this system." }
 
-    $worker = Join-Path $staging 'autonomics-embed-worker.exe'
-    $installedWorker = Join-Path $installDir 'autonomics-embed-worker.exe'
-    $replaceWorker = $false
-    if (Test-Path -LiteralPath $worker -PathType Leaf) {
-        Copy-Item -LiteralPath (Join-Path $staging 'embedding-licenses') -Destination $installDir -Recurse -Force
-        $replaceWorker = !(Test-Path -LiteralPath $installedWorker -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $worker).Hash -ne (Get-FileHash -LiteralPath $installedWorker).Hash
-    }
-    if (!$replaceWorker -and $alreadyInstalled -and (Get-FileHash -LiteralPath $binary).Hash -eq (Get-FileHash -LiteralPath $candidate).Hash) {
+    if ($alreadyInstalled -and (Get-FileHash -LiteralPath $binary).Hash -eq (Get-FileHash -LiteralPath $candidate).Hash) {
         Write-Output "Already installed autonomics $version at $binary"
     } else {
         $restart = $false
@@ -138,9 +130,6 @@ try {
             }
         }
         try {
-            if ($replaceWorker) {
-                [IO.File]::Copy($worker, $installedWorker, $true)
-            }
             if ($alreadyInstalled) {
                 $backup = Join-Path $staging 'previous.exe'
                 for ($attempt = 0; ; $attempt++) {

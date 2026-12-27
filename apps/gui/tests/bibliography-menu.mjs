@@ -26,7 +26,7 @@ server.stderr.on('data', chunk => { output += chunk; });
 let browser;
 try {
   for (let attempt = 0; ; attempt++) {
-    if (server.exitCode !== null || attempt > 1200) throw new Error(`Vite failed: ${output}`);
+    if (server.exitCode !== null || attempt > 100) throw new Error(`Vite failed: ${output}`);
     if (output.includes(origin)) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
@@ -387,7 +387,6 @@ try {
   await page.getByRole('button', { name: 'Organize (1)', exact: true }).click();
   const batch = page.getByRole('dialog', { name: 'Organize selected articles', exact: true });
   await batch.getByLabel('Batch tags', { exact: true }).fill('batch-tag');
-  await batch.getByRole("button", { name: "Preview changes" }).click();
   await batch.getByRole('button', { name: 'Apply', exact: true }).click();
   await batch.getByText('All selected articles updated.', { exact: true }).waitFor();
   assert.deepEqual(articles[0].keywords, ['genetics', 'review', 'batch-tag']);

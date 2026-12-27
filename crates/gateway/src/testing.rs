@@ -40,22 +40,10 @@ impl TestGateway {
 
     /// Graceful stop (HTTP shutdown and ACP harness teardown).
     pub async fn stop(self) {
-        drop(self.stop_and_keep_state().await);
-    }
-
-    /// Restart a default test gateway with its persisted state after downtime.
-    pub async fn restart_after(self, downtime: Duration) -> Self {
-        let dir = self.stop_and_keep_state().await;
-        tokio::time::sleep(downtime).await;
-        start_gateway(dir, None, None).await
-    }
-
-    async fn stop_and_keep_state(self) -> tempfile::TempDir {
         self.shutdown.cancel();
         self.lsp.shutdown().await;
         self.acp.shutdown_all().await;
         let _ = self.server.shutdown().await;
-        self._dir
     }
 }
 
@@ -75,28 +63,22 @@ pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, stat
 
 pub async fn start_test_gateway() -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
-    start_gateway(dir, None, None, false).await
+    start_gateway(dir, None, None).await
 }
 
 pub async fn start_test_gateway_with_adapter_registry(registry: reqwest::Url) -> TestGateway {
     let dir = tempfile::tempdir().unwrap();
-    start_gateway(dir, Some(registry), None, false).await
+    start_gateway(dir, Some(registry), None).await
 }
 
 pub async fn start_test_gateway_with_lsp(catalog: &str) -> TestGateway {
-    start_gateway(tempfile::tempdir().unwrap(), None, Some(catalog), false).await
-}
-
-/// Match an installation with a configured HTTP API token, including bibliography and Wiki.
-pub async fn start_gated_test_gateway() -> TestGateway {
-    start_gateway(tempfile::tempdir().unwrap(), None, None, true).await
+    start_gateway(tempfile::tempdir().unwrap(), None, Some(catalog)).await
 }
 
 async fn start_gateway(
     dir: tempfile::TempDir,
     adapter_registry: Option<reqwest::Url>,
     lsp_catalog: Option<&str>,
-    gated: bool,
 ) -> TestGateway {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -107,12 +89,7 @@ async fn start_gateway(
     let mut config = RuntimeConfig::default();
     isolate_runtime_paths(&mut config, root.join("data"), root.join("state"));
     config.embedding.enabled = false;
-    let config_store = Arc::new(
-        autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
-    );
-    let infra = ResearchServices::open_with_store(&config, config_store.clone())
-        .await
-        .unwrap();
+    let infra = ResearchServices::open(&config).await.unwrap();
     let hub = EventHub::new();
     let shutdown = CancellationToken::new();
     let token = uuid::Uuid::new_v4().simple().to_string();
@@ -136,6 +113,9 @@ async fn start_gateway(
     acp_manager
         .workspaces()
         .set_datalake(infra.datalake.clone());
+    let config_store = Arc::new(
+        autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
+    );
     let initial_mcp_config = config_store
         .section_typed::<autonomics_config::RuntimeMcpConfig>()
         .unwrap_or_default();
@@ -180,15 +160,7 @@ async fn start_gateway(
     let remote_hosts = crate::server::remote_hosts::RemoteHosts::load(&config.state_dir).unwrap();
     #[cfg(unix)]
     crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
-    let tasks = crate::control_plane::ControlPlane::open(
-        &config.state_dir,
-        acp_manager.clone(),
-        shutdown.clone(),
-    )
-    .await
-    .unwrap();
     let state = GatewayState {
-        tasks: tasks.clone(),
         #[cfg(unix)]
         remote_hosts,
         hub: hub.clone(),
@@ -214,19 +186,11 @@ async fn start_gateway(
     let wiki_shared = state.infra.wiki.clone();
     crate::hub::attach_acp_to_wiki(wiki_shared.clone(), acp_manager.clone()).await;
     crate::hub::spawn_wiki_event_bridge(state.hub.clone(), (*wiki_shared).clone());
-    let router = router_with_bib(
-        state,
-        token.clone(),
-        bib_shared,
-        wiki_shared,
-        gated.then(|| token.clone()),
-    );
+    let router = router_with_bib(state, token.clone(), bib_shared, wiki_shared, None);
     let server = api_server::server::start(router, "127.0.0.1:0")
         .await
         .unwrap();
     addr_slot.store(Some(Arc::new(server.addr().to_string())));
-    tasks.resume_preparing().await;
-    tasks.start_scheduler();
     let addr = server.addr();
 
     TestGateway {

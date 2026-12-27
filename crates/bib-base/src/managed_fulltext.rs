@@ -42,12 +42,6 @@ impl BibCore {
             let preferred=zotero_model::attachment_for_article(&tx,&ft.article_id).await?;
             let is_preferred=match &input.mode {
                 ImportMode::Attach { title, content_type, make_preferred } => {
-                    if key.starts_with("zt-") && let Some(existing)=zotero_model::attachment_by_key(&tx,&ft.article_id,key).await? {
-                        if existing.storage_hash!=ft.file_hash {
-                            return Err(Error::MetadataConflict("Source attachment bytes changed. Existing version preserved.".into()));
-                        }
-                        return Ok(Some(ft.clone()));
-                    }
                     let mut rows = tx.query("SELECT l.editable,l.archived FROM articleItems ai JOIN items i ON i.itemID=ai.itemID JOIN libraries l ON l.libraryID=i.libraryID WHERE ai.article_id=?1", turso::params![ft.article_id.clone()]).await?;
                     let row = rows.next().await?.ok_or_else(|| Error::NotFound(format!("article {}", ft.article_id)))?;
                     if row.get::<i64>(0)? == 0 || row.get::<i64>(1)? != 0 {
@@ -280,84 +274,4 @@ pub async fn store_pdf(
         })
         .await?
         .ok_or_else(|| Error::Unknown("PDF import did not commit".into()))
-}
-
-/// An original supplied by the user with a stable migration attachment key.
-pub struct MigratedAttachment {
-    pub article_id: String,
-    pub key: String,
-    pub filename: String,
-    pub title: Option<String>,
-    pub content_type: String,
-    pub format: FileFormat,
-    pub preferred: bool,
-}
-
-/// Keep file and attachment identity independent. Commit the attachment only
-/// after its original bytes are present in the literature store.
-pub async fn store_migrated_attachment(
-    shared: &BibShared,
-    input: MigratedAttachment,
-    bytes: Vec<u8>,
-) -> Result<crate::StoredAttachment> {
-    let storage = shared
-        .file_storage
-        .as_ref()
-        .ok_or_else(|| Error::Unknown("Bibliography file store is unavailable".into()))?;
-    let stored = stored_attachment(&input.article_id, &input.key, &input.filename, &bytes)
-        .canonicalized()
-        .ok_or_else(|| Error::Unknown("Invalid attachment address".into()))?;
-    if let Some(previous) = shared
-        .bib
-        .zotero_attachment_by_key(&input.article_id, &input.key)
-        .await?
-    {
-        if previous.storage_hash.as_deref() != Some(&stored.file_hash) {
-            return Err(Error::MetadataConflict(
-                "Source attachment bytes changed. Existing version preserved.".into(),
-            ));
-        }
-        return Ok(previous);
-    }
-    let path = literature_address(&stored.path)
-        .ok_or_else(|| Error::Unknown("Invalid attachment address".into()))?;
-    let size = bytes.len() as i64;
-    // The path includes the content digest. Equal uploads may safely race.
-    storage
-        .write_bytes(&path, bytes)
-        .await
-        .map_err(|err| Error::Unknown(err.to_string()))?;
-    let fulltext = FullText {
-        article_id: input.article_id.clone(),
-        attachment_key: Some(input.key.clone()),
-        file_path: stored.path,
-        file_format: input.format,
-        text_content: None,
-        source: FullTextSource::UserUpload,
-        file_hash: Some(stored.file_hash),
-        file_size: Some(size),
-        uploaded_at: Some(chrono::Utc::now()),
-        extract_status: (input.format != FileFormat::Other).then_some(ExtractStatus::Pending),
-        text_format: None,
-        extracted_by: None,
-        extract_error: None,
-    };
-    shared
-        .bib
-        .commit_managed_import(ManagedImport {
-            fulltext,
-            filename: input.filename,
-            source_url: None,
-            mode: ImportMode::Attach {
-                title: input.title,
-                content_type: input.content_type,
-                make_preferred: input.preferred,
-            },
-        })
-        .await?;
-    shared
-        .bib
-        .zotero_attachment_by_key(&input.article_id, &input.key)
-        .await?
-        .ok_or_else(|| Error::NotFound(input.key))
 }

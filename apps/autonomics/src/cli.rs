@@ -48,10 +48,6 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Manage the local Harrier CPU model through the gateway.
-    #[command(subcommand)]
-    Embedding(EmbeddingAction),
-
     /// Bibliography management — upload full-text PDFs, list pending requests.
     Bib(BibArgs),
 
@@ -83,61 +79,3 @@ pub enum Command {
 #[cfg(test)]
 #[path = "cli_tests.rs"]
 mod cli_tests;
-
-#[derive(Debug, Subcommand)]
-pub enum EmbeddingAction {
-    /// Manage the active Wiki's local index through the gateway.
-    Index {
-        #[arg(long,default_value="wiki",value_parser=["wiki"])]
-        library: String,
-        #[command(subcommand)]
-        command: WikiIndexCommand,
-    },
-    /// Print local installation, job and worker status.
-    Status,
-    /// Verify and install from embeddings/inbox or the configured HTTPS mirror.
-    Install,
-    /// Stop the current installation by its job ID.
-    Cancel { job_id: String },
-    /// Run fixed input through the CPU worker.
-    Probe,
-    /// Release the resident worker without deleting weights.
-    Unload,
-    /// Remove installed model files only. Unload a running worker first.
-    Uninstall,
-}
-
-#[derive(Debug, Subcommand)]
-pub enum WikiIndexCommand {
-    /// Preview indexing the current Wiki with the pinned default profile.
-    Plan {
-        #[arg(long)]
-        no_md: bool,
-        #[arg(long)]
-        no_notes: bool,
-    },
-    /// Confirm the plan ID and revision returned by plan.
-    Enable {
-        #[arg(long)]
-        plan_id: String,
-        #[arg(long)]
-        revision: i64,
-    },
-    /// Print binding, source revision, coverage and progress.
-    Status,
-    /// Apply an explicit maintenance action to a known revision.
-    Maintain {
-        #[arg(value_parser=["pause","resume","retry","rebuild","cancel_build","rollback","disable","purge"])]
-        action: String,
-        #[arg(long)]
-        revision: i64,
-    },
-    /// Run a hybrid Wiki search, optionally allowing keyword fallback.
-    Search {
-        query: String,
-        #[arg(long)]
-        tag: Vec<String>,
-        #[arg(long)]
-        fallback: bool,
-    },
-}

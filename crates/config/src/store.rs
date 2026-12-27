@@ -128,17 +128,6 @@ impl ConfigStore {
                     payload_json    TEXT NOT NULL,
                     revision        INTEGER NOT NULL DEFAULT 1,
                     updated_at      INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS embedding_profiles (
-                    id TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    settings_json TEXT NOT NULL,
-                    PRIMARY KEY (id, version)
-                );
-                CREATE TABLE IF NOT EXISTS embedding_preferences (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
-                    profile_id TEXT NOT NULL,
-                    profile_version TEXT NOT NULL
                 );",
             )
             .await?;

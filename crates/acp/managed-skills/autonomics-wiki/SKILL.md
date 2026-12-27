@@ -9,12 +9,6 @@ Use the local Autonomics daemon HTTP API directly. Do **not** use MCP tools for 
 
 First look up the needed operation in [references/endpoints.md](references/endpoints.md), then inspect exact request/response models in [references/openapi.json](references/openapi.json) under `components.schemas`.
 
-## Optional local semantic search
-
-Use keyword search by default. For a requested hybrid search, read `GET /api/v1/wiki/search/semantic/v2` for the active Wiki. Require an enabled, authorized, ready index. POST `{"mode":"hybrid","query":"…","fallback":"error"}` to `/api/v1/wiki/search/v2` with the original tags and time bounds. Use `fallback: "lexical"` only when keyword fallback is acceptable and disclose `effective_mode` and `reason`. Honor a 403 and never retry it through another provider.
-
-Open the entry and verify the current source before quoting. Check `evidence.cell_id`, source hash and byte range when available. Repeat the search if the source changed. A search request does not authorize installing models, changing bindings, rebuilding indexes or sending text externally.
-
 ## Connection & Auth
 
 Resolve the daemon base URL in this order:

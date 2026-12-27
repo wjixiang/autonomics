@@ -231,7 +231,7 @@ async fn read_item(
     Path(id): Path<String>,
 ) -> Result<Json<Value>> {
     Ok(Json(
-        json!({"item": shared.rss.get_item(&id).await.map_err(error)?,"versions":shared.rss.versions(&id).await.map_err(error)?}),
+        json!({"item": shared.rss.get_item(&id).await.map_err(error)?}),
     ))
 }
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -296,10 +296,31 @@ async fn import_item(
         ));
     }
     let article = rss::article_from_item(&item);
-    let article =
-        crate::bib::daily::capture(&shared, article, "rss", id.clone(), input.collection_id)
-            .await
-            .map_err(|e| error(rss::RssError::Conflict(e.to_string())))?;
+    match &input.collection_id {
+        Some(collection_id) => {
+            shared
+                .bib
+                .upsert_articles_with_collection(
+                    std::slice::from_ref(&article),
+                    collection_id,
+                    &[bib_base::CollectionAssignment {
+                        article_id: article.id.clone(),
+                        role: bib_types::ArticleRole::Requested,
+                        added_by: bib_types::AddedBy::User,
+                        note: Some("Imported from RSS subscription".into()),
+                    }],
+                )
+                .await
+                .map_err(|e| error(rss::RssError::Fetch(e.to_string())))?;
+        }
+        None => {
+            shared
+                .bib
+                .upsert_article(&article)
+                .await
+                .map_err(|e| error(rss::RssError::Fetch(e.to_string())))?;
+        }
+    }
     shared
         .rss
         .mark_imported(&id, &article.id)

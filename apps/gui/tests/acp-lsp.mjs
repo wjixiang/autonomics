@@ -21,13 +21,6 @@ async function openFile(page, path) {
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("nav").first().getByRole("button", { name: "External ACP", exact: true }).click();
   await page.locator(`[data-acp-workspace-open="${workspaceId}"]`).click();
-  if (path === "src/main.rs") {
-    const registry = page.locator("details").filter({ hasText: "Manage language servers" });
-    await registry.locator("summary").click();
-    await registry.getByRole("button", { name: "Check connection" }).click();
-    await registry.getByText("Handshake successful").waitFor();
-    await registry.locator("summary").click();
-  }
   const tree = page.getByTestId("acp-workspace-files").getByRole("tree");
   await tree.locator('[data-file-row="src"]').click();
   await tree.press("ArrowRight");
@@ -41,7 +34,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   let installation;
-  await page.route(/\/lsp\/server(\?.*)?$/, async (route) => {
+  await page.route("**/lsp/server*", async (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() === "POST") {
       installation = route.request().postDataJSON();

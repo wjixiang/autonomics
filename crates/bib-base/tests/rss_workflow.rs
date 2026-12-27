@@ -210,7 +210,6 @@ async fn check_feed_dedups_and_supports_not_modified() {
         .find(|item| item.guid == "g1")
         .unwrap();
     let first_id = first.id;
-    let history_id = first_id.clone();
     shared.rss.set_item_read(&first_id, true).await.unwrap();
 
     // A later fetch fills in metadata while retaining the original item.
@@ -229,7 +228,6 @@ async fn check_feed_dedups_and_supports_not_modified() {
     assert_eq!(outcome.status, "fetched");
     assert_eq!(outcome.new_items, 0);
 
-    assert_eq!(shared.rss.versions(&history_id).await.unwrap().len(), 1);
     // 304 keeps the inbox untouched.
     let origin3 = serve("304 Not Modified", "", "").await;
     shared
@@ -357,108 +355,4 @@ async fn scheduler_keeps_http_errors_on_the_feed_and_manual_success_clears_them(
     );
     assert!(scheduler.status().last_error.is_none());
     scheduler.shutdown().await;
-}
-
-#[tokio::test]
-async fn tracked_search_is_incremental_and_does_not_archive() {
-    use bib_base::{LiteratureGateway, LiteratureSource, SourceBatch};
-    use bib_types::{Article, Identifier, StructuredSearch};
-    use std::sync::Arc;
-    struct Fixture;
-    #[async_trait::async_trait]
-    impl LiteratureSource for Fixture {
-        fn name(&self) -> &'static str {
-            "fixture"
-        }
-        async fn search(
-            &self,
-            query: &StructuredSearch,
-            _limit: usize,
-        ) -> bib_base::Result<SourceBatch> {
-            assert_eq!(query.keywords.as_ref().unwrap(), &["test term"]);
-            let mut article = Article::new("test", "Test term");
-            article.identifiers.push(Identifier::doi("10.1000/test"));
-            Ok(SourceBatch {
-                source: "fixture".into(),
-                total: 1,
-                articles: vec![article],
-                error: None,
-            })
-        }
-        async fn fetch(&self, _: &Identifier) -> bib_base::Result<Option<Article>> {
-            Ok(None)
-        }
-    }
-    let mut shared = BibShared::open_in_memory().await.unwrap();
-    shared.gateway = Arc::new(LiteratureGateway::new().with_source(Arc::new(Fixture)));
-    let feed = shared
-        .rss
-        .create_feed(spec("autonomics-search://fixture?q=test%20term"))
-        .await
-        .unwrap();
-    let broken = shared
-        .rss
-        .create_feed(spec("autonomics-search://offline?q=test"))
-        .await
-        .unwrap();
-    assert_eq!(
-        rss::check_feed(&shared, &feed.id).await.unwrap().new_items,
-        1
-    );
-    for _ in 0..2 {
-        assert!(rss::check_feed(&shared, &broken.id).await.is_err());
-    }
-    assert_eq!(
-        rss::check_feed(&shared, &feed.id).await.unwrap().new_items,
-        0
-    );
-    let (items, _) = shared.rss.items(None, None, 10).await.unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(
-        rss::article_from_item(&items[0]).doi(),
-        Some("10.1000/test")
-    );
-    assert_eq!(shared.bib.article_count().await.unwrap(), 0);
-}
-
-#[tokio::test]
-async fn check_delta_survives_replays_edits_and_pause() {
-    let shared = BibShared::open_in_memory().await.unwrap();
-    let store = &shared.rss;
-    let feed = store
-        .create_feed(spec("https://example.org/feed"))
-        .await
-        .unwrap();
-    let mut items = rss::parse_feed(
-        "<rss><channel><item><guid>same</guid><title>First</title></item></channel></rss>",
-    )
-    .unwrap();
-    let outcome = rss::CheckOutcome {
-        feed_id: feed.id.clone(),
-        status: "fetched",
-        new_items: 0,
-        total_items: 1,
-        error: None,
-    };
-    for (title, expected) in [("First", (1, 0)), ("First", (0, 0)), ("Revised", (0, 1))] {
-        items[0].title = title.into();
-        store.commit_check(&feed, &outcome, &items).await.unwrap();
-        let current = store.get_feed(&feed.id).await.unwrap();
-        assert_eq!((current.last_added, current.last_changed), expected);
-    }
-    let (rows, _) = store.items(None, None, 10).await.unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        store.versions(&rows[0].id).await.unwrap()[0]["title"],
-        "First"
-    );
-    store.delete_item(&rows[0].id).await.unwrap();
-    store.commit_check(&feed, &outcome, &items).await.unwrap();
-    assert_eq!(store.total_items().await.unwrap(), 0);
-    store
-        .set_enabled(&feed.id, feed.version, false)
-        .await
-        .unwrap();
-    assert!(store.commit_check(&feed, &outcome, &items).await.is_err());
-    assert!(store.due_feeds(i64::MAX, 10).await.unwrap().is_empty());
 }

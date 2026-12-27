@@ -12,8 +12,6 @@ pub(crate) struct AttachmentUpload {
     title: Option<String>,
     /// Whether this becomes the preferred attachment (default true for HTTP uploads).
     preferred: Option<bool>,
-    /// Stable source attachment key for Zotero migration.
-    migration_key: Option<String>,
 }
 
 #[derive(utoipa::ToSchema)]
@@ -96,14 +94,7 @@ pub(crate) struct CollectionPatch {
 #[openapi(
     modifiers(&BibliographyMetadata),
     paths(
-        crate::replica::provision,
-        crate::replica::exchange,
         crate::bib::health,
-        crate::bib::daily::notes,
-        crate::bib::daily::save_note,
-        crate::bib::daily::inbox,
-        crate::bib::daily::attachments,
-        crate::bib::daily::membership,
         crate::bib::list_articles,
         crate::bib::create_article,
         crate::bib::create_manual_article,
@@ -118,15 +109,6 @@ pub(crate) struct CollectionPatch {
         crate::bib::delete_article,
         crate::bib::list_attachments,
         crate::bib::upload_attachment,
-        crate::bib::list_snapshots,
-        crate::bib::snapshot_schedule,
-        crate::bib::configure_snapshot_schedule,
-        crate::bib::create_snapshot,
-        crate::bib::verify_snapshot,
-        crate::bib::restore_snapshot,
-        crate::bib::list_migration_chunks,
-        crate::bib::put_migration_chunk,
-        crate::bib::commit_migration_attachment,
         crate::bib::get_attachment,
         crate::bib::delete_attachment_by_key,
         crate::bib::set_preferred_attachment,
@@ -176,10 +158,6 @@ pub(crate) struct CollectionPatch {
         crate::bib::update_saved_search,
         crate::bib::delete_saved_search,
         crate::bib::search_index_status,
-        crate::bib::managed_semantic_status,
-        crate::bib::managed_semantic_commit,
-        crate::bib::managed_semantic_plan,
-        crate::bib::managed_semantic_maintenance,
         crate::bib::semantic_search_status,
         crate::bib::configure_semantic_search,
         crate::bib::rebuild_search_index,
@@ -201,27 +179,10 @@ pub(crate) struct CollectionPatch {
         crate::discovery::acquisition,
         crate::discovery::cancel_acquisition,
         crate::bib_transfer::preview,
-        crate::bib_transfer::update_migration,
-        crate::bib_transfer::migration_journal,
-        crate::bib_transfer::zotero_source,
-        crate::bib_transfer::write_zotero_source,
-        crate::bib_transfer::preview_zotero_rollback,
-        crate::bib_transfer::apply_zotero_rollback,
-        crate::bib_transfer::import_note,
-        crate::bib_transfer::imported_notes,
-        crate::bib_transfer::zotero_reference,
-        crate::bib_transfer::note_source,
-        crate::bib_transfer::note_view,
-        crate::bib_transfer::update_note_view,
         crate::bib_transfer::commit,
         crate::bib_transfer::render,
         crate::bib_transfer::duplicates,
-        crate::bib_transfer::review_duplicates,
         crate::bib_transfer::merge,
-        crate::bib_transfer::list_undo,
-        crate::bib_transfer::preview_undo,
-        crate::bib_transfer::apply_undo,
-        crate::bib_transfer::recover_merge_copy,
         crate::rss::list_feeds,
         crate::rss::create_feed,
         crate::rss::status,
@@ -237,7 +198,7 @@ pub(crate) struct CollectionPatch {
         crate::rss::items,
     ),
     // `ResultsQuery` inlines this enum as a `$ref`; it must be registered.
-    components(schemas(bib_types::discovery::DiscoveryResultOrder, bib_base::library_undo::UndoKind, bib_base::library_merge::DuplicateLink)),
+    components(schemas(bib_types::discovery::DiscoveryResultOrder)),
     tags(
         (name = "bibliography", description = "Literature records and recycle bin"),
         (name = "bibliography-attachments", description = "Attachments, full text, extraction and downloads"),
@@ -311,14 +272,8 @@ mod tests {
                 let mut methods = RouteMethods::default();
                 methods.visit_expr(&node.args[1]);
                 for method in methods.0 {
-                    self.0.insert((
-                        if path.value().starts_with("/api/v1/") {
-                            path.value()
-                        } else {
-                            format!("/api/v1/bib{}", path.value())
-                        },
-                        method,
-                    ));
+                    self.0
+                        .insert((format!("/api/v1/bib{}", path.value()), method));
                 }
             }
             syn::visit::visit_expr_method_call(self, node);
@@ -328,7 +283,6 @@ mod tests {
     #[test]
     fn every_bibliography_route_is_documented_with_the_correct_method() {
         let mut routes = Routes::default();
-        routes.visit_file(&syn::parse_file(include_str!("replica.rs")).unwrap());
         for source in [
             include_str!("bib.rs"),
             include_str!("discovery.rs"),

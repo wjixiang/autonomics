@@ -471,7 +471,7 @@ impl BibCore {
                     let (article,status)=if let Some(existing)=existing.into_iter().next(){(existing,DiscoveryImportStatus::AlreadyPresent)}else{
                         let mut article=record.selected.article.clone();article.id=canonical_id(&record,library);article.created_at=Some(Utc::now());article.updated_at=article.created_at;
                         if !BibCore::hydrate_article_ids_on(&tx,std::slice::from_ref(&article.id)).await?.is_empty(){return Err(Error::SearchConflict("generated import identity collides with an unrelated record".into()));}
-                        Self::upsert_article_in_tx(&tx,&article).await?;crate::zotero_model::ensure_article_item_in_library(&tx,&article.id,library).await?;crate::zotero_model::write_article_item(&tx,&article).await?;crate::bib_base::sync_search_index(&tx,&article.id).await?;
+                        Self::upsert_article_in_tx(&tx,&article).await?;crate::zotero_model::ensure_article_item_in_library(&tx,&article.id,library).await?;crate::zotero_model::sync_article_item(&tx,&article.id).await?;crate::bib_base::sync_search_index(&tx,&article.id).await?;
                         (article,DiscoveryImportStatus::Imported)
                     };
                     let mut collection_added=false;

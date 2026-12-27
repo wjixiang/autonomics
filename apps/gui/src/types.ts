@@ -200,7 +200,6 @@ export type EmbeddingConfig = {
 };
 
 export type BibArticle = {
-  created_at?: string | null;
   id: string;
   citekey?: string;
   title: string;

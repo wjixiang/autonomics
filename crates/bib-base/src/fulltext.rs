@@ -86,15 +86,45 @@ pub struct ExtractedTextRepair {
 
 impl BibCore {
     pub(crate) async fn write_fulltext_row(conn: &turso::Connection, ft: &FullText) -> Result<()> {
-        conn.execute(
-            "INSERT INTO fulltexts (article_id,file_path,file_format,source,file_hash,file_size,uploaded_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7)
-             ON CONFLICT(article_id) DO UPDATE SET file_path=excluded.file_path,file_format=excluded.file_format,
-             source=excluded.source,file_hash=excluded.file_hash,file_size=excluded.file_size,uploaded_at=excluded.uploaded_at",
-            turso::params![ft.article_id.clone(),ft.file_path.clone(),ft.file_format.as_str(),ft.source.as_str(),
-              ft.file_hash.clone(),ft.file_size,ft.uploaded_at.map(|t|t.to_rfc3339())]
-        ).await?;
-        Ok(())
+        let result: Result<()> = conn
+            .execute(
+                "INSERT INTO fulltexts \
+             (article_id, file_path, file_format, text_content, source, \
+              file_hash, file_size, uploaded_at, \
+              extract_status, text_format, extracted_by, extract_error) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+             ON CONFLICT(article_id) DO UPDATE SET \
+                file_path = excluded.file_path, \
+                file_format = excluded.file_format, \
+                text_content = excluded.text_content, \
+                source = excluded.source, \
+                file_hash = excluded.file_hash, \
+                file_size = excluded.file_size, \
+                uploaded_at = excluded.uploaded_at, \
+                extract_status = excluded.extract_status, \
+                text_format = excluded.text_format, \
+                extracted_by = excluded.extracted_by, \
+                extract_error = excluded.extract_error",
+                turso::params![
+                    ft.article_id.clone(),
+                    ft.file_path.clone(),
+                    ft.file_format.as_str(),
+                    ft.text_content.clone(),
+                    ft.source.as_str(),
+                    ft.file_hash.clone(),
+                    ft.file_size,
+                    ft.uploaded_at.map(|t| t.to_rfc3339()),
+                    ft.extract_status.map(|s| s.as_str()),
+                    ft.text_format.map(|f| f.as_str()),
+                    ft.extracted_by.clone(),
+                    ft.extract_error.clone(),
+                ],
+            )
+            .await
+            .map(|_| ())
+            .map_err(crate::error::Error::from);
+
+        result
     }
 
     /// Insert or update a full-text record.
@@ -234,7 +264,38 @@ impl BibCore {
     pub async fn upsert_fulltext_pending(&self, ft: &FullText) -> Result<()> {
         let conn = self.write_conn();
         let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
-        let mut result = Self::write_fulltext_row(&tx, ft).await;
+        let mut result: Result<()> = tx
+            .execute(
+                "INSERT INTO fulltexts \
+             (article_id, file_path, file_format, text_content, source, \
+              file_hash, file_size, uploaded_at, \
+              extract_status, text_format, extracted_by, extract_error) \
+             VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, ?7, 'pending', NULL, NULL, NULL) \
+             ON CONFLICT(article_id) DO UPDATE SET \
+                file_path = excluded.file_path, \
+                file_format = excluded.file_format, \
+                text_content = NULL, \
+                source = excluded.source, \
+                file_hash = excluded.file_hash, \
+                file_size = excluded.file_size, \
+                uploaded_at = excluded.uploaded_at, \
+                extract_status = 'pending', \
+                text_format = NULL, \
+                extracted_by = NULL, \
+                extract_error = NULL",
+                turso::params![
+                    ft.article_id.clone(),
+                    ft.file_path.clone(),
+                    ft.file_format.as_str(),
+                    ft.source.as_str(),
+                    ft.file_hash.clone(),
+                    ft.file_size,
+                    ft.uploaded_at.map(|t| t.to_rfc3339()),
+                ],
+            )
+            .await
+            .map(|_| ())
+            .map_err(crate::error::Error::from);
 
         if result.is_ok() {
             result = crate::bib_base::sync_search_index(&tx, &ft.article_id).await;
@@ -274,7 +335,28 @@ impl BibCore {
                 .await?
                 .is_some());
         }
-        Ok(false)
+        let conn = self.write_conn();
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
+        let n = tx
+            .execute(
+                "UPDATE fulltexts \
+             SET text_content = NULL, extract_status = 'pending', \
+                 text_format = NULL, extracted_by = NULL, extract_error = NULL \
+             WHERE article_id = ?1",
+                turso::params![article_id],
+            )
+            .await?;
+        if n == 0 {
+            let _ = tx.rollback().await;
+            return Ok(false);
+        }
+        crate::bib_base::sync_search_index(&tx, article_id).await?;
+        if let Some(legacy) = crate::zotero_model::LegacyFulltext::load(&tx, article_id).await? {
+            crate::zotero_model::sync_fulltext_attachment(&tx, &legacy).await?;
+        }
+        crate::bib_base::sync_search_index(&tx, article_id).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Atomically claim a pending extraction: `pending → running`.
@@ -290,7 +372,15 @@ impl BibCore {
                 .mark_attachment_extraction_running(&attachment.key)
                 .await;
         }
-        Ok(false)
+        let conn = self.write_conn();
+        let n = conn
+            .execute(
+                "UPDATE fulltexts SET extract_status = 'running' \
+             WHERE article_id = ?1 AND extract_status = 'pending'",
+                turso::params![article_id],
+            )
+            .await?;
+        Ok(n > 0)
     }
 
     /// Persist a finished extraction: text, format, provenance, and the
@@ -326,7 +416,55 @@ impl BibCore {
                 .await
                 .map(|_| ());
         }
-        Err(crate::Error::NotFound(article_id.into()))
+        let conn = self.write_conn();
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
+        let mut result: Result<()> = tx
+            .execute(
+                "UPDATE fulltexts \
+             SET text_content = ?2, extract_status = 'done', \
+                 text_format = ?3, extracted_by = ?4, extract_error = NULL \
+             WHERE article_id = ?1",
+                turso::params![article_id, text, format.as_str(), extracted_by],
+            )
+            .await
+            .map(|_| ())
+            .map_err(crate::error::Error::from);
+
+        if result.is_ok() {
+            // Same promotion as upsert_fulltext: collection listings should
+            // reflect that real full text now exists.
+            result = tx
+                .execute(
+                    "UPDATE collectionItems \
+             SET fetch_status = 'fulltext_available' \
+             WHERE itemID = (SELECT itemID FROM articleItems WHERE article_id=?1) AND fetch_status != 'fulltext_available'",
+                    turso::params![article_id],
+                )
+                .await
+                .map(|_| ())
+                .map_err(crate::error::Error::from);
+        }
+
+        if result.is_ok() {
+            result = crate::bib_base::sync_search_index(&tx, article_id).await;
+        }
+        if result.is_ok() {
+            if let Some(legacy) = crate::zotero_model::LegacyFulltext::load(&tx, article_id).await?
+            {
+                result = crate::zotero_model::sync_fulltext_attachment(&tx, &legacy).await;
+            }
+        }
+        if result.is_ok() {
+            result = crate::bib_base::sync_search_index(&tx, article_id).await;
+        }
+
+        if result.is_err() {
+            let _ = tx.rollback().await;
+            return result;
+        }
+
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Persist a failed extraction with its error message.
@@ -343,7 +481,20 @@ impl BibCore {
                 .await
                 .map(|_| ());
         }
-        Err(crate::Error::NotFound(article_id.into()))
+        let conn = self.write_conn();
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate).await?;
+        tx.execute(
+            "UPDATE fulltexts SET extract_status = 'failed', extract_error = ?2 \
+             WHERE article_id = ?1",
+            turso::params![article_id, error],
+        )
+        .await?;
+        if let Some(legacy) = crate::zotero_model::LegacyFulltext::load(&tx, article_id).await? {
+            crate::zotero_model::sync_fulltext_attachment(&tx, &legacy).await?;
+        }
+        crate::bib_base::sync_search_index(&tx, article_id).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Return every `running` extraction to `pending` (startup sweep).
@@ -352,7 +503,16 @@ impl BibCore {
     /// process — no live worker would leave them — so resetting them all
     /// is safe at startup, before any new task is spawned.
     pub async fn reset_stale_running(&self) -> Result<u64> {
-        self.reset_stale_attachment_running().await
+        let attachment_count = self.reset_stale_attachment_running().await?;
+        let conn = self.write_conn();
+        let legacy_count = conn
+            .execute(
+                "UPDATE fulltexts SET extract_status = 'pending' WHERE extract_status = 'running'",
+                turso::params![],
+            )
+            .await
+            .map_err(crate::error::Error::from)?;
+        Ok(attachment_count.max(legacy_count))
     }
 
     /// Return attachment-keyed `running` rows to `pending`.
@@ -376,12 +536,9 @@ impl BibCore {
         let conn = self.conn();
         let mut rows = conn
             .query(
-                format!(
-                    "SELECT article_id, file_path, file_format FROM {} \
+                "SELECT article_id, file_path, file_format FROM fulltexts \
              WHERE extract_status IN ('pending', 'failed') \
                AND (file_path LIKE 'local://%' OR file_path LIKE 'vfs://%')",
-                    crate::item_cutover::FULLTEXT
-                ),
                 turso::params![],
             )
             .await?;
@@ -437,16 +594,13 @@ impl BibCore {
         let conn = self.conn();
         let mut rows = conn
             .query(
-                format!(
-                    "SELECT MAP.article_id, I.key, L.text_content, L.text_format \
-                 FROM {} L \
+                "SELECT MAP.article_id, I.key, L.text_content, L.text_format \
+                 FROM fulltexts L \
                  JOIN articleItems MAP ON MAP.article_id = L.article_id \
                  JOIN itemAttachments AI ON AI.itemID = MAP.attachmentItemID \
                  JOIN items I ON I.itemID = AI.itemID \
                  JOIN fulltextItems F ON F.itemID = AI.itemID \
                  WHERE L.extract_status = 'done' AND L.text_content IS NOT NULL",
-                    crate::item_cutover::FULLTEXT
-                ),
                 turso::params![],
             )
             .await?;
@@ -477,11 +631,8 @@ impl BibCore {
         let conn = self.conn();
         let mut rows = conn
             .query(
-                format!(
-                    "SELECT article_id, text_content, text_format FROM {} \
+                "SELECT article_id, text_content, text_format FROM fulltexts \
                  WHERE extract_status = 'done' AND text_content IS NOT NULL",
-                    crate::item_cutover::FULLTEXT
-                ),
                 turso::params![],
             )
             .await?;
@@ -559,13 +710,10 @@ impl BibCore {
         let conn = self.conn();
         let mut rows = conn
             .query(
-                format!(
-                    "SELECT article_id, file_path, file_format, text_content, \
+                "SELECT article_id, file_path, file_format, text_content, \
                         source, file_hash, file_size, uploaded_at, \
                         extract_status, text_format, extracted_by, extract_error \
-                 FROM {} WHERE article_id = ?1",
-                    crate::item_cutover::FULLTEXT
-                ),
+                 FROM fulltexts WHERE article_id = ?1",
                 turso::params![article_id],
             )
             .await?;
@@ -611,11 +759,8 @@ impl BibCore {
         for id in ids {
             let mut rows = conn
                 .query(
-                    format!(
-                        "SELECT article_id, file_path, extract_status, text_format \
-                     FROM {} WHERE article_id = ?1",
-                        crate::item_cutover::FULLTEXT
-                    ),
+                    "SELECT article_id, file_path, extract_status, text_format \
+                     FROM fulltexts WHERE article_id = ?1",
                     turso::params![id.clone()],
                 )
                 .await?;
@@ -661,15 +806,12 @@ impl BibCore {
         let conn = self.conn();
         let mut rows = conn
             .query(
-                format!(
-                    "SELECT article_id, file_path, file_format, text_content, source, \
+                "SELECT article_id, file_path, file_format, text_content, source, \
                         file_hash, file_size, uploaded_at, \
                         extract_status, text_format, extracted_by, extract_error, \
                         COALESCE(LENGTH(text_content), 0), \
                         COALESCE(SUBSTR(text_content, ?2, ?3), '') \
-                 FROM {} WHERE article_id = ?1",
-                    crate::item_cutover::FULLTEXT
-                ),
+                 FROM fulltexts WHERE article_id = ?1",
                 turso::params![article_id, offset as i64 + 1, limit as i64,],
             )
             .await?;

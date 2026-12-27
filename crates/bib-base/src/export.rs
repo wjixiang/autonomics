@@ -5,7 +5,6 @@
 //! already derives `Serialize`.
 
 use bib_types::{Article, ExportFormat};
-use serde_json::{Value, json};
 
 /// Render a single article into the requested citation format.
 pub fn render(article: &Article, format: ExportFormat) -> String {
@@ -69,122 +68,6 @@ fn article_url(article: &Article) -> Option<&str> {
         })
         .map(|id| id.value.as_str())
 }
-/// Editable values take precedence over the archive from the source library.
-fn contributors(article: &Article, role: &str) -> Vec<Value> {
-    let override_key = match role {
-        "editor" => "editors",
-        "translator" => "translators",
-        "compiler" => "compilers",
-        "inventor" => "inventors",
-        "collection-editor" => "series_editors",
-        _ => return Vec::new(),
-    };
-    if let Some(edited) = article.extra_fields.get(override_key) {
-        return edited
-            .lines()
-            .filter_map(|line| {
-                let name = line.trim();
-                if name.is_empty() {
-                    return None;
-                }
-                Some(if let Some((family, given)) = name.split_once(',') {
-                    json!({"family":family.trim(),"given":given.trim()})
-                } else {
-                    json!({"literal":name})
-                })
-            })
-            .collect();
-    }
-    let source = article
-        .extra_fields
-        .get("zotero.creators")
-        .and_then(|data| serde_json::from_str::<Vec<Value>>(data).ok())
-        .unwrap_or_default();
-    source
-        .iter()
-        .filter(|value| {
-            value["creatorType"].as_str() == Some(role)
-                || role == "editor" && value["creatorType"].as_str() == Some("seriesEditor")
-                || role == "collection-editor"
-                    && value["creatorType"].as_str() == Some("seriesEditor")
-        })
-        .filter_map(|value| {
-            if let Some(name) = value["name"]
-                .as_str()
-                .filter(|name| !name.trim().is_empty())
-            {
-                return Some(json!({"literal":name}));
-            }
-            let family = value["lastName"].as_str().unwrap_or_default();
-            let given = value["firstName"].as_str().unwrap_or_default();
-            (!family.is_empty() || !given.is_empty()).then(|| {
-                if given.is_empty() && value["fieldMode"].as_u64() == Some(1) {
-                    json!({"literal":family})
-                } else {
-                    json!({"family":family,"given":given})
-                }
-            })
-        })
-        .collect()
-}
-
-fn publication_date(article: &Article) -> Option<&str> {
-    article
-        .extra_fields
-        .get("publication_date")
-        .or_else(|| article.extra_fields.get("zotero.date"))
-        .map(String::as_str)
-        .filter(|s| !s.trim().is_empty())
-}
-
-fn date_parts(value: &str) -> Option<Vec<u16>> {
-    let mut parts = value.split('-');
-    let year = parts.next()?;
-    if year.len() != 4 {
-        return None;
-    }
-    let year = year.parse().ok().filter(|year| *year > 0)?;
-    let Some(month) = parts.next() else {
-        return Some(vec![year]);
-    };
-    let month: u16 = month
-        .parse()
-        .ok()
-        .filter(|month| (1..=12).contains(month))?;
-    let Some(day) = parts.next() else {
-        return Some(vec![year, month]);
-    };
-    let day: u16 = day.parse().ok()?;
-    if parts.next().is_some()
-        || chrono::NaiveDate::from_ymd_opt(year.into(), month.into(), day.into()).is_none()
-    {
-        return None;
-    }
-    Some(vec![year, month, day])
-}
-
-fn csl_date(value: &str) -> Value {
-    let dates: Option<Vec<_>> = value.trim().split('/').map(date_parts).collect();
-    if let Some(dates) = dates.filter(|dates| dates.len() <= 2) {
-        json!({"date-parts":dates})
-    } else {
-        json!({"literal":value})
-    }
-}
-
-fn bibtex_contributor(name: &Value) -> String {
-    if let Some(literal) = name["literal"].as_str() {
-        return format!("{{{}}}", escape_bibtex(literal));
-    }
-    let family = escape_bibtex(name["family"].as_str().unwrap_or_default());
-    let given = escape_bibtex(name["given"].as_str().unwrap_or_default());
-    if given.is_empty() {
-        family
-    } else {
-        format!("{family}, {given}")
-    }
-}
-
 fn entry_type(article: &Article) -> (&'static str, &'static str, &'static str) {
     let kind = article
         .pub_types
@@ -202,22 +85,6 @@ fn entry_type(article: &Article) -> (&'static str, &'static str, &'static str) {
             ("inproceedings", "CPAPER", "paper-conference")
         }
         "dataset" | "data" => ("misc", "DATA", "dataset"),
-        "preprint" => ("unpublished", "UNPB", "article"),
-        "software" | "computerprogram" => ("misc", "COMP", "software"),
-        "standard" => ("misc", "STAND", "standard"),
-        "statute" => ("misc", "STAT", "legislation"),
-        "bill" => ("misc", "BILL", "bill"),
-        "case" | "legalcase" => ("misc", "CASE", "legal_case"),
-        "manuscript" => ("unpublished", "UNPB", "manuscript"),
-        "newspaperarticle" => ("article", "NEWS", "article-newspaper"),
-        "encyclopediaarticle" => ("incollection", "ENCYC", "entry-encyclopedia"),
-        "blogpost" => ("misc", "BLOG", "post-weblog"),
-        "presentation" => ("misc", "SLIDE", "speech"),
-        "map" => ("misc", "MAP", "map"),
-        "audiorecording" => ("misc", "SOUND", "song"),
-        "videorecording" => ("misc", "VIDEO", "motion_picture"),
-        "interview" => ("misc", "INTV", "interview"),
-        "artwork" => ("misc", "ART", "graphic"),
         _ => ("article", "JOUR", "article-journal"),
     }
 }
@@ -255,20 +122,6 @@ pub fn to_bibtex_with_key(article: &Article, key: &str) -> String {
         lines.push(format!("  author = {{{}}},", names.join(" and ")));
     }
 
-    for role in ["editor", "translator"] {
-        let names = contributors(article, role);
-        if !names.is_empty() {
-            let text = names
-                .iter()
-                .map(bibtex_contributor)
-                .collect::<Vec<_>>()
-                .join(" and ");
-            lines.push(format!("  {role} = {{{text}}},"));
-        }
-    }
-    if let Some(date) = publication_date(article) {
-        lines.push(format!("  date = {{{}}},", escape_bibtex(date)));
-    }
     if let Some(ref j) = article.journal {
         lines.push(format!("  journal = {{{}}},", escape_bibtex(j)));
     }
@@ -468,51 +321,25 @@ pub fn to_markdown(article: &Article) -> String {
 
 /// Convert to a Citation Style Language JSON object.
 pub fn to_csl_json(article: &Article) -> serde_json::Value {
-    let names = article
-        .extra_fields
-        .get("zotero.creators")
-        .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok())
-        .unwrap_or_default();
-    let mut authors: Vec<Value> = article
+    let authors: Vec<serde_json::Value> = article
         .authors
         .iter()
-        .map(|author| {
-            let literal = author.fore_name.as_deref().unwrap_or_default().is_empty()
-                && names.iter().any(|entry| {
-                    entry["creatorType"]
-                        .as_str()
-                        .is_none_or(|role| role == "author")
-                        && (entry["name"].as_str() == Some(author.last_name.as_str())
-                            || entry["fieldMode"].as_u64() == Some(1)
-                                && entry["lastName"].as_str() == Some(author.last_name.as_str()))
-                });
-            if literal {
-                json!({"literal":author.last_name})
-            } else {
-                json!({"family":author.last_name,"given":author.fore_name})
-            }
+        .map(|a| {
+            serde_json::json!({
+                "family": a.last_name,
+                "given": a.fore_name,
+            })
         })
         .collect();
-    if authors.is_empty() && entry_type(article).2 == "patent" {
-        authors = contributors(article, "inventor");
-    }
 
     serde_json::json!({
         "id": article.id,
         "type": entry_type(article).2,
         "title": article.title,
         "author": authors,
-        "editor": contributors(article,"editor"),
-        "translator": contributors(article,"translator"),
-        "compiler": contributors(article,"compiler"),
-        "collection-editor": contributors(article,"collection-editor"),
-        "issued": publication_date(article).map(csl_date).or_else(|| article.year.map(|y| {
+        "issued": article.year.map(|y| {
             serde_json::json!({ "date-parts": [article.month.filter(|m| (1..=12).contains(m)).map(|m| vec![y, u16::from(m)]).unwrap_or_else(|| vec![y])] })
-        })),
-        "original-date": article.extra_fields.get("original_date").or_else(|| article.extra_fields.get("zotero.originalDate")).map(|date|csl_date(date)),
-        "collection-title": article.extra_fields.get("series").or_else(|| article.extra_fields.get("zotero.series")),
-        "event-title": article.extra_fields.get("conference_name").or_else(|| article.extra_fields.get("zotero.conferenceName")),
-        "ISSN": article.issn,
+        }),
         "container-title": article.extra_fields.get("book_title").or_else(|| article.extra_fields.get("website_title")).map(String::as_str).or(article.journal.as_deref()),
         "publisher": article.extra_fields.get("publisher").or_else(||article.extra_fields.get("university")).or_else(||article.extra_fields.get("institution")),
         "publisher-place": article.extra_fields.get("place"),
@@ -687,34 +514,6 @@ mod tests {
         assert_eq!(out.matches("@article").count(), 2);
     }
 
-    #[test]
-    fn zotero_citation_uses_roles_and_day_precision_without_exposing_source_payload() {
-        let mut article = Article::new("book", "译著");
-        article
-            .extra_fields
-            .insert("zotero.date".into(), "2020-02-29/2021-03-01".into());
-        article
-            .extra_fields
-            .insert("zotero.raw".into(), "private original".into());
-        article.extra_fields.insert("zotero.creators".into(),r#"[{"creatorType":"translator","name":"翻译组"},{"creatorType":"editor","lastName":"李","firstName":"明"}]"#.into());
-        let csl = to_csl_json(&article);
-        assert_eq!(
-            csl["issued"]["date-parts"],
-            json!([[2020, 2, 29], [2021, 3, 1]])
-        );
-        assert_eq!(csl["translator"][0]["literal"], "翻译组");
-        assert_eq!(csl["editor"][0]["family"], "李");
-        assert!(!csl.to_string().contains("private original"));
-        assert!(to_bibtex(&article).contains("editor = {李, 明}"));
-        article
-            .extra_fields
-            .insert("editors".into(), "研究所".into());
-        assert_eq!(
-            to_csl_json(&article)["editor"],
-            json!([{"literal":"研究所"}])
-        );
-        assert_eq!(csl_date("2021-02-29")["literal"], "2021-02-29");
-    }
     #[test]
     fn csl_json_has_required_fields() {
         let json = to_csl_json(&sample());

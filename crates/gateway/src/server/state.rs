@@ -16,7 +16,6 @@ use crate::server::mcp::McpServer;
 pub struct GatewayState {
     #[cfg(unix)]
     pub(crate) remote_hosts: super::remote_hosts::RemoteHosts,
-    pub(crate) tasks: Arc<crate::control_plane::ControlPlane>,
     pub hub: EventHub,
     pub infra: ResearchServices,
     /// Independent external ACP harness & session manager.

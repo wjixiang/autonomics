@@ -11,7 +11,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LanguageServerRegistry } from "@/features/lsp";
 import { InspectorHeading } from "@/features/agent";
 import {
   SettingsCard,
@@ -908,7 +907,6 @@ export function AcpWorkspacePanel(props: {
                     </Select>
                   </SettingsRow>
                 </SettingsCard>
-                {workspace.lsp_access && workspace.lsp_access !== "disabled" && <LanguageServerRegistry key={workspace.id} workspaceId={workspace.id} />}
               </SettingsSection>
             ) : (
               <section>
@@ -937,7 +935,6 @@ export function AcpWorkspacePanel(props: {
                         ))}
                       </SelectContent>
                     </Select>
-                    {workspace.lsp_access && workspace.lsp_access !== "disabled" && <LanguageServerRegistry key={workspace.id} workspaceId={workspace.id} />}
                   </CardContent>
                 </Card>
               </section>

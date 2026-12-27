@@ -19,7 +19,6 @@ pub(super) async fn configure(
     config.validate()?;
     let tx = Transaction::new_unchecked(connection, TransactionBehavior::Immediate).await?;
     let result=async {
-        super::bound::ensure_unbound(connection).await?;
         let old=match read_configuration(connection).await {
             Ok(value)=>value,
             Err(Error::InvalidSearchQuery(_)|Error::Json(_))=>None,
@@ -71,7 +70,6 @@ pub(super) async fn request(
     }
     let tx = Transaction::new_unchecked(connection, TransactionBehavior::Immediate).await?;
     let result=async {
-        super::bound::ensure_unbound(connection).await?;
         let mut current=read_configuration(connection).await?.ok_or_else(||invalid("enable semantic indexing before maintenance"))?;
         if let Some(job)=&current.maintenance && job.request_id==input.request_id {
             if job.action!=input.action || job.base_configuration_generation!=input.expected_configuration_generation {return Err(Error::SearchConflict("maintenance request ID was reused for a different action".into()));}

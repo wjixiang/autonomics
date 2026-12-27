@@ -37,12 +37,6 @@ Authentication:
 - Batch citekey resolution (read-only): `POST /api/v1/bib/citekeys/resolve` with `{"citekeys": ["key1", "key2"]}` (max 200). Unresolved keys come back with `found: false`.
 - Advanced local search: `POST /api/v1/bib/search/v2` with `SearchRequestV2` (`query` or `expression`, never both; default lexical mode, opt into `mode: "hybrid"` only when semantic recall is requested). Keep query parameters identical when paging with `cursor`.
 
-### Managed local recall
-
-For explicitly requested managed hybrid retrieval, check `GET /api/v1/bib/search/semantic/v2` in the active library. Require an enabled, authorized, ready binding. Send the topic as `semantic_query` with `mode: "hybrid"` to the local v2 search above. Preserve hard conditions, scope and filters. Verify the returned article and `retrieval.hits[article_id].semantic_evidence` against the source before citing. Candidate totals do not establish exhaustive recall.
-
-If unavailable, explain the status. Run a separate lexical query only when acceptable and label the results. Never use a search request as authorization to install, migrate, enable full text, change endpoints or send content to external discovery.
-
 ### External Discovery & Import
 1. `GET /api/v1/bib/search/sources` to list supported sources and authentication status.
 2. `POST /api/v1/bib/search/sessions` with `DiscoveryRequest`.
@@ -57,10 +51,7 @@ If unavailable, explain the status. Run a separate lexical query only when accep
 - Updates: fetch the current article and `revision` first; pass `expected_revision` on `PUT /api/v1/bib/articles/{id}` to avoid overwriting concurrent edits.
 - File import: `POST /api/v1/bib/import/preview` → inspect → `POST /api/v1/bib/import/commit`.
 - Export & citation rendering: `GET /api/v1/bib/export`, `POST /api/v1/bib/search/export`, `POST /api/v1/bib/citations/render`.
-- For a Zotero bundle, keep `source_library` stable across preview, commit and retries. Standalone notes use `POST /api/v1/bib/import/zotero-notes`. Read back their original JSON with `GET /api/v1/bib/import/zotero-notes/{key}`.
-- The maintenance API can create an online bibliography snapshot, verify a snapshot, and restore it into a new server-managed directory. Verification returns the manifest digest expected by restore.
-- For an interrupted migration, read `GET /api/v1/bib/import/zotero-migration` with the same source library label. Pass `next_after` as `after` while its value is present. Reconcile against current objects before retrying. Attachment chunk endpoints are for the migration client, which verifies the complete original before committing it.
-- Inspect `GET /api/v1/bib/duplicates` and follow `next_cursor` as `cursor`. Refresh on 409. Use `dismissed=true` for distinct groups. Only with explicit authorization, post the exact group IDs and a `dismissed` boolean to the same path to mark or restore them, or merge via `POST /api/v1/bib/duplicates/merge`.
+- Duplicates: inspect `GET /api/v1/bib/duplicates`; merge via `POST /api/v1/bib/duplicates/merge` only with explicit authorization.
 
 ### Collections, Attachments, Full Text, Annotations & RSS
 - Manage collections, hierarchy, members, trash, and restore under `/api/v1/bib/collections/*`.

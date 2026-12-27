@@ -1,4 +1,3 @@
-pub(crate) mod daily;
 use bib_base::LiteratureFiles;
 use local_fs::LocalFsError;
 use std::collections::HashMap;
@@ -63,10 +62,8 @@ struct ApiError {
 type ApiResult = Result<Json<Value>, (StatusCode, Json<ApiError>)>;
 
 pub fn router(shared: BibShared) -> Router {
-    let shared = Arc::new(shared);
     // Resume enabled RSS feeds on host startup, independently of GUI views.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        bib_base::snapshot::start_scheduler(shared.as_ref().clone());
         let startup = shared.clone();
         runtime.spawn(async move {
             if let Err(error) = startup.rss_service().await {
@@ -79,23 +76,6 @@ pub fn router(shared: BibShared) -> Router {
         .merge(crate::bib_transfer::router())
         .merge(crate::rss::router())
         .route("/health", get(health))
-        .route("/research-notes", get(daily::notes).put(daily::save_note))
-        .route("/inbox", post(daily::inbox))
-        .route("/maintenance/attachments", post(daily::attachments))
-        .route("/collections/membership", post(daily::membership))
-        .route(
-            "/maintenance/snapshots",
-            get(list_snapshots).post(create_snapshot),
-        )
-        .route(
-            "/maintenance/snapshot-schedule",
-            get(snapshot_schedule).put(configure_snapshot_schedule),
-        )
-        .route("/maintenance/snapshots/{id}/verify", post(verify_snapshot))
-        .route(
-            "/maintenance/snapshots/{id}/restore",
-            post(restore_snapshot),
-        )
         .route("/articles", get(list_articles).post(create_article))
         .route("/articles/manual", post(create_manual_article))
         .route("/articles/trash", get(list_article_trash))
@@ -114,12 +94,6 @@ pub fn router(shared: BibShared) -> Router {
         .route(
             "/articles/{id}/attachments",
             get(list_attachments).post(upload_attachment),
-        )
-        .route(
-            "/articles/{id}/migration-uploads/{key}",
-            get(list_migration_chunks)
-                .put(put_migration_chunk)
-                .post(commit_migration_attachment),
         )
         .route(
             "/articles/{id}/attachments/{key}",
@@ -224,23 +198,10 @@ pub fn router(shared: BibShared) -> Router {
             "/search/semantic",
             get(semantic_search_status).put(configure_semantic_search),
         )
-        .route(
-            "/search/semantic/v2",
-            get(managed_semantic_status).put(managed_semantic_commit),
-        )
-        .route("/search/semantic/v2/plan", post(managed_semantic_plan))
-        .route(
-            "/search/semantic/v2/maintenance",
-            post(managed_semantic_maintenance),
-        )
         .route("/search/rebuild", post(rebuild_search_index))
         .route("/search/semantic/models", post(semantic_models))
         .route("/search/semantic/maintenance", post(semantic_maintenance))
-        .route_layer(axum::middleware::from_fn_with_state(
-            shared.clone(),
-            crate::bib_transfer::fence_migration_requests,
-        ))
-        .with_state(shared)
+        .with_state(Arc::new(shared))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
 }
 
@@ -346,77 +307,6 @@ async fn attachment_summary_map(
             )
         })
         .collect())
-}
-
-fn expected_binding(headers: &HeaderMap) -> Result<u64, (StatusCode, Json<ApiError>)> {
-    let value = headers
-        .get(header::IF_MATCH)
-        .ok_or_else(|| error(StatusCode::PRECONDITION_REQUIRED, "If-Match required"))?
-        .to_str()
-        .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid If-Match"))?;
-    value
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(value)
-        .parse()
-        .map_err(|_| error(StatusCode::BAD_REQUEST, "expected a binding revision"))
-}
-
-#[utoipa::path(get,path="/api/v1/bib/search/semantic/v2",tag="bibliography-search",
-    operation_id="bib_managed_semantic_status",responses((status=200,body=Value)))]
-async fn managed_semantic_status(State(shared): State<Arc<BibShared>>) -> ApiResult {
-    Ok(Json(json!(
-        shared
-            .bib
-            .semantic_v2_status()
-            .await
-            .map_err(search_error)?
-    )))
-}
-
-#[utoipa::path(post,path="/api/v1/bib/search/semantic/v2/plan",tag="bibliography-search",
-    operation_id="bib_managed_semantic_plan",request_body=bib_base::semantic_service::bound::Selection,responses((status=200,body=Value)))]
-async fn managed_semantic_plan(
-    State(shared): State<Arc<BibShared>>,
-    Json(input): Json<bib_base::semantic_service::bound::Selection>,
-) -> ApiResult {
-    Ok(Json(json!(
-        shared
-            .bib
-            .plan_semantic_v2(input)
-            .await
-            .map_err(search_error)?
-    )))
-}
-
-#[utoipa::path(put,path="/api/v1/bib/search/semantic/v2",tag="bibliography-search",
-    operation_id="bib_managed_semantic_commit",params(("If-Match"=String,Header)),request_body=bib_base::semantic_service::bound::Commit,responses((status=202,body=Value),(status=409,description="Stale plan")))]
-async fn managed_semantic_commit(
-    State(shared): State<Arc<BibShared>>,
-    headers: HeaderMap,
-    Json(input): Json<bib_base::semantic_service::bound::Commit>,
-) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ApiError>)> {
-    let status = shared
-        .bib
-        .commit_semantic_v2(expected_binding(&headers)?, input)
-        .await
-        .map_err(search_error)?;
-    Ok((StatusCode::ACCEPTED, Json(json!(status))))
-}
-
-#[utoipa::path(post,path="/api/v1/bib/search/semantic/v2/maintenance",tag="bibliography-search",
-    operation_id="bib_managed_semantic_maintenance",params(("If-Match"=String,Header)),request_body=bib_base::semantic_service::bound::Maintenance,responses((status=200,body=Value),(status=409,description="Stale binding")))]
-async fn managed_semantic_maintenance(
-    State(shared): State<Arc<BibShared>>,
-    headers: HeaderMap,
-    Json(input): Json<bib_base::semantic_service::bound::Maintenance>,
-) -> ApiResult {
-    let status = shared
-        .bib
-        .maintain_semantic_v2(expected_binding(&headers)?, input)
-        .await
-        .map_err(search_error)?;
-    Ok(Json(json!(status)))
 }
 
 fn search_error(failure: bib_base::Error) -> (StatusCode, Json<ApiError>) {
@@ -1216,12 +1106,7 @@ async fn get_article(
 ) -> ApiResult {
     // The path segment is the internal id OR a stable citekey — the wiki
     // citation chips navigate by citekey.
-    let article = match shared
-        .bib
-        .resolve_article_link(&id)
-        .await
-        .map_err(internal)?
-    {
+    let article = match shared.bib.get_article(&id).await.map_err(internal)? {
         Some(a) => a,
         None => shared
             .bib
@@ -1254,9 +1139,7 @@ async fn get_article(
     let fulltext = fulltext_page.map(|page| page.fulltext);
 
     let attachments = shared.bib.zotero_attachments(&id).await.map_err(internal)?;
-    let citation_aliases = shared.bib.citation_aliases(&id).await.map_err(internal)?;
     Ok(Json(json!({
-        "citation_aliases":citation_aliases,
         "revision": bib_base::article_revision(&article),
         "article": article,
         "attachments":attachments,
@@ -1483,39 +1366,13 @@ async fn permanently_delete_article(
 /// (agent / wiki links navigate by citekey) and returns the canonical id,
 /// so the attachment, fulltext and annotation routes below resolve the
 /// same record `get_article` does.
-async fn read_article_link(
-    shared: &BibShared,
-    id: &str,
-) -> Result<String, (StatusCode, Json<ApiError>)> {
-    if let Some(article) = shared
-        .bib
-        .resolve_article_link(id)
-        .await
-        .map_err(internal)?
-    {
-        return Ok(article.id);
-    }
-    shared
-        .bib
-        .find_by_citekey(id)
-        .await
-        .map_err(internal)?
-        .map(|a| a.id)
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Article is missing or in trash."))
-}
-
 async fn require_active_article(
     shared: &BibShared,
     id: &str,
 ) -> Result<String, (StatusCode, Json<ApiError>)> {
     let article = match shared.bib.get_article(id).await.map_err(internal)? {
         Some(article) => Some(article),
-        None => shared
-            .bib
-            .find_by_citekey(id)
-            .await
-            .map_err(internal)?
-            .filter(|a| a.citekey.as_deref() == Some(id)),
+        None => shared.bib.find_by_citekey(id).await.map_err(internal)?,
     };
     article.map(|article| article.id).ok_or_else(|| {
         error(
@@ -1531,11 +1388,7 @@ async fn structure_response(
     key: Option<&str>,
     generate: bool,
 ) -> ApiResult {
-    let id = &if generate {
-        require_active_article(shared, id).await?
-    } else {
-        read_article_link(shared, id).await?
-    };
+    let id = &require_active_article(shared, id).await?;
     let fulltext = match key {
         Some(key) => shared.bib.get_attachment_fulltext(id, key).await,
         None => shared.bib.get_fulltext(id).await,
@@ -1624,7 +1477,7 @@ async fn get_fulltext(
     Path(id): Path<String>,
     Query(page_query): Query<FulltextPageQuery>,
 ) -> ApiResult {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let (offset, limit) = page_query.normalized();
     let page = shared
         .bib
@@ -1659,345 +1512,13 @@ async fn list_attachments(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let attachments = shared.bib.zotero_attachments(&id).await.map_err(internal)?;
     Ok(Json(json!({ "attachments": attachments })))
 }
 
-const MIGRATION_CHUNK_BYTES: usize = 8 * 1024 * 1024;
-const MIGRATION_CHUNKS: usize = MAX_UPLOAD_BYTES / MIGRATION_CHUNK_BYTES;
-
-#[derive(Deserialize, utoipa::IntoParams)]
-struct MigrationChunkQuery {
-    digest: String,
-    index: Option<usize>,
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-struct CommitMigrationAttachment {
-    digest: String,
-    size: usize,
-    filename: String,
-    title: Option<String>,
-    preferred: bool,
-}
-
-fn valid_migration_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-async fn migration_chunk_prefix(
-    shared: &BibShared,
-    id: &str,
-    key: &str,
-    digest: &str,
-) -> Result<String, (StatusCode, Json<ApiError>)> {
-    use sha2::{Digest, Sha256};
-    if !valid_migration_digest(digest)
-        || !key.strip_prefix("zt-").is_some_and(valid_migration_digest)
-    {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "Invalid attachment or content identity",
-        ));
-    }
-    if shared
-        .bib
-        .get_article(id)
-        .await
-        .map_err(internal)?
-        .is_none()
-    {
-        return Err(error(
-            StatusCode::NOT_FOUND,
-            "Article is missing or in trash",
-        ));
-    }
-    // Use only validated ASCII components in the staging address.
-    let scope = format!("{:x}", Sha256::digest(id.as_bytes()));
-    let root = bib_base::migration_rollback::MIGRATION_WRITE
-        .try_with(|job| {
-            format!(
-                "jobs/{}/",
-                bib_base::migration_rollback::staging_key(&job.source_library, &job.source_hash)
-            )
-        })
-        .unwrap_or_default();
-    Ok(format!(
-        "local://literature/.migration/{root}{scope}/{key}/{digest}"
-    ))
-}
-
-fn migration_file_storage(
-    shared: &BibShared,
-) -> Result<&LiteratureFiles, (StatusCode, Json<ApiError>)> {
-    shared.file_storage.as_deref().ok_or_else(|| {
-        error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Bibliography file store is unavailable",
-        )
-    })
-}
-
-#[utoipa::path(method(get),path="/api/v1/bib/articles/{id}/migration-uploads/{key}",tag="bibliography-attachments",
-    operation_id="bib_list_migration_chunks",summary="List already staged attachment chunks",
-    params(("id"=String,Path),("key"=String,Path),MigrationChunkQuery),
-    responses((status=200,description="Present chunk indexes",body=Value),(status=404,description="Article missing")))]
-async fn list_migration_chunks(
-    State(shared): State<Arc<BibShared>>,
-    Path((id, key)): Path<(String, String)>,
-    Query(input): Query<MigrationChunkQuery>,
-) -> ApiResult {
-    let prefix = migration_chunk_prefix(&shared, &id, &key, &input.digest).await?;
-    let storage = migration_file_storage(&shared)?;
-    let mut present = Vec::new();
-    for index in 0..MIGRATION_CHUNKS {
-        let path = storage
-            .host_path(&format!("{prefix}/{index}"))
-            .map_err(internal)?;
-        match tokio::fs::metadata(path).await {
-            Ok(meta) if meta.is_file() => present.push(index),
-            Ok(_) => {
-                return Err(error(
-                    StatusCode::CONFLICT,
-                    "Invalid staged attachment chunk",
-                ));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(internal(e)),
-        }
-    }
-    Ok(Json(json!({"present":present})))
-}
-
-#[utoipa::path(method(put),path="/api/v1/bib/articles/{id}/migration-uploads/{key}",tag="bibliography-attachments",
-    operation_id="bib_put_migration_chunk",summary="Stage one attachment chunk",
-    params(("id"=String,Path),("key"=String,Path),MigrationChunkQuery),
-    request_body(content=String,content_type="application/octet-stream"),
-    responses((status=200,description="Chunk staged",body=Value),(status=400,description="Invalid index or size")))]
-async fn put_migration_chunk(
-    State(shared): State<Arc<BibShared>>,
-    Path((id, key)): Path<(String, String)>,
-    Query(input): Query<MigrationChunkQuery>,
-    bytes: axum::body::Bytes,
-) -> ApiResult {
-    let prefix = migration_chunk_prefix(&shared, &id, &key, &input.digest).await?;
-    let index = input
-        .index
-        .filter(|i| *i < MIGRATION_CHUNKS)
-        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid chunk index"))?;
-    if bytes.is_empty() || bytes.len() > MIGRATION_CHUNK_BYTES {
-        return Err(error(StatusCode::BAD_REQUEST, "Invalid chunk size"));
-    }
-    let storage = migration_file_storage(&shared)?;
-    let address = format!("{prefix}/{index}");
-    match storage
-        .write_bytes_if_absent(&address, bytes.to_vec())
-        .await
-    {
-        Ok(()) => {}
-        Err(LocalFsError::AlreadyExists(_)) => {
-            let old = storage.read_bytes(&address).await.map_err(internal)?;
-            if old.as_slice() != bytes.as_ref() {
-                return Err(error(StatusCode::CONFLICT, "Staged chunk bytes changed"));
-            }
-        }
-        Err(e) => return Err(internal(e)),
-    }
-    Ok(Json(json!({"index":index})))
-}
-
-#[utoipa::path(method(post),path="/api/v1/bib/articles/{id}/migration-uploads/{key}",tag="bibliography-attachments",
-    operation_id="bib_commit_migration_attachment",summary="Verify and commit a staged attachment",
-    params(("id"=String,Path),("key"=String,Path)),request_body=CommitMigrationAttachment,
-    responses((status=200,description="Verified attachment",body=crate::bib_openapi::AttachmentResponse),
-    (status=400,description="Invalid size"),(status=409,description="Chunk missing or digest mismatch")))]
-async fn commit_migration_attachment(
-    State(shared): State<Arc<BibShared>>,
-    Path((id, key)): Path<(String, String)>,
-    Json(input): Json<CommitMigrationAttachment>,
-) -> ApiResult {
-    use sha2::{Digest, Sha256};
-    let prefix = migration_chunk_prefix(&shared, &id, &key, &input.digest).await?;
-    if input.size == 0
-        || input.size > MAX_UPLOAD_BYTES
-        || input.filename.trim().is_empty()
-        || input.filename.len() > 1024
-        || input.title.as_ref().is_some_and(|title| title.len() > 4096)
-    {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "Invalid attachment size or name",
-        ));
-    }
-    let storage = migration_file_storage(&shared)?;
-    let attachment = if let Some(attachment) = shared
-        .bib
-        .zotero_attachment_by_key(&id, &key)
-        .await
-        .map_err(internal)?
-    {
-        if attachment.storage_hash.as_deref() != Some(input.digest.as_str())
-            || attachment.file_size != Some(input.size as i64)
-        {
-            return Err(error(
-                StatusCode::CONFLICT,
-                "Source attachment bytes changed",
-            ));
-        }
-        attachment
-    } else {
-        let mut bytes = Vec::with_capacity(input.size);
-        for index in 0..input.size.div_ceil(MIGRATION_CHUNK_BYTES) {
-            let chunk = storage
-                .read_bytes(&format!("{prefix}/{index}"))
-                .await
-                .map_err(|e| {
-                    if e.is_not_found() {
-                        error(StatusCode::CONFLICT, format!("Missing chunk {index}"))
-                    } else {
-                        internal(e)
-                    }
-                })?;
-            let size = (input.size - bytes.len()).min(MIGRATION_CHUNK_BYTES);
-            if chunk.len() != size {
-                return Err(error(StatusCode::CONFLICT, "Staged chunk size mismatch"));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        if format!("{:x}", Sha256::digest(&bytes)) != input.digest {
-            return Err(error(
-                StatusCode::CONFLICT,
-                "Staged attachment digest mismatch",
-            ));
-        }
-        let extension = input.filename.rsplit_once('.').map_or("", |(_, ext)| ext);
-        let format = FileFormat::from_extension(extension);
-        let content_type = guess_content_type(&input.filename).into();
-        let preferred = input.preferred && format != FileFormat::Other;
-        let attachment = bib_base::managed_fulltext::store_migrated_attachment(
-            &shared,
-            bib_base::managed_fulltext::MigratedAttachment {
-                article_id: id.clone(),
-                key: key.clone(),
-                filename: input.filename,
-                title: input.title,
-                content_type,
-                format,
-                preferred,
-            },
-            bytes,
-        )
-        .await
-        .map_err(reliability_error)?;
-        if format != FileFormat::Other {
-            spawn_attachment_extraction(shared.as_ref().clone(), id, attachment.key.clone());
-        }
-        attachment
-    };
-    for index in 0..input.size.div_ceil(MIGRATION_CHUNK_BYTES) {
-        if let Err(failure) = storage.delete(&format!("{prefix}/{index}")).await
-            && !failure.is_not_found()
-        {
-            tracing::warn!(error=%failure,"Could not remove committed migration chunk");
-        }
-    }
-    Ok(Json(json!({"attachment":attachment})))
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-struct RestoreSnapshotRequest {
-    manifest_sha256: String,
-}
-
-fn snapshot_id(id: &str) -> Result<uuid::Uuid, (StatusCode, Json<ApiError>)> {
-    uuid::Uuid::parse_str(id).map_err(|_| error(StatusCode::BAD_REQUEST, "Invalid snapshot ID"))
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-struct ConfigureSnapshotSchedule {
-    hours: Option<u16>,
-    keep: usize,
-}
-
-#[utoipa::path(method(get),path="/api/v1/bib/maintenance/snapshot-schedule",tag="bibliography",
-    operation_id="bib_get_snapshot_schedule",summary="Read automatic backup settings and latest result",
-    responses((status=200,description="Schedule and status",body=Value)))]
-async fn snapshot_schedule(State(shared): State<Arc<BibShared>>) -> ApiResult {
-    let schedule = bib_base::snapshot::schedule(&shared)
-        .await
-        .map_err(reliability_error)?;
-    Ok(Json(json!(schedule)))
-}
-
-#[utoipa::path(method(put),path="/api/v1/bib/maintenance/snapshot-schedule",tag="bibliography",
-    operation_id="bib_update_snapshot_schedule",summary="Configure interval and retention for automatic backups",
-    request_body=ConfigureSnapshotSchedule,responses((status=200,description="Saved schedule",body=Value)))]
-async fn configure_snapshot_schedule(
-    State(shared): State<Arc<BibShared>>,
-    Json(input): Json<ConfigureSnapshotSchedule>,
-) -> ApiResult {
-    let schedule = bib_base::snapshot::configure_schedule(&shared, input.hours, input.keep)
-        .await
-        .map_err(reliability_error)?;
-    Ok(Json(json!(schedule)))
-}
-
-#[utoipa::path(method(get),path="/api/v1/bib/maintenance/snapshots",tag="bibliography",
-    operation_id="bib_list_snapshots",summary="List online bibliography snapshots",
-    responses((status=200,description="Snapshot inventory",body=Value)))]
-async fn list_snapshots(State(shared): State<Arc<BibShared>>) -> ApiResult {
-    let catalog = bib_base::snapshot::list(&shared)
-        .await
-        .map_err(reliability_error)?;
-    Ok(Json(json!(catalog)))
-}
-
-#[utoipa::path(method(post),path="/api/v1/bib/maintenance/snapshots",tag="bibliography",
-    operation_id="bib_create_snapshot",summary="Create a consistent online bibliography snapshot",
-    responses((status=200,description="Published snapshot",body=Value),(status=409,description="Incomplete or inaccessible file")))]
-async fn create_snapshot(State(shared): State<Arc<BibShared>>) -> ApiResult {
-    let snapshot = bib_base::snapshot::create(&shared)
-        .await
-        .map_err(reliability_error)?;
-    Ok(Json(json!(snapshot)))
-}
-
-#[utoipa::path(method(post),path="/api/v1/bib/maintenance/snapshots/{id}/verify",tag="bibliography",
-    operation_id="bib_verify_snapshot",summary="Verify backup contents against the manifest",
-    params(("id"=String,Path)),
-    responses((status=200,description="Verified snapshot",body=Value),(status=409,description="Snapshot integrity check failed")))]
-async fn verify_snapshot(
-    State(shared): State<Arc<BibShared>>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let snapshot = bib_base::snapshot::verify(&shared, snapshot_id(&id)?)
-        .await
-        .map_err(reliability_error)?;
-    Ok(Json(json!(snapshot)))
-}
-
-#[utoipa::path(method(post),path="/api/v1/bib/maintenance/snapshots/{id}/restore",tag="bibliography",
-    operation_id="bib_restore_snapshot",summary="Restore to a new state directory",
-    params(("id"=String,Path)),request_body=RestoreSnapshotRequest,
-    responses((status=200,description="Isolated restored directory",body=Value),(status=409,description="Snapshot changed or failed validation")))]
-async fn restore_snapshot(
-    State(shared): State<Arc<BibShared>>,
-    Path(id): Path<String>,
-    Json(input): Json<RestoreSnapshotRequest>,
-) -> ApiResult {
-    let snapshot = bib_base::snapshot::restore(&shared, snapshot_id(&id)?, &input.manifest_sha256)
-        .await
-        .map_err(reliability_error)?;
-    Ok(Json(json!(snapshot)))
-}
-
 #[derive(Default)]
 struct AttachmentUpload {
-    migration_key: Option<String>,
     filename: Option<String>,
     content_type: Option<String>,
     title: Option<String>,
@@ -2053,21 +1574,6 @@ async fn upload_attachment(
                 )
                 .filter(|title| !title.is_empty());
             }
-            Some("migration_key") => {
-                let key = field.text().await.map_err(multipart_rejection)?;
-                if !key.strip_prefix("zt-").is_some_and(|id| {
-                    id.len() == 64
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                }) {
-                    return Err(error(
-                        StatusCode::BAD_REQUEST,
-                        "Invalid migration attachment key",
-                    ));
-                }
-                upload.migration_key = Some(key);
-            }
             Some("preferred") => {
                 let value = field.text().await.map_err(multipart_rejection)?;
                 upload.preferred = Some(matches!(
@@ -2103,31 +1609,6 @@ async fn upload_attachment(
     // full text: store them as plain attachments and skip extraction.
     let opaque = matches!(format, FileFormat::Other);
     let make_preferred = !opaque && upload.preferred.unwrap_or(true);
-    if let Some(key) = upload.migration_key {
-        let attachment = bib_base::managed_fulltext::store_migrated_attachment(
-            &shared,
-            bib_base::managed_fulltext::MigratedAttachment {
-                article_id: article.id.clone(),
-                key,
-                filename,
-                title: upload.title,
-                content_type: content_type.unwrap_or_else(|| "application/octet-stream".into()),
-                format,
-                preferred: make_preferred,
-            },
-            content.to_vec(),
-        )
-        .await
-        .map_err(reliability_error)?;
-        if !opaque {
-            spawn_attachment_extraction(
-                shared.as_ref().clone(),
-                article.id,
-                attachment.key.clone(),
-            );
-        }
-        return Ok((StatusCode::CREATED, Json(json!({"attachment":attachment}))));
-    }
     let previous_preferred = if make_preferred {
         shared.bib.zotero_attachment(&id).await.map_err(internal)?
     } else {
@@ -2351,7 +1832,7 @@ async fn get_attachment(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let attachment = shared
         .bib
         .zotero_attachment_by_key(&id, &key)
@@ -2378,7 +1859,7 @@ async fn download_attachment(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     if let Some(ft) = shared
         .bib
         .get_attachment_fulltext(&id, &key)
@@ -2621,7 +2102,7 @@ async fn get_attachment_fulltext(
     Path((id, key)): Path<(String, String)>,
     Query(page_query): Query<FulltextPageQuery>,
 ) -> ApiResult {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let (offset, limit) = page_query.normalized();
     let fulltext = shared
         .bib
@@ -2923,7 +2404,7 @@ async fn download_fulltext(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let fulltext = shared
         .bib
         .get_fulltext(&id)
@@ -3054,7 +2535,7 @@ async fn download_figure(
     State(shared): State<Arc<BibShared>>,
     Path((id, name)): Path<(String, String)>,
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let fulltext = shared.bib.get_fulltext(&id).await.map_err(internal)?;
     if fulltext.is_none() {
         return Err(error(
@@ -3178,7 +2659,7 @@ async fn list_annotations(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     let annotations = shared
         .bib
         .list_annotations(&id, None)
@@ -3189,51 +2670,12 @@ async fn list_annotations(
 
 #[derive(Deserialize, utoipa::ToSchema)]
 struct AddAnnotationRequest {
-    comment: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
     content: String,
     kind: Option<String>,
     page: Option<u32>,
     color: Option<String>,
     rects: Option<Vec<AnnotationRect>>,
     attachment_key: Option<String>,
-}
-
-impl AddAnnotationRequest {
-    fn checked_kind(&self) -> Result<AnnotationKind, (StatusCode, Json<ApiError>)> {
-        let kind = AnnotationKind::from_str(
-            &self
-                .kind
-                .as_deref()
-                .unwrap_or("comment")
-                .to_ascii_lowercase(),
-        );
-        if kind == AnnotationKind::Unknown {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "unsupported annotation type",
-            ));
-        }
-        if matches!(kind, AnnotationKind::Area | AnnotationKind::Underline)
-            && (self.page.unwrap_or_default() == 0
-                || !self.rects.as_ref().is_some_and(|rs| {
-                    !rs.is_empty()
-                        && rs.iter().all(|r| {
-                            r.space.as_deref() == Some("pdf")
-                                && r.left >= 0.
-                                && r.top >= 0.
-                                && r.width > 0.
-                                && r.height > 0.
-                                && r.left + r.width <= 1.001
-                                && r.top + r.height <= 1.001
-                        })
-                }))
-        {
-            return Err(error(StatusCode::BAD_REQUEST, "PDF selection required"));
-        }
-        Ok(kind)
-    }
 }
 
 #[utoipa::path(method(post), path = "/api/v1/bib/articles/{id}/annotations", tag = "bibliography-annotations",
@@ -3252,10 +2694,13 @@ async fn add_annotation(
     if input.content.trim().is_empty() {
         return Err(error(StatusCode::BAD_REQUEST, "content is required"));
     }
-    let kind = input.checked_kind()?;
+    let kind = match input.kind.as_deref().map(str::to_ascii_lowercase) {
+        Some(ref kind) if kind == "highlight" => AnnotationKind::Highlight,
+        _ => AnnotationKind::Comment,
+    };
     let annotation = shared
         .bib
-        .add_annotation_with_metadata(
+        .add_annotation(
             &id,
             kind,
             input.content.trim(),
@@ -3263,8 +2708,6 @@ async fn add_annotation(
             input.color,
             input.rects,
             input.attachment_key.as_deref(),
-            input.comment,
-            input.tags,
         )
         .await
         .map_err(internal)?;
@@ -3325,7 +2768,7 @@ async fn update_annotation(
         .bib
         .update_annotation(&id, patch)
         .await
-        .map_err(reliability_error)?
+        .map_err(internal)?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "Annotation not found"))?;
     Ok(Json(json!({ "annotation": annotation })))
 }
@@ -3340,11 +2783,7 @@ async fn delete_annotation(
     State(shared): State<Arc<BibShared>>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    shared
-        .bib
-        .delete_annotation(&id)
-        .await
-        .map_err(reliability_error)?;
+    shared.bib.delete_annotation(&id).await.map_err(internal)?;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
@@ -3358,7 +2797,7 @@ async fn list_attachment_annotations(
     State(shared): State<Arc<BibShared>>,
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult {
-    let id = read_article_link(&shared, &id).await?;
+    let id = require_active_article(&shared, &id).await?;
     shared
         .bib
         .zotero_attachment_by_key(&id, &key)
@@ -3395,10 +2834,13 @@ async fn add_attachment_annotation(
     if input.content.trim().is_empty() {
         return Err(error(StatusCode::BAD_REQUEST, "content is required"));
     }
-    let kind = input.checked_kind()?;
+    let kind = match input.kind.as_deref().map(str::to_ascii_lowercase) {
+        Some(ref kind) if kind == "highlight" => AnnotationKind::Highlight,
+        _ => AnnotationKind::Comment,
+    };
     let annotation = shared
         .bib
-        .add_annotation_with_metadata(
+        .add_annotation(
             &id,
             kind,
             input.content.trim(),
@@ -3406,11 +2848,9 @@ async fn add_attachment_annotation(
             input.color,
             input.rects,
             Some(&key),
-            input.comment,
-            input.tags,
         )
         .await
-        .map_err(reliability_error)?;
+        .map_err(internal)?;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "annotation": annotation })),
@@ -4116,23 +3556,6 @@ async fn delete_stored_file(
     path: &str,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
     let storage = file_storage(shared)?;
-    // Legacy imports can point several attachments at one physical object.
-    let references = shared
-        .bib
-        .manage(bib_base::management::Action::References)
-        .await
-        .map_err(internal)?;
-    let target = storage.host_path(path).map_err(storage_error)?;
-    if references
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter_map(literature_address)
-        .any(|p| storage.host_path(&p).is_ok_and(|p| p == target))
-    {
-        return Ok(());
-    }
     storage.delete(path).await.map_err(storage_error)?;
     Ok(())
 }

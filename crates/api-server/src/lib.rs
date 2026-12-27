@@ -9,7 +9,6 @@ pub mod bib;
 pub mod bib_openapi;
 mod cache_control;
 mod discovery;
-pub mod replica;
 mod rss;
 pub mod server;
 pub mod skill_refs;

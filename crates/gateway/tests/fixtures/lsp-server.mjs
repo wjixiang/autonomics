@@ -84,7 +84,7 @@ function handle(message) {
   const { id, method, params, result } = message;
   switch (method) {
     case "initialize":
-      log({ method, pid: process.pid, options: params.initializationOptions });
+      log({ method, pid: process.pid });
       assert.deepEqual(params.capabilities.general.positionEncodings, ["utf-16"]);
       assert.equal(params.capabilities.textDocument.publishDiagnostics.versionSupport, true);
       assert.equal(params.capabilities.workspace.diagnostics.refreshSupport, true);
@@ -107,9 +107,7 @@ function handle(message) {
       break;
     case "textDocument/didOpen":
       assert(!documents.has(params.textDocument.uri));
-      const { uri, languageId } = params.textDocument;
-      assert.equal(languageId, uri.endsWith(".tsx") ? "typescriptreact" : uri.endsWith(".ts") ? "typescript" : "rust");
-      log({ method: "open", languageId, pid: process.pid });
+      assert.equal(params.textDocument.languageId, "rust");
       documents.set(params.textDocument.uri, params.textDocument);
       setTimeout(() => publish(params.textDocument.uri, params.textDocument), 120);
       break;

@@ -1,8 +1,5 @@
 //! The workspace LSP client behind workbench and ACP queries.
 
-mod catalog;
-pub use catalog::ServerInfo;
-use catalog::{Catalog, ServerConfig};
 mod diagnostics;
 mod documents;
 mod locations;
@@ -135,6 +132,7 @@ impl LspError {
 pub enum ProgramSource {
     Configured,
     Managed,
+    Bundled,
     System,
 }
 
@@ -147,6 +145,26 @@ pub struct Launch {
 }
 
 pub type ProgramResolver = dyn Fn(&str) -> Option<Launch> + Send + Sync;
+
+#[derive(Deserialize)]
+struct Catalog {
+    servers: Vec<ServerConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ServerConfig {
+    id: String,
+    language: String,
+    extensions: Vec<String>,
+    roots: Vec<String>,
+    command: String,
+    #[serde(default)]
+    workspace_root_fallback: bool,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    configuration: serde_json::Value,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveLspProcess {
@@ -185,28 +203,14 @@ pub struct LspService {
 
 impl LspService {
     pub fn new(shutdown: CancellationToken) -> Self {
-        Self::with_overrides("", shutdown).expect("built-in LSP catalog is valid")
-    }
-
-    pub fn with_overrides(user: &str, shutdown: CancellationToken) -> Result<Self, String> {
-        Self::from_layers(
-            &[
-                include_str!("../languages.toml"),
-                include_str!("../registry.toml"),
-                user,
-            ],
-            shutdown,
-        )
+        Self::from_catalog(include_str!("../languages.toml"), shutdown)
+            .expect("built-in LSP catalog is valid")
     }
 
     /// The catalog is application configuration, supplied by the caller.
-    pub fn from_catalog(toml: &str, shutdown: CancellationToken) -> Result<Self, String> {
-        Self::from_layers(&[toml], shutdown)
-    }
-
-    fn from_layers(layers: &[&str], shutdown: CancellationToken) -> Result<Self, String> {
+    pub fn from_catalog(toml: &str, shutdown: CancellationToken) -> Result<Self, toml::de::Error> {
         Ok(Self {
-            catalog: Catalog::load(layers)?,
+            catalog: toml::from_str(toml)?,
             sessions: Mutex::default(),
             shutdown,
             resolver: None,
@@ -236,24 +240,6 @@ impl LspService {
             session.stop();
             false
         });
-    }
-
-    pub async fn check_server(
-        &self,
-        id: &str,
-        root: &Path,
-        scope: &CancellationToken,
-    ) -> Result<(), LspError> {
-        let server = self
-            .catalog
-            .servers
-            .iter()
-            .find(|s| s.id == id)
-            .ok_or(LspError::UnsupportedLanguage)?;
-        let launch = self
-            .program(server)
-            .ok_or_else(|| LspError::ServerMissing(id.to_owned()))?;
-        self.probe(id, &launch, root, scope).await
     }
 
     /// Check the initialize handshake in an empty directory before selecting a release.
@@ -292,7 +278,13 @@ impl LspService {
             .live
             .iter()
             .map(|(key, session)| {
-                let language = self.catalog.languages.for_server(&key.server_id).join(", ");
+                let language = self
+                    .catalog
+                    .servers
+                    .iter()
+                    .find(|server| server.id == key.server_id)
+                    .map(|server| server.language.clone())
+                    .unwrap_or_else(|| key.server_id.clone());
                 LiveLspProcess {
                     workspace_id: key.workspace_id.clone(),
                     server_id: key.server_id.clone(),
@@ -361,7 +353,17 @@ impl LspService {
     }
 
     pub fn supports_path(&self, path: &Path) -> bool {
-        self.catalog.languages.language(path).is_some()
+        self.server_for_path(path).is_some()
+    }
+
+    fn server_for_path(&self, path: &Path) -> Option<&ServerConfig> {
+        let extension = path.extension()?;
+        self.catalog.servers.iter().find(|server| {
+            server
+                .extensions
+                .iter()
+                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+        })
     }
 
     pub async fn definition(
@@ -398,7 +400,7 @@ impl LspService {
         files: &WorkspaceFiles,
         path: &str,
     ) -> Result<ServerStatus, LspError> {
-        let (document, server, key) = self.resolve_project(workspace_id, files, path).await?;
+        let (_, server, key) = self.resolve_project(workspace_id, files, path).await?;
         let launch = self.program(server);
         let session = self
             .sessions
@@ -419,13 +421,7 @@ impl LspService {
         };
         Ok(ServerStatus {
             state,
-            language: self
-                .catalog
-                .languages
-                .language(&document.absolute)
-                .ok_or(LspError::UnsupportedLanguage)?
-                .id
-                .clone(),
+            language: server.language.clone(),
             server: server.id.clone(),
             installed,
             source: launch.as_ref().map(|launch| launch.source),
@@ -608,15 +604,10 @@ impl LspService {
         let server = self
             .server_for_path(&path.absolute)
             .ok_or(LspError::UnsupportedLanguage)?;
-        let language = self
-            .catalog
-            .languages
-            .language(&path.absolute)
-            .ok_or(LspError::UnsupportedLanguage)?;
         let workspace_root = files.store().root();
-        let root = match project_root(workspace_root, &path.absolute, &language.roots).await {
+        let root = match project_root(workspace_root, &path.absolute, &server.roots).await {
             Ok(root) => root,
-            Err(LspError::ProjectNotFound) if language.workspace_root_fallback => {
+            Err(LspError::ProjectNotFound) if server.workspace_root_fallback => {
                 workspace_root.to_path_buf()
             }
             Err(error) => return Err(error),
@@ -699,15 +690,6 @@ impl LspService {
             return Some(Launch {
                 program: path,
                 prefix_args: Vec::new(),
-                source: ProgramSource::Configured,
-                version: None,
-            });
-        }
-        if Path::new(&server.command).is_absolute() {
-            let program = which::which_all_global(&server.command).ok()?.next()?;
-            return Some(Launch {
-                program,
-                prefix_args: vec![],
                 source: ProgramSource::Configured,
                 version: None,
             });

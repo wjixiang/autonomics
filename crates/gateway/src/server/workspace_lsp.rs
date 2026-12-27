@@ -1,6 +1,5 @@
 mod agent;
 pub(crate) mod install;
-mod npm;
 
 use std::convert::Infallible;
 use std::path::Path;
@@ -29,11 +28,6 @@ pub(super) use agent::code_intel_registration;
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
-        .route("/acp/workspaces/{id}/lsp/servers", get(servers))
-        .route(
-            "/acp/workspaces/{id}/lsp/servers/{server}/check",
-            post(check_server),
-        )
         .route(
             "/acp/workspaces/{id}/lsp/server",
             get(server_status).post(change_server),
@@ -49,58 +43,6 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
 }
 
-#[derive(Serialize, utoipa::ToSchema)]
-pub(crate) struct RegistryEntry {
-    languages: Vec<String>,
-    command: String,
-    package: Option<String>,
-    status: InstallStatus,
-}
-
-#[utoipa::path(get, path = "/api/v1/acp/workspaces/{id}/lsp/servers", tag = "acp",
-    params(("id" = String, Path)), responses((status = 200, body = [RegistryEntry])))]
-pub(crate) async fn servers(
-    State(state): State<GatewayState>,
-    RoutePath(id): RoutePath<String>,
-) -> GatewayResult<Json<Vec<RegistryEntry>>> {
-    editor_workspace(&state.acp, &id).await?;
-    Ok(Json(
-        state
-            .lsp
-            .servers()
-            .into_iter()
-            .map(|info| RegistryEntry {
-                languages: info.languages,
-                command: info.command,
-                package: info.package,
-                status: state.lsp_installs.status(info.analysis),
-            })
-            .collect(),
-    ))
-}
-
-#[utoipa::path(post, path = "/api/v1/acp/workspaces/{id}/lsp/servers/{server}/check", tag = "acp",
-    params(("id" = String, Path), ("server" = String, Path)), responses((status = 204, description = "Handshake succeeded")))]
-pub(crate) async fn check_server(
-    State(state): State<GatewayState>,
-    RoutePath((id, server)): RoutePath<(String, String)>,
-) -> GatewayResult<StatusCode> {
-    let scope = state.lsp.workspace_scope(&id);
-    let workspace = editor_workspace(&state.acp, &id).await?;
-    let dir = tempfile::tempdir().map_err(|e| GatewayError::Message(e.to_string()))?;
-    let root = dir
-        .path()
-        .canonicalize()
-        .map_err(|e| GatewayError::Message(e.to_string()))?;
-    state
-        .lsp
-        .check_server(&server, &root, &scope)
-        .await
-        .map_err(http_error)?;
-    confirm_editor_scope(&state.acp, &workspace).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 #[derive(Deserialize)]
 pub(crate) struct ServerPath {
     path: String,
@@ -109,8 +51,7 @@ pub(crate) struct ServerPath {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeServer {
-    path: Option<String>,
-    server: Option<String>,
+    path: String,
     revision: u64,
     /// Omit to restore the previous managed release.
     version: Option<String>,
@@ -162,29 +103,14 @@ pub(crate) async fn change_server(
     let workspace = editor_workspace(&state.acp, &id).await?;
     let scope = state.lsp.workspace_scope(&id);
     confirm_editor_scope(&state.acp, &workspace).await?;
-    let analysis_for_target = || async {
-        match (&input.path, &input.server) {
-            (Some(path), None) => {
-                let files = workspace_files(&state.acp, &workspace)
-                    .await
-                    .map_err(http_error)?;
-                state
-                    .lsp
-                    .status(&id, &files, path)
-                    .await
-                    .map_err(http_error)
-            }
-            (None, Some(server)) => state
-                .lsp
-                .servers()
-                .into_iter()
-                .find(|info| &info.analysis.server == server)
-                .map(|info| info.analysis)
-                .ok_or_else(|| GatewayError::Message("Unknown language server".into())),
-            _ => Err(GatewayError::Message("Supply either path or server".into())),
-        }
-    };
-    let analysis = analysis_for_target().await?;
+    let files = workspace_files(&state.acp, &workspace)
+        .await
+        .map_err(http_error)?;
+    let analysis = state
+        .lsp
+        .status(&id, &files, &input.path)
+        .await
+        .map_err(http_error)?;
     let change = async {
         if let Some(version) = input.version.as_deref() {
             state
@@ -210,7 +136,11 @@ pub(crate) async fn change_server(
         result = change => result.map_err(super::acp::map_err)?,
     }
     confirm_editor_scope(&state.acp, &workspace).await?;
-    let analysis = analysis_for_target().await?;
+    let analysis = state
+        .lsp
+        .status(&id, &files, &input.path)
+        .await
+        .map_err(http_error)?;
     Ok(Json(state.lsp_installs.status(analysis)))
 }
 

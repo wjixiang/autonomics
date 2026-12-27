@@ -10,14 +10,7 @@ const structure = JSON.parse(readFileSync(new URL('../../../tools/zotero-extract
 const position = new PDFPositionMapper(structure).sdtToSourcePosition({ start: [1, 0, 0], end: [1, 2, 20] });
 const annotations = [{ id: 'commented', kind: 'highlight', content: 'The invented sources [1-6] illustrate independent', page: 1, color: '#ffd400', comment: 'A note on the highlighted passage', rects: position.rects.map(rect => ({ left: rect[0] / 612, top: rect[1] / 792, width: (rect[2] - rect[0]) / 612, height: (rect[3] - rect[1]) / 792, space: 'pdf' })) }, { id: 'plain', kind: 'highlight', content: 'The invented sources', page: 1, color: '#5fb236', comment: '  ', rects: [{ left: .1, top: .3, width: .1, height: .02, space: 'pdf' }] }];
 const origin = 'http://127.0.0.1:1427';
-const server = await createServer({ configFile: false, resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } }, cacheDir: 'node_modules/.vite-highlight-notes', optimizeDeps: {
-    noDiscovery: true,
-    include: [
-      'pdfjs-dist', 'sonner', 'cn', 'i18next', 'katex', 'lucide-react', 'marked',
-      'react', 'react-dom', 'react-dom/client', 'react-i18next', 'react/jsx-dev-runtime',
-      '@base-ui/react/button', '@base-ui/react/dialog', '@base-ui/react/popover', '@base-ui/react/preview-card',
-    ],
-  }, server: { host: '127.0.0.1', port: 1427, strictPort: true } });
+const server = await createServer({ configFile: false, resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } }, optimizeDeps: { entries: [] }, server: { host: '127.0.0.1', port: 1427, strictPort: true } });
 await server.listen();
 let browser;
 try {

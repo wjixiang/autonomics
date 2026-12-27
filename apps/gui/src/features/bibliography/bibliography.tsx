@@ -1,13 +1,3 @@
-import {lazy,Suspense} from "react";
-import {SearchDialog} from "./search-dialog";
-const WritingEditor=lazy(()=>import("./writing/editor"));
-const PublishReplica=lazy(()=>import("./replica/publish"));
-import { ResearchNotes } from "./research-notes";
-import { DailyInbox } from "./daily-inbox";
-import { useDaily, useColumnLayout } from "./daily-workspace";
-import { CompareFiles } from "./attachment-care";
-import { readSetting,saveSetting,type ManagedFile } from "./daily-model";
-import type { BatchPreset } from "./batch-organize";
 import { BIB_ATTACHMENT_DRAG_TYPE, type BibAttachmentBody } from "@/lib/bib-attachment-reference";
 import { AddToContext, articleContext, registerContextDragSource, useContextBasket, useContextCollector } from "@/features/context";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
@@ -59,7 +49,6 @@ import { parseImportIdentifier } from "./import-identifier";
 import { ZoteroBundleImport } from "./zotero-bundle-import";
 import { BrowserConnectorHelp } from "./browser-connector-help";
 import { LibraryTransferDialog } from "./library-transfer-dialog";
-import { LibraryMaintenance } from "./library-maintenance";
 import { DuplicateReview } from "./duplicate-review";
 import { BatchOrganize } from "./batch-organize";
 import { ArticleTrash } from "./article-trash";
@@ -640,7 +629,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const [creatingArticle, setCreatingArticle] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
   const [zoteroOpen, setZoteroOpen] = useState(false);
-  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   const [transferMode, setTransferMode] = useState<"import" | "export" | null>(null);
   const [exportIds, setExportIds] = useState<string[]>([]);
   const [duplicatesOpen, setDuplicatesOpen] = useState(false);
@@ -670,22 +658,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
 
   const articleLoaderRef = useRef<HTMLDivElement | null>(null);
   const resultsViewport = useRef<HTMLDivElement | null>(null);
-  const [inbox, setInbox] = useState(false);
-  const [sharing,setSharing]=useState(false);
-  const [writing,setWriting]=useState(false);
-  const [research, setResearch] = useState(false);
-  const [compare,setCompare]=useState<ManagedFile[]>([]);
-  const [preset,setPreset]=useState<BatchPreset>();
-  const [gather,setGather]=useState(false);
-  const startBatch=(ids:string[],plan:BatchPreset)=>{setPreset(plan);setOrganizingIds(ids)};
-  const daily=useDaily(articles,checkedIds,startBatch);
-  const {l}=daily;
-  const layout=useColumnLayout(wideColumns,columns);
-  const buttonColumns=layout.columns;
-  const preferredPdf=(id:string)=>{
-    const pdf=daily.files.get(id)?.filter(f=>/\.pdf$/i.test(f.original));
-    return pdf?.find(f=>f.preferred)??pdf?.[0];
-  };
+  const buttonColumns=["24px","minmax(0,1fr)",...(wideColumns&&columns.creator?["160px"]:[]),...(columns.year?["56px"]:[]),...(wideColumns&&columns.journal?["160px"]:[]),...(columns.files?[wideColumns?"80px":"56px"]:[])].join(" ");
   const scopeLabel = selectedCollection === "@unfiled" ? t("main.unfiledScope") : selectedCollection ? collectionPath(collections, selectedCollection) : t("main.allReferences");
   const currentRequest = useMemo<SearchRequest>(() => ({
     mode, semantic_query: mode === "hybrid" ? topic : null,
@@ -841,23 +814,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
     return () => observer.disconnect();
   }, [hasMoreArticles, loadMoreArticles, loading]);
 
-  const visibleArticles = daily.visible;
-  const scrollRestore=useRef(readSetting("scroll",0));
-  useEffect(()=>{
-    if(loading)return;
-    if(!articles.length){if(gather)setGather(false);return;}
-    if(hasMoreArticles&&(daily.filtered||gather||scrollRestore.current>articles.length*37)){loadMoreArticles();return;}
-    if(gather&&!hasMoreArticles){
-      setGather(false);
-      if(!error&&!updatesPending&&visibleArticles.length)startBatch(visibleArticles.map(a=>a.id),{operation:"add-tags",value:"",scope:l("All matches","全部命中")+" · "+scopeLabel});
-    }
-    const node=resultsViewport.current;
-    if(!node)return;
-    if(scrollRestore.current){node.scrollTop=scrollRestore.current;scrollRestore.current=0;}
-    const remember=()=>saveSetting("scroll",node.scrollTop);
-    node.addEventListener("scroll",remember);return()=>node.removeEventListener("scroll",remember);
-  },[articles,loading,gather,daily.filtered,hasMoreArticles,loadMoreArticles]);
-  useEffect(()=>setGather(false),[currentRequest]);
+  const visibleArticles = articles;
 
   const toggleChecked = useCallback((articleId: string, checked: boolean) => {
     setCheckedIds((current) => checked
@@ -1047,7 +1004,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
     return () => { libraryAlive.current = false; readerRef.current?.close(); };
   }, []);
   const openReaderFor = (article: BibArticle, format?: string | null, attachmentKey?: string | null, search?: import("@/features/reader/reader-target").ReaderSearchTarget, expectedHash?: string | null) => {
-    daily.mark(article.id,{read:Date.now()});
     // Workbench mode: the reader opens as its own editor tab (one session
     // per reader, reopened from the persisted position on reactivation).
     if (hasReaderOpener()) {
@@ -1305,15 +1261,9 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
 
   return (
     <div ref={libraryContainer} className={cn("relative isolate grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", roomy && (sidebarOpen ? "grid-cols-[216px_minmax(0,1fr)_336px] grid-rows-1" : "grid-cols-[minmax(0,1fr)_336px] grid-rows-1"))}>
-      {sharing && <SearchDialog title={l("Devices and teams","多端与团队")} onClose={()=>setSharing(false)}><Suspense fallback="…"><PublishReplica ids={checkedIds.length?checkedIds:selectedArticle?[selectedArticle]:[]}/></Suspense></SearchDialog>}
-      {writing && <SearchDialog title={l("Academic writing","学术写作")} onClose={()=>setWriting(false)}><Suspense fallback="…"><WritingEditor ids={checkedIds.length?checkedIds:selectedArticle?[selectedArticle]:[]} request={(method,path,body)=>gatewayRequest(method,"/bib"+path,body)}/></Suspense></SearchDialog>}
-      {research && <ResearchNotes ids={checkedIds.length ? checkedIds : selectedArticle ? [selectedArticle] : []} close={()=>setResearch(false)}/>}
-      {inbox && <DailyInbox onClose={()=>setInbox(false)} onChanged={()=>latestReload.current()}/>}
-      {compare.length===2&&<CompareFiles files={compare} close={()=>setCompare([])}/>}
-      {maintenanceOpen && <LibraryMaintenance onClose={() => setMaintenanceOpen(false)} />}
       {transferMode && <LibraryTransferDialog mode={transferMode} articleIds={exportIds} collectionId={selectedCollection === "@unfiled" ? null : selectedCollection} onClose={() => setTransferMode(null)} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />}
       {duplicatesOpen && <DuplicateReview onClose={() => setDuplicatesOpen(false)} onMerged={() => { selectArticle(null); setCheckedIds([]); invalidateMetadata(); void loadLibrary(query); }} />}
-      {organizingIds && <BatchOrganize preset={preset} ids={organizingIds} collections={collections} onClose={() => {setPreset(undefined);setOrganizingIds(null)}} onChanged={() => { if (selectionRef.current && organizingIds.includes(selectionRef.current)) selectArticle(selectionRef.current); invalidateMetadata(); void loadLibrary(query); }} />}
+      {organizingIds && <BatchOrganize ids={organizingIds} collections={collections} onClose={() => setOrganizingIds(null)} onChanged={() => { if (selectionRef.current && organizingIds.includes(selectionRef.current)) selectArticle(selectionRef.current); invalidateMetadata(); void loadLibrary(query); }} />}
       {trashOpen && <ArticleTrash onClose={() => setTrashOpen(false)} onChanged={() => { invalidateMetadata(); void loadLibrary(query); }} />}
       {(editingArticle || creatingArticle) && <MetadataEditor article={editingArticle ?? {id:"", title:"", authors:[], identifiers:[], keywords:[], pub_types:["Journal Article"], source:"manual"}} revision={editingRevision} create={creatingArticle} onClose={() => { setEditingArticle(null); setCreatingArticle(false); }} onSaved={async (article, revision) => {
         setArticles(current => current.map(value => value.id === article.id ? article : value));
@@ -1371,8 +1321,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           </div>
         </div>
         <ScrollArea className="min-h-0 flex-1">
-          <CollectionTree collections={collections} selected={selectedCollection} total={libraryTotal} onSelect={selectCollection} onAction={collectionAction} onDropArticle={(id,value)=>startBatch(checkedIds.includes(id)?checkedIds:[id],{operation:"add-collection",value})} />
-          {daily.panel}
+          <CollectionTree collections={collections} selected={selectedCollection} total={libraryTotal} onSelect={selectCollection} onAction={collectionAction} />
           <SavedSearches request={draftRequest} scopeLabel={scopeLabel} activeId={activeSavedId} disabled={indexEngine === "legacy" || (mode === "hybrid" && !topicDraft.trim())} onSelect={applySavedSearch} onSaved={applySavedSearch} onDeleted={id => {if (id === activeSavedId) setActiveSavedId(null);}} />
           <SearchIndexStatus onEngine={setIndexEngine} onSourceChange={() => {if (!loading && articleOffset <= 50) latestReload.current();else setUpdatesPending(true);}} />
           <label className="mt-3 flex items-start gap-2 border-t px-2 py-3 text-xs text-muted-foreground"><input type="checkbox" checked={includeDescendants} onChange={e => setIncludeDescendants(e.target.checked)} />{t("main.showSubcollections")}</label>
@@ -1466,14 +1415,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => setTransferMode("import")}><Upload />{t("main.importFile")}</DropdownMenuItem>
               <DropdownMenuItem disabled={!checkedIds.length && !selected} title={t("main.exportCheckedTitle")} onClick={() => { setExportIds(checkedIds.length ? [...checkedIds] : selected ? [selected.id] : []); setTransferMode("export"); }}><Quote />{t("main.exportAndCite")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={()=>setInbox(true)}>{l("PDF & identifier inbox","PDF 与标识符收件箱")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={()=>setSharing(true)}>{l("Devices and teams","多端与团队")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={()=>setWriting(true)}><Quote />{l("Academic writing","学术写作")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={()=>setResearch(true)}>{l("Research notes","研究笔记")}</DropdownMenuItem>
-              <DropdownMenuItem disabled={!total||loading||!!error} onClick={()=>setGather(true)}>{l("Organize all matches","整理全部命中")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={()=>setOrganizingIds([])}>{l("Undo last batch","撤销上次批改")}</DropdownMenuItem>
-              <DropdownMenuItem disabled={checkedIds.length!==2||checkedIds.some(id=>!preferredPdf(id))} onClick={()=>setCompare(checkedIds.map(id=>preferredPdf(id)!))}>{l("Compare PDFs","并排比较 PDF")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setMaintenanceOpen(true)}>{t("maintenance.title")}</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setDuplicatesOpen(true)}><Copy />{t("main.findDuplicates")}</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => setConnectorOpen(true)}><Puzzle />{t("browserConnector.buttonTitle")}</DropdownMenuItem>
@@ -1481,7 +1422,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             </DropdownMenuContent>
           </DropdownMenu>
           <BrowserConnectorHelp trigger={false} open={connectorOpen} onOpenChange={setConnectorOpen} />
-          <ZoteroBundleImport trigger={false} open={zoteroOpen} onOpenChange={setZoteroOpen} onOpenArticle={selectArticle} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
+          <ZoteroBundleImport trigger={false} open={zoteroOpen} onOpenChange={setZoteroOpen} onImported={() => { invalidateMetadata(); void loadLibrary(query); }} />
         </div>
 
         {!isMobile && checkedIds.length > 0 && <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" aria-label={t("main.libraryActionsAria")}>
@@ -1613,14 +1554,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
         {resultContext && resultContext !== JSON.stringify(currentRequest) && <p role="status" className="border-b px-2 py-1 text-xs text-muted-foreground">{t("main.previousResultsRetained")}</p>}
         {mode === "hybrid" && searchCancelled && <p role="status" className="border-b px-2 py-1 text-xs text-muted-foreground">{t("main.searchCancelled")}</p>}
         {retrieval && <p className="border-b px-2 py-1 text-xs text-muted-foreground">{t("main.candidatePoolNote", { count: retrieval.eligible_articles.toLocaleString() })}</p>}
-        <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b px-2 py-1 text-xs text-muted-foreground">
-          <span aria-live="polite">{scopeLabel} · {daily.filtered?visibleArticles.length:total} · {l("Selected","已选")} {checkedIds.length} · {l("Unindexed","未索引")} {libraryTotal?Math.round(100*daily.report.pending.length/libraryTotal):0}% {loading||gather?articles.length+"/"+total:""}</span>
-          {selectedArticle&&<>
-            <button aria-pressed={!!daily.flags[selectedArticle]?.star} onClick={()=>daily.mark(selectedArticle,{star:!daily.flags[selectedArticle]?.star})}>{daily.flags[selectedArticle]?.star?"★":"☆"} {l("Star","星标")}</button>
-            <button aria-pressed={!!daily.flags[selectedArticle]?.review} onClick={()=>daily.mark(selectedArticle,{review:!daily.flags[selectedArticle]?.review})}>{l("Review","待复核")}</button>
-            <span>{l("Archived","已建档")} ✓ · {l("Full text","全文")} {daily.files.get(selectedArticle)?.some(f=>!f.missing&&/\.(pdf|txt|md|html?)$/i.test(f.original))?"✓":"—"} · {l("Searchable text","全文检索")} {daily.files.get(selectedArticle)?.some(f=>!f.missing&&f.chars>0)&&!daily.report.pending.includes(selectedArticle)?"✓":"—"}</span>
-          </>}
-        </div>
         {updatesPending && <div className="flex items-center justify-between border-b px-2 py-1 text-xs">{t("main.indexUpdated")}<Button size="xs" variant="ghost" onClick={() => void loadLibrary(query)}>{t("main.refreshResults")}</Button></div>}
         {uploadProgress && uploadProgress.articleId !== selected?.id && (
           <div role="status" className="border-b bg-muted/40 px-3 py-1.5 text-xs">
@@ -1663,8 +1596,11 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             </span>
             <div style={{gridTemplateColumns:buttonColumns}} className="grid h-8 items-center px-2">
               <span />
-              {layout.controls("title",t("main.titleColumn")+(checkedIds.length?t("main.selectedCount",{count:checkedIds.length}):""))}
-              {layout.keys.map(k=>layout.controls(k,t("main."+k+"Column")))}
+              <span>{t("main.titleColumn")}{checkedIds.length ? t("main.selectedCount", { count: checkedIds.length }) : ""}</span>
+              {wideColumns && columns.creator && <span>{t("main.creatorColumn")}</span>}
+              {columns.year && <span>{t("main.yearColumn")}</span>}
+              {wideColumns && columns.journal && <span>{t("main.journalColumn")}</span>}
+              {columns.files && <span className="text-center">{t("main.filesColumn")}</span>}
             </div>
           </div>
         ) : (selectMode || checkedIds.length > 0) && (
@@ -1695,7 +1631,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
             </div>
           )}
 
-          <VirtualArticleList articles={visibleArticles} total={daily.filtered?visibleArticles.length:total} viewport={resultsViewport} contextKey={JSON.stringify({request:currentRequest,snippets:showSnippets,mobile:isMobile,view:daily.view,tags:daily.tags})} estimatedHeight={isMobile ? (showSnippets && Boolean(query.trim() || expression) ? 116 : 78) : (showSnippets && Boolean(query.trim() || expression) ? 76 : 37)} selectedId={selectedArticle} revealId={revealId} onNavigate={selectArticle} onToggle={id => toggleChecked(id, !checkedIds.includes(id))}>{(article) => {
+          <VirtualArticleList articles={visibleArticles} total={total} viewport={resultsViewport} contextKey={JSON.stringify({request:currentRequest,snippets:showSnippets,mobile:isMobile})} estimatedHeight={isMobile ? (showSnippets && Boolean(query.trim() || expression) ? 116 : 78) : (showSnippets && Boolean(query.trim() || expression) ? 76 : 37)} selectedId={selectedArticle} revealId={revealId} onNavigate={selectArticle} onToggle={id => toggleChecked(id, !checkedIds.includes(id))}>{(article) => {
             const isSelected = article.id === selectedArticle;
             const bibKey = resolveBibKey(article);
             const summary = article.id === selected?.id
@@ -1778,7 +1714,6 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                         tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
                         draggable
                         onDragStart={event => { event.dataTransfer.setData("application/x-autonomics-article", article.id); event.dataTransfer.effectAllowed = "copy"; }}
-                        onDoubleClick={()=>{const pdf=preferredPdf(article.id);if(pdf||summary.pdf)openReaderFor(article,"pdf",pdf?.key,undefined,pdf?.hash)}}
                         aria-expanded={isSelected && attachmentsOpen}
                         onClick={() => isSelected ? setAttachmentsOpen(!attachmentsOpen) : selectArticle(article.id)}
                         style={{gridColumn:"2",gridTemplateColumns:buttonColumns}}
@@ -1791,11 +1726,11 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                             <ChevronRight className="size-3.5 text-muted-foreground/60" />
                           )}
                         </span>
-                        <span className="min-w-0 truncate pr-3 text-[13px]">{daily.flags[article.id]?.star?"★ ":""}{article.title} {searchHits[article.id]?.matched_field&&<small>· {searchHits[article.id].matched_field}</small>}</span>
-                        {wideColumns && columns.creator && <span style={layout.style("creator")} className="min-w-0 truncate pr-3 text-[13px] text-muted-foreground">{creatorDisplay(article, t("main.unknown"), surname => t("main.etAl", { surname }))}</span>}
-                        {columns.year && <span style={layout.style("year")} className="text-xs text-muted-foreground">{article.year ?? "—"}</span>}
-                        {wideColumns && columns.journal && <span style={layout.style("journal")} className="min-w-0 truncate pr-3 text-xs text-muted-foreground">{article.journal ?? "—"}</span>}
-                        {columns.files && <span style={layout.style("files")} className="flex items-center justify-center text-muted-foreground"><AttachmentTypeIcons summary={summary} /></span>}
+                        <span className="min-w-0 truncate pr-3 text-[13px]">{article.title}</span>
+                        {wideColumns && columns.creator && <span className="min-w-0 truncate pr-3 text-[13px] text-muted-foreground">{creatorDisplay(article, t("main.unknown"), surname => t("main.etAl", { surname }))}</span>}
+                        {columns.year && <span className="text-xs text-muted-foreground">{article.year ?? "—"}</span>}
+                        {wideColumns && columns.journal && <span className="min-w-0 truncate pr-3 text-xs text-muted-foreground">{article.journal ?? "—"}</span>}
+                        {columns.files && <span className="flex items-center justify-center text-muted-foreground"><AttachmentTypeIcons summary={summary} /></span>}
                       </button>
                     </div>
                   )}

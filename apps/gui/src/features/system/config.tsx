@@ -1,4 +1,3 @@
-import { ManagedEmbedding } from "./managed-embedding";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
@@ -1040,7 +1039,6 @@ export function ConfigView({
             void saveEmbedding();
           }}
         >
-          <ManagedEmbedding />
           <SettingsCard>
             <SettingsRow
               id="embedding-enabled"

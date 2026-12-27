@@ -9,7 +9,6 @@ use super::{
     acp_workspaces as acp_workspace_routes, config, embedding, events, hydration, lifecycle,
     resources, settings, workspace_lsp,
 };
-use crate::control_plane::api as tasks;
 use crate::proto::*;
 
 #[derive(OpenApi)]
@@ -21,24 +20,6 @@ use crate::proto::*;
     ),
     paths(
         lifecycle::gateway_status,
-        tasks::list_inbox,
-        tasks::read_inbox,
-        tasks::decide_inbox,
-        tasks::confirm_schedule,
-        tasks::create_goal,
-        tasks::list_goals,
-        tasks::detail_goal,
-        tasks::goal_action,
-        tasks::review_task,
-        tasks::save_checkpoint,
-        tasks::continue_task,
-        tasks::create_task,
-        tasks::list_tasks,
-        tasks::detail_task,
-        tasks::cancel_task,
-        tasks::retry_task,
-        tasks::reconcile_task,
-
         hydration::get_state,
         events::get_events,
 
@@ -46,17 +27,6 @@ use crate::proto::*;
 
 
 
-        embedding::embedding_runtime,
-        embedding::unload_embedding,
-        embedding::install_embedding,
-        embedding::remove_embedding,
-        embedding::embedding_job,
-        embedding::cancel_embedding,
-        embedding::probe_embedding,
-        embedding::embedding_catalog,
-        embedding::embedding_profiles,
-        embedding::register_embedding_profile,
-        embedding::set_default_embedding_profile,
         embedding::get_embedding_config,
         embedding::put_embedding_config,
         settings::get_settings,
@@ -191,8 +161,6 @@ use crate::proto::*;
         acp_workspace_routes::list_files,
         acp_workspace_routes::get_file,
         acp_workspace_routes::watch_files,
-        workspace_lsp::servers,
-        workspace_lsp::check_server,
         workspace_lsp::server_status,
         workspace_lsp::change_server,
         workspace_lsp::definition,
@@ -225,15 +193,6 @@ use crate::proto::*;
         resources::StopResourceProcessResponse,
         resources::StopBulkProcessesResponse,
 
-        InstallJob,
-        EmbeddingRuntimeStatus,
-        EmbeddingProbe,
-        EmbeddingCatalog,
-        EmbeddingProfile,
-        EmbeddingProfiles,
-        EmbeddingPreset,
-        ProfileSettings,
-        ProfileRef,
         EmbeddingConfigView,
         SaveEmbeddingConfigRequest,
         SettingsMap,
@@ -344,7 +303,6 @@ use crate::proto::*;
         autonomics_lsp::DefinitionQuery,
         autonomics_lsp::Definition,
         autonomics_lsp::DefinitionResult,
-        workspace_lsp::RegistryEntry,
         workspace_lsp::ChangeServer,
         workspace_lsp::install::InstallStatus,
         workspace_lsp::EditorQuery,
@@ -375,9 +333,6 @@ use crate::proto::*;
         acp_workspace_routes::HostDirectoryEntry,
     )),
     tags(
-        (name = "inbox", description = "Task reviews, failures and active decisions"),
-        (name = "goals", description = "Research objectives and acceptance history"),
-        (name = "tasks", description = "Durable tasks and ACP execution attempts"),
         (name = "gateway", description = "Daemon lifecycle and health"),
         (name = "acp", description = "Independent external ACP harnesses and interactive sessions"),
         (name = "hydration", description = "Frontend state bootstrap and SSE"),
@@ -400,9 +355,6 @@ impl ApiDoc {
         let mut doc = Self::openapi();
         if !optional_auth_required {
             for (path, item) in &mut doc.paths.paths {
-                if path.starts_with("/api/v1/wiki/") && super::router::is_managed_wiki_path(path) {
-                    continue;
-                }
                 if !OPTIONALLY_AUTHENTICATED
                     .iter()
                     .any(|prefix| path.starts_with(prefix))
@@ -575,11 +527,6 @@ mod tests {
         );
         assert!(
             !operation(&required, "/api/v1/bib/articles")
-                .iter()
-                .any(|rule| rule == &serde_json::json!({}))
-        );
-        assert!(
-            !operation(&optional, "/api/v1/wiki/search/semantic/v2")
                 .iter()
                 .any(|rule| rule == &serde_json::json!({}))
         );

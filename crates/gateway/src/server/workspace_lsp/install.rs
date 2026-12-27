@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::npm;
 use acp::deployment::{BinaryArtifact, write_selection};
 use acp::{AcpError, AcpManager};
 use arc_swap::ArcSwap;
@@ -87,8 +86,8 @@ struct Selection {
 
 pub(crate) struct LanguageServerInstalls {
     root: PathBuf,
+    bundled: Option<PathBuf>,
     catalog: BTreeMap<String, Vec<Release>>,
-    npm: Vec<npm::NpmRelease>,
     selections: ArcSwap<BTreeMap<String, Selection>>,
     changes: Mutex<()>,
     acp: Arc<AcpManager>,
@@ -110,9 +109,11 @@ impl LanguageServerInstalls {
         };
         Self {
             root,
+            bundled: std::env::current_exe()
+                .ok()
+                .and_then(|exe| Some(exe.parent()?.join("lsp"))),
             catalog: serde_json::from_str(include_str!("../../../language-server-releases.json"))
                 .expect("valid built-in language server release manifest"),
-            npm: npm::releases(),
             selections: ArcSwap::from_pointee(selections),
             changes: Mutex::new(()),
             acp,
@@ -121,7 +122,27 @@ impl LanguageServerInstalls {
 
     pub(crate) fn resolve(&self, server: &str) -> Option<Launch> {
         let selections = self.selections.load();
-        self.launch(selections.get(server)?.active.as_ref()?)
+        if let Some(launch) = selections.get(server).and_then(|selection| {
+            selection
+                .active
+                .as_ref()
+                .and_then(|entry| self.launch(entry))
+        }) {
+            return Some(launch);
+        }
+        let release = self.catalog.get(server)?.first()?;
+        if !matches!(release.runtime, Runtime::Native) {
+            return None;
+        }
+        let artifact = release.artifact()?;
+        let directory = self.bundled.as_ref()?.join(server).join(&release.version);
+        let program = checked_file(&directory, Path::new(&artifact.entry))?;
+        Some(Launch {
+            program,
+            prefix_args: Vec::new(),
+            source: ProgramSource::Bundled,
+            version: Some(release.version.clone()),
+        })
     }
 
     pub(super) fn status(&self, analysis: ServerStatus) -> InstallStatus {
@@ -139,12 +160,6 @@ impl LanguageServerInstalls {
             .flatten()
             .filter(|release| release.artifact().is_some())
             .map(|release| release.version.clone())
-            .chain(
-                self.npm
-                    .iter()
-                    .filter(|r| r.server == analysis.server)
-                    .map(|r| r.version.clone()),
-            )
             .collect();
         InstallStatus {
             analysis,
@@ -173,42 +188,32 @@ impl LanguageServerInstalls {
             return Ok(());
         }
         check_revision(&current, revision)?;
-        let (entry, runtime) = if let Some(release) = self
-            .npm
-            .iter()
-            .find(|r| r.server == server && r.version == version)
-        {
-            let node = self.acp.runners().ensure_node().await?;
-            (release.install(&self.root, &node).await?, Runtime::Node)
-        } else {
-            let release = self
-                .catalog
-                .get(server)
-                .into_iter()
-                .flatten()
-                .find(|release| release.version == version && release.artifact().is_some())
-                .ok_or_else(|| {
-                    AcpError::InvalidConfig(
-                        "language server version is unavailable for this platform".into(),
-                    )
-                })?;
-            let artifact = release
-                .artifact()
-                .and_then(Artifact::binary)
-                .ok_or_else(|| AcpError::InvalidConfig("invalid language server release".into()))?;
-            let entry = artifact.install(&self.root, server, version).await?;
-            if matches!(release.runtime, Runtime::Node) {
-                self.acp.runners().ensure_node().await?;
-            }
-            (entry, release.runtime)
-        };
+        let release = self
+            .catalog
+            .get(server)
+            .into_iter()
+            .flatten()
+            .find(|release| release.version == version && release.artifact().is_some())
+            .ok_or_else(|| {
+                AcpError::InvalidConfig(
+                    "language server version is unavailable for this platform".into(),
+                )
+            })?;
+        let artifact = release
+            .artifact()
+            .and_then(Artifact::binary)
+            .ok_or_else(|| AcpError::InvalidConfig("invalid language server release".into()))?;
+        let entry = artifact.install(&self.root, server, version).await?;
+        if matches!(release.runtime, Runtime::Node) {
+            self.acp.runners().ensure_node().await?;
+        }
         let installed = Installed {
             version: version.to_owned(),
             entry: entry
                 .strip_prefix(&self.root)
                 .map_err(storage_error)?
                 .to_owned(),
-            runtime,
+            runtime: release.runtime,
         };
         self.verify(lsp, server, &installed, scope).await?;
         self.select(lsp, server, current, installed, scope)
@@ -324,7 +329,7 @@ fn check_revision(current: &Selection, revision: u64) -> acp::Result<()> {
     Ok(())
 }
 
-pub(super) fn storage_error(error: impl std::fmt::Display) -> AcpError {
+fn storage_error(error: impl std::fmt::Display) -> AcpError {
     AcpError::Storage(format!("language server deployment: {error}"))
 }
 
