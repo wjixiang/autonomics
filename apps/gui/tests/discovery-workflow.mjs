@@ -32,6 +32,7 @@ try {
       const reply = (json, status = 200) => route.fulfill({ json, status }).catch(() => {});
       if (path === '/bib/collections') return reply({ collections: [{ id: 'target', name: 'Research project', library_id: 1, article_ids: [] }, { id: 'readonly', name: 'Read-only group', library_id: 2, article_ids: [] }] });
       if (path === '/bib/health') return reply({ article_count: 1 });
+      if (path === '/bib/maintenance/attachments') return reply({ files: [], tags: [], pending: [] });
       if (path === '/bib/articles') return reply({ articles: [article('local', 'Local library paper')], total: 1 });
       if (path === '/bib/search/sources') return reply({ sources: ['pubmed', 'openalex', 'arxiv', 'crossref', 'semantic_scholar', 'biorxiv'].map(source => ({ source, searchable: source !== 'biorxiv', native_query: source !== 'biorxiv', notes: [], credentials_configured: false, authentication: source === 'arxiv' ? 'none' : ['pubmed', 'crossref', 'semantic_scholar'].includes(source) ? 'optional' : 'required_for_continuation', quota: null })) });
       if (path === '/bib/search/sessions' && request.method() === 'POST') {

@@ -40,7 +40,7 @@ test('real extension: detect, badge, save with PDF attachment', { skip: !executa
       seen.push(route.request().method() + ' ' + url.replace('http://127.0.0.1:8765/api/v1/bib', ''));
       const headers = { 'Access-Control-Allow-Origin': '*' };
       if (url.endsWith('/collections')) return route.fulfill({ headers, json: { collections: [] } });
-      if (url.endsWith('/articles/manual')) return route.fulfill({ headers, status: 201, json: { article: { id: 'a1' } } });
+      if (url.endsWith('/inbox')) return route.fulfill({ headers, status: 201, json: { article: { id: 'a1' } } });
       if (url.includes('/articles/a1/attachments')) return route.fulfill({ headers, json: { ok: true } });
       if (url.endsWith('/health')) return route.fulfill({ headers, json: { ok: true } });
       return route.fulfill({ headers, json: {} });
@@ -77,7 +77,7 @@ test('real extension: detect, badge, save with PDF attachment', { skip: !executa
     await worker.evaluate(async tabId => { await chrome.tabs.sendMessage(tabId, { type: 'save' }); }, info.id);
     await page.waitForTimeout(5000);
 
-    assert.ok(seen.some(entry => entry === 'POST /articles/manual'), 'article created');
+    assert.ok(seen.some(entry => entry === 'POST /inbox'), 'article created');
     assert.ok(seen.some(entry => entry.includes('POST /articles/a1/attachments')), 'PDF attachment uploaded');
     const outbox = await worker.evaluate(async () => (await chrome.storage.local.get(['outbox'])).outbox || []);
     assert.deepEqual(outbox, []);
@@ -86,4 +86,26 @@ test('real extension: detect, badge, save with PDF attachment', { skip: !executa
     rmSync(extDir, { recursive: true, force: true });
     rmSync(profile, { recursive: true, force: true });
   }
+});
+
+test('upgrade and roll back without losing pending captures', {skip:!process.env.BIB_PREVIOUS_ZIP},async()=>{
+  const {execFileSync}=await import('node:child_process');
+  const {mkdtempSync}=await import('node:fs');
+  const root=mkdtempSync(join(tmpdir(),'bib-upgrade-'));
+  const extension=join(root,'extension');
+  const queue=[{id:'pending',origin:'http://127.0.0.1:8765',collection:'fixture',metadata:{title:'Queued fixture',source_url:'https://example.test'}}];
+  try{
+    for(const step of ['install','upgrade','rollback']){
+      rmSync(extension,{recursive:true,force:true});
+      if(step==='upgrade')cpSync(new URL('../dist/unpacked',import.meta.url),extension,{recursive:true});
+      else execFileSync('python3',['-m','zipfile','-e',process.env.BIB_PREVIOUS_ZIP,extension]);
+      const ctx=await chromium.launchPersistentContext(join(root,'profile'),{executablePath,headless:true,args:['--no-sandbox',`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
+      try{
+        const worker=ctx.serviceWorkers()[0]??await ctx.waitForEvent('serviceworker',{timeout:15000});
+        if(step==='install')await worker.evaluate(outbox=>chrome.storage.local.set({outbox}),queue);
+        assert.equal(await worker.evaluate(()=>chrome.runtime.getManifest().version),JSON.parse(readFileSync(join(extension,'manifest.json'))).version);
+        assert.deepEqual(await worker.evaluate(async()=>(await chrome.storage.local.get(['outbox'])).outbox),queue);
+      }finally{await ctx.close();}
+    }
+  }finally{rmSync(root,{recursive:true,force:true});}
 });

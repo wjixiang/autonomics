@@ -28,7 +28,7 @@ try {
     if (path === '/bib/rss/feeds/test/enabled' && method === 'POST') {
       assert.equal(request.postDataJSON().version, feeds[0].version); feeds[0].spec.enabled = request.postDataJSON().enabled; feeds[0].version++; enabledChanges++; return reply({ feed: feeds[0] });
     }
-    if (path === '/bib/rss/feeds/test' && method === 'POST') { checks++; feeds[0].last_error = null; return reply({ outcome: { status: 'not_modified', new_items: 0 } }); }
+    if (path === '/bib/rss/feeds/test' && method === 'POST') { checks++; Object.assign(feeds[0], {last_error: null, last_success_ms: Date.now(), last_added: 0, last_changed: 1}); return reply({ outcome: { status: 'not_modified', new_items: 0 } }); }
     if (path === '/bib/rss/feeds/test' && method === 'DELETE') {
       assert.equal(Number(url.searchParams.get('version')), feeds[0].version);
       if (failDelete) { failDelete = false; return r.fulfill({ status: 500, json: { error: 'Temporary delete failure' } }); }
@@ -59,6 +59,7 @@ try {
   await page.getByLabel('Feed name', { exact: true }).fill('Renamed feed'); await button('Save feed').click(); await dialog.waitFor({ state: 'hidden' });
   await button('Pause').click(); await button('Resume').click(); await button('Pause').waitFor();
   await button('Check now').click(); await button('Check all').click(); await page.locator('.rss-feed-error').waitFor({ state: 'hidden' });
+  await page.getByText(/Last success.*New 0.*Changed 1/).waitFor();
   await page.locator('.rss-feed-select').click(); await page.locator('.rss-feed-select[aria-pressed="true"]').filter({ hasText: 'Renamed feed' }).waitFor();
   await button('Delete subscription Renamed feed').click(); await button('Keep feed').click(); assert.equal(feeds.length, 1);
   await button('Delete subscription Renamed feed').click(); await button('Confirm deletion').click();

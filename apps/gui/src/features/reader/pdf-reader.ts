@@ -36,7 +36,9 @@ type OutlineEntry = {
   depth: number;
 };
 
-type AnnotationTool = "pointer" | "highlight" | "note";
+import { captureRegion, regionPng, downloadCopy } from "./region";
+const label = (en: string, zh: string) => i18next.language?.startsWith("zh") ? zh : en;
+type AnnotationTool = "underline" | "area" | "pointer" | "highlight" | "note";
 
 type FitMode = "width" | "page" | "custom";
 
@@ -98,7 +100,8 @@ type SelectionAnchor = {
   rects: Array<PdfAnnotationRect>;
   x: number;
   y: number;
-  extraPages?: Array<{ page: number; rects: PdfAnnotationRect[] }>;
+  quote?: string;
+  extraPages?: Array<{ page: number; rects: PdfAnnotationRect[]; quote?: string }>;
 };
 
 type PdfAnnotationRect = {
@@ -299,6 +302,12 @@ class ZoteroStylePdfReader {
   private lastPointerType = "mouse";
   private selectionChangeTimer: number | null = null;
   private annotations: any[] = [];
+  private colorFilter = "";
+  private tagFilter = "";
+  private filteredAnnotations() {
+    return this.annotations.filter(a => (!this.colorFilter || a.color === this.colorFilter) &&
+      (!this.tagFilter || a.tags?.includes(this.tagFilter)));
+  }
   private pageMarkupPrefix = "";
   private pageMarkup = new Map<number, { history: MarkupHistory; size: ImageSize }>();
   private closePageMarkup: (() => void) | null = null;
@@ -414,6 +423,8 @@ class ZoteroStylePdfReader {
           </div>
           <div class="reader-tool-group reader-tool-center" role="group" aria-label="${i18next.t("reader:toolbar.annotationToolsAria")}">
             ${bibliography ? toolbarButton("tool-highlight", i18next.t("reader:toolbar.highlightText"), "highlight", "", 'class="reader-highlight-tool" aria-pressed="false"') : ""}
+            ${bibliography ? `<button data-action="tool-underline" aria-pressed="false" title="${label("Underline","下划线")}"><u>U</u></button>
+            <button data-action="tool-area" aria-pressed="false" title="${label("Capture area","区域截图")}">▧</button>` : ""}
             ${bibliography ? toolbarButton("tool-note", i18next.t("reader:toolbar.addNote"), "note", "", 'aria-pressed="false"') : ""}
             ${toolbarButton("page-markup", i18next.t("reader:pageMarkup.open"), "markup")}
             ${toolbarButton("copy-selection-toolbar", i18next.t("reader:toolbar.copySelection"), "copy")}
@@ -496,6 +507,15 @@ class ZoteroStylePdfReader {
     this.applyTheme();
     this.returnFocus = document.activeElement;
     this.root.append(this.selectionPopup);
+    if (articleId && attachmentKey && workspace.expectedHash) {
+      const repair = document.createElement("button");
+      repair.className = "reader-popup-action";
+      repair.type = "button";
+      repair.dataset.action = "repair-edition";
+      repair.textContent = i18next.t("reader:edition.repair");
+      repair.addEventListener("click", () => void this.repairEdition(repair));
+      this.selectionPopup.append(repair);
+    }
     this.readingArea = document.createElement("div");
     this.readingArea.className = "reader-reflow";
     this.readingArea.hidden = true;
@@ -534,7 +554,7 @@ class ZoteroStylePdfReader {
         const id = item?.dataset.annotationId ?? (target.closest(".reader-page-wrapper, .reader-reflow")
           ? this.annotationInspector.annotationIdAt(x, y) : null);
         const annotation = this.annotations.find(item => item.id === id);
-        if (annotation?.kind !== "highlight" || !annotation.content.trim()) return;
+        if (!["highlight", "underline", "area"].includes(annotation?.kind) || !annotation.content.trim()) return;
         return readerSelectionReference({ articleId, title, attachmentKey, expectedHash: workspace.expectedHash }, {
           text: annotation.content, page: annotation.page, annotationId: annotation.id,
           description: annotation.comment, regions: [{ page: annotation.page, rects: annotation.rects }],
@@ -758,7 +778,7 @@ class ZoteroStylePdfReader {
           if (page !== this.currentPage) this.setCurrentPage(page, true);
         }, id => this.openHighlightNote(id));
         this.readingView.setAppearance(this.readingAppearance);
-        this.readingView.setAnnotations(this.annotations);
+        this.readingView.setAnnotations(this.filteredAnnotations());
         this.readingView.gotoPage(pdfPage, pdfTop);
         try {
           const saved = JSON.parse(localStorage.getItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
@@ -834,7 +854,6 @@ class ZoteroStylePdfReader {
 
   private captureReadingSelection(range: Range) {
     const selected = this.readingView?.selection(range);
-    console.log('[captureReadingSelection] selected?', Boolean(selected), 'text?', Boolean(selected?.text));
     if (!selected || !selected.text) { this.hideSelectionPopup(); return; }
     try {
     const targets = [{ page: selected.position.pageIndex, rects: selected.position.rects }];
@@ -938,6 +957,25 @@ class ZoteroStylePdfReader {
     action("text-options", () => this.toggleAppearancePopup());
     action("close-sidebar", () => this.setSidebarOpen(false));
     action("close-sidebar-backdrop", () => this.setSidebarOpen(false));
+    action("tool-underline", () => {
+      this.setAnnotationTool(this.annotationTool === "underline" ? "pointer" : "underline");
+      if (this.anchor && this.annotationTool === "underline") void this.addHighlight(defaultAnnotationColor());
+    });
+    action("tool-area", () => {
+      if (this.readingEnabled) return void toast.info(label("Select an area in PDF mode", "请在 PDF 原版中框选"));
+      this.setAnnotationTool(this.annotationTool === "area" ? "pointer" : "area");
+    });
+    this.pageArea.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || this.annotationTool !== "area" || this.readingEnabled) return;
+      const wrapper = (event.target as Element).closest<HTMLElement>(".reader-page-wrapper");
+      const page = Number(wrapper?.dataset.page);
+      const v = this.pageViews.get(page)?.viewport;
+      if (wrapper && v) captureRegion(event, wrapper, v, rect => {
+        if (this.annotationTool !== "area" || this.pageViews.get(page)?.viewport !== v) return;
+        this.setAnnotationTool("pointer");
+        void this.saveAnnotation({kind:"area",content:label("Region","区域截图")+" · "+page,rects:[rect],page,color:defaultAnnotationColor()});
+      });
+    }, true);
     action("tool-highlight", () => {
       const selected = this.anchor;
       this.setAnnotationTool(this.annotationTool === "highlight" ? "pointer" : "highlight");
@@ -1715,18 +1753,18 @@ class ZoteroStylePdfReader {
 
   private renderAnnotations() {
     for (const [page, view] of this.pageViews) this.renderPageAnnotations(page, view);
-    this.readingView?.setAnnotations(this.annotations);
-    this.annotationInspector.setAnnotations(this.annotations);
+    this.readingView?.setAnnotations(this.filteredAnnotations());
+    this.annotationInspector.setAnnotations(this.filteredAnnotations());
   }
 
   private renderPageAnnotations(page: number, view: PageView) {
     view.wrapper.querySelectorAll(".reader-annotation,.reader-highlight-note-indicator").forEach((node) => node.remove());
     const viewport = view.viewport;
     if (!viewport) return;
-    for (const annotation of this.annotations) {
+    for (const annotation of this.filteredAnnotations()) {
       if (Number(annotation.page) !== page || !Array.isArray(annotation.rects)) continue;
       const isNote = annotation.kind === "comment";
-      if (!isNote && annotation.kind !== "highlight") continue;
+      if (!isNote && !["highlight","underline","area"].includes(annotation.kind)) continue;
       const boxes = (isNote ? annotation.rects.slice(0, 1) : annotation.rects)
         .map((rect: PdfAnnotationRect) => this.annotationDisplayBox(rect, viewport))
         .filter((box: ReturnType<ZoteroStylePdfReader["annotationDisplayBox"]>) => box !== null);
@@ -1743,6 +1781,11 @@ class ZoteroStylePdfReader {
         // fallback carries alpha (as the old rgba literal did).
         node.style.background = annotation.color
           ?? `color-mix(in srgb, ${defaultAnnotationColor()} 38%, transparent)`;
+        node.dataset.kind = annotation.kind;
+        if (annotation.kind === "area" || annotation.kind === "underline") {
+          node.style.background = "transparent";
+          node.style[annotation.kind === "area" ? "border" : "borderBottom"] = "3px solid " + (annotation.color || defaultAnnotationColor());
+        }
         if (isNote) {
           node.classList.add("reader-note-marker");
           node.style.left = `${(box.left + box.width / 2) * 100}%`;
@@ -1817,10 +1860,37 @@ class ZoteroStylePdfReader {
   private renderAnnotationList() {
     this.annotationPane.replaceChildren();
     if (!this.annotations.length) {
+      this.tagFilter = this.colorFilter = "";
       this.annotationPane.innerHTML = `<div class="reader-empty">${i18next.t("reader:empty.noAnnotations")}</div>`;
       return;
     }
-    for (const annotation of [...this.annotations].reverse()) {
+    const controls = document.createElement("div");
+    controls.className = "reader-annotation-filters";
+    for (const field of ["colorFilter", "tagFilter"] as const) {
+      const select = document.createElement("select");
+      const values: string[] = this.annotations.flatMap(a => field === "colorFilter" ? [a.color] : a.tags ?? []).filter(Boolean);
+      const name = field === "colorFilter" ? label("All colors","全部颜色") : label("All tags","全部标签");
+      select.setAttribute("aria-label", name);
+      select.add(new Option(name, ""));
+      for (const value of new Set(values)) select.add(new Option(value, value));
+      if (this[field] && !values.includes(this[field])) { this[field] = ""; this.renderAnnotations(); }
+      select.value = this[field];
+      select.onchange = () => { this[field] = select.value; this.renderAnnotations(); this.renderAnnotationList(); };
+      controls.append(select);
+    }
+    const copy = document.createElement("button");
+    copy.textContent = label("Export annotated PDF","导出带批注 PDF");
+    copy.onclick = async () => {
+      if (!this.document) return;
+      try {
+        const { annotatedCopy } = await import("./annotated-copy");
+        const bytes = await annotatedCopy(await this.document.getData(), this.annotations);
+        downloadCopy(new Blob([new Uint8Array(bytes)], {type:"application/pdf"}), "annotated.pdf");
+      } catch (e) { toast.error(String(e)); }
+    };
+    controls.append(copy);
+    this.annotationPane.append(controls);
+    for (const annotation of this.filteredAnnotations().reverse()) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "reader-annotation-list-item";
@@ -1836,35 +1906,20 @@ class ZoteroStylePdfReader {
         else { await this.gotoPage(Number(annotation.page ?? 1)); await this.renderPage(Number(annotation.page ?? 1)); }
         if (!this.destroyed) this.annotationInspector.select(annotation.id);
       });
+      button.disabled = !["highlight","comment","area","underline"].includes(annotation.kind);
       this.annotationPane.append(button);
+      if (annotation.kind === "area") {
+        const save = document.createElement("button");
+        save.textContent = label("Download region PNG","下载区域截图");
+        save.onclick = () => void regionPng(this.document!,annotation.page,annotation.rects[0]).catch(e => toast.error(String(e)));
+        this.annotationPane.append(save);
+      }
     }
   }
 
-  private captureSelection() {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-      this.hideSelectionPopup();
-      return;
-    }
-    const range = selection.getRangeAt(0);
-    if (this.readingEnabled) {
-      this.captureReadingSelection(range);
-      return;
-    }
-    const element = range.commonAncestorContainer.nodeType === Node.TEXT_NODE
-      ? range.commonAncestorContainer.parentElement
-      : range.commonAncestorContainer as HTMLElement;
-    const wrapper = element?.closest<HTMLElement>(".reader-page-wrapper");
-    if (!wrapper || !this.pageArea.contains(wrapper)) {
-      this.hideSelectionPopup();
-      return;
-    }
-    const layer = element?.closest<HTMLElement>(".reader-text-layer");
-    const view = this.pageViews.get(Number(wrapper.dataset.page));
-    if (!layer || !view?.viewport) {
-      this.hideSelectionPopup();
-      return;
-    }
+  private selectedPage(range: Range, view: PageView) {
+    const { wrapper, text: layer } = view;
+    if (!view.viewport) return null;
     // The text layer is rotated in CSS; use the displayed page as the origin.
     const layerRect = wrapper.getBoundingClientRect();
     const viewport = view.viewport;
@@ -1895,17 +1950,39 @@ class ZoteroStylePdfReader {
         };
       })
       .filter((rect) => rect.width > 0 && rect.height > 0);
-    if (!rects.length || !visibleText) {
+    if (!rects.length || !visibleText) return null;
+    return { page: Number(wrapper.dataset.page), rects, quote: visibleText, last: clientRects[clientRects.length-1] };
+  }
+
+  private captureSelection() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
       this.hideSelectionPopup();
       return;
     }
-    const last = clientRects[clientRects.length - 1];
+    const range = selection.getRangeAt(0);
+    if (this.readingEnabled) {
+      this.captureReadingSelection(range);
+      return;
+    }
+    if (!this.pageArea.contains(range.startContainer) || !this.pageArea.contains(range.endContainer)) {
+      this.hideSelectionPopup();
+      return;
+    }
+    const pages = Array.from(this.pageViews.values())
+      .filter(view => range.intersectsNode(view.text))
+      .map(view => this.selectedPage(range,view))
+      .filter((p): p is NonNullable<typeof p> => !!p)
+      .sort((a,b)=>a.page-b.page);
+    if (!pages.length || pages.some((p,i)=>p.page!==pages[0].page+i)) {
+      this.hideSelectionPopup();
+      return;
+    }
+    const last = pages[pages.length-1].last;
     this.anchor = {
-      page: Number(wrapper.dataset.page),
-      text: visibleText,
-      rects,
-      x: last.left,
-      y: last.top + last.height + 8,
+      ...pages[0], extraPages: pages.slice(1),
+      text: pages.map(p=>p.quote).join(" "),
+      x: last.left, y:last.top+last.height+8,
     };
     this.selectionPopup.style.left = `${Math.min(this.anchor.x, window.innerWidth - 270)}px`;
     this.selectionPopup.style.top = `${Math.min(this.anchor.y, window.innerHeight - 60)}px`;
@@ -2028,7 +2105,7 @@ class ZoteroStylePdfReader {
   private setAnnotationTool(tool: AnnotationTool) {
     this.annotationTool = tool;
     this.root.dataset.annotationTool = tool;
-    for (const name of ["highlight", "note"] as const) {
+    for (const name of ["highlight", "note", "area", "underline"] as const) {
       for (const selector of [`[data-action="tool-${name}"]`, `[data-action="m-${name}"]`]) {
         this.root.querySelector(selector)?.setAttribute("aria-pressed", String(tool === name));
       }
@@ -2042,13 +2119,72 @@ class ZoteroStylePdfReader {
   private finishTextSelection() {
     if (this.destroyed) return;
     this.captureSelection();
-    if (this.annotationTool === "highlight" && this.anchor) {
+    if (["underline", "highlight"].includes(this.annotationTool) && this.anchor) {
       this.selectionPopup.hidden = true;
       void this.addHighlight(defaultAnnotationColor());
     }
   }
 
-  private async saveAnnotation(input: { content: string; kind: "highlight" | "comment"; page: number; rects: PdfAnnotationRect[]; color?: string }): Promise<ReaderAnnotation | null> {
+  // Deliberately require a user selection on the new PDF. Never paint an old
+  // rectangle on a different edition, even if a quote matches exactly.
+  private async repairEdition(button: HTMLButtonElement) {
+    const anchor = this.anchor;
+    const hash = this.workspace.expectedHash;
+    if (!this.articleId || !this.attachmentKey || !hash || !anchor) return;
+    if (anchor.extraPages?.length) {
+      toast.info(i18next.t("reader:edition.onePage"));
+      return;
+    }
+    button.disabled = true;
+    try {
+      const detail = await gatewayRequest("GET", "/bib/articles/" + encodeURIComponent(this.articleId));
+      if (this.destroyed || this.anchor !== anchor) return;
+      const files = new Map<string,string>(detail.attachments.map((a: {key:string; storage_hash:string})=>[a.key,a.storage_hash]));
+      if (files.get(this.attachmentKey) !== hash) throw new Error("Changed PDF");
+      const choices = detail.annotations.filter((a:ReaderAnnotation & {attachment_key:string}) =>
+        files.get(a.attachment_key) && files.get(a.attachment_key) !== hash &&
+        a.page && !this.annotations.some(n => n.tags?.includes("edition-source:"+a.id)));
+      if (!choices.length) {
+        toast.info(i18next.t("reader:edition.none"));
+        return;
+      }
+      const dialog = document.createElement("dialog");
+      dialog.className = "m-auto max-h-[70vh] max-w-lg overflow-auto rounded-lg bg-background p-4 text-foreground";
+      const heading = document.createElement("p");
+      heading.textContent = i18next.t("reader:edition.choose",{page:anchor.page,text:anchor.text});
+      dialog.append(heading);
+      dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+      const cancel = document.createElement("button");
+      cancel.textContent = i18next.t("reader:edition.cancel");
+      cancel.onclick = () => dialog.close();
+      dialog.append(cancel);
+      for (const old of choices) {
+        const select = document.createElement("button");
+        select.className = "block w-full border-t py-3 text-left";
+        select.textContent = i18next.t("reader:edition.copy",{
+          key:old.attachment_key,page:old.page,text:old.content,comment:old.comment,
+        });
+        select.onclick = async () => {
+          dialog.close();
+          if (this.destroyed || this.anchor !== anchor) return;
+          const saved = await this.saveAnnotation({
+            content:old.kind === "comment" ? old.content : anchor.text, kind:old.kind, page:anchor.page,
+            rects:anchor.rects, color:old.color, comment:old.comment,
+            tags:[...old.tags.filter((tag:string)=>!tag.startsWith("edition-") && !tag.startsWith("zotero-annotation:")),
+              "edition-source:"+old.id,"edition-target:"+hash],
+          });
+          if (saved && this.anchor===anchor) this.hideSelectionPopup();
+        };
+        dialog.append(select);
+      }
+      this.root.append(dialog);
+      dialog.showModal();
+    } catch {
+      toast.error(i18next.t("reader:edition.failed"));
+    } finally { button.disabled=false; }
+  }
+
+  private async saveAnnotation(input: { tags?: string[]; comment?: string; content: string; kind: "highlight" | "comment" | "underline" | "area"; page: number; rects: PdfAnnotationRect[]; color?: string }): Promise<ReaderAnnotation | null> {
     if (this.articleId === null) return null;
     try {
       const response = await gatewayRequest("POST", annotationPath(this.articleId, this.attachmentKey), input);
@@ -2071,10 +2207,11 @@ class ZoteroStylePdfReader {
     color = ANNOTATION_COLOR_NAMES.includes(color as AnnotationColorName)
       ? annotationColor(color)
       : color;
+    const kind = this.annotationTool === "underline" ? "underline" : "highlight";
     this.savingHighlights.add(anchor);
     try {
-      for (const target of [{ page: anchor.page, rects: anchor.rects }, ...(anchor.extraPages ?? [])]) {
-        const saved = await this.saveAnnotation({ content: anchor.text, kind: "highlight", page: target.page, color, rects: target.rects });
+      for (const target of [{ page: anchor.page, rects: anchor.rects, quote: anchor.quote }, ...(anchor.extraPages ?? [])]) {
+        const saved = await this.saveAnnotation({ content: target.quote ?? target.rects[0]?.text_range?.quote ?? anchor.text, kind, page: target.page, color, rects: target.rects });
         if (!saved) {
           if (!this.destroyed && this.anchor === anchor) this.selectionPopup.hidden = false;
           return;
@@ -2178,6 +2315,8 @@ class ZoteroStylePdfReader {
   private searchSequence = 0;
   private async revealSearch(target: ReaderSearchTarget) {
     if (target.annotationId) {
+      this.tagFilter = this.colorFilter = "";
+      this.renderAnnotations(); this.renderAnnotationList();
       const annotation = this.annotations.find(note => note.id === target.annotationId);
       if (!annotation) throw new Error("The annotation changed. Refresh search results.");
       const page = target.page ?? annotation.page;

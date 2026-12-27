@@ -217,6 +217,14 @@ if ! "$staging_dir/autonomics" --help >/dev/null; then
   die "the $version binary cannot run on this system"
 fi
 
+# Repair an incomplete installation even when the CLI itself is unchanged.
+if [[ -f "$temporary_dir/autonomics-embed-worker" ]]; then
+  [[ -d "$temporary_dir/embedding-licenses" ]] || die "missing embedding licenses"
+  install -m 0755 "$temporary_dir/autonomics-embed-worker" "$staging_dir/autonomics-embed-worker"
+  mkdir -p "$install_dir/embedding-licenses"
+  cp -R "$temporary_dir/embedding-licenses/." "$install_dir/embedding-licenses/"
+  mv -f "$staging_dir/autonomics-embed-worker" "$install_dir/autonomics-embed-worker"
+fi
 if [[ -d "$staging_dir/zotero-extractor" ]]; then
   mkdir -p "$install_dir/zotero-extractor"
   cp -R "$staging_dir/zotero-extractor/." "$install_dir/zotero-extractor/"

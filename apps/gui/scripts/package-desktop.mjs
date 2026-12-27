@@ -1,6 +1,5 @@
 import png2icons from "png2icons";
 import { renderIcon } from "./build-icons.mjs";
-import { stageBundledLanguageServers } from "./stage-language-servers.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -96,7 +95,17 @@ try {
   const stagedBackend = path.join(resourceStaging, backendName);
   await cp(backend, stagedBackend);
   if (process.platform !== "win32") await chmod(stagedBackend, 0o755);
-  const bundledLsp = await stageBundledLanguageServers(path.join(resourceStaging, "lsp"));
+  const extraResource = [stagedBackend];
+  const workerName = process.platform === "win32" ? "autonomics-embed-worker.exe" : "autonomics-embed-worker";
+  const worker = path.join(path.dirname(backend), workerName);
+  if (existsSync(worker)) {
+    const stagedWorker = path.join(resourceStaging, workerName);
+    await cp(worker, stagedWorker);
+    if (process.platform !== "win32") await chmod(stagedWorker, 0o755);
+    extraResource.push(stagedWorker);
+    const licenses = path.join(path.dirname(backend), "embedding-licenses");
+    if (existsSync(licenses)) extraResource.push(licenses);
+  }
   await writeFile(path.join(appStaging, "package.json"), JSON.stringify({
     name: "autonomics-desktop",
     version: manifest.version,
@@ -108,7 +117,7 @@ try {
     name: "Autonomics ARE",
     electronVersion: manifest.devDependencies.electron,
     asar: true,
-    extraResource: [stagedBackend, bundledLsp],
+    extraResource,
     out: process.argv[2] ?? "desktop-dist",
     overwrite: true,
     appBundleId: "org.autonomics.desktop",

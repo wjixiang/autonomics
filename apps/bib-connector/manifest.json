@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Autonomics Library Connector",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Save scholarly items and PDFs from the current page to your Autonomics library.",
   "permissions": [
     "activeTab",

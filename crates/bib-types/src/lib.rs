@@ -38,7 +38,7 @@ pub use search::{
 pub use types::{
     AddedBy, AnchoredAnnotation, Annotation, AnnotationAnchorProof, AnnotationKind, AnnotationRect,
     AnnotationTextRange, AnnotationUpdate, Article, ArticleRole, ArticleSource, Author, Collection,
-    CollectionArticle, CollectionStatus, ExportFormat, ExtractStatus, FetchStatus, FileFormat,
-    FullText, FullTextSource, IdKind, Identifier, LibraryEntry, Reference, ResolvedAnchor,
-    SearchHit, TextFormat,
+    CollectionArticle, CollectionStatus, ExportFormat, ExtractStatus, FIELD_PROVENANCE_KEY,
+    FetchStatus, FieldProvenance, FileFormat, FullText, FullTextSource, IdKind, Identifier,
+    LibraryEntry, Reference, ResolvedAnchor, SearchHit, TextFormat,
 };

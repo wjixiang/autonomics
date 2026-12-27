@@ -203,7 +203,30 @@ const webpage = {
   },
 };
 
-export const TRANSLATORS = [pubmed, arxiv, embeddedMetadata, coins, webpage]
+// Only follow same-origin article links from publisher result pages.
+const publishers = {
+  id: 'publishers', label: 'Publisher results', priority: 95,
+  webRegexp: { root: /^https?:\/\/(?:[\w-]+\.)*(?:nature\.com|science\.org|springer\.com|wiley\.com|sciencedirect\.com|ieee\.org|acm\.org|cnki\.(?:net|com\.cn)|wanfangdata\.com\.cn)\//i },
+  detect(doc, url) {
+    if (doc.querySelector('meta[name="citation_title"]')) return null;
+    return this.doWeb(doc, url).multiple.length > 1 ? 'multiple' : null;
+  },
+  doWeb(doc,url) {
+    const results = new Map();
+    for (const anchor of doc.querySelectorAll('article a[href],h2 a[href],h3 a[href],a.title,td.name a[href],a.result-list-title-link')) {
+      const title = anchor.textContent.trim();
+      const dest = new URL(anchor.getAttribute('href') || '',url);
+      if (title && dest.origin === new URL(url).origin && dest.href !== url) results.set(dest.href,title);
+    }
+    return {multiple:[...results].map(([url,title],index)=>({index,url,title}))};
+  }
+};
+export function snapshot(doc) {
+  const body = doc.body.cloneNode(true);
+  for (const node of body.querySelectorAll('script,style,noscript,iframe,object,embed,form,input,textarea,select,[hidden],[contenteditable]')) node.remove();
+  return body.textContent.trim().slice(0, 250000);
+}
+export const TRANSLATORS = [publishers, pubmed, arxiv, embeddedMetadata, coins, webpage]
   .sort((a, b) => b.priority - a.priority);
 
 /** Zotero-style entry point: best translator for a document, or null. */

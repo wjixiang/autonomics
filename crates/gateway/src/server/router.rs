@@ -24,6 +24,7 @@ pub fn api_router(state: GatewayState) -> Router {
     let router = router.merge(super::remote_hosts::routes());
     router
         .merge(acp::routes())
+        .merge(crate::control_plane::routes())
         .merge(datalake::routes())
         .merge(resources::routes())
         // ── daemon lifecycle ──
@@ -33,6 +34,37 @@ pub fn api_router(state: GatewayState) -> Router {
         // ── hydration ──
         .route("/state", get(hydration::get_state))
         .route("/events", get(events::get_events))
+        .route("/embedding/runtime", get(embedding::embedding_runtime))
+        .route(
+            "/embedding/runtime/unload",
+            post(embedding::unload_embedding),
+        )
+        .route(
+            "/embedding/installations",
+            post(embedding::install_embedding),
+        )
+        .route(
+            "/embedding/installations/{id}",
+            axum::routing::delete(embedding::remove_embedding),
+        )
+        .route("/embedding/jobs/{id}", get(embedding::embedding_job))
+        .route(
+            "/embedding/jobs/{id}/cancel",
+            post(embedding::cancel_embedding),
+        )
+        .route(
+            "/embedding/profiles/{id}/probe",
+            post(embedding::probe_embedding),
+        )
+        .route("/embedding/catalog", get(embedding::embedding_catalog))
+        .route(
+            "/embedding/profiles",
+            get(embedding::embedding_profiles).post(embedding::register_embedding_profile),
+        )
+        .route(
+            "/embedding/profiles/default",
+            axum::routing::put(embedding::set_default_embedding_profile),
+        )
         .route(
             "/embedding-config",
             get(embedding::get_embedding_config).put(embedding::put_embedding_config),
@@ -49,6 +81,23 @@ pub fn api_router(state: GatewayState) -> Router {
             get(config::get_config_section).put(config::put_config_section),
         )
         .with_state(state)
+}
+
+pub(super) fn is_managed_wiki_path(path: &str) -> bool {
+    path.ends_with("/search/v2") || path.contains("/search/semantic/v2")
+}
+
+async fn wiki_v2_auth(
+    state: axum::extract::State<Arc<AuthContext>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Result<axum::response::Response, axum::response::Response> {
+    let path = request.uri().path();
+    if is_managed_wiki_path(path) {
+        bearer_or_session(state, request, next).await
+    } else {
+        Ok(next.run(request).await)
+    }
 }
 
 /// Compose the daemon's full public router: the gateway API under
@@ -98,7 +147,11 @@ pub fn router_with_bib(
                 .is_some_and(|token| !token.trim().is_empty()),
         ),
     );
-    let bib = api_server::bib::router(bib_shared);
+    let provision = api_server::replica::admin(bib_shared.clone()).layer(
+        axum::middleware::from_fn_with_state(auth.clone(), bearer_or_session),
+    );
+    let members = api_server::replica::members(bib_shared.clone());
+    let bib = api_server::bib::router(bib_shared).layer(axum::Extension(wiki.clone()));
     let wiki_router = api_server::wiki::router(wiki);
     let gated = env_token.filter(|t| !t.trim().is_empty());
     let bib = match gated {
@@ -113,7 +166,12 @@ pub fn router_with_bib(
             auth.clone(),
             bearer_or_session,
         )),
-        None => wiki_router,
+        // Legacy Wiki endpoints retain the loopback contract. All new
+        // inference and index controls require the gateway credential.
+        None => wiki_router.layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            wiki_v2_auth,
+        )),
     };
     let session: Router = Router::new()
         .route(
@@ -125,6 +183,8 @@ pub fn router_with_bib(
         .with_state(auth.clone());
     Router::new()
         .merge(docs)
+        .merge(provision)
+        .merge(members)
         .merge(session)
         .merge(mcp_relay_router)
         .merge(mcp_router)

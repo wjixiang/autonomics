@@ -327,6 +327,11 @@ pub trait WikiIndexStorage: Send + Sync {
 /// 全文检索能力:BM25,中英文混合分词(见 [`crate::search`])。
 #[async_trait]
 pub trait WikiSearchStorage: Send + Sync {
+    /// Only persistent backends supporting transactional change tracking opt in.
+    fn semantic_source(&self) -> Option<crate::semantic::Source> {
+        None
+    }
+
     /// 等价于 [`WikiSearchStorage::search_with_filter`] 加空过滤器。
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         self.search_with_filter(query, limit, &SearchFilter::default())

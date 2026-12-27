@@ -286,7 +286,7 @@ export class ReadingModeView {
     ]);
     const position = this.mapper.sourceToSDTPosition({ pageIndex, rects });
     const projected = position && this.range(position);
-    if (!projected || annotation.kind !== 'highlight' || !annotation.content) return projected;
+    if (!projected || !['underline','highlight'].includes(annotation.kind ?? '') || !annotation.content) return projected;
     this.quoteIndex ??= new TextQuoteIndex(this.article);
     return this.quoteIndex.find(annotation.content, projected) ?? projected;
   }
@@ -310,7 +310,7 @@ export class ReadingModeView {
     const fragment = document.createDocumentFragment();
     for (const annotation of this.annotations) {
       const isNote = annotation.kind === 'comment';
-      if (annotation.kind !== 'highlight' && !isNote) continue;
+      if (!['underline','highlight','area'].includes(annotation.kind ?? '') && !isNote) continue;
       const range = this.annotationRange(annotation);
       if (!range) continue;
       const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0 && rect.bottom >= origin.top && rect.top <= origin.bottom);
@@ -324,6 +324,10 @@ export class ReadingModeView {
           width: `${rect.width}px`, height: `${rect.height}px`,
           background: annotation.color ?? defaultAnnotationColor(),
         });
+        if (annotation.kind === "underline" || annotation.kind === "area") {
+          mark.style.background = "transparent";
+          mark.style[annotation.kind === "area" ? "border" : "borderBottom"] = "2px solid " + (annotation.color ?? defaultAnnotationColor());
+        }
         fragment.append(mark);
       }
       if (!isNote && rects.length) {

@@ -99,12 +99,17 @@ pub struct ExternalResourceCredentials {
 /// (`Arc`-backed).
 #[derive(Clone)]
 pub struct BibShared {
+    pub(crate) replica_root: std::path::PathBuf,
     /// RSS/Atom feed subscriptions: feeds, inbox items and scheduler state.
     pub rss: crate::rss::RssStore,
     rss_scheduler: Arc<tokio::sync::OnceCell<crate::rss::RssScheduler>>,
     pub discovery_acquisitions: crate::discovery_acquisition::DiscoveryAcquisitions,
     pub discovery_sessions: crate::discovery_sessions::DiscoverySessions,
     pub search_cancellations: Arc<crate::search_cancellation::SearchCancellationRegistry>,
+    /// Order migration generation changes with their HTTP object writes.
+    pub migration_requests: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) snapshot_schedule: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) snapshot_scheduler: Arc<std::sync::atomic::AtomicBool>,
     /// Storage handle for the bibliography library (articles, collections,
     /// fulltexts, annotations, …).
     pub bib: Arc<BibBase>,
@@ -199,7 +204,20 @@ impl BibShared {
         http_opts: crate::BibHttpOptions,
         files: Option<Arc<LiteratureFiles>>,
     ) -> Result<Self> {
-        let bib = Arc::new(BibBase::open(path.as_ref().to_string_lossy().as_ref()).await?);
+        Self::open_with_storage_and_embeddings(path, http_opts, files, None).await
+    }
+
+    pub async fn open_with_storage_and_embeddings(
+        path: impl AsRef<std::path::Path>,
+        http_opts: crate::BibHttpOptions,
+        files: Option<Arc<LiteratureFiles>>,
+        resolver: Option<Arc<dyn text_embedding::EmbeddingResolver>>,
+    ) -> Result<Self> {
+        let mut bib = BibBase::open(path.as_ref().to_string_lossy().as_ref()).await?;
+        if let Some(resolver) = resolver {
+            bib = bib.with_embedding_resolver(resolver);
+        }
+        let bib = Arc::new(bib);
         let rss = crate::rss::RssStore::open(path.as_ref().to_string_lossy().as_ref())
             .await
             .map_err(|error| crate::Error::Unknown(error.to_string()))?;
@@ -241,7 +259,11 @@ impl BibShared {
             discovery_acquisitions: Default::default(),
             discovery_sessions: Default::default(),
             search_cancellations: Default::default(),
+            migration_requests: Default::default(),
+            snapshot_schedule: Default::default(),
+            snapshot_scheduler: Default::default(),
             bib,
+            replica_root: path.as_ref().to_owned(),
             file_storage: files,
             gateway,
             eutils,
@@ -300,7 +322,11 @@ impl BibShared {
             discovery_acquisitions: Default::default(),
             discovery_sessions: Default::default(),
             search_cancellations: Default::default(),
+            migration_requests: Default::default(),
+            snapshot_schedule: Default::default(),
+            snapshot_scheduler: Default::default(),
             bib,
+            replica_root: Default::default(),
             file_storage: None,
             gateway,
             eutils,

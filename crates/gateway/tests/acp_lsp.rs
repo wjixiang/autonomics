@@ -1047,3 +1047,147 @@ async fn installs_pinned_native_rust_analyzer() {
     assert_eq!(result["revision"], 1);
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn registry_and_handshake_require_local_editor_access() {
+    let fixture = Fixture::start().await;
+    let url = format!("{}/lsp/servers", fixture.workspace_url());
+    let list = || fixture.client.get(&url).bearer_auth(&fixture.daemon.token);
+    let check = || {
+        fixture
+            .client
+            .post(format!("{url}/rust-analyzer/check"))
+            .bearer_auth(&fixture.daemon.token)
+    };
+    assert_eq!(list().send().await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        check().send().await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    fixture.set_access("editor").await;
+    let entries: Value = list()
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(entries[0]["languages"], json!(["rust"]));
+    assert_eq!(entries[0]["status"]["analysis"]["server"], "rust-analyzer");
+    assert_eq!(
+        check().send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(fixture.events("initialize").is_empty());
+    for request in [
+        json!({"server":"unknown","revision":0,"version":"latest"}),
+        json!({"server":"rust-analyzer","path":"src/main.rs","revision":0}),
+        json!({"server":"rust-analyzer","revision":0,"version":"latest"}),
+    ] {
+        assert_eq!(
+            fixture
+                .change_server(&request)
+                .bearer_auth(&fixture.daemon.token)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    fixture.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "installs locked language servers from npm with Node.js and npm"]
+async fn installs_locked_npm_servers_and_resolves_typescript_across_languages() {
+    let fixture = Fixture::with_catalog(include_str!("../../lsp/registry.toml")).await;
+    fixture.set_access("editor_and_agent").await;
+    for (server, version) in [
+        ("typescript-language-server", "6.0.0"),
+        ("bash-language-server", "5.6.0"),
+        ("yaml-language-server", "1.18.0"),
+        ("vscode-json-language-server", "4.10.0"),
+        ("vscode-html-language-server", "4.10.0"),
+        ("vscode-css-language-server", "4.10.0"),
+    ] {
+        let response = fixture
+            .change_server(&json!({"server":server, "version":version, "revision":0}))
+            .bearer_auth(&fixture.daemon.token)
+            .timeout(Duration::from_secs(200))
+            .send()
+            .await
+            .unwrap();
+        let code = response.status();
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(code, StatusCode::OK, "{server}: {body}");
+        assert_eq!(body["analysis"]["source"], "managed");
+        assert_eq!(body["analysis"]["version"], version);
+    }
+    for (file, text) in [
+        (
+            "tsconfig.json",
+            r#"{"compilerOptions":{"jsx":"preserve","allowJs":true}}"#,
+        ),
+        (
+            "helper.ts",
+            "export function double(n: number) { return n * 2; }",
+        ),
+        (
+            "main.tsx",
+            "import { double } from './helper';\nconst x = double(21);",
+        ),
+    ] {
+        std::fs::write(fixture.project.join(file), text).unwrap();
+    }
+    let query = json!({"action":"definition","path":"main.tsx","line":2,"column":12});
+    let editor = fixture.editor(query.clone()).await;
+    assert_eq!(editor["items"][0]["path"], "helper.ts", "{editor}");
+    let agent = tool_result(&fixture.agent(query).await);
+    assert_eq!(agent["items"], editor["items"]);
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn mixed_language_documents_share_one_server_and_keep_their_language_ids() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp-server.mjs");
+    let args = serde_json::to_string(&[script]).unwrap();
+    let fixture = Fixture::with_catalog(&format!(
+        r#"
+[[servers]]
+id = "rust-analyzer"
+command = "node"
+args = {args}
+initialization_options = {{ option = "fixture" }}
+configuration = {{ checkOnSave = false }}
+[[languages]]
+id = "typescript"
+extensions = ["ts"]
+servers = ["rust-analyzer"]
+workspace_root_fallback = true
+[[languages]]
+id = "typescriptreact"
+extensions = ["tsx"]
+servers = ["rust-analyzer"]
+workspace_root_fallback = true
+"#
+    ))
+    .await;
+    fixture.set_access("editor_and_agent").await;
+    for file in ["a.ts", "b.tsx"] {
+        std::fs::write(fixture.project.join(file), "double(21)").unwrap();
+        fixture
+            .editor(json!({"action":"hover","path":file,"line":1,"column":2}))
+            .await;
+    }
+    let init = fixture.events("initialize");
+    assert_eq!(init.len(), 1);
+    assert_eq!(init[0]["options"], json!({"option":"fixture"}));
+    let opened = fixture.events("open");
+    assert_eq!(opened[0]["languageId"], "typescript");
+    assert_eq!(opened[1]["languageId"], "typescriptreact");
+    assert_eq!(opened[0]["pid"], opened[1]["pid"]);
+    fixture.stop().await;
+}

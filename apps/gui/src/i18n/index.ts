@@ -8,6 +8,8 @@ import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 import { LANGUAGE_STORAGE_KEY, type Language, languages, resolveLanguage } from "./languages";
 
+import zhWork from "./locales/zh/work.json";
+import enWork from "./locales/en/work.json";
 import zhCommon from "./locales/zh/common.json";
 import enCommon from "./locales/en/common.json";
 import zhAgent from "./locales/zh/agent.json";
@@ -36,6 +38,7 @@ import enFileManager from "./locales/en/file-manager.json";
 export const defaultNS = "common";
 export const resources = {
   zh: {
+    work: zhWork,
     common: zhCommon,
     agent: zhAgent,
     bibliography: zhBibliography,
@@ -50,6 +53,7 @@ export const resources = {
     "file-manager": zhFileManager,
   },
   en: {
+    work: enWork,
     common: enCommon,
     agent: enAgent,
     bibliography: enBibliography,

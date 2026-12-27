@@ -41,6 +41,8 @@ export interface Feed {
   last_success_ms: number | null;
   last_error: string | null;
   next_due_ms: number;
+  last_added: number;
+  last_changed: number;
   item_count: number;
   unread_count: number;
 }
@@ -99,7 +101,7 @@ function FeedEditor({
     try {
       const name = draft.name.trim();
       const url = draft.url.trim();
-      if (!name || !safeLink(url)) throw new Error(t("rss.errNameUrl"));
+      if (!name || !(safeLink(url) || (url === initial.url && url.startsWith("autonomics-search://")))) throw new Error(t("rss.errNameUrl"));
       if (
         !Number.isInteger(draft.interval_seconds) ||
         draft.interval_seconds < 300 ||
@@ -216,6 +218,11 @@ export function RssSubscriptions({
   active?: boolean;
 } = {}) {
   const { t } = useTranslation("discovery");
+  const {i18n}=useTranslation();
+  const l=(en:string,zh:string)=>i18n.language.startsWith("zh")?zh:en;
+  const [providers,setProviders]=useState<string[]>([]);
+  const [term,setTerm]=useState("");
+  const [history,setHistory]=useState<FeedItem[]>([]);
   const date = (ms: number | null) =>
     ms === null ? t("rss.never") : new Date(ms).toLocaleString();
   const [feeds, setFeeds] = useState<Feed[]>([]);
@@ -354,6 +361,16 @@ export function RssSubscriptions({
         .includes(query.toLocaleLowerCase()),
   );
   const selected = visibleItems.find((item) => item.id === selectedId);
+  useEffect(()=>{
+    setHistory([]);
+    if(!selectedId)return;
+    const abort=new AbortController();
+    void gatewayRequest("GET",api("/items"+path(selectedId)),undefined,{signal:abort.signal})
+      .then(data=>{if(!abort.signal.aborted)setHistory(data.versions??[])}).catch(()=>{});
+    return ()=>abort.abort();
+  },[selectedId,items]);
+  const tracked=feeds.find(f=>f.id===selected?.feed_id)?.spec.url;
+  const terms=tracked?.startsWith("autonomics-search:")?new URL(tracked).searchParams.get("q"):"";
   const unreadCount = feeds.reduce((sum, feed) => sum + feed.unread_count, 0);
   const selectFeed = (id: string) => {
     closeSidebarRef.current();
@@ -414,16 +431,21 @@ export function RssSubscriptions({
               let newItems = 0;
               const failures: string[] = [];
               for (const feed of feeds.filter((f) => f.spec.enabled)) {
-                const result = await gatewayRequest(
-                  "POST",
-                  api(feedPath(feed.id)),
-                  undefined,
-                  { signal },
-                );
-                const outcome = result.outcome as CheckOutcome;
-                if (outcome.status === "error")
-                  failures.push(`${feed.spec.name}: ${outcome.error}`);
-                else newItems += outcome.new_items;
+                try {
+                  const result = await gatewayRequest(
+                    "POST",
+                    api(feedPath(feed.id)),
+                    undefined,
+                    { signal },
+                  );
+                  const outcome = result.outcome as CheckOutcome;
+                  if (outcome.status === "error")
+                    failures.push(`${feed.spec.name}: ${outcome.error}`);
+                  else newItems += outcome.new_items;
+                } catch (error) {
+                  if (signal.aborted) throw error;
+                  failures.push(feed.spec.name + " · " + String(error));
+                }
               }
               if (failures.length) toast.error(failures.join("; "));
               else
@@ -443,6 +465,27 @@ export function RssSubscriptions({
         </Button>
       </div>
 
+      <details className="p-2 text-xs" onToggle={e=>{if(e.currentTarget.open)void gatewayRequest("GET","/bib/health").then(h=>setProviders(h.sources??[])).catch(e=>toast.error(String(e)))}}>
+        <summary>OPML · {l("Track search","追踪外部检索")}</summary>
+        <input type="file" aria-label="OPML" accept=".xml,.opml" disabled={busy} onChange={e=>{
+          const file=e.target.files?.[0];if(!file)return;
+          void act(async signal=>{
+            const doc=new DOMParser().parseFromString(await file.text(),"text/xml");
+            const seen=new Set(feeds.map(f=>f.spec.url));
+            if(!doc.querySelector("opml")||doc.querySelector("parsererror"))throw Error("Invalid OPML");
+            for(const node of doc.querySelectorAll("outline[xmlUrl]")){
+              const url=node.getAttribute("xmlUrl")!.trim();
+              if(!safeLink(url)||seen.has(url))continue;
+              await gatewayRequest("POST",api("/feeds"),{...defaultSpec(),enabled:false,name:node.getAttribute("title")||node.getAttribute("text")||url,url},{signal});
+              seen.add(url);
+            }
+          });
+        }}/>
+        <Input aria-label={l("Track search","追踪外部检索")} value={term} onChange={e=>setTerm(e.target.value)}/>
+        {providers.map(source=><Button key={source} size="xs" disabled={!term.trim()||busy} onClick={()=>void act(async signal=>{
+          await gatewayRequest("POST",api("/feeds"),{...defaultSpec(),name:source+" · "+term.trim(),url:"autonomics-search://"+source+"?q="+encodeURIComponent(term.trim())},{signal})
+        })}>+ {source}</Button>)}
+      </details>
       <button
         className={`rss-nav ${!filterFeed ? "is-active" : ""}`}
         onClick={() => selectFeed("")}
@@ -487,6 +530,12 @@ export function RssSubscriptions({
               <Trash2 />
             </Button>
           </div>
+          {feed.last_success_ms != null && (
+            <p className="text-xs text-muted-foreground">
+              {l("Last success", "上次成功检查")} · {new Date(feed.last_success_ms).toLocaleString()}
+              {" · "}{l("New", "新增")} {feed.last_added ?? 0} · {l("Changed", "变更")} {feed.last_changed ?? 0}
+            </p>
+          )}
           <details className="rss-feed-settings">
             <summary>
               {t("rss.manageSubscription")}
@@ -949,6 +998,11 @@ export function RssSubscriptions({
               })}>
                 <p className="rss-eyebrow">{feedName(selected.feed_id)}</p>
                 <h3>{selected.title}</h3>
+                {terms&&<p>{l("Provider match","来源匹配")} · {terms} · {selected.title.toLowerCase().includes(terms.toLowerCase())?l("Title","标题"):selected.summary?.toLowerCase().includes(terms.toLowerCase())?l("Abstract","摘要"):feedName(selected.feed_id)}</p>}
+                {[...history,...items.filter(i=>i.id!==selected.id&&(i.guid===selected.guid||i.link&&i.link===selected.link))].map((old,index)=><details key={index}>
+                  <summary>{old.feed_id?feedName(old.feed_id):l("Earlier version","历史版本")} · {old.title}</summary>
+                  {(["title","authors","summary","link","published_ms"] as const).filter(k=>JSON.stringify(old[k])!==JSON.stringify(selected[k])).map(k=><p key={k}>{k} · {String(old[k]??"—")} → {String(selected[k]??"—")}</p>)}
+                </details>)}
                 <p className="rss-subtitle">
                   {date(selected.published_ms ?? selected.first_seen_ms)}
                 </p>

@@ -1,0 +1,55 @@
+.bib-writing {
+  font: 14px/1.5 system-ui;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 0;
+  padding: 0;
+}
+.bib-writing div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.bib-writing section {
+  border-block-start: 1px solid #8886;
+  padding-top: 10px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.bib-writing :is(button, select, input) {
+  max-width: 100%;
+  border: 1px solid #8887;
+  border-radius: 6px;
+  padding: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.bib-writing span {
+  flex: 1 1 100%;
+}
+.bib-writing button {
+  cursor: pointer;
+}
+.bib-writing button:hover {
+  background: #8882;
+}
+.bib-writing :disabled {
+  opacity: 0.6;
+}
+.bib-writing .primary {
+  background: #12665a;
+  color: white;
+}
+.bib-writing pre {
+  font: inherit;
+  white-space: pre-wrap;
+  margin: 0;
+}
+.bib-writing [role="alert"] {
+  color: #c45b1e;
+}

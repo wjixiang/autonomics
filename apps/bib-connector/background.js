@@ -4,13 +4,15 @@
  * tab state survives service-worker restarts via storage.session, and page
  * interaction happens through the injected progress window.
  */
-import { api, ping, uploadAttachment, captureRequest } from './client.js';
+import { api, ping, uploadAttachment, inboxRequest, uploadSnapshot } from './client.js';
 
 const settings = { origin: null, token: null, preferPdf: true, online: false };
 
 async function loadSettings() {
-  const local = await chrome.storage.local.get(['origin', 'preferPdf']);
+  const local = await chrome.storage.local.get(['origin', 'preferPdf', 'target', 'snapshot']);
   const session = await chrome.storage.session.get(['token', 'origin']);
+  settings.collection = local.target?.origin === local.origin ? local.target.collection : '';
+  settings.snapshot = local.snapshot === true;
   settings.origin = local.origin || null;
   settings.preferPdf = local.preferPdf !== false;
   settings.token = session.origin === settings.origin ? session.token : null;
@@ -189,6 +191,13 @@ async function startSave(tabId) {
   try {
     if (!settings.online) await report('show', { headline: 'Gateway offline — capture will be kept offline' });
     const captured = await captureDocument(tabId);
+    if (settings.snapshot && captured.items?.[0] && !captured.multiple) {
+      const [page] = await chrome.scripting.executeScript({target:{tabId}, func:async()=>{
+        const {snapshot} = await import(chrome.runtime.getURL('translators.js'));
+        return {url: location.href, text: snapshot(document)};
+      }});
+      if (page.result.url === captured.items[0].source_url) captured.items[0].snapshot = page.result.text;
+    }
     let selections = null; // [{capture, pdfUrl}] resolved items, in save order
     if (captured.multiple) {
       const entries = await askSelection(tabId, captured.multiple);
@@ -242,19 +251,21 @@ async function saveCapture(capture, pdfUrl, { report, index }) {
     const stored = await chrome.storage.local.get(['outbox']);
     const outbox = stored.outbox || [];
     if (outbox.length >= 100) throw new Error('Offline queue is full (100 captures).');
-    outbox.push({ id: crypto.randomUUID(), metadata: capture, pdf_url: pdfUrl || null, collection: '', origin: settings.origin });
+    outbox.push({ id: crypto.randomUUID(), metadata: {...capture, pdf_url: settings.preferPdf ? pdfUrl : null}, collection: settings.collection, origin: settings.origin });
     await chrome.storage.local.set({ outbox });
   };
   if (!settings.online) { await enqueue(); await report('itemProgress', { index, title, progress: 'Kept offline' }); return null; }
   try {
-    const result = await api(settings.origin, settings.token, 'POST', '/articles/manual', captureRequest(capture));
+    const result = await api(settings.origin, settings.token, 'POST', '/inbox', inboxRequest(capture, settings.collection));
     const articleId = result.article?.id;
+    if (capture.snapshot) await uploadSnapshot(settings.origin,settings.token,articleId,capture.snapshot);
     if (pdfUrl && settings.preferPdf && articleId) {
       await report('itemProgress', { index, title, progress: 'Attaching PDF…' });
       try {
         await uploadAttachment(settings.origin, settings.token, articleId, pdfUrl, title);
         await report('itemProgress', { index, title, progress: 'Saved with PDF', done: true, articleId });
       } catch (error) {
+        await enqueue();
         await report('itemProgress', { index, title, progress: 'Saved (PDF failed)', done: true, articleId, warning: String(error?.message || error) });
       }
     } else {

@@ -50,6 +50,110 @@ const CHANNEL_CAPACITY: usize = 128;
 /// Arguments are owned (cloned at the handle boundary) so the actor never
 /// borrows caller state.
 pub(crate) enum BibCommand {
+    ListUndo {
+        kind: crate::library_undo::UndoKind,
+        reply: oneshot::Sender<Result<Vec<crate::library_undo::UndoEntry>>>,
+    },
+    PreviewUndo {
+        kind: crate::library_undo::UndoKind,
+        id: String,
+        reply: oneshot::Sender<Result<crate::library_undo::UndoPreview>>,
+    },
+    ApplyUndo {
+        kind: crate::library_undo::UndoKind,
+        id: String,
+        revision: Option<String>,
+        reply: oneshot::Sender<Result<crate::library_undo::UndoEntry>>,
+    },
+    Manage {
+        action: crate::management::Action,
+        reply: oneshot::Sender<Result<serde_json::Value>>,
+    },
+    SnapshotDatabase {
+        destination: std::path::PathBuf,
+        reply: oneshot::Sender<Result<crate::snapshot::SnapshotStamp>>,
+    },
+    ZoteroMigrationJournal {
+        library: String,
+        after: i64,
+        reply: oneshot::Sender<Result<Option<crate::zotero_migration::MigrationJournal>>>,
+    },
+    MigrationWrite {
+        job: crate::migration_rollback::MigrationFence,
+        command: Box<BibCommand>,
+        started: oneshot::Sender<Result<()>>,
+    },
+    InspectZoteroRollback {
+        library: String,
+        reply: oneshot::Sender<Result<crate::migration_rollback::RollbackPreview>>,
+    },
+    RollbackZotero {
+        library: String,
+        confirm: Option<crate::migration_rollback::RollbackConfirmation>,
+        reply: oneshot::Sender<Result<crate::migration_rollback::RollbackPreview>>,
+    },
+    ResolveZoteroReference {
+        library: String,
+        key: String,
+        reply: oneshot::Sender<Result<Option<crate::zotero_migration::ResolvedSourceReference>>>,
+    },
+    ZoteroSourceChunk {
+        library: String,
+        hash: String,
+        index: i64,
+        reply: oneshot::Sender<Result<Option<crate::zotero_migration::SourceChunk>>>,
+    },
+    WriteZoteroSource {
+        library: String,
+        hash: String,
+        generation: i64,
+        write: crate::zotero_migration::SourceWrite,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    UpdateZoteroMigration {
+        library: String,
+        hash: String,
+        update: crate::zotero_migration::MigrationUpdate,
+        reply: oneshot::Sender<Result<crate::zotero_migration::MigrationPosition>>,
+    },
+    ImportedNoteView {
+        key: String,
+        edit: Option<crate::zotero_model::ImportedNoteEdit>,
+        reply: oneshot::Sender<Result<crate::zotero_model::ImportedNoteView>>,
+    },
+    ImportedNotes {
+        library: String,
+        after: Option<String>,
+        reply: oneshot::Sender<Result<Vec<crate::zotero_model::ImportedNote>>>,
+    },
+    ImportStandaloneNote {
+        input: crate::zotero_model::StandaloneNoteInput,
+        reply: oneshot::Sender<Result<(String, bool)>>,
+    },
+    StandaloneNoteSource {
+        key: String,
+        reply: oneshot::Sender<Result<Option<serde_json::Value>>>,
+    },
+    CitationAliases {
+        id: String,
+        reply: oneshot::Sender<Result<Vec<String>>>,
+    },
+    ArticleRedirects {
+        reply: oneshot::Sender<Result<std::collections::HashMap<String, String>>>,
+    },
+    DuplicateGroups {
+        dismissed: bool,
+        reply: oneshot::Sender<Result<crate::library_merge::DuplicateGroups>>,
+    },
+    LinkDuplicateGroup {
+        link: crate::library_merge::DuplicateLink,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    SetDuplicateDecision {
+        ids: Vec<String>,
+        dismissed: bool,
+        reply: oneshot::Sender<Result<()>>,
+    },
     LibraryMergeAssetRevisions {
         ids: Vec<String>,
         reply: oneshot::Sender<Result<std::collections::HashMap<String, String>>>,
@@ -139,6 +243,10 @@ pub(crate) enum BibCommand {
     GetCitekeys {
         ids: Vec<String>,
         reply: oneshot::Sender<Result<Vec<Option<String>>>>,
+    },
+    ResolveArticleLink {
+        id: String,
+        reply: oneshot::Sender<Result<Option<Article>>>,
     },
     GetArticle {
         id: String,
@@ -459,6 +567,8 @@ pub(crate) enum BibCommand {
         color: Option<String>,
         rects: Option<Vec<AnnotationRect>>,
         attachment_key: Option<String>,
+        comment: Option<String>,
+        tags: Vec<String>,
         reply: oneshot::Sender<Result<Annotation>>,
     },
     AddAnchoredAnnotation {
@@ -547,6 +657,20 @@ impl BibCommand {
             } => {
                 let _ = reply.send(core.import_discovery(records, library, collection).await);
             }
+            Self::ListUndo { kind, reply } => {
+                let _ = reply.send(core.undo_entries(kind).await);
+            }
+            Self::PreviewUndo { kind, id, reply } => {
+                let _ = reply.send(core.preview_undo(kind, &id).await);
+            }
+            Self::ApplyUndo {
+                kind,
+                id,
+                revision,
+                reply,
+            } => {
+                let _ = reply.send(core.apply_undo(kind, &id, revision.as_deref()).await);
+            }
             Self::ImportLibraryRecords {
                 articles,
                 collection,
@@ -573,6 +697,101 @@ impl BibCommand {
                     .await,
                 );
             }
+            Self::ZoteroMigrationJournal {
+                library,
+                after,
+                reply,
+            } => {
+                let _ = reply.send(core.zotero_migration_journal(&library, after).await);
+            }
+            Self::MigrationWrite { .. } => unreachable!("actor unwraps migration writes"),
+            Self::InspectZoteroRollback { library, reply } => {
+                let _ =
+                    reply.send(crate::migration_rollback::inspect(&core.conn(), &library).await);
+            }
+            Self::RollbackZotero {
+                library,
+                confirm,
+                reply,
+            } => {
+                let _ = reply.send(core.rollback_zotero(&library, confirm).await);
+            }
+            Self::ResolveZoteroReference {
+                library,
+                key,
+                reply,
+            } => {
+                let _ = reply.send(core.resolve_zotero_reference(&library, &key).await);
+            }
+            Self::ZoteroSourceChunk {
+                library,
+                hash,
+                index,
+                reply,
+            } => {
+                let _ = reply.send(core.zotero_source_chunk(&library, &hash, index).await);
+            }
+            Self::WriteZoteroSource {
+                library,
+                hash,
+                generation,
+                write,
+                reply,
+            } => {
+                let _ = reply.send(
+                    core.write_zotero_source(library, hash, generation, write)
+                        .await,
+                );
+            }
+            Self::UpdateZoteroMigration {
+                library,
+                hash,
+                update,
+                reply,
+            } => {
+                let _ = reply.send(core.update_zotero_migration(library, hash, update).await);
+            }
+            Self::ImportedNoteView { key, edit, reply } => {
+                let _ = reply.send(core.imported_note_view(&key, edit).await);
+            }
+            Self::ImportedNotes {
+                library,
+                after,
+                reply,
+            } => {
+                let _ = reply.send(core.imported_notes(&library, after).await);
+            }
+            Self::ImportStandaloneNote { input, reply } => {
+                let _ = reply.send(core.import_standalone_note(input).await);
+            }
+            Self::StandaloneNoteSource { key, reply } => {
+                let _ = reply.send(core.standalone_note_source(&key).await);
+            }
+            Self::Manage { action, reply } => {
+                let _ = reply.send(core.manage(action).await);
+            }
+            Self::SnapshotDatabase { destination, reply } => {
+                let _ = reply.send(core.snapshot_database(&destination).await);
+            }
+            Self::CitationAliases { id, reply } => {
+                let _ = reply.send(core.citation_aliases(&id).await);
+            }
+            Self::ArticleRedirects { reply } => {
+                let _ = reply.send(crate::library_merge::active_redirects(&core.conn()).await);
+            }
+            Self::DuplicateGroups { dismissed, reply } => {
+                let _ = reply.send(core.duplicate_groups(dismissed).await);
+            }
+            Self::LinkDuplicateGroup { link, reply } => {
+                let _ = reply.send(core.link_duplicate_group(link).await);
+            }
+            Self::SetDuplicateDecision {
+                ids,
+                dismissed,
+                reply,
+            } => {
+                let _ = reply.send(core.set_duplicate_decision(ids, dismissed).await);
+            }
             Self::LibraryMergeAssetRevisions { ids, reply } => {
                 let _ = reply.send(core.library_merge_asset_revisions(ids).await);
             }
@@ -581,6 +800,9 @@ impl BibCommand {
             }
             Self::GetCitekeys { ids, reply } => {
                 let _ = reply.send(core.get_citekeys(&ids).await);
+            }
+            Self::ResolveArticleLink { id, reply } => {
+                let _ = reply.send(core.resolve_article_link(&id).await);
             }
             Self::GetArticle { id, reply } => {
                 let _ = reply.send(core.get_article(&id).await);
@@ -1038,10 +1260,12 @@ impl BibCommand {
                 color,
                 rects,
                 attachment_key,
+                comment,
+                tags,
                 reply,
             } => {
                 let _ = reply.send(
-                    core.add_annotation(
+                    core.add_annotation_with_metadata(
                         &article_id,
                         kind,
                         &content,
@@ -1049,6 +1273,8 @@ impl BibCommand {
                         color,
                         rects,
                         attachment_key.as_deref(),
+                        comment,
+                        tags,
                     )
                     .await,
                 );
@@ -1088,6 +1314,7 @@ pub(crate) fn spawn(mut core: BibCore) -> BibBase {
     tokio::spawn(run(core, rx, search_tx));
     let (changes, _) = tokio::sync::watch::channel(chrono::Utc::now().timestamp_millis() as u64);
     BibBase {
+        embedding_resolver: None,
         tx,
         changes,
         semantic,
@@ -1161,6 +1388,25 @@ async fn run(
     search_tx: Option<mpsc::Sender<crate::search::SearchJob>>,
 ) {
     while let Some(command) = rx.recv().await {
+        if let BibCommand::MigrationWrite {
+            job,
+            command,
+            started,
+        } = command
+        {
+            let conn = core.write_conn();
+            let result = crate::migration_rollback::begin(&conn, &job).await;
+            let execute = result.is_ok();
+            let _ = started.send(result);
+            if execute {
+                command.run(&core).await;
+                if let Err(error) = crate::migration_rollback::end(&conn).await {
+                    tracing::error!(%error, "Stopping bibliography writer after failure to close the migration ledger");
+                    break;
+                }
+            }
+            continue;
+        }
         if let Some(search_tx) = &search_tx {
             if let BibCommand::RequestSearchRebuild { reply } = command {
                 core.mark_build_requested();
@@ -1216,6 +1462,11 @@ impl BibBase {
                 | BibCommand::UpsertArticles { .. }
                 | BibCommand::ImportLibraryRecords { .. }
                 | BibCommand::MergeLibraryArticles { .. }
+                | BibCommand::ApplyUndo { .. }
+                | BibCommand::RollbackZotero {
+                    confirm: Some(_),
+                    ..
+                }
                 | BibCommand::DeleteArticle { .. }
                 | BibCommand::CommitManagedImport { .. }
                 | BibCommand::UpsertCollection { .. }
@@ -1229,10 +1480,41 @@ impl BibBase {
                 | BibCommand::UpdateFetchStatus { .. }
                 | BibCommand::UpdateCollectionStatus { .. }
         );
+        let (command, started) = if matches!(
+            &command,
+            BibCommand::ImportLibraryRecords { .. }
+                | BibCommand::ImportStandaloneNote { .. }
+                | BibCommand::UpsertCollection { .. }
+                | BibCommand::EnsureCollectionMembership { .. }
+                | BibCommand::AddToCollection { .. }
+                | BibCommand::CommitManagedImport { .. }
+                | BibCommand::AddAnnotation { .. }
+                | BibCommand::UpdateAnnotation { .. }
+        ) {
+            match crate::migration_rollback::MIGRATION_WRITE.try_with(Clone::clone) {
+                Ok(job) => {
+                    let (tx, rx) = oneshot::channel();
+                    (
+                        BibCommand::MigrationWrite {
+                            job,
+                            command: Box::new(command),
+                            started: tx,
+                        },
+                        Some(rx),
+                    )
+                }
+                Err(_) => (command, None),
+            }
+        } else {
+            (command, None)
+        };
         self.tx
             .send(command)
             .await
             .map_err(|_| Error::ActorStopped)?;
+        if let Some(started) = started {
+            started.await.map_err(|_| Error::ActorStopped)??;
+        }
         // A dropped reply means the actor task exited mid-operation.
         let result = reply_rx.await.map_err(|_| Error::ActorStopped)?;
         if modifies_collections && result.is_ok() {

@@ -1,7 +1,7 @@
 # Bibliography API Endpoint Index
 
 Generated from `autonomics-bibliography` OpenAPI contract (`/api/v1/bib/*`).
-Scope: 75 paths, 104 operations, 112 schemas.
+Scope: 99 paths, 141 operations, 129 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -21,9 +21,21 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | DELETE | `/api/v1/bib/articles/{id}/permanent` | Permanently delete article | — |
 | POST | `/api/v1/bib/articles/{id}/restore` | Restore article | — |
 | POST | `/api/v1/bib/citekeys/resolve` | Resolve stable citekeys to article metadata | application/json → ResolveCitekeysRequest |
+| POST | `/api/v1/bib/collections/membership` | Preview or conditionally apply a collection change | application/json → object |
 | GET | `/api/v1/bib/export` | Export | — |
 | GET | `/api/v1/bib/health` | Health | — |
+| POST | `/api/v1/bib/inbox` | Preview an identifier or archive a reviewed capture | application/json → object |
+| GET | `/api/v1/bib/maintenance/snapshot-schedule` | Read automatic backup settings and latest result | — |
+| PUT | `/api/v1/bib/maintenance/snapshot-schedule` | Configure interval and retention for automatic backups | application/json → ConfigureSnapshotSchedule |
+| GET | `/api/v1/bib/maintenance/snapshots` | List online bibliography snapshots | — |
+| POST | `/api/v1/bib/maintenance/snapshots` | Create a consistent online bibliography snapshot | — |
+| POST | `/api/v1/bib/maintenance/snapshots/{id}/restore` | Restore to a new state directory | application/json → RestoreSnapshotRequest |
+| POST | `/api/v1/bib/maintenance/snapshots/{id}/verify` | Verify backup contents against the manifest | — |
 | GET | `/api/v1/bib/requests` | List requests | — |
+| GET | `/api/v1/bib/research-notes` | List research notes with evidence snapshots | — |
+| PUT | `/api/v1/bib/research-notes` | Save a research note at the expected revision | application/json → object |
+| POST | `/api/v1/replica` | Library-scoped replica exchange (X-Library-Key) | application/json → object |
+| POST | `/api/v1/replica/admin` | Provision or rekey an isolated replica library (Gateway administrator) | application/json → object |
 
 ## bibliography-annotations
 
@@ -60,6 +72,10 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | POST | `/api/v1/bib/articles/{id}/fulltext/reextract` | Reextract fulltext | — |
 | GET | `/api/v1/bib/articles/{id}/fulltext/structured` | Get structured fulltext | — |
 | POST | `/api/v1/bib/articles/{id}/fulltext/structured` | Generate structured fulltext | — |
+| GET | `/api/v1/bib/articles/{id}/migration-uploads/{key}` | List already staged attachment chunks | — |
+| POST | `/api/v1/bib/articles/{id}/migration-uploads/{key}` | Verify and commit a staged attachment | application/json → CommitMigrationAttachment |
+| PUT | `/api/v1/bib/articles/{id}/migration-uploads/{key}` | Stage one attachment chunk | application/octet-stream → string |
+| POST | `/api/v1/bib/maintenance/attachments` | Inspect attachments, repair missing bytes by hash or rename display titles | application/json → object |
 
 ## bibliography-collections
 
@@ -86,9 +102,26 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | --- | --- | --- | --- |
 | POST | `/api/v1/bib/citations/render` | Render | application/json → RenderInput |
 | GET | `/api/v1/bib/duplicates` | Duplicates | — |
+| POST | `/api/v1/bib/duplicates` | Mark a group as distinct or restore it for review | application/json → ReviewDuplicates |
 | POST | `/api/v1/bib/duplicates/merge` | Merge | application/json → MergeInput |
 | POST | `/api/v1/bib/import/commit` | Commit | application/json → ImportInput |
 | POST | `/api/v1/bib/import/preview` | Preview | application/json → ImportInput |
+| GET | `/api/v1/bib/import/zotero-migration` | Read the latest migration checkpoints | — |
+| POST | `/api/v1/bib/import/zotero-migration` | Start or checkpoint a Zotero migration | application/json → MigrationCheckpoint |
+| GET | `/api/v1/bib/import/zotero-notes` | Browse notes imported from a Zotero library | — |
+| POST | `/api/v1/bib/import/zotero-notes` | Import a standalone Zotero note or an article child note | application/json → StandaloneNote |
+| GET | `/api/v1/bib/import/zotero-notes/{key}` | Read an imported Zotero note as JSON | — |
+| GET | `/api/v1/bib/import/zotero-notes/{key}/view` | Read the editable view of an imported note | — |
+| PUT | `/api/v1/bib/import/zotero-notes/{key}/view` | Update a migrated note while retaining its original Zotero JSON | application/json → UpdateImportedNote |
+| GET | `/api/v1/bib/import/zotero-reference` | Resolve a migrated note's source key within its Zotero library | — |
+| GET | `/api/v1/bib/import/zotero-rollback` | Preview rollback of a recorded Zotero migration | — |
+| POST | `/api/v1/bib/import/zotero-rollback` | Undo recorded writes from a Zotero migration | application/json → RollbackConfirmation |
+| GET | `/api/v1/bib/import/zotero-source` | Read a verified original Zotero JSON chunk | — |
+| POST | `/api/v1/bib/import/zotero-source` | Store or verify original Zotero JSON | application/json → WriteZoteroSource |
+| POST | `/api/v1/bib/undo/merge/{id}/recover-copy` | Recover the pre-merge records into an isolated library | — |
+| GET | `/api/v1/bib/undo/{kind}` | List reversible imports or merges | — |
+| GET | `/api/v1/bib/undo/{kind}/{id}` | Check a reversible operation against current records | — |
+| POST | `/api/v1/bib/undo/{kind}/{id}` | Undo a verified import batch or merge | application/json → ApplyLibraryUndo |
 
 ## bibliography-rss
 
@@ -126,6 +159,10 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | PUT | `/api/v1/bib/search/semantic` | Configure semantic search | application/json → SemanticConfig |
 | POST | `/api/v1/bib/search/semantic/maintenance` | Semantic maintenance | application/json → SemanticMaintenanceRequest |
 | POST | `/api/v1/bib/search/semantic/models` | Semantic models | application/json → SemanticModelDiscovery |
+| GET | `/api/v1/bib/search/semantic/v2` | bib_managed_semantic_status | — |
+| PUT | `/api/v1/bib/search/semantic/v2` | bib_managed_semantic_commit | application/json → Commit |
+| POST | `/api/v1/bib/search/semantic/v2/maintenance` | bib_managed_semantic_maintenance | application/json → Maintenance |
+| POST | `/api/v1/bib/search/semantic/v2/plan` | bib_managed_semantic_plan | application/json → Selection |
 | GET | `/api/v1/bib/search/status` | Search index status | — |
 | POST | `/api/v1/bib/search/v2` | Search local v2 | application/json → SearchRequestV2 |
 

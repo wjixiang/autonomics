@@ -641,6 +641,14 @@ async fn hybrid_actor_merges_recall_with_real_evidence_and_candidate_pagination(
     let library = fixture.library(&service).await;
     service.configure(enabled()).await.unwrap();
     synchronized(&service, &library).await;
+    for (query, lexical, mixed) in [("xylophone", 0, 2), ("Canonical", 2, 2)] {
+        let exact = bib_types::SearchRequestV2 {
+            query: query.into(),
+            ..Default::default()
+        };
+        assert_eq!(library.search_v2(exact).await.unwrap().total, lexical);
+        assert_eq!(library.search_v2(hybrid(query)).await.unwrap().total, mixed);
+    }
     let mut request = hybrid("xylophone");
     request.page_size = 1;
     let first = library.search_v2(request.clone()).await.unwrap();
@@ -888,4 +896,45 @@ async fn a_blocked_topic_embedding_does_not_block_the_lexical_queue() {
         library.search_v2(hybrid("xylophone")).await.unwrap().total,
         1
     );
+}
+
+#[tokio::test]
+async fn adding_v2_binding_preserves_v1_signature_ranking_and_cursor() {
+    let fixture = Fixture::new().await;
+    fixture.paper("a").await;
+    fixture.paper("b").await;
+    let service = fixture.service().await;
+    let library = fixture.library(&service).await;
+    let conn = fixture.db.connect().unwrap();
+    conn.execute("DROP TABLE semantic_binding_v2", ())
+        .await
+        .unwrap();
+    service.configure(enabled()).await.unwrap();
+    synchronized(&service, &library).await;
+    let mut request = hybrid("xylophone");
+    request.page_size = 1;
+    let first = library.search_v2(request.clone()).await.unwrap();
+    let before = service.status();
+    let calls = fixture.probe.calls.load(Ordering::SeqCst);
+    fixture.core.migrate().await.unwrap();
+    let mut rows = conn
+        .query("SELECT * FROM semantic_binding_v2", ())
+        .await
+        .unwrap();
+    assert!(rows.next().await.unwrap().is_none());
+    assert_eq!(fixture.probe.calls.load(Ordering::SeqCst), calls);
+    let after = service.status();
+    assert!(before.signature.is_some());
+    assert_eq!(before.signature, after.signature);
+    assert_eq!(
+        before.configuration_generation,
+        after.configuration_generation
+    );
+    assert_eq!(before.generation, after.generation);
+    let repeated = library.search_v2(request.clone()).await.unwrap();
+    assert_eq!(first.hits[0].article_id, repeated.hits[0].article_id);
+    request.cursor = Some(first.next_cursor.unwrap());
+    let next = library.search_v2(request).await.unwrap();
+    assert_eq!(next.hits[0].article_id, "b");
+    assert_eq!(first.index_generation, next.index_generation);
 }

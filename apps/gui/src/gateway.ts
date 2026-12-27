@@ -120,7 +120,7 @@ export function newGatewayRequestId(): string {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 export async function gatewayRequest(
-  method: string, path: string, body?: unknown, options: { signal?: AbortSignal; requestId?: string } = {},
+  method: string, path: string, body?: unknown, options: { signal?: AbortSignal; requestId?: string; migration?: string; ifMatch?: number } = {},
 ): Promise<any> {
   const signal = options.signal;
   signal?.throwIfAborted();
@@ -135,7 +135,13 @@ export async function gatewayRequest(
   try {
     const response = await fetch(webApiPath(path), {
       method, signal, credentials:"same-origin", cache:"no-store",
-      headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...(id&&search?{"x-search-request-id":id}:{}),...(id&&discoveryCreate?{"x-discovery-session-id":id}:{})},
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(id && search ? { "x-search-request-id": id } : {}),
+        ...(id && discoveryCreate ? { "x-discovery-session-id": id } : {}),
+        ...(options.migration ? { "x-zotero-migration": options.migration } : {}),
+        ...(options.ifMatch === undefined ? {} : { "If-Match": `"${options.ifMatch}"` }),
+      },
       body:body===undefined?undefined:JSON.stringify(body),
     });
     const text = await response.text();
@@ -452,6 +458,8 @@ export async function uploadBibAttachment(
   options: {
     preferred?: boolean;
     title?: string;
+    migrationKey?: string;
+    migration?: string;
     onProgress?: (progress: UploadAttachmentProgress) => void;
   } = {},
 ): Promise<any> {
@@ -464,11 +472,13 @@ export async function uploadBibAttachment(
   form.append("file", file, file.name);
   if (uploadOptions.preferred !== undefined) form.append("preferred", String(uploadOptions.preferred));
   if (uploadOptions.title) form.append("title", uploadOptions.title);
+  if (uploadOptions.migrationKey) form.append("migration_key", uploadOptions.migrationKey);
   if (onProgress && typeof XMLHttpRequest !== "undefined") {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", webApiPath(path));
       xhr.withCredentials = true;
+      if (options.migration) xhr.setRequestHeader("x-zotero-migration", options.migration);
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && event.total > 0) {
           onProgress({
@@ -509,6 +519,7 @@ export async function uploadBibAttachment(
   const response = await fetch(webApiPath(path), {
     method: "POST",
     credentials: "same-origin",
+    headers: options.migration ? { "x-zotero-migration": options.migration } : undefined,
     body: form,
   });
   const text = await response.text();
