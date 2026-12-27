@@ -97,6 +97,9 @@ pub(crate) struct CollectionPatch {
     modifiers(&BibliographyMetadata),
     paths(
         crate::bib::health,
+        crate::bib::daily::inbox,
+        crate::bib::daily::attachments,
+        crate::bib::daily::membership,
         crate::bib::list_articles,
         crate::bib::create_article,
         crate::bib::create_manual_article,

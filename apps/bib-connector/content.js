@@ -6,10 +6,9 @@
  * service worker. The progress window iframe lives in a closed shadow root so
  * page scripts cannot reach it.
  */
-const registry = chrome.runtime.getURL('translators.js');
 
 async function detectOnDocument(doc, url) {
-  const { detectWeb } = await import(registry);
+  const { detectWeb } = await import(chrome.runtime.getURL('translators.js'));
   const match = detectWeb(doc, url);
   if (!match) return null;
   const result = match.translator.doWeb(doc, url);

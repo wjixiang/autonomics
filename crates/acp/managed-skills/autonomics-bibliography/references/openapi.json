@@ -6478,6 +6478,36 @@
         ]
       }
     },
+    "/api/v1/bib/collections/membership": {
+      "post": {
+        "operationId": "bib_daily_membership",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "description": "Membership changed"
+          }
+        },
+        "summary": "Preview or conditionally apply a collection change",
+        "tags": [
+          "bibliography"
+        ]
+      }
+    },
     "/api/v1/bib/collections/top": {
       "get": {
         "operationId": "bib_bib_list_top_collections",
@@ -7765,6 +7795,69 @@
         "summary": "Store or verify original Zotero JSON",
         "tags": [
           "bibliography-import-export"
+        ]
+      }
+    },
+    "/api/v1/bib/inbox": {
+      "post": {
+        "operationId": "bib_daily_inbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid capture"
+          },
+          "409": {
+            "description": "Conflicting identity"
+          }
+        },
+        "summary": "Preview an identifier or archive a reviewed capture",
+        "tags": [
+          "bibliography"
+        ]
+      }
+    },
+    "/api/v1/bib/maintenance/attachments": {
+      "post": {
+        "operationId": "bib_daily_attachments",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "description": "No matching file"
+          }
+        },
+        "summary": "Inspect attachments, repair missing bytes by hash or rename display titles",
+        "tags": [
+          "bibliography-attachments"
         ]
       }
     },

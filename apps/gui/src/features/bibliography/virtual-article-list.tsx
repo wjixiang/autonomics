@@ -90,6 +90,7 @@ export function VirtualArticleList({ articles, total, viewport, contextKey, esti
     const node = viewport.current;
     if (!node) return;
     const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       const target = event.target as HTMLElement;
       if (target !== node && !target.closest("[data-bib-row-primary]")) return;
       const focused = target.closest<HTMLElement>("[data-article-id]")?.dataset.articleId ?? selectedId;

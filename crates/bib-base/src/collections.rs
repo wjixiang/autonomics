@@ -1433,3 +1433,72 @@ fn parse_dt(s: &str) -> Option<chrono::DateTime<Utc>> {
         .ok()
         .map(|dt| dt.with_timezone(&Utc))
 }
+
+pub(crate) async fn guard_membership(
+    conn: &turso::Connection,
+    id: &str,
+    collection: &str,
+    expected: Option<String>,
+    value: Option<serde_json::Value>,
+) -> Result<serde_json::Value> {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let col = stored_collection(conn, collection).await?;
+    require_editable(conn, col.library_id).await?;
+    if col.deleted || crate::reliability::is_trashed(conn, id).await? {
+        return Err(Error::MetadataConflict("record in trash".into()));
+    }
+    for pass in 0..2 {
+        let mut rows=conn.query("SELECT i.itemID,i.clientVersion,c.orderIndex,c.role,c.fetch_status,c.added_by,c.note,c.added_at FROM articleItems a JOIN items i USING(itemID) LEFT JOIN collectionItems c ON c.itemID=i.itemID AND c.collectionID=?1 WHERE a.article_id=?2 AND i.libraryID=?3",turso::params![col.collection_id,id,col.library_id]).await?;
+        let row = rows
+            .next()
+            .await?
+            .ok_or_else(|| Error::NotFound(id.into()))?;
+        let item = row.get::<i64>(0)?;
+        let current = if let Some(pos) = row.get::<Option<i64>>(2)? {
+            json!({"position":pos,"role":row.get::<String>(3)?,"status":row.get::<String>(4)?,"by":row.get::<String>(5)?,"note":row.get::<Option<String>>(6)?,"at":row.get::<Option<String>>(7)?})
+        } else {
+            json!(false)
+        };
+        drop(rows);
+        let revision = format!(
+            "{:x}",
+            Sha256::digest(
+                json!([item, row.get::<i64>(1)?, col.collection_id, current]).to_string()
+            )
+        );
+        let Some(token) = expected.as_ref().filter(|_| pass == 0) else {
+            return Ok(json!({"revision":revision,"value":current}));
+        };
+        if token != &revision {
+            return Err(Error::MetadataConflict(
+                "collection membership changed".into(),
+            ));
+        }
+        let next = value
+            .as_ref()
+            .ok_or_else(|| Error::MetadataConflict("missing membership".into()))?;
+        if next == false {
+            conn.execute(
+                "DELETE FROM collectionItems WHERE collectionID=?1 AND itemID=?2",
+                turso::params![col.collection_id, item],
+            )
+            .await?;
+            mark_membership_change(conn, id).await?;
+        } else if current == false {
+            BibCore::add_to_collection_in_tx(
+                conn,
+                collection,
+                id,
+                ArticleRole::Referenced,
+                AddedBy::User,
+                None,
+            )
+            .await?;
+            if next.is_object() {
+                conn.execute("UPDATE collectionItems SET orderIndex=?3,role=?4,fetch_status=?5,added_by=?6,note=?7,added_at=?8 WHERE collectionID=?1 AND itemID=?2",turso::params![col.collection_id,item,next["position"].as_i64(),next["role"].as_str(),next["status"].as_str(),next["by"].as_str(),next["note"].as_str(),next["at"].as_str()]).await?;
+            }
+        }
+    }
+    unreachable!()
+}

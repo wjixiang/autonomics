@@ -1,3 +1,4 @@
+import { AttachmentCare } from "./attachment-care";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -113,6 +114,7 @@ export function LibraryMaintenance({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="space-y-4 text-sm">
+        <AttachmentCare />
         <p>{t("maintenance.scope")}</p>
         <Button disabled={!!busy} onClick={() => void run("creating")}>
           {t("maintenance.create")}

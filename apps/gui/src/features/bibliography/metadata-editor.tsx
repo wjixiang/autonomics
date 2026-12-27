@@ -6,6 +6,7 @@ import type { BibArticle } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { manualTags } from "./batch-organize";
 import { SearchDialog } from "./search-dialog";
 
 const textFields = ["title", "journal", "volume", "issue", "pages", "language", "issn", "essn"] as const;
@@ -17,6 +18,11 @@ export const extraFieldLabels: Record<string, string> = {
   patent_number: "Patent number", website_title: "Website title", access_date: "Access date", url: "URL",
 };
 const typeFields: Record<string, string[]> = {
+  Preprint:["institution","series"],Software:["publisher","edition"],Standard:["institution","edition"],
+  Statute:["place","series"], Bill:["institution","series"],Case:["institution","place"], Manuscript:["institution","place"],
+  "Newspaper Article":["publisher","place"],"Encyclopedia Article":["book_title","publisher","edition"],
+  "Blog Post":["website_title"],Presentation:["conference_name","place"],Map:["publisher","place","edition"],
+  "Audio Recording":["publisher","series"],"Video Recording":["publisher","series"], Interview:["place","institution"],Archive:["institution","place","series"],
   Book: ["publisher", "place", "edition"], "Book Section": ["book_title", "publisher", "place", "edition"],
   Thesis: ["university", "place"], Report: ["institution", "report_type", "place"],
   Patent: ["patent_number", "institution", "place"], "Web Page": ["website_title"],
@@ -26,7 +32,7 @@ const identifierKinds = ["doi", "pmid", "pmc", "arxiv", "embase", "biorxiv", "s2
 const itemTypes = [
   "Journal Article", "Book", "Book Section", "Thesis", "Report", "Patent", "Web Page", "Conference Paper",
   "Dataset", "Preprint", "Software", "Standard", "Statute", "Bill", "Case", "Manuscript", "Newspaper Article",
-  "Encyclopedia Article", "Blog Post", "Presentation", "Map", "Audio Recording", "Video Recording", "Interview", "Artwork",
+  "Encyclopedia Article", "Blog Post", "Presentation", "Map", "Audio Recording", "Video Recording", "Interview", "Artwork", "Archive",
 ];
 const contributorRoles = {
   editors: ["editor", "seriesEditor"],
@@ -106,12 +112,16 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
     }
     saving.current = true; setBusy(true); setError(null);
     try {
+      const nextTags=[...new Set(keywords.split(/\r?\n/).map(value=>value.trim()).filter(Boolean))];
+      const manual=manualTags(article);
+      const manualChange=keywords!==(article.keywords??[]).join("\n");
       const response = await gatewayRequest(create ? "POST" : "PUT", create ? "/bib/articles/manual" : `/bib/articles/${encodeURIComponent(article.id)}`, {
         ...(currentRevision ? { expected_revision: currentRevision } : {}),
         ...draft, title: draft.title.trim(), year: year.trim() ? Number(year) : null,
         authors: (draft.authors ?? []).map(author => ({ ...author, last_name: (author.last_name || author.name || "").trim() })),
         identifiers: (draft.identifiers ?? []).map(identifier => ({ ...identifier, value: identifier.value.trim() })),
-        keywords: [...new Set(keywords.split(/\r?\n/).map(value => value.trim()).filter(Boolean))],
+        keywords:nextTags,
+        ...(manualChange?{extra_fields:{...draft.extra_fields,"tags.manual":JSON.stringify(nextTags.filter(tag=>manual.includes(tag)||!article.keywords?.includes(tag)))}}:{}),
       });
       onSaved(response.article, response.revision);
     } catch (failure) {
@@ -167,14 +177,14 @@ export function MetadataEditor({ article, revision, create = false, onClose, onS
             ["original_date", "zotero.originalDate"],
             ["series", "zotero.series"],
             ["conference_name", "zotero.conferenceName"],
-          ] as const).filter(([field]) => field !== "conference_name" || draft.pub_types?.[0] === "Conference Paper" ||
+          ] as const).filter(([field]) => field !== "conference_name" || ["Conference Paper","Presentation"].includes(draft.pub_types?.[0] ?? "") ||
             Boolean(draft.extra_fields?.conference_name ?? draft.extra_fields?.["zotero.conferenceName"]))
             .map(([field, source]) => <label key={field} className="space-y-1">
               <span className="text-xs font-medium">{extraFieldLabel(field)}</span>
               <Input value={draft.extra_fields?.[field] ?? draft.extra_fields?.[source] ?? ""}
                 onChange={event => editExtra(field, event.target.value)} />
             </label>)}
-          {[...(typeFields[draft.pub_types?.[0] ?? "Journal Article"] ?? []).filter(field => field !== "conference_name"), "url", "access_date"].map(field => <label key={field} className="space-y-1">
+          {[...(typeFields[draft.pub_types?.[0] ?? "Journal Article"] ?? []).filter(field => field !== "conference_name" && field !== "series"), "url", "access_date"].map(field => <label key={field} className="space-y-1">
             <span className="text-xs font-medium">{extraFieldLabel(field)}</span>
             <Input aria-label={extraFieldLabel(field)} value={draft.extra_fields?.[field] ?? ""} placeholder={field === "access_date" ? "YYYY-MM-DD" : undefined}
               onChange={event => { const extra_fields = { ...draft.extra_fields }; if (event.target.value) extra_fields[field] = event.target.value; else delete extra_fields[field]; change({ extra_fields }); }} />

@@ -1,7 +1,7 @@
 # Bibliography API Endpoint Index
 
 Generated from `autonomics-bibliography` OpenAPI contract (`/api/v1/bib/*`).
-Scope: 90 paths, 130 operations, 124 schemas.
+Scope: 93 paths, 133 operations, 124 schemas.
 
 Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas` for exact parameter, request, and response schemas. When the live gateway at `GET /api/v1/api-docs/openapi.json` differs from this snapshot, treat the live document as authoritative.
 
@@ -21,8 +21,10 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | DELETE | `/api/v1/bib/articles/{id}/permanent` | Permanently delete article | — |
 | POST | `/api/v1/bib/articles/{id}/restore` | Restore article | — |
 | POST | `/api/v1/bib/citekeys/resolve` | Resolve stable citekeys to article metadata | application/json → ResolveCitekeysRequest |
+| POST | `/api/v1/bib/collections/membership` | Preview or conditionally apply a collection change | application/json → object |
 | GET | `/api/v1/bib/export` | Export | — |
 | GET | `/api/v1/bib/health` | Health | — |
+| POST | `/api/v1/bib/inbox` | Preview an identifier or archive a reviewed capture | application/json → object |
 | GET | `/api/v1/bib/maintenance/snapshot-schedule` | Read automatic backup settings and latest result | — |
 | PUT | `/api/v1/bib/maintenance/snapshot-schedule` | Configure interval and retention for automatic backups | application/json → ConfigureSnapshotSchedule |
 | GET | `/api/v1/bib/maintenance/snapshots` | List online bibliography snapshots | — |
@@ -69,6 +71,7 @@ Follow `$ref` pointers in [openapi.json](openapi.json) under `components.schemas
 | GET | `/api/v1/bib/articles/{id}/migration-uploads/{key}` | List already staged attachment chunks | — |
 | POST | `/api/v1/bib/articles/{id}/migration-uploads/{key}` | Verify and commit a staged attachment | application/json → CommitMigrationAttachment |
 | PUT | `/api/v1/bib/articles/{id}/migration-uploads/{key}` | Stage one attachment chunk | application/octet-stream → string |
+| POST | `/api/v1/bib/maintenance/attachments` | Inspect attachments, repair missing bytes by hash or rename display titles | application/json → object |
 
 ## bibliography-collections
 

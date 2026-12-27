@@ -122,4 +122,5 @@ pub mod library_merge;
 pub mod library_undo;
 pub mod migration_rollback;
 
+pub mod management;
 pub mod snapshot;

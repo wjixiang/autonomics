@@ -65,6 +65,10 @@ pub(crate) enum BibCommand {
         revision: Option<String>,
         reply: oneshot::Sender<Result<crate::library_undo::UndoEntry>>,
     },
+    Manage {
+        action: crate::management::Action,
+        reply: oneshot::Sender<Result<serde_json::Value>>,
+    },
     SnapshotDatabase {
         destination: std::path::PathBuf,
         reply: oneshot::Sender<Result<crate::snapshot::SnapshotStamp>>,
@@ -762,6 +766,9 @@ impl BibCommand {
             }
             Self::StandaloneNoteSource { key, reply } => {
                 let _ = reply.send(core.standalone_note_source(&key).await);
+            }
+            Self::Manage { action, reply } => {
+                let _ = reply.send(core.manage(action).await);
             }
             Self::SnapshotDatabase { destination, reply } => {
                 let _ = reply.send(core.snapshot_database(&destination).await);

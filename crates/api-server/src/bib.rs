@@ -1,3 +1,4 @@
+pub(crate) mod daily;
 use bib_base::LiteratureFiles;
 use local_fs::LocalFsError;
 use std::collections::HashMap;
@@ -78,6 +79,9 @@ pub fn router(shared: BibShared) -> Router {
         .merge(crate::bib_transfer::router())
         .merge(crate::rss::router())
         .route("/health", get(health))
+        .route("/inbox", post(daily::inbox))
+        .route("/maintenance/attachments", post(daily::attachments))
+        .route("/collections/membership", post(daily::membership))
         .route(
             "/maintenance/snapshots",
             get(list_snapshots).post(create_snapshot),
@@ -3997,6 +4001,23 @@ async fn delete_stored_file(
     path: &str,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
     let storage = file_storage(shared)?;
+    // Legacy imports can point several attachments at one physical object.
+    let references = shared
+        .bib
+        .manage(bib_base::management::Action::References)
+        .await
+        .map_err(internal)?;
+    let target = storage.host_path(path).map_err(storage_error)?;
+    if references
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(literature_address)
+        .any(|p| storage.host_path(&p).is_ok_and(|p| p == target))
+    {
+        return Ok(());
+    }
     storage.delete(path).await.map_err(storage_error)?;
     Ok(())
 }

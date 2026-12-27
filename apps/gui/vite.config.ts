@@ -38,6 +38,13 @@ const gatewayToken = devGatewayToken();
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), wikiDemoRuntime(import.meta.dirname), {
+    name: "local-pdf-ocr",
+    apply: "build",
+    buildStart() {
+      this.emitFile({type:"asset",fileName:"assets/ocr/eng.traineddata.gz",
+        source:fs.readFileSync(path.join(import.meta.dirname,"node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz"))});
+    },
+  }, {
     name: "zotero-reader-notice",
     generateBundle(_options, bundle) {
       // Preserve attribution after the minifier has processed the generated SDT

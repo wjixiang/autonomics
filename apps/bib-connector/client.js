@@ -36,12 +36,20 @@ export async function ping(origin, token) {
   return true;
 }
 
+async function uploaded(origin,token,articleId,blob){
+  const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+  const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  const detail=await api(origin,token,'GET','/articles/'+encodeURIComponent(articleId)+'?limit=1');
+  return detail.attachments?.some(a=>a.storage_hash===hash);
+}
+
 /** Fetch a linked PDF and upload it as a Zotero-style attachment. */
 export async function uploadAttachment(origin, token, articleId, pdfUrl, title) {
   const file = await fetch(pdfUrl, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(120_000) });
   if (!file.ok) throw new Error(`Could not download the PDF (${file.status}).`);
   const blob = await file.blob();
   if ((blob.size || 0) === 0) throw new Error('The PDF link returned an empty file.');
+  if (await uploaded(origin,token,articleId,blob)) return;
   const form = new FormData();
   const name = (() => { try { return new URL(pdfUrl).pathname.split('/').pop() || 'article.pdf'; } catch { return 'article.pdf'; } })();
   form.append('file', blob, name.toLowerCase().endsWith('.pdf') ? name : `${name}.pdf`);
@@ -66,4 +74,20 @@ export function captureRequest(metadata) {
     abstract_text: metadata.abstract_text || null, keywords: metadata.keywords || [], source: 'manual',
     pub_types: identifiers.length > 1 || metadata.journal ? ['Journal Article'] : ['Web Page'],
   };
+}
+
+export function inboxRequest(metadata, collection) {
+  const article = captureRequest(metadata);
+  const key = article.identifiers.find(i => i.kind !== 'other');
+  return { channel: 'connector', key: key ? key.kind + ':' + key.value : metadata.source_url, article, collection: collection || null };
+}
+
+export async function uploadSnapshot(origin, token, articleId, text) {
+  const blob=new Blob([text], {type: 'text/plain'});
+  if (await uploaded(origin,token,articleId,blob)) return;
+  const form = new FormData();
+  form.append('file', blob, 'snapshot.txt');
+  form.append('preferred', 'false');
+  form.append('title', 'Page snapshot');
+  return request(origin, token, 'POST', '/articles/' + encodeURIComponent(articleId) + '/attachments', {body: form});
 }

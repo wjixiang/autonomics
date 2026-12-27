@@ -63,7 +63,7 @@ impl FeedSpec {
         }
         let parsed = reqwest::Url::parse(self.url.trim())
             .map_err(|_| RssError::Invalid("feed URL is not a valid absolute URL".into()))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
+        if !matches!(parsed.scheme(), "http" | "https") && search_spec(&parsed).is_none() {
             return Err(RssError::Invalid("feed URL must be http(s)".into()));
         }
         if !(MIN_INTERVAL_SECONDS..=MAX_INTERVAL_SECONDS).contains(&self.interval_seconds) {
@@ -159,7 +159,9 @@ impl RssStore {
              firstSeenMs INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,\
              importedArticleId TEXT);\
              CREATE UNIQUE INDEX IF NOT EXISTS rssItemsFeedGuid ON rssItems(feedId,guid);\
-             CREATE INDEX IF NOT EXISTS rssItemsFeedSeen ON rssItems(feedId,seq DESC);",
+             CREATE INDEX IF NOT EXISTS rssItemsFeedSeen ON rssItems(feedId,seq DESC);
+             CREATE TABLE IF NOT EXISTS rssVersions(seq INTEGER PRIMARY KEY AUTOINCREMENT,item TEXT NOT NULL REFERENCES rssItems(id) ON DELETE CASCADE, recorded INTEGER NOT NULL, title TEXT NOT NULL, link TEXT, summary TEXT, authors TEXT, published INTEGER);
+             CREATE INDEX IF NOT EXISTS rssVersionsItem ON rssVersions(item,seq DESC);",
         )
         .await?;
         Ok(Self {
@@ -352,6 +354,10 @@ impl RssStore {
     ) -> Result<()> {
         let conn = self.conn.lock().await;
         for item in items {
+            conn.execute("INSERT INTO rssVersions(item,recorded,title,link,summary,authors,published)
+                SELECT id,?3,title,link,summary,authors,publishedMs FROM rssItems WHERE feedId=?1 AND guid=?2 AND
+                (title<>?4 OR (?5 IS NOT NULL AND link IS NOT ?5) OR (?6 IS NOT NULL AND summary IS NOT ?6) OR (?7<>'[]' AND authors<>?7) OR (?8 IS NOT NULL AND publishedMs IS NOT ?8))",
+                params![feed.id.as_str(),item.guid.as_str(),now_ms(),item.title.as_str(),item.link.as_deref(),item.summary.as_deref(),serde_json::to_string(&item.authors).unwrap_or_default(),item.published_ms]).await?;
             conn.execute(
                 "INSERT INTO rssItems\
                  (id,feedId,guid,title,link,summary,authors,publishedMs,firstSeenMs,read)\
@@ -388,7 +394,7 @@ impl RssStore {
         .await?;
         conn.execute(
             "UPDATE rssFeeds SET etag=?2,lastModified=?3,lastCheckedMs=?4,lastSuccessMs=?5,\
-             lastError=NULL,nextDueMs=?4+?6 WHERE id=?1",
+             lastError=NULL,nextDueMs=?4+1000*?6 WHERE id=?1",
             params![
                 feed.id.as_str(),
                 feed.etag.as_deref(),
@@ -449,6 +455,16 @@ impl RssStore {
         }
         drop(rows);
         Ok((items, next))
+    }
+
+    pub async fn versions(&self, id: &str) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().await;
+        let mut rows=conn.query("SELECT recorded,title,link,summary,authors,published FROM rssVersions WHERE item=?1 ORDER BY seq DESC LIMIT 50",params![id]).await?;
+        let mut history = Vec::new();
+        while let Some(r) = rows.next().await? {
+            history.push(serde_json::json!({"recorded":r.get::<i64>(0)?,"title":r.get::<String>(1)?,"link":r.get::<Option<String>>(2)?,"summary":r.get::<Option<String>>(3)?,"authors":serde_json::from_str::<Vec<String>>(&r.get::<String>(4)?).unwrap_or_default(),"published_ms":r.get::<Option<i64>>(5)?}));
+        }
+        Ok(history)
     }
 
     pub async fn get_item(&self, id: &str) -> Result<FeedItem> {
@@ -912,20 +928,81 @@ pub async fn refresh_feed(
     check_feed_with_cache(shared, feed_id, false).await
 }
 
+fn search_spec(url: &reqwest::Url) -> Option<(String, String)> {
+    if url.scheme() != "autonomics-search" {
+        return None;
+    }
+    let source = url.host_str()?;
+    let (_, query) = url
+        .query_pairs()
+        .find(|(k, v)| k == "q" && !v.trim().is_empty() && v.len() <= 2048)?;
+    Some((source.into(), query.into_owned()))
+}
+
+async fn search_feed(
+    shared: &crate::shared::BibShared,
+    source: String,
+    query: String,
+) -> Result<Option<FetchedFeed>> {
+    let request = bib_types::StructuredSearch {
+        keywords: Some(vec![query]),
+        ..Default::default()
+    };
+    let batch = shared
+        .gateway
+        .search_from(&source, &request, 50)
+        .await
+        .map_err(|e| RssError::Fetch(e.to_string()))?;
+    if let Some(e) = batch.error {
+        return Err(RssError::Fetch(e));
+    }
+    let items = batch
+        .articles
+        .into_iter()
+        .map(|a| {
+            let doi = a.doi().map(|d| format!("https://doi.org/{d}"));
+            ParsedItem {
+                guid: doi.clone().unwrap_or_else(|| format!("{source}:{}", a.id)),
+                link: doi.or_else(|| {
+                    a.pmid()
+                        .map(|p| format!("https://pubmed.ncbi.nlm.nih.gov/{p}/"))
+                }),
+                title: a.title,
+                summary: a.abstract_text,
+                authors: a.authors.into_iter().map(|a| a.last_name).collect(),
+                published_ms: None,
+            }
+        })
+        .collect();
+    Ok(Some(FetchedFeed {
+        etag: None,
+        last_modified: None,
+        items,
+    }))
+}
+
 async fn check_feed_with_cache(
     shared: &crate::shared::BibShared,
     feed_id: &str,
     use_validators: bool,
 ) -> Result<CheckOutcome> {
     let mut feed = shared.rss.get_feed(feed_id).await?;
-    let fetched = match fetch_feed(
-        &shared.http,
-        &feed.spec.url,
-        feed.etag.as_deref().filter(|_| use_validators),
-        feed.last_modified.as_deref().filter(|_| use_validators),
-    )
-    .await
+    let result = if let Some((source, query)) = reqwest::Url::parse(&feed.spec.url)
+        .ok()
+        .as_ref()
+        .and_then(search_spec)
     {
+        search_feed(shared, source, query).await
+    } else {
+        fetch_feed(
+            &shared.http,
+            &feed.spec.url,
+            feed.etag.as_deref().filter(|_| use_validators),
+            feed.last_modified.as_deref().filter(|_| use_validators),
+        )
+        .await
+    };
+    let fetched = match result {
         Ok(Some(fetched)) => fetched,
         Ok(None) => {
             let outcome = CheckOutcome {
