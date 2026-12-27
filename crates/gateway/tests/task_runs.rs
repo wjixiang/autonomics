@@ -19,6 +19,22 @@ async fn fixture(daemon: &TestGateway) -> Value {
         read -r prompt || exit 0
         touch "$PROBE/submitted"
         case "$prompt" in
+            *ask_twice*)
+                echo '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"task","toolCall":{"toolCallId":"tc","title":"Run tests","kind":"execute"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"}]}}'
+                read -r answer
+                case "$answer" in
+                    *'"optionId":"allow"'* ) ;;
+                    *'"cancelled"'* )
+                        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}'
+                        cat >/dev/null
+                        exit 0 ;;
+                    *) exit 1 ;;
+                esac
+                echo '{"jsonrpc":"2.0","id":"ask","method":"elicitation/create","params":{"sessionId":"task","mode":"form","message":"Which tests?","requestedSchema":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}}}'
+                read -r answer
+                case "$answer" in *'"answer":"unit"'* ) ;; *) exit 1 ;; esac
+                echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+                ;;
             *wait_for_cancel*)
                 read -r cancel
                 echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}'
@@ -71,7 +87,10 @@ async fn wait(daemon: &TestGateway, url: &str, status: &str) -> Value {
             if task["current"]["status"] == status {
                 return task;
             }
-            assert_eq!(task["status"], "executing", "{task}");
+            assert!(
+                matches!(task["status"].as_str(), Some("scheduled" | "executing")),
+                "{task}"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -446,5 +465,278 @@ async fn pause_during_harness_startup_blocks_dispatch_until_explicit_retry() {
     ok(retry()).await;
     let finished = wait(&daemon, &task, "succeeded").await;
     assert_eq!(finished["history"][0], stopped["current"]);
+    daemon.stop().await;
+}
+
+async fn inbox_item(daemon: &TestGateway, kind: &str) -> Value {
+    let http = Client::new();
+    let url = format!("http://{}/api/v1/inbox", daemon.addr);
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let inbox = send(http.get(&url), &daemon.token, StatusCode::OK).await;
+            if let Some(entry) = inbox.as_array().unwrap().iter().find(|e| e["kind"] == kind) {
+                return entry.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inbox_resolves_only_the_current_turn_and_request_and_read_is_not_acceptance() {
+    let daemon = start_test_gateway().await;
+    let http = Client::new();
+    let mut input = fixture(&daemon).await;
+    input["objective"] = json!("ask_twice");
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    let token = &daemon.token;
+    let ok = |req| send(req, token, StatusCode::OK);
+    ok(http.put(&url).json(&input)).await;
+    let running = wait(&daemon, &url, "running").await;
+    let run = running["current"]["id"].as_str().unwrap();
+    let permission = inbox_item(&daemon, "permission").await;
+    let request_id = &permission["request"]["request_id"];
+    let decision = |attempt: &str, version: &Value, request: &Value, choice: Value| {
+        http.post(format!("{base}/inbox/{id}/{attempt}/decision"))
+            .bearer_auth(token)
+            .json(&json!({"version":version,"request_id":request,"decision":choice}))
+            .send()
+    };
+    let allow = || json!({"outcome":"selected","option_id":"allow"});
+    let version = &permission["version"];
+    assert_eq!(
+        decision(run, &json!(0), request_id, allow())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        decision(&Uuid::new_v4().to_string(), version, request_id, allow())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        decision(
+            run,
+            version,
+            request_id,
+            json!({"outcome":"selected","option_id":"forged"})
+        )
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mark = |item: &Value| {
+        http.put(format!("{base}/inbox/{id}/{run}/read")).bearer_auth(token)
+        .json(&json!({"version":item["version"],"request_id":item["request"]["request_id"],"read":true})).send()
+    };
+    assert_eq!(
+        mark(&permission).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(inbox_item(&daemon, "permission").await["read"], true);
+    assert_eq!(
+        decision(run, version, request_id, allow())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let question = inbox_item(&daemon, "question").await;
+    assert_eq!(question["read"], false);
+    assert_eq!(
+        decision(run, version, request_id, allow())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        decision(
+            run,
+            &question["version"],
+            &question["request"]["request_id"],
+            json!({"outcome":"answered","content":{"answer":"unit"}})
+        )
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    let review = inbox_item(&daemon, "review").await;
+    assert_eq!(
+        mark(&review).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(inbox_item(&daemon, "review").await["read"], true);
+    assert_eq!(ok(http.get(&url)).await["status"], "needs_review");
+    ok(http.post(format!("{url}/runs/{run}/review")).json(&json!({"version":review["version"],"reviewer":"user","decision":"accept","note":"verified","evidence":"tests"}))).await;
+    assert_eq!(ok(http.get(format!("{base}/inbox"))).await, json!([]));
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_shot_waits_for_workspace_and_cancelled_schedule_never_launches() {
+    let daemon = start_test_gateway().await;
+    let http = Client::new();
+    let mut input = fixture(&daemon).await;
+    let base = format!("http://{}/api/v1/tasks", daemon.addr);
+    let url = || format!("{base}/{}", Uuid::new_v4());
+    let scheduled = url();
+    let cancelled = url();
+    let immediate = url();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let due = chrono::Utc::now().timestamp_millis() + 1000;
+    input["scheduled_at"] = json!(due);
+    let plan = ok(http.put(&scheduled).json(&input)).await;
+    assert_eq!(plan["status"], "scheduled");
+    let other = ok(http.put(&cancelled).json(&input)).await;
+    let cancel = |url: &str, task: &Value| {
+        http.post(format!(
+            "{url}/runs/{}/cancel",
+            task["current"]["id"].as_str().unwrap()
+        ))
+    };
+    ok(cancel(&cancelled, &other)).await;
+    assert!(daemon.acp.list_sessions().await.unwrap().is_empty());
+    let mut blocking = input.clone();
+    blocking["scheduled_at"] = Value::Null;
+    blocking["objective"] = json!("wait_for_cancel");
+    let active = ok(http.put(&immediate).json(&blocking)).await;
+    wait(&daemon, &immediate, "running").await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert_eq!(ok(http.get(&scheduled)).await, plan);
+    ok(cancel(&immediate, &active)).await;
+    let completed = wait(&daemon, &scheduled, "succeeded").await;
+    assert_eq!(completed["current"]["id"], plan["current"]["id"]);
+    assert_eq!(ok(http.put(&scheduled).json(&input)).await, completed);
+    assert_eq!(ok(http.get(&cancelled)).await["status"], "cancelled");
+    assert_eq!(daemon.acp.list_sessions().await.unwrap().len(), 2);
+    send(
+        http.put(url()).json(&input),
+        &daemon.token,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn missed_schedule_survives_restart_until_confirmed_exactly_once() {
+    let daemon = start_test_gateway().await;
+    let mut input = fixture(&daemon).await;
+    let id = Uuid::new_v4();
+    let http = Client::new();
+    input["scheduled_at"] = json!(chrono::Utc::now().timestamp_millis() + 1000);
+    let task = send(
+        http.put(format!("http://{}/api/v1/tasks/{id}", daemon.addr))
+            .json(&input),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
+    let run = task["current"]["id"].as_str().unwrap();
+    let daemon = daemon
+        .restart_after(std::time::Duration::from_millis(1050))
+        .await;
+    let missed = inbox_item(&daemon, "missed_schedule").await;
+    assert_eq!(missed["run_id"], run);
+    assert!(daemon.acp.list_sessions().await.unwrap().is_empty());
+    let read = http
+        .put(format!(
+            "http://{}/api/v1/inbox/{id}/{run}/read",
+            daemon.addr
+        ))
+        .bearer_auth(&daemon.token)
+        .json(&json!({"version":missed["version"],"read":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::NO_CONTENT);
+    let daemon = daemon.restart_after(std::time::Duration::ZERO).await;
+    assert_eq!(inbox_item(&daemon, "missed_schedule").await["read"], true);
+    let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let confirm = |version: &Value| {
+        http.post(format!("{url}/runs/{run}/confirm"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"version":version}))
+            .send()
+    };
+    assert_eq!(
+        confirm(&task["version"]).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let (a, b) = tokio::join!(confirm(&missed["version"]), confirm(&missed["version"]));
+    let statuses = [a.unwrap().status(), b.unwrap().status()];
+    assert!(statuses.contains(&StatusCode::OK) && statuses.contains(&StatusCode::CONFLICT));
+    wait(&daemon, &url, "succeeded").await;
+    assert_eq!(inbox_item(&daemon, "review").await["read"], false);
+    assert_eq!(daemon.acp.list_sessions().await.unwrap().len(), 1);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn permission_from_previous_attempt_cannot_authorize_retry() {
+    let daemon = start_test_gateway().await;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let id = Uuid::new_v4();
+    let task = format!("{base}/tasks/{id}");
+    let mut input = fixture(&daemon).await;
+    input["objective"] = json!("ask_twice");
+    let ok = |request| send(request, &daemon.token, StatusCode::OK);
+    ok(http.put(&task).json(&input)).await;
+    let reply = |item: &Value, request: &Value, decision: Value| {
+        let run = item["run_id"].as_str().unwrap();
+        http.post(format!("{base}/inbox/{id}/{run}/decision"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"version":item["version"],"request_id":request,"decision":decision}))
+            .send()
+    };
+    wait(&daemon, &task, "running").await;
+    let first = inbox_item(&daemon, "permission").await;
+    let request = &first["request"]["request_id"];
+    assert_eq!(
+        reply(&first, request, json!({"outcome":"cancelled"}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    wait(&daemon, &task, "cancelled").await;
+    let old_run = first["run_id"].as_str().unwrap();
+    ok(http.post(format!("{task}/runs/{old_run}/retry"))).await;
+    wait(&daemon, &task, "running").await;
+    let second = inbox_item(&daemon, "permission").await;
+    assert_ne!(first["run_id"], second["run_id"]);
+    assert_ne!(request, &second["request"]["request_id"]);
+    let allow = || json!({"outcome":"selected","option_id":"allow"});
+    for item in [&first, &second] {
+        assert_eq!(
+            reply(item, request, allow()).await.unwrap().status(),
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(inbox_item(&daemon, "permission").await, second);
+    assert_eq!(
+        reply(
+            &second,
+            &second["request"]["request_id"],
+            json!({"outcome":"cancelled"})
+        )
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    wait(&daemon, &task, "cancelled").await;
     daemon.stop().await;
 }

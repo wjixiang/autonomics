@@ -4738,9 +4738,55 @@ impl AcpManager {
         Ok(cleared_queue)
     }
 
+    /// Only live requests belonging to this exact turn can be acted on.
+    pub async fn pending_for_turn(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Vec<PendingPermission> {
+        let Some(live) = self.live.read().await.get(session_id).cloned() else {
+            return Vec::new();
+        };
+        let st = live.state.lock().await;
+        if !st
+            .active_turn
+            .as_ref()
+            .is_some_and(|t| t.turn_id == turn_id && !t.cancel.is_cancelled())
+        {
+            return Vec::new();
+        }
+        st.pending_permissions
+            .values()
+            .filter(|entry| entry.info.turn_id.as_deref() == Some(turn_id) && !entry.tx.is_closed())
+            .map(|entry| entry.info.clone())
+            .collect()
+    }
+
     pub async fn respond_permission(
         &self,
         session_id: &str,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<()> {
+        self.resolve_permission(session_id, None, request_id, decision)
+            .await
+    }
+
+    pub async fn respond_permission_for_turn(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        request_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<()> {
+        self.resolve_permission(session_id, Some(turn_id), request_id, decision)
+            .await
+    }
+
+    async fn resolve_permission(
+        &self,
+        session_id: &str,
+        expected_turn: Option<&str>,
         request_id: &str,
         decision: PermissionDecision,
     ) -> Result<()> {
@@ -4754,6 +4800,27 @@ impl AcpManager {
         let entry = {
             let mut st = live.state.lock().await;
             if let Some(entry) = st.pending_permissions.get(request_id) {
+                if let Some(turn) = expected_turn {
+                    if entry.info.turn_id.as_deref() != Some(turn)
+                        || !st
+                            .active_turn
+                            .as_ref()
+                            .is_some_and(|t| t.turn_id == turn && !t.cancel.is_cancelled())
+                    {
+                        return Err(AcpError::Conflict(
+                            "permission turn is no longer active".into(),
+                        ));
+                    }
+                    if let PermissionDecision::Selected { option_id } = &decision
+                        && !entry
+                            .info
+                            .options
+                            .iter()
+                            .any(|opt| opt.option_id == *option_id)
+                    {
+                        return Err(AcpError::InvalidConfig("unknown permission option".into()));
+                    }
+                }
                 let valid = match (&entry.info.question, &decision) {
                     (_, PermissionDecision::Cancelled) => true,
                     (Some(question), PermissionDecision::Answered { content }) => entry
@@ -4775,7 +4842,9 @@ impl AcpManager {
                 "permission request `{request_id}` not found or already resolved"
             ))
         })?;
-        let _ = entry.tx.send(decision);
+        if entry.tx.send(decision).is_err() && expected_turn.is_some() {
+            return Err(AcpError::Conflict("permission request expired".into()));
+        }
         Ok(())
     }
 

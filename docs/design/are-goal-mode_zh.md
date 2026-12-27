@@ -1,6 +1,6 @@
 # ARE Goal Mode 的第一条执行路径
 
-P0.1 与 P0.2 已接入 Gateway 的认证 API 和 OpenAPI。定时任务、Inbox 和自动路由仍为设计提案。
+P0.1 至 P0.3 已接入 Gateway 的认证 API 和 OpenAPI。周期性自动化、Inbox 图形界面和自动路由仍待实现。
 
 第一期要验证一件事。用户指定目标和验收条件，启动一次工作，关闭界面，重启 Gateway，仍能看到上次执行的证据、需要核对的问题和下一步。用户可以在同一个 Task 下指定另一个获准使用的 Harness 继续，前一次尝试仍可追溯。
 
@@ -10,7 +10,7 @@ P0.1 与 P0.2 已接入 Gateway 的认证 API 和 OpenAPI。定时任务、Inbox
 
 | 方法与路径 | 行为 |
 | --- | --- |
-| `PUT /api/v1/tasks/{id}` | 创建并立即尝试执行，返回已保存的任务 |
+| `PUT /api/v1/tasks/{id}` | 创建并返回任务。默认立即执行，可指定一次性执行时间 |
 | `GET /api/v1/tasks` | 按最近更新顺序读取任务 |
 | `GET /api/v1/tasks/{id}` | 查询任务、当前 Run 和历史尝试 |
 | `POST /api/v1/tasks/{id}/runs/{run}/cancel` | 记录取消意图，针对绑定的回合请求取消 |
@@ -27,7 +27,7 @@ P0.1 与 P0.2 已接入 Gateway 的认证 API 和 OpenAPI。定时任务、Inbox
 }
 ```
 
-读取响应中的 `current.id` 作为操作路径的 Run ID，轮询详情获取最新结果。新 Run 仍使用原 Task 的输入，不会自动携带会话历史。旧 Run 的操作会返回 HTTP 409。每次执行请求独立 ACP 会话，权限模式为 Ask，需要批准时通过现有 ACP 会话处理。绑定信息在 `current.binding` 中。同一工作区已有未解决 Run 时拒绝新任务，不排队。
+读取响应中的 `current.id` 作为操作路径的 Run ID，轮询详情获取最新结果。新 Run 仍使用原 Task 的输入，不会自动携带会话历史。旧 Run 的操作会返回 HTTP 409。每次执行请求独立 ACP 会话，权限模式为 Ask，需要批准时通过现有 ACP 会话处理。绑定信息在 `current.binding` 中。同一工作区已有未解决 Run 时，立即执行的任务返回冲突。定时任务到期后等待工作区空闲。
 
 任务以单行快照保存在 `<state_dir>/control-plane.db`。提交结果时保存回复、可用的用量和路径记录，不复制文件内容。执行成功后 Task 为 `needs_review`，由用户复核。重启时只自动继续尚未取得派发许可的 `preparing`。已派发的 Run 根据匹配的 ACP 终态补记结果，恢复时可能缺少用量、路径或回复。没有可靠终态时进入 `unknown` 并保留工作区占用。确认旧执行已停止、已核对外部副作用后，向 reconcile 提交 `{"confirmed_stopped":true,"note":"核对过程和结论"}`。该操作保留原始结果并将 Run 记为 `abandoned`，不会触发重试。
 
@@ -88,6 +88,55 @@ P0.1 与 P0.2 已接入 Gateway 的认证 API 和 OpenAPI。定时任务、Inbox
 - `revise` 需要 `criterion_id` 和新 `description`。该条件的修订号递增，旧验收保留在历史中，当前条件必须重新确认。
 - `pause` 和 `resume` 控制新派发。在途回合继续执行。若暂停先于提交许可，准备中的尝试以失败结束，恢复后可显式重试。
 - `close` 仅在目标活跃、全部当前条件已确认且没有执行中或结果未知的 Run 时生效。关闭后不能再修改目标或派发新工作。
+
+## P0.3 一次性定时任务与 Agent Inbox
+
+### 创建和取消计划
+
+在 `PUT /api/v1/tasks/{id}` 的请求体中增加 `scheduled_at`。它使用 UTC Unix 毫秒时间戳，首次提交时必须在未来。下面的 JavaScript 示例生成十分钟后到期的请求体。
+
+```js
+const input = {
+  objective: "整理当前工作区中的测试结果",
+  workspace_id: workspaceId,
+  harness_id: harnessId,
+  scheduled_at: Date.now() + 10 * 60 * 1000,
+}
+```
+
+重发请求时复用原 UUID 和原时间戳。相同请求即使在到期后重发也只返回已有任务。省略时间或传入 `null` 时仍走立即执行路径。首次执行之后的手动重试和接续不会重新设置定时器。
+
+- 为兼容已有 Run 操作路径，创建时预留 `current.id`，状态为 `scheduled`。此时不占用工作区、不创建 ACP Session。到期前可用原有 `cancel` 接口取消。
+- 调度器由 Gateway 持有，关闭客户端不影响执行。工作区忙或目标暂停时，已到期任务继续等待。到期领取和工作区占用一起提交。若在启动 Harness 期间暂停目标，则按 P0.2 的规则记录失败。
+- 启动时对所有已到期但尚未领取的计划保守处理，包括上次因工作区忙而等待的任务。Task 和 Run 进入 `needs_confirmation`。向 `POST /api/v1/tasks/{id}/runs/{run}/confirm` 提交 `{"version":2}`，以实际版本为准。确认后立即尝试执行。工作区忙、目标暂停或版本过期返回 HTTP 409，不消耗确认。也可取消。
+- 尚未到期、待确认或正在执行的任务都会阻止关闭所属 Goal。已取得派发许可的 Run 按原有证据恢复规则处理。
+
+### 查看和处理待办
+
+`GET /api/v1/inbox` 返回所有受管 Task 的当前待办，按更新时间倒序排列。响应包含 `task_id`、`run_id`、`version`、`goal_id`、`workspace_id`、`objective`、`kind`、`updated_at`、`scheduled_at`、`read` 和可空的 `request`。客户端应使用当前条目的标识与版本。执行详情与证据从对应 Task 读取。
+
+| kind | 处理方式 |
+| --- | --- |
+| `missed_schedule` | 确认执行或取消 |
+| `review` | 复核本次成功结果 |
+| `changes_requested` | 保存检查点后接续 |
+| `failure` | 检查错误并决定是否重试 |
+| `reconciliation` | 核对旧执行与副作用 |
+| `permission`、`question` | 通过下面的 decision 接口答复仍然有效的 ACP 请求 |
+
+`PUT /api/v1/inbox/{task_id}/{run_id}/read` 接受 `{"version":4,"read":true}`。原生请求还须传入 `request_id`。改为 `false` 即恢复未读。已读状态随任务保存，不改变 Task 版本、复核结果或权限。不同待办类型及不同原生请求独立计数。
+
+`POST /api/v1/inbox/{task_id}/{run_id}/decision` 要求提供原始 `request.request_id`。例如，选择 `request.options` 中实际提供的选项。
+
+```json
+{
+  "version": 3,
+  "request_id": "<当前请求 UUID>",
+  "decision": {"outcome": "selected", "option_id": "allow-once"}
+}
+```
+
+问题使用 `{"outcome":"answered","content":{"answer":"unit"}}`，字段须符合当前问题表单。取消请求使用 `{"outcome":"cancelled"}`。标记已读或答复成功返回 HTTP 204。无效选项或表单返回 HTTP 400。版本、Run 或原生请求失效时返回 HTTP 409，刷新 Inbox 并等待有效的新请求。原生审批和问题只从对应会话的活动回合读取，重启后不会重放旧批准。
 
 ## 现有接入点
 

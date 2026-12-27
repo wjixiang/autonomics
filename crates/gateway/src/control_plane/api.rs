@@ -10,6 +10,10 @@ use axum::{
 
 pub(crate) fn routes() -> Router<GatewayState> {
     Router::new()
+        .route("/inbox", get(list_inbox))
+        .route("/inbox/{id}/{run}/read", axum::routing::put(read_inbox))
+        .route("/inbox/{id}/{run}/decision", post(decide_inbox))
+        .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/goals", get(list_goals))
         .route("/goals/{id}", get(detail_goal).put(create_goal))
         .route("/goals/{id}/actions", post(goal_action))
@@ -69,7 +73,11 @@ pub(crate) async fn create_task(
     }
     let (task, created) = state.tasks.store.create(id, input).await?;
     if created {
-        state.tasks.spawn(&task);
+        if task.current.status == Status::Scheduled {
+            state.tasks.schedule_changed.notify_one();
+        } else {
+            state.tasks.spawn(&task);
+        }
     }
     Ok(Json(task))
 }
@@ -269,4 +277,63 @@ pub(crate) async fn continue_task(
         .await?;
     state.tasks.spawn(&task);
     Ok(Json(task))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConfirmSchedule {
+    version: u64,
+}
+
+/// Explicitly run a one-shot task that became due while the gateway was offline.
+#[utoipa::path(
+    post,path="/api/v1/tasks/{id}/runs/{run}/confirm",tag="tasks",
+    request_body=ConfirmSchedule,responses((status=200,body=Task),(status=409))
+)]
+pub(crate) async fn confirm_schedule(
+    State(state): State<GatewayState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(input): Json<ConfirmSchedule>,
+) -> Result<Json<Task>> {
+    let task = state
+        .tasks
+        .store
+        .change(id, run, |task| {
+            task.check_version(input.version)?;
+            if task.current.status != Status::NeedsConfirmation {
+                return Err(Error::Conflict("no missed schedule to confirm"));
+            }
+            task.current.status = Status::Preparing;
+            Ok(())
+        })
+        .await?;
+    state.tasks.spawn(&task);
+    Ok(Json(task))
+}
+
+#[utoipa::path(get,path="/api/v1/inbox",tag="inbox",responses((status=200,body=Vec<InboxItem>)))]
+pub(crate) async fn list_inbox(State(state): State<GatewayState>) -> Result<Json<Vec<InboxItem>>> {
+    Ok(Json(state.tasks.inbox().await?))
+}
+
+#[utoipa::path(put,path="/api/v1/inbox/{id}/{run}/read",tag="inbox",
+    request_body=InboxRead,responses((status=204),(status=409)))]
+pub(crate) async fn read_inbox(
+    State(state): State<GatewayState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(input): Json<InboxRead>,
+) -> Result<StatusCode> {
+    state.tasks.mark_read(id, run, input).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(post,path="/api/v1/inbox/{id}/{run}/decision",tag="inbox",
+    request_body=InboxDecision,responses((status=204),(status=400),(status=409)))]
+pub(crate) async fn decide_inbox(
+    State(state): State<GatewayState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(input): Json<InboxDecision>,
+) -> Result<StatusCode> {
+    state.tasks.decide(id, run, input).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

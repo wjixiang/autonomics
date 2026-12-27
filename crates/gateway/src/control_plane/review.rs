@@ -59,7 +59,7 @@ fn digest(text: &str) -> String {
 }
 
 impl Task {
-    fn check_version(&self, version: u64) -> Result<()> {
+    pub(super) fn check_version(&self, version: u64) -> Result<()> {
         if self.version != version {
             return Err(Error::Conflict("stale task version"));
         }

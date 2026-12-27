@@ -4,7 +4,12 @@
 use super::*;
 use turso::Connection;
 
-pub(super) struct Store(tokio::sync::Mutex<Connection>);
+pub(super) struct Store {
+    db: tokio::sync::Mutex<Connection>,
+    // An inbox decision must stay on the validated version until ACP
+    // consumes it. Never hold the SQL connection while awaiting ACP.
+    pub(super) turn_gate: tokio::sync::RwLock<()>,
+}
 
 fn decode(row: turso::Row) -> Result<Task> {
     Ok(serde_json::from_str(&row.get::<String>(0)?)?)
@@ -35,14 +40,17 @@ async fn save(conn: &Connection, task: &Task) -> Result<()> {
         }
     }
     conn.execute(
-        "INSERT INTO tasks(id, claim, snapshot, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET claim=excluded.claim,
+        "INSERT INTO tasks(id, claim, snapshot, updated_at, due_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET claim=excluded.claim, due_at=excluded.due_at,
             snapshot=excluded.snapshot, updated_at=excluded.updated_at",
         (
             task.id.to_string(),
             claim,
             serde_json::to_string(task)?,
             task.updated_at,
+            task.input
+                .scheduled_at
+                .filter(|_| task.current.status == Status::Scheduled),
         ),
     )
     .await?;
@@ -65,11 +73,28 @@ impl Store {
             (),
         )
         .await?;
-        Ok(Self(tokio::sync::Mutex::new(conn)))
+        // P0.1/2 snapshots have no pending schedules. Keep a nullable
+        // indexed deadline so the idle scheduler never reads their payloads.
+        let mut columns = conn.query("PRAGMA table_info(tasks)", ()).await?;
+        let mut migrated = false;
+        while let Some(row) = columns.next().await? {
+            migrated |= row.get::<String>(1)? == "due_at";
+        }
+        drop(columns);
+        if !migrated {
+            conn.execute("ALTER TABLE tasks ADD COLUMN due_at INTEGER", ())
+                .await?;
+        }
+        conn.execute("CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_at)", ())
+            .await?;
+        Ok(Self {
+            db: tokio::sync::Mutex::new(conn),
+            turn_gate: Default::default(),
+        })
     }
 
     pub(super) async fn list(&self, active_only: bool) -> Result<Vec<Task>> {
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         let mut rows = conn.query(
             "SELECT snapshot FROM tasks WHERE ? OR claim IS NOT NULL ORDER BY updated_at DESC, id",
             [i64::from(!active_only)],
@@ -82,17 +107,25 @@ impl Store {
     }
 
     pub(super) async fn get(&self, id: Uuid) -> Result<Task> {
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         find(&conn, id).await?.ok_or(Error::Missing)
     }
 
     pub(super) async fn create(&self, id: Uuid, input: Input) -> Result<(Task, bool)> {
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         if let Some(existing) = find(&conn, id).await? {
             if existing.input != input {
                 return Err(Error::Conflict("task ID already used for different input"));
             }
             return Ok((existing, false));
+        }
+        if input
+            .scheduled_at
+            .is_some_and(|at| at <= now() || at > 8_640_000_000_000_000)
+        {
+            return Err(Error::Invalid(
+                "scheduled_at must be a future UTC timestamp in milliseconds",
+            ));
         }
         let mut task = Task::new(id, input);
         if let Some(goal_id) = task.input.goal_id {
@@ -110,7 +143,8 @@ impl Store {
         run: Uuid,
         change: impl FnOnce(&mut Task) -> Result<()>,
     ) -> Result<Task> {
-        let conn = self.0.lock().await;
+        let _guard = self.turn_gate.read().await;
+        let conn = self.db.lock().await;
         let mut task = find(&conn, id).await?.ok_or(Error::Missing)?;
         if task.current.id != run {
             return Err(Error::Conflict("stale run ID"));
@@ -118,7 +152,9 @@ impl Store {
         let prior = task.current.status;
         change(&mut task)?;
         if let Some(goal_id) = task.input.goal_id {
-            if task.current.id != run {
+            if task.current.id != run
+                || task.current.status == Status::Preparing && prior != Status::Preparing
+            {
                 load_goal(&conn, goal_id).await?.require_active()?;
             } else if prior == Status::Preparing
                 && task.current.status == Status::Dispatching
@@ -164,7 +200,7 @@ async fn save_goal(conn: &Connection, goal: &Goal) -> Result<()> {
 
 impl Store {
     pub(super) async fn create_goal(&self, id: Uuid, input: GoalInput) -> Result<Goal> {
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         match load_goal(&conn, id).await {
             Ok(goal) if goal.original == input => Ok(goal),
             Ok(_) => Err(Error::Conflict("goal ID already used for different input")),
@@ -178,7 +214,7 @@ impl Store {
     }
 
     pub(super) async fn goals(&self) -> Result<Vec<Goal>> {
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         let mut rows = conn
             .query(
                 "SELECT snapshot FROM goals ORDER BY updated_at DESC, id",
@@ -193,23 +229,28 @@ impl Store {
     }
 
     pub(super) async fn goal(&self, id: Uuid) -> Result<Goal> {
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         load_goal(&conn, id).await
     }
 
     pub(super) async fn command(&self, id: Uuid, command: GoalCommand) -> Result<Goal> {
         // The same mutex serializes goal lifecycle, task review and dispatch.
         // Accepted evidence is immutable, so only the goal row needs writing.
-        let conn = self.0.lock().await;
+        let conn = self.db.lock().await;
         let mut goal = load_goal(&conn, id).await?;
         let source = match &command.action {
             GoalAction::Accept { task_id, .. } => find(&conn, *task_id).await?,
             GoalAction::Close => {
-                let mut rows = conn
-                    .query("SELECT snapshot FROM tasks WHERE claim IS NOT NULL", ())
-                    .await?;
+                let mut rows = conn.query("SELECT snapshot FROM tasks", ()).await?;
                 while let Some(row) = rows.next().await? {
-                    if decode(row)?.input.goal_id == Some(id) {
+                    let task = decode(row)?;
+                    if task.input.goal_id == Some(id)
+                        && (task.current.status.occupies_workspace()
+                            || matches!(
+                                task.current.status,
+                                Status::Scheduled | Status::NeedsConfirmation
+                            ))
+                    {
                         return Err(Error::Conflict("goal has unresolved runs"));
                     }
                 }
@@ -220,6 +261,72 @@ impl Store {
         goal.apply(command, source.as_ref())?;
         save_goal(&conn, &goal).await?;
         Ok(goal)
+    }
+}
+
+impl Store {
+    pub(super) async fn next_deadline(&self) -> Result<Option<i64>> {
+        let conn = self.db.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT due_at FROM tasks WHERE due_at IS NOT NULL ORDER BY due_at LIMIT 1",
+                (),
+            )
+            .await?;
+        Ok(rows
+            .next()
+            .await?
+            .map(|row| row.get::<i64>(0))
+            .transpose()?)
+    }
+
+    pub(super) async fn due(&self, at: i64) -> Result<Vec<(Uuid, Uuid)>> {
+        let conn = self.db.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT snapshot FROM tasks WHERE due_at <= ? ORDER BY due_at, id",
+                [at],
+            )
+            .await?;
+        let mut due = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let task = decode(row)?;
+            due.push((task.id, task.current.id));
+        }
+        Ok(due)
+    }
+
+    pub(super) async fn mark_missed(&self, at: i64) -> Result<()> {
+        for (id, run) in self.due(at).await? {
+            self.change(id, run, |task| {
+                task.current.status = Status::NeedsConfirmation;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn set_read(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        version: u64,
+        key: String,
+        read: bool,
+    ) -> Result<()> {
+        let conn = self.db.lock().await;
+        let mut task = find(&conn, id).await?.ok_or(Error::Missing)?;
+        task.check_version(version)?;
+        if task.current.id != run {
+            return Err(Error::Conflict("stale run ID"));
+        }
+        // Reading a notification must not invalidate outstanding decisions.
+        task.current.read_items.retain(|item| *item != key);
+        if read {
+            task.current.read_items.push(key);
+        }
+        save(&conn, &task).await
     }
 }
 

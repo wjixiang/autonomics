@@ -269,6 +269,7 @@ pub async fn run_daemon(
     let bound_address = server.addr().to_string();
     addr_slot.store(Some(Arc::new(bound_address.clone())));
     tasks.resume_preparing().await;
+    tasks.start_scheduler();
     if env_token.is_none() {
         let token_path = token_path(&config);
         write_private_file(&token_path, &gateway_token);

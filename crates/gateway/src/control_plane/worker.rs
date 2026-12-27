@@ -12,7 +12,13 @@ impl ControlPlane {
             store,
             acp,
             shutdown,
+            schedule_changed: Default::default(),
         });
+        plane
+            .store
+            .mark_missed(now())
+            .await
+            .map_err(|e| e.to_string())?;
         plane.recover().await.map_err(|e| e.to_string())?;
         Ok(plane)
     }
@@ -265,6 +271,7 @@ mod tests {
         Input {
             objective: "test".into(),
             goal_id: None,
+            scheduled_at: None,
             allowed_harness_ids: vec![],
             workspace_id: "ws".into(),
             harness_id: "h".into(),

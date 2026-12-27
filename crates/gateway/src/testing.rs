@@ -40,10 +40,22 @@ impl TestGateway {
 
     /// Graceful stop (HTTP shutdown and ACP harness teardown).
     pub async fn stop(self) {
+        drop(self.stop_and_keep_state().await);
+    }
+
+    /// Restart a default test gateway with its persisted state after downtime.
+    pub async fn restart_after(self, downtime: Duration) -> Self {
+        let dir = self.stop_and_keep_state().await;
+        tokio::time::sleep(downtime).await;
+        start_gateway(dir, None, None).await
+    }
+
+    async fn stop_and_keep_state(self) -> tempfile::TempDir {
         self.shutdown.cancel();
         self.lsp.shutdown().await;
         self.acp.shutdown_all().await;
         let _ = self.server.shutdown().await;
+        self._dir
     }
 }
 
@@ -200,6 +212,7 @@ async fn start_gateway(
         .unwrap();
     addr_slot.store(Some(Arc::new(server.addr().to_string())));
     tasks.resume_preparing().await;
+    tasks.start_scheduler();
     let addr = server.addr();
 
     TestGateway {

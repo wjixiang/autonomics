@@ -1,8 +1,10 @@
-//! Durable, manually initiated work. An ACP turn is one attempt, never
+//! Durable, manual and one-shot scheduled work. An ACP turn is one attempt, never
 //! authoritative evidence of user acceptance.
 pub(crate) mod api;
 mod goals;
+mod inbox;
 mod review;
+mod scheduler;
 mod store;
 mod worker;
 
@@ -15,6 +17,7 @@ use uuid::Uuid;
 
 pub(crate) use api::routes;
 use goals::*;
+use inbox::*;
 use review::*;
 use store::Store;
 
@@ -22,6 +25,7 @@ pub(crate) struct ControlPlane {
     store: Store,
     acp: Arc<AcpManager>,
     shutdown: CancellationToken,
+    schedule_changed: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +62,8 @@ pub(crate) struct Input {
     workspace_id: String,
     harness_id: String,
     goal_id: Option<Uuid>,
+    /// One-shot UTC Unix timestamp in milliseconds.
+    scheduled_at: Option<i64>,
     #[serde(default)]
     allowed_harness_ids: Vec<String>,
 }
@@ -82,6 +88,8 @@ pub(crate) struct Task {
 #[serde(rename_all = "snake_case")]
 #[schema(as = ControlPlaneTaskStatus)]
 enum TaskStatus {
+    Scheduled,
+    NeedsConfirmation,
     Executing,
     NeedsReview,
     Accepted,
@@ -95,6 +103,8 @@ enum TaskStatus {
 #[serde(rename_all = "snake_case")]
 #[schema(as = ControlPlaneStatus)]
 enum Status {
+    Scheduled,
+    NeedsConfirmation,
     Preparing,
     Dispatching,
     Running,
@@ -117,6 +127,8 @@ impl Status {
 impl From<Status> for TaskStatus {
     fn from(status: Status) -> Self {
         match status {
+            Status::Scheduled => Self::Scheduled,
+            Status::NeedsConfirmation => Self::NeedsConfirmation,
             Status::Preparing | Status::Dispatching | Status::Running => Self::Executing,
             Status::Succeeded => Self::NeedsReview,
             Status::Unknown => Self::NeedsReconciliation,
@@ -141,6 +153,8 @@ struct Run {
     context: Option<Checkpoint>,
     checkpoint: Option<Checkpoint>,
     review: Option<TaskReview>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    read_items: Vec<String>,
     result: Option<ExecutionResult>,
     reconciliation: Option<String>,
 }
@@ -195,6 +209,7 @@ impl Run {
             context: None,
             checkpoint: None,
             review: None,
+            read_items: vec![],
             result: None,
             reconciliation: None,
         }
@@ -218,12 +233,15 @@ impl Task {
     fn new(id: Uuid, input: Input) -> Self {
         let mut current = Run::new(1);
         current.harness_id = Some(input.harness_id.clone());
+        if input.scheduled_at.is_some() {
+            current.status = Status::Scheduled;
+        }
         Self {
             id,
             input,
             version: 1,
             goal_constraints: vec![],
-            status: TaskStatus::Executing,
+            status: current.task_status(),
             created_at: current.created_at,
             updated_at: current.created_at,
             current,
@@ -249,6 +267,13 @@ impl Task {
     fn cancel(&mut self) -> Result<()> {
         let run = &mut self.current;
         match run.status {
+            Status::Scheduled | Status::NeedsConfirmation => {
+                let time = now();
+                run.cancel_requested_at = Some(time);
+                run.finished_at = Some(time);
+                run.status = Status::Cancelled;
+                Ok(())
+            }
             Status::Preparing => {
                 run.cancel_requested_at = Some(now());
                 run.finish(Status::Cancelled, ExecutionResult::default())
