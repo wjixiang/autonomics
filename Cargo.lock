@@ -2456,6 +2456,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "turso",
  "utoipa",
  "utoipa-swagger-ui",
  "uuid",

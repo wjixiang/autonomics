@@ -1,5 +1,6 @@
 //! Gateway for ACP sessions and research services.
 
+mod control_plane;
 mod supervise;
 
 pub mod client;
