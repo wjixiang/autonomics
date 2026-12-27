@@ -9,6 +9,7 @@ use super::{
     acp_workspaces as acp_workspace_routes, config, embedding, events, hydration, lifecycle,
     resources, settings, workspace_lsp,
 };
+use crate::control_plane::api as tasks;
 use crate::proto::*;
 
 #[derive(OpenApi)]
@@ -20,6 +21,20 @@ use crate::proto::*;
     ),
     paths(
         lifecycle::gateway_status,
+        tasks::create_goal,
+        tasks::list_goals,
+        tasks::detail_goal,
+        tasks::goal_action,
+        tasks::review_task,
+        tasks::save_checkpoint,
+        tasks::continue_task,
+        tasks::create_task,
+        tasks::list_tasks,
+        tasks::detail_task,
+        tasks::cancel_task,
+        tasks::retry_task,
+        tasks::reconcile_task,
+
         hydration::get_state,
         events::get_events,
 
@@ -333,6 +348,8 @@ use crate::proto::*;
         acp_workspace_routes::HostDirectoryEntry,
     )),
     tags(
+        (name = "goals", description = "Research objectives and acceptance history"),
+        (name = "tasks", description = "Durable tasks and ACP execution attempts"),
         (name = "gateway", description = "Daemon lifecycle and health"),
         (name = "acp", description = "Independent external ACP harnesses and interactive sessions"),
         (name = "hydration", description = "Frontend state bootstrap and SSE"),

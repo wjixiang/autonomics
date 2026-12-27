@@ -116,7 +116,7 @@ const DEFAULT_SKILL_INSTRUCTIONS: &str = "开始任务前检查可用技能。�
 enum PromptDispatch {
     Queue,
     Schedule(i64),
-    RejectIfBusy,
+    RejectIfBusy(uuid::Uuid),
 }
 
 /// Configuration allowing ACP sessions to attach Autonomics's local Streamable
@@ -3294,6 +3294,18 @@ impl AcpManager {
         session_id: &str,
         text: String,
     ) -> Result<TrackedTurn> {
+        self.send_prompt_tracked_with_id(session_id, text, uuid::Uuid::new_v4())
+            .await
+    }
+
+    /// Submit a turn whose fresh ID the caller durably bound before dispatch.
+    /// The caller must submit this ID at most once, including across restarts.
+    pub async fn send_prompt_tracked_with_id(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        id: uuid::Uuid,
+    ) -> Result<TrackedTurn> {
         let (progress_tx, progress) = mpsc::unbounded_channel();
         let (outcome_tx, outcome) = oneshot::channel();
         let (turn_id, _) = self
@@ -3303,7 +3315,7 @@ impl AcpManager {
                 Vec::new(),
                 Some(progress_tx),
                 Some(outcome_tx),
-                PromptDispatch::RejectIfBusy,
+                PromptDispatch::RejectIfBusy(id),
             )
             .await?;
         Ok(TrackedTurn {
@@ -3642,7 +3654,11 @@ impl AcpManager {
         let resolved = self
             .resolve_attachments(session_id, &live, &attachments)
             .await?;
-        let turn_id = uuid::Uuid::new_v4().to_string();
+        let turn_id = match dispatch {
+            PromptDispatch::RejectIfBusy(id) => id,
+            _ => uuid::Uuid::new_v4(),
+        }
+        .to_string();
         let timer = match dispatch {
             PromptDispatch::Schedule(at) => Some((at, CancellationToken::new())),
             _ => None,

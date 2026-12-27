@@ -213,7 +213,15 @@ pub async fn run_daemon(
         .map_err(|error| DaemonError::Message(format!("load remote hosts: {error}")))?;
     #[cfg(unix)]
     crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
+    let tasks = crate::control_plane::ControlPlane::open(
+        &config.state_dir,
+        acp_manager.clone(),
+        shutdown.clone(),
+    )
+    .await
+    .map_err(DaemonError::Message)?;
     let state = GatewayState {
+        tasks: tasks.clone(),
         #[cfg(unix)]
         remote_hosts,
         hub: hub.clone(),
@@ -260,6 +268,7 @@ pub async fn run_daemon(
     // filesystem permission gate for local processes.
     let bound_address = server.addr().to_string();
     addr_slot.store(Some(Arc::new(bound_address.clone())));
+    tasks.resume_preparing().await;
     if env_token.is_none() {
         let token_path = token_path(&config);
         write_private_file(&token_path, &gateway_token);

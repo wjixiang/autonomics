@@ -24,6 +24,7 @@ pub fn api_router(state: GatewayState) -> Router {
     let router = router.merge(super::remote_hosts::routes());
     router
         .merge(acp::routes())
+        .merge(crate::control_plane::routes())
         .merge(datalake::routes())
         .merge(resources::routes())
         // ── daemon lifecycle ──

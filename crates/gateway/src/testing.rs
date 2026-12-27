@@ -160,7 +160,15 @@ async fn start_gateway(
     let remote_hosts = crate::server::remote_hosts::RemoteHosts::load(&config.state_dir).unwrap();
     #[cfg(unix)]
     crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
+    let tasks = crate::control_plane::ControlPlane::open(
+        &config.state_dir,
+        acp_manager.clone(),
+        shutdown.clone(),
+    )
+    .await
+    .unwrap();
     let state = GatewayState {
+        tasks: tasks.clone(),
         #[cfg(unix)]
         remote_hosts,
         hub: hub.clone(),
@@ -191,6 +199,7 @@ async fn start_gateway(
         .await
         .unwrap();
     addr_slot.store(Some(Arc::new(server.addr().to_string())));
+    tasks.resume_preparing().await;
     let addr = server.addr();
 
     TestGateway {
