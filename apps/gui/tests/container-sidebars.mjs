@@ -63,14 +63,28 @@ try {
     }
     if (path === "/bib/rss/items") return route.fulfill({ json: { items: [], next: null } });
     if (path === "/bib/rss/status") return route.fulfill({ json: { scheduler: { running: true, active_checks: 0, last_error: null } } });
-    if (path === "/wiki/entries") {
+    if (path === "/wiki/recycle") {
+      const now = Math.floor(Date.now() / 1000);
+      return route.fulfill({ json: { items: [
+        { entry: { id: "old", title: "Old deletion" }, deleted_at: now - 20 * 86400 },
+        { entry: { id: "recent", title: "Recent deletion" }, deleted_at: now },
+      ] } });
+    }
+    if (path === "/wiki/entries" || path === "/wiki/graph") {
       const offset = Number(url.searchParams.get("offset"));
       const now = Math.floor(Date.now() / 1000);
       const entries = Array.from({ length: 201 }, (_, index) => ({
         id: `w${index + 1}`, title: index ? `Wiki note ${index}` : "Spatial Transcriptomics",
-        ctime: index ? 1700000000 : now, mtime: index ? 1700000000 : now,
+        ctime: index ? 1700000000 : now, mtime: index > 1 ? 1700000000 : now,
         tags: index === 200 ? ["last-page"] : index ? [] : ["bio"],
       }));
+      if (path === "/wiki/graph") {
+        return route.fulfill({ json: {
+          nodes: entries.slice(offset, offset + 200),
+          edges: offset ? [] : [{ source: "w1", target: "w201" }, { source: "w1", target: "missing" }],
+          next_offset: offset ? null : 200,
+        } });
+      }
       return route.fulfill({ json: { entries: entries.slice(offset, offset + 200) } });
     }
     if (path === "/wiki/entries/w1") {
@@ -131,18 +145,38 @@ try {
   await dashboard.getByRole("button", { name: "All entries 201" }).waitFor();
   const rows = dashboard.getByRole("listitem");
   assert.equal(await rows.count(), 8);
+  await dashboard.getByRole("button", { name: "New in 7 days 1", exact: true }).waitFor();
+  await dashboard.getByRole("button", { name: "Edited in 7 days 1", exact: true }).click();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("Wiki note 1", { exact: true }).waitFor();
+  await dashboard.getByRole("button", { name: "Deleted in 7 days 1", exact: true }).click();
+  assert.equal(await rows.count(), 1);
+  await rows.getByText("Recent deletion").waitFor();
+  assert.equal(await rows.getByRole("button").count(), 0);
   await dashboard.getByRole("button", { name: "last-page 1" }).click();
   assert.equal(await rows.count(), 1);
   await rows.getByText("Wiki note 200").waitFor();
   await dashboard.getByRole("button", { name: "Clear filter" }).click();
   await dashboard.getByRole("button", { name: "30 days" }).click();
-  await dashboard.getByRole("button", { name: /1 new on/ }).click();
+  await dashboard.getByRole("button", { name: /· Edited 1$/ }).click();
+  await rows.getByText("Wiki note 1", { exact: true }).waitFor();
+  await dashboard.getByRole("button", { name: /· Deleted 1$/ }).first().click();
+  await rows.getByText("Old deletion").waitFor();
+  await dashboard.getByRole("button", { name: /· New 1$/ }).click();
   assert.equal(await rows.count(), 1);
   await rows.getByText("Spatial Transcriptomics").waitFor();
   await dashboard.getByRole("button", { name: "Clear filter" }).click();
   await dashboard.getByRole("button", { name: "View all" }).click();
   await dashboard.getByRole("button", { name: /Load more/ }).click();
   assert.equal(await rows.count(), 201);
+  const preview = dashboard.getByRole("button", { name: "Open full graph" });
+  assert.equal(await preview.locator(".wiki-graph-links line").count(), 1);
+  await preview.click();
+  const graph = page.getByRole("region", { name: "Knowledge graph" });
+  await graph.locator('[data-node-id="w201"]').waitFor();
+  assert.equal(await graph.locator(".wiki-graph-node").count(), 201);
+  assert.equal(await graph.locator(".wiki-graph-links line").count(), 1);
+  await page.getByRole("tab", { name: "Knowledge base", exact: true }).click();
   const wikiSidebar = page.locator("aside[data-container-sidebar]:visible");
   await wikiSidebar.getByText("Spatial Transcriptomics", { exact: true }).waitFor();
   await wikiSidebar.getByRole("button", { name: "Spatial Transcriptomics" }).click();

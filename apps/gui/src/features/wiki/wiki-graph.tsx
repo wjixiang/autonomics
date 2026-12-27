@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { loadGlobalGraph } from "./global-graph";
 import { openWikiEntry, useWikiRevision } from "./wiki-state";
 
 
@@ -28,7 +29,11 @@ function refs(value: unknown): Array<{ id: string; title: string }> {
   });
 }
 
-export function WikiGraph({ entryId, title }: { entryId: string; title: string }) {
+export function WikiGlobalGraph() {
+  return <WikiGraph entryId="" title="" global />;
+}
+
+export function WikiGraph({ entryId, title, global = false }: { entryId: string; title: string; global?: boolean }) {
   const [data, setData] = useState<GraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -64,8 +69,13 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
   useEffect(() => {
     const controller = new AbortController();
     setData(null); setError(null); setSelected(null);
-    if (!entryId) return () => controller.abort();
+    if (!global && !entryId) return () => controller.abort();
     void (async () => {
+      if (global) {
+        const result = await loadGlobalGraph(controller.signal);
+        if (!controller.signal.aborted) setData(result);
+        return;
+      }
       const nodes = new Map<string, GraphEntry>([[entryId, { id: entryId, title: title || entryId }]]);
       const edges: GraphData["edges"] = [];
       let frontier = [entryId];
@@ -96,7 +106,7 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
       if (!controller.signal.aborted) setData({ nodes: [...nodes.values()], edges });
     })().catch((cause: unknown) => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => controller.abort();
-  }, [entryId, title, revision, reload, depth, incomingEnabled, outgoingEnabled]);
+  }, [global, entryId, title, revision, reload, depth, incomingEnabled, outgoingEnabled]);
 
   const graph = useMemo(() => {
     if (!data) return null;
@@ -111,7 +121,7 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     for (const edge of edges) { degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1); if (edge.source !== edge.target) degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1); }
     // Distance of every entry from the centre, ignoring link direction.
     const hop = new Map<string, number>([[entryId, 0]]);
-    for (let reached = [entryId]; reached.length;) {
+    for (let reached = global ? [] : [entryId]; reached.length;) {
       const next: string[] = [];
       for (const edge of edges) {
         if (hop.has(edge.source) && hop.has(edge.target)) continue;
@@ -126,10 +136,11 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     };
 
     function directionOf(source: string, target: string): EdgeDirection {
+      if (global) return "out";
       const out = hop.get(source) ?? 0, inc = hop.get(target) ?? 0;
       return inc > out ? "out" : inc < out ? "in" : "lateral";
     }
-  }, [data]);
+  }, [data, entryId, global]);
 
   useEffect(() => {
     const svgElement = svgRef.current;
@@ -164,7 +175,7 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
     const nodes = layer.append("g").selectAll<SVGGElement, Node>("g").data(graph.nodes, d => d.id).join("g")
       .attr("class", "wiki-graph-node").attr("data-node-id", d => d.id).attr("role", "button").attr("tabindex", 0).attr("aria-label", d => t("graph.openEntry", { title: d.title })).style("cursor", "pointer");
     const radius = (node: Node) => node.id === entryId ? 6 : Math.min(6, 2.5 + Math.sqrt(node.degree) * 0.7);
-    nodes.append("circle").attr("r", radius).attr("fill", node => node.id === entryId ? "var(--primary)" : "var(--muted-foreground)").attr("stroke", "var(--background)").attr("stroke-width", 0.8);
+    nodes.append("circle").attr("r", radius).attr("fill", node => global ? (node.degree > 4 ? "var(--chart-3)" : node.degree ? "var(--chart-1)" : "var(--muted-foreground)") : node.id === entryId ? "var(--primary)" : "var(--muted-foreground)").attr("stroke", "var(--background)").attr("stroke-width", 0.8);
     nodes.append("text").text(d => d.title).attr("x", 0).attr("y", d => radius(d) + 2).attr("dy", "0.85em").attr("text-anchor", "middle").attr("fill", "var(--foreground)").attr("font-size", 6.5).attr("paint-order", "stroke").attr("stroke", "var(--background)").attr("stroke-width", 1.5).attr("stroke-linejoin", "round").style("pointer-events", "none");
     nodes.append("title").text(d => t("graph.connections", { title: d.title, count: d.degree }));
     const updateLabels = () => {
@@ -263,7 +274,7 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
 
   return <section aria-label={t("graph.sectionAria")} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
     <div className="tab-header flex items-center gap-1 overflow-x-auto whitespace-nowrap border-b px-2 text-xs text-muted-foreground">
-      <span className="min-w-0 flex-1 truncate">{entryId ? t("graph.localGraphOf", { title: title || data?.nodes[0]?.title || entryId }) : t("graph.localGraph")}</span>
+      <span className="min-w-0 flex-1 truncate">{global ? t("graph.global") + (graph ? t("graph.stats", { entries: graph.nodes.length, links: graph.edges.length }) : "") : entryId ? t("graph.localGraphOf", { title: title || data?.nodes[0]?.title || entryId }) : t("graph.localGraph")}</span>
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.zoomOutAria")} title={t("graph.zoomOut")} onClick={() => adjustZoom(0.8)}><ZoomOut /></Button>
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.zoomInAria")} title={t("graph.zoomIn")} onClick={() => adjustZoom(1.25)}><ZoomIn /></Button>
       <Button size="icon-sm" variant="ghost" aria-label={t("graph.resetViewAria")} title={t("graph.fitCanvas")} onClick={() => adjustZoom("reset")}><Maximize /></Button>
@@ -274,18 +285,20 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
       <div className="border-b px-3 py-2.5 font-medium">{t("graph.filter")}</div>
       <div className="space-y-4 p-3">
         <div className="relative"><Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input aria-label={t("graph.searchEntriesAria")} placeholder={t("graph.searchPlaceholder")} className="h-8 pl-7 text-xs" value={query} onChange={event => setQuery(event.target.value)} /></div>
-        <div className="text-muted-foreground">{t("graph.depth")} <span className="float-right text-foreground">{depth}</span>
-          <Select items={[1, 2, 3, 4, 5].map(level => ({ value: String(level), label: t("graph.depthLevel", { level }) }))} value={String(depth)} onValueChange={value => { if (value !== null) setDepth(Number(value)); }}>
-            <SelectTrigger aria-label={t("graph.depthAria")} className="mt-2 w-full text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[1, 2, 3, 4, 5].map(level => <SelectItem key={level} value={String(level)}>{t("graph.depthLevel", { level })}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-        <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.inLinks")}<input type="checkbox" aria-label={t("graph.showInLinks")} checked={incomingEnabled} onChange={event => setIncomingEnabled(event.target.checked)} /></label>
-        <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.outLinks")}<input type="checkbox" aria-label={t("graph.showOutLinks")} checked={outgoingEnabled} onChange={event => setOutgoingEnabled(event.target.checked)} /></label>
+        {!global && <>
+          <div className="text-muted-foreground">{t("graph.depth")} <span className="float-right text-foreground">{depth}</span>
+            <Select items={[1, 2, 3, 4, 5].map(level => ({ value: String(level), label: t("graph.depthLevel", { level }) }))} value={String(depth)} onValueChange={value => { if (value !== null) setDepth(Number(value)); }}>
+              <SelectTrigger aria-label={t("graph.depthAria")} className="mt-2 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[1, 2, 3, 4, 5].map(level => <SelectItem key={level} value={String(level)}>{t("graph.depthLevel", { level })}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.inLinks")}<input type="checkbox" aria-label={t("graph.showInLinks")} checked={incomingEnabled} onChange={event => setIncomingEnabled(event.target.checked)} /></label>
+          <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.outLinks")}<input type="checkbox" aria-label={t("graph.showOutLinks")} checked={outgoingEnabled} onChange={event => setOutgoingEnabled(event.target.checked)} /></label>
+        </>}
         <label className="flex items-center justify-between gap-2 text-muted-foreground">{t("graph.nodeLabels")}<input type="checkbox" aria-label={t("graph.nodeLabelsAria")} checked={showLabels} onChange={event => setShowLabels(event.target.checked)} /></label>
       </div>
       <details className="border-t" open>
@@ -295,16 +308,16 @@ export function WikiGraph({ entryId, title }: { entryId: string; title: string }
           <label className="block text-muted-foreground">{t("graph.linkDistance")} <span className="float-right text-foreground">{linkDistance}</span><input type="range" aria-label={t("graph.linkDistance")} min="30" max="160" step="5" value={linkDistance} onChange={event => setLinkDistance(Number(event.target.value))} className="mt-2 w-full accent-primary" /></label>
         </div>
       </details>
-      <div className="border-t px-3 py-2 text-muted-foreground">{entryId ? t("graph.center", { title: title || data?.nodes[0]?.title || entryId }) : t("graph.noSelection")}{graph ? t("graph.stats", { entries: graph.nodes.length, links: graph.edges.length }) : ""}</div>
+      <div className="border-t px-3 py-2 text-muted-foreground">{global ? t("graph.global") : entryId ? t("graph.center", { title: title || data?.nodes[0]?.title || entryId }) : t("graph.noSelection")}{graph ? t("graph.stats", { entries: graph.nodes.length, links: graph.edges.length }) : ""}</div>
     </aside>}
     <svg ref={svgRef} role="group" aria-label={t("graph.svgAria")} className="min-h-0 w-full flex-1 touch-none" />
-    {!data && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground" role="status">{!entryId ? t("graph.openFirst") : error ? t("graph.loadError", { error }) : t("graph.loadingGraph")}</div>}
-    {graph && graph.edges.length > 0 && <p className="pointer-events-none absolute bottom-8 left-3 flex gap-3 text-xs text-muted-foreground">
+    {!data && <div className="pointer-events-none absolute inset-0 grid place-items-center text-sm text-muted-foreground" role="status">{!global && !entryId ? t("graph.openFirst") : error ? t("graph.loadError", { error }) : t(global ? "graph.loadingGlobal" : "graph.loadingGraph")}</div>}
+    {!global && graph && graph.edges.length > 0 && <p className="pointer-events-none absolute bottom-8 left-3 flex gap-3 text-xs text-muted-foreground">
       <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 bg-[var(--chart-1)]" />{t("graph.legendOut")}</span>
       <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 bg-[var(--chart-4)]" />{t("graph.legendIn")}</span>
       {graph.edges.some(edge => edge.dir === "lateral") && <span className="inline-flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4 border-t-2 border-dashed border-muted-foreground" />{t("graph.legendLateral")}</span>}
     </p>}
-    {data && graph?.edges.length === 0 && <p className="pointer-events-none absolute bottom-8 left-3 text-xs text-muted-foreground">{t("graph.noLinks")}</p>}
+    {data && graph?.edges.length === 0 && <p className="pointer-events-none absolute bottom-8 left-3 text-xs text-muted-foreground">{t(global ? data.nodes.length ? "graph.noGlobalLinks" : "common.noEntries" : "graph.noLinks")}</p>}
     <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-muted-foreground max-md:hidden">{t("graph.hint")}</p>
   </section>;
 }

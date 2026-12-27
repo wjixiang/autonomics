@@ -48,6 +48,7 @@ import { BrowserPane, BrowserTabIcon, clearBrowserMarkup, clearBrowserTabFavicon
 import { registerBibRecordOpener } from "@/features/bibliography/bib-record-opener";
 import {
   HomeView,
+  WikiGlobalGraph,
   WikiEntrySurface,
   WikiSidebarView,
   createWikiEntry,
@@ -326,6 +327,7 @@ function stateOf(editor: EditorContext["editor"]): WikiEntryEditorState {
 
 function WikiWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "wiki"]);
+  const openGraph = () => openEditor({ kind: "wiki-graph" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
 
@@ -351,7 +353,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
         <BookOpen className="size-4 text-muted-foreground" />
         <span className="text-xs font-medium">{t("workbench:views.wiki")}</span>
         <span className="flex-1" />
-        <Button size="sm" variant="ghost" onClick={() => openEditor({ kind: "wiki-graph" })}>
+        <Button size="sm" variant="ghost" onClick={openGraph}>
           <Network className="size-3.5" />
           {t("workbench:views.wikiGraph")}
         </Button>
@@ -360,7 +362,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
           {t("wiki:sidebar.newEntry")}
         </Button>
       </div>
-      <HomeView onOpen={(id, title) => openWikiEntryEditor(id, { title })} />
+      <HomeView onOpenGraph={openGraph} onOpen={(id, title) => openWikiEntryEditor(id, { title })} />
     </ContainerSidebarLayout>
   );
 }
@@ -674,7 +676,7 @@ export function registerWorkbenchEditorKinds(): void {
     title: () => i18n.t("workbench:views.wikiGraph"),
     name: () => i18n.t("workbench:editorKinds.wikiGraphName"),
     icon: () => Network,
-    body: WikiLocalGraph,
+    body: WikiGlobalGraph,
     mount: "keep-alive",
   });
   registerEditorKind({

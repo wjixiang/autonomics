@@ -339,6 +339,8 @@ export function TurnImageLightbox({
 
   if (!current) return null;
 
+  // Do not copy inline image data or signed URLs into the tray metadata.
+  const source = current.path || (current.key.startsWith("media:") ? current.key : imageDisplayTitle(current));
   const activeBytes = loaded?.key === current.key ? loaded.bytes : undefined;
   const activeMime = loaded?.key === current.key ? loaded.contentType : current.mimeType;
   const fallbackSrc = !isGatewayPath ? current.src : activeBytes ? undefined : toRenderableUrl(current.src);
@@ -402,6 +404,7 @@ export function TurnImageLightbox({
       title={imageDisplayTitle(current)}
       alt={imageDisplayTitle(current)}
       description={description}
+      contextSource={{ source, location: { uri: source, origin: current.origin, messageId: current.sourceMessageId } }}
       bytes={activeBytes}
       contentType={activeMime}
       src={fallbackSrc}
