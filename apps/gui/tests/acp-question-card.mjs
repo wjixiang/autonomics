@@ -314,6 +314,40 @@ try {
     },
   });
 
+  // A supplemental note belongs to the choice question and survives selection changes.
+  const title = '选择验证方式';
+  sessionDetail.pending_permissions = [{
+    ...multiQuestionPermission,
+    title,
+    question: {
+      fields: [
+        {
+          key: 'method', label: title, kind: 'string', required: false,
+          choices: [
+            { value: 'local', label: '本地验证' },
+            { value: 'none', label: 'None of the above', description: 'Provide a different answer in the note field.' },
+          ],
+        },
+        { key: 'note', label: 'Additional answer or note', kind: 'string', choices: [], required: false },
+      ],
+    },
+  }];
+  await page.reload();
+  await card.waitFor({ state: 'visible' });
+  assert.equal(await card.locator('legend').count(), 1);
+  const none = card.getByRole('radio', { name: /以上都不是/ });
+  await card.getByText('请在下方备注框中填写其他回答。', { exact: true }).waitFor();
+  await card.getByRole('radio', { name: '本地验证' }).check();
+  await card.getByRole('textbox', { name: 'Additional answer or note' }).fill('仅检查格式');
+  assert.equal(await card.getByRole('radio', { name: '本地验证' }).isChecked(), true);
+  await none.check();
+  if (screenshotDir) {
+    await card.screenshot({ path: path.join(screenshotDir, 'ask-card-note.png') });
+  }
+  await card.getByRole('button', { name: '提交回答' }).click();
+  await card.waitFor({ state: 'detached' });
+  assert.deepEqual(submitted, { outcome: 'answered', content: { method: 'none', note: '仅检查格式' } });
+
   assert.equal(errors.length, 0, `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-question-card.mjs');
 } finally {

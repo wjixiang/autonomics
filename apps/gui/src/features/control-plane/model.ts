@@ -17,7 +17,7 @@ type GoalRecord = {
 };
 export type Goal = {
   id: string;
-  original: { objective: string; constraints: string[]; criteria: Pick<Criterion, "id" | "description">[] };
+  original: { project_id?: string | null; objective: string; constraints: string[]; criteria: Pick<Criterion, "id" | "description">[] };
   version: number;
   updated_at: number;
   status: "active" | "paused" | "closed";
@@ -35,11 +35,13 @@ export type Run = {
   finished_at: number | null;
   cancel_requested_at: number | null;
   harness_id: string | null;
+  claimed_session_id?: string;
   binding: { session_id: string; turn_id: string } | null;
   model: string | null;
   result: { assistant_text: string; error: string | null; touched_paths: string[]; stop_reason: string | null } | null;
   reconciliation: string | null;
   checkpoint: Checkpoint | null;
+  goal_context?: { objective: string; version: number; criteria: Criterion[]; constraints: string[] };
   context: Checkpoint | null;
   review: { decision: string; reviewer: string; at: number; note: string; evidence: string | null; evidence_sha256: string | null } | null;
 };
@@ -47,7 +49,7 @@ export type Task = {
   id: string;
   version: number;
   updated_at: number;
-  input: { objective: string; goal_id: string | null; workspace_id: string; harness_id: string; allowed_harness_ids: string[]; scheduled_at: number | null };
+  input: { objective: string; goal_id: string | null; workspace_id: string; harness_id: string; allowed_harness_ids: string[]; await_claim?: boolean; scheduled_at: number | null };
   status: string;
   goal_constraints: string[];
   current: Run;
@@ -72,9 +74,9 @@ export type Data = {
 export type Action =
   | { kind: "newGoal" }
   | { kind: "newTask"; goal?: Goal }
-  | { kind: "pause" | "resume" | "close"; goal: Goal }
+  | { kind: "pause" | "resume" | "close" | "deleteGoal"; goal: Goal }
   | { kind: "revise" | "verify"; goal: Goal; criterion: Criterion }
-  | { kind: "cancelRun" | "retry" | "confirm" | "reconcile" | "accept" | "return" | "checkpoint" | "continue"; task: Task };
+  | { kind: "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "accept" | "return" | "checkpoint" | "continue"; task: Task };
 export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
 export const runPath = (task: Task) => `/tasks/${task.id}/runs/${task.current.id}`;
@@ -85,12 +87,17 @@ export const workspaceName = (data: Data, task: Task) => data.workspaces.find(w 
 export const progress = (goal: Goal) => goal.criteria.filter(c => c.accepted_at_version != null).length;
 export type Write = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
+export function unresolved(task: Task) {
+  return task.status === "executing" || task.status === "needs_reconciliation";
+}
+
 export function goalControls(goal: Goal, linked: Task[]) {
   return {
     active: goal.status === "active",
+    canDelete: !linked.some(unresolved),
     editable: goal.status !== "closed",
     canClose: progress(goal) === goal.criteria.length &&
-      !linked.some(task => ["scheduled", "needs_confirmation", "executing", "needs_reconciliation"].includes(task.status)),
+      !linked.some(task => ["awaiting_claim", "scheduled", "needs_confirmation", "executing", "needs_reconciliation"].includes(task.status)),
   };
 }
 
@@ -106,8 +113,11 @@ export function taskControls(task: Task, goal?: Goal) {
   if (canRetry) commands.push({ kind: "retry", disabled: !active });
   if (canContinue && task.current.checkpoint) commands.push({ kind: "continue", disabled: !active });
   if (task.status !== "accepted") commands.push({ kind: "checkpoint", variant: "outline" });
-  if (["scheduled", "needs_confirmation", "executing"].includes(task.status)) {
+  if (["awaiting_claim", "scheduled", "needs_confirmation", "executing"].includes(task.status)) {
     commands.push({ kind: "cancelRun", variant: "destructive", disabled: !!task.current.cancel_requested_at });
   }
-  return { active, canContinue, commands };
+  const referenced = goal?.history.some(record => record.action.task_id === task.id);
+  const deleteBlock = referenced ? "deleteReferenced" : unresolved(task) ? "deleteRunning" : undefined;
+  commands.push({ kind: "deleteTask", variant: "destructive", disabled: !!deleteBlock });
+  return { active, canContinue, commands, deleteBlock };
 }

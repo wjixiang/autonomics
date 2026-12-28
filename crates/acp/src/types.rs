@@ -109,8 +109,32 @@ where
     deserialize_optional_permission_mode(deserializer).map(Some)
 }
 
+/// Durable assignment. A goal-only session may plan work without owning a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionWorkContext {
+    pub project_id: String,
+    pub goal_id: uuid::Uuid,
+    pub task_id: Option<uuid::Uuid>,
+    pub run_id: Option<uuid::Uuid>,
+}
+
+/// Resolve the latest project context at prompt time, without coupling ACP to gateway storage.
+#[async_trait::async_trait]
+pub trait WorkContextProvider: Send + Sync {
+    async fn prompt_context(
+        &self,
+        session: &str,
+        workspace: &str,
+        work: &SessionWorkContext,
+    ) -> Option<String>;
+}
+
 /// The persisted scope of a session eligible for the built-in MCP relay.
 pub struct ResearchMcpSession {
+    pub work_context: Option<SessionWorkContext>,
+    pub harness_id: String,
+    pub created_by_agent: Option<String>,
     pub access: McpAccessMode,
     pub citation_verification: bool,
     pub workspace_id: Option<String>,
@@ -922,6 +946,8 @@ pub struct SessionActivitySummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SessionSummary {
+    #[serde(default)]
+    pub work_context: Option<SessionWorkContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub research_task: Option<ResearchTask>,
     pub id: String,

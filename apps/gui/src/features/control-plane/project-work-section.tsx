@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, Link2, ListChecks, Plus, Target } from "lucide-react";
+import { ChevronRight, ListChecks, Plus, Target } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "@/app/workbench/project-index";
 import { openEditor, patchEditorState } from "@/app/workbench/workbench-store";
@@ -8,15 +8,13 @@ import { GoalMenu, TaskMenu } from "./work-menu";
 import { SplitSectionPane } from "@/components/ui/split-sections";
 import { Status } from "./details";
 import { progress, type Goal, type Task } from "./model";
-import { projectWork } from "./project-work";
 import type { WorkRequest } from "./task-center";
 import { useWorkSnapshot } from "./work-snapshot";
 
 const action = "flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground";
 
-export function ProjectWorkSection({ project, section, height, collapsed, onToggle, stacked, onSelect }: {
+export function ProjectWorkSection({ project, height, collapsed, onToggle, stacked, onSelect }: {
   project: Project;
-  section: WorkRequest["section"];
   height?: number;
   collapsed: boolean;
   onToggle: () => void;
@@ -24,8 +22,7 @@ export function ProjectWorkSection({ project, section, height, collapsed, onTogg
   onSelect?: () => void;
 }) {
   const { t } = useTranslation("work");
-  const goals = section === "goals";
-  const linked = !!(goals ? project.goalIds : project.taskIds)?.length;
+  const section = "goals";
   const storageKey = "autonomics.workbench.collapsedGoals.v1." + project.id;
   const [folded, setFolded] = useState<Set<string>>(() => {
     try {
@@ -47,21 +44,18 @@ export function ProjectWorkSection({ project, section, height, collapsed, onTogg
       // Collapsing still works when storage is unavailable.
     }
   }
-  const { snapshot, loadError } = useWorkSnapshot(linked);
-  const data = projectWork(project, snapshot);
-  const create = t(goals ? "newGoal" : "newTask");
+  const { snapshot, loadError } = useWorkSnapshot(project.id, true);
+  const data = snapshot ?? { goals: [], tasks: [] };
+  const create = t("newGoal");
   const children = new Map<string, Task[]>();
-  const standalone: Task[] = [];
   for (const task of data.tasks) {
     const parent = task.input.goal_id;
-    if (!parent) standalone.push(task);
-    else {
-      const list = children.get(parent) ?? [];
-      list.push(task);
-      children.set(parent, list);
-    }
+    if (!parent) continue;
+    const list = children.get(parent) ?? [];
+    list.push(task);
+    children.set(parent, list);
   }
-  const count = goals ? data.goals.length : standalone.length;
+  const count = data.goals.length;
 
   function taskRow(task: Task, goal?: Goal) {
     return <ContextMenu key={task.id}>
@@ -74,7 +68,7 @@ export function ProjectWorkSection({ project, section, height, collapsed, onTogg
         </span>
       </button>} />
       <ContextMenuContent>
-        <TaskMenu task={task} goal={goal} show={show} projectId={project.id} onSelect={onSelect} />
+        <TaskMenu task={task} goal={goal} show={show} onSelect={onSelect} />
       </ContextMenuContent>
     </ContextMenu>;
   }
@@ -88,17 +82,15 @@ export function ProjectWorkSection({ project, section, height, collapsed, onTogg
   return <SplitSectionPane id={section} label={t(section)} count={count} height={height}
     collapsed={collapsed} onToggle={onToggle} stacked={stacked}
     actions={<>
-      <button className={action} title={t("manageLinks")} aria-label={t("manageLinks")}
-        onClick={() => show({ section, action: "link" })}><Link2 className="size-3.5" /></button>
-      <button className={action} title={create} aria-label={create}
+      <button disabled={!project.workspaceId} className={action} title={create} aria-label={create}
         onClick={() => show({ section, action: "create" })}><Plus className="size-3.5" /></button>
     </>}>
-    {linked && loadError && <p className="px-2 py-1 text-xs text-destructive" title={loadError}>{t("retryLoad")}</p>}
-    {linked && !snapshot
+    {loadError && <p className="px-2 py-1 text-xs text-destructive" title={loadError}>{t("retryLoad")}</p>}
+    {!snapshot
       ? !loadError && <p className="px-2 py-1 text-xs text-muted-foreground">{t("loading")}</p>
-      : !count && <button className="w-full rounded-md px-2 py-2 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
-          onClick={() => show({ section, action: "create" })}>{goals ? t("empty.goals") : t("emptyStandalone")}</button>}
-    {goals ? data.goals.map(goal => {
+      : !count && <button disabled={!project.workspaceId} className="w-full rounded-md px-2 py-2 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+          onClick={() => show({ section, action: "create" })}>{project.workspaceId ? t("empty.goals") : t("bindFirst")}</button>}
+    {data.goals.map(goal => {
       const tasks = children.get(goal.id) ?? [];
       const open = !folded.has(goal.id);
       const title = goal.original.objective;
@@ -132,13 +124,13 @@ export function ProjectWorkSection({ project, section, height, collapsed, onTogg
             </button>}
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <GoalMenu goal={goal} tasks={tasks} create={create} show={show} projectId={project.id} />
+            <GoalMenu goal={goal} tasks={tasks} create={create} show={show} />
           </ContextMenuContent>
         </ContextMenu>
         {open && !!tasks.length && <div role="group" aria-label={title} className="ml-2.5 border-l pl-2">
           {tasks.map(task => taskRow(task, goal))}
         </div>}
       </div>;
-    }) : standalone.map(task => taskRow(task))}
+    })}
   </SplitSectionPane>;
 }

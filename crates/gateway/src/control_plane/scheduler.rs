@@ -55,7 +55,7 @@ impl ControlPlane {
                 .await
             {
                 Ok(task) => self.spawn(&task),
-                Err(Error::Conflict(_)) => {}
+                Err(Error::Conflict(_) | Error::Missing) => {}
                 Err(error) => return Err(error),
             }
         }

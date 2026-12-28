@@ -57,6 +57,11 @@ try {
   });
   await page.goto(origin);
   assert.equal(await page.getByRole("tab", { name: /archived|retired/ }).count(), 0);
+  const launcher = page.getByRole("dialog", { name: "New ACP session" });
+  await page.getByRole("button", { name: "ACP Session", exact: true }).click();
+  await launcher.waitFor();
+  await page.keyboard.press("Escape");
+  await launcher.waitFor({ state: "hidden" });
   const navigation = page.getByRole("navigation", { name: "Workbench activity bar" });
   await navigation.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.locator("[data-settings-shell]");
@@ -69,7 +74,6 @@ try {
   const palette = page.getByRole("dialog");
   await palette.locator("input").fill("New ACP session");
   await palette.getByText("New ACP session", { exact: true }).click();
-  const launcher = page.getByRole("dialog", { name: "New ACP session" });
   await launcher.getByText("External fixture", { exact: true }).first().waitFor();
   assert.equal(calls.some(([, path]) => path.startsWith("/model-config")), false);
   assert.equal(calls.some(([method, path]) => method === "POST" && path.startsWith("/agents")), false);

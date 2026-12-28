@@ -62,6 +62,9 @@
     "required": "Required",
     "otherLabel": "Other",
     "otherPlaceholder": "Type a custom answer…",
+    "noneOfTheAbove": "None of the above",
+    "noneOfTheAboveHint": "Provide a different answer in the note field.",
+    "notePlaceholder": "Additional answer or note (optional)",
     "inputPlaceholder": "Type your answer…",
     "clearSelection": "Clear",
     "reply": "Reply",
@@ -564,7 +567,7 @@
     "fileSyncHint": "Sync MCP bridge entries managed by Autonomics ARE to the configuration files of CLI-only harnesses.",
     "discoveredTitle": "Discovered in harness configs",
     "import": "Import",
-    "builtinPolicyTitle": "Built-in Knowledge MCP access",
+    "builtinPolicyTitle": "Built-in MCP access",
     "builtinPolicyHint": "Sets default access for direct /mcp clients and new ACP sessions. An explicitly selected session access level takes precedence. The Wiki and Bibliography write switches apply globally.",
     "builtinAccessMode": "Default MCP access",
     "builtinPolicySaved": "Knowledge MCP policy updated.",
@@ -583,17 +586,17 @@
     "dualIntegrationHint": "Dual integration: MCP (/mcp) and Daemon-API system skills work independently or together. When auto-attaching local MCP is turned off, agents can still use installed Autonomics skills to call the daemon HTTP API (/api/v1/bib and /api/v1/wiki) directly."
   },
   "mcpAccess": {
-    "label": "Knowledge MCP access",
+    "label": "Built-in MCP access",
     "harnessHint": "Access tier used when switching a session to this harness and as a ceiling for agent spawning.",
     "inherit": "Use default",
     "read_only": "Read-only",
-    "curate": "Curate (reversible writes)",
-    "full": "Full (includes permanent cleanup)",
+    "curate": "Curate",
+    "full": "Full (task dispatch and permanent cleanup)",
     "hint": {
       "inherit": "Use the access tier in MCP Settings.",
-      "read_only": "Read-only Wiki & Bibliography queries plus append-only artifact registration.",
-      "curate": "Adds versioned Wiki editing, canvas & attachment tools, literature search/import, collections, notes, and reversible soft-delete. Blocks permanent purge/erase.",
-      "full": "Unlocks all curation tools plus irreversible cleanup (wiki_purge, wiki_detach, bib_empty_trash, collection erase)."
+      "read_only": "Read Wiki, Bibliography and current project goals and tasks. Register artifacts.",
+      "curate": "Project sessions can create goals. Task workers can save their own checkpoints. Includes Wiki editing, library imports, curation and soft deletion.",
+      "full": "Project sessions can also start or schedule tasks, which may consume model credits. Allows permanent knowledge cleanup."
     }
   },
   "skills": {

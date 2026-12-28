@@ -32,6 +32,48 @@ struct Project {
 }
 
 impl ProjectCatalog {
+    pub(super) fn owner(&self, workspace: &str) -> Option<(&str, &str)> {
+        self.projects
+            .iter()
+            .find(|p| !p.archived && p.workspace_id.as_deref() == Some(workspace))
+            .map(|p| (p.id.as_str(), p.name.as_str()))
+    }
+
+    pub(super) fn workspace(&self, id: &str) -> Result<&str> {
+        let project = self
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(Error::Invalid("unknown project"))?;
+        if project.archived {
+            return Err(Error::Conflict("project is archived"));
+        }
+        project
+            .workspace_id
+            .as_deref()
+            .ok_or(Error::Conflict("bind the project workspace first"))
+    }
+
+    pub(super) fn removes_project(&self, current: &Self) -> bool {
+        current.projects.iter().any(|p| !self.contains(&p.id))
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.projects.iter().any(|p| p.id == id)
+    }
+
+    pub(super) fn legacy_owner(&self, goal: &str) -> Option<(&str, &str)> {
+        let mut owners = self
+            .projects
+            .iter()
+            .filter(|p| p.goal_ids.iter().any(|g| g == goal));
+        let owner = owners.next()?;
+        if owners.next().is_some() {
+            return None;
+        }
+        Some((&owner.id, owner.workspace_id.as_deref()?))
+    }
+
     // Read old snapshots without picking a winner for a shared workspace.
     pub(super) fn from_snapshot(raw: &str) -> Result<Self> {
         let mut data: serde_json::Value = serde_json::from_str(raw)?;

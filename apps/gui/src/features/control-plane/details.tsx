@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, CalendarClock, CheckCircle2, ChevronRight, Circle, Folder, History, Mail, MailOpen, Pause, Pencil, Play, Plus, Target } from "lucide-react";
+import { ArrowUpRight, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, Circle, Folder, History, Mail, MailOpen, Pause, Pencil, Play, Plus, Target, Trash2 } from "lucide-react";
+import { WorkReport } from "./work-report";
 import { Button } from "@/components/ui/button";
 import { AcpPermissionGate, AcpQuestionCard, ensureAcpLoaded, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
 import { goalControls, taskControls, date, fields, harnessName, progress, workspaceName, type Checkpoint, type Data, type Goal, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
@@ -16,7 +17,7 @@ export function GoalDetail({ goal, data, navigate, open }: DetailProps & { goal:
   const { t } = useTranslation("work");
   const linked = data.tasks.filter(a => a.input.goal_id === goal.id);
   const count = progress(goal);
-  const { active, editable, canClose } = goalControls(goal, linked);
+  const { active, editable, canClose, canDelete } = goalControls(goal, linked);
   return <article>
     <div className="work-actions">
       <Status value={goal.status} />
@@ -25,8 +26,10 @@ export function GoalDetail({ goal, data, navigate, open }: DetailProps & { goal:
         {active ? <Pause /> : <Play />}{t(active ? "pause" : "resume")}
       </Button>}
       {active && <Button size="sm" disabled={!canClose} title={canClose ? undefined : t("closeHint")} onClick={() => open({ kind: "close", goal })}><CheckCircle2 />{t("close")}</Button>}
+      <Button size="sm" variant="destructive" disabled={!canDelete} onClick={() => open({ kind: "deleteGoal", goal })}><Trash2 />{t("deleteGoal")}</Button>
     </div>
     <h1>{goal.original.objective}</h1>
+    {!canDelete && <p className="work-note">{t("deleteRunning")}</p>}
     {!!goal.original.constraints.length && <section>
       <h2>{t("constraints")}</h2>
       <ul className="list-disc space-y-1 pl-5">{goal.original.constraints.map((line, i) => <li key={i}>{line}</li>)}</ul>
@@ -52,7 +55,7 @@ export function GoalDetail({ goal, data, navigate, open }: DetailProps & { goal:
     </section>
     <section>
       <h2>{t("linked")}<small>{linked.length}</small>
-        {active && <Button className="ml-auto" size="sm" variant="outline" onClick={() => open({ kind: "newTask", goal })}><Plus />{t("newTask")}</Button>}
+        {active && goal.original.project_id && <Button className="ml-auto" size="sm" variant="outline" onClick={() => open({ kind: "newTask", goal })}><Plus />{t("newTask")}</Button>}
       </h2>
       {!linked.length && <p className="work-note">{t(active ? "linkHint" : "noLinked")}</p>}
       {linked.map(task => <button key={task.id} className="work-row" onClick={() => navigate("tasks", task.id)}>
@@ -111,16 +114,27 @@ function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
     <small className="block">{date(run.created_at)}{run.finished_at && " → " + date(run.finished_at)}</small>
     {result?.error && <p className="text-destructive">{result.error}</p>}
     {result?.stop_reason && !["end_turn", "cancelled"].includes(result.stop_reason) && <p>{result.stop_reason}</p>}
-    {result?.assistant_text && <div className="work-output">{result.assistant_text}</div>}
+    {result?.assistant_text && <WorkReport key={run.id} text={result.assistant_text} />}
     {run.status === "succeeded" && !review && !result?.assistant_text && <p className="work-note">{t("missingEvidence")}</p>}
     {!!result?.touched_paths.length && <details><summary>{t("paths")}</summary><div className="work-output">{result.touched_paths.join("\n")}</div></details>}
     {run.reconciliation && <p>{run.reconciliation}</p>}
     {review && <div className="work-panel">
       <p><b>{t(review.decision === "accept" ? "accepted" : "returned")}</b> · {review.reviewer} <small>{date(review.at)}</small></p>
       <p>{review.note}</p>
-      {review.evidence && <details><summary>{t("evidence")}</summary><div className="work-output">{review.evidence}</div>
-        <small className="block font-mono">SHA-256 {review.evidence_sha256}</small></details>}
+      {review.evidence && <><WorkReport text={review.evidence} evidence initialOpen={false} />
+        <small className="block font-mono">SHA-256 {review.evidence_sha256}</small></>}
     </div>}
+    {run.goal_context && <details>
+      <summary>{t("dispatchedGoal")} · v{run.goal_context.version}</summary>
+      <p className="font-medium">{run.goal_context.objective}</p>
+      <p>{t("criteria")}</p>
+      <ul className="list-disc pl-5">{run.goal_context.criteria.map(c =>
+        <li key={c.id}>{c.description} <small>v{c.revision}</small></li>)}</ul>
+      {!!run.goal_context.constraints.length && <>
+        <p>{t("constraints")}</p>
+        <ul className="list-disc pl-5">{run.goal_context.constraints.map((line, i) => <li key={i}>{line}</li>)}</ul>
+      </>}
+    </details>}
     {run.context && <details><summary>{t("shared")}</summary><CheckpointView value={run.context} /></details>}
     {run.checkpoint && <details open><summary>{t("saved")}</summary><CheckpointView value={run.checkpoint} /></details>}
     <small className="block font-mono">Run {run.id}</small>
@@ -152,18 +166,42 @@ function InboxControls({ item, write, writing }: { item: Item; write: Write; wri
   </div>;
 }
 
+function TaskObjective({ text }: { text: string }) {
+  const { t } = useTranslation("work");
+  const id = useId();
+  const body = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const node = body.current;
+    if (!node || expanded) return;
+    const observer = new ResizeObserver(() => setOverflows(node.scrollHeight > node.clientHeight + 1));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return <div className="work-objective">
+    <p ref={body} id={id} className={expanded ? undefined : "line-clamp-4"}>{text}</p>
+    {(expanded || overflows) && <button type="button" className="work-link mt-1.5 text-xs"
+      aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {t(expanded ? "collapseObjective" : "expandObjective")}
+      <ChevronDown size={14} className={expanded ? "rotate-180" : undefined} />
+    </button>}
+  </div>;
+}
+
 export function TaskDetail({ task, data, item, openItem, open, navigate, write, writing }: DetailProps & {
   task: Task; item?: Item; openItem: (item: Item) => void; write: Write; writing: boolean;
 }) {
   const { t } = useTranslation("work");
   const goal = data.goals.find(g => g.id === task.input.goal_id);
   const run = task.current;
-  const { active, canContinue, commands } = taskControls(task, goal);
+  const { active, canContinue, commands, deleteBlock } = taskControls(task, goal);
   return <article>
     <div className="work-actions"><Status value={task.status} />
       {goal && <button className="work-link min-w-0" onClick={() => navigate("goals", goal.id)}><Target size={14} /><span className="truncate">{goal.original.objective}</span></button>}
     </div>
-    <h1>{task.input.objective}</h1>
+    <TaskObjective key={task.id} text={task.input.objective} />
     <div className="work-actions text-muted-foreground"><Folder size={15} />{workspaceName(data, task)}
       {task.input.scheduled_at && <><CalendarClock size={15} />{date(task.input.scheduled_at)}</>}
     </div>
@@ -171,6 +209,7 @@ export function TaskDetail({ task, data, item, openItem, open, navigate, write, 
     {!item && data.inbox.filter(i => i.task_id === task.id && i.request).map(i =>
       <button key={i.request!.request_id} className="work-row" onClick={() => openItem(i)}><Status value={i.kind} />{i.request!.title}<ChevronRight size={14} /></button>)}
     {!active && task.status !== "accepted" && <p className="work-note">{t("inactiveGoal")}</p>}
+    {task.status === "awaiting_claim" && <p className="work-note">{t("awaitClaimHint")}</p>}
     {task.status === "needs_confirmation" && <p className="work-note">{t("missedHint")}</p>}
     {task.status === "needs_reconciliation" && <p className="work-note">{t("unknownHint")}</p>}
     {canContinue && !run.checkpoint && <p className="work-note">{t("checkpointHint")}</p>}
@@ -180,6 +219,7 @@ export function TaskDetail({ task, data, item, openItem, open, navigate, write, 
         {t(kind === "cancelRun" && disabled ? "cancelling" : kind)}
       </Button>)}
     </div>
+    {deleteBlock && <p className="work-note">{t(deleteBlock)}</p>}
     <section><h2>{t("attempt", { n: run.attempt })}</h2><RunView task={task} run={run} data={data} /></section>
     {!!task.history.length && <section><h2><History />{t("previous")}</h2>
       {[...task.history].reverse().map(r => <details key={r.id}><summary>{t("attempt", { n: r.attempt })} · {harnessName(data, r.harness_id ?? task.input.harness_id)} · {t("status." + r.status)}</summary>

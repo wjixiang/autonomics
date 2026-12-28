@@ -26,6 +26,7 @@ use super::mcp::{EffectiveMcpPolicy, MCP_MAX_BODY_HARD_LIMIT_BYTES, McpServer};
 /// `mcp_access` enforcement).
 pub struct BuiltinResearchMcp {
     pub mcp: McpServer,
+    pub(crate) tasks: std::sync::Weak<crate::control_plane::ControlPlane>,
     pub acp: Arc<AcpManager>,
     pub lsp: Arc<autonomics_lsp::LspService>,
 }
@@ -34,7 +35,7 @@ pub struct BuiltinResearchMcp {
 impl BuiltinMcp for BuiltinResearchMcp {
     async fn dispatch(&self, session_id: Option<&str>, request: &Value) -> Option<Value> {
         let cfg = self.mcp.config_snapshot();
-        let mut code_intel = None;
+        let mut scoped = Vec::new();
         let policy = match session_id {
             Some(sid) if sid.starts_with("probe:") => EffectiveMcpPolicy::from_config(&cfg),
             Some(sid) => {
@@ -54,14 +55,24 @@ impl BuiltinMcp for BuiltinResearchMcp {
                         && (matches!(method, Some("initialize" | "tools/list"))
                             || (method == Some("tools/call")
                                 && request["params"]["name"] == "code_intel"))
-                    {
-                        code_intel = super::workspace_lsp::code_intel_registration(
+                        && let Some(tool) = super::workspace_lsp::code_intel_registration(
                             &self.acp,
                             &self.lsp,
                             sid,
                             workspace_id,
                         )
-                        .await;
+                        .await
+                    {
+                        scoped.push((tool, super::mcp::CODE_INTEL_META));
+                    }
+                    if (matches!(method, Some("initialize" | "tools/list"))
+                        || (method == Some("tools/call")
+                            && request["params"]["name"]
+                                .as_str()
+                                .is_some_and(|n| n.starts_with("project_"))))
+                        && let Some(tasks) = self.tasks.upgrade()
+                    {
+                        scoped.extend(tasks.agent_tools(sid, scope).await);
                     }
                     policy
                 }
@@ -91,7 +102,7 @@ impl BuiltinMcp for BuiltinResearchMcp {
         };
         let response = self
             .mcp
-            .dispatch_session_rpc(request.clone(), policy, session_id, code_intel)
+            .dispatch_session_rpc(request.clone(), policy, session_id, scoped)
             .await;
         if let (Some(sid), Some(turn), Some(response)) = (session_id, wiki_turn, response.as_ref())
             && response["result"]["isError"] == false

@@ -66,7 +66,21 @@ async fn fixture(daemon: &TestGateway) -> Value {
         .create(&serde_json::from_value(json!({"name":"Tasks"})).unwrap())
         .await
         .unwrap();
-    json!({"objective":"prepare report","harness_id":harness.id,"workspace_id":workspace.id})
+    let http = Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let goal = Uuid::new_v4();
+    send(
+        http.put(format!("{base}/projects")).json(&json!({
+            "revision":0,"projects":[{"id":"p","name":"Project","workspaceId":workspace.id}]
+        })),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
+    send(http.put(format!("{base}/goals/{goal}")).json(&json!({
+        "project_id":"p","objective":"Research","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
+    })), &daemon.token, StatusCode::OK).await;
+    json!({"objective":"prepare report","harness_id":harness.id,"workspace_id":workspace.id,"goal_id":goal})
 }
 
 async fn wait(daemon: &TestGateway, url: &str, status: &str) -> Value {
@@ -309,11 +323,11 @@ async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
     };
     let close = || json!({"kind":"close"});
     let definition = json!({
-        "objective":"verify report", "constraints":["preserve configuration"],
+        "project_id":"p","objective":"verify report", "constraints":["preserve configuration"],
         "criteria":[{"id":criterion,"description":"report is reproducible"}]
     });
-    ok(http.put(&goal).json(&definition)).await;
     let mut input = fixture(&daemon).await;
+    ok(http.put(&goal).json(&definition)).await;
     let other = daemon
         .acp
         .create_harness(
@@ -388,6 +402,11 @@ async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
     conflict(command(3, accept(first_id))).await;
     let verified = ok(command(3, accept(second_id))).await;
     assert_eq!(verified["status"], "active");
+    conflict(
+        http.delete(&task)
+            .json(&json!({"version":accepted["version"]})),
+    )
+    .await;
     assert_eq!(
         verified["history"][2]["evidence_sha256"],
         accepted["current"]["review"]["evidence_sha256"]
@@ -440,7 +459,7 @@ async fn pause_during_harness_startup_blocks_dispatch_until_explicit_retry() {
     input["goal_id"] = json!(goal_id);
     send(http.put(&task).json(&input), token, StatusCode::NOT_FOUND).await;
     ok(http.put(&goal).json(&json!({
-        "objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
+        "project_id":"p","objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
     })))
     .await;
     let probe = daemon.acp.home_dir();
@@ -738,5 +757,583 @@ async fn permission_from_previous_attempt_cannot_authorize_retry() {
         StatusCode::NO_CONTENT
     );
     wait(&daemon, &task, "cancelled").await;
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn project_owns_goals_and_supplies_the_only_task_workspace() {
+    let daemon = start_test_gateway().await;
+    let mut input = fixture(&daemon).await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = Client::new();
+    let token = &daemon.token;
+    let ok = |request| send(request, token, StatusCode::OK);
+    let url = format!("{base}/tasks/{}", Uuid::new_v4());
+    let ws = input
+        .as_object_mut()
+        .unwrap()
+        .remove("workspace_id")
+        .unwrap();
+    let mut bad = input.clone();
+    bad["goal_id"] = Value::Null;
+    send(http.put(&url).json(&bad), token, StatusCode::BAD_REQUEST).await;
+    bad = input.clone();
+    bad["workspace_id"] = json!("foreign");
+    send(http.put(&url).json(&bad), token, StatusCode::CONFLICT).await;
+    for project in [Value::Null, json!("unknown")] {
+        send(http.put(format!("{base}/goals/{}",Uuid::new_v4())).json(&json!({
+            "project_id":project,"objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
+        })),token,StatusCode::BAD_REQUEST).await;
+    }
+    let task = ok(http.put(&url).json(&input)).await;
+    assert_eq!(task["input"]["workspace_id"], ws);
+    wait(&daemon, &url, "succeeded").await;
+    assert_eq!(
+        ok(http.put(&url).json(&input)).await["current"]["id"],
+        task["current"]["id"]
+    );
+    for path in ["goals", "tasks", "inbox"] {
+        assert_eq!(
+            ok(http.get(format!("{base}/{path}?project_id=p")))
+                .await
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            ok(http.get(format!("{base}/{path}?project_id=foreign"))).await,
+            json!([])
+        );
+    }
+    ok(http.put(format!("{base}/projects")).json(&json!({
+        "revision":1,"projects":[{"id":"p","name":"Project","workspaceId":ws,"archived":true}]
+    })))
+    .await;
+    send(
+        http.put(format!("{base}/tasks/{}", Uuid::new_v4()))
+            .json(&input),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    send(
+        http.put(format!("{base}/projects")).json(&json!({
+            "revision":2,"projects":[],"deleteArchivedIds":["p"]
+        })),
+        token,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    daemon.stop().await;
+}
+
+async fn project_rpc(daemon: &TestGateway, grant: &str, name: &str, args: Value) -> Value {
+    let (method, params) = if name == "tools/list" {
+        (name, json!({}))
+    } else {
+        ("tools/call", json!({"name":name,"arguments":args}))
+    };
+    let response: Value = Client::new()
+        .post(format!(
+            "http://{}/mcp-relay/builtin/autonomics-research/mcp",
+            daemon.addr
+        ))
+        .bearer_auth(grant)
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(response["error"].is_null(), "{response}");
+    response["result"].clone()
+}
+
+fn payload(result: Value) -> Value {
+    assert_eq!(result["isError"], false, "{result}");
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let probe = daemon.acp.home_dir();
+    let script = r#"
+        IFS= read -r init
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}}'
+        IFS= read -r open
+        echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"worker"}}'
+        IFS= read -r prompt
+        printf '%s' "$prompt" > "$PROBE/prompt.tmp"
+        mv "$PROBE/prompt.tmp" "$PROBE/prompt"
+        while ! test -f "$PROBE/finish"; do sleep 0.03; done
+        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"worker","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}'
+        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+        cat >/dev/null
+    "#;
+    let harness = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name":"project bridge","command":"sh","args":["-c",script],"env":{"PROBE":probe},
+                "attach_mcp":true,"mcp_access":"full"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session=daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":harness.id,"workspace_id":input["workspace_id"],"attach_mcp":true,"mcp_access":"read_only"
+    })).unwrap()).await.unwrap().summary.id;
+    let grant = daemon
+        .acp
+        .relay()
+        .grants
+        .grant(
+            &session,
+            std::collections::BTreeSet::from([acp::mcp::relay::RelayTarget::Builtin(
+                acp::mcp::relay::BUILTIN_RESEARCH.into(),
+            )]),
+        )
+        .await
+        .unwrap();
+    let call = |name, args| project_rpc(&daemon, &grant, name, args);
+    let list = call("tools/list", json!({})).await;
+    let has = |name: &str| {
+        list["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == name)
+    };
+    assert!(has("project_work") && !has("project_create_goal") && !has("project_create_task"));
+    let goal = Uuid::new_v4();
+    let definition = json!({"goal_id":goal,"objective":"Release report","criteria":["Show baseline"],"constraints":["Offline only"]});
+    assert_eq!(
+        call("project_create_goal", definition.clone()).await["isError"],
+        true
+    );
+    for access in [acp::McpAccessMode::Curate, acp::McpAccessMode::Full] {
+        daemon
+            .acp
+            .update_session(
+                &session,
+                acp::UpdateSessionRequest {
+                    mcp_access: Some(access),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let created = payload(call("project_create_goal", definition.clone()).await);
+        assert_eq!(created["project_id"], "p");
+        if access == acp::McpAccessMode::Curate {
+            assert_eq!(
+                call(
+                    "project_create_task",
+                    json!({"task_id":Uuid::new_v4(),"goal_id":goal,"objective":"blocked"})
+                )
+                .await["isError"],
+                true
+            );
+        }
+    }
+    let id = Uuid::new_v4();
+    let create = json!({"task_id":id,"goal_id":goal,"objective":"Check scores"});
+    let http = Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let other = daemon
+        .acp
+        .workspaces()
+        .create(&serde_json::from_value(json!({"name":"Other"})).unwrap())
+        .await
+        .unwrap();
+    send(http.put(format!("{base}/projects")).json(&json!({
+        "revision":1,"projects":[{"id":"p","name":"Project","workspaceId":input["workspace_id"]},
+            {"id":"q","name":"Other","workspaceId":other.id}]
+    })),&daemon.token,StatusCode::OK).await;
+    let foreign = Uuid::new_v4();
+    send(http.put(format!("{base}/goals/{foreign}")).json(&json!({
+        "project_id":"q","objective":"Foreign goal","criteria":[{"id":Uuid::new_v4(),"description":"foreign"}]
+    })), &daemon.token, StatusCode::OK).await;
+    let overview = payload(call("project_work", json!({})).await);
+    assert_eq!(overview["goals"].as_array().unwrap().len(), 2);
+    assert!(!overview.to_string().contains("Foreign goal"));
+    assert_eq!(
+        call("project_work", json!({"goal_id":foreign})).await["isError"],
+        true
+    );
+    let mut outside = create.clone();
+    outside["goal_id"] = json!(foreign);
+    assert_eq!(call("project_create_task", outside).await["isError"], true);
+    let mut spoof = create.clone();
+    spoof["workspace_id"] = json!("other");
+    assert_eq!(call("project_create_task", spoof).await["isError"], true);
+    let created = payload(call("project_create_task", create.clone()).await);
+    assert_eq!(
+        payload(call("project_create_task", create.clone()).await)["run_id"],
+        created["run_id"]
+    );
+    let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let task = wait(&daemon, &url, "running").await;
+    let run = &task["current"];
+    assert_eq!(run["goal_context"]["goal_id"], json!(goal));
+    let worker = run["binding"]["session_id"].as_str().unwrap();
+    let token = daemon.acp.relay().grants.token_of(worker).await.unwrap();
+    let report = |name, args| project_rpc(&daemon, &token, name, args);
+    let captured = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(probe.join("prompt")) {
+                break text;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for expected in [
+        "Check scores",
+        "Release report",
+        "Show baseline",
+        "Offline only",
+        &id.to_string(),
+        run["id"].as_str().unwrap(),
+    ] {
+        assert!(captured.contains(expected), "{captured}");
+    }
+    let own = payload(report("project_work", json!({})).await);
+    assert_eq!(own["task"]["task_id"], json!(id));
+    assert_eq!(report("project_create_task", create).await["isError"], true);
+    let progress = json!({"version":own["task"]["version"],"checkpoint":{"completed":["checked"]}});
+    assert_eq!(
+        call("project_checkpoint", progress.clone()).await["isError"],
+        true
+    );
+    payload(report("project_checkpoint", progress.clone()).await);
+    assert_eq!(
+        report("project_checkpoint", progress).await["isError"],
+        true
+    );
+    std::fs::write(probe.join("finish"), "").unwrap();
+    wait(&daemon, &url, "succeeded").await;
+    let result = payload(call("project_work", json!({"task_id":id})).await);
+    assert_eq!(result["result"]["assistant_text"], "done");
+    assert_eq!(result["task"]["status"], "needs_review");
+    assert_eq!(result["checkpoint"]["completed"], json!(["checked"]));
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
+    let daemon = start_test_gateway().await;
+    let mut input = fixture(&daemon).await;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let probe = daemon.acp.home_dir();
+    let script = r#"
+        read -r init
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+        read -r new
+        echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"existing"}}'
+        n=3
+        while IFS= read -r prompt; do
+            printf '%s\n' "$prompt" >> "$PROBE/turns"
+            if test "$n" = 4; then
+                while ! test -f "$PROBE/release"; do sleep 0.02; done
+            fi
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$n"
+            n=$((n+1))
+        done
+    "#;
+    let harness = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name":"existing","command":"sh","args":["-c",script],"env":{"PROBE":probe}
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    input["harness_id"] = json!(harness.id);
+    input["await_claim"] = json!(true);
+    let task_id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{task_id}");
+    let mut scheduled = input.clone();
+    scheduled["scheduled_at"] = json!(chrono::Utc::now().timestamp_millis() + 60_000);
+    send(
+        http.put(&url).json(&scheduled),
+        &daemon.token,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let task = send(http.put(&url).json(&input), &daemon.token, StatusCode::OK).await;
+    assert_eq!(task["status"], "awaiting_claim");
+    let create = |workspace: Value| {
+        daemon.acp.create_session(
+            serde_json::from_value(json!({
+                "harness_id":harness.id,"workspace_id":workspace,"auto_start":false
+            }))
+            .unwrap(),
+        )
+    };
+    let bind = |id: &str, goal: Value| {
+        http.put(format!("{base}/acp/sessions/{id}/work"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"goal_id":goal}))
+            .send()
+    };
+    let claim = |id: &str, version: Value| {
+        http.post(format!("{base}/acp/sessions/{id}/claim"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({
+                "task_id":task_id,"run_id":task["current"]["id"],"version":version
+            }))
+            .send()
+    };
+    let other = daemon
+        .acp
+        .workspaces()
+        .create(&serde_json::from_value(json!({"name":"Other"})).unwrap())
+        .await
+        .unwrap();
+    let outside = create(json!(other.id)).await.unwrap().summary.id;
+    assert_eq!(
+        bind(&outside, input["goal_id"].clone())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        claim(&outside, task["version"].clone())
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let a = create(input["workspace_id"].clone())
+        .await
+        .unwrap()
+        .summary
+        .id;
+    let b = create(input["workspace_id"].clone())
+        .await
+        .unwrap()
+        .summary
+        .id;
+    for id in [&a, &b] {
+        assert_eq!(
+            bind(id, input["goal_id"].clone()).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        let previous = daemon
+            .acp
+            .send_prompt_tracked(id, "previous message".into())
+            .await
+            .unwrap();
+        assert_eq!(previous.outcome.await.unwrap().stop_reason, "end_turn");
+    }
+    assert_eq!(
+        claim(&a, json!(0)).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let (one, two) = tokio::join!(
+        claim(&a, task["version"].clone()),
+        claim(&b, task["version"].clone())
+    );
+    let mut codes = [one.unwrap().status(), two.unwrap().status()];
+    codes.sort();
+    assert_eq!(codes, [StatusCode::OK, StatusCode::CONFLICT]);
+    let running = wait(&daemon, &url, "running").await;
+    let owner = running["current"]["binding"]["session_id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        bind(owner, Value::Null).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    send(
+        http.delete(&url)
+            .json(&json!({"version": running["version"]})),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    std::fs::write(probe.join("release"), b"").unwrap();
+    let result = wait(&daemon, &url, "succeeded").await;
+    let current = &result["current"];
+    let winner = current["binding"]["session_id"].as_str().unwrap();
+    assert_eq!(current["claimed_session_id"], winner);
+    let detail = daemon.acp.get_session(winner).await.unwrap();
+    assert!(detail.summary.live);
+    assert_eq!(detail.summary.work_context.unwrap().task_id, Some(task_id));
+    assert!(
+        detail
+            .events
+            .iter()
+            .any(|e| e.kind == "user_prompt" && e.payload.to_string().contains("previous message"))
+    );
+    let turns = std::fs::read_to_string(probe.join("turns")).unwrap();
+    assert_eq!(turns.lines().count(), 3);
+    assert!(turns.lines().all(|line| line.contains("Research")));
+    assert_eq!(
+        turns
+            .lines()
+            .filter(|line| line.contains(&task_id.to_string()))
+            .count(),
+        1
+    );
+    assert_eq!(
+        bind(winner, Value::Null).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        daemon
+            .acp
+            .get_session(winner)
+            .await
+            .unwrap()
+            .summary
+            .work_context
+            .is_none()
+    );
+    let other = if winner == a { b } else { a };
+    let daemon = daemon.restart_after(std::time::Duration::ZERO).await;
+    assert_eq!(
+        daemon
+            .acp
+            .get_session(&other)
+            .await
+            .unwrap()
+            .summary
+            .work_context
+            .unwrap()
+            .project_id,
+        "p"
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deletions_require_reviewed_versions_and_keep_chat_history() {
+    let daemon = start_test_gateway().await;
+    let mut input = fixture(&daemon).await;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let http = Client::new();
+    let token = &daemon.token;
+    let goal_id = input["goal_id"].as_str().unwrap().to_owned();
+    let goal_url = format!("{base}/goals/{goal_id}");
+    let goal = send(http.get(&goal_url), token, StatusCode::OK).await;
+    let task_url = format!("{base}/tasks/{}", Uuid::new_v4());
+    send(http.put(&task_url).json(&input), token, StatusCode::OK).await;
+    let task = wait(&daemon, &task_url, "succeeded").await;
+    let session = task["current"]["binding"]["session_id"].as_str().unwrap();
+    let delete = |url: &str, body: Value| http.delete(url).bearer_auth(token).json(&body).send();
+    assert_eq!(
+        delete(&task_url, json!({"version":0}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        delete(&task_url, json!({"version":task["version"]}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    send(http.get(&task_url), token, StatusCode::NOT_FOUND).await;
+    send(
+        http.put(&task_url).json(&input),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        send(http.get(format!("{base}/inbox")), token, StatusCode::OK).await,
+        json!([])
+    );
+    let detail = daemon.acp.get_session(session).await.unwrap();
+    let work = detail.summary.work_context.unwrap();
+    assert_eq!(work.goal_id.to_string(), goal_id);
+    assert!(work.task_id.is_none() && work.run_id.is_none());
+    assert!(!detail.events.is_empty());
+
+    let mut children = json!({});
+    for scheduled in [true, false] {
+        let id = Uuid::new_v4().to_string();
+        input["await_claim"] = json!(!scheduled);
+        input["scheduled_at"] = if scheduled {
+            json!(chrono::Utc::now().timestamp_millis() + 600_000)
+        } else {
+            Value::Null
+        };
+        let child = send(
+            http.put(format!("{base}/tasks/{id}")).json(&input),
+            token,
+            StatusCode::OK,
+        )
+        .await;
+        children[&id] = child["version"].clone();
+    }
+    assert_eq!(
+        delete(&goal_url, json!({"version":goal["version"]}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        delete(&goal_url, json!({"version":0,"tasks":children}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        send(http.get(format!("{base}/tasks")), token, StatusCode::OK)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        delete(
+            &goal_url,
+            json!({"version":goal["version"],"tasks":children})
+        )
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::NO_CONTENT
+    );
+    send(http.get(&goal_url), token, StatusCode::NOT_FOUND).await;
+    send(
+        http.put(&goal_url).json(&goal["original"]),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let daemon = daemon.restart_after(std::time::Duration::ZERO).await;
+    let detail = daemon.acp.get_session(session).await.unwrap();
+    assert!(detail.summary.work_context.is_none());
+    assert!(!detail.events.is_empty());
+    for path in ["goals", "tasks", "inbox"] {
+        let all = send(
+            http.get(format!("http://{}/api/v1/{path}", daemon.addr)),
+            &daemon.token,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(all, json!([]));
+    }
     daemon.stop().await;
 }

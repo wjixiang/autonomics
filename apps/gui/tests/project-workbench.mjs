@@ -40,6 +40,8 @@ try {
     session("one", "First run"), session("two", "Other run"),
     { ...session("loose", "Unbound run"), workspace_id: null },
   ];
+  let goal;
+  let waiting;
   const launches = [];
   const workspaces = [workspace];
   const deletions = [];
@@ -64,6 +66,21 @@ try {
       catalog = { revision: revision + 1, projects };
       return route.fulfill({ json: catalog });
     }
+    if (goal && path === "/goals") return route.fulfill({ json: [goal] });
+    if (waiting && path === "/tasks") return route.fulfill({ json: [waiting] });
+    if (path === "/acp/sessions/one/work") {
+      const { goal_id } = request.postDataJSON();
+      sessions[0].work_context = goal_id ? { goal_id, project_id: goal.original.project_id } : null;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/acp/sessions/one/claim") {
+      assert.deepEqual(request.postDataJSON(), { task_id: "waiting", run_id: "attempt", version: 2 });
+      assert.equal(sessions[0].work_context.goal_id, goal.id);
+      Object.assign(sessions[0].work_context, { task_id: "waiting", run_id: "attempt" });
+      waiting.status = "needs_review";
+      return route.fulfill({ json: waiting });
+    }
+    if (["/goals", "/tasks", "/inbox"].includes(path)) return route.fulfill({ json: [] });
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
@@ -299,6 +316,27 @@ try {
   await page.locator('[data-acp-session="one"]').waitFor();
   assert.equal(await button("Alpha").getAttribute("aria-current"), "true");
 
+  goal = { id: "goal", status: "active", criteria: [], original: {
+    project_id: catalog.projects.find(p => p.workspaceId === "ws").id, objective: "Assess sources",
+  } };
+  waiting = { id: "waiting", version: 2, status: "awaiting_claim", current: { id: "attempt" },
+    input: { goal_id: goal.id, harness_id: "fixture", workspace_id: "ws", objective: "Read abstract" } };
+  const inspector = page.locator("[data-acp-settings-sidebar]");
+  const toggleSettings = page.getByRole("button", { name: "Toggle session settings" });
+  if (!await inspector.isVisible()) await toggleSettings.click();
+  await inspector.locator('[data-acp-settings-tab="settings"]').click();
+  const goalSelect = inspector.getByRole("combobox", { name: "Goals", exact: true });
+  await goalSelect.selectOption("goal");
+  await inspector.getByLabel("Select a task to claim").selectOption("waiting");
+  await inspector.getByRole("button", { name: "Claim and run" }).click();
+  await inspector.getByRole("button", { name: "Keep goal only" }).click();
+  await inspector.getByRole("button", { name: "Keep goal only" }).waitFor({ state: "hidden" });
+  assert.equal(await goalSelect.inputValue(), "goal");
+  await goalSelect.selectOption("");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Goals"] option:checked')?.value === "");
+  assert.equal(sessions[0].work_context, null);
+  await toggleSettings.press("Enter");
+  goal = waiting = undefined;
   const projectSession = linkedSession("one");
   assert.equal(await links.locator("[data-acp-workspace-row]").count(), 0);
   await projectSession.getByText("External fixture", { exact: true }).waitFor();
@@ -382,7 +420,7 @@ try {
   await archivedToggle.waitFor({ state: "detached" });
 
   // VS Code-style collapsible & resizable split sections in ProjectSidebar.
-  for (const id of ["projects", "acp", "goals", "tasks", "open-tabs"]) {
+  for (const id of ["projects", "acp", "goals", "open-tabs"]) {
     const section = sidebar.locator(`[data-split-section="${id}"]`);
     const toggle = section.locator(`[data-split-measure="header:${id}"] button[aria-expanded]:not([aria-haspopup])`);
     const headerHeight = await section.locator(`[data-split-measure="header:${id}"]`).evaluate(el => el.getBoundingClientRect().height);
@@ -470,25 +508,30 @@ try {
   offline = true;
   await second.evaluate(async () => {
     const store = await import("/src/app/workbench/workbench-store.ts");
-    store.setProjectWorkLink("legacy", "taskIds", "pending", true);
+    store.saveProject("Renamed offline", "other", "multi");
   });
   await otherSidebar.getByText(/Project sync failed/).waitFor();
   await second.reload();
   await otherSidebar.getByText(/Project sync failed/).waitFor();
   // The other client changed the same project while this one was offline.
   catalog.revision++;
-  const changed = catalog.projects.find(p => p.id === "legacy");
+  const changed = catalog.projects.find(p => p.id === "multi");
   changed.taskIds = ["remote"];
-  changed.name = "Renamed remotely";
+  catalog.projects.find(p => p.id === "legacy").name = "Renamed remotely";
+
   offline = false;
   await second.evaluate(() => window.dispatchEvent(new Event("online")));
   await otherSidebar.getByText(/Project sync failed/).waitFor({ state: "hidden" });
-  assert.deepEqual(catalog.projects.find(p => p.id === "legacy").taskIds, ["remote", "pending"]);
+  assert.deepEqual(catalog.projects.find(p => p.id === "multi").taskIds, ["remote"]);
+  assert.equal(catalog.projects.find(p => p.id === "multi").name, "Renamed offline");
   await otherSidebar.getByRole("button", { name: "Archive project" }).click();
   await otherSidebar.locator("summary").click();
   second.once("dialog", prompt => prompt.accept());
   await otherSidebar.getByRole("button", { name: "Delete project" }).click();
-  await second.waitForFunction(() => !JSON.parse(localStorage.getItem("autonomics.projects.v1")).pendingBase);
+  await second.waitForFunction(() => {
+    const saved = JSON.parse(localStorage.getItem("autonomics.projects.v1"));
+    return !saved.pendingBase && !saved.projects.some(p => p.id === "multi");
+  });
   assert.equal(catalog.projects.some(p => p.id === "multi"), false);
   assert.deepEqual(deletions, []);
   await second.close();

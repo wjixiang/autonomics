@@ -36,6 +36,14 @@ async function submit() {
   await dialog.locator('[type="submit"]').click();
   await dialog.waitFor({ state: "hidden" });
 }
+async function openProject() {
+  const catalog = await api("/projects");
+  await page.evaluate(({ projects }) => localStorage.setItem("autonomics.projects.v1", JSON.stringify({
+    projects, active: "live", synced: true,
+  })), catalog);
+  await page.reload();
+  await click(page.locator("[data-project-sidebar]"), "Project goals and tasks");
+}
 async function execute() {
   const harness = await api("/acp/harnesses", {
     name: "Task center " + preset, preset, command: process.env.AUTONOMICS_LIVE_ACP_COMMAND || commands[preset],
@@ -46,6 +54,11 @@ async function execute() {
     name: "Review harness", preset: other, command: commands[other], args: [], attach_mcp: false,
   });
   const workspace = await api("/acp/workspaces", { name: "Live test", default_harness_id: harness.id });
+  const saved = await context.request.put("/api/v1/projects", { data: {
+    revision: 0, projects: [{ id: "live", name: "Research", workspaceId: workspace.id }],
+  } });
+  assert.ok(saved.ok());
+  await openProject();
   await click(center.locator("header"), "New goal");
   await fill("objective", "Verify the arithmetic control");
   await fill("criteria", "The final answer is " + expected);
@@ -54,7 +67,7 @@ async function execute() {
   await submit();
   await click(detail, "New task");
   await fill("objective", "Calculate 46 + 37. If a numeric adjustment is present in the task checkpoint, add that adjustment too. Reply only with the required prefix and the sum. Do not use any tools.");
-  await dialog.getByLabel(/^Workspace/).selectOption(workspace.id);
+  assert.equal(await dialog.getByLabel(/^Workspace/).inputValue(), workspace.id);
   await dialog.getByLabel(/^Harness/).selectOption(harness.id);
   if (handoff) {
     await dialog.locator("summary").click();
@@ -162,9 +175,9 @@ try {
   assert.equal(login.status(), 200);
   await context.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await click(page.getByRole("navigation"), "Task center");
+
   if (process.argv[2] === "execute") await execute();
-  else await review();
+  else { await openProject(); await review(); }
   assert.deepEqual(errors, []);
 } catch (error) {
   console.error(await page.getByRole("alert").allTextContents(), errors);

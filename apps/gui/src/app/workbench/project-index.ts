@@ -4,8 +4,8 @@ export type Project = {
   id: string;
   name: string;
   archived?: boolean;
+  /** Preserve legacy links during catalog sync. Ownership lives on the goal. */
   goalIds?: string[];
-  /** Only standalone tasks. Goal tasks follow their parent. */
   taskIds?: string[];
   workspaceId?: string;
   /** Legacy choices only. These do not grant access or reserve a workspace. */

@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { editorDrag, setEditorDrag, useEditorDrag } from "../editor-drag";
-import { BookOpen, Library, Settings } from "lucide-react";
+import { BookOpen, Library, Settings, Terminal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import i18n from "@/i18n";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -12,7 +12,7 @@ import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { Layout } from "react-resizable-panels";
 import { editorKind } from "../editor-registry";
-import { openPalette } from "../command-registry";
+import { openPalette, useAllCommands } from "../command-registry";
 import {
   clearEditorSelection, renderedTextOffset, setEditorSelection, setEditorSelectionPreserved,
 } from "@/features/context";
@@ -70,6 +70,7 @@ function EditorBody(props: { editor: EditorRef; active: boolean }) {
 }
 
 function EditorEmptyState() {
+  const newSession = useAllCommands().find(command => command.id === "acp.new");
   const { t } = useTranslation("workbench");
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
@@ -84,7 +85,7 @@ function EditorEmptyState() {
         </button>
         {t("editorArea.emptyPost")}
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap justify-center gap-2">
         <button
           type="button"
           className="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-accent"
@@ -98,6 +99,15 @@ function EditorEmptyState() {
           onClick={() => openEditor({ kind: "wiki" })}
         >
           <BookOpen className="size-3.5" />{t("editorArea.wiki")}
+        </button>
+        <button
+          type="button"
+          className="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-accent"
+          onClick={newSession?.run}
+          disabled={!newSession}
+          title={newSession?.title}
+        >
+          <Terminal className="size-3.5" />{t("editorKinds.acpSession")}
         </button>
         <button
           type="button"

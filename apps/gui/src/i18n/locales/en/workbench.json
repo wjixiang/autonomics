@@ -32,7 +32,8 @@
     "owner": "Used by {{name}}",
     "createWorkspace": "Create workspace",
     "delete": "Delete project",
-    "confirmDelete": "Delete project “{{name}}”? Its workspace, files, sessions, tasks and goals will be kept.",
+    "hasGoals": "Keep this project archived while it has goals. Restore it to view goals and tasks.",
+    "confirmDelete": "Delete project “{{name}}”? Its workspace, files and sessions will be kept.",
     "sessions": "ACP sessions"
   },
   "palette": {

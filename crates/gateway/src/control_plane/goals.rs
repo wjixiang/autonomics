@@ -5,6 +5,9 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GoalInput {
+    // None only for snapshots predating project ownership.
+    #[serde(default)]
+    pub(super) project_id: Option<String>,
     objective: String,
     #[serde(default)]
     pub(super) constraints: Vec<String>,
@@ -39,7 +42,7 @@ pub(crate) struct Goal {
     pub(super) id: Uuid,
     pub(super) original: GoalInput,
     status: GoalStatus,
-    version: u64,
+    pub(super) version: u64,
     criteria: Vec<Criterion>,
     history: Vec<GoalRecord>,
     created_at: i64,
@@ -83,6 +86,44 @@ pub(super) enum GoalAction {
 }
 
 impl Goal {
+    pub(super) fn references_task(&self, id: Uuid) -> bool {
+        self.history
+            .iter()
+            .any(|entry| matches!(entry.action, GoalAction::Accept{task_id,..} if task_id==id))
+    }
+
+    pub(super) fn agent_context(&self) -> serde_json::Value {
+        serde_json::json!({
+            "project_id": self.original.project_id, "goal_id": self.id, "version": self.version,
+            "objective": self.original.objective, "status": self.status,
+            "criteria": self.criteria, "constraints": self.original.constraints,
+        })
+    }
+
+    pub(super) fn from_agent(
+        project_id: String,
+        id: Uuid,
+        objective: String,
+        constraints: Vec<String>,
+        descriptions: Vec<String>,
+    ) -> GoalInput {
+        // Stable criterion IDs make a repeated goal creation idempotent.
+        let criteria = descriptions
+            .into_iter()
+            .enumerate()
+            .map(|(i, description)| CriterionInput {
+                id: Uuid::from_u128(id.as_u128() ^ (i as u128 + 1)),
+                description,
+            })
+            .collect();
+        GoalInput {
+            project_id: Some(project_id),
+            objective,
+            constraints,
+            criteria,
+        }
+    }
+
     pub(super) fn new(id: Uuid, original: GoalInput) -> Result<Self> {
         let mut ids = HashSet::new();
         if original.objective.trim().is_empty()

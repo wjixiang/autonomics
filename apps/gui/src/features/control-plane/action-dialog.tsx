@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { WorkReport } from "./work-report";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { newGatewayRequestId } from "@/gateway";
-import { setProjectWorkLink, useProjectIndex } from "@/app/workbench/workbench-store";
+import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { Target } from "lucide-react";
 import { GoalFields, type GoalDraft } from "./goal-fields";
 import { CheckpointView } from "./details";
@@ -31,6 +32,8 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
   const goal = "goal" in action ? action.goal : undefined;
   const task = "task" in action ? action.task : undefined;
   const criterion = "criterion" in action ? action.criterion : undefined;
+  const deleting = kind === "deleteTask" || kind === "deleteGoal";
+  const [children] = useState(() => kind === "deleteGoal" ? data.tasks.filter(child => child.input.goal_id === goal?.id) : []);
   const [id] = useState(newGatewayRequestId);
   const [draft, setDraft] = useState<GoalDraft>(() => ({
     objective: "", criteria: kind === "newGoal" ? [{ id: newGatewayRequestId(), description: "" }] : [],
@@ -38,14 +41,14 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
   const criteria = draft.criteria.map(row => ({ ...row, description: row.description.trim() })).filter(row => row.description);
   const incomplete = kind === "newGoal" && (!draft.objective.trim() || !criteria.length);
   const [error, setError] = useState("");
-  const [goalId, setGoalId] = useState(goal?.id ?? "");
+  const activeGoals = data.goals.filter(g => g.status === "active");
+  const [goalId, setGoalId] = useState(goal?.id ?? (activeGoals.length === 1 ? activeGoals[0].id : ""));
   const project = useProjectIndex().projects.find(p => p.id === projectId);
-  const [selectedWorkspace, setWorkspaceId] = useState(task?.input.workspace_id ?? "");
-  const workspaceId = kind === "newTask" && project ? project.workspaceId : selectedWorkspace;
+  const workspaceId = kind === "newTask" ? project?.workspaceId : task?.input.workspace_id;
   const [harnessId, setHarnessId] = useState("");
+  const [awaitClaim, setAwaitClaim] = useState(false);
   const [scheduled, setScheduled] = useState(false);
   const [source, setSource] = useState("");
-  const activeGoals = data.goals.filter(g => g.status === "active");
   const selectedGoal = activeGoals.find(g => g.id === goalId);
   const workspaces = data.workspaces.filter(w => !w.archived && (kind !== "newTask" || !project || w.id === project.workspaceId));
   const workspace = workspaces.find(w => w.id === workspaceId);
@@ -57,7 +60,9 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
   const evidence = sources.find(a => a.current.id === source);
   const goalCommand = goal && kind !== "newTask";
   const review = kind === "accept" || kind === "return";
-  const stale = goalCommand && data.goals.find(g => g.id === goal.id)?.version !== goal.version
+  const stale = kind === "deleteGoal" && (children.length !== data.tasks.filter(child => child.input.goal_id === goal?.id).length ||
+    children.some(child => !data.tasks.some(current => current.id === child.id && current.version === child.version)))
+    || kind === "newTask" && !!goal && !selectedGoal || goalCommand && data.goals.find(g => g.id === goal.id)?.version !== goal.version
     || task && data.tasks.find(a => a.id === task.id)?.version !== task.version;
   const title = kind === "newTask" && scheduled ? "schedule" : kind;
 
@@ -68,19 +73,27 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
     const text = (key: string) => String(form.get(key) ?? "").trim();
     setError("");
     try {
-      if (kind === "newGoal") {
-        await write("PUT", "/goals/" + id, { objective: text("objective"), constraints: lines(text("constraints")), criteria });
-        if (projectId) setProjectWorkLink(projectId, "goalIds", id, true);
+      if ((kind === "newGoal" || kind === "newTask") && (!project?.workspaceId || project.archived)) throw new Error(t("bindFirst"));
+      if (kind === "deleteGoal") {
+        await write("DELETE", "/goals/" + action.goal.id, {
+          version: action.goal.version, tasks: Object.fromEntries(children.map(child => [child.id, child.version])),
+        });
+        navigate("goals");
+      } else if (kind === "deleteTask") {
+        await write("DELETE", "/tasks/" + action.task.id, { version: action.task.version });
+        if (action.task.input.goal_id) navigate("goals", action.task.input.goal_id);
+        else navigate("tasks");
+      } else if (kind === "newGoal") {
+        await write("PUT", "/goals/" + id, { project_id: projectId, objective: text("objective"), constraints: lines(text("constraints")), criteria });
         navigate("goals", id);
       } else if (kind === "newTask") {
         const at = scheduled ? new Date(text("time")).getTime() : null;
         if (at !== null && (!Number.isFinite(at) || at <= Date.now())) throw new Error(t("future"));
-        if (!harness || !workspace || goalId && !selectedGoal) throw new Error(t("chooseValid"));
+        if (!harness || !workspace || !selectedGoal || selectedGoal.original.project_id !== projectId) throw new Error(t("chooseValid"));
         await write("PUT", "/tasks/" + id, {
-          objective: text("objective"), workspace_id: workspace.id, harness_id: harness.id, goal_id: goalId || null,
-          scheduled_at: at, allowed_harness_ids: form.getAll("allowed"),
+          objective: text("objective"), workspace_id: workspace.id, harness_id: harness.id, goal_id: goalId,
+          ...(awaitClaim && { await_claim: true }), scheduled_at: at, allowed_harness_ids: form.getAll("allowed"),
         });
-        if (projectId && !goalId) setProjectWorkLink(projectId, "taskIds", id, true);
         navigate("tasks", id);
       } else if (goal) {
         let command: object = { kind };
@@ -131,19 +144,22 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
       <form className="work-form" onSubmit={submit}>
         {task && <p className="work-subject">{task.input.objective}</p>}
         {goalCommand && <p className="work-subject">{criterion?.description ?? goal.original.objective}</p>}
+        {deleting && <>
+          <p>{t(kind === "deleteGoal" ? "deleteGoalHint" : "deleteTaskHint", { count: children.length })}</p>
+          {!!children.length && <ul className="max-h-48 list-disc overflow-auto pl-5">
+            {children.map(child => <li className="break-words" key={child.id}>{child.input.objective} · {t("status." + child.status)}</li>)}
+          </ul>}
+          <p className="work-note">{t("deleteKeep")}</p>
+        </>}
         {kind === "newGoal" && <GoalFields draft={draft} update={setDraft} />}
         {kind === "newTask" && <>
           <label>{t("taskObjective")}<Textarea autoFocus required name="objective" placeholder={t("taskExample")} /></label>
-          <label>{t("goal")}<select value={goalId} onChange={e => setGoalId(e.target.value)}>
-            <option value="">{t("standalone")}</option>
+          <label>{t("goal")}<select required disabled={!!goal} value={goalId} onChange={e => setGoalId(e.target.value)}>
+            {!selectedGoal && <option value="">{t("choose")}</option>}
             {activeGoals.map(g => <option key={g.id} value={g.id}>{g.original.objective}</option>)}
           </select></label>
           {!!selectedGoal?.original.constraints.length && <p className="work-note">{selectedGoal.original.constraints.join("\n")}</p>}
-          <label>{t("workspace")}<select value={workspaceId ?? ""} disabled={Boolean(project)} required onChange={e => {
-            setWorkspaceId(e.target.value);
-            const preferred = workspaces.find(w => w.id === e.target.value)?.default_harness_id;
-            if (!harnessId && harnesses.some(h => h.id === preferred)) setHarnessId(preferred!);
-          }}>
+          <label>{t("workspace")}<select value={workspaceId ?? ""} disabled>
             <option value="">{t("choose")}</option>
             {workspaces.map(w => <option value={w.id} key={w.id}>{w.name}</option>)}
           </select></label>
@@ -161,7 +177,8 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
             <p className="work-note">{t("alternateHint")}</p>
             {harnesses.filter(h => h.id !== harnessId).map(h => <label className="work-check" key={h.id}><input type="checkbox" name="allowed" value={h.id} />{h.name}</label>)}
           </details>}
-          <label className="work-check"><input type="checkbox" checked={scheduled} onChange={e => setScheduled(e.target.checked)} />{t("scheduleOnce")}</label>
+          <label className="work-check"><input type="checkbox" checked={awaitClaim} onChange={e => { setAwaitClaim(e.target.checked); setScheduled(false); }} />{t("awaitClaim")}</label>
+          <label className="work-check"><input type="checkbox" checked={scheduled} onChange={e => { setScheduled(e.target.checked); setAwaitClaim(false); }} />{t("scheduleOnce")}</label>
           {scheduled && <label>{t("localTime")} · {Intl.DateTimeFormat().resolvedOptions().timeZone}<Input name="time" type="datetime-local" required /></label>}
         </>}
         {kind === "revise" && <><label>{t("description")}<Textarea name="description" required defaultValue={criterion?.description} /></label><p className="work-note">{t("reviseHint")}</p></>}
@@ -171,10 +188,10 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
             {sources.map(a => <option key={a.id} value={a.current.id}>{a.input.objective} · #{a.current.attempt}</option>)}
           </select></label>
           {!sources.length && <p className="work-note">{t("needAccepted")}</p>}
-          {evidence && <div className="work-output">{evidence.current.review?.evidence}</div>}
+          {evidence?.current.review?.evidence && <WorkReport key={source} text={evidence.current.review.evidence} evidence />}
         </>}
         {kind === "accept" && <label>{t("evidence")}<Textarea required name="evidence" defaultValue={task?.current.result?.assistant_text} /></label>}
-        {(review || goalCommand) && <label>{t("reviewer")}<Input required name="reviewer" autoComplete="off" /></label>}
+        {(review || (goalCommand && !deleting)) && <label>{t("reviewer")}<Input required name="reviewer" autoComplete="off" /></label>}
         {(review || kind === "verify" || kind === "reconcile") && <label>{t(kind === "return" ? "feedback" : "note")}<Textarea required name="note" /></label>}
         {kind === "reconcile" && <label className="work-check"><input type="checkbox" name="stopped" required />{t("stopped")}</label>}
         {kind === "checkpoint" && <>
@@ -196,7 +213,7 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
         {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={writing} onClick={dismiss}>{t(kind === "newGoal" ? "cancelGoal" : "back")}</Button>
-          <Button type="submit" variant={kind === "cancelRun" ? "destructive" : "default"} disabled={incomplete || writing || !!stale || needsSetup || kind === "verify" && !evidence}>{t(writing ? "saving" : title)}</Button>
+          <Button type="submit" variant={deleting || kind === "cancelRun" ? "destructive" : "default"} disabled={incomplete || writing || !!stale || needsSetup || kind === "verify" && !evidence}>{t(writing ? "saving" : title)}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

@@ -234,17 +234,6 @@ export function useActiveProject() {
   return projects.find(project => project.id === active);
 }
 
-export function setProjectWorkLink(projectId: string, key: "goalIds" | "taskIds", id: string, linked: boolean) {
-  const project = index.projects.find(item => item.id === projectId);
-  const ids = project?.[key] ?? [];
-  if (!project || ids.includes(id) === linked) return;
-  const next = linked ? [...ids, id] : ids.filter(value => value !== id);
-  updateIndex({
-    ...index,
-    projects: index.projects.map(item => item === project ? { ...item, [key]: next } : item),
-  });
-}
-
 export function projectLayout(id: string) {
   return id === index.active ? state : parked.get(id);
 }

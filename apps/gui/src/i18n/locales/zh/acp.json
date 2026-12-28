@@ -62,6 +62,9 @@
     "required": "必答",
     "otherLabel": "其他",
     "otherPlaceholder": "输入自定义回答…",
+    "noneOfTheAbove": "以上都不是",
+    "noneOfTheAboveHint": "请在下方备注框中填写其他回答。",
+    "notePlaceholder": "补充回答或备注（可选）",
     "inputPlaceholder": "输入回答…",
     "clearSelection": "清除",
     "reply": "提交回答",
@@ -583,17 +586,17 @@
     "dualIntegrationHint": "双重集成：MCP（/mcp）与 Daemon-API 系统技能可独立或同时启用。关闭 Harness 的自动挂载本地 MCP 后，智能体仍可通过已安装的 Autonomics 系统技能直连 Daemon HTTP API（/api/v1/bib 与 /api/v1/wiki）。"
   },
   "mcpAccess": {
-    "label": "知识库 MCP 权限",
+    "label": "内置 MCP 权限",
     "harnessHint": "会话切换到此 Harness 时使用的档位，也是智能体派生的权限上限。",
     "inherit": "使用默认权限",
     "read_only": "只读 (Read-only)",
-    "curate": "整理写入 (Curate · 可逆)",
-    "full": "完全维护 (Full · 含永久清理)",
+    "curate": "整理写入 (Curate)",
+    "full": "完全维护 (Full · 含任务派发和永久清理)",
     "hint": {
       "inherit": "使用 MCP 设置中的权限档位。",
-      "read_only": "仅允许只读检索 Wiki 与文献库，以及追加登记 wiki_attach_artifact 产物。",
-      "curate": "开放版本化 Wiki 编辑、画布/附件维护、外部文献检索入库、集合/批注整理与软删除；禁止永久清理。",
-      "full": "在整理写入基础上，额外开放不可逆永久清理（wiki_purge、wiki_detach、bib_empty_trash、集合 erase）。"
+      "read_only": "可查询 Wiki、文献库和当前项目的目标与任务，也可追加登记产物。",
+      "curate": "允许项目会话创建目标，任务执行会话可保存自身检查点。可编辑 Wiki、导入和整理文献及软删除。",
+      "full": "项目会话还可立即或定时启动任务，可能消耗模型额度。允许永久清理知识库数据。"
     }
   },
   "skills": {

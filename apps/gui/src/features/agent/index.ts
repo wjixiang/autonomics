@@ -31,7 +31,7 @@ export {
 } from "./turn-media";
 export { TurnImageLightbox, TurnMediaStrip } from "./turn-media-strip";
 export { AgentVisualFrame, type ResolvedSessionVisual } from "./agent-visual-frame";
-export { AgentMediaContext, type AgentMediaContextValue } from "./agent-markdown";
+export { AgentMarkdownBody, renderAgentMarkdown, AgentMediaContext, type AgentMediaContextValue } from "./agent-markdown";
 export type { AgentFileLink, AgentLinkAction } from "./agent-link-card";
 export { ToolPayloadView } from "./agent-json";
 export { QueuedMessages } from "./queued-messages";

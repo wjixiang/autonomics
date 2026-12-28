@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS acp_sessions (
     last_error           TEXT,
     created_by_agent     TEXT,
     wiki_entry_id        TEXT,
+    work_context_json    TEXT,
     forked_from_session_id TEXT,
     forked_from_event_seq  INTEGER,
     fork_kind              TEXT,
@@ -291,6 +292,7 @@ const MIGRATION_ALTERS: &[&str] = &[
     "ALTER TABLE acp_sessions ADD COLUMN models_json TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN created_by_agent TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN wiki_entry_id TEXT",
+    "ALTER TABLE acp_sessions ADD COLUMN work_context_json TEXT",
     "ALTER TABLE acp_workspaces ADD COLUMN target_location_id TEXT",
     "ALTER TABLE acp_workspaces ADD COLUMN remote_root_path TEXT",
     "ALTER TABLE acp_sessions ADD COLUMN mcp_delivered_json TEXT",
@@ -330,6 +332,7 @@ pub struct StoredRewindCheckpoint {
 /// Stored row for `acp_sessions`.
 #[derive(Debug, Clone)]
 pub struct StoredSessionRow {
+    pub work_context: Option<crate::SessionWorkContext>,
     pub id: String,
     pub citation_verification: bool,
     pub harness_id: String,
@@ -885,7 +888,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation
+                        fork_kind, fork_context_pending, handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation, work_context_json
                  FROM acp_sessions
                  WHERE ?1 OR archived = 0
                  ORDER BY updated_at DESC, created_at DESC",
@@ -912,7 +915,7 @@ impl AcpStorage {
                         mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                         standing_instructions, mcp_access, workspace_id,
                         read_only_dirs_json, forked_from_session_id, forked_from_event_seq,
-                        fork_kind, fork_context_pending, handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation
+                        fork_kind, fork_context_pending, handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation, work_context_json
                  FROM acp_sessions WHERE id = ?1",
                 [id],
             )
@@ -922,6 +925,97 @@ impl AcpStorage {
             Some(row) => Ok(Some(decode_session(&row)?)),
             None => Ok(None),
         }
+    }
+
+    /// Called under the gateway work gate. Include archived sessions so restoring a
+    /// chat cannot restore a deleted assignment. Replaying a deletion is harmless.
+    pub(crate) async fn detach_deleted_work(
+        &self,
+        goals: &std::collections::HashSet<uuid::Uuid>,
+        tasks: &std::collections::HashSet<uuid::Uuid>,
+    ) -> Result<Vec<String>> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, work_context_json, created_by_agent FROM acp_sessions
+             WHERE work_context_json IS NOT NULL OR created_by_agent GLOB 'task:*'",
+                (),
+            )
+            .await
+            .map_err(storage_err)?;
+        let mut updates = Vec::new();
+        while let Some(row) = rows.next().await.map_err(storage_err)? {
+            let legacy = col_opt_text(&row, 2)?
+                .as_deref()
+                .and_then(|s| s.strip_prefix("task:"))
+                .and_then(|s| s.parse::<uuid::Uuid>().ok())
+                .is_some_and(|id| tasks.contains(&id));
+            let mut work: Option<crate::SessionWorkContext> = col_opt_text(&row, 1)?
+                .map(|s| serde_json::from_str(&s))
+                .transpose()
+                .map_err(storage_err)?;
+            if let Some(binding) = &mut work
+                && goals.contains(&binding.goal_id)
+            {
+                work = None;
+            } else if let Some(binding) = &mut work
+                && binding.task_id.is_some_and(|id| tasks.contains(&id))
+            {
+                binding.task_id = None;
+                binding.run_id = None;
+            } else if !legacy {
+                continue;
+            }
+            let raw = work
+                .map(|binding| serde_json::to_string(&binding))
+                .transpose()
+                .map_err(storage_err)?;
+            updates.push((col_text(&row, 0)?, raw, legacy));
+        }
+        drop(rows);
+        let mut changed = Vec::new();
+        for (id, raw, legacy) in updates {
+            conn.execute(
+                "UPDATE acp_sessions SET work_context_json = ?1,
+                created_by_agent = CASE WHEN ?2 THEN NULL ELSE created_by_agent END WHERE id = ?3",
+                (raw.as_deref(), i64::from(legacy), id.as_str()),
+            )
+            .await
+            .map_err(storage_err)?;
+            changed.push(id);
+        }
+        Ok(changed)
+    }
+
+    pub(crate) async fn set_work_context(
+        &self,
+        id: &str,
+        workspace: &str,
+        context: Option<&crate::SessionWorkContext>,
+    ) -> Result<()> {
+        let raw = context
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(storage_err)?;
+        let conn = self.conn.lock().await;
+        // A legacy task marker must not override an explicit rebind or detach.
+        let changed = conn
+            .execute(
+                "UPDATE acp_sessions SET work_context_json = ?1,
+                    created_by_agent = CASE WHEN created_by_agent GLOB 'task:*'
+                                            THEN NULL ELSE created_by_agent END
+                 WHERE id = ?2 AND workspace_id = ?3 AND archived = 0
+                    AND citation_verification = 0 AND experience_distillation = 0",
+                (raw.as_deref(), id, workspace),
+            )
+            .await
+            .map_err(storage_err)?;
+        if changed != 1 {
+            return Err(AcpError::InvalidConfig(
+                "session unavailable for project work".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub async fn insert_session(&self, row: &StoredSessionRow) -> Result<()> {
@@ -1022,6 +1116,14 @@ impl AcpStorage {
             SqlValue::Integer(bool_i64(row.archived)),
             SqlValue::Integer(bool_i64(row.distillation_opt_out)),
             SqlValue::Integer(bool_i64(row.experience_distillation)),
+            opt_sql_text(
+                row.work_context
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(storage_err)?
+                    .as_deref(),
+            ),
         ];
         conn.execute("BEGIN", ()).await.map_err(storage_err)?;
         let result: Result<()> = async {
@@ -1035,8 +1137,8 @@ impl AcpStorage {
                 mcp_delivered_json, mcp_resume_cursor, linked_skill_roots_json,
                 standing_instructions, mcp_access, workspace_id, read_only_dirs_json,
                 forked_from_session_id, forked_from_event_seq, fork_kind, fork_context_pending,
-                handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)",
+                handoff_json, citation_verification, rewind_context_pending, skill_guidance, archived, distillation_opt_out, experience_distillation, work_context_json
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)",
             params,
         )
         .await
@@ -2854,6 +2956,10 @@ fn decode_session(row: &turso::Row) -> Result<StoredSessionRow> {
         archived: col_i64(row, 35)? != 0,
         distillation_opt_out: col_i64(row, 36)? != 0,
         experience_distillation: col_i64(row, 37)? != 0,
+        work_context: col_opt_text(row, 38)?
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(storage_err)?,
     })
 }
 
@@ -3217,6 +3323,7 @@ mod tests {
 
         let now = now_ms();
         let sess = StoredSessionRow {
+            work_context: None,
             citation_verification: false,
             id: "sess-1".into(),
             harness_id: created.id.clone(),
@@ -3332,6 +3439,7 @@ mod tests {
         let store = AcpStorage::open_in_memory().await.unwrap();
         let now = now_ms();
         let make_row = |id: &str, ws: Option<&str>| StoredSessionRow {
+            work_context: None,
             citation_verification: false,
             id: id.into(),
             harness_id: "h-1".into(),
@@ -3579,6 +3687,7 @@ mod tests {
             created_at: 2_500,
         };
         let row = StoredSessionRow {
+            work_context: None,
             id: "sess-fork".into(),
             citation_verification: false,
             harness_id: "h1".into(),

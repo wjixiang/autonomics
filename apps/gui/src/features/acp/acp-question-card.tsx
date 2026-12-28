@@ -23,6 +23,7 @@ import type { PendingPermission, PermissionDecision, QuestionField, QuestionValu
 type QuestionGroup = {
   primary: QuestionField;
   other?: QuestionField;
+  note?: QuestionField;
   headerTag?: string;
 };
 
@@ -34,10 +35,6 @@ const TRAILING_RECOMMENDED_RE =
   /\s*(?:\(\s*recommended\s*\)|\[\s*recommended\s*\]|[（(]\s*推荐\s*[）)]|【\s*推荐\s*】)\s*$/i;
 
 function isCompanionOtherField(primary: QuestionField, candidate: QuestionField): boolean {
-  if (primary.choices.length === 0) return false;
-  if (candidate.kind !== "string" || candidate.choices.length > 0 || candidate.secret || candidate.required) {
-    return false;
-  }
   if (candidate.key === `${primary.key}_other`) return true;
   const label = candidate.label.trim().toLowerCase();
   const isOtherLabel = label === "other" || label === "custom" || label === "其他";
@@ -52,7 +49,20 @@ function groupQuestionFields(fields: QuestionField[]): QuestionGroup[] {
   for (let index = 0; index < fields.length; index += 1) {
     const primary = fields[index];
     const next = fields[index + 1];
-    if (next && isCompanionOtherField(primary, next)) {
+    if (
+      !next || primary.choices.length === 0 || next.kind !== "string" ||
+      next.choices.length > 0 || next.secret || next.required
+    ) {
+      groups.push({ primary });
+      continue;
+    }
+    // A note can accompany a selected answer, unlike a single-select "Other".
+    if (next.label.trim().toLowerCase() === "additional answer or note") {
+      groups.push({ primary, note: next });
+      index += 1;
+      continue;
+    }
+    if (isCompanionOtherField(primary, next)) {
       const rawDesc = next.description?.trim() ?? "";
       const headerTag =
         rawDesc &&
@@ -93,11 +103,8 @@ function isFieldValueAnswered(value: QuestionValue | undefined): boolean {
 function isGroupAnswered(group: QuestionGroup, answers: Record<string, QuestionValue>): boolean {
   const primaryValue = Object.hasOwn(answers, group.primary.key) ? answers[group.primary.key] : undefined;
   if (isFieldValueAnswered(primaryValue)) return true;
-  if (group.other) {
-    const otherValue = Object.hasOwn(answers, group.other.key) ? answers[group.other.key] : undefined;
-    if (isFieldValueAnswered(otherValue)) return true;
-  }
-  return false;
+  const companion = group.other ?? group.note;
+  return !!companion && Object.hasOwn(answers, companion.key) && isFieldValueAnswered(answers[companion.key]);
 }
 
 function isFieldValid(field: QuestionField, value: QuestionValue | undefined): boolean {
@@ -223,7 +230,8 @@ export function AcpQuestionCard({ request, onDecision }: {
   };
 
   const renderGroup = (group: QuestionGroup, groupIndex: number) => {
-    const { primary, other, headerTag } = group;
+    const { primary, other, note, headerTag } = group;
+    const noteValue = note && Object.hasOwn(answers, note.key) ? answers[note.key] : undefined;
     const value = Object.hasOwn(answers, primary.key) ? answers[primary.key] : undefined;
     const otherValue = other && Object.hasOwn(answers, other.key) ? answers[other.key] : undefined;
     const otherText = typeof otherValue === "string" ? otherValue : "";
@@ -280,6 +288,11 @@ export function AcpQuestionCard({ request, onDecision }: {
             {primary.choices.map((choice) => {
               const selected = Array.isArray(value) ? value.includes(choice.value) : value === choice.value;
               const parsed = parseChoiceLabel(choice.label);
+              const noneOfTheAbove = parsed.text.trim().toLowerCase() === "none of the above";
+              const description =
+                noneOfTheAbove && choice.description?.trim() === "Provide a different answer in the note field."
+                  ? t("question.noneOfTheAboveHint")
+                  : choice.description;
               return (
                 <label
                   key={choice.value}
@@ -335,16 +348,27 @@ export function AcpQuestionCard({ request, onDecision }: {
                         {t("question.recommended")}
                       </span>
                     )}
-                    <span>{parsed.text}</span>
-                    {choice.description && (
+                    <span>{noneOfTheAbove ? t("question.noneOfTheAbove") : parsed.text}</span>
+                    {description && (
                       <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                        {choice.description}
+                        {description}
                       </span>
                     )}
                   </span>
                 </label>
               );
             })}
+
+            {note && (
+              <Input
+                aria-label={note.label}
+                placeholder={t("question.notePlaceholder")}
+                value={typeof noteValue === "string" ? noteValue : ""}
+                onKeyDown={handleInputKey}
+                onChange={(event) => update(note.key, event.target.value || undefined)}
+                className="h-9 bg-background/70 text-[13px]"
+              />
+            )}
 
             {other && (
               <div

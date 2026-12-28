@@ -1,7 +1,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Checkpoint {
     completed: Vec<String>,
@@ -14,8 +14,8 @@ pub(crate) struct Checkpoint {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SaveCheckpoint {
-    version: u64,
-    checkpoint: Checkpoint,
+    pub(super) version: u64,
+    pub(super) checkpoint: Checkpoint,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]

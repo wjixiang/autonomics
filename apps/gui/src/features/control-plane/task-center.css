@@ -10,7 +10,7 @@
   line-height: 1.55;
 }
 .work-bar, .work-bar nav, .work-bar nav button, .work-actions, .work-tools, .work-tools label,
-.work-detail h2, .work-row, .work-link, .work-criterion {
+.work-detail > article > section > h2, .work-row, .work-link, .work-criterion {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -94,9 +94,10 @@
 .work-empty p { color: var(--muted-foreground); margin-bottom: 18px; }
 .work-detail { min-width: 0; padding: clamp(18px, 4cqw, 48px); overflow-wrap: anywhere; }
 .work-detail > article { max-width: 800px; margin: 0 auto; display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); padding-bottom: 32px; }
-.work-detail h1 { font-size: clamp(19px, 2cqw, 25px); line-height: 1.4; font-weight: 600; letter-spacing: -0.02em; white-space: pre-wrap; }
-.work-detail h2 { font-size: 14px; font-weight: 600; margin-bottom: 12px; }
-.work-detail h2 > svg { width: 16px; }
+.work-objective p { font-size: 14px; line-height: 1.7; white-space: pre-wrap; user-select: text; }
+.work-detail > article > h1 { font-size: clamp(19px, 2cqw, 25px); line-height: 1.4; font-weight: 600; letter-spacing: -0.02em; white-space: pre-wrap; }
+.work-detail > article > section > h2 { font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+.work-detail > article > section > h2 > svg { width: 16px; }
 .work-detail small { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
 .work-detail article > section { border-top: 1px solid var(--border); padding-top: 18px; }
 .work-actions { flex-wrap: wrap; gap: 8px; }
@@ -139,3 +140,41 @@
   .work-bar nav button svg, .work-bar nav span:not(.work-unread) { display: none; }
   .work-bar > div { gap: 3px; }
 }
+
+/* The detail pane owns vertical scrolling. Only wide report elements pan locally. */
+.work-report {
+  min-width: 0;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: clip;
+}
+.work-report-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  background: color-mix(in oklab, var(--muted) 65%, transparent);
+  color: var(--muted-foreground);
+}
+.work-report-bar button:first-child { color: var(--foreground); }
+.work-report-body {
+  min-width: 0;
+  padding: clamp(14px, 2cqw, 24px);
+  border-top: 1px solid var(--border);
+  user-select: text;
+}
+.work-report-body .md { font-size: 14px; line-height: 1.8; overflow-wrap: anywhere; }
+.work-report-body .md :is(h1,h2,h3,h4) { color: var(--foreground); line-height: 1.45; font-weight: 650; }
+.work-report-body .md :is(h1,h2,h3,h4):not(:first-child) { margin-top: 1.5em; }
+.work-report-body .md h1 { font-size: 1.4em; }
+.work-report-body .md h2 { font-size: 1.2em; }
+.work-report-body .md p + p { margin-top: 0.9em; }
+.work-report-body .md table { font-size: 0.94em; line-height: 1.6; margin: 1em 0; }
+.work-report-body .md :is(th,td) { min-width: 4em; padding: 0.55em clamp(8px, 1.2cqw, 14px); vertical-align: top; overflow-wrap: break-word; }
+.work-report-body .md th { white-space: nowrap; }
+.work-report-body .md tbody tr:nth-child(even) { background: color-mix(in oklab, var(--muted) 35%, transparent); }
+.work-report-body .md :is(pre,.md-math--display) { max-width: 100%; overflow-x: auto; }
+.work-report-body .md pre { font-size: 0.9em; }
+.work-report-source { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; font-size: 13px; }

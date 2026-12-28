@@ -32,7 +32,8 @@
     "owner": "已由「{{name}}」绑定",
     "createWorkspace": "新建工作区",
     "delete": "删除项目",
-    "confirmDelete": "确定删除项目「{{name}}」？工作区、文件、对话、任务和目标都会保留。",
+    "hasGoals": "此项目仍有目标，请保留归档。恢复项目后可查看目标和任务。",
+    "confirmDelete": "确定删除项目「{{name}}」？工作区、文件和对话都会保留。",
     "sessions": "ACP 对话"
   },
   "palette": {

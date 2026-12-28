@@ -108,14 +108,17 @@ impl ControlPlane {
                     })
                     .collect();
             }
-            TaskStatus::Accepted | TaskStatus::Cancelled | TaskStatus::Scheduled => return vec![],
+            TaskStatus::AwaitingClaim
+            | TaskStatus::Accepted
+            | TaskStatus::Cancelled
+            | TaskStatus::Scheduled => return vec![],
         };
         vec![task.inbox_item(kind, None)]
     }
 
-    pub(super) async fn inbox(&self) -> Result<Vec<InboxItem>> {
+    pub(super) async fn inbox(&self, project: Option<&str>) -> Result<Vec<InboxItem>> {
         let mut items = vec![];
-        for task in self.store.list(false).await? {
+        for task in self.store.scoped_tasks(project).await? {
             items.extend(self.items(&task).await);
         }
         items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));

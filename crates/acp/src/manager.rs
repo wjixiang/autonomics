@@ -549,6 +549,7 @@ pub struct LiveAcpSessionProcess {
 
 /// Top-level coordinator for independent ACP harnesses and sessions.
 pub struct AcpManager {
+    work_provider: std::sync::OnceLock<std::sync::Weak<dyn crate::WorkContextProvider>>,
     lsp_access: ArcSwap<crate::LspAccess>,
     default_permission_mode: ArcSwap<PermissionMode>,
     recommendation_config: ArcSwap<RecommendationConfig>,
@@ -790,6 +791,7 @@ impl AcpManager {
             usage_monitor,
             workspaces,
             image_coordinator: crate::media::WorkspaceImageCoordinator::new(),
+            work_provider: Default::default(),
             lsp_access: ArcSwap::from_pointee(crate::LspAccess::default()),
             default_permission_mode: ArcSwap::from_pointee(PermissionMode::Ask),
             recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
@@ -1950,6 +1952,7 @@ impl AcpManager {
             .unwrap_or_else(|| default_session_title(&harness.name, &cwd));
 
         let row = StoredSessionRow {
+            work_context: None,
             id: id.clone(),
             citation_verification,
             harness_id: harness.id.clone(),
@@ -2217,6 +2220,7 @@ impl AcpManager {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| source.title.clone());
         let row = StoredSessionRow {
+            work_context: None,
             id: id.clone(),
             citation_verification: source.citation_verification,
             harness_id: source.harness_id.clone(),
@@ -3029,6 +3033,86 @@ impl AcpManager {
         Ok(())
     }
 
+    pub fn set_work_provider(&self, provider: Arc<dyn crate::WorkContextProvider>) {
+        let _ = self.work_provider.set(Arc::downgrade(&provider));
+    }
+
+    /// Check a candidate without loading its transcript or scanning harness commands.
+    pub async fn idle_work_session(&self, id: &str) -> Result<SessionSummary> {
+        let row = self
+            .storage
+            .get_session(id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(format!("session `{id}` not found")))?;
+        let live = self.live.read().await.get(id).cloned();
+        if let Some(live) = &live {
+            let state = live.state.lock().await;
+            if state.active_turn.is_some() || !state.queued_turns.is_empty() {
+                return Err(AcpError::Busy("session has active or queued work".into()));
+            }
+        }
+        let session = self.build_summary(row, live.as_deref()).await;
+        if session.archived
+            || session.research_task.is_some()
+            || session.workspace_id.is_none()
+            || !matches!(session.status, SessionStatus::Stopped | SessionStatus::Idle)
+            || session.pending_permissions_count != 0
+        {
+            return Err(AcpError::Busy("select an idle workspace session".into()));
+        }
+        Ok(session)
+    }
+
+    pub async fn detach_deleted_work(
+        &self,
+        goals: &std::collections::HashSet<uuid::Uuid>,
+        tasks: &std::collections::HashSet<uuid::Uuid>,
+    ) -> Result<()> {
+        for id in self.storage.detach_deleted_work(goals, tasks).await? {
+            self.emit_session_summary(&id).await;
+        }
+        Ok(())
+    }
+
+    pub async fn set_work_context(
+        &self,
+        id: &str,
+        workspace: &str,
+        context: Option<&crate::SessionWorkContext>,
+    ) -> Result<()> {
+        let live = self.live.read().await.get(id).cloned();
+        let guard = match &live {
+            Some(live) => Some(live.state.lock().await),
+            None => None,
+        };
+        if guard.as_ref().is_some_and(|state| {
+            !matches!(state.status, SessionStatus::Idle | SessionStatus::Stopped)
+                || state.active_turn.is_some()
+                || !state.queued_turns.is_empty()
+                || !state.pending_permissions.is_empty()
+        }) {
+            return Err(AcpError::Busy("session has active or queued work".into()));
+        }
+        self.storage
+            .set_work_context(id, workspace, context)
+            .await?;
+        drop(guard);
+        self.emit_session_summary(id).await;
+        Ok(())
+    }
+
+    pub async fn is_active_turn(&self, session_id: &str, turn_id: &str) -> bool {
+        let Some(live) = self.live.read().await.get(session_id).cloned() else {
+            return false;
+        };
+        live.state
+            .lock()
+            .await
+            .active_turn
+            .as_ref()
+            .is_some_and(|t| t.turn_id == turn_id)
+    }
+
     pub async fn session_has_mcp(&self, id: &str) -> Result<bool> {
         self.storage
             .get_session(id)
@@ -3048,6 +3132,9 @@ impl AcpManager {
             .await?
             .filter(|row| row.attach_mcp)
             .map(|row| crate::ResearchMcpSession {
+                work_context: row.work_context,
+                harness_id: row.harness_id,
+                created_by_agent: row.created_by_agent,
                 access: row.mcp_access,
                 citation_verification: row.citation_verification,
                 workspace_id: row.workspace_id,
@@ -3546,6 +3633,19 @@ impl AcpManager {
                     .await;
                 }
             }
+        }
+        if let Some(provider) = self.work_provider.get().and_then(std::sync::Weak::upgrade)
+            && let Ok(Some(row)) = self.storage.get_session(&live.session_id).await
+            && let (Some(workspace), Some(work)) =
+                (row.workspace_id.as_deref(), row.work_context.as_ref())
+            && let Some(context) = provider
+                .prompt_context(&live.session_id, workspace, work)
+                .await
+        {
+            wire_prefix_parts.push(escape_context_commands(
+                live.harness_preset.as_deref(),
+                &context,
+            ));
         }
         if wire_prefix_parts.is_empty() {
             text.to_string()
@@ -8587,6 +8687,7 @@ impl AcpManager {
                     last_error: st.last_error.clone().or(row.last_error),
                     activity: st.activity_summary(),
                     created_by_agent: row.created_by_agent,
+                    work_context: row.work_context,
                     wiki_entry_id: row.wiki_entry_id,
                     linked_skill_roots: row.linked_skill_roots,
                     standing_instructions: row.standing_instructions,
@@ -8620,6 +8721,7 @@ impl AcpManager {
                 last_error: row.last_error,
                 activity: None,
                 created_by_agent: row.created_by_agent,
+                work_context: row.work_context,
                 wiki_entry_id: row.wiki_entry_id,
                 linked_skill_roots: row.linked_skill_roots,
                 standing_instructions: row.standing_instructions,

@@ -1,4 +1,6 @@
 import "./project-sidebar.css";
+import { gatewayRequest } from "@/gateway";
+import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProjectDialog } from "./project-dialog";
 import { ProjectWorkspaceTools } from "./project-workspace-tools";
@@ -195,8 +197,15 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
                     <ArchiveRestore className="size-4 shrink-0" /><span className="truncate">{project.name}</span>
                   </button>
                   <button className={cn(action, "disabled:opacity-40")} disabled={!base.some(p => p.id === project.id && p.archived)}
-                    title={t("projects.delete")} aria-label={t("projects.delete")} onClick={() => {
-                    if (window.confirm(t("projects.confirmDelete", { name: project.name }))) deleteArchivedProject(project.id);
+                    title={t("projects.delete")} aria-label={t("projects.delete")} onClick={async () => {
+                    if (!window.confirm(t("projects.confirmDelete", { name: project.name }))) return;
+                    try {
+                      const goals = await gatewayRequest("GET", "/goals?project_id=" + encodeURIComponent(project.id));
+                      if (goals.length) toast.error(t("projects.hasGoals"));
+                      else deleteArchivedProject(project.id);
+                    } catch (error) {
+                      toast.error(String(error));
+                    }
                   }}><Trash2 className="size-4" /></button>
                 </div>
               ))}
@@ -223,15 +232,15 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
               />
             ),
           },
-          ...(["goals", "tasks"] as const).map(section => ({
-            id: section,
-            collapsed: collapsedSections.has(section),
+          {
+            id: "goals",
+            collapsed: collapsedSections.has("goals"),
             render: (height: number | undefined) => (
-              <ProjectWorkSection key={current.id} project={current} section={section} height={height}
-                collapsed={collapsedSections.has(section)} onToggle={() => toggleSection(section)}
+              <ProjectWorkSection key={current.id} project={current} height={height}
+                collapsed={collapsedSections.has("goals")} onToggle={() => toggleSection("goals")}
                 stacked={stacked} onSelect={onSelect} />
             ),
-          })),
+          },
         ]
       : []),
     ...(tabs.length > 0

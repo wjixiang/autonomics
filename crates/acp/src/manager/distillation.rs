@@ -446,6 +446,7 @@ impl AcpManager {
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         let row = StoredSessionRow {
+            work_context: None,
             id: id.clone(),
             citation_verification: false,
             harness_id: source.harness_id.clone(),

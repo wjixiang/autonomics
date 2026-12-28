@@ -1,11 +1,13 @@
 //! Durable, manual and one-shot scheduled work. An ACP turn is one attempt, never
 //! authoritative evidence of user acceptance.
+mod agent;
 pub(crate) mod api;
 mod goals;
 mod inbox;
 mod projects;
 mod review;
 mod scheduler;
+mod session;
 mod store;
 mod worker;
 
@@ -28,14 +30,13 @@ pub(crate) struct ControlPlane {
     shutdown: CancellationToken,
     // Serialize project binding with workspace archive/delete across the two stores.
     pub(crate) project_binding: tokio::sync::Mutex<()>,
+    work_gate: tokio::sync::Mutex<()>,
     schedule_changed: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error(
-        "provide a nonempty objective, workspace ID and harness IDs without surrounding whitespace"
-    )]
+    #[error("provide a nonempty objective and harness IDs without surrounding whitespace")]
     InvalidInput,
     #[error("{0}")]
     Invalid(&'static str),
@@ -45,6 +46,8 @@ pub(crate) enum Error {
     Missing,
     #[error("{0}")]
     Conflict(&'static str),
+    #[error("session binding cleanup: {0}")]
+    Session(#[from] acp::AcpError),
     #[error("task storage: {0}")]
     Database(#[from] turso::Error),
     #[error("task snapshot: {0}")]
@@ -62,10 +65,12 @@ fn now() -> i64 {
 #[schema(as = ControlPlaneInput)]
 pub(crate) struct Input {
     objective: String,
+    #[serde(default)]
     workspace_id: String,
     harness_id: String,
     goal_id: Option<Uuid>,
-    /// One-shot UTC Unix timestamp in milliseconds.
+    #[serde(default)]
+    await_claim: bool,
     scheduled_at: Option<i64>,
     #[serde(default)]
     allowed_harness_ids: Vec<String>,
@@ -91,6 +96,7 @@ pub(crate) struct Task {
 #[serde(rename_all = "snake_case")]
 #[schema(as = ControlPlaneTaskStatus)]
 enum TaskStatus {
+    AwaitingClaim,
     Scheduled,
     NeedsConfirmation,
     Executing,
@@ -106,6 +112,7 @@ enum TaskStatus {
 #[serde(rename_all = "snake_case")]
 #[schema(as = ControlPlaneStatus)]
 enum Status {
+    AwaitingClaim,
     Scheduled,
     NeedsConfirmation,
     Preparing,
@@ -130,6 +137,7 @@ impl Status {
 impl From<Status> for TaskStatus {
     fn from(status: Status) -> Self {
         match status {
+            Status::AwaitingClaim => Self::AwaitingClaim,
             Status::Scheduled => Self::Scheduled,
             Status::NeedsConfirmation => Self::NeedsConfirmation,
             Status::Preparing | Status::Dispatching | Status::Running => Self::Executing,
@@ -150,9 +158,13 @@ struct Run {
     created_at: i64,
     finished_at: Option<i64>,
     cancel_requested_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claimed_session_id: Option<String>,
     binding: Option<Binding>,
     model: Option<String>,
     harness_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goal_context: Option<serde_json::Value>,
     context: Option<Checkpoint>,
     checkpoint: Option<Checkpoint>,
     review: Option<TaskReview>,
@@ -206,9 +218,11 @@ impl Run {
             created_at: now(),
             finished_at: None,
             cancel_requested_at: None,
+            claimed_session_id: None,
             binding: None,
             model: None,
             harness_id: None,
+            goal_context: None,
             context: None,
             checkpoint: None,
             review: None,
@@ -236,7 +250,9 @@ impl Task {
     fn new(id: Uuid, input: Input) -> Self {
         let mut current = Run::new(1);
         current.harness_id = Some(input.harness_id.clone());
-        if input.scheduled_at.is_some() {
+        if input.await_claim {
+            current.status = Status::AwaitingClaim;
+        } else if input.scheduled_at.is_some() {
             current.status = Status::Scheduled;
         }
         Self {
@@ -270,7 +286,7 @@ impl Task {
     fn cancel(&mut self) -> Result<()> {
         let run = &mut self.current;
         match run.status {
-            Status::Scheduled | Status::NeedsConfirmation => {
+            Status::AwaitingClaim | Status::Scheduled | Status::NeedsConfirmation => {
                 let time = now();
                 run.cancel_requested_at = Some(time);
                 run.finished_at = Some(time);

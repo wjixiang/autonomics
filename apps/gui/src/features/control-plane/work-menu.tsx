@@ -1,19 +1,18 @@
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, CheckCircle2, ClipboardCheck, Pause, Pencil, Play, Plus, RotateCcw, Save, Square, Target, Undo2, Unlink, Wrench } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, ClipboardCheck, Pause, Pencil, Play, Plus, RotateCcw, Save, Square, Target, Trash2, Undo2, Wrench } from "lucide-react";
 import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from "@/components/ui/context-menu";
 import { openAcpSessionTab } from "@/features/acp";
-import { setProjectWorkLink } from "@/app/workbench/workbench-store";
 import { useSessionAvailable } from "./details";
 import { goalControls, taskControls, type Goal, type Task } from "./model";
 import type { WorkRequest } from "./task-center";
 
-type MenuProps = { projectId: string; show: (request: WorkRequest) => void };
+type MenuProps = { show: (request: WorkRequest) => void };
 
-export function GoalMenu({ goal, tasks, create, show, projectId }: MenuProps & {
+export function GoalMenu({ goal, tasks, create, show }: MenuProps & {
   goal: Goal; tasks: Task[]; create: () => void;
 }) {
   const { t } = useTranslation("work");
-  const { active, editable, canClose } = goalControls(goal, tasks);
+  const { active, editable, canClose, canDelete } = goalControls(goal, tasks);
   const target = { section: "goals", id: goal.id, version: goal.version } as const;
   return <>
     <ContextMenuItem onClick={() => show({ section: "goals", id: goal.id })}><ArrowUpRight />{t("openGoal")}</ContextMenuItem>
@@ -39,17 +38,18 @@ export function GoalMenu({ goal, tasks, create, show, projectId }: MenuProps & {
         onClick={() => show({ ...target, action: "command", command: "close" })}><CheckCircle2 />{t("close")}</ContextMenuItem>}
     </>}
     <ContextMenuSeparator />
-    <ContextMenuItem onClick={() => setProjectWorkLink(projectId, "goalIds", goal.id, false)}><Unlink />{t("unlinkWork")}</ContextMenuItem>
+    <ContextMenuItem variant="destructive" disabled={!canDelete} title={!canDelete ? t("deleteRunning") : undefined}
+      onClick={() => show({ ...target, action: "command", command: "deleteGoal" })}><Trash2 />{t("deleteGoal")}</ContextMenuItem>
   </>;
 }
 
-const icons = { accept: CheckCircle2, return: Undo2, confirm: Play, reconcile: Wrench, retry: RotateCcw, continue: Play, checkpoint: Save, cancelRun: Square };
+const icons = { deleteTask: Trash2, accept: CheckCircle2, return: Undo2, confirm: Play, reconcile: Wrench, retry: RotateCcw, continue: Play, checkpoint: Save, cancelRun: Square };
 
-export function TaskMenu({ task, goal, show, projectId, onSelect }: MenuProps & {
+export function TaskMenu({ task, goal, show, onSelect }: MenuProps & {
   task: Task; goal?: Goal; onSelect?: () => void;
 }) {
   const { t } = useTranslation("work");
-  const { commands } = taskControls(task, goal);
+  const { commands, deleteBlock } = taskControls(task, goal);
   const session = task.current.binding?.session_id;
   const available = useSessionAvailable(session);
   return <>
@@ -61,14 +61,10 @@ export function TaskMenu({ task, goal, show, projectId, onSelect }: MenuProps & 
     {!!commands.length && <ContextMenuSeparator />}
     {commands.map(({ kind, disabled, variant }) => {
       const Icon = icons[kind];
-      return <ContextMenuItem key={kind} disabled={disabled} variant={variant === "destructive" ? variant : "default"}
+      return <ContextMenuItem key={kind} disabled={disabled} title={kind === "deleteTask" && deleteBlock ? t(deleteBlock) : undefined} variant={variant === "destructive" ? variant : "default"}
         onClick={() => show({ section: "tasks", id: task.id, version: task.version, action: "command", command: kind })}>
         <Icon />{t(kind === "cancelRun" && disabled ? "cancelling" : kind)}
       </ContextMenuItem>;
     })}
-    {!task.input.goal_id && <>
-      <ContextMenuSeparator />
-      <ContextMenuItem onClick={() => setProjectWorkLink(projectId, "taskIds", task.id, false)}><Unlink />{t("unlinkWork")}</ContextMenuItem>
-    </>}
   </>;
 }

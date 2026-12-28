@@ -164,12 +164,20 @@ async fn start_gateway(
     let installs = lsp_installs.clone();
     let lsp =
         Arc::new(service.with_program_resolver(Arc::new(move |server| installs.resolve(server))));
+    let tasks = crate::control_plane::ControlPlane::open(
+        &config.state_dir,
+        acp_manager.clone(),
+        shutdown.clone(),
+    )
+    .await
+    .unwrap();
     acp_manager
         .relay()
         .register_builtin(
             acp::mcp::relay::BUILTIN_RESEARCH,
             Arc::new(crate::server::mcp_relay::BuiltinResearchMcp {
                 mcp: mcp_server.clone(),
+                tasks: Arc::downgrade(&tasks),
                 acp: acp_manager.clone(),
                 lsp: lsp.clone(),
             }),
@@ -180,13 +188,6 @@ async fn start_gateway(
     let remote_hosts = crate::server::remote_hosts::RemoteHosts::load(&config.state_dir).unwrap();
     #[cfg(unix)]
     crate::server::remote_hosts::register_mcp(&acp_manager, remote_hosts.clone()).await;
-    let tasks = crate::control_plane::ControlPlane::open(
-        &config.state_dir,
-        acp_manager.clone(),
-        shutdown.clone(),
-    )
-    .await
-    .unwrap();
     let state = GatewayState {
         tasks: tasks.clone(),
         #[cfg(unix)]

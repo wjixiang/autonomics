@@ -7,8 +7,7 @@ import { gatewayRequest, GatewayHttpError } from "@/gateway";
 import { ensureAcpLoaded, ensureAcpWorkspacesLoaded, refreshAcpOverview, refreshAcpWorkspaces, useAcpSelector, useAcpWorkspaces } from "@/features/acp";
 import { goalControls, taskControls, type TaskCommand, date, harnessName, itemKey, progress, workspaceName, type Action, type Data, type Item, type Navigate, type Section } from "./model";
 import { activeProjectId, useProjectIndex } from "@/app/workbench/workbench-store";
-import { ProjectWorkLinks, projectWork } from "./project-work";
-import { refreshWork as refresh, useWorkSnapshot } from "./work-snapshot";
+import { useWorkSnapshot } from "./work-snapshot";
 import { ActionDialog } from "./action-dialog";
 import { GoalDetail, TaskDetail, Status } from "./details";
 import "./task-center.css";
@@ -21,6 +20,7 @@ function rowsFor(section: Section, data: Data): Row[] {
     id: g.id, title: g.original.objective, status: g.status, updated: g.updated_at,
     subtitle: `${progress(g)} / ${g.criteria.length}`, percent: 100 * progress(g) / g.criteria.length,
   }));
+  const parents = new Map(data.goals.map(g => [g.id, g.original.objective]));
   const byId = new Map(data.tasks.map(task => [task.id, task]));
   return (section === "inbox" ? data.inbox : data.tasks).flatMap(entry => {
     const item = "task_id" in entry ? entry : null;
@@ -31,15 +31,15 @@ function rowsFor(section: Section, data: Data): Row[] {
       title: task.input.objective, status: item?.kind ?? task.status,
       updated: !item && task.status === "scheduled" ? task.input.scheduled_at! : entry.updated_at,
       unread: item && !item.read || undefined,
-      subtitle: [workspaceName(data, task), harnessName(data, task.current.harness_id ?? task.input.harness_id)].join(" · "),
+      subtitle: [parents.get(task.input.goal_id ?? "") ?? workspaceName(data, task), harnessName(data, task.current.harness_id ?? task.input.harness_id)].join(" · "),
     }];
   });
 }
 
 export type WorkRequest =
-  | { section: "goals" | "tasks"; id?: string; action?: "create" | "link" }
+  | { section: "goals" | "tasks"; id?: string; action?: "create" }
   | { section: "goals"; id: string; action: "createTask" }
-  | { section: "goals"; id: string; version: number; action: "command"; command: "pause" | "resume" | "close" | "revise" | "verify"; criterionId?: string }
+  | { section: "goals"; id: string; version: number; action: "command"; command: "deleteGoal" | "pause" | "resume" | "close" | "revise" | "verify"; criterionId?: string }
   | { section: "tasks"; id: string; version: number; action: "command"; command: TaskCommand };
 
 // Resolve IDs against the current project. Never persist task output in editor navigation state.
@@ -54,7 +54,8 @@ function resolveCommand(request: Extract<WorkRequest, { action: "command" }>, da
   }
   const goal = data.goals.find(g => g.id === request.id && g.version === request.version);
   if (!goal) return;
-  const { active, editable, canClose } = goalControls(goal, data.tasks.filter(a => a.input.goal_id === goal.id));
+  const { active, editable, canClose, canDelete } = goalControls(goal, data.tasks.filter(a => a.input.goal_id === goal.id));
+  if (request.command === "deleteGoal") return canDelete ? { kind: "deleteGoal", goal } : undefined;
   if (!editable) return;
   const kind = request.command;
   if (kind === "revise" || kind === "verify") {
@@ -77,14 +78,14 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [action, setAction] = useState<Action>();
-  const { snapshot, loadError } = useWorkSnapshot(active);
-  const [linksOpen, setLinksOpen] = useState(false);
+  const { snapshot, loadError, refresh } = useWorkSnapshot(projectId, active);
+  const canCreate = !!project?.workspaceId && !project.archived;
   const [writing, setWriting] = useState(false);
   const writingRef = useRef(false);
   const { workspaces, error: workspaceError } = useAcpWorkspaces();
   const harnesses = useAcpSelector(s => s.harnesses);
   const harnessError = useAcpSelector(s => s.error);
-  const data: Data = { ...projectWork(project, snapshot), workspaces: workspaces ?? [], harnesses };
+  const data: Data = { ...(snapshot ?? { goals: [], tasks: [], inbox: [] }), workspaces: workspaces ?? [], harnesses };
   useEffect(() => {
     if (!active) return;
     ensureAcpLoaded();
@@ -101,7 +102,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   useEffect(() => {
     if (!active || !request || (!snapshot && !loadError)) return;
     navigate(request.section, request.id);
-    if (snapshot && request.action === "create") {
+    if (snapshot && canCreate && request.action === "create") {
       setAction({ kind: request.section === "goals" ? "newGoal" : "newTask" });
     }
     if (request.action === "createTask") {
@@ -113,9 +114,8 @@ export function TaskCenter({ active, onSetup, request, consume }: {
       if (command) setAction(command);
       else toast.error(t("stale"));
     }
-    if (snapshot && request.action === "link") setLinksOpen(true);
     consume();
-  }, [active, request, snapshot, loadError, navigate, consume, data, t]);
+  }, [active, request, snapshot, loadError, navigate, consume, data, t, canCreate]);
 
   async function write(method: string, path: string, body?: unknown) {
     if (writingRef.current) throw new Error(t("saving"));
@@ -146,13 +146,15 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const task = data.tasks.find(a => a.id === (section === "tasks" ? chosen?.id : item?.task_id));
   const unread = data.inbox.filter(i => !i.read).length;
   const Icon = sections[section];
-  const create = section === "goals" ? "newGoal" : "newTask";
+  const create = section === "goals" || !data.goals.some(g => g.status === "active") ? "newGoal" : "newTask";
   const isDetail = chosen && selected === chosen.id;
   const error = loadError || workspaceError || harnessError;
   const openItem = (entry: Item) => navigate("inbox", itemKey(entry));
 
   return <section className="work-center" aria-label={t("hub")} data-testid="task-center">
-    {project && <ProjectWorkLinks project={project} snapshot={snapshot} open={linksOpen} setOpen={setLinksOpen} />}
+    <div className="truncate border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+      {project ? [project.name, workspaces?.find(w => w.id === project.workspaceId)?.name ?? project.workspaceId ?? t("bindFirst")].join(" · ") : t("legacyWork")}
+    </div>
     <header className="work-bar">
       <nav aria-label={t("hub")}>
         {(Object.keys(sections) as Section[]).map(key => {
@@ -169,17 +171,17 @@ export function TaskCenter({ active, onSetup, request, consume }: {
           void refreshAcpOverview({ silent: true });
           void refreshAcpWorkspaces();
         }}><RefreshCw /></Button>
-        <Button size="sm" aria-label={t(create)} onClick={() => setAction({ kind: create })}><Plus /><span>{t(create)}</span></Button>
+        {canCreate && <Button size="sm" aria-label={t(create)} onClick={() => setAction({ kind: create })}><Plus /><span>{t(create)}</span></Button>}
       </div>
     </header>
     {error && <p role="alert" className="border-b p-3 text-xs text-destructive">{error}</p>}
     {!snapshot ? <p role="status" className="p-6 text-sm text-muted-foreground">{error ? t("retryLoad") : t("loading")}</p>
       : !rows.length ? <div className="work-empty">
         <span><Icon size={28} /></span>
-        <h2>{t("empty." + section)}</h2><p>{t("hint." + section)}</p>
+        <h2>{t("empty." + section)}</h2><p>{canCreate ? t("hint." + section) : t(project ? "bindFirst" : "selectProject")}</p>
         {section === "inbox"
           ? <Button variant="outline" onClick={() => navigate("tasks")}>{t("seeTasks")}<ChevronRight /></Button>
-          : <Button variant="outline" onClick={() => setAction({ kind: create })}><Plus />{t(create)}</Button>}
+          : canCreate && <Button variant="outline" onClick={() => setAction({ kind: create })}><Plus />{t(create)}</Button>}
       </div>
       : <div className="work-split" data-detail={!!isDetail}>
         <aside>
