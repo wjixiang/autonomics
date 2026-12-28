@@ -43,7 +43,7 @@ function saveCollapsedSections(sections: ReadonlySet<string>) {
 
 export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
   const { t } = useTranslation("workbench");
-  const { projects, active } = useProjectIndex();
+  const { projects, active, syncError } = useProjectIndex();
   const { groups } = useWorkbenchState();
   useEditorTitleVersion();
   const [editing, setEditing] = useState<Partial<Project> | null>(null);
@@ -114,6 +114,7 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
             </button>
           }
         >
+          {syncError && <p role="status" className="px-2 text-xs text-muted-foreground">{t("projects.syncError")}</p>}
           {editing && (
             <form className="mb-2" onSubmit={event => {
               event.preventDefault();

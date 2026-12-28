@@ -1,3 +1,4 @@
+use super::projects::ProjectCatalog;
 use super::*;
 use crate::server::{GatewayError, GatewayState};
 use axum::response::{IntoResponse, Response};
@@ -10,6 +11,7 @@ use axum::{
 
 pub(crate) fn routes() -> Router<GatewayState> {
     Router::new()
+        .route("/projects", get(list_projects).put(save_projects))
         .route("/inbox", get(list_inbox))
         .route("/inbox/{id}/{run}/read", axum::routing::put(read_inbox))
         .route("/inbox/{id}/{run}/decision", post(decide_inbox))
@@ -336,4 +338,23 @@ pub(crate) async fn decide_inbox(
 ) -> Result<StatusCode> {
     state.tasks.decide(id, run, input).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(get, path = "/api/v1/projects", tag = "projects",
+    responses((status = 200, body = ProjectCatalog)))]
+pub(crate) async fn list_projects(
+    State(state): State<GatewayState>,
+) -> Result<Json<ProjectCatalog>> {
+    Ok(Json(state.tasks.store.projects().await?))
+}
+
+#[utoipa::path(put, path = "/api/v1/projects", tag = "projects",
+    request_body = ProjectCatalog,
+    responses((status = 200, body = ProjectCatalog), (status = 400, description = "Invalid project"),
+        (status = 409, description = "Reload projects and reapply changes")))]
+pub(crate) async fn save_projects(
+    State(state): State<GatewayState>,
+    Json(catalog): Json<ProjectCatalog>,
+) -> Result<Json<ProjectCatalog>> {
+    Ok(Json(state.tasks.store.save_projects(catalog).await?))
 }

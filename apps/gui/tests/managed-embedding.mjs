@@ -23,10 +23,19 @@ try {
     if (req.method() === "POST") {
       writes.push([path, req.postDataJSON()]);
       if (path === "installations") {
-        state.job = { job_id: "job", phase: "copying", bytes: 1, total: 2 };
+        state.job = { job_id: "job", phase: "downloading", bytes: 1, total: 2, error: null };
       } else if (path === "profiles/local/probe") {
-        state.pid = 1;
+        state.pid = 42;
+        state.batches = 1;
+        return r.fulfill({ json: { elapsed_ms: 123 } });
+      } else if (path === "runtime/unload") {
+        state.pid = null;
       }
+    } else if (req.method() === "DELETE") {
+      writes.push(["DELETE:" + path, req.postDataJSON()]);
+      state.installed = false;
+      state.pid = null;
+      state.job = null;
     }
     return r.fulfill({ json: path === "catalog" ? { builtin_default: pin } : state });
   });
@@ -47,17 +56,29 @@ try {
   assert(await install.isDisabled());
   assert.deepEqual(writes, []);
   state.install_allowed = true;
+  state.download_configured = true;
   await button("Refresh").click();
   await install.click();
-  await page.getByText(/copying.*50%/).waitFor();
+  await page.getByText(/Downloading.*50%/).waitFor();
+  await page.getByRole("progressbar").waitFor();
   await button("Cancel installation").waitFor();
-  Object.assign(state, { installed: true, install_allowed: false, job: null });
+  Object.assign(state, { installed: true, install_allowed: false, job: { job_id: "job", phase: "ready", bytes: 2, total: 2, error: null } });
   await button("Refresh").click();
+  await page.getByText(/installed, verified, and passed self-test/i).waitFor();
   await button("Run self-test").click();
   await button("Unload").waitFor();
-  assert.deepEqual(writes, [["installations", pin], ["profiles/local/probe", pin]]);
+  await page.getByText(/PID 42/).waitFor();
+  await button("Clear model").click();
+  await button("Confirm clear").click();
+  await button("Install model").waitFor();
+  assert.deepEqual(writes, [
+    ["installations", pin],
+    ["profiles/local/probe", pin],
+    ["runtime/unload", pin],
+    ["DELETE:installations/local", pin],
+  ]);
   assert.deepEqual(errors, []);
-  console.log("Model installation, progress and paused rollout passed");
+  console.log("Model installation, progress, status and clear passed");
 } finally {
   await browser?.close();
   await server.close();

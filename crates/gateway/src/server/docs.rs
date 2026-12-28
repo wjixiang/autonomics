@@ -21,6 +21,8 @@ use crate::proto::*;
     ),
     paths(
         lifecycle::gateway_status,
+        tasks::list_projects,
+        tasks::save_projects,
         tasks::list_inbox,
         tasks::read_inbox,
         tasks::decide_inbox,

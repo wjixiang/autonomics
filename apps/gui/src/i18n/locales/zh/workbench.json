@@ -1,5 +1,6 @@
 {
   "projects": {
+    "syncError": "项目同步失败，将自动重试。",
     "manage": "管理 ACP 工作区",
     "launch": "新建会话",
     "launchIn": "在 {{name}} 中新建会话",

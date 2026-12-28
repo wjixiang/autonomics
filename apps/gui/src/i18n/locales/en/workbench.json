@@ -1,5 +1,6 @@
 {
   "projects": {
+    "syncError": "Project sync failed. Retrying automatically.",
     "manage": "Manage ACP workspaces",
     "launch": "New session",
     "launchIn": "New session in {{name}}",

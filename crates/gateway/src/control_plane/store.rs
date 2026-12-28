@@ -1,6 +1,7 @@
 //! The daemon owns the state directory exclusively. Serialize read/modify/write
 //! on one connection and commit a task, its attempts and workspace claim in
 //! one SQL statement. No database lock is held across calls to ACP.
+use super::projects::ProjectCatalog;
 use super::*;
 use turso::Connection;
 
@@ -63,6 +64,13 @@ impl Store {
             .build()
             .await?;
         let conn = db.connect()?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS project_catalog (
+            id INTEGER PRIMARY KEY CHECK(id = 1), snapshot TEXT NOT NULL
+        )",
+            (),
+        )
+        .await?;
         conn.execute("CREATE TABLE IF NOT EXISTS tasks (
             id TEXT PRIMARY KEY, claim TEXT UNIQUE, snapshot TEXT NOT NULL, updated_at INTEGER NOT NULL
         )", ()).await?;
@@ -327,6 +335,36 @@ impl Store {
             task.current.read_items.push(key);
         }
         save(&conn, &task).await
+    }
+}
+
+async fn read_projects(conn: &Connection) -> Result<ProjectCatalog> {
+    let mut rows = conn
+        .query("SELECT snapshot FROM project_catalog WHERE id = 1", ())
+        .await?;
+    match rows.next().await? {
+        Some(row) => Ok(serde_json::from_str(&row.get::<String>(0)?)?),
+        None => Ok(ProjectCatalog::default()),
+    }
+}
+
+impl Store {
+    pub(super) async fn projects(&self) -> Result<ProjectCatalog> {
+        let conn = self.db.lock().await;
+        read_projects(&conn).await
+    }
+
+    pub(super) async fn save_projects(&self, mut next: ProjectCatalog) -> Result<ProjectCatalog> {
+        let conn = self.db.lock().await;
+        next.validate_against(&read_projects(&conn).await?)?;
+        next.revision += 1;
+        conn.execute(
+            "INSERT INTO project_catalog(id, snapshot) VALUES (1, ?)
+             ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
+            [serde_json::to_string(&next)?],
+        )
+        .await?;
+        Ok(next)
     }
 }
 

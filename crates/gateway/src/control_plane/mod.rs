@@ -3,6 +3,7 @@
 pub(crate) mod api;
 mod goals;
 mod inbox;
+mod projects;
 mod review;
 mod scheduler;
 mod store;

@@ -44,9 +44,25 @@ try {
   const workspaces = [workspace];
   const deletions = [];
   await page.route("**/api/session", route => route.fulfill({ json: {} }));
-  await page.route("**/api/v1/**", route => {
+  let catalog = { revision: 0, projects: [] };
+  let conflict = false;
+  let offline = false;
+  const handleApi = route => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api/v1", "");
+    if (path === "/projects") {
+      if (offline) return route.fulfill({ status: 503, json: {} });
+      if (request.method() === "GET") return route.fulfill({ json: catalog });
+      const { revision, projects } = request.postDataJSON();
+      if (conflict) {
+        conflict = false;
+        catalog.revision++;
+        catalog.projects.find(p => p.name === "Alpha").goalIds = ["concurrent"];
+      }
+      if (revision !== catalog.revision) return route.fulfill({ status: 409, json: {} });
+      catalog = { revision: revision + 1, projects };
+      return route.fulfill({ json: catalog });
+    }
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
@@ -75,7 +91,8 @@ try {
     const detail = sessions.find(s => path === "/acp/sessions/" + s.id);
     if (detail) return route.fulfill({ json: detail });
     return route.fulfill({ status: 404, json: { error: "Unmocked test endpoint" } });
-  });
+  };
+  await page.route("**/api/v1/**", handleApi);
   await page.goto(origin);
   const sidebar = page.locator("[data-project-sidebar]");
   const button = name => sidebar.getByRole("button", { name, exact: true });
@@ -423,6 +440,52 @@ try {
   assert.equal(await workspaceDialog.getAttribute("data-kind"), "local");
   assert.equal(await nameInput.inputValue(), "");
   await page.keyboard.press("Escape");
+  // A second browser profile has independent storage and a legacy project
+  // with the same name. Preserve its ID and links without replacing Alpha.
+  await page.waitForFunction(() => !JSON.parse(localStorage.getItem("autonomics.projects.v1")).pendingBase);
+  const second = await browser.newPage();
+  await second.route("**/api/session", route => route.fulfill({ json: {} }));
+  await second.route("**/api/v1/**", handleApi);
+  await second.addInitScript(() => {
+    localStorage.setItem("autonomics.lang", "en");
+    if (!localStorage.getItem("autonomics.projects.v1")) {
+      localStorage.setItem("autonomics.projects.v1", JSON.stringify({
+        projects: [{ id: "legacy", name: "Alpha", taskIds: ["old"], sessionIds: ["obsolete"] }],
+      }));
+    }
+  });
+  conflict = true;
+  await second.goto(origin);
+  const otherSidebar = second.locator("[data-project-sidebar]");
+  await otherSidebar.getByRole("button", { name: "Alpha (2)", exact: true }).waitFor();
+  assert.deepEqual(catalog.projects.find(p => p.name === "Alpha").goalIds, ["concurrent"]);
+  const migrated = catalog.projects.find(p => p.id === "legacy");
+  assert.deepEqual(migrated.taskIds, ["old"]);
+  assert.equal("sessionIds" in migrated, false);
+  await second.reload();
+  await otherSidebar.getByRole("button", { name: "Alpha", exact: true }).waitFor();
+  offline = true;
+  await second.evaluate(async () => {
+    const store = await import("/src/app/workbench/workbench-store.ts");
+    store.setProjectWorkLink("legacy", "taskIds", "pending", true);
+  });
+  await otherSidebar.getByText(/Project sync failed/).waitFor();
+  await second.reload();
+  await otherSidebar.getByText(/Project sync failed/).waitFor();
+  // The other client changed the same project while this one was offline.
+  catalog.revision++;
+  const changed = catalog.projects.find(p => p.id === "legacy");
+  changed.taskIds = ["remote"];
+  changed.name = "Renamed remotely";
+  offline = false;
+  await second.evaluate(() => window.dispatchEvent(new Event("online")));
+  await otherSidebar.getByText(/Project sync failed/).waitFor({ state: "hidden" });
+  assert.deepEqual(catalog.projects.find(p => p.id === "legacy").taskIds, ["remote", "pending"]);
+  await second.close();
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await button("Renamed remotely").waitFor();
+  assert.equal(catalog.projects.filter(p => p.id === "legacy").length, 1);
   assert.deepEqual(errors, []);
   console.log("PASS: project-workbench.mjs");
 } finally {

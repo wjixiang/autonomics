@@ -1,6 +1,7 @@
 /** Project-local layouts share a registry of editor kinds. The global
  * workbench keeps its original storage key and editor IDs across upgrades. */
-import { GLOBAL_PROJECT, readProjectIndex, saveProjectIndex, type Project, type ProjectIndex } from "./project-index";
+import { gatewayRequest, GatewayHttpError } from "@/gateway";
+import { GLOBAL_PROJECT, mergeProjects, readProjectIndex, saveProjectIndex, type Project, type ProjectIndex } from "./project-index";
 import { useSyncExternalStore } from "react";
 import { newId } from "@/lib/utils";
 import { editorKind } from "./editor-registry";
@@ -268,7 +269,75 @@ export function parkedWorkbenches() {
   return parked.values();
 }
 
-function updateIndex(next: ProjectIndex) {
+let syncing = false;
+// Only reuse a revision obtained in this session. A reload always reads the
+// gateway first, even when the browser has pending edits.
+let baseRevision: number | undefined;
+
+async function syncProjects() {
+  if (syncing) return;
+  syncing = true;
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const remote = baseRevision !== undefined && index.base !== index.projects
+        ? { revision: baseRevision, projects: index.base }
+        : await gatewayRequest("GET", "/projects", undefined, { signal: AbortSignal.timeout(15000) });
+      if (!Array.isArray(remote?.projects) || !Number.isSafeInteger(remote.revision)) {
+        throw new Error("Invalid project catalog");
+      }
+      baseRevision = remote.revision;
+      const local = index.projects;
+      let projects = mergeProjects(index.base, local, remote.projects);
+      if (projects !== remote.projects && JSON.stringify(projects) !== JSON.stringify(remote.projects)) {
+        try {
+          const body = { revision: remote.revision, projects };
+          const saved = await gatewayRequest("PUT", "/projects", body, {
+            signal: AbortSignal.timeout(15000),
+            // Small saves can finish even when the user immediately closes the tab.
+            keepalive: new Blob([JSON.stringify(body)]).size < 64000,
+          });
+          baseRevision = saved.revision;
+          projects = saved.projects;
+        } catch (error) {
+          baseRevision = undefined;
+          if (error instanceof GatewayHttpError && error.status === 409) continue;
+          throw error;
+        }
+      }
+      // More edits can arrive during PUT. Rebase them on the acknowledged save.
+      const pending = index.projects !== local;
+      const visible = pending ? mergeProjects(local, index.projects, projects) : projects;
+      const active = visible.some(p => p.id === index.active && !p.archived) ? index.active : GLOBAL_PROJECT;
+      if (pending || index.syncError || index.base !== local || JSON.stringify(visible) !== JSON.stringify(local)) {
+        updateIndex({ ...index, active, projects: visible, base: projects, syncError: false }, true);
+      }
+      if (!pending) return;
+    }
+    throw new Error("Project catalog changed during save");
+  } catch {
+    if (!index.syncError) updateIndex({ ...index, syncError: true }, true);
+  } finally {
+    syncing = false;
+  }
+}
+
+export function watchProjects() {
+  const refresh = () => { if (!document.hidden) void syncProjects(); };
+  refresh();
+  const timer = window.setInterval(refresh, 10000);
+  window.addEventListener("focus", refresh);
+  window.addEventListener("online", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", refresh);
+    window.removeEventListener("online", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
+function updateIndex(next: ProjectIndex, fromGateway = false) {
+  const changed = next.projects !== index.projects;
   const switching = next.active !== index.active;
   if (switching) {
     parked.set(index.active, state);
@@ -278,6 +347,7 @@ function updateIndex(next: ProjectIndex) {
   }
   index = next;
   saveProjectIndex(index);
+  if (changed && !fromGateway) void syncProjects();
   if (switching) pruneUnknownEditors();
   for (const listener of listeners) listener();
 }

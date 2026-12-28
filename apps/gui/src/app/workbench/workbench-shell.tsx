@@ -20,6 +20,7 @@ import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
   cycleProject,
+  watchProjects,
   useProjectIndex,
   openBrowserTab,
   openEditor,
@@ -37,6 +38,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   const { collapsed } = useProjectIndex();
+  useEffect(watchProjects, []);
   const sheets = useMobileSheets();
   useEffect(() => {
     const browser = window.autonomicsBrowser;

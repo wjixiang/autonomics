@@ -286,6 +286,14 @@ impl NativeRuntime {
         if dir.exists() {
             fs::remove_dir_all(dir).await.map_err(|_| "remove_failed")?;
         }
+        let stage = self
+            .paths
+            .root
+            .join("staging")
+            .join(&self.paths.model.weights_sha256);
+        if stage.exists() {
+            let _ = fs::remove_dir_all(stage).await;
+        }
         *self.job.lock().unwrap() = None;
         Ok(())
     }
