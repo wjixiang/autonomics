@@ -6,8 +6,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 
-function fixture(rotation) {
-  const stream = 'BT /F1 20 Tf 1 0 0 1 82 700 Tm (Alignment regression test) Tj ET';
+function fixture(rotation, strokes = 0) {
+  const stream = '50 200 m 100 250 l S\n'.repeat(strokes) + 'BT /F1 20 Tf 1 0 0 1 82 700 Tm (Alignment regression test) Tj ET';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -42,6 +42,48 @@ try {
   }
   const executablePath = process.env.PDF_TEST_CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
   browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  // A keep-alive editor stays laid out even when another tab is active.
+  // Occlude it on the first drawing slice of a vector-heavy page.
+  const busy = await browser.newPage();
+  await busy.route(`${origin}/`, route => route.fulfill({ contentType: 'text/html',
+    body: '<body><main style="position:absolute;inset:0"></main><input style="position:fixed;z-index:99999"></body>' }));
+  await busy.route('**/vectors.pdf', route => route.fulfill({ contentType: 'application/pdf', body: fixture(0, 20000) }));
+  await busy.goto(origin);
+  await busy.evaluate(async () => {
+    await import('/src/app.css');
+    const { default: runtime } = await import('/@react-refresh');
+    runtime.injectIntoGlobalHook(window);
+    window.$RefreshReg$ = () => {};
+    window.$RefreshSig$ = () => type => type;
+    window.__vite_plugin_react_preamble_installed__ = true;
+    const { openStandalonePdf } = await import('/src/features/reader/pdf-reader.ts');
+    const host = document.querySelector('main');
+    localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+    const stroke = CanvasRenderingContext2D.prototype.stroke;
+    window.draws = 0;
+    CanvasRenderingContext2D.prototype.stroke = function (...args) {
+      if (this.canvas.className === 'reader-page-canvas' && ++window.draws === 1) {
+        host.inert = true;
+      }
+      return stroke.apply(this, args);
+    };
+    const bytes = new Uint8Array(await (await fetch('/vectors.pdf')).arrayBuffer());
+    await openStandalonePdf(bytes, 'Vectors', { host }, new AbortController().signal);
+  });
+  await busy.waitForFunction(() => document.querySelector('main').inert);
+  const stopped = await busy.evaluate(() => window.draws);
+  await busy.locator('body > input').pressSequentially('typing', { delay: 20 });
+  assert.equal(await busy.locator('body > input').inputValue(), 'typing');
+  assert.equal(await busy.evaluate(() => window.draws), stopped, 'hidden reader must stop drawing');
+  assert.equal(await busy.locator('.reader-thumbnail canvas').count(), 0);
+  await busy.evaluate(() => { document.querySelector('main').inert = false; });
+  await busy.locator('.reader-page-wrapper[data-has-bitmap=true]').waitFor();
+  assert.ok(await busy.evaluate(() => window.draws > 20000), 'cancelled page must resume');
+  await busy.locator('[data-action=sidebar]').first().evaluate(button => button.click());
+  await busy.locator('.reader-thumbnail canvas').waitFor();
+  await busy.close();
+  console.log('PASS interrupted vector rendering, background input, resume and lazy thumbnails');
+
   for (const dpr of [1, 1.5, 2]) {
     for (const rotation of [0, 90, 180, 270]) {
       // With the sidebar closed these widths produce exactly 100% fit width.

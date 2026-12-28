@@ -7,8 +7,7 @@ type Entry = { group?: Entry[]; revision?: (undo: boolean) => void };
 // The pinned engine exposes these commands on DocxEditor. The Vite adapter
 // attaches the live instance to its client, never to a global or another tab.
 interface Editor {
-  tracking: boolean;
-  input: { sel(): Selection | null; commandSelection: Selection | null; formatting: boolean };
+  input: { commandSelection: Selection | null; formatting: boolean };
   history: Entry[];
   future: Entry[];
   onHistory?: (undo: boolean, redo: boolean) => void;
@@ -67,51 +66,6 @@ function cut(runs: Inline[], at: number): [Inline[], Inline[]] {
   if (at > 0) throw Error("Word revision extends beyond its paragraph");
   return [left, right];
 }
-
-// Keep the model selection while the inline input has browser focus. Use
-// one tracked edit without changing the document's ongoing tracking mode.
-export function inlineSelection(client: DocumentClient) {
-  const editor = editorFor(client);
-  const selection = editor.input.sel();
-  if (!selection || selection.a.pa !== selection.f.pa) return;
-  const { pa } = selection.a;
-  const p = editor.para(pa);
-  if (!p) return;
-  const start = Math.min(selection.a.o, selection.f.o);
-  const end = Math.max(selection.a.o, selection.f.o);
-  const [left, tail] = cut(p.runs, start);
-  const [middle, right] = cut(tail, end - start);
-  if (middle.some(run => run.t !== "text" || run.tc || run.fld)) return;
-  const text = middle.map(run => run.t === "text" ? run.text : "").join("");
-  const style = middle[0] ?? left.at(-1) ?? right[0];
-  const paragraph = editor.allParas().findIndex(row => row.pa === pa) + 1;
-  if (!paragraph) return;
-  return {
-    pa, paragraph, start, end, text,
-    replace(value: string) {
-      if (client.closed || editor.para(pa) !== p) throw Error("Selection changed");
-      const { tracking, input } = editor;
-      const { commandSelection, formatting } = input;
-      try {
-        input.commandSelection = selection;
-        input.formatting = true;
-        editor.tracking = true;
-        const replacement: Inline = style?.t === "text" && !style.tc && !style.fld
-          ? { ...style, text: value } : { t: "text", text: value, s: {} };
-        const runs = [...left, ...(value ? [replacement] : []), ...right];
-        const caret = { pa, o: start + value.length };
-        editor.replace([pa], [{ ...p, runs, edited: true }], { a: caret, f: caret },
-          { label: "inline", want: true, remount: true });
-      } finally {
-        editor.tracking = tracking;
-        input.commandSelection = commandSelection;
-        input.formatting = formatting;
-      }
-    },
-  };
-}
-
-export type InlineSelection = NonNullable<ReturnType<typeof inlineSelection>>;
 
 export type LiveChange = {
   paragraph: number;

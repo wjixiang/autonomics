@@ -33,6 +33,22 @@ function write(bytes: Uint8Array, doc: Document) {
   return zipSync(files) as Uint8Array<ArrayBuffer>;
 }
 
+// The session retains the original archive for image previews and undo.
+// Only the worker's result buffer can be transferred without detaching it.
+async function writeArchive(bytes: Uint8Array, doc: Document) {
+  const worker = new Worker(new URL("./word-archive.worker.ts", import.meta.url), { type: "module" });
+  try {
+    return await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
+      worker.onmessage = event => resolve(event.data);
+      worker.onerror = event => reject(new Error(event.message || "Cannot write Word archive"));
+      worker.onmessageerror = () => reject(new Error("Cannot read Word archive result"));
+      worker.postMessage({ bytes, source: xml(doc) });
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
 function properties(node: Element, name: string) {
   const existing = child(node, name);
   if (existing) return existing;
@@ -511,7 +527,7 @@ export class WordRevisions {
     return write(this.bytes, clean);
   }
 
-  update(bytes: Uint8Array<ArrayBuffer>, tracking = this.tracking) {
+  async update(bytes: Uint8Array<ArrayBuffer>, tracking = this.tracking, exportFile = true) {
     if (!this.doc && !tracking && !this.tracking) return bytes;
     const next = parse(bytes);
     if (!next || !this.doc) throw Error("Cannot read Word revisions");
@@ -519,7 +535,7 @@ export class WordRevisions {
     this.doc = next;
     this.tracking = tracking;
     this.bytes = bytes;
-    return changes(next).length ? write(bytes, next) : bytes;
+    return exportFile && changes(next).length ? writeArchive(bytes, next) : bytes;
   }
 
   list(zh: boolean, client?: DocumentClient) {
@@ -614,9 +630,10 @@ export class WordSession {
     this.revisions = new WordRevisions(bytes);
   }
 
-  snapshot(file: Promise<Blob>, tracking = this.tracking) {
+  snapshot(file: Promise<Blob>, exportFile = false) {
+    const tracking = this.tracking;
     const bytes = file.then(blob => blob.arrayBuffer()).then(buffer => new Uint8Array(buffer));
-    const result = Promise.all([this.pending, bytes]).then(([, data]) => this.revisions.update(data, tracking));
+    const result = Promise.all([this.pending, bytes]).then(([, data]) => this.revisions.update(data, tracking, exportFile));
     this.pending = result.then(() => undefined, () => undefined);
     return result;
   }

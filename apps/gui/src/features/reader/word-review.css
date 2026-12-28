@@ -64,7 +64,7 @@
   --wr-red: #ff9b9b;
 }
 
-.word-review :is(header, form, .wr-controls, button) {
+.word-review :is(header, .wr-controls, button) {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -80,7 +80,7 @@
 .word-review header strong { margin-right: 8px; }
 .word-review header span, .word-review small { color: var(--muted-foreground); font-size: 12px; }
 .word-review .wr-count { font-variant-numeric: tabular-nums; }
-.word-review :is(.wr-undo, header strong + button) { margin-left: auto; }
+.word-review .wr-undo { margin-left: auto; }
 .word-review .wr-all { margin-left: 8px; }
 .word-review button {
   white-space: nowrap;
@@ -112,9 +112,6 @@
 .word-review .wr-detail span { display: inline-block; margin-right: 16px; }
 .word-review .wr-detail b { color: var(--wr-blue); }
 .word-review img { display: inline-block; max-width: 95px; height: 52px; object-fit: contain; margin-right: 6px; }
-.word-review form { padding: 6px 0; }
-.word-review input { min-width: 0; flex: 1; background: transparent; padding: 6px; outline: none; font-size: 14px; }
-.word-review form button { color: var(--wr-blue); border: 1px solid currentColor; }
 
 @container (max-width: 560px) {
   .word-review header { gap: 2px; padding: 5px; }

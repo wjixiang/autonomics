@@ -278,9 +278,9 @@ try {
     const { WordRevisions } = await import("/src/features/reader/word-revisions.ts");
     const [start, edit, ordinary] = inputs.map(data => new Uint8Array(data));
     const state = new WordRevisions(start);
-    state.update(start, true);
-    state.update(edit, false);
-    const result = state.update(ordinary);
+    await state.update(start, true, false);
+    await state.update(edit, false, false);
+    const result = await state.update(ordinary);
     return Array.from(result);
   }, [withImage, resized, later].map(data => Array.from(data)));
   const combined = new Uint8Array(mixed);
@@ -308,8 +308,7 @@ try {
   const reverted = await reviewMore(partial, "Reject remaining", /Paragraph formatting/);
   assert.doesNotMatch(documentXml(reverted), /w:jc|w:pPrChange/);
   assert.match(documentXml(reverted), /Hello Word!/);
-  // Inline input and review share the original editor. The controls must
-  // leave the previous line and the selected paragraph completely visible.
+  // Keep the in-document review controls without the replacement input.
   const inlineDocument = zipSync({ [word]: strToU8(documentXml(original).replace("<w:body>",
     "<w:body><w:p><w:r><w:t>Introduction</w:t></w:r></w:p>")) });
   await reopen(inlineDocument);
@@ -319,11 +318,12 @@ try {
   for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowLeft");
   assert.equal(await page.getByRole("button", { name: "Inline revision", exact: true }).count(), 0);
   await page.keyboard.press("Alt+i");
-  const draft = page.getByRole("textbox", { name: "Revision text" });
-  await draft.waitFor();
-  assert.equal(await draft.inputValue(), "Word");
-  await draft.fill("世界");
-  await draft.press("Enter");
+  assert.equal(await page.getByRole("textbox", { name: "Revision text" }).count(), 0);
+  assert.equal(await panel.count(), 0);
+  await track.click();
+  await page.keyboard.insertText("世界");
+  await page.waitForFunction(() => window.office.state.dirty);
+  await review.click();
   await panel.locator("ins").waitFor();
   assert.equal(await panel.locator("del").innerText(), "Word");
   assert.equal(await panel.locator("ins").innerText(), "世界");

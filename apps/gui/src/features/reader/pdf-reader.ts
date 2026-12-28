@@ -49,7 +49,46 @@ const TILE_OVERSCAN_PX = 220;
 const BUTTON_ZOOM_DEBOUNCE_MS = 120;
 const WHEEL_ZOOM_DEBOUNCE_MS = 150;
 const SCROLL_REFRESH_DEBOUNCE_MS = 80;
-const MAX_CACHED_BASE_PAGES = 16;
+const MAX_CACHED_BASE_PAGES = 8;
+
+// PDF.js schedules each continuation on the next animation frame. Admit only
+// one per frame across readers, leaving a paint opportunity between slices
+// of a single expensive page. Cancelled jobs must not retain their canvases.
+const renderSlices = new Map<RenderTask, () => void>();
+let slicePending = false;
+let lastInput = -Infinity;
+let lastSlice = -Infinity;
+const INPUT_QUIET_MS = 80;
+const MAX_SLICE_DELAY_MS = 250;
+
+function scheduleSlice() {
+  if (slicePending || !renderSlices.size) return;
+  slicePending = true;
+  requestAnimationFrame(() => {
+    slicePending = false;
+    const next = renderSlices.entries().next().value;
+    if (!next) return;
+    // Give typing and IME composition a quiet window. Keep making progress
+    // even during sustained input so no document can starve.
+    const now = performance.now();
+    if (now - lastInput < INPUT_QUIET_MS && now - lastSlice < MAX_SLICE_DELAY_MS) {
+      scheduleSlice();
+      return;
+    }
+    lastSlice = now;
+    renderSlices.delete(next[0]);
+    next[1]();
+    scheduleSlice();
+  });
+}
+
+function renderCooperatively(task: RenderTask) {
+  task.onContinue = (resume: () => void) => {
+    renderSlices.set(task, resume);
+    scheduleSlice();
+  };
+  return task.promise.finally(() => renderSlices.delete(task));
+}
 
 type PageInfo = {
   width: number;
@@ -232,7 +271,11 @@ class ZoteroStylePdfReader {
   private document: PDFDocumentProxy | null = null;
   private pageInfos = new Map<number, PageInfo>();
   private pageViews = new Map<number, PageView>();
-  private thumbnails = new Set<number>();
+  private thumbnailQueue = new Set<HTMLButtonElement>();
+  private thumbnailTask: RenderTask | null = null;
+  private activeThumbnail: HTMLButtonElement | null = null;
+  private paused = false;
+  private visibilityObserver = new MutationObserver(() => this.syncVisibility());
   private currentPage = 1;
   private pageCount = 0;
   private zoom = 1;
@@ -582,7 +625,34 @@ class ZoteroStylePdfReader {
 
     this.bindEvents();
     this.setupResponsiveSidebarMode();
+    // Workbench keep-alive tabs retain layout when occluded. Intersection
+    // observers rooted inside the tab cannot see that it has been hidden.
+    for (let el: HTMLElement | null = this.root; el; el = el.parentElement) {
+      this.visibilityObserver.observe(el, { attributes: true, attributeFilter: ["hidden", "inert", "aria-hidden"] });
+    }
+    document.addEventListener("visibilitychange", this.syncVisibility);
+    this.syncVisibility();
   }
+
+  private syncVisibility = () => {
+    const paused = document.hidden || !!this.root.closest('[hidden], [inert], [aria-hidden="true"]');
+    if (this.destroyed || paused === this.paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.thumbnailTask?.cancel();
+      for (const view of this.pageViews.values()) {
+        if (view.rendering || view.tileTask) this.cancelAllTasks(view);
+        if (view.tile) {
+          this.clearTile(view);
+          view.tileDirty = !!view.viewport && this.baseOutputScaleFor(view.viewport).capped;
+        }
+      }
+      this.evictDistantBaseCanvases();
+    } else {
+      this.requestRenderQueue();
+      this.syncThumbnails();
+    }
+  };
 
   private setupResponsiveSidebarMode() {
     const syncMode = (width: number, initial: boolean) => {
@@ -1168,6 +1238,7 @@ class ZoteroStylePdfReader {
 
     this.root.addEventListener("wheel", this.handleWheelZoom, { passive: false });
     document.addEventListener("keydown", this.handleToolEscape);
+    document.addEventListener("beforeinput", this.noteInput, true);
     document.addEventListener("pointerdown", this.handlePointerType, true);
     document.addEventListener("selectionchange", this.handleSelectionChange);
     this.readingArea.addEventListener("pointerdown", event => this.placeNote(event));
@@ -1197,6 +1268,10 @@ class ZoteroStylePdfReader {
       }
     });
   }
+
+  private readonly noteInput = () => {
+    lastInput = performance.now();
+  };
 
   private readonly handleToolEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || this.destroyed) return;
@@ -1491,7 +1566,8 @@ class ZoteroStylePdfReader {
     this.thumbnailObserver = null;
     this.pageViews.clear();
     this.pageInfos.clear();
-    this.thumbnails.clear();
+    this.thumbnailQueue.clear();
+    this.thumbnailTask?.cancel();
     this.textCache.clear();
     this.searchResults = [];
     this.textSelection.clear();
@@ -1552,9 +1628,16 @@ class ZoteroStylePdfReader {
       let anyIntersecting = false;
       for (const entry of entries) {
         entry.target.toggleAttribute("data-near-viewport", entry.isIntersecting);
-        if (entry.isIntersecting) anyIntersecting = true;
+        if (entry.isIntersecting) {
+          anyIntersecting = true;
+        } else {
+          const view = this.pageViews.get(Number((entry.target as HTMLElement).dataset.page));
+          if (view?.wrapper === entry.target && (view.rendering || view.tileTask)) {
+            this.cancelAllTasks(view);
+          }
+        }
       }
-      if (this.restoringViewport) return;
+      if (this.restoringViewport || this.paused) return;
       if (anyIntersecting && this.zoomRenderTimer === null) {
         this.requestRenderQueue();
       }
@@ -1652,39 +1735,59 @@ class ZoteroStylePdfReader {
     }
 
     this.thumbnailObserver?.disconnect();
-    const observer = new IntersectionObserver((entries, thumbnailObserver) => {
+    const observer = new IntersectionObserver(entries => {
+      if (observer !== this.thumbnailObserver) return;
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
         const button = entry.target as HTMLButtonElement;
-        thumbnailObserver.unobserve(button);
-        void this.renderThumbnail(button, Number(button.dataset.page));
+        if (entry.isIntersecting) this.thumbnailQueue.add(button);
+        else {
+          this.thumbnailQueue.delete(button);
+          if (button === this.activeThumbnail) this.thumbnailTask?.cancel();
+        }
       }
+      this.syncThumbnails();
     }, { root: this.thumbnailsPane, rootMargin: "300px" });
     this.thumbnailObserver = observer;
     this.thumbnailsPane
       .querySelectorAll<HTMLButtonElement>(".reader-thumbnail")
-      .forEach((button) => observer.observe(button));
+      .forEach(button => observer.observe(button));
   }
 
-  private async renderThumbnail(button: HTMLButtonElement, page: number) {
-    if (this.destroyed || !this.document || this.thumbnails.has(page)) return;
-    this.thumbnails.add(page);
+  private syncThumbnails() {
+    if (this.destroyed || this.paused || !this.sidebarOpen || this.activePane !== "thumbnails") {
+      this.thumbnailTask?.cancel();
+      return;
+    }
+    if (this.activeThumbnail || this.renderQueueRunning || !this.document) return;
+    const button = this.thumbnailQueue.values().next().value;
+    if (button) void this.renderThumbnail(button, this.document);
+  }
+
+  private async renderThumbnail(button: HTMLButtonElement, pdf: PDFDocumentProxy) {
+    this.activeThumbnail = button;
+    const canvas = document.createElement("canvas");
     try {
-      const proxy = await this.document.getPage(page);
+      const proxy = await pdf.getPage(Number(button.dataset.page));
+      if (!this.thumbnailQueue.has(button) || this.destroyed || this.paused ||
+          !this.sidebarOpen || this.activePane !== "thumbnails" || this.renderQueueRunning) return;
       const base = proxy.getViewport({ scale: 1, rotation: 0 });
       const viewport = proxy.getViewport({ scale: 226 / base.width });
-      const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
-      await proxy.render({
-        canvas,
-        viewport,
-      }).promise;
-      const holder = button.querySelector(".reader-thumbnail-canvas");
-      if (holder && !this.destroyed) holder.replaceChildren(canvas);
-      else canvas.remove();
-    } catch {
-      this.thumbnails.delete(page);
+      this.thumbnailTask = proxy.render({ canvas, viewport });
+      await renderCooperatively(this.thumbnailTask);
+      if (!this.destroyed && this.thumbnailQueue.delete(button)) {
+        this.thumbnailObserver?.unobserve(button);
+        button.querySelector(".reader-thumbnail-canvas")?.replaceChildren(canvas);
+      }
+    } catch (error) {
+      // Retry cancelled thumbnails on resume, but never spin on a broken page.
+      if ((error as Error).name !== "RenderingCancelledException") this.thumbnailQueue.delete(button);
+    } finally {
+      if (!canvas.isConnected) canvas.width = canvas.height = 0;
+      this.thumbnailTask = null;
+      this.activeThumbnail = null;
+      this.syncThumbnails();
     }
   }
 
@@ -2375,6 +2478,7 @@ class ZoteroStylePdfReader {
     this.infoPane.hidden = name !== "info";
     this.tagsPane.hidden = name !== "tags";
     this.searchPane.hidden = name !== "search";
+    this.syncThumbnails();
     if (emit) this.emitViewportChange();
   }
 
@@ -2384,6 +2488,7 @@ class ZoteroStylePdfReader {
 
   private setSidebarOpen(open: boolean, persist = true) {
     this.sidebarOpen = open;
+    this.syncThumbnails();
     this.root.classList.toggle("sidebar-closed", !open);
     if (persist) {
       window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
@@ -2954,7 +3059,7 @@ class ZoteroStylePdfReader {
   }
 
   private requestRenderQueue() {
-    if (this.destroyed || this.readingEnabled) return;
+    if (this.paused || this.destroyed || this.readingEnabled) return;
     if (this.renderQueueRunning) {
       this.renderQueuePending = true;
       return;
@@ -2962,32 +3067,43 @@ class ZoteroStylePdfReader {
     void this.pumpRenderQueue();
   }
 
+  private canPump() {
+    return !this.paused && !this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null;
+  }
+
   private async pumpRenderQueue() {
     if (this.renderQueueRunning) return;
     this.renderQueueRunning = true;
+    const failed = new Set<PageView>();
     try {
       do {
         this.renderQueuePending = false;
-        while (!this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null) {
+        while (this.canPump()) {
           this.evictOffscreenTiles();
-          const job = this.pickNextRenderJob();
+          const job = this.pickNextRenderJob(failed);
           if (!job) break;
           if (job.kind === "tile") {
             await this.renderPageTile(job.page);
           } else {
+            const view = this.pageViews.get(job.page)!;
+            const generation = view.generation;
             await this.renderPageBaseAndText(job.page);
+            // A rejected render leaves the same job dirty. Do not immediately
+            // retry it forever and starve input or other visible pages.
+            if (view.generation === generation && (view.baseDirty || !view.textRendered)) failed.add(view);
           }
         }
-        if (!this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null) {
+        if (this.canPump()) {
           this.evictDistantBaseCanvases();
         }
-      } while (this.renderQueuePending && !this.destroyed && !this.readingEnabled && this.zoomRenderTimer === null);
+      } while (this.renderQueuePending && this.canPump());
     } finally {
       this.renderQueueRunning = false;
+      this.syncThumbnails();
     }
   }
 
-  private pickNextRenderJob(): { page: number; kind: "tile" | "base" } | null {
+  private pickNextRenderJob(failed: Set<PageView>): { page: number; kind: "tile" | "base" } | null {
     const area = this.pageArea.getBoundingClientRect();
     const centerY = (area.top + area.bottom) / 2;
     let bestVisibleTile: { page: number; distance: number } | null = null;
@@ -2995,7 +3111,7 @@ class ZoteroStylePdfReader {
     let bestBufferBase: { page: number; distance: number } | null = null;
 
     for (const [page, view] of this.pageViews) {
-      if (!view.viewport) continue;
+      if (!view.viewport || failed.has(view)) continue;
       const rect = view.wrapper.getBoundingClientRect();
       const visible = rect.bottom > area.top && rect.top < area.bottom
         && rect.right > area.left && rect.left < area.right;
@@ -3015,7 +3131,8 @@ class ZoteroStylePdfReader {
         continue;
       }
 
-      const buffered = rect.bottom >= area.top - 600 && rect.top <= area.bottom + 600;
+      const buffered = rect.bottom >= area.top - 600 && rect.top <= area.bottom + 600
+        && rect.right >= area.left - 300 && rect.left <= area.right + 300;
       if (buffered && (view.baseDirty || !view.textRendered)) {
         if (!bestBufferBase || distance < bestBufferBase.distance) {
           bestBufferBase = { page, distance };
@@ -3226,7 +3343,7 @@ class ZoteroStylePdfReader {
   private async renderPageTile(page: number): Promise<void> {
     const view = this.pageViews.get(page);
     const pdfDocument = this.document;
-    if (!pdfDocument || this.destroyed || !view || !view.viewport || !view.tileDirty) return;
+    if (this.paused || !pdfDocument || this.destroyed || !view || !view.viewport || !view.tileDirty) return;
 
     if (this.tileCoversVisibleRect(view)) {
       view.tileDirty = false;
@@ -3251,7 +3368,7 @@ class ZoteroStylePdfReader {
     let offscreen: HTMLCanvasElement | null = null;
     try {
       const proxy = await pdfDocument.getPage(page);
-      if (this.destroyed || view.tileGeneration !== tileGeneration || !view.viewport) return;
+      if (this.paused || this.destroyed || view.tileGeneration !== tileGeneration || !view.viewport) return;
       const viewport = view.viewport;
 
       const tileCanvas = document.createElement("canvas");
@@ -3269,7 +3386,7 @@ class ZoteroStylePdfReader {
         transform: [sx, 0, 0, sy, -spec.left * sx, -spec.top * sy],
       });
       view.tileTask = task;
-      await task.promise;
+      await renderCooperatively(task);
       if (this.destroyed || view.tileGeneration !== tileGeneration) {
         tileCanvas.width = 0;
         tileCanvas.height = 0;
@@ -3318,7 +3435,7 @@ class ZoteroStylePdfReader {
   private async renderPageBaseAndText(page: number): Promise<void> {
     const view = this.pageViews.get(page);
     const pdfDocument = this.document;
-    if (!pdfDocument || this.destroyed || !view || !view.viewport) return;
+    if (this.paused || !pdfDocument || this.destroyed || !view || !view.viewport) return;
     if (!view.baseDirty && view.textRendered) {
       this.syncWrapperRenderingClass(view);
       return;
@@ -3362,7 +3479,7 @@ class ZoteroStylePdfReader {
             transform: [scaleX, 0, 0, scaleY, 0, 0],
           });
           view.task = task;
-          await task.promise;
+          await renderCooperatively(task);
           if (this.destroyed || view.generation !== generation) {
             baseCanvas.width = 0;
             baseCanvas.height = 0;
@@ -3515,12 +3632,17 @@ class ZoteroStylePdfReader {
     this.clearScheduledTimers();
     this.root.removeEventListener("wheel", this.handleWheelZoom);
     document.removeEventListener("keydown", this.handleToolEscape);
+    document.removeEventListener("beforeinput", this.noteInput, true);
     document.removeEventListener("pointerdown", this.handlePointerType, true);
     document.removeEventListener("selectionchange", this.handleSelectionChange);
     if (this.selectionChangeTimer !== null) window.clearTimeout(this.selectionChangeTimer);
     this.textSelection.destroy();
     this.resizeObserver?.disconnect();
     this.rootResizeObserver?.disconnect();
+    document.removeEventListener("visibilitychange", this.syncVisibility);
+    this.visibilityObserver.disconnect();
+    this.thumbnailQueue.clear();
+    this.thumbnailTask?.cancel();
     this.pageObserver?.disconnect();
     this.thumbnailObserver?.disconnect();
     for (const view of this.pageViews.values()) {

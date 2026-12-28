@@ -4,7 +4,6 @@ import { Eye, FileCheck2, FilePenLine, Save } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { inlineSelection, type InlineSelection } from "./word-live-review";
 import WordReview from "./word-review";
 import { WordSession } from "./word-revisions";
 
@@ -47,8 +46,6 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
   const root = useRef<HTMLDivElement>(null);
   const [initialWord] = useState(() => extension === "docx" && editing ? new WordSession(bytes) : undefined);
   const word = useRef(initialWord);
-  const [selection, setSelection] = useState<InlineSelection>();
-  const [initialIndex, setInitialIndex] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const viewer = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<ReturnType<WordSession["revisions"]["list"]>>();
@@ -92,37 +89,11 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
     restoreSheet.current = initialSheet;
     setError("");
     setReviewing(false);
-    setSelection(undefined);
     word.current = extension === "docx" && editing ? new WordSession(bytes) : undefined;
     setSource(new Blob([(word.current?.revisions.view() ?? bytes).slice()]));
   }, [bytes, initialSheet, extension, editing]);
 
-  function beginInline() {
-    const client = word.current?.client;
-    if (!client) return;
-    const target = inlineSelection(client);
-    if (!target) {
-      setError(zh ? "请在同一段内选取尚未修订的文字。" : "Select unmarked text within one paragraph.");
-      return;
-    }
-    setError("");
-    setSelection(target);
-    setItems(undefined);
-    setReviewing(true);
-  }
-
-  function submitInline(text: string) {
-    if (!selection) return;
-    try {
-      selection.replace(text);
-      setSelection(undefined);
-      void reviewDetails(selection);
-    } catch (cause) {
-      setError(String(cause));
-    }
-  }
-
-  async function reviewDetails(target?: InlineSelection) {
+  async function reviewDetails() {
     const session = word.current;
     if (!session?.client) return;
     setItems(undefined);
@@ -130,13 +101,7 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
     try {
       await session.snapshot(session.client.call("save"));
       if (session !== word.current) return;
-      const list = session.revisions.list(zh, session.client);
-      if (target) {
-        const index = list.findIndex(item => item.paragraph === target.paragraph && item.type === "text" &&
-          item.offset <= target.start && item.offset + (item.from?.length ?? 0) + (item.to?.length ?? 0) >= target.start);
-        setInitialIndex(Math.max(0, index));
-      }
-      setItems(list);
+      setItems(session.revisions.list(zh, session.client));
     } catch (cause) {
       setReviewing(false);
       setError(String(cause));
@@ -181,7 +146,7 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
       throw new Error("Unexpected Office export format");
     }
     const session = word.current;
-    const next = session ? await session.snapshot(Promise.resolve(file)) : new Uint8Array(await file.arrayBuffer());
+    const next = session ? await session.snapshot(Promise.resolve(file), true) : new Uint8Array(await file.arrayBuffer());
     await editing.save(next);
     baseline.current = next;
     setError("");
@@ -199,14 +164,8 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
         if (viewer.current?.contains(event.target as Node) && event.key !== "Tab") {
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === "Escape") { setSelection(undefined); setReviewing(false); }
+          if (event.key === "Escape") setReviewing(false);
         }
-        return;
-      }
-      if (wordEditing && event.altKey && event.code === "KeyI" && !event.nativeEvent.isComposing) {
-        event.preventDefault();
-        event.stopPropagation();
-        beginInline();
         return;
       }
       if (wordEditing && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey &&
@@ -234,12 +193,10 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
                 aria-keyshortcuts="Control+Shift+E Meta+Shift+E" title={`${strings.docx.track} (Ctrl/⌘+Shift+E)`}
                 onClick={() => toggleTracking(root.current!)}>
                 <FilePenLine size={16} aria-hidden />
-                <span>{tracking ? (zh ? "修订中" : "Tracking") : trackLabel}</span>
               </button>
               <button type="button" className="de-mode" title={strings.docx.reviewTitle} aria-label={strings.docx.review}
-                onClick={() => { setInitialIndex(0); void reviewDetails(); }} disabled={saving}>
+                onClick={reviewDetails} disabled={saving}>
                 <FileCheck2 size={16} aria-hidden />
-                <span>{strings.docx.review}</span>
               </button>
             </div>}
             {toolbarExtra}
@@ -257,9 +214,8 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
           onSave={editing ? save : undefined}
           onError={cause => setError(cause.message)} />
       </div>
-      {reviewing && <WordReview key={initialIndex} items={items} viewer={viewer} zh={zh} onDecide={decide}
-        onHistory={reviewHistory} canUndo={canUndo} canRedo={canRedo} initialIndex={initialIndex} selection={selection}
-        onSubmit={submitInline} onClose={() => { setSelection(undefined); setReviewing(false); }} />}
+      {reviewing && <WordReview items={items} viewer={viewer} zh={zh} onDecide={decide}
+        onHistory={reviewHistory} canUndo={canUndo} canRedo={canRedo} onClose={() => setReviewing(false)} />}
     </div>
     {error && <p role="alert" className="border-t p-2 text-sm text-destructive">{error}</p>}
     {error && !kind && fallback}
