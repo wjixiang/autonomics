@@ -7833,6 +7833,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "futures",
  "jieba-rs",
  "local-fs",
  "percent-encoding",

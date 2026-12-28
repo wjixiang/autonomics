@@ -83,6 +83,11 @@ pub struct ListFilter {
 
 #[async_trait]
 pub trait WikiEntryStorage: Send + Sync {
+    /// Restore a safe transaction boundary before accepting another command.
+    async fn recover_after_panic(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// 新建条目。title 先 trim 再落库;trim 后为空返回
     /// [`Error::EmptyTitle`],与现存条目重复(trim 后精确匹配,**含回收
     /// 站中未净删的条目**)返回 [`Error::DuplicateTitle`]。同时建立检索

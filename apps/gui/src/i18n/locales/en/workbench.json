@@ -48,6 +48,7 @@
     "placeholderAcp": "Search ACP sessions, workspaces, and harnesses…",
     "empty": "No matching results",
     "emptyCommands": "No matching commands",
+    "wikiUnavailable": "The knowledge base is unavailable. Please try again later.",
     "emptyWiki": "No matching knowledge base entries",
     "emptyTabs": "No matching open tabs",
     "emptyLiterature": "No matching literature",

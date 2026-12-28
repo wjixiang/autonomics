@@ -456,6 +456,15 @@ impl TursoWikiStorage {
 
 #[async_trait]
 impl WikiEntryStorage for TursoWikiStorage {
+    async fn recover_after_panic(&self) -> Result<()> {
+        let conn = self.locked().await;
+        // An unwind skips the explicit rollback in run_in_txn.
+        if !conn.is_autocommit()? {
+            conn.execute("ROLLBACK", ()).await?;
+        }
+        Ok(())
+    }
+
     async fn create_entry(&self, entry: KnowledgeEntryData) -> Result<()> {
         self.create_entry_with_cells(entry, &[]).await
     }
@@ -3531,6 +3540,29 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn recovery_rolls_back_interrupted_writes() {
+        let storage = TursoWikiStorage::open_in_memory().await.unwrap();
+        {
+            let conn = storage.locked().await;
+            conn.execute("BEGIN", ()).await.unwrap();
+            conn.execute(
+                "INSERT INTO search_docs (entry_id, length) VALUES ('partial', 1)",
+                (),
+            )
+            .await
+            .unwrap();
+        }
+        storage.recover_after_panic().await.unwrap();
+        let conn = storage.locked().await;
+        assert!(conn.is_autocommit().unwrap());
+        let mut rows = conn
+            .query("SELECT entry_id FROM search_docs", ())
+            .await
+            .unwrap();
+        assert!(rows.next().await.unwrap().is_none());
     }
 
     #[test]

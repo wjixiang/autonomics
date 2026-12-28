@@ -1,7 +1,8 @@
 import "./project-sidebar.css";
 import { ProjectWorkSection } from "@/features/control-plane";
 import { ProjectAcp, ProjectActivity } from "./project-acp";
-import { useState } from "react";
+import { SidebarResizeHandle } from "@/components/ui/container-sidebar";
+import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, Check, Folder, FolderOpen, Layers, Pencil, Plus, Target, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SplitSectionPane, SplitSections, type SplitSectionItem } from "@/components/ui/split-sections";
@@ -41,6 +42,39 @@ function saveCollapsedSections(sections: ReadonlySet<string>) {
   }
 }
 
+const WIDTH_KEY = "autonomics.workbench.projectSidebarWidth.v1";
+const MIN_WIDTH = 176;
+
+function useProjectSidebarWidth() {
+  const [viewport, setViewport] = useState(window.innerWidth);
+  const [preferred, setPreferred] = useState<number | null>(() => {
+    try {
+      const saved = Number(localStorage.getItem(WIDTH_KEY));
+      if (Number.isFinite(saved) && saved >= MIN_WIDTH) return saved;
+    } catch { /* Storage may be unavailable. */ }
+    return null;
+  });
+
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  function saveWidth(next: number | null) {
+    setPreferred(next);
+    try {
+      if (next === null) localStorage.removeItem(WIDTH_KEY);
+      else localStorage.setItem(WIDTH_KEY, String(next));
+    } catch { /* Resizing still works without storage. */ }
+  }
+
+  const maxWidth = Math.min(480, Math.floor(viewport / 2));
+  const clampWidth = (next: number) => Math.round(Math.max(MIN_WIDTH, Math.min(maxWidth, next)));
+  const width = clampWidth(preferred ?? Math.min(256, viewport * 0.14));
+  return { width, maxWidth, clampWidth, saveWidth };
+}
+
 export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
   const { t } = useTranslation("workbench");
   const { projects, active, syncError } = useProjectIndex();
@@ -56,6 +90,7 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
     editor, groupId, focused: groupId === groups.active && group.activeId === editor.id,
   })));
   const stacked = Boolean(onSelect);
+  const { width, maxWidth, clampWidth, saveWidth } = useProjectSidebarWidth();
 
   function toggleSection(id: string) {
     setCollapsedSections(currentSet => {
@@ -246,10 +281,11 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
   return (
     <aside
       data-project-sidebar=""
+      style={stacked ? undefined : { width }}
       aria-label={t("projects.title")}
       className={cn(
         "min-h-0 shrink-0 bg-sidebar text-sm text-sidebar-foreground",
-        !stacked && "flex w-[clamp(11rem,14vw,16rem)] flex-col overflow-hidden border-r",
+        !stacked && "relative flex flex-col border-r",
       )}
     >
       <SplitSections
@@ -259,6 +295,17 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
         sashTitle={t("projects.resizeSectionsHint")}
         stacked={stacked}
       />
+      {!stacked && (
+        <SidebarResizeHandle
+          side="left"
+          width={width}
+          minWidth={MIN_WIDTH}
+          maxWidth={maxWidth}
+          clampWidth={clampWidth}
+          onWidthChange={saveWidth}
+          onReset={() => saveWidth(null)}
+        />
+      )}
     </aside>
   );
 }

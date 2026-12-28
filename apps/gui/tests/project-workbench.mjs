@@ -159,8 +159,25 @@ try {
   await button("Beta 2").click();
   assert.equal(await draft.inputValue(), "still editing");
   await button("Alpha").click();
+
+  const edge = sidebar.locator(':scope > [role="separator"][aria-orientation="vertical"]');
+  const sidebarWidth = () => sidebar.evaluate(el => el.getBoundingClientRect().width);
+  const initialWidth = await sidebarWidth();
+  const box = await edge.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + box.width / 2, box.y + 180);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + 180, { steps: 5 });
+  await page.mouse.up();
+  const draggedWidth = await sidebarWidth();
+  assert.ok(Math.abs(draggedWidth - initialWidth - 100) <= 2);
   await page.reload();
   await panes.nth(1).waitFor();
+  assert.equal(await sidebarWidth(), draggedWidth);
+  await edge.press("ArrowLeft");
+  assert.equal(await sidebarWidth(), draggedWidth - 12);
+  await edge.dblclick();
+  assert.equal(await sidebarWidth(), initialWidth);
   assert.equal(await tabs.first().getAttribute("data-context-tab-id"), alphaId);
   const layout = await page.evaluate(async () => (await import("/src/app/workbench/workbench-store.ts")).getWorkbenchState());
   assert.equal(layout.groups.active, "secondary");

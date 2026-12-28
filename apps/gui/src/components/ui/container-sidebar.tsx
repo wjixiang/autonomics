@@ -133,6 +133,61 @@ function usePanelWidth({
   return { width, setWidth, clampWidth, drawerWidth };
 }
 
+export function SidebarResizeHandle({
+  side,
+  width,
+  minWidth,
+  maxWidth,
+  clampWidth,
+  onWidthChange,
+  onReset,
+}: {
+  side: SidebarSide;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  clampWidth: (next: number) => number;
+  onWidthChange: (width: number) => void;
+  onReset?: () => void;
+}) {
+  const { t } = useTranslation("workbench");
+  const isLeft = side === "left";
+  return (
+    <div
+      role="separator"
+      aria-label={t("shell.resizeSidebar")}
+      aria-orientation="vertical"
+      aria-valuemin={minWidth}
+      aria-valuemax={maxWidth}
+      aria-valuenow={width}
+      tabIndex={0}
+      className={cn(
+        "absolute inset-y-0 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-transparent hover:after:bg-primary focus-visible:after:bg-primary",
+        isLeft ? "-right-1" : "-left-1",
+      )}
+      onDoubleClick={onReset}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const aside = event.currentTarget.parentElement;
+        if (!aside) return;
+        const rect = aside.getBoundingClientRect();
+        onWidthChange(clampWidth(isLeft ? event.clientX - rect.left : rect.right - event.clientX));
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const grow = isLeft ? event.key === "ArrowRight" : event.key === "ArrowLeft";
+        onWidthChange(clampWidth(width + (grow ? 12 : -12)));
+      }}
+    />
+  );
+}
+
 /** One docked or overlaying sidebar panel with its width resizer. */
 function SidebarPanel({
   side,
@@ -159,7 +214,6 @@ function SidebarPanel({
   onWidthChange: (width: number) => void;
   children: ReactNode;
 }) {
-  const { t } = useTranslation("workbench");
   if (!open) return null;
   const isLeft = side === "left";
   return (
@@ -188,36 +242,13 @@ function SidebarPanel({
         {children}
       </div>
       {!isDrawer && (
-        <div
-          role="separator"
-          aria-label={t("shell.resizeSidebar")}
-          aria-orientation="vertical"
-          aria-valuemin={minWidth}
-          aria-valuemax={maxWidth}
-          aria-valuenow={width}
-          tabIndex={0}
-          className={cn(
-            "absolute inset-y-0 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:bg-transparent hover:after:bg-primary focus-visible:after:bg-primary",
-            isLeft ? "-right-1" : "-left-1",
-          )}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            const aside = event.currentTarget.parentElement;
-            if (!aside) return;
-            const rect = aside.getBoundingClientRect();
-            onWidthChange(clampWidth(isLeft ? event.clientX - rect.left : rect.right - event.clientX));
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            const grow = isLeft ? event.key === "ArrowRight" : event.key === "ArrowLeft";
-            onWidthChange(clampWidth(width + (grow ? 12 : -12)));
-          }}
+        <SidebarResizeHandle
+          side={side}
+          width={width}
+          minWidth={minWidth}
+          maxWidth={maxWidth}
+          clampWidth={clampWidth}
+          onWidthChange={onWidthChange}
         />
       )}
     </aside>

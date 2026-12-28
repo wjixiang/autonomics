@@ -162,6 +162,8 @@ function CommandPaletteContent({
   const [recentWiki, setRecentWiki] = useState<EntrySummary[]>([]);
   const [recentLoaded, setRecentLoaded] = useState(false);
   const [wikiResults, setWikiResults] = useState<EntrySummary[] | null>(null);
+  const [wikiFailed, setWikiFailed] = useState(false);
+  const [recentFailed, setRecentFailed] = useState(false);
   const [wikiLoading, setWikiLoading] = useState(false);
   const wikiRunIdRef = useRef(0);
   const [cellPage, setCellPage] = useState<{ key: string; offset: number }>();
@@ -283,7 +285,10 @@ function CommandPaletteContent({
         setRecentLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) setRecentLoaded(true);
+        if (!cancelled) {
+          setRecentFailed(true);
+          setRecentLoaded(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -301,6 +306,7 @@ function CommandPaletteContent({
   // Debounced BM25 full-text + tag search for Knowledge Base entries.
   const shouldSearchWiki = scope === "all" || scope === "wiki";
   useEffect(() => {
+    setWikiFailed(false);
     if (!shouldSearchWiki || (!hasTextQuery && !hasTagFilter)) {
       wikiRunIdRef.current += 1;
       setWikiLoading(false);
@@ -336,9 +342,11 @@ function CommandPaletteContent({
             }),
           );
           if (runId !== wikiRunIdRef.current) return;
+          setWikiFailed(hits.length > 0 && hydrated.every((item) => item === null));
           setWikiResults(hydrated.filter((item): item is EntrySummary => item !== null));
         } catch {
           if (runId !== wikiRunIdRef.current) return;
+          setWikiFailed(true);
           setWikiResults([]);
         } finally {
           if (runId === wikiRunIdRef.current) setWikiLoading(false);
@@ -738,10 +746,13 @@ function CommandPaletteContent({
     t,
   ]);
 
-  // In wiki scope a typed name is also a title the user may want to create,
-  // whether or not the search found it.
+  // Only offer creation once the search has ruled out a visible exact match.
+  const wikiUnavailable = shouldSearchWiki && (isQueryEmpty ? recentFailed : wikiFailed);
   const createEntryTitle =
-    scope === "wiki" && hasTextQuery ? parsedQuery.text : null;
+    scope === "wiki" && hasTextQuery && !wikiLoading && !wikiUnavailable &&
+    !wikiItems.some(({ entry }) => entry.title === parsedQuery.text)
+      ? parsedQuery.text
+      : null;
   const CREATE_ENTRY_ID = "wiki:create";
 
   // Section caps for interleaved `"all"` view.
@@ -925,6 +936,7 @@ function CommandPaletteContent({
       createEntryTitle === null) ||
       (scope === "literature" && literatureLoading && visibleLiterature.length === 0));
   const hasAnyRows =
+    wikiUnavailable ||
     visibleTabs.length > 0 ||
     visibleCommands.length > 0 ||
     visibleAcp.length > 0 ||
@@ -1227,6 +1239,11 @@ function CommandPaletteContent({
                   </>
                 ) : null}
 
+                {wikiUnavailable ? (
+                  <div role="alert" className="px-4 py-3 text-sm text-muted-foreground">
+                    {t("palette.wikiUnavailable")}
+                  </div>
+                ) : null}
                 {visibleWiki.length > 0 || createEntryTitle !== null ? (
                   <>
                     <PaletteSectionHeader

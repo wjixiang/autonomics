@@ -458,6 +458,33 @@ fn stabilize_daemon_cwd(config: &mut gateway::RuntimeConfig) -> color_eyre::Resu
     })
 }
 
+const GATEWAY_LOG: &str = "autonomics-gateway.log";
+
+/// Capture the original stack before Tokio or a command handler catches the unwind.
+/// Use an independent writer to avoid re-entering tracing from a panic and to
+/// keep diagnostics even with RUST_LOG=off and stderr redirected to /dev/null.
+fn install_gateway_panic_hook(log_dir: &std::path::Path) {
+    use std::io::Write;
+    use tracing_subscriber::fmt::MakeWriter;
+
+    let appender = RollingFileAppender::new(Rotation::DAILY, log_dir, GATEWAY_LOG);
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let stack = std::backtrace::Backtrace::force_capture();
+        let record = format!(
+            "{} ERROR gateway panic pid={} thread={} {:?} {info}\nstack backtrace:\n{stack:#}\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"),
+            std::process::id(),
+            thread.name().unwrap_or("<unnamed>"),
+            thread.id(),
+        );
+        let _ = appender.make_writer().write_all(record.as_bytes());
+        // Preserve color-eyre's diagnostics on the launcher's startup pipe.
+        previous(info);
+    }));
+}
+
 /// File log under the absolute state dir (independent of the launcher's
 /// cwd). The daemon child's stdio is closed, so the file is the only
 /// log sink.
@@ -469,8 +496,8 @@ fn init_gateway_logging(state_dir: &std::path::Path) -> color_eyre::Result<()> {
     let log_dir: PathBuf = state_dir.join("logs");
     std::fs::create_dir_all(&log_dir)?;
 
-    let file_appender =
-        RollingFileAppender::new(Rotation::DAILY, &log_dir, "autonomics-gateway.log");
+    install_gateway_panic_hook(&log_dir);
+    let file_appender = RollingFileAppender::new(Rotation::DAILY, &log_dir, GATEWAY_LOG);
     let file_writer = file_appender.with_max_level(Level::DEBUG);
 
     // Mirror INFO+ to stderr during startup: the launcher pipes the
@@ -545,5 +572,54 @@ mod startup_tail_tests {
         assert!(rendered.contains("(first 10 lines cut)"));
         assert!(!rendered.contains("line 9\n"));
         assert!(rendered.contains(&format!("  line {}\n", STDERR_TAIL_LINES + 9)));
+    }
+}
+
+#[cfg(test)]
+mod panic_log_tests {
+    use super::*;
+
+    #[test]
+    fn caught_task_panic_reaches_gateway_log() {
+        // Both the panic hook and the tracing subscriber are process-global.
+        const CHILD_DIR: &str = "AUTONOMICS_TEST_PANIC_LOG_DIR";
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            init_gateway_logging(std::path::Path::new(&dir)).unwrap();
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("panic-test-worker")
+                .build()
+                .unwrap();
+            let task = runtime.spawn(async { panic!("gateway panic probe") });
+            assert!(runtime.block_on(task).unwrap_err().is_panic());
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("panic_log_tests::caught_task_panic_reaches_gateway_log")
+            .arg("--nocapture")
+            .env(CHILD_DIR, dir.path())
+            .env("RUST_LOG", "off")
+            .env("RUST_BACKTRACE", "0")
+            .env("RUST_LIB_BACKTRACE", "0")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains("gateway panic probe"), "{stderr}");
+        let log = std::fs::read_dir(dir.path().join("logs"))
+            .unwrap()
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(log.contains("thread=panic-test-worker"), "{log}");
+        assert!(
+            log.contains("serve.rs:") && log.contains("gateway panic probe"),
+            "{log}"
+        );
+        assert!(
+            log.contains("stack backtrace:") && log.contains("   0:"),
+            "{log}"
+        );
     }
 }

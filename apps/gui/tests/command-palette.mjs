@@ -259,6 +259,9 @@ try {
       return route.fulfill({ json: { entries: filtered } });
     }
     if (path === "/wiki/search") {
+      if (url.searchParams.get("q") === "高血压") {
+        return route.fulfill({ status: 503, json: { error: "wiki worker unavailable" } });
+      }
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       const tagsParam = url.searchParams.get("tags") ?? "";
       const tags = tagsParam
@@ -658,7 +661,13 @@ try {
   await dialog.waitFor();
   await input.fill("#");
   await dialog.getByRole("button", { name: /知识库.*显示全部/ }).waitFor();
-  await input.pressSequentially("Organoid Passaging");
+  await input.fill("高血压");
+  await dialog.getByRole("alert").filter({ hasText: "知识库暂时无法访问" }).waitFor();
+  assert.equal(await dialog.getByRole("option", { name: /新建词条「高血压」/ }).count(), 0);
+  await input.fill("CRISPR Off-Target Kinetics");
+  await dialog.getByRole("option", { name: /CRISPR Off-Target Kinetics/ }).waitFor();
+  assert.equal(await dialog.getByRole("option", { name: /新建词条「CRISPR Off-Target Kinetics」/ }).count(), 0);
+  await input.fill("Organoid Passaging");
   const createRow = dialog.getByRole("option", { name: /新建词条「Organoid Passaging」/ });
   await createRow.waitFor();
   const postedTitles = [];

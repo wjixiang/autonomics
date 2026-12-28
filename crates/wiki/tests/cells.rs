@@ -953,3 +953,39 @@ async fn legacy_cell_rows_migrate_with_ids_and_placement_intact() {
         "Retained title"
     );
 }
+
+#[tokio::test]
+async fn failed_acp_snapshot_does_not_stop_wiki_search() {
+    use std::sync::Arc;
+    use wiki::service::{AcpCellSource, AcpSnapshotFuture};
+
+    struct BrokenSource;
+    impl AcpCellSource for BrokenSource {
+        fn snapshot<'a>(&'a self, _: &'a str) -> AcpSnapshotFuture<'a> {
+            Box::pin(async { panic!("snapshot failed") })
+        }
+    }
+
+    let storage = Arc::new(TursoWikiStorage::open_in_memory().await.unwrap());
+    let wiki = wiki::service::start(storage);
+    wiki.set_acp_source(Arc::new(BrokenSource)).await.unwrap();
+    let id = uuid::Uuid::new_v4();
+    wiki.create_entry(entry(id, "高血压", "")).await.unwrap();
+    let acp = wiki::cells::encode_json("acp", &serde_json::json!({"session_id":"s1"}))
+        .unwrap()
+        .unwrap();
+    let failed = wiki
+        .create_entry_with_cells(
+            entry(uuid::Uuid::new_v4(), "broken", ""),
+            vec![cell("acp", &acp)],
+        )
+        .await;
+    assert!(matches!(failed, Err(wiki::error::Error::WorkerGone(_))));
+    assert_eq!(
+        wiki.search("高血压", 10).await.unwrap()[0].entry_id,
+        id.to_string()
+    );
+    wiki.create_entry(entry(uuid::Uuid::new_v4(), "after", ""))
+        .await
+        .unwrap();
+}

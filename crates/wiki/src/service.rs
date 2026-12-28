@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use futures::FutureExt;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::cells::{
@@ -521,8 +522,31 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
             let started = std::time::Instant::now();
             let kind = command.kind();
             tracing::debug!(command = kind, "wiki worker: begin");
-            let before = std::mem::discriminant(&command);
-            let _ = before;
+            if !self.dispatch(command).await {
+                return;
+            }
+            let took = started.elapsed();
+            if took > std::time::Duration::from_secs(2) {
+                tracing::warn!(
+                    command = kind,
+                    took_ms = took.as_millis() as u64,
+                    "wiki worker: slow command"
+                );
+            }
+            tracing::debug!(
+                command = kind,
+                took_ms = took.as_millis() as u64,
+                "wiki worker: done"
+            );
+        }
+        tracing::debug!("wiki worker exiting: control channel closed");
+    }
+
+    // Never replay a failed command: its write may already have committed.
+    // Dropping its reply reports failure to that caller alone.
+    async fn dispatch(&mut self, command: WikiCommand) -> bool {
+        let kind = command.kind();
+        let action = async {
             match command {
                 WikiCommand::CreateEntry {
                     entry,
@@ -970,21 +994,20 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
                     let _ = reply.send(result);
                 }
             }
-            let took = started.elapsed();
-            if took > std::time::Duration::from_secs(2) {
-                tracing::warn!(
-                    command = kind,
-                    took_ms = took.as_millis() as u64,
-                    "wiki worker: slow command"
-                );
+        };
+        if let Err(panic) = std::panic::AssertUnwindSafe(action).catch_unwind().await {
+            let reason = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic");
+            tracing::error!(command = kind, reason, "wiki command panicked");
+            if let Err(error) = self.store.recover_after_panic().await {
+                tracing::error!(%error, "wiki storage recovery failed");
+                return false;
             }
-            tracing::debug!(
-                command = kind,
-                took_ms = took.as_millis() as u64,
-                "wiki worker: done"
-            );
         }
-        tracing::debug!("wiki worker exiting: control channel closed");
+        true
     }
 }
 

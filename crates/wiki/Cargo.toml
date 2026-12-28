@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+futures.workspace = true
 text-embedding = { path = "../text-embedding" }
 thiserror.workspace = true
 async-trait.workspace = true

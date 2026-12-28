@@ -108,11 +108,6 @@ export function ActivityBar(props: {
       )}
     >
       <div className={cn("flex items-center gap-0.5", !props.mobile && "flex-col")}>
-        {!props.mobile && (
-          <RailButton mobile={false} label={t("projects.toggle")} icon={PanelLeft}
-            title={projects.find(p => p.id === active)?.name ?? t("projects.global")}
-            active={!collapsed} onClick={toggleProjectSidebar} />
-        )}
         <RailButton
           mobile={props.mobile}
           label={t("views.bibliography")}
@@ -185,6 +180,11 @@ export function ActivityBar(props: {
         className={props.mobile ? "min-w-2 flex-1" : "min-h-2 w-full flex-1"}
       />
       <div className={cn("flex shrink-0 items-center gap-0.5", !props.mobile && "flex-col")}>
+        {!props.mobile && (
+          <RailButton mobile={false} label={t("projects.toggle")} icon={PanelLeft}
+            title={projects.find(p => p.id === active)?.name ?? t("projects.global")}
+            active={!collapsed} onClick={toggleProjectSidebar} />
+        )}
         <RailButton
           mobile={props.mobile}
           label={t("activityBar.search")}

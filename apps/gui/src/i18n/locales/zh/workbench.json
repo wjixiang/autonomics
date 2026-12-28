@@ -48,6 +48,7 @@
     "placeholderAcp": "搜索 ACP 会话、工作区与 Harness…",
     "empty": "没有匹配的结果",
     "emptyCommands": "没有匹配的命令",
+    "wikiUnavailable": "知识库暂时无法访问，请稍后重试。",
     "emptyWiki": "没有匹配的知识库词条",
     "emptyTabs": "没有匹配的已打开标签页",
     "emptyLiterature": "没有匹配的文献",
