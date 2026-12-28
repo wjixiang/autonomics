@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { newGatewayRequestId } from "@/gateway";
-import { setProjectWorkLink } from "@/app/workbench/workbench-store";
+import { setProjectWorkLink, useProjectIndex } from "@/app/workbench/workbench-store";
 import { Target } from "lucide-react";
 import { GoalFields, type GoalDraft } from "./goal-fields";
 import { CheckpointView } from "./details";
@@ -39,13 +39,15 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
   const incomplete = kind === "newGoal" && (!draft.objective.trim() || !criteria.length);
   const [error, setError] = useState("");
   const [goalId, setGoalId] = useState(goal?.id ?? "");
-  const [workspaceId, setWorkspaceId] = useState(task?.input.workspace_id ?? "");
+  const project = useProjectIndex().projects.find(p => p.id === projectId);
+  const [selectedWorkspace, setWorkspaceId] = useState(task?.input.workspace_id ?? "");
+  const workspaceId = kind === "newTask" && project ? project.workspaceId : selectedWorkspace;
   const [harnessId, setHarnessId] = useState("");
   const [scheduled, setScheduled] = useState(false);
   const [source, setSource] = useState("");
   const activeGoals = data.goals.filter(g => g.status === "active");
   const selectedGoal = activeGoals.find(g => g.id === goalId);
-  const workspaces = data.workspaces.filter(w => !w.archived);
+  const workspaces = data.workspaces.filter(w => !w.archived && (kind !== "newTask" || !project || w.id === project.workspaceId));
   const workspace = workspaces.find(w => w.id === workspaceId);
   const harnesses = data.harnesses.filter(h => h.enabled && (kind !== "continue" ||
     h.id === task?.input.harness_id || task?.input.allowed_harness_ids.includes(h.id)));
@@ -137,7 +139,7 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
             {activeGoals.map(g => <option key={g.id} value={g.id}>{g.original.objective}</option>)}
           </select></label>
           {!!selectedGoal?.original.constraints.length && <p className="work-note">{selectedGoal.original.constraints.join("\n")}</p>}
-          <label>{t("workspace")}<select value={workspaceId} required onChange={e => {
+          <label>{t("workspace")}<select value={workspaceId ?? ""} disabled={Boolean(project)} required onChange={e => {
             setWorkspaceId(e.target.value);
             const preferred = workspaces.find(w => w.id === e.target.value)?.default_harness_id;
             if (!harnessId && harnesses.some(h => h.id === preferred)) setHarnessId(preferred!);

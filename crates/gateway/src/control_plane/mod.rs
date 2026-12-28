@@ -26,6 +26,8 @@ pub(crate) struct ControlPlane {
     store: Store,
     acp: Arc<AcpManager>,
     shutdown: CancellationToken,
+    // Serialize project binding with workspace archive/delete across the two stores.
+    pub(crate) project_binding: tokio::sync::Mutex<()>,
     schedule_changed: Arc<tokio::sync::Notify>,
 }
 

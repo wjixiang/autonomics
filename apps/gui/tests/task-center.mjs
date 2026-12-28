@@ -43,7 +43,7 @@ try {
     if (path === "/acp/harnesses") return reply([
       { id: "fixture", preset: "codex", name: "Codex", enabled: true, permission_mode: "ask", attach_mcp: false },
     ]);
-    if (path === "/acp/workspaces") return reply([{ id: "ws", name: "Retrieval lab", root_path: "/lab" }]);
+    if (path === "/acp/workspaces") return reply([{ id: "ws", name: "Retrieval lab", root_path: "/lab" }, { id: "other", name: "Other lab", root_path: "/other" }]);
     if (["/acp/presets", "/acp/sessions"].includes(path)) return reply([]);
     if (path === "/goals") return reply(goals);
     if (path === "/tasks") return reply(tasks);
@@ -191,8 +191,10 @@ try {
   const sidebar = page.locator("[data-project-sidebar]");
   const createProject = async name => {
     await button(sidebar, "New project").click();
-    await sidebar.getByRole("textbox").fill(name);
-    await button(sidebar, "Save").click();
+    await dialog.getByRole("textbox").fill(name);
+    await dialog.getByRole("combobox").click();
+    await page.getByRole("option", { name: new RegExp(name + " lab") }).click();
+    await button(dialog, "Save").click();
     await button(sidebar, "Project goals and tasks").click();
     await button(center, "Manage links").waitFor();
   };
@@ -231,7 +233,8 @@ try {
   await fill("objective", "Standalone check");
   await dialog.getByLabel("Run once later").check();
   await fill("time", "2035-02-02T09:00");
-  await selects.nth(1).selectOption("ws");
+  assert.equal(await selects.nth(1).inputValue(), "ws");
+  assert.ok(await selects.nth(1).isDisabled());
   await selects.nth(2).selectOption("fixture");
   await submit();
   await detail.getByText("Standalone check").waitFor();
@@ -281,7 +284,8 @@ try {
   await fill("objective", "Check references");
   await dialog.getByLabel("Run once later").check();
   await fill("time", "2035-02-03T09:00");
-  await selects.nth(1).selectOption("ws");
+  assert.equal(await selects.nth(1).inputValue(), "ws");
+  assert.ok(await selects.nth(1).isDisabled());
   await selects.nth(2).selectOption("fixture");
   await submit();
   assert.equal(tasks.at(-1).input.goal_id, goals[1].id);

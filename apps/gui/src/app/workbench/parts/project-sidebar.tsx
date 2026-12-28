@@ -1,19 +1,20 @@
 import "./project-sidebar.css";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ProjectDialog } from "./project-dialog";
 import { ProjectWorkspaceTools } from "./project-workspace-tools";
 import { ProjectWorkSection } from "@/features/control-plane";
 import { ProjectAcp, ProjectActivity } from "./project-acp";
 import { SidebarResizeHandle } from "@/components/ui/container-sidebar";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Check, Folder, FolderOpen, FolderTree, GitBranch, Layers, Pencil, Plus, Target, X } from "lucide-react";
+import { Archive, ArchiveRestore, Folder, FolderOpen, FolderTree, GitBranch, Layers, Settings2, Plus, Target, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SplitSectionPane, SplitSections, type SplitSectionItem } from "@/components/ui/split-sections";
 import { cn } from "@/lib/utils";
 import { EditorTabIcon } from "./editor-tab-icon";
 import { resolveEditorTitle, useEditorTitleVersion } from "../editor-tab-api";
-import { GLOBAL_PROJECT, type Project } from "../project-index";
+import { GLOBAL_PROJECT } from "../project-index";
 import {
-  activateEditor, allGroups, archiveProject, openEditor, projectLayout, saveProject, switchProject,
+  activateEditor, allGroups, archiveProject, openEditor, projectLayout, deleteArchivedProject, switchProject,
   useProjectIndex, useWorkbenchState,
 } from "../workbench-store";
 
@@ -73,17 +74,16 @@ function useProjectSidebarWidth(tools: boolean) {
 
   const maxWidth = Math.min(480, Math.floor(viewport / 2));
   const clampWidth = (next: number) => Math.round(Math.max(MIN_WIDTH, Math.min(maxWidth, next)));
-  const width = clampWidth(preferred ?? (tools ? 288 : Math.min(256, viewport * 0.14)));
+  const width = clampWidth(preferred ?? (tools ? 288 : Math.min(256, viewport * 0.2)));
   return { width, maxWidth, clampWidth, saveWidth };
 }
 
 export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
   const { t } = useTranslation("workbench");
-  const { projects, active, syncError } = useProjectIndex();
+  const { projects, active, syncError, base } = useProjectIndex();
   const { groups } = useWorkbenchState();
   useEditorTitleVersion();
-  const [editing, setEditing] = useState<Partial<Project> | null>(null);
-  const [duplicate, setDuplicate] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<string>>(loadCollapsedSections);
   const current = projects.find(project => project.id === active);
   const activeProjects = projects.filter(p => !p.archived);
@@ -126,12 +126,6 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
     onSelect?.();
   }
 
-  function edit(project: Partial<Project>) {
-    expandSection("projects");
-    setEditing(project);
-    setDuplicate(false);
-  }
-
   const sections: SplitSectionItem[] = [
     {
       id: "projects",
@@ -151,31 +145,13 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
               className={headerAction}
               title={t("projects.new")}
               aria-label={t("projects.new")}
-              onClick={() => edit({})}
+              onClick={() => setEditing("")}
             >
               <Plus className="size-3.5" />
             </button>
           }
         >
           {syncError && <p role="status" className="px-2 text-xs text-muted-foreground">{t("projects.syncError")}</p>}
-          {editing && (
-            <form className="mb-2" onSubmit={event => {
-              event.preventDefault();
-              if (!saveProject(editing.name ?? "", editing.id)) return setDuplicate(true);
-              setEditing(null);
-              if (!editing.id) onSelect?.();
-            }}>
-              <div className="flex items-center gap-0.5">
-                <input autoFocus aria-label={t("projects.name")} placeholder={t("projects.name")} maxLength={80}
-                  className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-sm"
-                  value={editing.name ?? ""} onChange={event => edit({ ...editing, name: event.target.value })}
-                  onKeyDown={event => { if (event.key === "Escape") setEditing(null); }} />
-                <button className={action} disabled={!editing.name?.trim()} aria-label={t("projects.save")}><Check className="size-4" /></button>
-                <button type="button" className={action} aria-label={t("projects.cancel")} onClick={() => setEditing(null)}><X className="size-4" /></button>
-              </div>
-              {duplicate && <p role="alert" className="mt-1 text-xs text-destructive">{t("projects.duplicate")}</p>}
-            </form>
-          )}
           {[{ id: GLOBAL_PROJECT, name: t("projects.global") }, ...activeProjects].map(project => {
             const selected = active === project.id;
             const layout = projectLayout(project.id);
@@ -192,7 +168,7 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
                   <span className="truncate">{project.name}</span>
                   {globalSessions
                     ? <ProjectActivity sessions={globalSessions} />
-                    : <ProjectActivity workspaceIds={project.workspaceIds ?? []} />}
+                    : <ProjectActivity workspaceId={project.workspaceId} />}
                 </button>
                 {selected && project.id !== GLOBAL_PROJECT && (
                   <>
@@ -200,7 +176,7 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
                       openEditor({ kind: "task-center" });
                       onSelect?.();
                     }}><Target className="size-3.5" /></button>
-                    <button className={action} title={t("projects.rename")} aria-label={t("projects.rename")} onClick={() => edit(project)}><Pencil className="size-3.5" /></button>
+                    <button className={action} title={t("projects.settings")} aria-label={t("projects.settings")} onClick={() => setEditing(project.id)}><Settings2 className="size-3.5" /></button>
                     <button className={action} title={t("projects.archive")} aria-label={t("projects.archive")} onClick={() => {
                       setEditing(null);
                       archiveProject(project.id, true);
@@ -214,9 +190,15 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
             <details className="mt-2">
               <summary className={cn(heading, "cursor-pointer py-1")}>{t("projects.archived")} ({archived.length})</summary>
               {archived.map(project => (
-                <button key={project.id} className={cn(row, "w-full")} title={t("projects.restore")} onClick={() => archiveProject(project.id, false)}>
-                  <ArchiveRestore className="size-4 shrink-0" /><span className="truncate">{project.name}</span>
-                </button>
+                <div key={project.id} className="flex items-center">
+                  <button className={row} title={t("projects.restore")} onClick={() => archiveProject(project.id, false)}>
+                    <ArchiveRestore className="size-4 shrink-0" /><span className="truncate">{project.name}</span>
+                  </button>
+                  <button className={cn(action, "disabled:opacity-40")} disabled={!base.some(p => p.id === project.id && p.archived)}
+                    title={t("projects.delete")} aria-label={t("projects.delete")} onClick={() => {
+                    if (window.confirm(t("projects.confirmDelete", { name: project.name }))) deleteArchivedProject(project.id);
+                  }}><Trash2 className="size-4" /></button>
+                </div>
               ))}
             </details>
           )}
@@ -317,6 +299,8 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
         </TabsContent>
         {tab !== "projects" && <ProjectWorkspaceTools key={active} tab={tab} onFileOpened={onSelect} />}
       </Tabs>
+      {editing !== null && <ProjectDialog project={projects.find(item => item.id === editing)}
+        onClose={() => setEditing(null)} onSaved={() => { setEditing(null); onSelect?.(); }} />}
       {!stacked && (
         <SidebarResizeHandle
           side="left"

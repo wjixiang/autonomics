@@ -1,5 +1,6 @@
 // The workspace tab of the ACP sidebar: each workspace with the sessions
 // opened in it under it. The sessions in no workspace have their own tab.
+import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { Fragment, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Folder, FolderOpen, GitFork, Sparkles, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -182,6 +183,7 @@ export function AcpWorkspaceTree(props: {
 }) {
   const { t } = useTranslation("acp");
   const { onDelete } = props;
+  const bound = new Set(useProjectIndex().projects.map(project => project.workspaceId));
   const archivesLoaded = useAcpSelector(state => state.archivesLoaded);
   const expanded = (group: AcpWorkspaceGroup) =>
     // Open while it has any sessions (active or archived); a workspace none ran in yet starts closed.
@@ -240,7 +242,7 @@ export function AcpWorkspaceTree(props: {
                   <ContextMenuItem onClick={() => props.onInspect(workspace.id)}>{t("sidebar.openWorkspace")}</ContextMenuItem>
                   <AcpExternalOpenContextMenu workspaceId={workspace.id} />
                   <ContextMenuItem onClick={() => props.onNewWorktree(workspace)}>{t("workspace.newWorktree")}</ContextMenuItem>
-                  {onDelete && <>
+                  {onDelete && !bound.has(workspace.id) && <>
                     <ContextMenuSeparator />
                     <ContextMenuItem variant="destructive" onClick={() => onDelete(workspace)}>
                       <Trash2 />{t("workspace.deleteWorkspace")}

@@ -1,5 +1,6 @@
-import { activeProjectId } from "@/app/workbench/workbench-store";
+import { activeProjectId, currentProject } from "@/app/workbench/workbench-store";
 import { useMemo, useState } from "react";
+import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { Plus, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -38,9 +39,11 @@ export async function launchHarnessSession(
 ): Promise<SessionDetail> {
   try {
     const origin = activeProjectId();
+    const project = currentProject();
+    if (project && !project.workspaceId) throw new Error(i18next.t("workbench:projects.unavailable"));
     const detail = await createAcpSession({
       harness_id: harness.id,
-      workspace_id: workspace?.id,
+      workspace_id: project?.workspaceId ?? workspace?.id,
       attach_mcp: harness.attach_mcp,
       auto_start: true,
     });

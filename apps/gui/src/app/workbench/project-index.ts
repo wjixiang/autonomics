@@ -7,8 +7,9 @@ export type Project = {
   goalIds?: string[];
   /** Only standalone tasks. Goal tasks follow their parent. */
   taskIds?: string[];
-  workspaceIds?: string[];
-  showAllAcp?: boolean;
+  workspaceId?: string;
+  /** Legacy choices only. These do not grant access or reserve a workspace. */
+  pendingWorkspaceIds?: string[];
 };
 
 function resourceIds(value: unknown): string[] {
@@ -20,22 +21,30 @@ export type ProjectIndex = { active: string; projects: Project[]; collapsed: boo
 
 const KEY = "autonomics.projects.v1";
 
-function parseProjects(items: Project[]): Project[] {
+export function parseProjects(items: (Project & { workspaceIds?: string[] })[]): Project[] {
+  const claims = new Map<string, number>();
+  for (const item of items) {
+    for (const id of resourceIds(item?.workspaceIds)) claims.set(id, (claims.get(id) ?? 0) + 1);
+  }
   const ids = new Set([GLOBAL_PROJECT]);
   return items.filter((item: Project) => {
     if (typeof item?.id !== "string" || !item.id.trim() || ids.has(item.id) ||
         typeof item.name !== "string" || !item.name.trim()) return false;
     ids.add(item.id);
     return true;
-  }).map((project: Project) => ({
-    id: project.id,
-    name: project.name.trim(),
-    archived: project.archived === true,
-    showAllAcp: project.showAllAcp === true,
-    goalIds: resourceIds(project.goalIds),
-    taskIds: resourceIds(project.taskIds),
-    workspaceIds: resourceIds(project.workspaceIds),
-  }));
+  }).map(project => {
+    const candidates = resourceIds(project.pendingWorkspaceIds ?? project.workspaceIds);
+    const workspaceId = project.workspaceId || (project.workspaceIds && candidates.length === 1
+      && claims.get(candidates[0]) === 1 ? candidates[0] : undefined);
+    return {
+      id: project.id,
+      name: project.name.trim(),
+      archived: project.archived === true,
+      goalIds: resourceIds(project.goalIds),
+      taskIds: resourceIds(project.taskIds),
+      ...(workspaceId ? { workspaceId } : { pendingWorkspaceIds: candidates }),
+    };
+  });
 }
 
 export function readProjectIndex(): ProjectIndex {
@@ -69,11 +78,16 @@ export function saveProjectIndex(index: ProjectIndex) {
 
 // Replay only local changes over the latest gateway snapshot. In particular,
 // linking one workspace must not undo another client's link or rename.
-export function mergeProjects(base: Project[], local: Project[], remote: Project[]) {
+export function mergeProjects(base: Project[], local: Project[], remote: Project[], available?: Set<string>) {
   if (base === local) return remote;
   const previous = new Map(base.map(p => [p.id, p]));
   const merged = new Map(remote.map(p => [p.id, p]));
-  const names = new Set(remote.map(p => p.name.toLowerCase()));
+  const localIds = new Set(local.map(p => p.id));
+  for (const old of base) {
+    if (old.archived && !localIds.has(old.id) && merged.get(old.id)?.archived) merged.delete(old.id);
+  }
+  const names = new Set([...merged.values()].map(p => p.name.toLowerCase()));
+  const occupied = new Set([...merged.values()].map(p => p.workspaceId).filter(Boolean));
   for (const project of local) {
     const before = previous.get(project.id);
     const current = merged.get(project.id);
@@ -82,10 +96,21 @@ export function mergeProjects(base: Project[], local: Project[], remote: Project
     if (!before && current) continue;
     if (before && !current) continue;
     const next = { ...(current ?? project) };
+    // The acknowledged owner wins a race between two clients. Keep the
+    // other project and its layout, asking for another workspace.
+    if (!current?.workspaceId && project.workspaceId && before?.workspaceId !== project.workspaceId) {
+      if (occupied.has(project.workspaceId) || (available && !available.has(project.workspaceId))) {
+        delete next.workspaceId;
+        next.pendingWorkspaceIds ??= [project.workspaceId];
+      } else {
+        next.workspaceId = project.workspaceId;
+        delete next.pendingWorkspaceIds;
+        occupied.add(project.workspaceId);
+      }
+    }
     if (before) {
       if (before.archived !== project.archived) next.archived = project.archived;
-      if (before.showAllAcp !== project.showAllAcp) next.showAllAcp = project.showAllAcp;
-      for (const key of ["workspaceIds", "goalIds", "taskIds"] as const) {
+      for (const key of ["goalIds", "taskIds"] as const) {
         const old = new Set(before[key]);
         const links = new Set(next[key]);
         const wanted = new Set(project[key]);

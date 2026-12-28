@@ -1,3 +1,4 @@
+import { ProjectDialog } from "./parts/project-dialog";
 import { ProjectSidebar } from "./parts/project-sidebar";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,6 +21,8 @@ import { openBibliographyEditor } from "./static-commands";
 import "./static-commands";
 import {
   cycleProject,
+  switchProject,
+  useActiveProject,
   watchProjects,
   useProjectIndex,
   openBrowserTab,
@@ -38,6 +41,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   const { collapsed } = useProjectIndex();
+  const project = useActiveProject();
   useEffect(watchProjects, []);
   const sheets = useMobileSheets();
   useEffect(() => {
@@ -123,6 +127,9 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
             </>
           )}
 
+          {project && !project.workspaceId && (
+            <ProjectDialog key={project.id} project={project} onClose={() => switchProject("global")} onSaved={() => {}} />
+          )}
           <NewAcpSessionDialog open={spawnOpen} onOpenChange={setSpawnOpen} />
           <CommandPalette />
         </main>

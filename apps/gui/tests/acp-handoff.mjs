@@ -138,8 +138,7 @@ try {
 
   const rail = page.locator('nav').first();
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
-  await page.locator('[data-acp-sidebar-tab="list"]').click();
-  await page.getByRole('button', { name: /Handoff chat/ }).and(page.locator('[data-acp-session-row]:not([data-project-sidebar] *)')).click();
+  await page.locator('[data-project-acp] [data-acp-session-row="s1"]').click();
 
   const pane = page.locator('[data-acp-session="s1"]');
   await pane.getByText('Here is the plan', { exact: true }).waitFor();

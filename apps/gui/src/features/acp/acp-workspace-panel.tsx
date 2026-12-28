@@ -2,6 +2,7 @@
 // Its header and actions, its mounts, the file panel, the deliverables in
 // `outputs/`, and its Git changes.
 import { useEffect, useState } from "react";
+import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { useTranslation } from "react-i18next";
 import { Copy, Database, FolderOpen, GitBranch, GitFork, Hammer, Link2, Lock, Pin, PinOff, Plus, Server, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -95,6 +96,8 @@ export function AcpWorkspacePanel(props: {
 }) {
   const { t } = useTranslation("acp");
   const { workspace } = props;
+  const owner = useProjectIndex().projects.find(project => project.workspaceId === workspace.id);
+  const boundTitle = owner ? t("workbench:projects.owner", { name: owner.name }) : undefined;
   // "page" lays the settings out like the Settings screen, for the workspace
   // tab's main area; the default stacks them for narrow sidebars.
   const page = props.layout === "page";
@@ -667,14 +670,14 @@ export function AcpWorkspacePanel(props: {
                     )}
                     <Button
                       variant="secondary"
-                      disabled={busy}
+                      disabled={busy || Boolean(owner)} title={boundTitle}
                       onClick={() => void run(() => updateAcpWorkspace(workspace.id, { archived: !workspace.archived }))}
                     >
                       {workspace.archived ? t("workspace.unarchive") : t("workspace.archive")}
                     </Button>
                   </SettingsRow>
                   <SettingsRow title={t("workspace.deleteWorkspace")} description={t("workspace.deleteWorkspaceDesc", { name: workspace.name })}>
-                    <Button variant="destructive" disabled={busy} data-testid="acp-workspace-delete" onClick={() => setDeleting(true)}>
+                    <Button variant="destructive" disabled={busy || Boolean(owner)} title={boundTitle} data-testid="acp-workspace-delete" onClick={() => setDeleting(true)}>
                       <Trash2 />{t("workspace.deleteWorkspace")}
                     </Button>
                   </SettingsRow>
@@ -756,12 +759,12 @@ export function AcpWorkspacePanel(props: {
                   <Button
                     size="xs"
                     variant="secondary"
-                    disabled={busy}
+                    disabled={busy || Boolean(owner)} title={boundTitle}
                     onClick={() => void run(() => updateAcpWorkspace(workspace.id, { archived: !workspace.archived }))}
                   >
                     {workspace.archived ? t("workspace.unarchive") : t("workspace.archive")}
                   </Button>
-                  <Button size="xs" variant="destructive" disabled={busy} data-testid="acp-workspace-delete" onClick={() => setDeleting(true)}>
+                  <Button size="xs" variant="destructive" disabled={busy || Boolean(owner)} title={boundTitle} data-testid="acp-workspace-delete" onClick={() => setDeleting(true)}>
                     <Trash2 className="size-3" />{t("workspace.deleteWorkspace")}
                   </Button>
                 </div>

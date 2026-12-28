@@ -1,5 +1,3 @@
-import { useAcpScope } from "./acp-project";
-import { AcpProjectScope } from "./acp-project-scope";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -126,7 +124,6 @@ export function AcpSidebar(props: {
   const [listArchivedOpen, setListArchivedOpen] = useState(false);
   const [newWorkspaceId, setNewWorkspaceId] = useState<string | undefined>(undefined);
   const workspaceState = useAcpWorkspaces();
-  const { scope } = useAcpScope();
   const tabs = SIDEBAR_TABS;
   const selectWorkspace = (workspaceId: string) => {
     if (!props.onSelectWorkspace) openAcpWorkspaceTab(workspaceId);
@@ -145,22 +142,21 @@ export function AcpSidebar(props: {
     const active: SessionSummary[] = [];
     const archived: SessionSummary[] = [];
     for (const session of acp.sessions) {
-      if (scope && !scope.workspaceIds?.includes(session.workspace_id ?? "")) continue;
       if (session.archived) archived.push(session);
       else active.push(session);
     }
     return { activeSessions: active, archivedSessions: archived };
-  }, [acp.sessions, scope]);
+  }, [acp.sessions]);
 
   // The workspace tab hangs each workspace's sessions under it.
   const groups = useMemo(
     () =>
-      (workspaceState.workspaces ?? []).filter(w => !scope || scope.workspaceIds?.includes(w.id)).map((workspace) => ({
+      (workspaceState.workspaces ?? []).map((workspace) => ({
         workspace,
         sessions: activeSessions.filter((session) => session.workspace_id === workspace.id),
         archivedSessions: archivedSessions.filter((session) => session.workspace_id === workspace.id),
       })),
-    [workspaceState.workspaces, activeSessions, archivedSessions, scope],
+    [workspaceState.workspaces, activeSessions, archivedSessions],
   );
 
   // A one-click session runs where the user is: the active session's workspace, else the harness default.
@@ -170,9 +166,8 @@ export function AcpSidebar(props: {
       const bound = (workspaceState.workspaces ?? []).find((item) => item.id === session.workspace_id);
       if (bound) return bound;
     }
-    const linked = scope && groups.filter(group => !group.workspace.archived);
-    return linked?.length === 1 ? linked[0].workspace : undefined;
-  }, [acp.sessions, activeSessionId, workspaceState.workspaces, groups, scope]);
+    return undefined;
+  }, [acp.sessions, activeSessionId, workspaceState.workspaces]);
 
   const openCustomDialog = (workspaceId?: string) => {
     setNewWorkspaceId(workspaceId);
@@ -261,7 +256,6 @@ export function AcpSidebar(props: {
         {props.headerEnd}
       </div>
 
-      <AcpProjectScope />
       {totalPending > 0 && (
         <div className="shrink-0 border-b bg-amber-500/10 px-2.5 py-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">

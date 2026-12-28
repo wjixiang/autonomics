@@ -197,8 +197,7 @@ try {
   const rail = page.locator('nav').first();
   await rail.getByRole('button', { name: 'External ACP', exact: true }).click();
   // The Workspaces tab opens first; the sessions are in their own tab.
-  await page.locator('[data-acp-sidebar-tab="list"]').click();
-  await page.getByRole('button', { name: /Alpha/ }).and(page.locator('[data-acp-session-row]:not([data-project-sidebar] *)')).click();
+  await page.locator('[data-project-acp] [data-acp-session-row="s1"]').click();
 
   const parentPane = page.locator('[data-acp-session="s1"]');
   await parentPane.getByText('First reply', { exact: true }).waitFor();
@@ -230,29 +229,20 @@ try {
   await divider.getByText('Alpha', { exact: true }).waitFor();
 
   // Both chats stay listed under their workspace after the fork and after opening them.
-  const railAgain = page.locator('nav').first();
-  const visibleTab = (id) => page.locator(`[data-acp-sidebar-tab="${id}"]:visible`);
-  if (await visibleTab('workspaces').count() === 0) {
-    await railAgain.getByRole('button', { name: 'External ACP', exact: true }).click();
-  }
-  await visibleTab('workspaces').click();
-  const tree = page.locator('[data-testid="acp-workspace-tree"]:not([data-project-sidebar] *):visible');
-  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s1"]').waitFor();
-  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').waitFor();
+  const tree = page.locator('[data-project-acp]');
+  await tree.locator('[data-acp-session-row="s1"]').waitFor();
+  await tree.locator('[data-acp-session-row="s2"]').waitFor();
 
   // Clicking the divider opens the source chat again, and both links survive.
   if (!(await childPane.isVisible())) {
-    await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').click();
+    await tree.locator('[data-acp-session-row="s2"]').click();
     await childPane.waitFor();
   assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
   }
   await divider.getByRole('button').click();
   await page.locator('[data-acp-session="s1"]:visible').waitFor();
-  if (await visibleTab('workspaces').count() === 0) {
-    await railAgain.getByRole('button', { name: 'External ACP', exact: true }).click();
-  }
-  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s1"]').waitFor();
-  await tree.locator('[data-acp-workspace-row="ws-1"] [data-acp-session-row="s2"]').waitFor();
+  await tree.locator('[data-acp-session-row="s1"]').waitFor();
+  await tree.locator('[data-acp-session-row="s2"]').waitFor();
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
   console.log('PASS: acp-fork.mjs');

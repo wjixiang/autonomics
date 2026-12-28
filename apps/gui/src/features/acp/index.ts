@@ -44,7 +44,7 @@ export { AcpPermissionGate } from "./acp-permission-gate";
 export { LspSettings } from "./lsp-settings";
 export { AcpWorkspaceGit } from "./acp-workspace-git";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
-export { NewAcpWorktreeDialog } from "./acp-workspace-dialogs";
+export { NewAcpWorkspaceDialog, NewAcpWorktreeDialog } from "./acp-workspace-dialogs";
 export {
   ensureAcpWorkspacesLoaded,
   refreshAcpWorkspaces,

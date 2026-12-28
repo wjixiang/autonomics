@@ -1,0 +1,124 @@
+.word-workspace {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.word-workspace:has(.word-review) .de-bar,
+.word-workspace:has(.word-review) .de-ebar-host { display: none; }
+
+.word-workspace:has(.word-review) .de-pages {
+  cursor: default;
+  caret-color: transparent;
+  padding-bottom: var(--wr-gap, 0);
+  box-sizing: content-box;
+}
+
+.word-workspace:has(.word-review) [data-tc] { cursor: pointer; }
+.word-workspace:has(.word-review) [data-tc=del] {
+  color: #ad2836 !important;
+  background: #ffdfdf;
+  text-decoration-color: currentColor !important;
+}
+.word-workspace:has(.word-review) [data-tc=ins] {
+  color: #086643 !important;
+  background: #d4f5e0;
+  text-decoration-color: currentColor !important;
+}
+
+.word-workspace .wr-page {
+  padding-bottom: var(--wr-gap);
+  box-sizing: content-box;
+}
+.wr-page ~ :is(.de-page, .de-page-skeleton) { translate: 0 var(--wr-gap); }
+.wr-page .wr-break, .wr-page .wr-break ~ *, .wr-page .de-hf[style*="bottom"] {
+  translate: 0 var(--wr-zoom-gap);
+}
+.wr-page .wr-target {
+  background: #178cda16;
+  box-shadow: -3px 0 #1683d5;
+}
+::highlight(word-selection) { background: #198ae537; }
+
+.word-review {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  color: var(--foreground);
+  font-size: 13px;
+  outline: 0;
+  --wr-blue: #167ac2;
+  --wr-green: #086643;
+  --wr-red: #ad2836;
+}
+
+.dark .word-review {
+  --wr-blue: #45aeed;
+  --wr-green: #78dfac;
+  --wr-red: #ff9b9b;
+}
+
+.word-review :is(header, form, .wr-controls, button) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.word-review header {
+  pointer-events: auto;
+  background: var(--background);
+  padding: 6px 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+.word-review header strong { margin-right: 8px; }
+.word-review header span, .word-review small { color: var(--muted-foreground); font-size: 12px; }
+.word-review .wr-count { font-variant-numeric: tabular-nums; }
+.word-review :is(.wr-undo, header strong + button) { margin-left: auto; }
+.word-review .wr-all { margin-left: 8px; }
+.word-review button {
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 5px 7px;
+  border-radius: 5px;
+  justify-content: center;
+}
+.word-review button:hover:not(:disabled) { background: var(--muted); }
+.word-review button:disabled { opacity: .4; cursor: default; }
+.word-review svg { width: 16px; height: 16px; flex: none; }
+.word-review .wr-viewport { flex: 1; position: relative; overflow: clip; }
+.word-review article {
+  visibility: hidden;
+  position: absolute;
+  pointer-events: auto;
+  padding: 8px clamp(10px, 4cqw, 44px);
+  border-block: 1px solid var(--wr-blue);
+  background: color-mix(in srgb, var(--wr-blue) 5%, var(--background));
+}
+.word-review .wr-controls small { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.word-review .wr-controls strong { white-space: nowrap; }
+.word-review .wr-controls button { border: 1px solid currentColor; padding: 4px 10px; font-size: 12px; }
+.word-review .wr-accept, .word-review ins { color: var(--wr-green); }
+.word-review .wr-reject, .word-review del { color: var(--wr-red); }
+.word-review :is(ins, del) { padding: 1px 3px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.word-review .wr-detail { max-height: min(110px, 20vh); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.word-review .wr-detail:not(:empty) { margin-top: 4px; }
+.word-review .wr-detail span { display: inline-block; margin-right: 16px; }
+.word-review .wr-detail b { color: var(--wr-blue); }
+.word-review img { display: inline-block; max-width: 95px; height: 52px; object-fit: contain; margin-right: 6px; }
+.word-review form { padding: 6px 0; }
+.word-review input { min-width: 0; flex: 1; background: transparent; padding: 6px; outline: none; font-size: 14px; }
+.word-review form button { color: var(--wr-blue); border: 1px solid currentColor; }
+
+@container (max-width: 560px) {
+  .word-review header { gap: 2px; padding: 5px; }
+  .word-review header strong { display: none; }
+  .word-review header button { padding: 4px; font-size: 12px; }
+  .word-review .wr-controls small { font-size: 0; }
+}

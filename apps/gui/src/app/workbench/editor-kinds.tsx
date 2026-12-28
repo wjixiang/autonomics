@@ -90,6 +90,7 @@ import {
   patchEditorState,
   stepWikiHistory,
   pruneUnknownEditors,
+  useActiveProject,
   useWorkbenchState,
   type BrowserEditorState,
   type WikiEntryEditorState,
@@ -146,8 +147,9 @@ function ConfigEditorBody({ editor, initialTab }: { editor?: EditorContext["edit
 
 function AcpWorkspaceBody({ editor }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
+  const project = useActiveProject();
   const [sidebarOpen, setSidebarOpen] = useState(() => !window.matchMedia(MOBILE_QUERY).matches);
-  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
+  useEditorSidebarToggle(project ? undefined : editor.id, () => setSidebarOpen((open) => !open));
   const focusWorkspaceId =
     typeof editor.params.workspaceId === "string" ? editor.params.workspaceId : null;
   const focusWorkspaceNonce = Number(editor.params.focusNonce ?? 0) || 0;
@@ -164,24 +166,24 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
     }
   }, [focusWorkspaceId, focusWorkspaceNonce, selectWorkspace]);
   const workspaces = useAcpWorkspaces().workspaces ?? [];
-  const workspace = workspaces.find((item) => item.id === selectedWorkspaceId);
+  const workspace = workspaces.find((item) => item.id === selectedWorkspaceId && (!project || project.workspaceId === item.id));
   return (
     <ContainerSidebarLayout
-      open={sidebarOpen}
+      open={!project && sidebarOpen}
       onOpenChange={setSidebarOpen}
       sidebarLabel={t("workbench:views.acp")}
       storageKey="autonomics.acp.sidebar.width"
       defaultWidth={260}
       openInitiallyAsDrawer
-      sidebar={
+      sidebar={!project && (
         <AcpSidebar
           selectedWorkspaceId={selectedWorkspaceId}
           onSelectWorkspace={selectWorkspace}
         />
-      }
+      )}
     >
       <div className="tab-header flex items-center gap-2 border-b px-2" data-mobile-page-actions={workspace ? undefined : ""}>
-        <Button
+        {!project && <Button
           size="icon-sm"
           variant={sidebarOpen ? "secondary" : "ghost"}
           aria-label={t("workbench:commands.toggleSidebar")}
@@ -189,7 +191,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
           onClick={() => setSidebarOpen((open) => !open)}
         >
           <PanelLeft />
-        </Button>
+        </Button>}
         {workspace && (
           <Button size="icon-sm" variant="ghost" title={t("acp:dashboard.back")} aria-label={t("acp:dashboard.back")}
             onClick={() => patchEditorState(editor.id, { workspaceId: null })}>
@@ -707,8 +709,8 @@ export function registerWorkbenchEditorKinds(): void {
   // Independent external ACP harnesses & sessions
   let acpWorkspaceFocusSeq = 0;
   registerAcpOpeners({
-    openSession: (sessionId, title, activityWorkspaceId) => {
-      if (activityWorkspaceId) focusWorkspaceProject(activityWorkspaceId);
+    openSession: (sessionId, title, workspaceId, fromActivity) => {
+      if (workspaceId !== undefined) focusWorkspaceProject(workspaceId, fromActivity);
       openEditor({
         kind: "acp-session",
         params: { sessionId },
@@ -716,6 +718,7 @@ export function registerWorkbenchEditorKinds(): void {
       });
     },
     openWorkspace: (workspaceId) => {
+      focusWorkspaceProject(workspaceId);
       const focusNonce = ++acpWorkspaceFocusSeq;
       const existing = allGroups(getWorkbenchState().groups)
         .flatMap(([, group]) => group.editors)

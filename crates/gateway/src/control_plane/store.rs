@@ -338,25 +338,30 @@ impl Store {
     }
 }
 
-async fn read_projects(conn: &Connection) -> Result<ProjectCatalog> {
+async fn read_projects(conn: &Connection, acp: &acp::AcpManager) -> Result<ProjectCatalog> {
     let mut rows = conn
         .query("SELECT snapshot FROM project_catalog WHERE id = 1", ())
         .await?;
     match rows.next().await? {
-        Some(row) => Ok(serde_json::from_str(&row.get::<String>(0)?)?),
+        Some(row) => ProjectCatalog::read(&row.get::<String>(0)?, acp).await,
         None => Ok(ProjectCatalog::default()),
     }
 }
 
 impl Store {
-    pub(super) async fn projects(&self) -> Result<ProjectCatalog> {
+    pub(super) async fn projects(&self, acp: &acp::AcpManager) -> Result<ProjectCatalog> {
         let conn = self.db.lock().await;
-        read_projects(&conn).await
+        read_projects(&conn, acp).await
     }
 
-    pub(super) async fn save_projects(&self, mut next: ProjectCatalog) -> Result<ProjectCatalog> {
+    pub(super) async fn save_projects(
+        &self,
+        mut next: ProjectCatalog,
+        acp: &acp::AcpManager,
+    ) -> Result<ProjectCatalog> {
         let conn = self.db.lock().await;
-        next.validate_against(&read_projects(&conn).await?)?;
+        next.validate_against(&read_projects(&conn, acp).await?, acp)
+            .await?;
         next.revision += 1;
         conn.execute(
             "INSERT INTO project_catalog(id, snapshot) VALUES (1, ?)

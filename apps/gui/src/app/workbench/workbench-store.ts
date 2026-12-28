@@ -1,7 +1,7 @@
 /** Project-local layouts share a registry of editor kinds. The global
  * workbench keeps its original storage key and editor IDs across upgrades. */
 import { gatewayRequest, GatewayHttpError } from "@/gateway";
-import { GLOBAL_PROJECT, mergeProjects, readProjectIndex, saveProjectIndex, type Project, type ProjectIndex } from "./project-index";
+import { GLOBAL_PROJECT, mergeProjects, parseProjects, readProjectIndex, saveProjectIndex, type ProjectIndex } from "./project-index";
 import { useSyncExternalStore } from "react";
 import { newId } from "@/lib/utils";
 import { editorKind } from "./editor-registry";
@@ -234,11 +234,6 @@ export function useActiveProject() {
   return projects.find(project => project.id === active);
 }
 
-export function updateProjectAcp(id: string, changes: Pick<Project, "workspaceIds" | "showAllAcp">) {
-  const projects = index.projects.map(project => project.id === id ? { ...project, ...changes } : project);
-  updateIndex({ ...index, projects });
-}
-
 export function setProjectWorkLink(projectId: string, key: "goalIds" | "taskIds", id: string, linked: boolean) {
   const project = index.projects.find(item => item.id === projectId);
   const ids = project?.[key] ?? [];
@@ -248,12 +243,6 @@ export function setProjectWorkLink(projectId: string, key: "goalIds" | "taskIds"
     ...index,
     projects: index.projects.map(item => item === project ? { ...item, [key]: next } : item),
   });
-}
-
-export function linkCreatedWorkspace(projectId: string, workspaceId: string) {
-  const project = index.projects.find(item => item.id === projectId);
-  if (!project || project.workspaceIds?.includes(workspaceId)) return;
-  updateProjectAcp(projectId, { workspaceIds: [...(project.workspaceIds ?? []), workspaceId] });
 }
 
 export function projectLayout(id: string) {
@@ -277,6 +266,7 @@ let baseRevision: number | undefined;
 async function syncProjects() {
   if (syncing) return;
   syncing = true;
+  let available: Set<string> | undefined;
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const remote = baseRevision !== undefined && index.base !== index.projects
@@ -287,20 +277,29 @@ async function syncProjects() {
       }
       baseRevision = remote.revision;
       const local = index.projects;
-      let projects = mergeProjects(index.base, local, remote.projects);
-      if (projects !== remote.projects && JSON.stringify(projects) !== JSON.stringify(remote.projects)) {
+      const snapshot = parseProjects(remote.projects);
+      let projects = mergeProjects(index.base, local, snapshot, available);
+      if (projects !== snapshot && JSON.stringify(projects) !== JSON.stringify(snapshot)) {
         try {
-          const body = { revision: remote.revision, projects };
+          const deleteArchivedIds = snapshot.filter(p => p.archived && !projects.some(next => next.id === p.id)).map(p => p.id);
+          const body = { revision: remote.revision, projects, deleteArchivedIds };
           const saved = await gatewayRequest("PUT", "/projects", body, {
             signal: AbortSignal.timeout(15000),
             // Small saves can finish even when the user immediately closes the tab.
             keepalive: new Blob([JSON.stringify(body)]).size < 64000,
           });
           baseRevision = saved.revision;
-          projects = saved.projects;
+          projects = parseProjects(saved.projects);
         } catch (error) {
           baseRevision = undefined;
           if (error instanceof GatewayHttpError && error.status === 409) continue;
+          // A legacy browser import or offline edit can reference a deleted
+          // workspace. Reconcile against the gateway before retrying once.
+          if (error instanceof GatewayHttpError && error.status === 400 && !available) {
+            const workspaces: { id: string; archived?: boolean }[] = await gatewayRequest("GET", "/acp/workspaces");
+            available = new Set(workspaces.filter(w => !w.archived).map(w => w.id));
+            continue;
+          }
           throw error;
         }
       }
@@ -358,11 +357,15 @@ export function switchProject(id: string) {
   updateIndex({ ...index, active: id });
 }
 
-/** Global notifications may target an inactive project. Shared workspaces
- * have no unique destination, so keep the user's current workbench. */
-export function focusWorkspaceProject(workspaceId: string) {
-  const owners = index.projects.filter(project => !project.archived && project.workspaceIds?.includes(workspaceId));
-  if (owners.length === 1) switchProject(owners[0].id);
+/** Keep ordinary navigation global when browsing all workspaces. */
+export function focusWorkspaceProject(workspaceId: string | null, fromActivity = false) {
+  if (!fromActivity && index.active === GLOBAL_PROJECT) return;
+  const owner = index.projects.find(project => !project.archived && project.workspaceId === workspaceId);
+  switchProject(owner?.id ?? GLOBAL_PROJECT);
+}
+
+export function currentProject() {
+  return index.projects.find(project => project.id === index.active);
 }
 
 export function cycleProject(direction: number) {
@@ -374,16 +377,26 @@ export function toggleProjectSidebar() {
   updateIndex({ ...index, collapsed: !index.collapsed });
 }
 
-export function saveProject(name: string, id?: string) {
+export function saveProject(name: string, workspaceId: string, id?: string) {
   name = name.trim();
-  if (!name || index.projects.some(p => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) return false;
+  if (!name || !workspaceId || index.projects.some(p => p.id !== id &&
+    (p.name.toLowerCase() === name.toLowerCase() || p.workspaceId === workspaceId))) return false;
   if (id) {
-    updateIndex({ ...index, projects: index.projects.map(p => p.id === id ? { ...p, name } : p) });
+    const current = index.projects.find(p => p.id === id);
+    if (!current || (current.workspaceId && current.workspaceId !== workspaceId)) return false;
+    const next = { ...current, name, workspaceId };
+    delete next.pendingWorkspaceIds;
+    updateIndex({ ...index, projects: index.projects.map(p => p.id === id ? next : p) });
   } else {
-    const project = { id: newId(), name };
+    const project = { id: newId(), name, workspaceId };
     updateIndex({ ...index, active: project.id, projects: [...index.projects, project] });
   }
   return true;
+}
+
+export function deleteArchivedProject(id: string) {
+  if (!index.projects.some(p => p.id === id && p.archived)) return;
+  updateIndex({ ...index, projects: index.projects.filter(p => p.id !== id) });
 }
 
 export function archiveProject(id: string, archived: boolean) {

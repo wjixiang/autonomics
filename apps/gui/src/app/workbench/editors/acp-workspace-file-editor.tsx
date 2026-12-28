@@ -8,7 +8,7 @@ import { setEditorSelection, sourceRange } from "@/features/context";
 import { resolveEditorTitle } from "../editor-tab-api";
 import { classifyAttachment, type PdfReaderHandle } from "@/features/reader";
 import { useEditorSidebarToggle } from "../sidebar-toggle-registry";
-import { closeEditor, resourceEditorId, getGroup, openEditor, patchEditorParams, useWorkbenchState } from "../workbench-store";
+import { closeEditor, focusWorkspaceProject, resourceEditorId, getGroup, openEditor, patchEditorParams, useWorkbenchState } from "../workbench-store";
 
 const KIND = "acp-workspace-file";
 const closeStates = new Map<string, { dirty: boolean; saving: boolean }>();
@@ -66,6 +66,7 @@ export function registerAcpWorkspaceFileEditorKind(): void {
   });
 
   registerAcpWorkspaceFileOpener(({ workspaceId, path, writable, position }, sourceEditorId) => {
+    focusWorkspaceProject(workspaceId);
     const params = { workspaceId, path };
     const hasDraft = closeStates.has(resourceEditorId(KIND, params));
     const id = openEditor({ kind: KIND, params, besideEditorId: hasDraft ? undefined : sourceEditorId });

@@ -1,24 +1,27 @@
 import { createViewerController, DocViewer, en, useViewerState } from "@p10node/office-engine";
 import { zhCn } from "@p10node/office-engine/locales/zh-cn";
-import { Eye, FileCheck2, FilePenLine, ListChecks, Save } from "lucide-react";
+import { Eye, FileCheck2, FilePenLine, Save } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { inlineSelection, type InlineSelection } from "./word-live-review";
+import WordReview from "./word-review";
 import { WordSession } from "./word-revisions";
 
 const toolbarIcons = { view: <Eye />, edit: <Eye />, save: <Save /> };
 
 // The viewer controller has no revision commands. Delegate to the editor's own
 // buttons so selection, history, and DOCX serialization stay with the engine.
-function wordCommand(root: HTMLElement, command: "track" | "review") {
-  const find = () => root.querySelector(`.office-word-${command}`)?.closest("button");
+function toggleTracking(root: HTMLElement) {
+  const find = () => root.querySelector(".office-word-track")?.closest("button");
   const more = root.querySelector<HTMLButtonElement>(".de-ebar-morewrap > button");
   // Overflow tools only mount while More is open.
   const reveal = !find() && more?.getAttribute("aria-expanded") === "false";
   if (reveal) flushSync(() => more.click());
   const button = find();
   if (button && !button.disabled) flushSync(() => button.click());
-  if (reveal && (command === "track" || !button)) more.click();
+  if (reveal) more.click();
+  return !!button && !button.disabled;
 }
 
 export type OfficeEditing = {
@@ -38,13 +41,16 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
 }) {
   const { i18n } = useTranslation("reader");
   const [controller] = useState(createViewerController);
-  const { outline, kind, editing: editingMode, canEdit, dirty, saving } = useViewerState(controller);
+  const { outline, kind, editing: editingMode, canEdit, dirty, saving, canUndo, canRedo } = useViewerState(controller);
   const zh = i18n.language.startsWith("zh");
   const strings = zh ? zhCn : en;
   const root = useRef<HTMLDivElement>(null);
   const [initialWord] = useState(() => extension === "docx" && editing ? new WordSession(bytes) : undefined);
   const word = useRef(initialWord);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [selection, setSelection] = useState<InlineSelection>();
+  const [initialIndex, setInitialIndex] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  const viewer = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<ReturnType<WordSession["revisions"]["list"]>>();
   const [tracking, setTracking] = useState(false);
   const wordEditing = extension === "docx" && editing && editingMode && canEdit;
@@ -85,37 +91,74 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
     baseline.current = bytes;
     restoreSheet.current = initialSheet;
     setError("");
+    setReviewing(false);
+    setSelection(undefined);
     word.current = extension === "docx" && editing ? new WordSession(bytes) : undefined;
     setSource(new Blob([(word.current?.revisions.view() ?? bytes).slice()]));
   }, [bytes, initialSheet, extension, editing]);
 
-  async function reviewDetails() {
+  function beginInline() {
+    const client = word.current?.client;
+    if (!client) return;
+    const target = inlineSelection(client);
+    if (!target) {
+      setError(zh ? "请在同一段内选取尚未修订的文字。" : "Select unmarked text within one paragraph.");
+      return;
+    }
+    setError("");
+    setSelection(target);
+    setItems(undefined);
+    setReviewing(true);
+  }
+
+  function submitInline(text: string) {
+    if (!selection) return;
+    try {
+      selection.replace(text);
+      setSelection(undefined);
+      void reviewDetails(selection);
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
+  async function reviewDetails(target?: InlineSelection) {
     const session = word.current;
     if (!session?.client) return;
     setItems(undefined);
-    dialog.current?.showModal();
+    setReviewing(true);
     try {
       await session.snapshot(session.client.call("save"));
-      setItems(session.revisions.list(zh));
+      if (session !== word.current) return;
+      const list = session.revisions.list(zh, session.client);
+      if (target) {
+        const index = list.findIndex(item => item.paragraph === target.paragraph && item.type === "text" &&
+          item.offset <= target.start && item.offset + (item.from?.length ?? 0) + (item.to?.length ?? 0) >= target.start);
+        setInitialIndex(Math.max(0, index));
+      }
+      setItems(list);
     } catch (cause) {
-      dialog.current?.close();
+      setReviewing(false);
       setError(String(cause));
     }
   }
 
   function decide(accept: boolean, index?: number) {
-    const session = word.current!;
+    const session = word.current;
+    if (!session?.client || !items) return;
     try {
-      const view = session.revisions.decide(accept, index);
-      session.tracking = false;
-      session.reviewed = true;
-      editing?.onDirty(true);
-      setSource(new Blob([view.slice()]));
-      dialog.current?.close();
+      setItems(session.revisions.decide(session.client, items, accept, zh, index));
+      setError("");
     } catch (cause) {
-      dialog.current?.close();
       setError(String(cause));
     }
+  }
+
+  function reviewHistory(redo: boolean) {
+    if (!items) return;
+    if (redo) controller.redo();
+    else controller.undo();
+    void reviewDetails();
   }
 
   useEffect(() => {
@@ -140,13 +183,9 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
     const session = word.current;
     const next = session ? await session.snapshot(Promise.resolve(file)) : new Uint8Array(await file.arrayBuffer());
     await editing.save(next);
-    if (session) {
-      session.reviewed = false;
-      editing.onDirty(controller.snapshot().dirty);
-    }
     baseline.current = next;
     setError("");
-  }, [controller, extension]);
+  }, [extension]);
 
   // Excel reports changes only once a cell is committed. Block file-watcher
   // refreshes while the formula bar still holds an uncommitted draft.
@@ -156,82 +195,72 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
       editing.onDirty(true);
     }}
     onKeyDownCapture={event => {
+      if (reviewing) {
+        if (viewer.current?.contains(event.target as Node) && event.key !== "Tab") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") { setSelection(undefined); setReviewing(false); }
+        }
+        return;
+      }
+      if (wordEditing && event.altKey && event.code === "KeyI" && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        beginInline();
+        return;
+      }
       if (wordEditing && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey &&
           event.code === "KeyE" && !event.nativeEvent.isComposing) {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) wordCommand(event.currentTarget, "track");
+        if (!event.repeat) toggleTracking(event.currentTarget);
         return;
       }
       if (extension === "xlsx" && event.key === "Escape" && !controller.snapshot().dirty) {
         editing?.onDirty(false);
       }
     }}>
-    <DocViewer className="office-viewer" controller={controller} icons={extension === "docx" ? {
-      ...toolbarIcons,
-      track: <FilePenLine className="office-word-track" ref={observeTrack} />,
-      review: <FileCheck2 className="office-word-review" />,
-    } : toolbarIcons} src={source} name={name} style={{ flex: 1, minHeight: 0 }}
-      strings={{ ...strings, bar: { ...strings.bar, saveTitle: `${strings.bar.save} (Ctrl+S)` } }} theme="auto"
-      toolbarExtra={<>
-        {wordEditing && <div className="office-revisions" onMouseDown={event => event.preventDefault()}>
-          <button type="button" className="de-mode" aria-pressed={tracking} aria-label={trackLabel}
-            aria-keyshortcuts="Control+Shift+E Meta+Shift+E" title={`${strings.docx.track} (Ctrl/⌘+Shift+E)`}
-            onClick={() => wordCommand(root.current!, "track")}>
-            <FilePenLine size={16} aria-hidden />
-            <span>{tracking ? (zh ? "修订中" : "Tracking") : trackLabel}</span>
-          </button>
-          <button type="button" className="de-mode" title={strings.docx.reviewTitle} aria-label={strings.docx.review}
-            onClick={() => wordCommand(root.current!, "review")}>
-            <FileCheck2 size={16} aria-hidden />
-            <span>{strings.docx.review}</span>
-          </button>
-          <button type="button" className="de-mode" onClick={reviewDetails} disabled={saving}
-            title={zh ? "审阅格式、图片和段落修订" : "Review formatting, images and paragraphs"}
-            aria-label={zh ? "格式、图片与段落" : "Formatting, images and paragraphs"}>
-            <ListChecks size={16} aria-hidden />
-            <span>{zh ? "格式与结构" : "More changes"}</span>
-          </button>
-        </div>}
-        {toolbarExtra}
-        {showDisabledSave && (
-          <button type="button" className="de-mode office-disabled-save" disabled
-            title={strings.bar.save} aria-label={strings.bar.save}>
-            <Save size={16} aria-hidden />
-          </button>
-        )}
-      </>}
-      editable={!!editing} allowEdit={!!editing} allowSave={!!editing}
-      allowOpen={false} fileMenu={false} captureSelectAll={false}
-      onLoad={client => { if (word.current) word.current.client = client; }}
-      onDirtyChange={value => editing?.onDirty(value || !!word.current?.reviewed)}
-      onSave={editing ? save : undefined}
-      onError={cause => setError(cause.message)} />
-    {wordEditing && <dialog ref={dialog} className="m-auto w-md max-w-[95vw] rounded-lg border bg-background p-4 text-foreground backdrop:bg-black/30">
-      <h3 className="mb-3 font-medium">{zh ? "格式、图片与段落修订" : "Formatting, images and paragraphs"}</h3>
-      <div className="max-h-[55vh] overflow-auto text-sm">
-        {!items ? "…" : !items.length ? strings.docx.noChanges : items.map((item, index) =>
-          <div key={index} className="flex items-center gap-3 border-t py-2">
-            <div className="min-w-0 flex-1">
-              <strong>{item.label} · ¶{item.paragraph}</strong>
-              <p className="truncate text-muted-foreground">{item.text}</p>
-            </div>
-            <button type="button" onClick={() => decide(true, index)}>{zh ? "接受" : "Accept"}</button>
-            <button type="button" onClick={() => decide(false, index)}>{zh ? "拒绝" : "Reject"}</button>
-          </div>)}
+    <div className="word-workspace">
+      <div ref={viewer} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <DocViewer className="office-viewer" controller={controller} icons={extension === "docx" ? {
+          ...toolbarIcons,
+          track: <FilePenLine className="office-word-track" ref={observeTrack} />,
+          review: <FileCheck2 className="office-word-review" />,
+        } : toolbarIcons} src={source} name={name} style={{ flex: 1, minHeight: 0 }}
+          strings={{ ...strings, bar: { ...strings.bar, saveTitle: `${strings.bar.save} (Ctrl+S)` } }} theme="auto"
+          toolbarExtra={<>
+            {wordEditing && <div className="office-revisions" onMouseDown={event => event.preventDefault()}>
+              <button type="button" className="de-mode" aria-pressed={tracking} aria-label={trackLabel}
+                aria-keyshortcuts="Control+Shift+E Meta+Shift+E" title={`${strings.docx.track} (Ctrl/⌘+Shift+E)`}
+                onClick={() => toggleTracking(root.current!)}>
+                <FilePenLine size={16} aria-hidden />
+                <span>{tracking ? (zh ? "修订中" : "Tracking") : trackLabel}</span>
+              </button>
+              <button type="button" className="de-mode" title={strings.docx.reviewTitle} aria-label={strings.docx.review}
+                onClick={() => { setInitialIndex(0); void reviewDetails(); }} disabled={saving}>
+                <FileCheck2 size={16} aria-hidden />
+                <span>{strings.docx.review}</span>
+              </button>
+            </div>}
+            {toolbarExtra}
+            {showDisabledSave && (
+              <button type="button" className="de-mode office-disabled-save" disabled
+                title={strings.bar.save} aria-label={strings.bar.save}>
+                <Save size={16} aria-hidden />
+              </button>
+            )}
+          </>}
+          editable={!!editing} allowEdit={!!editing} allowSave={!!editing}
+          allowOpen={false} fileMenu={false} captureSelectAll={false}
+          onLoad={client => { if (word.current) word.current.client = client; }}
+          onDirtyChange={editing?.onDirty}
+          onSave={editing ? save : undefined}
+          onError={cause => setError(cause.message)} />
       </div>
-      {!!items?.length && <p className="mt-3 text-xs text-muted-foreground">
-        {zh ? "处理修订会重新载入文档，清空撤销记录并退出修订模式。请保存处理结果。"
-          : "Reviewing reloads the document, clears undo history and stops tracking. Save to keep your decisions."}
-      </p>}
-      <div className="mt-4 flex justify-end gap-3 text-sm">
-        {!!items?.length && <>
-          <button type="button" onClick={() => decide(true)}>{zh ? "全部接受" : "Accept all"}</button>
-          <button type="button" onClick={() => decide(false)}>{zh ? "全部拒绝" : "Reject all"}</button>
-        </>}
-        <button type="button" onClick={() => dialog.current?.close()}>{zh ? "关闭" : "Close"}</button>
-      </div>
-    </dialog>}
+      {reviewing && <WordReview key={initialIndex} items={items} viewer={viewer} zh={zh} onDecide={decide}
+        onHistory={reviewHistory} canUndo={canUndo} canRedo={canRedo} initialIndex={initialIndex} selection={selection}
+        onSubmit={submitInline} onClose={() => { setSelection(undefined); setReviewing(false); }} />}
+    </div>
     {error && <p role="alert" className="border-t p-2 text-sm text-destructive">{error}</p>}
     {error && !kind && fallback}
   </div>;

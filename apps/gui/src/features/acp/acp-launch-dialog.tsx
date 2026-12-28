@@ -107,7 +107,7 @@ export function NewAcpSessionDialog(props: {
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
   const [cwd, setCwd] = useState("");
-  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [selectedWorkspaceId, setWorkspaceId] = useState<string | null>(null);
   const [additionalDirsText, setAdditionalDirsText] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
   const [permissionOverridden, setPermissionOverridden] = useState(false);
@@ -124,6 +124,7 @@ export function NewAcpSessionDialog(props: {
   const wasOpen = useRef(false);
   const workspaces = useAcpWorkspaces().workspaces ?? [];
   const project = useActiveProject();
+  const workspaceId = project ? project.workspaceId : selectedWorkspaceId;
   const chosenWorkspace = workspaceId ? workspaces.find((item) => item.id === workspaceId) : undefined;
   const inheritedPermissionMode = resolveEffectivePermissionMode(
     chosenWorkspace?.permission_mode,
@@ -134,15 +135,7 @@ export function NewAcpSessionDialog(props: {
     ? permissionMode
     : inheritedPermissionMode;
   // Workspaces without a session are still places to start one.
-  const recentWorkspaces = useMemo(
-    () => {
-      const ids = new Set(project?.workspaceIds);
-      const available = workspaces.filter(item => !item.archived);
-      const linked = available.filter(item => ids.has(item.id));
-      return [...linked, ...available.filter(item => !ids.has(item.id)).slice(0, Math.max(0, 6 - linked.length))];
-    },
-    [workspaces, project],
-  );
+  const recentWorkspaces = project ? [] : workspaces.filter(item => !item.archived).slice(0, 6);
 
   const applyHarness = (target: HarnessConfig) => {
     setHarnessId(target.id);
@@ -166,9 +159,8 @@ export function NewAcpSessionDialog(props: {
       setAdditionalDirsText("");
       setPermissionOverridden(false);
       // A session started from a workspace shows which directory it binds to.
-      const linked = recentWorkspaces.filter(item => project?.workspaceIds?.includes(item.id));
-      const initial = props.initialWorkspaceId ?? (linked.length === 1 ? linked[0].id : null);
-      setPanel(initial || linked.length ? "cwd" : null);
+      const initial = project?.workspaceId ?? props.initialWorkspaceId ?? null;
+      setPanel(initial ? "cwd" : null);
       setRailQuery("");
       setWorkspaceId(initial);
       const chosen =
@@ -195,7 +187,7 @@ export function NewAcpSessionDialog(props: {
     setPanel((current) => (current === next ? null : next));
 
   const handleCreate = async () => {
-    if (!harness || creating) return;
+    if (!harness || !canCreate) return;
     const text = prompt.trim();
     setCreating(true);
     props.onCreatingChange?.(harness.id);
@@ -250,7 +242,7 @@ export function NewAcpSessionDialog(props: {
     );
   }, [enabledHarnesses, railQuery]);
 
-  const canCreate = Boolean(harness) && !creating;
+  const canCreate = Boolean(harness) && !creating && (!project || Boolean(chosenWorkspace && !chosenWorkspace.archived));
   const hasPrompt = prompt.trim().length > 0;
 
   return (
@@ -489,7 +481,7 @@ export function NewAcpSessionDialog(props: {
                 <Input
                   value={chosenWorkspace ? chosenWorkspace.root_path : cwd}
                   onChange={(e) => setCwd(e.target.value)}
-                  disabled={Boolean(chosenWorkspace)}
+                  disabled={Boolean(project || chosenWorkspace)}
                   placeholder={t("newSessionDialog.cwdPlaceholder")}
                   aria-label={t("newSessionDialog.cwd")}
                   data-acp-launch-cwd=""
@@ -532,7 +524,7 @@ export function NewAcpSessionDialog(props: {
                     ))}
                   </div>
                 )}
-                {recentCwds.length > 0 && (
+                {!project && recentCwds.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-[11px] text-muted-foreground">
                       {t("newSessionDialog.recentCwds")}:

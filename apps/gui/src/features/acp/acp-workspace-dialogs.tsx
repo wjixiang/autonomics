@@ -1,4 +1,3 @@
-import { activeProjectId, linkCreatedWorkspace } from "@/app/workbench/workbench-store";
 // Open a local directory or create a Git worktree of a registered repository.
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -32,9 +31,7 @@ function useSubmit(open: boolean, onDone: (workspace: AcpWorkspace) => void) {
   const submit = async (action: () => Promise<AcpWorkspace>) => {
     setBusy(true);
     try {
-      const origin = activeProjectId();
       const workspace = await action();
-      linkCreatedWorkspace(origin, workspace.id);
       onDone(workspace);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

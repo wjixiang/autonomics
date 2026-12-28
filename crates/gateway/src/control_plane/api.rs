@@ -345,7 +345,7 @@ pub(crate) async fn decide_inbox(
 pub(crate) async fn list_projects(
     State(state): State<GatewayState>,
 ) -> Result<Json<ProjectCatalog>> {
-    Ok(Json(state.tasks.store.projects().await?))
+    Ok(Json(state.tasks.store.projects(&state.acp).await?))
 }
 
 #[utoipa::path(put, path = "/api/v1/projects", tag = "projects",
@@ -356,5 +356,8 @@ pub(crate) async fn save_projects(
     State(state): State<GatewayState>,
     Json(catalog): Json<ProjectCatalog>,
 ) -> Result<Json<ProjectCatalog>> {
-    Ok(Json(state.tasks.store.save_projects(catalog).await?))
+    let _binding = state.tasks.project_binding.lock().await;
+    Ok(Json(
+        state.tasks.store.save_projects(catalog, &state.acp).await?,
+    ))
 }

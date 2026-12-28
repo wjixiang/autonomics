@@ -48,7 +48,15 @@ export default defineConfig({
       // over selected text must still record the deleted selection.
       const call = /if \(this\.tracking && [^\n]+\) \{\s*let \w+ = \w+\((\w+), (\w+),/;
       if (!call.test(code)) this.error("Check Word revision support after upgrading office-engine");
-      return code.replace(call, (match, before, after) => {
+      // After keyboard navigation, the cached caret can still point at the
+      // start of a paragraph. Use the same live selection as the edit itself.
+      const caret = "this.input.caret, {";
+      if (code.split(caret).length !== 2) this.error("Check the Word tracking selection after upgrading office-engine");
+      // The public controller lacks paragraph and review commands. Keep a
+      // document-scoped handle to the editor that owns the native undo stack.
+      const init = /this\.client = (\w+), this\.st = \w+, this\.changed = \w+, this\.input = new \w+\(this\);/;
+      if (!init.test(code)) this.error("Check the Word editor constructor after upgrading office-engine");
+      return code.replace(init, "$& $1.wordEditor = this;").replace(caret, "this.input.sel() ?? this.input.caret, {").replace(call, (match, before, after) => {
         const text = (paras: string) => `${paras}.map(p => p.runs.map(r => r.t === "text" ? r.text : "").join("")).join("")`;
         return match.replace("this.tracking &&", `this.tracking && ${text(before)} !== ${text(after)} &&`);
       });

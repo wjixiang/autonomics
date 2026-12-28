@@ -301,6 +301,21 @@ pub(crate) async fn get_workspace(
     ))
 }
 
+async fn require_unbound_workspace(state: &GatewayState, id: &str) -> GatewayResult<()> {
+    if state
+        .tasks
+        .workspace_bound(id)
+        .await
+        .map_err(|e| GatewayError::Message(e.to_string()))?
+    {
+        return Err(GatewayError::Status(
+            StatusCode::CONFLICT,
+            "Workspace belongs to a project".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[utoipa::path(
     patch,
     path = "/api/v1/acp/workspaces/{id}",
@@ -314,6 +329,13 @@ pub(crate) async fn update_workspace(
     State(state): State<GatewayState>,
     Json(req): Json<acp::UpdateWorkspaceInput>,
 ) -> GatewayResult<Json<acp::Workspace>> {
+    let _binding = if req.archived == Some(true) {
+        let guard = state.tasks.project_binding.lock().await;
+        require_unbound_workspace(&state, &id).await?;
+        Some(guard)
+    } else {
+        None
+    };
     let workspace = state
         .acp
         .workspaces()
@@ -343,6 +365,8 @@ pub(crate) async fn delete_workspace(
     Path(id): Path<String>,
     Query(query): Query<DeleteWorkspaceQuery>,
 ) -> GatewayResult<StatusCode> {
+    let _binding = state.tasks.project_binding.lock().await;
+    require_unbound_workspace(&state, &id).await?;
     state
         .acp
         .delete_workspace(

@@ -12,6 +12,7 @@ impl ControlPlane {
             store,
             acp,
             shutdown,
+            project_binding: Default::default(),
             schedule_changed: Default::default(),
         });
         plane

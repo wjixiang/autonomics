@@ -869,7 +869,7 @@ export type SkillBrowserTarget = {
 };
 
 type AcpOpeners = {
-  openSession: (sessionId: string, title?: string, activityWorkspaceId?: string) => void;
+  openSession: (sessionId: string, title?: string, workspaceId?: string | null, fromActivity?: boolean) => void;
   openWorkspace?: (workspaceId: string) => void;
   openHarnesses: () => void;
   openSkill?: (target?: SkillBrowserTarget) => void;
@@ -887,10 +887,8 @@ export function registerAcpOpeners(impl: AcpOpeners): void {
 
 export function openAcpSessionTab(sessionId: string, title?: string, options?: { fromActivity?: boolean }): void {
   markAcpSessionRead(sessionId);
-  const source = options?.fromActivity
-    ? state.sessions.find(session => session.id === sessionId) ?? state.details[sessionId]
-    : undefined;
-  openers?.openSession(sessionId, title, source?.workspace_id ?? undefined);
+  const source = state.sessions.find(session => session.id === sessionId) ?? state.details[sessionId];
+  openers?.openSession(sessionId, title, source ? source.workspace_id ?? null : undefined, options?.fromActivity);
 }
 
 /** Open (or focus) the ACP workspace tab on one workspace's inspector. */

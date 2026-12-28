@@ -1,5 +1,7 @@
 import { diffArrays } from "diff";
-import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import type { DocumentClient, ParaDirty, RunSet } from "@p10node/office-engine";
+import { paragraphAddresses, reviewLive, type LiveChange } from "./word-live-review";
+import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const part = "word/document.xml";
@@ -58,21 +60,104 @@ function changes(doc: Document) {
   });
 }
 
-// A resized or replaced picture is represented by two native Word marks.
-// Resolve the adjacent deletion and insertion together in the review list.
+// Include ordinary text revisions in the same reading order as structural
+// changes. Leave compound/nested edits to the editor's native review tools.
+function textMark(el: Element) {
+  return ["ins", "del"].includes(el.localName) && !!child(el, "r") &&
+    !!el.closest("*|p") && !el.parentElement?.closest("*|ins, *|del") &&
+    !el.querySelector("*|ins, *|del, *|drawing, *|pict") &&
+    !!el.querySelector("*|t, *|delText");
+}
+
 function groups(doc: Document) {
   const result: Element[][] = [];
-  for (const el of changes(doc)) {
+  const structural = new Set(changes(doc));
+  for (const el of elements(doc, "*")) {
+    if (!structural.has(el) && !textMark(el)) continue;
     const last = result.at(-1)?.[0];
-    if (last?.localName === "del" && el.localName === "ins" && last.nextElementSibling === el &&
-        child(last, "r") && child(el, "r")) result.at(-1)!.push(el);
+    // Word can write the insertion on either side of a replacement.
+    if (last && last.nextElementSibling === el && child(last, "r") && child(el, "r") &&
+        last.localName !== el.localName && last.getAttributeNS(word, "author") === el.getAttributeNS(word, "author") &&
+        structural.has(last) === structural.has(el)) result.at(-1)!.push(el);
     else result.push([el]);
   }
   return result;
 }
 
-function resolve(doc: Document, accept: boolean, index?: number) {
-  const marks = index === undefined ? changes(doc) : groups(doc)[index];
+function formatDetails(mark: Element, zh: boolean) {
+  const before = mark.firstElementChild;
+  const after = mark.parentElement;
+  if (!before || !after) return [];
+  const labels: Record<string, string> = zh ? {
+    b: "加粗", i: "斜体", u: "下划线", strike: "删除线", sz: "字号", color: "文字颜色",
+    rFonts: "字体", highlight: "突出显示", jc: "对齐", spacing: "间距", ind: "缩进",
+    pStyle: "段落样式", rStyle: "字符样式", numPr: "列表", vertAlign: "上下标",
+  } : {
+    b: "Bold", i: "Italic", u: "Underline", strike: "Strikethrough", sz: "Font size", color: "Color",
+    rFonts: "Font", highlight: "Highlight", jc: "Alignment", spacing: "Spacing", ind: "Indentation",
+    pStyle: "Paragraph style", rStyle: "Character style", numPr: "List", vertAlign: "Baseline",
+  };
+  const values: Record<string, string> = zh ? {
+    left: "左对齐", right: "右对齐", center: "居中", both: "两端对齐", single: "单线", none: "无",
+    before: "段前", after: "段后", line: "行距", firstLine: "首行", hanging: "悬挂",
+  } : {};
+  function display(el?: Element) {
+    if (!el) return zh ? "默认" : "Default";
+    const value = el.getAttributeNS(word, "val");
+    switch (el.localName) {
+      case "b": case "i": case "strike":
+        return ["0", "false", "off"].includes(value ?? "") ? (zh ? "关" : "Off") : (zh ? "开" : "On");
+      case "sz": return Number(value) / 2 + " pt";
+      case "color": return value === "auto" ? (zh ? "自动" : "Auto") : "#" + value;
+      case "numPr": return child(el, "numId")?.getAttributeNS(word, "val") ?? "–";
+    }
+    if (value) return values[value] ?? value;
+    return [...new Set(Array.from(el.attributes, attr => {
+      if (el.localName === "rFonts") return attr.value;
+      const n = attr.localName;
+      if (n === "line" && (el.getAttributeNS(word, "lineRule") ?? "auto") === "auto") return Number(attr.value) / 240 + "×";
+      return (values[n] ?? n) + " " + (Number.isFinite(+attr.value) ? +attr.value / 20 + " pt" : attr.value);
+    }))].join(", ") || "–";
+  }
+  return Object.entries(labels).flatMap(([name, label]) => {
+    const from = display(child(before, name)), to = display(child(after, name));
+    return from === to ? [] : [{ label, from, to }];
+  });
+}
+
+// Resolve only embedded raster parts. Never follow external image links.
+function picturePreviews(bytes: Uint8Array) {
+  const rels = "word/_rels/document.xml.rels";
+  const files = unzipSync(bytes, { filter: f => f.name === rels });
+  const paths = new Map<string, string>();
+  if (files[rels]) {
+    const doc = new DOMParser().parseFromString(strFromU8(files[rels]), "application/xml");
+    for (const el of Array.from(doc.getElementsByTagNameNS("*", "Relationship"))) {
+      const target = el.getAttribute("Target") ?? "";
+      if (el.getAttribute("TargetMode") === "External" || !/^media\/[^/]+\.(png|jpeg|jpg|webp|gif)$/i.test(target)) continue;
+      paths.set(el.getAttribute("Id")!, "word/" + target);
+    }
+  }
+  const wanted = new Set(paths.values());
+  const media = unzipSync(bytes, { filter: f => wanted.has(f.name) && f.originalSize <= 12_000_000 });
+  return (mark?: Element) => {
+    const id = mark?.getElementsByTagNameNS("*", "blip")[0]?.getAttributeNS(
+      "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed");
+    const path = id && paths.get(id);
+    if (!path || !media[path]) return;
+    return new Blob([media[path].slice()], { type: "image/" + path.split(".").pop()!.toLowerCase().replace("jpg", "jpeg") });
+  };
+}
+
+function imageDetails(el?: Element) {
+  const extent = el?.getElementsByTagNameNS("*", "extent")[0];
+  const prop = el?.getElementsByTagNameNS("*", "docPr")[0];
+  const cm = (key: string) => +(Number(extent?.getAttribute(key)) / 360000).toFixed(2);
+  return [prop?.getAttribute("descr") || prop?.getAttribute("name"), extent && cm("cx") + " × " + cm("cy") + " cm"]
+    .filter(Boolean).join(" · ");
+}
+
+function resolve(doc: Document, accept: boolean, marks = changes(doc)) {
   for (const mark of marks.reverse()) {
     const parent = mark.parentElement!;
     if (mark.localName.endsWith("Change")) {
@@ -100,7 +185,16 @@ function resolve(doc: Document, accept: boolean, index?: number) {
         const props = child(next, "pPr");
         if (props) next.prepend(props);
       }
-    } else if ((mark.localName === "ins") === accept) mark.replaceWith(...Array.from(mark.childNodes));
+    } else if ((mark.localName === "ins") === accept) {
+      // Restoring a deletion also restores ordinary Word text nodes.
+      for (const deleted of elements(mark, "delText")) {
+        const restored = make(doc, "t");
+        restored.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+        restored.textContent = deleted.textContent;
+        deleted.replaceWith(restored);
+      }
+      mark.replaceWith(...Array.from(mark.childNodes));
+    }
     else mark.remove();
   }
 }
@@ -295,7 +389,109 @@ function annotate(old: Document, doc: Document, tracking: boolean) {
   }
 }
 
+function originalRun(props: Element): RunSet {
+  const value = (name: string) => child(props, name)?.getAttributeNS(word, "val") ?? null;
+  const toggle = (name: string) => child(props, name) ? !["0", "false", "off"].includes(value(name) ?? "") : null;
+  const font = child(props, "rFonts");
+  return {
+    b: toggle("b"), i: toggle("i"), strike: toggle("strike"), u: value("u"),
+    sz: value("sz") ? Number(value("sz")) / 2 : null,
+    color: value("color") && value("color") !== "auto" ? "#" + value("color") : null,
+    font: font?.getAttributeNS(word, "ascii") ?? font?.getAttributeNS(word, "eastAsia") ?? null,
+    hl: value("highlight"), va: value("vertAlign") === "superscript" ? "sup" : value("vertAlign") === "subscript" ? "sub" : null,
+  };
+}
+
+function originalParagraph(props: Element, current: Element): ParaDirty {
+  const result: ParaDirty = {};
+  const align = child(props, "jc")?.getAttributeNS(word, "val");
+  if (align || child(current, "jc")) result.align = align === "both" ? "justify" : align as ParaDirty["align"] ?? null;
+  if (child(props, "pStyle") || child(current, "pStyle")) result.style = child(props, "pStyle")?.getAttributeNS(word, "val") ?? "";
+  for (const key of ["before", "after", "line"] as const) {
+    const amount = child(props, "spacing")?.getAttributeNS(word, key);
+    if (amount || child(current, "spacing")?.hasAttributeNS(word, key)) {
+      result[key] = amount ? Number(amount) / (key === "line" ? 240 : 20) : null;
+    }
+  }
+  if (child(props, "ind") || child(current, "ind")) result.indL = Number(child(props, "ind")?.getAttributeNS(word, "left") ?? 0) / 20;
+  if (child(props, "numPr") || child(current, "numPr")) {
+    const num = child(props, "numPr");
+    result.list = num ? "number" : "none";
+    result.ilvl = Number(child(num, "ilvl")?.getAttributeNS(word, "val") ?? 0);
+  }
+  return result;
+}
+
+// Word offsets count UTF-16 units and one position per inline object.
+// Deleted paragraph marks and pictures are absent from the live final view.
+function runText(run: Element) {
+  return Array.from(run.children).map(el => {
+    if (el.localName === "t" || el.localName === "delText") return el.textContent ?? "";
+    if (el.localName === "tab") return "\t";
+    if (["br", "cr"].includes(el.localName)) return "\n";
+    return ["drawing", "pict", "sym", "footnoteReference", "endnoteReference"].includes(el.localName) ? "\uFFFC" : "";
+  }).join("");
+}
+
+function revisionOffset(p: Element, anchor: Element, boundary: boolean) {
+  let offset = 0;
+  let part: Element | null = p;
+  while (part) {
+    for (const run of elements(part, "r")) {
+      if (part === p && !boundary && (run === anchor || anchor.contains(run))) break;
+      if (image(run) && ours(run.parentElement) && run.parentElement?.localName === "del") continue;
+      offset += runText(run).length;
+    }
+    const prev: Element | null = part.previousElementSibling;
+    const mark: Element | undefined = prev ? paragraphMark(prev) : undefined;
+    part = prev && mark?.localName === "del" && ours(mark) ? prev : null;
+  }
+  return offset;
+}
+
+function liveChange(group: Element[], paragraph: number, bytes: Uint8Array): LiveChange {
+  const el = group[0];
+  const p = el.closest("*|p")!;
+  const isText = textMark(el);
+  const boundary = el.parentElement?.localName === "rPr" && !el.localName.endsWith("Change");
+  const anchor = el.localName === "rPrChange" ? el.parentElement!.parentElement! : el;
+  const offset = revisionOffset(p, anchor, boundary);
+  const change: LiveChange = { paragraph, offset, length: 0 };
+  if (isText) {
+    change.revisionId = el.getAttributeNS(word, "id") ?? undefined;
+    change.text = group.flatMap(m => elements(m, "r")).map(runText).join("");
+    change.length = change.text.length;
+  } else if (el.localName === "rPrChange") {
+    change.length = runText(anchor).length;
+    change.format = originalRun(el.firstElementChild!);
+  } else if (el.localName === "pPrChange") {
+    change.paragraphStyle = originalParagraph(el.firstElementChild!, el.parentElement!);
+  } else if (boundary) {
+    change.boundary = el.localName === "ins" ? "split" : "join";
+  } else {
+    const remove = group.some(mark => mark.localName === "ins");
+    const old = group.find(mark => mark.localName === "del");
+    change.length = remove ? 1 : 0;
+    change.picture = { remove };
+    if (old) {
+      const rid = old.getElementsByTagNameNS("*", "blip")[0]?.getAttributeNS(
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed");
+      const extent = old.getElementsByTagNameNS("*", "extent")[0];
+      const path = "word/_rels/document.xml.rels";
+      const rels = unzipSync(bytes, { filter: file => file.name === path })[path];
+      const doc = new DOMParser().parseFromString(strFromU8(rels), "application/xml");
+      const rel = Array.from(doc.getElementsByTagNameNS("*", "Relationship")).find(r => r.getAttribute("Id") === rid);
+      const target = rel?.getAttribute("Target");
+      if (!rid || !target || !extent || rel?.getAttribute("TargetMode") === "External") throw Error("Cannot restore this picture");
+      change.picture.old = { t: "img", target: "word/" + target, rid,
+        w: Number(extent.getAttribute("cx")) / 12700, h: Number(extent.getAttribute("cy")) / 12700 };
+    }
+  }
+  return change;
+}
+
 export class WordRevisions {
+  private reviewGroups: Element[][] = [];
   private doc?: Document;
   private bytes: Uint8Array;
   private tracking = false;
@@ -326,31 +522,84 @@ export class WordRevisions {
     return changes(next).length ? write(bytes, next) : bytes;
   }
 
-  list(zh: boolean) {
+  list(zh: boolean, client?: DocumentClient) {
     if (!this.doc) return [];
-    const paragraphs = elements(this.doc, "p");
-    return groups(this.doc).map(group => {
+    const paragraphs = new Map<Element, number>();
+    let line = 1;
+    for (const p of elements(this.doc, "p")) {
+      paragraphs.set(p, line);
+      const boundary = paragraphMark(p);
+      if (!ours(boundary) || boundary?.localName !== "del") line++;
+    }
+    const addresses = client ? paragraphAddresses(client) : [];
+    let preview: ReturnType<typeof picturePreviews> | undefined;
+    this.reviewGroups = groups(this.doc);
+    return this.reviewGroups.map((group, id) => {
       const el = group[0];
       const p = el.closest("*|p")!;
       const kind = el.localName;
-      const label = group.length === 2 ? (zh ? "修改图片" : "Image changed")
+      const inserted = group.find(m => m.localName === "ins");
+      const deleted = group.find(m => m.localName === "del");
+      const text = textMark(el);
+      const picture = !text && !!child(el, "r");
+      if (picture) preview ??= picturePreviews(this.bytes);
+      const format = kind.endsWith("Change");
+      const label = text ? (group.length === 2 ? (zh ? "替换文字" : "Text replaced")
+        : inserted ? (zh ? "插入文字" : "Text inserted") : (zh ? "删除文字" : "Text deleted"))
+        : group.length === 2 ? (zh ? "修改图片" : "Image changed")
         : kind === "rPrChange" ? (zh ? "文字格式" : "Text formatting")
         : kind === "pPrChange" ? (zh ? "段落格式" : "Paragraph formatting")
-        : child(el, "r") ? (kind === "ins" ? (zh ? "插入图片" : "Image inserted") : (zh ? "删除图片" : "Image deleted"))
-        : kind === "ins" ? (zh ? "拆分段落" : "Paragraph split") : (zh ? "合并段落" : "Paragraphs joined");
+        : picture ? (inserted ? (zh ? "插入图片" : "Image inserted") : (zh ? "删除图片" : "Image deleted"))
+        : inserted ? (zh ? "拆分段落" : "Paragraph split") : (zh ? "合并段落" : "Paragraphs joined");
       const context = kind === "rPrChange" ? el.parentElement?.parentElement : p;
-      return { label, paragraph: paragraphs.indexOf(p) + 1, text: context?.textContent?.slice(0, 60) };
+      const boundary = !format && !text && !picture;
+      const paragraph = paragraphs.get(p) ?? 1;
+      return {
+        id, label, paragraph, pa: addresses[paragraph - 1] ?? String(paragraph - 1),
+        offset: revisionOffset(p, kind === "rPrChange" ? el.parentElement!.parentElement! : el, boundary),
+        type: text ? "text" : picture ? "image" : format ? "format" : "paragraph",
+        author: el.getAttributeNS(word, "author"),
+        date: el.getAttributeNS(word, "date")?.slice(0, 10),
+        paragraphCount: line - 1,
+        context: boundary ? p.textContent?.slice(-40) : context?.textContent,
+        following: boundary ? p.nextElementSibling?.textContent?.slice(0, 40) : undefined,
+        beforePicture: picture ? preview?.(deleted) : undefined,
+        afterPicture: picture ? preview?.(inserted) : undefined,
+        from: text ? deleted?.textContent : picture ? imageDetails(deleted) : undefined,
+        to: text ? inserted?.textContent : picture ? imageDetails(inserted) : undefined,
+        details: format ? formatDetails(el, zh) : [],
+      };
     });
   }
 
-  decide(accept: boolean, index?: number) {
-    const next = this.doc!.cloneNode(true) as Document;
-    resolve(next, accept, index);
-    this.bytes = write(this.bytes, next);
-    this.doc = next;
-    this.tracking = false;
-    return this.view();
+  decide(client: DocumentClient, items: ReturnType<WordRevisions["list"]>, accept: boolean, zh: boolean, index?: number) {
+    const doc = this.doc!;
+    const first = index ?? 0;
+    const selected = index === undefined ? this.reviewGroups : this.reviewGroups.slice(first, first + 1);
+    if (!selected.length) return items;
+    const edits = selected.map((group, i) => liveChange(group, items[first + i].paragraph, this.bytes));
+    const structural = edits.some(edit => edit.text === undefined);
+    // Text edits are fully represented by native history. For unsupported
+    // marks retain only compressed document XML, never a copy of the media.
+    const before = structural && deflateSync(strToU8(xml(doc)), { level: 1 });
+    let after: Uint8Array;
+    reviewLive(client, edits, accept, before ? undo => {
+      this.doc = new DOMParser().parseFromString(strFromU8(inflateSync(undo ? before : after)), "application/xml");
+    } : undefined);
+    for (const group of selected.reverse()) resolve(doc, accept, group);
+    if (before) after = deflateSync(strToU8(xml(doc)), { level: 1 });
+    if (index === undefined) {
+      this.reviewGroups = [];
+      return [];
+    }
+    if (structural) return this.list(zh, client);
+    this.reviewGroups.splice(index, 1);
+    const removed = (accept ? items[index].from : items[index].to)?.length ?? 0;
+    return items.flatMap((item, i) => i === index ? [] : [
+      i > index && item.paragraph === items[index].paragraph ? { ...item, offset: item.offset - removed } : item,
+    ]);
   }
+
 }
 
 // Queue snapshots in request order, including when a save immediately follows
@@ -359,7 +608,6 @@ export class WordSession {
   revisions: WordRevisions;
   client?: import("@p10node/office-engine").DocumentClient;
   tracking = false;
-  reviewed = false;
   private pending = Promise.resolve();
 
   constructor(bytes: Uint8Array) {

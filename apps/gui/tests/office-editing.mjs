@@ -128,6 +128,13 @@ try {
   await open("docx", true);
   const track = page.getByRole("button", { name: "Track changes", exact: true });
   const review = page.getByRole("button", { name: "Review", exact: true });
+  const panel = page.getByRole("complementary", { name: "Review changes" });
+  async function closeReview() {
+    assert.equal(await panel.getByRole("button", { name: /^Apply/ }).count(), 0);
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "hidden" });
+    await editor.waitFor();
+  }
   const editor = page.locator("[contenteditable=true]");
   await editor.click();
   await page.keyboard.press("Control+End");
@@ -156,16 +163,35 @@ try {
     assert.equal(await track.count(), 0);
     await open("docx", true);
     await editor.waitFor();
+    if (action === "Reject") {
+      await editor.click();
+      await page.keyboard.press("Control+End");
+      await track.click();
+      await page.waitForFunction(() => document.querySelector(".office-revisions button")?.ariaPressed === "true");
+    }
     await review.click();
-    await page.getByText(action + " all changes", { exact: true }).click();
+    await panel.getByText("Text replaced", { exact: false }).waitFor();
+    assert.equal(await panel.locator("del").innerText(), "d");
+    assert.equal(await panel.locator("ins").innerText(), "新");
+    const mounted = await editor.elementHandle();
+    await panel.getByText(action + " remaining", { exact: true }).click();
+    await panel.getByText("No pending changes").waitFor();
+    assert.ok(await mounted.evaluate(el => el.isConnected));
+    await closeReview();
     const parts = unzipSync(await saveWord());
     const xml = strFromU8(parts[word]);
     assert.doesNotMatch(xml, /<w:(ins|del)\b/);
     assert.equal(xml.replace(/<[^>]+>/g, "").trim(), action === "Reject" ? "Hello Word" : "Hello Wor新");
     assert.deepEqual(parts[media], unzipSync(revised)[media]);
+    if (action === "Reject") {
+      await page.waitForFunction(() => document.querySelector(".office-revisions button")?.ariaPressed === "true");
+      await editor.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText("继续校对");
+      const continued = strFromU8(unzipSync(await saveWord())[word]);
+      assert.match(continued, /<w:ins .*?<w:t[^>]*>继续校对<\/w:t>/s);
+    }
   }
-  const details = page.getByRole("button", { name: "Formatting, images and paragraphs" });
-  const dialog = page.getByRole("dialog");
   async function reopen(data) {
     fixtures.docx = data;
     await open("docx", false);
@@ -175,11 +201,13 @@ try {
   }
   async function reviewMore(data, action, label) {
     await reopen(data);
-    await details.click();
-    await dialog.getByText(label).waitFor();
-    await dialog.getByText(action, { exact: true }).click();
-    await dialog.waitFor({ state: "hidden" });
-    await editor.waitFor();
+    await review.click();
+    await panel.getByRole("article").waitFor();
+    if (!await panel.getByText(label).count()) await panel.getByRole("button", { name: "Next change" }).click();
+    await panel.getByText(label).waitFor();
+    if (label.test("Image inserted")) await panel.locator("img").waitFor();
+    await panel.getByText(action, { exact: true }).click();
+    await closeReview();
     return saveWord();
   }
   const documentXml = data => strFromU8(unzipSync(data)[word]);
@@ -196,10 +224,10 @@ try {
   const formatted = await saveWord();
   assert.match(documentXml(formatted), /<w:rPrChange /);
   assert.match(documentXml(formatted), /<w:pPr>.*?<w:rPr>.*?<w:ins /s);
-  const restored = await reviewMore(formatted, "Reject all", /Paragraph split/);
+  const restored = await reviewMore(formatted, "Reject remaining", /Paragraph split/);
   assert.doesNotMatch(documentXml(restored), /<w:(b|rPrChange|ins)\b/);
   assert.equal(documentXml(restored).match(/<w:p\b/g)?.length, 1);
-  const accepted = await reviewMore(formatted, "Accept all", /Text formatting/);
+  const accepted = await reviewMore(formatted, "Accept remaining", /Text formatting/);
   assert.match(documentXml(accepted), /<w:b\b/);
   assert.equal(documentXml(accepted).match(/<w:p\b/g)?.length, 2);
   await reopen(original);
@@ -217,9 +245,9 @@ try {
   assert.match(documentXml(pictured), /<w:ins .*?<w:drawing/s);
   assert.match(documentXml(pictured), /r:embed=/);
   assert.doesNotMatch(documentXml(pictured), /parsererror/);
-  const withoutImage = await reviewMore(pictured, "Reject all", /Image inserted/);
+  const withoutImage = await reviewMore(pictured, "Reject remaining", /Image inserted/);
   assert.doesNotMatch(documentXml(withoutImage), /<w:drawing/);
-  const withImage = await reviewMore(pictured, "Accept all", /Image inserted/);
+  const withImage = await reviewMore(pictured, "Accept remaining", /Image inserted/);
   assert.match(documentXml(withImage), /r:embed=/);
   await page.setViewportSize({ width: 1100, height: 760 });
   await reopen(withImage);
@@ -229,7 +257,7 @@ try {
   await page.keyboard.press("Backspace");
   const deleted = await saveWord();
   assert.match(documentXml(deleted), /<w:del .*?<w:drawing/s);
-  const recovered = await reviewMore(deleted, "Reject all", /Image deleted/);
+  const recovered = await reviewMore(deleted, "Reject remaining", /Image deleted/);
   assert.match(documentXml(recovered), /r:embed=/);
   await reopen(accepted);
   await editor.click();
@@ -238,7 +266,7 @@ try {
   await page.keyboard.press("Backspace");
   const joined = await saveWord();
   assert.match(documentXml(joined), /<w:pPr>.*?<w:rPr>.*?<w:del /s);
-  const separated = await reviewMore(joined, "Reject all", /Paragraphs joined/);
+  const separated = await reviewMore(joined, "Reject remaining", /Paragraphs joined/);
   assert.equal(documentXml(separated).match(/<w:p\b/g)?.length, 2);
   // Exercise the DOCX comparison directly for mixed revisions and a change
   // made after tracking was turned off.
@@ -259,17 +287,106 @@ try {
   assert.match(documentXml(combined), /<w:pPrChange /);
   assert.match(documentXml(combined), /<w:del .*?<w:drawing.*?<w:ins .*?<w:drawing/s);
   await reopen(combined);
-  await details.click();
-  await dialog.getByText(/Image changed/).locator("../..").getByText("Reject", { exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await editor.waitFor();
+  await review.click();
+  await panel.getByRole("button", { name: "Next change" }).click();
+  const imageChange = panel.getByRole("article").filter({ hasText: "Image changed" });
+  await imageChange.getByText("Reject", { exact: true }).click();
+  await panel.getByRole("status", { name: "1 pending" }).waitFor();
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await panel.getByRole("status", { name: "2 pending" }).waitFor();
+  await panel.getByRole("button", { name: "Redo" }).click();
+  await panel.getByRole("status", { name: "1 pending" }).waitFor();
+  await panel.getByText("Accept remaining").click();
+  await panel.getByText("No pending changes").waitFor();
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await panel.getByRole("status", { name: "1 pending" }).waitFor();
+  await closeReview();
   const partial = await saveWord();
   assert.match(documentXml(partial), /cx="10160"/);
   assert.doesNotMatch(documentXml(partial), /cx="20320"/);
   assert.match(documentXml(partial), /<w:pPrChange /);
-  const reverted = await reviewMore(partial, "Reject all", /Paragraph formatting/);
+  const reverted = await reviewMore(partial, "Reject remaining", /Paragraph formatting/);
   assert.doesNotMatch(documentXml(reverted), /w:jc|w:pPrChange/);
   assert.match(documentXml(reverted), /Hello Word!/);
+  // Inline input and review share the original editor. The controls must
+  // leave the previous line and the selected paragraph completely visible.
+  const inlineDocument = zipSync({ [word]: strToU8(documentXml(original).replace("<w:body>",
+    "<w:body><w:p><w:r><w:t>Introduction</w:t></w:r></w:p>")) });
+  await reopen(inlineDocument);
+  const beforeInline = await editor.elementHandle();
+  await editor.locator('[data-pa="1"]').click();
+  await page.keyboard.press("End");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await page.getByRole("button", { name: "Inline revision", exact: true }).count(), 0);
+  await page.keyboard.press("Alt+i");
+  const draft = page.getByRole("textbox", { name: "Revision text" });
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), "Word");
+  await draft.fill("世界");
+  await draft.press("Enter");
+  await panel.locator("ins").waitFor();
+  assert.equal(await panel.locator("del").innerText(), "Word");
+  assert.equal(await panel.locator("ins").innerText(), "世界");
+  for (const width of [1100, 620]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.waitForFunction(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const controls = rect(".word-review article");
+      return controls.top >= rect('.de-page [data-pa="0"]').bottom - 1 &&
+        controls.bottom <= rect('.de-page [data-pa="1"]').top + 1 &&
+        controls.right <= innerWidth && controls.width > innerWidth / 2;
+    });
+  }
+  await panel.getByRole("button", { name: "Accept", exact: true }).click();
+  await panel.getByText("No pending changes").waitFor();
+  await panel.press("Control+z");
+  await panel.locator("ins").waitFor();
+  await panel.getByRole("button", { name: "Reject", exact: true }).click();
+  await panel.getByText("No pending changes").waitFor();
+  await closeReview();
+  assert.ok(await beforeInline.evaluate(el => el.isConnected));
+  assert.equal(await editor.locator('[data-pa="1"]').innerText(), "Hello Word");
+  const inlineXml = documentXml(await saveWord());
+  assert.doesNotMatch(inlineXml, /世界|<w:(ins|del)\b|wr-break|Revision text/);
+  // Large review queues must not remount the editor or displace earlier
+  // typing when the batch is undone. Inspect the document before saving.
+  const paragraphs = Array.from({ length: 981 }, (_, i) =>
+    `<w:p><w:r><w:t>Line ${i} </w:t></w:r><w:ins w:author="Reviewer" w:id="${i + 1}"><w:r><w:t>new ${i}</w:t></w:r></w:ins></w:p>`);
+  await reopen(zipSync({ [word]: strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    '<w:p><w:r><w:t>Intro</w:t></w:r></w:p>' + paragraphs.join("") + "</w:body></w:document>") }));
+  const sameEditor = await editor.elementHandle();
+  await page.getByText("Intro", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" draft");
+  await page.waitForFunction(() => window.office.state.dirty);
+  await review.click();
+  const remaining = n => panel.getByRole("status", { name: n + " pending", exact: true }).waitFor();
+  await remaining(981);
+  assert.equal(await panel.getByRole("article").count(), 1);
+  await editor.locator('[data-pa="2"] [data-tc]').click();
+  await panel.locator("ins").filter({ hasText: /^new 1$/ }).waitFor();
+  await panel.getByRole("button", { name: "Previous change" }).click();
+  const firstChange = panel.getByRole("article").first();
+  await firstChange.getByText("Accept", { exact: true }).click();
+  await remaining(980);
+  assert.equal(await editor.locator('[data-pa="1"] [data-tc]').count(), 0);
+  await firstChange.getByText("Reject", { exact: true }).click();
+  await remaining(979);
+  assert.doesNotMatch(await editor.locator('[data-pa="2"]').innerText(), /new 1/);
+  await panel.getByText("Accept remaining").click();
+  await panel.getByText("No pending changes").waitFor();
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await remaining(979);
+  await panel.press("Control+z");
+  await remaining(980);
+  await panel.press("Control+z");
+  await remaining(981);
+  await closeReview();
+  assert.ok(await sameEditor.evaluate(el => el.isConnected));
+  assert.match(await editor.locator('[data-pa="0"]').innerText(), /draft/);
+  await editor.click();
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => document.querySelector('[data-pa="0"]')?.textContent === "Intro");
   console.log("Office editing passed");
 } finally {
   await browser?.close();

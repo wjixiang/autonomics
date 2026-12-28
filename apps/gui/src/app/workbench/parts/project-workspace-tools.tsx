@@ -94,7 +94,7 @@ export function ProjectWorkspaceTools({ tab, onFileOpened }: { tab: Tool; onFile
   const { t } = useTranslation("acp");
   const { editor } = useActiveEditorContext();
   const project = useActiveProject();
-  const { workspaces, error } = useAcpWorkspaces();
+  const { workspaces, filesRevision, error } = useAcpWorkspaces();
   const sessionId = editor?.kind === "acp-session" ? String(editor.params.sessionId) : null;
   const detail = useAcpSelector(state => sessionId ? state.details[sessionId] : undefined);
   const calls = detail?.events.filter(event => event.kind === "tool_call").length ?? 0;
@@ -105,14 +105,27 @@ export function ProjectWorkspaceTools({ tab, onFileOpened }: { tab: Tool; onFile
 
   useEffect(() => { void ensureAcpWorkspacesLoaded(); }, []);
 
-  const choices = (workspaces ?? []).filter(item => !item.archived && (
-    !project || project.showAllAcp || project.workspaceIds?.includes(item.id) || item.id === focused
-  ));
+  const choices = (workspaces ?? []).filter(item => !item.archived && (!project || project.workspaceId === item.id));
   if (!choices.length) {
     return (
       <TabsContent value={tab} key={tab} className="p-4 text-center text-xs text-muted-foreground">
         {error || (workspaces ? t("dashboard.noWorkspaces") : t("session.loading"))}
       </TabsContent>
+    );
+  }
+  if (project) {
+    const workspace = choices[0];
+    const reloadKey = `${filesRevision[workspace.id] ?? 0}:${sessionRevision}`;
+    return (
+      <div key={workspace.id} className={onFileOpened ? "flex h-[65dvh] flex-col" : "flex min-h-0 flex-1 flex-col"}>
+        <TabsContent value="files" keepMounted className="flex min-h-0 flex-col p-2 data-[hidden]:hidden">
+          <AcpWorkspacePanel section="files" includeGit={false} workspace={workspace} reloadKey={reloadKey}
+            sourceEditorId={sessionId && !onFileOpened ? editor?.id : undefined} onFileOpened={onFileOpened} />
+        </TabsContent>
+        <TabsContent value="git" keepMounted className="flex min-h-0 flex-col data-[hidden]:hidden">
+          <AcpWorkspaceGit workspaceId={workspace.id} enabled={tab === "git"} reloadKey={reloadKey} />
+        </TabsContent>
+      </div>
     );
   }
   return (["files", "git"] as const).map(tool => (
