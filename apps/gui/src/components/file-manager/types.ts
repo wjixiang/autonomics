@@ -32,6 +32,7 @@ export interface FileManagerSource {
   searchEntries?: readonly FileManagerEntry[];
   createFolder?(parentPath: string, name: string): Promise<void>;
   uploadFile?(parentPath: string, name: string, file: File | Blob): Promise<void>;
+  copy?(fromPath: string, toPath: string): Promise<void>;
   rename?(fromPath: string, toPath: string): Promise<void>;
   delete?(path: string, isDir: boolean): Promise<void>;
   download?(path: string): Promise<void>;
@@ -43,6 +44,7 @@ export interface FileManagerActions {
   refresh(): Promise<void>;
   /** Navigate into a directory (loading it first if needed). */
   navigateTo(path: string, options?: { selected?: string[] }): Promise<void>;
+  requestNewFile(): void;
   /** Create a folder inside the directory currently shown. */
   createFolder(name: string): Promise<void>;
   /** Upload files into the directory currently shown. */

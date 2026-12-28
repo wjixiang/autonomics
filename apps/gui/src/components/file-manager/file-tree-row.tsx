@@ -1,6 +1,6 @@
 import { memo, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, CircleAlert, Download, Link, Loader2, Pencil, Trash2 } from "lucide-react";
+import { ChevronRight, CircleAlert, Copy, Download, Scissors, Link, Loader2, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   ContextMenu,
@@ -61,6 +61,9 @@ interface FileTreeRowProps {
   renderFileMenu?: FileManagerProps["renderFileMenu"];
   onContextSelect: (node: FlatNode) => void;
   onToggle: (event: MouseEvent, node: FlatNode) => void;
+  onTransfer: (node: FlatNode, cut: boolean) => void;
+  isCut: boolean;
+  destinationMenu?: React.ReactNode;
   onRename: (node: FlatNode) => void;
   onDelete: (node: FlatNode) => void;
 }
@@ -68,7 +71,7 @@ interface FileTreeRowProps {
 export const FileTreeRow = memo(function FileTreeRow({
   node, showFileDetails, decoration, id, index, top, isSelected, isDirExpanded, dirState, writable,
   dropTarget, source, openFilesOnClick, onClick, onOpen, onContextSelect,
-  onToggle, onRename, onDelete, renderFileMenu,
+  onToggle, onTransfer, isCut, destinationMenu, onRename, onDelete, renderFileMenu,
 }: FileTreeRowProps) {
   const { t } = useTranslation("file-manager");
   const name = leafName(node.path);
@@ -84,7 +87,8 @@ export const FileTreeRow = memo(function FileTreeRow({
   const linkLabel = node.entry.isSymlink
     ? t(node.entry.readable === false ? "unavailableSymlink" : "symlink")
     : undefined;
-  const hasMenu = fileMenu || hasDownload || hasRename || hasDelete;
+  const hasCopy = writable && source.copy && !node.entry.isSymlink;
+  const hasMenu = destinationMenu || hasCopy || fileMenu || hasDownload || hasRename || hasDelete;
   const rowButton = (
     <button
       type="button"
@@ -105,6 +109,7 @@ export const FileTreeRow = memo(function FileTreeRow({
         isSelected
           ? "bg-accent text-accent-foreground"
           : "hover:bg-accent/60 hover:text-foreground",
+        isCut && "opacity-50",
         protectedEntry && "text-muted-foreground",
       )}
       style={{ height: FILE_TREE_ROW_HEIGHT }}
@@ -235,6 +240,17 @@ export const FileTreeRow = memo(function FileTreeRow({
                 {t("download")}
               </ContextMenuItem>
             )}
+            {hasCopy && (
+              <ContextMenuItem onClick={() => onTransfer(node, false)}>
+                <Copy />{t("copy")}
+              </ContextMenuItem>
+            )}
+            {hasRename && source.copy && (
+              <ContextMenuItem onClick={() => onTransfer(node, true)}>
+                <Scissors />{t("cut")}
+              </ContextMenuItem>
+            )}
+            {destinationMenu}
             {hasRename && (
               <ContextMenuItem onClick={() => onRename(node)}>
                 <Pencil className="size-3.5" />

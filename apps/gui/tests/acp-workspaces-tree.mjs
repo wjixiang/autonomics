@@ -117,7 +117,7 @@ try {
   const file = (path, is_dir = false, writable = true, len = 0) => ({
     path, is_dir, len, modified_at: now, writable,
   });
-  // What the gateway lists for the root of `ws-1`.
+  const outputEntries = [file('outputs/plot.png', false, true, 2048)];
   let rootEntries = () => [
     file('AUTONOMICS_MANIFEST.json', false, false, 412),
     file('inputs', true, false),
@@ -304,7 +304,7 @@ try {
       const dir = url.searchParams.get('path') ?? '';
       calls.push({ method, path, dir });
       if (dir === 'docs') return route.fulfill({ json: [file('docs/biomed-harness-comparison-priority.md')] });
-      if (dir === 'outputs') return route.fulfill({ json: [file('outputs/plot.png', false, true, 2048)] });
+      if (dir === 'outputs') return route.fulfill({ json: outputEntries });
       if (dir === 'autonomics') return route.fulfill({ json: [file('autonomics/README.md')] });
       return route.fulfill({ json: rootEntries() });
     }
@@ -318,10 +318,27 @@ try {
       rootEntries = () => previous().filter((entry) => entry.path !== url.searchParams.get('path'));
       return route.fulfill({ status: 204 });
     }
+    if (path === '/acp/workspaces/ws-1/files/upload' && method === 'POST') {
+      const name = url.searchParams.get('path');
+      assert.equal(url.searchParams.get('overwrite'), 'false');
+      const previous = rootEntries;
+      rootEntries = () => [...previous(), file(name)];
+      return route.fulfill({ json: file(name) });
+    }
+    if (path === '/acp/workspaces/ws-1/files/copy' && method === 'POST') {
+      const body = req.postDataJSON();
+      calls.push({ method, path, body });
+      const previous = rootEntries;
+      rootEntries = () => [...previous(), file(body.to)];
+      return route.fulfill({ status: 204 });
+    }
     if (path === '/acp/workspaces/ws-1/files/rename' && method === 'POST') {
       calls.push({ method, path, body: req.postDataJSON() });
       const previous = rootEntries;
-      rootEntries = () => previous().map((entry) => (entry.path === 'work' ? { ...entry, path: 'scratch' } : entry));
+      const { from, to } = req.postDataJSON();
+      if (to.startsWith('outputs/')) outputEntries.push(file(to));
+      rootEntries = () => previous().map(entry => entry.path === from ? { ...entry, path: to } : entry)
+        .filter(entry => !entry.path.includes('/'));
       return route.fulfill({ status: 204 });
     }
     if (path === '/acp/workspaces/ws-1/outputs' && method === 'GET') {
@@ -990,6 +1007,29 @@ try {
   await renameDialog.getByRole('button', { name: 'OK', exact: true }).click();
   for (let n = 0; n < 100 && !calls.some((call) => call.path === '/acp/workspaces/ws-1/files/rename'); n++) await page.waitForTimeout(50);
   assert.deepEqual(calls.find((call) => call.path === '/acp/workspaces/ws-1/files/rename')?.body, { from: 'work', to: 'scratch', overwrite: false });
+
+  // Create a file, duplicate it beside the original, then move the copy.
+  await files.getByRole('button', { name: 'New file', exact: true }).click();
+  await renameDialog.locator('input').fill('draft.txt');
+  await renameDialog.locator('input').press('Enter');
+  const draft = filesTree.locator('[data-file-row="draft.txt"]');
+  await draft.click({ button: 'right' });
+  const transferMenu = page.getByTestId('file-manager-context-menu');
+  await transferMenu.getByText('Copy', { exact: true }).click();
+  const treeKeys = filesTree.getByRole('tree');
+  await treeKeys.press('Control+v');
+  const duplicate = filesTree.locator('[data-file-row="draft (2).txt"]');
+  await duplicate.waitFor();
+  assert.deepEqual(calls.find(call => call.path.endsWith('/files/copy'))?.body,
+    { from: 'draft.txt', to: 'draft (2).txt' });
+  await treeKeys.press('Control+x');
+  await filesTree.locator('[data-file-row="outputs"]').click({ button: 'right' });
+  await transferMenu.getByText('Paste', { exact: true }).click();
+  await duplicate.waitFor({ state: 'detached' });
+  await filesTree.locator('[data-file-row="outputs/draft (2).txt"][aria-selected="true"]').waitFor();
+  assert.deepEqual(calls.findLast(call => call.path.endsWith('/files/rename'))?.body,
+    { from: 'draft (2).txt', to: 'outputs/draft (2).txt', overwrite: false });
+  await draft.waitFor();
 
   // 5b. Expanding opens the full File Manager dialog.
   const expandFiles = files.getByTestId('acp-workspace-files-expand');

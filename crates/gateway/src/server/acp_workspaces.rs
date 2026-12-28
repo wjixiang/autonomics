@@ -63,6 +63,7 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/acp/workspaces/{id}/files/upload",
             post(upload_file).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
+        .route("/acp/workspaces/{id}/files/copy", post(copy_file))
         .route("/acp/workspaces/{id}/files/rename", post(rename_file))
         .route("/acp/workspaces/{id}/dirs", post(create_dir))
         .route(
@@ -143,6 +144,12 @@ pub(crate) struct UploadQuery {
     /// Replace the file when one is there.
     #[serde(default)]
     pub overwrite: bool,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub(crate) struct CopyFileRequest {
+    pub from: String,
+    pub to: String,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
@@ -1007,6 +1014,29 @@ pub(crate) async fn upload_file(
             modified_at: to_millis(entry.modified),
         }),
     ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/workspaces/{id}/files/copy",
+    tag = "acp",
+    params(("id" = String, Path, description = "Workspace ID")),
+    request_body = CopyFileRequest,
+    responses((status = 204, description = "The entry was copied"))
+)]
+pub(crate) async fn copy_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<CopyFileRequest>,
+) -> GatewayResult<StatusCode> {
+    let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
+    let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
+    tokio::task::spawn_blocking(move || files.copy(&req.from, &req.to))
+        .await
+        .map_err(|error| GatewayError::Message(format!("copy task: {error}")))?
+        .map_err(fs_err)?;
+    state.acp.workspaces().announce_files_changed(&workspace);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(

@@ -6,7 +6,7 @@
 // mounts) have write actions removed in menus and blocked in interceptors.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderPlus, Maximize2, RefreshCw, Upload } from "lucide-react";
+import { FilePlus, FolderPlus, Maximize2, RefreshCw, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +20,7 @@ import { pickUploadFiles } from "@/gateway";
 import { AcpExternalOpenButton, AcpExternalOpenContextMenu, hasAcpDesktopFileActions } from "./acp-workspace-external";
 import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import {
+  copyAcpWorkspaceFile,
   createAcpWorkspaceDir,
   deleteAcpWorkspaceFile,
   downloadAcpWorkspaceFile,
@@ -60,6 +61,7 @@ function makeWorkspaceSource(workspaceId: string): FileManagerSource {
     uploadFile: async (parent, name, file) => {
       await uploadAcpWorkspaceFile(workspaceId, joinRel(parent, name), file);
     },
+    copy: (from, to) => copyAcpWorkspaceFile(workspaceId, from, to),
     rename: (from, to) => renameAcpWorkspaceFile(workspaceId, from, to),
     delete: (path, isDir) => deleteAcpWorkspaceFile(workspaceId, path, isDir),
     download: (path) => downloadAcpWorkspaceFile(workspaceId, path),
@@ -198,6 +200,16 @@ export function AcpWorkspaceFiles(props: {
       <div className="flex shrink-0 items-center justify-between gap-1 px-2 py-1">
         <div className="flex items-center gap-1">
           <AcpExternalOpenButton workspaceId={workspaceId} />
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={t("file-manager:newFile")}
+            title={t("file-manager:newFile")}
+            disabled={busy}
+            onClick={() => actionsRef.current?.requestNewFile()}
+          >
+            <FilePlus className="size-3.5" />
+          </Button>
           <Button
             size="icon-xs"
             variant="ghost"

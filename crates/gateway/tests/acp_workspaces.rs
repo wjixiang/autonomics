@@ -402,6 +402,24 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         b"replaced"
     );
 
+    for (to, expected) in [
+        ("work/duplicate", StatusCode::NO_CONTENT),
+        ("work/duplicate", StatusCode::CONFLICT),
+        ("inputs/duplicate", StatusCode::FORBIDDEN),
+    ] {
+        let response = api
+            .request(reqwest::Method::POST, format!("{base}/files/copy"))
+            .json(&json!({ "from": "outputs/notes", "to": to }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    assert_eq!(
+        std::fs::read(root.join("work/duplicate/deep.txt")).unwrap(),
+        b"replaced"
+    );
+
     std::fs::write(root.join("work/book.xlsx"), [0, 255]).unwrap();
     let save_binary = || {
         api.request(

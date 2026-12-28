@@ -159,6 +159,65 @@ impl WorkspaceFiles {
         self.store.create_dir(path)
     }
 
+    /// Stage a complete copy alongside the destination. Never follow links in
+    /// the copied tree or merge with an existing directory.
+    pub fn copy(&self, from: &str, to: &str) -> Result<()> {
+        self.check_writable(from)?;
+        self.check_writable(to)?;
+        let source = self.store.local_path(from)?;
+        let target = self.store.local_path(to)?;
+        if target.try_exists()? {
+            return Err(LocalFsError::AlreadyExists(to.to_owned()));
+        }
+        if resolve_symlinks(&target).starts_with(resolve_symlinks(&source)) {
+            return Err(LocalFsError::InvalidPath(
+                to.to_owned(),
+                "copies a directory into itself",
+            ));
+        }
+        let parent = target
+            .parent()
+            .ok_or_else(|| LocalFsError::InvalidPath(to.to_owned(), "missing parent"))?;
+        let staging = tempfile::tempdir_in(parent)?;
+        let staged = staging.path().join("entry");
+        let mut pending = vec![(from.to_owned(), to.to_owned(), staged.clone())];
+        while let Some((src, dst, output)) = pending.pop() {
+            self.check_writable(&src)?;
+            self.check_writable(&dst)?;
+            let input = self.store.local_path(&src)?;
+            let meta = std::fs::symlink_metadata(&input).map_err(|e| io_err(&src, e))?;
+            if meta.is_file() {
+                std::fs::copy(input, output)?;
+            } else if meta.is_dir() {
+                std::fs::create_dir(&output)?;
+                for child in std::fs::read_dir(input)? {
+                    let name = child?.file_name().into_string().map_err(|_| {
+                        LocalFsError::InvalidPath(src.clone(), "non-UTF-8 filename")
+                    })?;
+                    if name.contains('\\') {
+                        return Err(LocalFsError::InvalidPath(name, "unsupported filename"));
+                    }
+                    pending.push((
+                        format!("{src}/{name}"),
+                        format!("{dst}/{name}"),
+                        output.join(name),
+                    ));
+                }
+            } else {
+                return Err(LocalFsError::InvalidPath(
+                    src,
+                    "cannot copy symbolic links or special files",
+                ));
+            }
+        }
+        if staged.is_file() {
+            // Creating the link fails atomically if another writer won the race.
+            std::fs::hard_link(staged, target).map_err(|e| io_err(to, e))
+        } else {
+            std::fs::rename(staged, target).map_err(|e| io_err(to, e))
+        }
+    }
+
     /// Rename or move `from` to `to` inside the workspace. `to` is replaced
     /// only when `overwrite` is set, and an empty directory only.
     pub fn rename(&self, from: &str, to: &str, overwrite: bool) -> Result<()> {

@@ -234,3 +234,28 @@ fn links_into_protected_areas_are_refused() {
     assert!(files.check_writable("work/escape/new.txt").is_err());
     assert!(!outside.path().join("new.txt").exists());
 }
+
+#[test]
+fn copies_files_and_directories_without_overwriting_or_recursing_into_self() {
+    let (dir, files) = files();
+    let root = dir.path();
+    std::fs::write(root.join("work/a"), [0, 255]).unwrap();
+    std::fs::create_dir(root.join("work/empty")).unwrap();
+    files.copy("work", "outputs/b").unwrap();
+    assert!(root.join("outputs/b/empty").is_dir());
+    files.copy("outputs/b/a", "c").unwrap();
+    assert_eq!(std::fs::read(root.join("c")).unwrap(), [0, 255]);
+    assert!(files.copy("work/a", "c").is_err());
+    assert!(files.copy("work", "work/nested").is_err());
+    assert!(files.copy("work", "inputs/b").is_err());
+    assert!(files.copy("inputs", "b").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_rejects_nested_links_without_partial_output() {
+    let (dir, files) = files();
+    std::os::unix::fs::symlink("../outputs", dir.path().join("work/link")).unwrap();
+    assert!(files.copy("work", "duplicate").is_err());
+    assert!(!dir.path().join("duplicate").exists());
+}

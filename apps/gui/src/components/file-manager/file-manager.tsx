@@ -19,6 +19,8 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   ChevronRight,
   CircleAlert,
+  ClipboardPaste,
+  FilePlus,
   FolderPlus,
   ListCollapse,
   Loader2,
@@ -37,6 +39,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { FILE_TREE_ROW_HEIGHT, FileTreeRow } from "./file-tree-row";
@@ -63,7 +66,8 @@ import type {
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 type PendingDialog =
-  | { kind: "new-folder" }
+  | { kind: "new-folder"; parent: string }
+  | { kind: "new-file"; parent: string }
   | { kind: "rename"; node: FlatNode }
   | { kind: "delete"; nodes: FlatNode[] }
   | null;
@@ -71,7 +75,6 @@ type PendingDialog =
 function FileManagerDialog(props: {
   dialog: PendingDialog;
   busy: boolean;
-  currentDir: string;
   rootLabel: string;
   onCancel: () => void;
   onSubmit: (name?: string) => void;
@@ -89,14 +92,14 @@ function FileManagerDialog(props: {
 
   const isDelete = dialog.kind === "delete";
   const title =
-    dialog.kind === "new-folder"
-      ? t("newFolderTitle")
+    dialog.kind === "new-file" || dialog.kind === "new-folder"
+      ? t(dialog.kind === "new-file" ? "newFile" : "newFolderTitle")
       : dialog.kind === "rename"
         ? t("renameTitle")
         : t("deleteTitle");
   const description =
-    dialog.kind === "new-folder"
-      ? t("newFolderDesc", { dir: props.currentDir || props.rootLabel })
+    dialog.kind === "new-folder" || dialog.kind === "new-file"
+      ? t(dialog.kind === "new-file" ? "newFileDesc" : "newFolderDesc", { dir: dialog.parent || props.rootLabel })
       : dialog.kind === "rename"
         ? dialog.node.path
         : dialog.nodes.length === 1
@@ -123,7 +126,7 @@ function FileManagerDialog(props: {
         {!isDelete && (
           <Input
             autoFocus
-            aria-label={dialog.kind === "new-folder" ? t("newFolderLabel") : t("renameLabel")}
+            aria-label={dialog.kind === "new-file" ? t("newFileLabel") : dialog.kind === "new-folder" ? t("newFolderLabel") : t("renameLabel")}
             className="text-xs"
             value={value}
             disabled={props.busy}
@@ -168,6 +171,7 @@ export function FileManager(props: FileManagerProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const [clipboard, setClipboard] = useState<{ path: string; cut: boolean } | null>(null);
   const [dialog, setDialog] = useState<PendingDialog>(null);
   const [ready, setReady] = useState(false);
   const [dragOverDir, setDragOverDir] = useState<string | null>(null);
@@ -361,6 +365,7 @@ export function FileManager(props: FileManagerProps) {
     setExpanded(new Set());
     setSelectedPath(null);
     setQuery("");
+    setClipboard(null);
     setReady(false);
     setDialog(null);
 
@@ -498,8 +503,8 @@ export function FileManager(props: FileManagerProps) {
     [setBusyState],
   );
 
-  const createFolderIn = useCallback(
-    async (parentDir: string, name: string) => {
+  const createEntryIn = useCallback(
+    async (parentDir: string, name: string, file = false) => {
       if (latestRef.current.readOnly) return;
       if (isProtectedPath(parentDir)) {
         toast.error(latestRef.current.t("protectedHint"));
@@ -507,15 +512,23 @@ export function FileManager(props: FileManagerProps) {
       }
       const trimmed = name.trim().replace(/^\/+|\/+$/g, "");
       if (!trimmed) return;
-      const createFolder = sourceRef.current.createFolder;
-      if (!createFolder) return;
+      const { uploadFile, createFolder } = sourceRef.current;
+      const parent = normalizeRel(parentDir);
       await runMutation(async () => {
-        await createFolder(normalizeRel(parentDir), trimmed);
-        updateExpanded((prev) => new Set(prev).add(normalizeRel(parentDir)));
-        await loadDir(parentDir, { force: true });
+        if (file) {
+          if (!uploadFile) return;
+          await uploadFile(parent, trimmed, new Blob([]));
+        } else {
+          if (!createFolder) return;
+          await createFolder(parent, trimmed);
+        }
+        setQuery("");
+        await loadDir(parent, { force: true });
+        await expandAncestors(parent, true);
+        selectPath(joinRel(parent, trimmed));
       });
     },
-    [isProtectedPath, loadDir, runMutation, updateExpanded],
+    [expandAncestors, isProtectedPath, loadDir, runMutation, selectPath],
   );
 
   const uploadFilesTo = useCallback(
@@ -540,6 +553,14 @@ export function FileManager(props: FileManagerProps) {
     [isProtectedPath, loadDir, runMutation, updateExpanded],
   );
 
+  const forgetSubtree = useCallback((path: string) => {
+    const inside = (key: string) => key === path || key.startsWith(`${path}/`);
+    setClipboard(previous => previous && inside(previous.path) ? null : previous);
+    if (inside(currentDirRef.current)) setDir(parentPathOf(path));
+    updateExpanded(prev => new Set([...prev].filter(key => !inside(key))));
+    updateCache(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => !inside(key))));
+  }, [setDir, updateCache, updateExpanded]);
+
   const renameNode = useCallback(
     async (node: FlatNode, rawName: string) => {
       const source = sourceRef.current;
@@ -554,20 +575,12 @@ export function FileManager(props: FileManagerProps) {
       }
       await runMutation(async () => {
         await source.rename!(node.path, destination);
-        const destParent = parentPathOf(destination);
-        if (selectedPathRef.current === node.path) selectPath(destination, false);
-        if (expandedRef.current.has(node.path)) {
-          updateExpanded((prev) => {
-            const next = new Set(prev);
-            next.delete(node.path);
-            next.add(destination);
-            return next;
-          });
-        }
-        await Promise.all([loadDir(parent, { force: true }), destParent !== parent ? loadDir(destParent, { force: true }) : Promise.resolve(true)]);
+        forgetSubtree(node.path);
+        await loadDir(parent, { force: true });
+        selectPath(destination);
       });
     },
-    [isProtectedPath, loadDir, runMutation, selectPath, updateExpanded],
+    [forgetSubtree, isProtectedPath, loadDir, runMutation, selectPath],
   );
 
   const deleteNodes = useCallback(
@@ -589,21 +602,12 @@ export function FileManager(props: FileManagerProps) {
         if (selectedPathRef.current && deleted.some((path) => selectedPathRef.current === path || selectedPathRef.current?.startsWith(`${path}/`))) {
           selectPath(null, false);
         }
-        updateExpanded((prev) => new Set([...prev].filter((dir) => !deleted.some((path) => dir === path || dir.startsWith(`${path}/`)))));
-        updateCache((prev) => {
-          const next = { ...prev };
-          for (const path of deleted) {
-            for (const key of Object.keys(next)) {
-              if (key === path || key.startsWith(`${path}/`)) delete next[key];
-            }
-          }
-          return next;
-        });
+        deleted.forEach(forgetSubtree);
         latestRef.current.onDeleted?.(deleted);
         await Promise.all([...parents].map((parent) => loadDir(parent, { force: true })));
       });
     },
-    [isProtectedPath, loadDir, runMutation, selectPath, updateCache, updateExpanded],
+    [forgetSubtree, isProtectedPath, loadDir, runMutation, selectPath],
   );
 
   // Imperative actions for host toolbars.
@@ -630,14 +634,15 @@ export function FileManager(props: FileManagerProps) {
           }
         });
       },
+      requestNewFile: () => setDialog({ kind: "new-file", parent: currentDirRef.current }),
       createFolder: async (name) => {
-        await createFolderIn(currentDirRef.current, name);
+        await createEntryIn(currentDirRef.current, name);
       },
       uploadFiles: async (files) => {
         await uploadFilesTo(currentDirRef.current, files);
       },
     }),
-    [createFolderIn, expandAncestors, loadDir, reloadLoadedDirs, revealPath, runMutation, selectPath, setDir, uploadFilesTo],
+    [createEntryIn, expandAncestors, loadDir, reloadLoadedDirs, revealPath, runMutation, selectPath, setDir, uploadFilesTo],
   );
 
   const onReady = props.onReady;
@@ -779,15 +784,83 @@ export function FileManager(props: FileManagerProps) {
     [focusTree, toggleFolder],
   );
 
+  const transfer = useCallback((node: FlatNode, cut: boolean) => {
+    if (busy || isProtectedPath(node.path) || (!cut && node.entry.isSymlink)) return;
+    setClipboard({ path: node.path, cut });
+    focusTree();
+  }, [busy, focusTree, isProtectedPath]);
+
+  const paste = useCallback((parent: string) => {
+    if (!clipboard || busy || isProtectedPath(parent) || isProtectedPath(clipboard.path)) return;
+    const { path, cut } = clipboard;
+    const source = sourceRef.current;
+    const apply = cut ? source.rename : source.copy;
+    if (!apply) return;
+    if (parent === path || parent.startsWith(`${path}/`)) {
+      toast.error(t("recursivePaste"));
+      return;
+    }
+    const origin = parentPathOf(path);
+    if (cut && origin === parent) {
+      setClipboard(null);
+      return;
+    }
+    void runMutation(async () => {
+      const name = leafName(path);
+      let destination = joinRel(parent, name);
+      if (!cut) {
+        const entries = await source.list(parent);
+        const taken = new Set(entries.map(entry => entry.path));
+        const dot = findEntry(path)?.isDir ? -1 : name.lastIndexOf(".");
+        const stem = dot > 0 ? name.slice(0, dot) : name;
+        const ext = dot > 0 ? name.slice(dot) : "";
+        for (let n = 2; taken.has(destination); n++) {
+          destination = joinRel(parent, `${stem} (${n})${ext}`);
+        }
+      }
+      await apply(path, destination);
+      if (source !== sourceRef.current) return;
+      if (cut) {
+        forgetSubtree(path);
+        await loadDir(origin, { force: true });
+      }
+      setQuery("");
+      await loadDir(parent, { force: true });
+      await expandAncestors(parent, true);
+      setDir(parent);
+      selectPath(destination);
+      focusTree();
+    });
+  }, [busy, clipboard, expandAncestors, findEntry, focusTree, forgetSubtree, isProtectedPath, loadDir, runMutation, selectPath, setDir, t]);
+
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       const target = event.target as HTMLElement;
       if (event.defaultPrevented || (target !== event.currentTarget && !target.matches("[data-file-row]"))) return;
-      if (flatRows.length === 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.altKey || busy) return;
+      if (event.key === "Escape" && clipboard) {
+        event.preventDefault();
+        setClipboard(null);
+        return;
+      }
 
       const currentIndex = selectedPathRef.current === null
         ? undefined
         : indexByPath.get(selectedPathRef.current);
+      if (event.ctrlKey || event.metaKey) {
+        if (readOnly || event.shiftKey || !sourceRef.current.copy) return;
+        const node = currentIndex === undefined ? null : flatRows[currentIndex];
+        const key = event.key.toLowerCase();
+        if (key === "v" && clipboard) {
+          event.preventDefault();
+          paste(node ? (node.entry.isDir ? node.path : node.parentPath) : currentDirRef.current);
+        } else if (node && (key === "c" || key === "x")) {
+          event.preventDefault();
+          transfer(node, key === "x");
+        }
+        return;
+      }
+      if (!flatRows.length) return;
       if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         event.preventDefault();
         const lastIndex = flatRows.length - 1;
@@ -831,21 +904,21 @@ export function FileManager(props: FileManagerProps) {
         requestRename(selected);
         return;
       }
-      if ((event.key === "Delete" || event.key === "Backspace") && !readOnly && sourceRef.current.delete) {
+      if ((event.key === "Delete" || event.key === "Backspace") && !isProtectedPath(selected.path) && sourceRef.current.delete) {
         event.preventDefault();
         requestDelete(selected);
       }
     },
-    [flatRows, handleRowDoubleClick, indexByPath, isProtectedPath, readOnly, requestDelete, requestRename, selectPath, toggleFolder, virtualizer],
+    [busy, clipboard, paste, transfer, flatRows, handleRowDoubleClick, indexByPath, isProtectedPath, readOnly, requestDelete, requestRename, selectPath, toggleFolder, virtualizer],
   );
 
   const submitDialog = useCallback(
     (name?: string) => {
       if (!dialog) return;
-      if (dialog.kind === "new-folder") {
-        const parent = currentDirRef.current;
+      if (dialog.kind === "new-folder" || dialog.kind === "new-file") {
+        const parent = dialog.parent;
         setDialog(null);
-        void createFolderIn(parent, name ?? "");
+        void createEntryIn(parent, name ?? "", dialog.kind === "new-file");
         return;
       }
       if (dialog.kind === "rename") {
@@ -858,7 +931,7 @@ export function FileManager(props: FileManagerProps) {
       setDialog(null);
       void deleteNodes(nodes);
     },
-    [createFolderIn, deleteNodes, dialog, renameNode],
+    [createEntryIn, deleteNodes, dialog, renameNode],
   );
 
   const uploadInput = readOnly ? null : (
@@ -937,6 +1010,12 @@ export function FileManager(props: FileManagerProps) {
       >
         {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
       </Button>
+      {!readOnly && props.source.uploadFile && (
+        <Button size="icon-xs" variant="ghost" aria-label={t("newFile")} title={t("newFile")}
+          disabled={busy} onClick={actions.requestNewFile}>
+          <FilePlus className="size-3.5" />
+        </Button>
+      )}
       {!readOnly && props.source.createFolder && (
         <Button
           type="button"
@@ -946,7 +1025,7 @@ export function FileManager(props: FileManagerProps) {
           title={t("newFolder")}
           data-testid="file-manager-new-folder"
           disabled={busy}
-          onClick={() => openDialogFor({ kind: "new-folder" })}
+          onClick={() => openDialogFor({ kind: "new-folder", parent: currentDir })}
         >
           <FolderPlus className="size-3.5" />
         </Button>
@@ -1025,6 +1104,26 @@ export function FileManager(props: FileManagerProps) {
     </div>
   );
 
+  const destinationMenu = (parent: string) => (
+    <>
+      {props.source.uploadFile && (
+        <ContextMenuItem disabled={busy} onClick={() => setDialog({ kind: "new-file", parent })}>
+          <FilePlus />{t("newFile")}
+        </ContextMenuItem>
+      )}
+      {props.source.createFolder && (
+        <ContextMenuItem disabled={busy} onClick={() => setDialog({ kind: "new-folder", parent })}>
+          <FolderPlus />{t("newFolder")}
+        </ContextMenuItem>
+      )}
+      {props.source.copy && (
+        <ContextMenuItem disabled={!clipboard || busy} onClick={() => paste(parent)}>
+          <ClipboardPaste />{t("paste")}
+        </ContextMenuItem>
+      )}
+    </>
+  );
+
   const content = (
     <div
       className={cn(
@@ -1037,6 +1136,19 @@ export function FileManager(props: FileManagerProps) {
       {toolbar}
       {compact && uploadInput}
       {searchStrip}
+      {clipboard && !readOnly && (
+        <div className="flex items-center gap-1 px-1 py-1 text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate" title={clipboard.path}>
+            {t(clipboard.cut ? "cut" : "copy")} · {leafName(clipboard.path)}
+          </span>
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => paste("")}>
+            <ClipboardPaste />{t("pasteInto", { dir: currentRootLabel })}
+          </Button>
+          <Button size="icon-xs" variant="ghost" aria-label={t("cancel")} onClick={() => setClipboard(null)}>
+            <X />
+          </Button>
+        </div>
+      )}
       {(!compact || currentDir !== "") && breadcrumbBar}
       {(props.showFileDetails || query.trim()) && (
         <div className="flex shrink-0 items-center gap-1 px-2 py-1 text-[10px] text-muted-foreground">
@@ -1080,7 +1192,13 @@ export function FileManager(props: FileManagerProps) {
           void uploadFilesTo(target, files);
         }}
       >
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto" data-testid="file-manager-scroll">
+        <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-auto" data-testid="file-manager-scroll">
+          {!readOnly && props.source.copy && (
+            <ContextMenu>
+              <ContextMenuTrigger className="absolute inset-0" onClick={() => { selectPath(null); setDir(""); focusTree(); }} />
+              <ContextMenuContent data-testid="file-manager-root-menu">{destinationMenu("")}</ContextMenuContent>
+            </ContextMenu>
+          )}
           {!ready ? (
             <div className="flex h-full items-center justify-center gap-1.5 text-xs text-muted-foreground">
               <Loader2 aria-hidden className="size-4 animate-spin" />
@@ -1125,6 +1243,10 @@ export function FileManager(props: FileManagerProps) {
                     renderFileMenu={props.renderFileMenu}
                     onContextSelect={selectForContext}
                     onToggle={handleChevron}
+                    onTransfer={transfer}
+                    isCut={Boolean(clipboard?.cut && clipboard.path === node.path)}
+                    destinationMenu={props.source.copy && !isProtectedPath(node.path)
+                      ? destinationMenu(node.entry.isDir ? node.path : node.parentPath) : undefined}
                     onRename={requestRename}
                     onDelete={requestDelete}
                   />
@@ -1137,7 +1259,6 @@ export function FileManager(props: FileManagerProps) {
       <FileManagerDialog
         dialog={dialog}
         busy={busy}
-        currentDir={currentDir}
         rootLabel={currentRootLabel}
         onCancel={() => setDialog(null)}
         onSubmit={submitDialog}

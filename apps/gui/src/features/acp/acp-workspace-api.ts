@@ -187,6 +187,10 @@ export function uploadAcpWorkspaceFile(
   return gatewayBinaryRequest("POST", `${base}/${idPart(id)}/files/upload${query}`, file)
     .then((response) => response.json());
 }
+export function copyAcpWorkspaceFile(id: string, from: string, to: string): Promise<void> {
+  return gatewayRequest("POST", `${base}/${idPart(id)}/files/copy`, { from, to });
+}
+
 export function renameAcpWorkspaceFile(
   id: string, from: string, to: string, overwrite = false,
 ): Promise<void> {
