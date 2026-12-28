@@ -108,6 +108,23 @@ fn installations_open(build: Option<&str>, stopped: bool) -> bool {
     supported && !stopped && matches!(build, None | Some("open"))
 }
 
+fn resolve_mirror(
+    explicit_mirror: Option<&str>,
+    hf_offline: Option<&str>,
+    hf_endpoint: Option<&str>,
+) -> Option<String> {
+    if let Some(mirror) = explicit_mirror.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(mirror.to_string());
+    }
+    let offline = hf_offline
+        .map(str::trim)
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if offline {
+        return None;
+    }
+    Some(crate::catalog::default_hf_mirror(hf_endpoint))
+}
+
 #[test]
 fn rollout_fails_closed() {
     assert!(!installations_open(Some("closed"), false));
@@ -122,6 +139,40 @@ fn rollout_fails_closed() {
     );
 }
 
+#[test]
+fn mirror_defaults_to_pinned_huggingface_repo_and_honors_overrides() {
+    let default_url = format!(
+        "https://huggingface.co/{}/resolve/{}",
+        crate::catalog::HARRIER_HF_REPO,
+        crate::catalog::HARRIER_HF_REVISION
+    );
+    assert_eq!(
+        resolve_mirror(None, None, None).as_deref(),
+        Some(default_url.as_str())
+    );
+    assert_eq!(
+        resolve_mirror(Some("  "), None, None).as_deref(),
+        Some(default_url.as_str())
+    );
+    assert_eq!(
+        resolve_mirror(None, None, Some("https://hf-mirror.com/")).as_deref(),
+        Some(
+            format!(
+                "https://hf-mirror.com/{}/resolve/{}",
+                crate::catalog::HARRIER_HF_REPO,
+                crate::catalog::HARRIER_HF_REVISION
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        resolve_mirror(Some("https://mirror.internal/harrier"), Some("1"), None).as_deref(),
+        Some("https://mirror.internal/harrier")
+    );
+    assert_eq!(resolve_mirror(None, Some("1"), None), None);
+    assert_eq!(resolve_mirror(None, Some("true"), None), None);
+}
+
 impl NativeRuntime {
     pub fn bundled(state: &Path) -> Self {
         let exe = std::env::current_exe()
@@ -132,11 +183,12 @@ impl NativeRuntime {
                 ))
             })
             .unwrap_or_default();
-        let mut runtime = Self::new(
-            state.join("embeddings"),
-            exe,
-            std::env::var("AUTONOMICS_EMBEDDING_MIRROR").ok(),
+        let mirror = resolve_mirror(
+            std::env::var("AUTONOMICS_EMBEDDING_MIRROR").ok().as_deref(),
+            std::env::var("HF_HUB_OFFLINE").ok().as_deref(),
+            std::env::var("HF_ENDPOINT").ok().as_deref(),
         );
+        let mut runtime = Self::new(state.join("embeddings"), exe, mirror);
         runtime.rollout_open = installations_open(
             option_env!("AUTONOMICS_HARRIER_ROLLOUT"),
             std::env::var_os("AUTONOMICS_HARRIER_STOP_INSTALLS").is_some(),

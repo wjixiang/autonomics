@@ -5,7 +5,7 @@
 ## 安装与自检
 
 1. 打开系统设置中的 **Harrier OSS v1 0.6B**。先确认平台已开放安装且原生推理进程可用。x86_64 处理器需要 AVX2、BMI2、FMA、F16C 和 SSE4.2。若缺少进程，请重新安装同版本的完整应用包。若显示暂停新安装，可以继续使用已有模型和关键词检索。
-2. 模型为可选的 CPU Q8_0 包，约 651 MB。安装时需额外留出暂存文件、离线包副本和索引空间。管理员可在启动网关前设置 `AUTONOMICS_EMBEDDING_MIRROR` 为可信 HTTPS 目录。离线安装时，将同版本的 `harrier-q8_0.gguf` 与 `tokenizer.json` 放入网关状态目录的 `embeddings/inbox/`。该目录存在时优先使用本地文件。请从发行方获取与目录摘要匹配的两个文件，原始 Transformers 权重无法直接使用。
+2. 模型为可选的 CPU Q8_0 包，约 651 MB。安装时需额外留出暂存文件、下载副本和索引空间。默认会通过 HTTPS 自动从固定修订的 Hugging Face 公共仓库 `wjixiang/harrier-oss-v1-0.6b-gguf` 下载（支持通过 `HF_ENDPOINT` 指定 Hugging Face 镜像站，或设置 `HF_HUB_OFFLINE=1` 关闭自动下载）。管理员也可在启动网关前设置 `AUTONOMICS_EMBEDDING_MIRROR` 覆盖下载地址；离线安装时，可将同版本的 `harrier-q8_0.gguf` 与 `tokenizer.json` 放入网关状态目录的 `embeddings/inbox/`（该目录存在时优先使用本地文件）。所有来源的文件都会与内置摘要严格校验，原始 Transformers 权重无法直接使用。
 3. 点击安装，等待就绪后运行自检。网关会校验大小、SHA-256 和实际推理结果。失败时检查文件、剩余磁盘和进程版本。安装成功后可移走 inbox 的副本，检索无需联网或启动 Ollama。
 
 运行中的网关也支持以下命令。安装为异步操作，状态就绪后再自检。

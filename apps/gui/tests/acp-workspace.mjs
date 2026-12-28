@@ -731,6 +731,33 @@ try {
   assert.equal(updatedHighEffortBounds.x, highEffortBounds.x);
   assert.equal(updatedHighEffortBounds.width, highEffortBounds.width);
 
+  // Codex advertises speed only for supported models. Simulate a capability update.
+  const speed = page.getByRole('group', { name: 'Response speed', exact: true });
+  assert.equal(await speed.count(), 0);
+  const publishOptions = () => page.evaluate(async (config_options) => {
+    const { applyAcpEvent } = await import('/src/features/acp/acp-store.ts');
+    applyAcpEvent({ kind: 'config_options_updated', session_id: 'sess-1', config_options });
+  }, details['sess-1'].config_options);
+  details['sess-1'].config_options.push({
+    id: 'fast-mode', name: 'Speed', category: 'speed', current_value: 'off',
+    options: [{ value: 'off', name: 'Standard' }, { value: 'fast', name: 'Fast' }],
+  });
+  await publishOptions();
+  assert.ok(await speed.getByRole('radio', { name: 'Standard' }).isChecked());
+  const modelButton = sessionView.getByRole('button', { name: 'Switch model' });
+  for (const [label, value] of [['Fast', 'fast'], ['Standard', 'off']]) {
+    const response = page.waitForResponse(res => res.url().endsWith('/acp/sessions/sess-1/config'));
+    await speed.getByText(label, { exact: true }).click();
+    assert.deepEqual((await response).request().postDataJSON(), { config_id: 'fast-mode', value });
+    await publishOptions();
+    await speed.locator('input:checked[value="' + value + '"]').waitFor({ state: 'attached' });
+    assert.equal((await modelButton.getAttribute('title')).includes('Fast'), value === 'fast');
+    assert.ok(await effort.getByRole('radio', { name: 'High' }).isChecked());
+  }
+  details['sess-1'].config_options.pop();
+  await publishOptions();
+  await speed.waitFor({ state: 'detached' });
+
   const changeLanguage = (language) => page.evaluate(async (lang) => {
     const { setLanguage } = await import('/src/i18n/index.ts');
     setLanguage(lang);

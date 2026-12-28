@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowUpRight, CalendarClock, CheckCircle2, ChevronRight, Circle, Folder, History, Mail, MailOpen, Pause, Pencil, Play, Plus, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AcpPermissionGate, AcpQuestionCard, ensureAcpLoaded, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
-import { date, fields, harnessName, progress, workspaceName, type Checkpoint, type Data, type Goal, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
+import { goalControls, taskControls, date, fields, harnessName, progress, workspaceName, type Checkpoint, type Data, type Goal, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
 
 export function Status({ value }: { value: string }) {
   const { t } = useTranslation("work");
@@ -16,9 +16,7 @@ export function GoalDetail({ goal, data, navigate, open }: DetailProps & { goal:
   const { t } = useTranslation("work");
   const linked = data.tasks.filter(a => a.input.goal_id === goal.id);
   const count = progress(goal);
-  const active = goal.status === "active";
-  const editable = goal.status !== "closed";
-  const canClose = count === goal.criteria.length && !linked.some(a => ["scheduled", "needs_confirmation", "executing", "needs_reconciliation"].includes(a.status));
+  const { active, editable, canClose } = goalControls(goal, linked);
   return <article>
     <div className="work-actions">
       <Status value={goal.status} />
@@ -86,11 +84,7 @@ export function CheckpointView({ value }: { value: Checkpoint }) {
   </div>)}</dl>;
 }
 
-function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
-  const { t } = useTranslation("work");
-  const result = run.result;
-  const review = run.review;
-  const sessionId = run.binding?.session_id;
+export function useSessionAvailable(sessionId?: string) {
   const available = useAcpSelector(s => {
     if (s.sessions.some(session => session.id === sessionId)) return true;
     return s.archivesLoaded ? false : null;
@@ -98,6 +92,15 @@ function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
   useEffect(() => {
     if (sessionId && available === null) ensureAcpLoaded({ includeArchived: true });
   }, [sessionId, available]);
+  return available;
+}
+
+function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
+  const { t } = useTranslation("work");
+  const result = run.result;
+  const review = run.review;
+  const sessionId = run.binding?.session_id;
+  const available = useSessionAvailable(sessionId);
   return <div className="work-run">
     <div className="work-actions">
       <Status value={run.status} />
@@ -154,11 +157,8 @@ export function TaskDetail({ task, data, item, openItem, open, navigate, write, 
 }) {
   const { t } = useTranslation("work");
   const goal = data.goals.find(g => g.id === task.input.goal_id);
-  const active = !task.input.goal_id || goal?.status === "active";
   const run = task.current;
-  const canRetry = ["failed", "cancelled"].includes(task.status);
-  const canContinue = canRetry || task.status === "changes_requested";
-  const canCancel = ["scheduled", "needs_confirmation", "executing"].includes(task.status);
+  const { active, canContinue, commands } = taskControls(task, goal);
   return <article>
     <div className="work-actions"><Status value={task.status} />
       {goal && <button className="work-link min-w-0" onClick={() => navigate("goals", goal.id)}><Target size={14} /><span className="truncate">{goal.original.objective}</span></button>}
@@ -175,16 +175,10 @@ export function TaskDetail({ task, data, item, openItem, open, navigate, write, 
     {task.status === "needs_reconciliation" && <p className="work-note">{t("unknownHint")}</p>}
     {canContinue && !run.checkpoint && <p className="work-note">{t("checkpointHint")}</p>}
     <div className="work-actions">
-      {task.status === "needs_review" && <>
-        <Button size="sm" onClick={() => open({ kind: "accept", task })}>{t("accept")}</Button>
-        <Button size="sm" variant="outline" onClick={() => open({ kind: "return", task })}>{t("return")}</Button>
-      </>}
-      {task.status === "needs_confirmation" && <Button size="sm" disabled={!active} onClick={() => open({ kind: "confirm", task })}>{t("confirm")}</Button>}
-      {task.status === "needs_reconciliation" && <Button size="sm" onClick={() => open({ kind: "reconcile", task })}>{t("reconcile")}</Button>}
-      {canRetry && <Button size="sm" disabled={!active} onClick={() => open({ kind: "retry", task })}>{t("retry")}</Button>}
-      {canContinue && run.checkpoint && <Button size="sm" disabled={!active} onClick={() => open({ kind: "continue", task })}>{t("continue")}</Button>}
-      {task.status !== "accepted" && <Button variant="outline" size="sm" onClick={() => open({ kind: "checkpoint", task })}>{t("checkpoint")}</Button>}
-      {canCancel && <Button size="sm" variant="destructive" disabled={!!run.cancel_requested_at} onClick={() => open({ kind: "cancelRun", task })}>{t(run.cancel_requested_at ? "cancelling" : "cancelRun")}</Button>}
+      {commands.map(({ kind, disabled, variant }) => <Button key={kind} size="sm" variant={variant}
+        disabled={disabled} onClick={() => open({ kind, task })}>
+        {t(kind === "cancelRun" && disabled ? "cancelling" : kind)}
+      </Button>)}
     </div>
     <section><h2>{t("attempt", { n: run.attempt })}</h2><RunView task={task} run={run} data={data} /></section>
     {!!task.history.length && <section><h2><History />{t("previous")}</h2>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createStore, values, set, del } from "idb-keyval";
 import { gatewayRequest, uploadBibAttachment } from "@/gateway";
+import { newId } from "@/lib/utils";
 import type { BibArticle, BibDetail } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -229,7 +230,7 @@ export function DailyInbox({
     }
   }
   const entry = (): Entry => ({
-    uid: crypto.randomUUID(),
+    uid: newId(),
     ids: [],
     title: "",
     author: "",

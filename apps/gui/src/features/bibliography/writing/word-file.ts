@@ -1,4 +1,5 @@
 import { strToU8, strFromU8, zipSync, unzipSync } from "fflate";
+import { newId } from "@/lib/utils";
 import { validate, type Packet } from "./model";
 export const ns = "urn:autonomics:citations:v1";
 export const tag = "Autonomics:";
@@ -121,7 +122,7 @@ export function wordFile(packet: Packet, plain = false) {
     );
     files["customXml/itemProps1.xml"] = xml(
       '<ds:datastoreItem ds:itemID="{' +
-        crypto.randomUUID().toUpperCase() +
+        newId().toUpperCase() +
         '}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="' +
         ns +
         '"/></ds:schemaRefs></ds:datastoreItem>',

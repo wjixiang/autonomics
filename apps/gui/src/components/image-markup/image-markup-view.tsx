@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { newId } from "@/lib/utils";
 import { drawMarks, hitDrawing, markupSize, type ImageSize, type Mark, type Point } from "./drawing";
 import { moveNote, notePoints, NoteMarker, NotesPanel, removeMark } from "./notes";
 import { MarkupToolbar } from "./markup-toolbar";
@@ -339,7 +340,7 @@ export function ImageMarkupView({
       const content = original ? await readContextImage(new Blob([bytes as BlobPart], { type: contentType })) : snapshot(items).toDataURL("image/png");
       if (content === "data:,") throw new Error(t("exportFailed"));
       const resource: ContextResource = {
-        kind: "image", id: crypto.randomUUID(), title,
+        kind: "image", id: newId(), title,
         scope: original && natural ? `${natural.width} × ${natural.height}` : `${width} × ${height}`, source: contextSource.source,
         location: { ...contextSource.location, originalSize: natural, markupCanvas: { width, height }, marks: items },
         content,

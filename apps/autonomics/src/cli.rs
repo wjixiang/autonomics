@@ -95,7 +95,7 @@ pub enum EmbeddingAction {
     },
     /// Print local installation, job and worker status.
     Status,
-    /// Verify and install from embeddings/inbox or the configured HTTPS mirror.
+    /// Verify and install from embeddings/inbox, the configured HTTPS mirror, or Hugging Face.
     Install,
     /// Stop the current installation by its job ID.
     Cancel { job_id: String },

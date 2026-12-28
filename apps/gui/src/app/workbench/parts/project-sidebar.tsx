@@ -1,7 +1,8 @@
 import "./project-sidebar.css";
+import { ProjectWorkSection } from "@/features/control-plane";
 import { ProjectAcp, ProjectActivity } from "./project-acp";
 import { useState } from "react";
-import { Archive, ArchiveRestore, Check, Folder, FolderOpen, Layers, Pencil, Plus, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Folder, FolderOpen, Layers, Pencil, Plus, Target, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SplitSectionPane, SplitSections, type SplitSectionItem } from "@/components/ui/split-sections";
 import { cn } from "@/lib/utils";
@@ -9,7 +10,7 @@ import { EditorTabIcon } from "./editor-tab-icon";
 import { resolveEditorTitle, useEditorTitleVersion } from "../editor-tab-api";
 import { GLOBAL_PROJECT, type Project } from "../project-index";
 import {
-  activateEditor, allGroups, archiveProject, projectLayout, saveProject, switchProject,
+  activateEditor, allGroups, archiveProject, openEditor, projectLayout, saveProject, switchProject,
   useProjectIndex, useWorkbenchState,
 } from "../workbench-store";
 
@@ -151,6 +152,10 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
                 </button>
                 {selected && project.id !== GLOBAL_PROJECT && (
                   <>
+                    <button className={action} title={t("work:projectWork")} aria-label={t("work:projectWork")} onClick={() => {
+                      openEditor({ kind: "task-center" });
+                      onSelect?.();
+                    }}><Target className="size-3.5" /></button>
                     <button className={action} title={t("projects.rename")} aria-label={t("projects.rename")} onClick={() => edit(project)}><Pencil className="size-3.5" /></button>
                     <button className={action} title={t("projects.archive")} aria-label={t("projects.archive")} onClick={() => {
                       setEditing(null);
@@ -192,6 +197,15 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
               />
             ),
           },
+          ...(["goals", "tasks"] as const).map(section => ({
+            id: section,
+            collapsed: collapsedSections.has(section),
+            render: (height: number | undefined) => (
+              <ProjectWorkSection key={current.id} project={current} section={section} height={height}
+                collapsed={collapsedSections.has(section)} onToggle={() => toggleSection(section)}
+                stacked={stacked} onSelect={onSelect} />
+            ),
+          })),
         ]
       : []),
     ...(tabs.length > 0

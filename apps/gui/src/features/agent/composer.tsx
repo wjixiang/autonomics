@@ -24,10 +24,12 @@ import {
   Square,
   SquareSlash,
   Terminal,
+  Zap,
 } from "lucide-react";
 import { FileEntryIcon } from "@/components/file-manager/file-icon";
 import { FileType, getFileType } from "@/components/reui/file-type";
 import { Button } from "@/components/ui/button";
+import { newId } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -158,6 +160,11 @@ export type AgentComposerProps = {
   /** Custom effort choices for backends that advertise their own ladder
    *  (e.g. ACP `thought_level` / `effort` config options). Defaults to `EFFORT_OPTIONS`. */
   effortOptions?: EffortOption[];
+  speed?: {
+    current: string;
+    options: { value: string; name: string; description?: string | null }[];
+    onChange: (value: string) => Promise<void>;
+  };
   /** Show the compact button. Off when the backend has no compact operation. */
   showCompact?: boolean;
   /** Accept pasted images as context attachments. Off for backends whose
@@ -202,6 +209,8 @@ export function AgentComposer(props: AgentComposerProps) {
   const hasContent = Boolean(resources.length || visibleDraft.trim());
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const speedGroupName = useId();
+  const [speedSaving, setSpeedSaving] = useState(false);
   const effortGroupName = useId();
   const [effortSaving, setEffortSaving] = useState(false);
   // Set when the catalog fetch fails; the open list shows the error
@@ -575,7 +584,7 @@ export function AgentComposer(props: AgentComposerProps) {
           const content = await readContextImage(file).catch(() => { throw new Error(t("image.readFailed")); });
           return {
             kind: "image" as const,
-            id: crypto.randomUUID(),
+            id: newId(),
             title: file.name || t("image.pastedTitle"),
             scope: t("image.scope"),
             source: fromPicker ? "file" : "clipboard",
@@ -774,6 +783,18 @@ export function AgentComposer(props: AgentComposerProps) {
     }
   };
 
+  const { speed } = props;
+  const activeSpeed = speed?.options.find((option) => option.value === speed.current && option.value !== "off");
+  const changeSpeed = async (value: string) => {
+    if (!speed || speedSaving) return;
+    setSpeedSaving(true);
+    try {
+      await speed.onChange(value);
+    } finally {
+      setSpeedSaving(false);
+    }
+  };
+
   const modelPickerBody = (
     <>
       {showModel && (
@@ -830,6 +851,39 @@ export function AgentComposer(props: AgentComposerProps) {
             ))}
           </div>
         </div>
+      )}
+      {speed && (
+        <fieldset
+          disabled={speedSaving}
+          aria-label={t("composer.speedLabel")}
+          className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-xs disabled:opacity-60"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setModelPickerOpen(false);
+            }
+          }}
+        >
+          <span className="text-muted-foreground">{t("composer.speedLabel")}</span>
+          <div className="flex flex-wrap rounded-md bg-muted p-0.5">
+            {speed.options.map((option) => (
+              <label key={option.value} title={option.description ?? undefined} className="cursor-pointer">
+                <input
+                  type="radio"
+                  name={speedGroupName}
+                  value={option.value}
+                  checked={speed.current === option.value}
+                  onChange={() => void changeSpeed(option.value)}
+                  className="peer sr-only"
+                />
+                <span className="block rounded px-2 py-1 text-muted-foreground peer-checked:bg-background peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring pointer-coarse:py-3">
+                  {option.value === "off" ? t("composer.speedStandard") : option.name}
+                </span>
+              </label>
+            ))}
+          </div>
+          <span className="basis-full text-muted-foreground">{t("composer.speedUsage")}</span>
+        </fieldset>
       )}
     </>
   );
@@ -1288,7 +1342,7 @@ export function AgentComposer(props: AgentComposerProps) {
               aria-expanded={modelPickerOpen}
               aria-label={t(showModel ? "composer.switchModel" : "composer.effortLabel")}
               aria-describedby={showEffortIcon ? `${effortGroupName}-label` : undefined}
-              title={showEffortIcon ? `${modelTitle} · ${effortDescription}` : modelTitle}
+              title={[modelTitle, showEffortIcon && effortDescription, activeSpeed?.name].filter(Boolean).join(" · ")}
               className={cn(
                 "flex min-h-11 min-w-12 max-w-44 md:min-h-7 items-center gap-1 rounded-md px-2 py-1 text-foreground transition hover:bg-accent hover:text-accent-foreground sm:max-w-56 md:px-1.5 md:py-1",
                 showEffortIcon && "min-w-14",
@@ -1317,6 +1371,7 @@ export function AgentComposer(props: AgentComposerProps) {
                   </span>
                 </>
               ) : <Cpu className="size-3 shrink-0 text-muted-foreground" />}
+              {activeSpeed && <Zap className="size-3 shrink-0 fill-current text-amber-500" aria-label={activeSpeed.name} />}
               <span className="truncate" data-testid="composer-model-label">{currentModelShort ?? t(showModel ? "composer.chooseModel" : "composer.effortLabel")}</span>
               <ChevronDown className={cn("size-3 shrink-0 text-muted-foreground transition-transform", modelPickerOpen && "rotate-180")} />
             </button>}

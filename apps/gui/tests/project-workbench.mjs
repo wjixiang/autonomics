@@ -91,7 +91,15 @@ try {
   await settings.click();
   await tabs.first().waitFor();
   const globalId = await tabs.first().getAttribute("data-context-tab-id");
+  // Plain HTTP over a LAN IP is not a secure context, so crypto.randomUUID is absent.
+  await page.evaluate(() => {
+    window.__origRandomUUID = Object.getOwnPropertyDescriptor(Crypto.prototype, "randomUUID");
+    Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined, configurable: true });
+  });
   await create("Alpha");
+  await page.evaluate(() => {
+    if (window.__origRandomUUID) Object.defineProperty(Crypto.prototype, "randomUUID", window.__origRandomUUID);
+  });
   assert.equal(await tabs.count(), 0);
   await settings.click();
   const alphaId = await tabs.first().getAttribute("data-context-tab-id");
@@ -330,7 +338,7 @@ try {
   await archivedToggle.waitFor({ state: "detached" });
 
   // VS Code-style collapsible & resizable split sections in ProjectSidebar.
-  for (const id of ["projects", "acp", "open-tabs"]) {
+  for (const id of ["projects", "acp", "goals", "tasks", "open-tabs"]) {
     const section = sidebar.locator(`[data-split-section="${id}"]`);
     const toggle = section.locator(`[data-split-measure="header:${id}"] button[aria-expanded]`);
     const headerHeight = await section.locator(`[data-split-measure="header:${id}"]`).evaluate(el => el.getBoundingClientRect().height);

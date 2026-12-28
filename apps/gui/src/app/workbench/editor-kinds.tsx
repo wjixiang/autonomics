@@ -44,7 +44,7 @@ import {
   type AcpWorkspace,
 } from "@/features/acp";
 import type { BibliographyWorkspace } from "@/features/bibliography";
-import { TaskCenter } from "@/features/control-plane";
+import { TaskCenter, type WorkRequest } from "@/features/control-plane";
 import { DatalakeView } from "@/features/datalake";
 import { BibliographyView } from "@/features/bibliography";
 import { BrowserPane, BrowserTabIcon, clearBrowserMarkup, clearBrowserTabFavicon } from "@/features/browser";
@@ -776,7 +776,8 @@ export function registerWorkbenchEditorKinds(): void {
     kind: "task-center",
     title: () => i18n.t("work:hub"),
     icon: () => Target,
-    body: ({ tab }) => <TaskCenter active={tab?.active ?? true} onSetup={() => openEditor({ kind: "acp" })} />,
+    body: ({ editor, tab }) => <TaskCenter request={editor.state as WorkRequest | null}
+      consume={() => patchEditorState(editor.id, null)} active={tab?.active ?? true} onSetup={() => openEditor({ kind: "acp" })} />,
     mount: "keep-alive",
   });
 

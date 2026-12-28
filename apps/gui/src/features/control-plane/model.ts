@@ -84,3 +84,30 @@ export const harnessName = (data: Data, id: string) => data.harnesses.find(h => 
 export const workspaceName = (data: Data, task: Task) => data.workspaces.find(w => w.id === task.input.workspace_id)?.name ?? task.input.workspace_id;
 export const progress = (goal: Goal) => goal.criteria.filter(c => c.accepted_at_version != null).length;
 export type Write = (method: string, path: string, body?: unknown) => Promise<unknown>;
+
+export function goalControls(goal: Goal, linked: Task[]) {
+  return {
+    active: goal.status === "active",
+    editable: goal.status !== "closed",
+    canClose: progress(goal) === goal.criteria.length &&
+      !linked.some(task => ["scheduled", "needs_confirmation", "executing", "needs_reconciliation"].includes(task.status)),
+  };
+}
+
+export type TaskCommand = Extract<Action, { task: Task }>["kind"];
+export function taskControls(task: Task, goal?: Goal) {
+  const active = !task.input.goal_id || goal?.status === "active";
+  const canRetry = ["failed", "cancelled"].includes(task.status);
+  const canContinue = canRetry || task.status === "changes_requested";
+  const commands: { kind: TaskCommand; disabled?: boolean; variant?: "outline" | "destructive" }[] = [];
+  if (task.status === "needs_review") commands.push({ kind: "accept" }, { kind: "return", variant: "outline" });
+  if (task.status === "needs_confirmation") commands.push({ kind: "confirm", disabled: !active });
+  if (task.status === "needs_reconciliation") commands.push({ kind: "reconcile" });
+  if (canRetry) commands.push({ kind: "retry", disabled: !active });
+  if (canContinue && task.current.checkpoint) commands.push({ kind: "continue", disabled: !active });
+  if (task.status !== "accepted") commands.push({ kind: "checkpoint", variant: "outline" });
+  if (["scheduled", "needs_confirmation", "executing"].includes(task.status)) {
+    commands.push({ kind: "cancelRun", variant: "destructive", disabled: !!task.current.cancel_requested_at });
+  }
+  return { active, canContinue, commands };
+}

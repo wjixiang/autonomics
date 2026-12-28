@@ -60,7 +60,11 @@ export function ManagedEmbedding() {
       <p className="text-xs text-muted-foreground">{t("config.nativeHint")}</p>
       {status && !status.worker_available && <p className="text-xs">{t("config.nativeNoWorker")}</p>}
       {status?.worker_available && status.install_allowed === false && <p className="text-xs">{t("config.nativePaused")}</p>}
-      {status?.worker_available && status.install_allowed !== false && !status.installed && !status.download_configured && <p className="text-xs">{t("config.nativeInbox")}</p>}
+      {status?.worker_available && status.install_allowed !== false && !status.installed && (
+        <p className="text-xs text-muted-foreground">
+          {t(status.download_configured ? "config.nativeDownload" : "config.nativeInbox")}
+        </p>
+      )}
       {pending && <div className="flex items-center gap-2 text-xs">
         <progress className="w-40" value={job.bytes} max={job.total} />
         {job.phase} · {Math.round(100 * job.bytes / job.total)}%

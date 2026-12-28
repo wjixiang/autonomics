@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ChevronRight, Inbox, ListChecks, Plus, RefreshCw, Search, Target } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { gatewayRequest, GatewayHttpError } from "@/gateway";
 import { ensureAcpLoaded, ensureAcpWorkspacesLoaded, refreshAcpOverview, refreshAcpWorkspaces, useAcpSelector, useAcpWorkspaces } from "@/features/acp";
-import { date, harnessName, itemKey, progress, workspaceName, type Action, type Data, type Item, type Navigate, type Section, type Task } from "./model";
+import { goalControls, taskControls, type TaskCommand, date, harnessName, itemKey, progress, workspaceName, type Action, type Data, type Item, type Navigate, type Section } from "./model";
+import { activeProjectId, useProjectIndex } from "@/app/workbench/workbench-store";
+import { ProjectWorkLinks, projectWork } from "./project-work";
+import { refreshWork as refresh, useWorkSnapshot } from "./work-snapshot";
 import { ActionDialog } from "./action-dialog";
 import { GoalDetail, TaskDetail, Status } from "./details";
 import "./task-center.css";
 
 const sections = { goals: Target, tasks: ListChecks, inbox: Inbox };
-type Snapshot = Pick<Data, "tasks" | "inbox" | "goals">;
 type Row = { id: string; title: string; status: string; subtitle: string; updated: number; unread?: boolean; percent?: number };
 
 function rowsFor(section: Section, data: Data): Row[] {
@@ -33,67 +36,86 @@ function rowsFor(section: Section, data: Data): Row[] {
   });
 }
 
-export function TaskCenter({ active, onSetup }: { active: boolean; onSetup: () => void }) {
+export type WorkRequest =
+  | { section: "goals" | "tasks"; id?: string; action?: "create" | "link" }
+  | { section: "goals"; id: string; action: "createTask" }
+  | { section: "goals"; id: string; version: number; action: "command"; command: "pause" | "resume" | "close" | "revise" | "verify"; criterionId?: string }
+  | { section: "tasks"; id: string; version: number; action: "command"; command: TaskCommand };
+
+// Resolve IDs against the current project. Never persist task output in editor navigation state.
+function resolveCommand(request: Extract<WorkRequest, { action: "command" }>, data: Data): Action | undefined {
+  if (request.section === "tasks") {
+    const task = data.tasks.find(a => a.id === request.id && a.version === request.version);
+    if (!task) return;
+    const goal = data.goals.find(g => g.id === task.input.goal_id);
+    const { commands } = taskControls(task, goal);
+    if (commands.some(c => c.kind === request.command && !c.disabled)) return { kind: request.command, task };
+    return;
+  }
+  const goal = data.goals.find(g => g.id === request.id && g.version === request.version);
+  if (!goal) return;
+  const { active, editable, canClose } = goalControls(goal, data.tasks.filter(a => a.input.goal_id === goal.id));
+  if (!editable) return;
+  const kind = request.command;
+  if (kind === "revise" || kind === "verify") {
+    const criterion = goal.criteria.find(c => c.id === request.criterionId);
+    if (criterion && (kind === "revise" || criterion.accepted_at_version == null)) return { kind, goal, criterion };
+    return;
+  }
+  if (kind === (active ? "pause" : "resume") || (kind === "close" && active && canClose)) return { kind, goal };
+}
+
+export function TaskCenter({ active, onSetup, request, consume }: {
+  active: boolean; onSetup: () => void; request?: WorkRequest | null; consume: () => void;
+}) {
   const { t } = useTranslation("work");
+  // Each keep-alive editor stays with its original project when parked.
+  const [projectId] = useState(activeProjectId);
+  const project = useProjectIndex().projects.find(p => p.id === projectId);
   const [section, setSection] = useState<Section>("goals");
   const [selected, setSelected] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [action, setAction] = useState<Action>();
-  const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [loadError, setLoadError] = useState("");
+  const { snapshot, loadError } = useWorkSnapshot(active);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [writing, setWriting] = useState(false);
-  const loading = useRef<AbortController | null>(null);
   const writingRef = useRef(false);
   const { workspaces, error: workspaceError } = useAcpWorkspaces();
   const harnesses = useAcpSelector(s => s.harnesses);
   const harnessError = useAcpSelector(s => s.error);
-  const data: Data = { goals: [], tasks: [], inbox: [], ...snapshot, workspaces: workspaces ?? [], harnesses };
-  const refresh = useCallback(async (force = false) => {
-    if (loading.current && !force) return;
-    loading.current?.abort();
-    const controller = new AbortController();
-    loading.current = controller;
-    try {
-      const [goals, tasks, inbox] = await Promise.all(["/goals", "/tasks", "/inbox"].map(path =>
-        gatewayRequest("GET", path, undefined, { signal: controller.signal })));
-      if (!controller.signal.aborted) {
-        // The lists are separate reads. Never present a decision against a different attempt.
-        const current = new Map((tasks as Task[]).map(task => [task.id, task]));
-        setSnapshot({ goals, tasks, inbox: inbox.filter((entry: Item) => {
-          const task = current.get(entry.task_id);
-          return task?.current.id === entry.run_id && task.version === entry.version;
-        }) });
-        setLoadError("");
-      }
-    } catch (cause) {
-      if (!controller.signal.aborted) setLoadError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      if (loading.current === controller) loading.current = null;
-    }
-  }, []);
+  const data: Data = { ...projectWork(project, snapshot), workspaces: workspaces ?? [], harnesses };
   useEffect(() => {
     if (!active) return;
     ensureAcpLoaded();
     void ensureAcpWorkspacesLoaded();
-    const poll = () => { if (!document.hidden && !writingRef.current) void refresh(); };
-    poll();
-    const timer = window.setInterval(poll, 5000);
-    document.addEventListener("visibilitychange", poll);
-    return () => {
-      loading.current?.abort();
-      loading.current = null;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", poll);
-    };
-  }, [active, refresh]);
+  }, [active]);
 
-  const navigate: Navigate = (next, id = "") => {
+  const navigate: Navigate = useCallback((next, id = "") => {
     setQuery("");
     setFilter("");
     setSection(next);
     setSelected(id);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!active || !request || (!snapshot && !loadError)) return;
+    navigate(request.section, request.id);
+    if (snapshot && request.action === "create") {
+      setAction({ kind: request.section === "goals" ? "newGoal" : "newTask" });
+    }
+    if (request.action === "createTask") {
+      const parent = data.goals.find(goal => goal.id === request.id && goal.status === "active");
+      if (parent) setAction({ kind: "newTask", goal: parent });
+    }
+    if (request.action === "command") {
+      const command = resolveCommand(request, data);
+      if (command) setAction(command);
+      else toast.error(t("stale"));
+    }
+    if (snapshot && request.action === "link") setLinksOpen(true);
+    consume();
+  }, [active, request, snapshot, loadError, navigate, consume, data, t]);
 
   async function write(method: string, path: string, body?: unknown) {
     if (writingRef.current) throw new Error(t("saving"));
@@ -130,6 +152,7 @@ export function TaskCenter({ active, onSetup }: { active: boolean; onSetup: () =
   const openItem = (entry: Item) => navigate("inbox", itemKey(entry));
 
   return <section className="work-center" aria-label={t("hub")} data-testid="task-center">
+    {project && <ProjectWorkLinks project={project} snapshot={snapshot} open={linksOpen} setOpen={setLinksOpen} />}
     <header className="work-bar">
       <nav aria-label={t("hub")}>
         {(Object.keys(sections) as Section[]).map(key => {
@@ -189,7 +212,7 @@ export function TaskCenter({ active, onSetup }: { active: boolean; onSetup: () =
           {task && <TaskDetail task={task} data={data} item={item} navigate={navigate} openItem={openItem} open={setAction} write={write} writing={writing} />}
         </div>
       </div>}
-    {action && <ActionDialog action={action} data={data} onSetup={onSetup} dismiss={() => setAction(undefined)}
+    {action && <ActionDialog projectId={project?.id} action={action} data={data} onSetup={onSetup} dismiss={() => setAction(undefined)}
       navigate={navigate} write={write} writing={writing} />}
   </section>;
 }

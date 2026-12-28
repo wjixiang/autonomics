@@ -4,6 +4,9 @@ export type Project = {
   id: string;
   name: string;
   archived?: boolean;
+  goalIds?: string[];
+  /** Only standalone tasks. Goal tasks follow their parent. */
+  taskIds?: string[];
   workspaceIds?: string[];
   showAllAcp?: boolean;
 };
@@ -33,6 +36,8 @@ export function readProjectIndex(): ProjectIndex {
       name: project.name,
       archived: project.archived === true,
       showAllAcp: project.showAllAcp === true,
+      goalIds: resourceIds(project.goalIds),
+      taskIds: resourceIds(project.taskIds),
       workspaceIds: resourceIds(project.workspaceIds),
     }));
     const active = projects.some((item: Project) => item.id === raw.active && !item.archived)

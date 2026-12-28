@@ -7,6 +7,18 @@ use utoipa::ToSchema;
 use crate::RegistryError;
 
 pub const HARRIER: &str = "managed.harrier-oss-v1-0.6b";
+pub const HARRIER_HF_REPO: &str = "wjixiang/harrier-oss-v1-0.6b-gguf";
+pub const HARRIER_HF_REVISION: &str = "fc8db57e318b11d161b1de20339c1b95d0c24f35";
+pub const DEFAULT_HF_ENDPOINT: &str = "https://huggingface.co";
+
+pub fn default_hf_mirror(endpoint: Option<&str>) -> String {
+    let base = endpoint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_HF_ENDPOINT)
+        .trim_end_matches('/');
+    format!("{base}/{HARRIER_HF_REPO}/resolve/{HARRIER_HF_REVISION}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EmbeddingPreset {

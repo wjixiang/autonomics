@@ -9,6 +9,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { BIB_ATTACHMENT_DRAG_TYPE, readBibAttachmentDrag } from "@/lib/bib-attachment-reference";
+import { newId as createId } from "@/lib/utils";
 import { setCellDraft } from "../cell-draft";
 import { cellKind, type Quiz } from "../cell-kinds";
 import { KindIcon, MarkdownBlock } from "../cell-renderers";
@@ -950,7 +951,7 @@ export function WikiCanvas({
       const width = options?.size?.width ?? def.width;
       const height = options?.size?.height !== undefined ? options.size.height : def.fixedHeight ? def.height : null;
       const maxZ = current.cells.reduce((acc, c) => Math.max(acc, c.layout?.z_index ?? 0), 0);
-      const newId = crypto.randomUUID();
+      const newId = createId();
       const layout: CellLayout = {
         x: Math.round(worldPos.x),
         y: Math.round(worldPos.y),
@@ -973,7 +974,7 @@ export function WikiCanvas({
         ? [
             ...current.edges,
             {
-              id: crypto.randomUUID(),
+              id: createId(),
               from_cell_id: options.connectFrom.cellId,
               from_side: options.connectFrom.side,
               from_end: "none",
@@ -2332,7 +2333,7 @@ export function WikiCanvas({
 
         if (latestTarget) {
           const newEdge: CanvasEdge = {
-            id: crypto.randomUUID(),
+            id: createId(),
             from_cell_id: cell.id,
             from_side: side,
             from_end: "none",
@@ -2583,7 +2584,7 @@ export function WikiCanvas({
       );
       rest.forEach((quiz, idx) => {
         nextCells.push({
-          id: crypto.randomUUID(),
+          id: createId(),
           kind: "quiz",
           body: quiz,
           stored: false,

@@ -49,6 +49,7 @@ async function execute() {
   await click(center.locator("header"), "New goal");
   await fill("objective", "Verify the arithmetic control");
   await fill("criteria", "The final answer is " + expected);
+  await dialog.locator("summary").click();
   await fill("constraints", "Use the prefix ARE-CHECK- immediately before the numeric answer.");
   await submit();
   await click(detail, "New task");

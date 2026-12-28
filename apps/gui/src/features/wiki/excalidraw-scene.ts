@@ -16,6 +16,7 @@ import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/tran
 import type { ExcalidrawElement, NonDeleted } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import i18n from "@/i18n";
+import { newId } from "@/lib/utils";
 import { getWikiExcalidraw } from "./wiki-api";
 
 export type Scene = {
@@ -40,7 +41,7 @@ export function emptyScene(dark: boolean): Scene {
   return { elements: [], appState: paperOf(dark), files: {} };
 }
 
-const randomId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+const randomId = () => newId().replace(/-/g, "").slice(0, 16);
 
 function centerOf(element: RawElement): { x: number; y: number } {
   return { x: Number(element.x ?? 0) + Number(element.width ?? 0) / 2, y: Number(element.y ?? 0) + Number(element.height ?? 0) / 2 };

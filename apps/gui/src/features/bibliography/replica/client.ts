@@ -1,3 +1,5 @@
+import { newId } from "@/lib/utils";
+
 export type Attachment = {
   hash: string;
   parts: number;
@@ -54,7 +56,7 @@ type State = {
   locked: boolean;
   rev: number;
 };
-const uuid = () => crypto.randomUUID();
+const uuid = () => newId();
 export async function digest(bytes: Uint8Array) {
   const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
   return Array.from(new Uint8Array(hash), (b) =>

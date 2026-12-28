@@ -2,6 +2,7 @@
  * workbench keeps its original storage key and editor IDs across upgrades. */
 import { GLOBAL_PROJECT, readProjectIndex, saveProjectIndex, type Project, type ProjectIndex } from "./project-index";
 import { useSyncExternalStore } from "react";
+import { newId } from "@/lib/utils";
 import { editorKind } from "./editor-registry";
 import { layoutGroups, removeLayoutGroup, resizeLayout, rightLayoutGroup, splitLayout, validLayout, type DropDirection, type EditorLayout } from "./editor-layout";
 
@@ -237,6 +238,17 @@ export function updateProjectAcp(id: string, changes: Pick<Project, "workspaceId
   updateIndex({ ...index, projects });
 }
 
+export function setProjectWorkLink(projectId: string, key: "goalIds" | "taskIds", id: string, linked: boolean) {
+  const project = index.projects.find(item => item.id === projectId);
+  const ids = project?.[key] ?? [];
+  if (!project || ids.includes(id) === linked) return;
+  const next = linked ? [...ids, id] : ids.filter(value => value !== id);
+  updateIndex({
+    ...index,
+    projects: index.projects.map(item => item === project ? { ...item, [key]: next } : item),
+  });
+}
+
 export function linkCreatedWorkspace(projectId: string, workspaceId: string) {
   const project = index.projects.find(item => item.id === projectId);
   if (!project || project.workspaceIds?.includes(workspaceId)) return;
@@ -298,7 +310,7 @@ export function saveProject(name: string, id?: string) {
   if (id) {
     updateIndex({ ...index, projects: index.projects.map(p => p.id === id ? { ...p, name } : p) });
   } else {
-    const project = { id: crypto.randomUUID(), name };
+    const project = { id: newId(), name };
     updateIndex({ ...index, active: project.id, projects: [...index.projects, project] });
   }
   return true;
@@ -409,7 +421,7 @@ export function resourceEditorId(kind: string, params: Record<string, unknown>) 
 
 export function openEditor(options: OpenEditorOptions): EditorId {
   const params = options.params ?? EMPTY_PARAMS;
-  const id = options.forceNew ? `${options.kind}:view-${crypto.randomUUID()}` : resourceEditorId(options.kind, params);
+  const id = options.forceNew ? `${options.kind}:view-${newId()}` : resourceEditorId(options.kind, params);
   const groupsInLayout = allGroups(state.groups);
   const existingGroup = groupsInLayout.find(([, group]) => group.editors.some(editor => editor.id === id));
   const source = options.besideEditorId
@@ -419,7 +431,7 @@ export function openEditor(options: OpenEditorOptions): EditorId {
   let groupId = existingGroup?.[0] ?? options.group ?? groups.active;
   if (source) {
     const adjacent = rightLayoutGroup(editorLayout, source[0]);
-    groupId = adjacent ?? (groups.secondary ? `group-${crypto.randomUUID()}` : "secondary");
+    groupId = adjacent ?? (groups.secondary ? `group-${newId()}` : "secondary");
     if (!adjacent) editorLayout = splitLayout(editorLayout, source[0], groupId, "right");
   } else if (!getGroup(groups, groupId)) {
     groupId = "main";
@@ -502,7 +514,7 @@ export function openBrowserTab(options: {
   sourceTabId?: string | null;
   group?: GroupId;
 } = {}): EditorId {
-  const tabId = options.tabId || crypto.randomUUID();
+  const tabId = options.tabId || newId();
   const existing = findBrowserEditorByTabId(tabId);
   if (existing) {
     if (options.activate !== false) activateEditor(existing[0], existing[1].id);
@@ -665,11 +677,11 @@ export function splitEditorAt(from: GroupId, id: EditorId, target: GroupId, dire
   if (!source || !destination) return;
   const index = source.editors.findIndex(editor => editor.id === id);
   if (index < 0 || (from === target && source.editors.length === 1)) return;
-  const newId = !state.groups.secondary ? "secondary" : `group-${crypto.randomUUID()}`;
+  const newGroupId = !state.groups.secondary ? "secondary" : `group-${newId()}`;
   const editor = source.editors[index], rest = source.editors.filter(item => item.id !== id);
   let groups = putGroup(state.groups, from, { editors: rest, activeId: source.activeId === id ? rest[Math.min(index, rest.length - 1)]?.id ?? null : source.activeId });
-  groups = { ...putGroup(groups, newId, { editors: [editor], activeId: id }), active: newId };
-  let layout = splitLayout(state.editorLayout, target, newId, direction);
+  groups = { ...putGroup(groups, newGroupId, { editors: [editor], activeId: id }), active: newGroupId };
+  let layout = splitLayout(state.editorLayout, target, newGroupId, direction);
   if (from !== target) { const result = removeEmptyGroup(groups, layout, from); groups = result.groups; layout = result.layout; }
   commit({ ...state, groups, editorLayout: layout });
 }
@@ -677,8 +689,8 @@ export function splitEditor(groupId: GroupId = state.groups.active): void {
   const group = getGroup(state.groups, groupId);
   const editor = group?.editors.find(item => item.id === group.activeId);
   if (editor && editorKind(editor.kind)?.supportsMultipleViews) {
-    const newGroupId = !state.groups.secondary ? "secondary" : `group-${crypto.randomUUID()}`;
-    const copy: EditorRef = { ...editor, id: `${editor.kind}:view-${crypto.randomUUID()}`, params: { ...editor.params }, state: structuredClone(editor.state), pinned: false };
+    const newGroupId = !state.groups.secondary ? "secondary" : `group-${newId()}`;
+    const copy: EditorRef = { ...editor, id: `${editor.kind}:view-${newId()}`, params: { ...editor.params }, state: structuredClone(editor.state), pinned: false };
     const groups = { ...putGroup(state.groups, newGroupId, { editors: [copy], activeId: copy.id }), active: newGroupId };
     commit({ ...state, groups, editorLayout: splitLayout(state.editorLayout, groupId, newGroupId, "right") });
     return;

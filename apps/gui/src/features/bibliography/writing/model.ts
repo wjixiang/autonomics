@@ -1,3 +1,4 @@
+import { newId } from "@/lib/utils";
 import type { CslItem } from "../citation-renderer";
 import { engine, type Style } from "./styles";
 
@@ -36,7 +37,7 @@ export type Request = (
 ) => Promise<any>;
 export const newDoc = (style: string): Manuscript => ({
   schema: 1,
-  id: crypto.randomUUID(),
+  id: newId(),
   version: 0,
   style,
   locale: "",
@@ -44,7 +45,7 @@ export const newDoc = (style: string): Manuscript => ({
   clusters: [],
 });
 export const cluster = (id: string): Cluster => ({
-  id: crypto.randomUUID(),
+  id: newId(),
   refs: [{ id }],
   note: 0,
   lead: "",

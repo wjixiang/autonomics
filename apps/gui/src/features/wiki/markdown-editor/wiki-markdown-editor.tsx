@@ -7,6 +7,7 @@ import { languages } from "@codemirror/language-data";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { wikiImageMarkdown } from "@/lib/wiki-attachment-ref";
+import { newId } from "@/lib/utils";
 import { getResolvedTheme, subscribeTheme } from "@/lib/theme";
 import {
   clearEditorSelection, clearSelectionCapture, publishSelectionCapture, selectionResource, setEditorSelection,
@@ -296,7 +297,7 @@ export function WikiMarkdownEditor({
       const images = files.filter((file) => file?.type.startsWith("image/"));
       if (!images.length) return;
       const added: ImageUploadJob[] = images.map((file) => ({
-        token: crypto.randomUUID(),
+        token: newId(),
         file,
       }));
       for (const job of added) jobs.set(job.token, job);

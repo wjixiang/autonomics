@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, newId } from "@/lib/utils";
 import type { Quiz, QuizOption } from "./cell-kinds";
 
 /** What a learner has chosen: one letter, several letters, or a letter per sub-question. */
@@ -226,7 +226,7 @@ function QuizAnswerSelect({ label, options, value, onChange }: {
 }
 
 export function QuizCellEditor({ initialQuiz, saving, onCancel, onSave, allowImport }: QuizEditorProps) {
-  const [quiz, setQuiz] = useState<Quiz>(() => initialQuiz ?? { _id: crypto.randomUUID(), type: "A1" });
+  const [quiz, setQuiz] = useState<Quiz>(() => initialQuiz ?? { _id: newId(), type: "A1" });
   const [error, setError] = useState("");
   const options = quiz.options ?? [];
   const subQuizs = quiz.subQuizs ?? [];

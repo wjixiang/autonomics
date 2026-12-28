@@ -5,10 +5,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { newGatewayRequestId } from "@/gateway";
+import { setProjectWorkLink } from "@/app/workbench/workbench-store";
+import { Target } from "lucide-react";
+import { GoalFields, type GoalDraft } from "./goal-fields";
 import { CheckpointView } from "./details";
 import { fields, runPath, type Action, type Data, type Navigate, type Write } from "./model";
 
 type Props = {
+  projectId?: string;
   action: Action;
   data: Data;
   dismiss: () => void;
@@ -20,7 +24,7 @@ type Props = {
 
 const lines = (value: string) => value.split("\n").map(line => line.trim()).filter(Boolean);
 
-export function ActionDialog({ action, data, dismiss, write, navigate, writing, onSetup }: Props) {
+export function ActionDialog({ projectId, action, data, dismiss, write, navigate, writing, onSetup }: Props) {
   const { t } = useTranslation("work");
   const { kind } = action;
   // Hold the reviewed revision while the list is refreshed in the background.
@@ -28,7 +32,11 @@ export function ActionDialog({ action, data, dismiss, write, navigate, writing, 
   const task = "task" in action ? action.task : undefined;
   const criterion = "criterion" in action ? action.criterion : undefined;
   const [id] = useState(newGatewayRequestId);
-  const [criteriaIds] = useState(() => new Map<number, string>());
+  const [draft, setDraft] = useState<GoalDraft>(() => ({
+    objective: "", criteria: kind === "newGoal" ? [{ id: newGatewayRequestId(), description: "" }] : [],
+  }));
+  const criteria = draft.criteria.map(row => ({ ...row, description: row.description.trim() })).filter(row => row.description);
+  const incomplete = kind === "newGoal" && (!draft.objective.trim() || !criteria.length);
   const [error, setError] = useState("");
   const [goalId, setGoalId] = useState(goal?.id ?? "");
   const [workspaceId, setWorkspaceId] = useState(task?.input.workspace_id ?? "");
@@ -53,17 +61,14 @@ export function ActionDialog({ action, data, dismiss, write, navigate, writing, 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (writing || stale) return;
+    if (writing || stale || incomplete) return;
     const form = new FormData(event.currentTarget);
     const text = (key: string) => String(form.get(key) ?? "").trim();
     setError("");
     try {
       if (kind === "newGoal") {
-        const criteria = lines(text("criteria")).map((description, index) => {
-          if (!criteriaIds.has(index)) criteriaIds.set(index, newGatewayRequestId());
-          return { id: criteriaIds.get(index), description };
-        });
         await write("PUT", "/goals/" + id, { objective: text("objective"), constraints: lines(text("constraints")), criteria });
+        if (projectId) setProjectWorkLink(projectId, "goalIds", id, true);
         navigate("goals", id);
       } else if (kind === "newTask") {
         const at = scheduled ? new Date(text("time")).getTime() : null;
@@ -73,6 +78,7 @@ export function ActionDialog({ action, data, dismiss, write, navigate, writing, 
           objective: text("objective"), workspace_id: workspace.id, harness_id: harness.id, goal_id: goalId || null,
           scheduled_at: at, allowed_harness_ids: form.getAll("allowed"),
         });
+        if (projectId && !goalId) setProjectWorkLink(projectId, "taskIds", id, true);
         navigate("tasks", id);
       } else if (goal) {
         let command: object = { kind };
@@ -114,16 +120,16 @@ export function ActionDialog({ action, data, dismiss, write, navigate, writing, 
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !writing) dismiss(); }}>
-    <DialogContent className="sm:max-w-lg" showCloseButton={!writing}>
-      <DialogHeader><DialogTitle>{t(title)}</DialogTitle></DialogHeader>
+    <DialogContent className={kind === "newGoal" ? "sm:max-w-xl" : "sm:max-w-lg"} showCloseButton={!writing}>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          {kind === "newGoal" && <Target className="size-5 text-primary" />}{t(title)}
+        </DialogTitle>
+      </DialogHeader>
       <form className="work-form" onSubmit={submit}>
         {task && <p className="work-subject">{task.input.objective}</p>}
         {goalCommand && <p className="work-subject">{criterion?.description ?? goal.original.objective}</p>}
-        {kind === "newGoal" && <>
-          <label>{t("objective")}<Textarea autoFocus required name="objective" placeholder={t("goalExample")} /></label>
-          <label>{t("criteria")}<Textarea required name="criteria" placeholder={t("onePerLine")} /></label>
-          <label>{t("constraints")}<Textarea name="constraints" placeholder={t("optionalLines")} /></label>
-        </>}
+        {kind === "newGoal" && <GoalFields draft={draft} update={setDraft} />}
         {kind === "newTask" && <>
           <label>{t("taskObjective")}<Textarea autoFocus required name="objective" placeholder={t("taskExample")} /></label>
           <label>{t("goal")}<select value={goalId} onChange={e => setGoalId(e.target.value)}>
@@ -187,8 +193,8 @@ export function ActionDialog({ action, data, dismiss, write, navigate, writing, 
         {["cancelRun","close","pause","resume","retry","confirm"].includes(kind) && <p className="work-note">{t("confirmText." + kind)}</p>}
         {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
         <DialogFooter>
-          <Button variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-          <Button type="submit" variant={kind === "cancelRun" ? "destructive" : "default"} disabled={writing || !!stale || needsSetup || kind === "verify" && !evidence}>{t(writing ? "saving" : title)}</Button>
+          <Button type="button" variant="outline" disabled={writing} onClick={dismiss}>{t(kind === "newGoal" ? "cancelGoal" : "back")}</Button>
+          <Button type="submit" variant={kind === "cancelRun" ? "destructive" : "default"} disabled={incomplete || writing || !!stale || needsSetup || kind === "verify" && !evidence}>{t(writing ? "saving" : title)}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

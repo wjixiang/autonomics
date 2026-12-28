@@ -144,6 +144,48 @@ async fn offline_lifecycle() {
 }
 
 #[tokio::test]
+#[ignore = "downloads the pinned Q8_0 model from Hugging Face and requires the compiled native sidecar"]
+async fn huggingface_download_lifecycle() {
+    let assets = PathBuf::from(std::env::var_os("HARRIER_TEST_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    let tmp = tempfile::tempdir_in(&assets).unwrap();
+    let exe = assets.join("worker").join(format!(
+        "autonomics-embed-worker{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let mirror = default_hf_mirror(std::env::var("HF_ENDPOINT").ok().as_deref());
+    let manager = EmbeddingManager::new(Arc::new(ConfigStore::open_in_memory().unwrap()))
+        .with_native(NativeRuntime::new(tmp.path().to_owned(), exe, Some(mirror)));
+    let host = manager.native().unwrap();
+    assert!(host.status().download_configured);
+    assert!(!host.status().installed);
+    let now = Instant::now();
+    host.install().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(600), async {
+        loop {
+            let j = host.status().job.unwrap();
+            if j.finished() {
+                return j;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap();
+    println!("hf installation {:?} {:?}", result, now.elapsed());
+    assert_eq!(result.phase, "ready");
+    assert_eq!(result.bytes, result.total);
+    assert!(host.status().installed);
+    let profile = manager.lookup(&manager.catalog().builtin_default).unwrap();
+    let elapsed_ms = host.probe(&profile).await.unwrap();
+    println!("hf probe ok in {elapsed_ms} ms");
+    host.unload().await.unwrap();
+    host.uninstall().await.unwrap();
+    assert!(!host.status().installed);
+}
+
+#[tokio::test]
 async fn removal_requires_unbound_libraries_and_a_free_lease() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("library.db");

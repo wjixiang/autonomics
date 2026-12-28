@@ -176,7 +176,7 @@ impl NativeRuntime {
         if !local && paths.mirror.is_none() {
             return Err("offline_package_missing");
         }
-        job.phase("copying")?;
+        job.phase(if local { "copying" } else { "downloading" })?;
         if stage.exists() {
             fs::remove_dir_all(&stage)
                 .await
@@ -292,9 +292,13 @@ impl NativeRuntime {
 }
 
 async fn download(base: &str, name: &str, size: u64, job: &Job, out: &mut fs::File) -> Result<()> {
+    let base = base.trim();
+    if !base.starts_with("https://") {
+        return Err("invalid_mirror");
+    }
     let client = reqwest::Client::builder()
         .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::limited(5))
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
         .build()
@@ -312,9 +316,9 @@ async fn transfer(
 ) -> Result<()> {
     let mut received = 0;
     let mut tag = None;
-    for _ in 0..3 {
+    for _ in 0..5 {
         job.progress(0)?;
-        let mut request = client.get(url);
+        let mut request = client.get(url).header("Accept-Encoding", "identity");
         if received > 0 {
             let etag = tag.as_ref().ok_or("download_interrupted")?;
             request = request
@@ -330,6 +334,9 @@ async fn transfer(
         if received == 0 {
             if response.status() != 200 {
                 return Err("download_failed");
+            }
+            if response.content_length().is_some_and(|n| n != size) {
+                return Err("size_mismatch");
             }
             tag = new_tag;
         } else if response.status() != 206
@@ -427,6 +434,99 @@ mod tests {
                 assert_eq!(fs::read(path).await.unwrap(), b"abc");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn redirected_transfer_preserves_range_resume() {
+        let cdn = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cdn_addr = cdn.local_addr().unwrap();
+        let hub = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/resolve/model", hub.local_addr().unwrap());
+        let hub_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = hub.accept().await.unwrap();
+                let mut data = Vec::new();
+                while !data.ends_with(b"\r\n\r\n") {
+                    data.push(stream.read_u8().await.unwrap());
+                }
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{cdn_addr}/blob\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let cdn_task = tokio::spawn(async move {
+            for i in 0..2 {
+                let (mut stream, _) = cdn.accept().await.unwrap();
+                let mut data = Vec::new();
+                while !data.ends_with(b"\r\n\r\n") {
+                    data.push(stream.read_u8().await.unwrap());
+                }
+                let request = String::from_utf8(data).unwrap().to_ascii_lowercase();
+                if i == 0 {
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc",
+                        )
+                        .await
+                        .unwrap();
+                } else {
+                    assert!(request.contains("range: bytes=3-"));
+                    assert!(request.contains("if-range: \"v1\""));
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 206 Partial Content\r\nETag: \"v1\"\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\nConnection: close\r\n\r\ndef",
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let job = Job(Mutex::new(InstallJob {
+            job_id: "redirect-test".into(),
+            phase: "downloading".into(),
+            bytes: 0,
+            total: 6,
+            error: None,
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model");
+        let mut out = fs::File::create_new(&path).await.unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .unwrap();
+        timeout(
+            Duration::from_secs(10),
+            transfer(&client, &url, 6, &job, &mut out),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        hub_task.await.unwrap();
+        cdn_task.await.unwrap();
+        out.flush().await.unwrap();
+        assert_eq!(fs::read(path).await.unwrap(), b"abcdef");
+    }
+
+    #[tokio::test]
+    async fn download_rejects_non_https_mirror() {
+        let job = Job(Mutex::new(InstallJob {
+            job_id: "http-reject".into(),
+            phase: "downloading".into(),
+            bytes: 0,
+            total: 6,
+            error: None,
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = fs::File::create_new(dir.path().join("model"))
+            .await
+            .unwrap();
+        assert_eq!(
+            download("http://example.com/repo", "model", 6, &job, &mut out).await,
+            Err("invalid_mirror")
+        );
     }
 
     #[tokio::test]

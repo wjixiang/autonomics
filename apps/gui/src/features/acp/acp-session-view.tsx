@@ -534,6 +534,9 @@ export function AcpSessionBody({
   const status = acpAgentStatus(detail.status);
   const models = acpModelSource(detail);
   const effort = acpEffortSource(detail);
+  const speed = detail.config_options.find(
+    (option) => option.id === "fast-mode" && option.options.length > 0,
+  );
   const currentModelName =
     models?.choices.find((choice) => choice.value === models.current)?.name ?? models?.current ?? null;
   const queuedMessages = useMemo<QueuedMessage[]>(() => {
@@ -925,6 +928,15 @@ export function AcpSessionBody({
         );
       }}
       showEffort={Boolean(effort)}
+      speed={speed && {
+        current: speed.current_value,
+        options: speed.options,
+        onChange: async (value) => {
+          await setAcpConfigOption(detail.id, speed.id, value).catch((cause) =>
+            reportAcpSessionError(detail.id, cause),
+          );
+        },
+      }}
       permission={{
         value: detail.permission_mode,
         label: t(`permissions.${detail.permission_mode}`),

@@ -19,8 +19,8 @@ cp target/pr3/dist/bin/autonomics-embed-worker* target/debug/
 
 ## 安装和操作
 
-1. 在网关状态目录下创建 `embeddings/inbox/`，放入 [PR1](../../scripts/harrier/README.md) 生成的 `harrier-q8_0.gguf` 与上游同修订的 `tokenizer.json`。两份文件合计 650,877,497 字节。安装会创建独立副本，卸载保留来源文件。
-2. 或者由管理员在网关启动前设置 `AUTONOMICS_EMBEDDING_MIRROR` 为 HTTPS 基础地址，在其下按原文件名托管这两个文件。存在 inbox 时只使用离线文件。下载禁用重定向，连接中断时在同一任务内凭强 ETag 和 Content-Range 续传，最多三次。没有内置公共下载地址。
+1. 默认会直接从固定提交的公共 Hugging Face 仓库 `wjixiang/harrier-oss-v1-0.6b-gguf`（修订 `fc8db57e318b11d161b1de20339c1b95d0c24f35`）通过 HTTPS 自动下载 `harrier-q8_0.gguf` 与 `tokenizer.json`（合计 650,877,497 字节）。支持设置 `HF_ENDPOINT` 切换 Hugging Face 镜像站，或设置 `HF_HUB_OFFLINE=1` 禁用默认在线下载。
+2. 也可在网关状态目录下创建 `embeddings/inbox/` 放入上述两份文件（存在 inbox 时只使用离线文件，安装会创建独立副本，卸载保留来源文件），或由管理员在网关启动前设置 `AUTONOMICS_EMBEDDING_MIRROR` 为自定义 HTTPS 基础地址（优先级高于 Hugging Face）。下载强制 HTTPS、最多跟随 5 次重定向，连接中断时在同一任务内凭强 ETag 和 Content-Range 续传，最多五次。
 3. 启动网关，在系统设置的嵌入页使用 Harrier 卡片，或在另一个终端运行以下命令。
 
 ```sh

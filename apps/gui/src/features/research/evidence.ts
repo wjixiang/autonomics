@@ -1,4 +1,5 @@
 import { excerptFields } from "@/lib/research-excerpt";
+import { newId } from "@/lib/utils";
 import { gatewayRequest, fetchBibFulltextRaw } from "@/gateway";
 import type { ReaderEditorSpec } from "@/features/reader";
 import type { BibArticle } from "@/types";
@@ -74,7 +75,7 @@ export type ResearchNote = {
 };
 export function newNote(parent = ""): ResearchNote {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     revision: 0,
     title: "",
     parent,
@@ -169,7 +170,7 @@ export function generate(note: ResearchNote, selected: Source[]) {
     const old = paragraphs[index];
     if (!old) {
       paragraphs.push({
-        id: crypto.randomUUID(),
+        id: newId(),
         source,
         personal: source.mark.comment || "",
         ai: "",
