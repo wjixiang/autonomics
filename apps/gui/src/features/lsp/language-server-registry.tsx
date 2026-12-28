@@ -12,9 +12,9 @@ type Entry = {
   status: InstallStatus;
 };
 
-export function LanguageServerRegistry({ workspaceId }: { workspaceId: string }) {
+export function LanguageServerRegistry() {
   const { t } = useTranslation("acp");
-  const base = `/acp/workspaces/${encodeURIComponent(workspaceId)}/lsp`;
+  const base = "/lsp";
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [revision, setRevision] = useState(0);

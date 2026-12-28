@@ -879,7 +879,7 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
         McpDomain::Bibliography => ("Bibliography", "runtime.mcp.enable_bib_write"),
         McpDomain::DataLake => ("Data Lake", "runtime.mcp"),
         McpDomain::Browser => ("Desktop browser", "runtime.mcp"),
-        McpDomain::CodeIntelligence => ("Language services", "acp.workspace.lsp_access"),
+        McpDomain::CodeIntelligence => ("Language services", "runtime.acp.lsp_access"),
         McpDomain::Acp => unreachable!("handled above"),
         McpDomain::HostMcp => ("Host MCP registry", "runtime.mcp.enable_host_mcp_write"),
     };

@@ -196,27 +196,19 @@ pub struct DataPoolMountInfo {
     pub wiki_entry_ids: Vec<String>,
 }
 
-/// Where saved-file language queries are available in this workspace.
+/// Global language service access for active local workspaces.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
-pub enum WorkspaceLspAccess {
-    #[default]
+pub enum LspAccess {
     Disabled,
+    #[default]
     Editor,
     EditorAndAgent,
 }
 
-impl WorkspaceLspAccess {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Disabled => "disabled",
-            Self::Editor => "editor",
-            Self::EditorAndAgent => "editor_and_agent",
-        }
-    }
-
-    pub(crate) fn parse(value: &str) -> Self {
+impl LspAccess {
+    pub fn parse(value: &str) -> Self {
         match value {
             "editor" => Self::Editor,
             "editor_and_agent" => Self::EditorAndAgent,
@@ -261,8 +253,6 @@ pub struct Workspace {
     /// Working root for a workspace bound to a remote target location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_root_path: Option<String>,
-    #[serde(default)]
-    pub lsp_access: WorkspaceLspAccess,
     #[serde(default)]
     pub tags: Vec<String>,
     pub pinned: bool,
@@ -378,8 +368,6 @@ pub struct UpdateWorkspaceInput {
         deserialize_with = "deserialize_double_option"
     )]
     pub remote_root_path: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lsp_access: Option<WorkspaceLspAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -746,7 +734,6 @@ impl WorkspaceService {
                         wiki_entry_id: None,
                         target_location_id: None,
                         remote_root_path: None,
-                        lsp_access: WorkspaceLspAccess::Disabled,
                         tags: Vec::new(),
                         pinned: false,
                         archived: false,
@@ -871,7 +858,6 @@ impl WorkspaceService {
             wiki_entry_id: non_empty(input.wiki_entry_id.as_deref()).map(ToOwned::to_owned),
             target_location_id,
             remote_root_path,
-            lsp_access: WorkspaceLspAccess::Disabled,
             tags: input.tags.clone(),
             pinned: false,
             archived: false,
@@ -1015,24 +1001,6 @@ impl WorkspaceService {
         }
         if let Some(archived) = input.archived {
             workspace.archived = archived;
-        }
-        if let Some(access) = input.lsp_access {
-            if access != WorkspaceLspAccess::Disabled {
-                let root = canonical_dir(&workspace.root_path, "workspace root")?;
-                if workspace.archived
-                    || workspace.remote_root_path.is_some()
-                    || root != Path::new(&workspace.root_path)
-                {
-                    return Err(AcpError::InvalidConfig(
-                        "language services require an active local workspace at its registered root"
-                            .to_owned(),
-                    ));
-                }
-            }
-            workspace.lsp_access = access;
-        }
-        if workspace.remote_root_path.is_some() {
-            workspace.lsp_access = WorkspaceLspAccess::Disabled;
         }
         workspace.updated_at = now_ms();
         self.storage.upsert_workspace(&workspace).await?;
@@ -1237,7 +1205,6 @@ impl WorkspaceService {
             wiki_entry_id: None,
             target_location_id: parent.target_location_id.clone(),
             remote_root_path: parent.remote_root_path.clone(),
-            lsp_access: WorkspaceLspAccess::Disabled,
             tags: parent.tags.clone(),
             pinned: false,
             archived: false,

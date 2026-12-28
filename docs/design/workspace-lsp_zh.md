@@ -2,7 +2,7 @@
 
 **状态**　P0–P3 已实现，适用于 Gateway 主机上的本地工作区。桌面端、浏览器和已挂载内置 MCP 的普通 ACP 会话共用已保存视图。
 
-在本地工作区设置的「语言服务」选择「编辑器」或「编辑器和智能体」。打开支持的文件后，F12 跳转定义，Shift+F12 查找引用，悬停查看签名和文档，Ctrl+Space 请求补全。编辑器按服务器能力启用功能。智能体获得授权后可调用下表中的七种 `code_intel` 查询。已连接的会话可能需要重新加载工具列表。
+在「设置 → 语言服务 (LSP)」统一配置所有现有和新建的本地工作区。全局配置 `runtime.acp.lsp_access` 默认开启「编辑器」模式。已有全局设置保持不变。只有选择「编辑器和智能体」才会允许智能体查询已保存的代码。打开支持的文件后，F12 跳转定义，Shift+F12 查找引用，悬停查看签名和文档，Ctrl+Space 请求补全。编辑器按服务器能力启用功能。智能体获得授权后可调用下表中的七种 `code_intel` 查询。已连接的会话可能需要重新加载工具列表。
 
 打开受支持的文件后，编辑器标题栏会显示语言服务器。提供托管版本的服务器可点击安装，Gateway 会校验固定制品或 npm 锁文件中的完整性信息，并在空目录完成 LSP 握手后启用。已安装时打开服务器菜单可选择固定版本或恢复上一个托管版本。Python 使用 Pyright，没有 Node.js 时复用 ACP 的 Node 运行时安装器。Agent 的 `code_intel status` 只读地报告可用状态、来源和已知版本。
 
@@ -16,7 +16,7 @@
 
 ## 注册语言与服务器
 
-在本地工作区启用语言服务后，展开「管理语言服务器」。列表只检查命令是否存在。「检查连接」在临时空目录执行一次 LSP 初始化，可识别损坏的 rustup 代理和缺少运行库的解释器。握手成功仅代表进程可启动，项目索引与依赖仍需在项目内验证。所有安装与版本切换对本机 Gateway 的各工作区生效。
+在全局设置启用语言服务后，展开「管理语言服务器」。列表只检查命令是否存在。「检查连接」在临时空目录执行一次 LSP 初始化，可识别损坏的 rustup 代理和缺少运行库的解释器。握手成功仅代表进程可启动，项目索引与依赖仍需在项目内验证。所有安装与版本切换对本机 Gateway 的各工作区生效。
 
 | 语言 | 服务器 | 获取方式 |
 | --- | --- | --- |
@@ -154,8 +154,8 @@ Agent 用 `hover` 核实签名，回答中使用现有 [文件链接](../../apps
 ## 会话授权和工作区边界
 
 1. 复用 [relay 的会话授权](../../crates/acp/src/mcp/relay.rs) 和 [BuiltinResearchMcp](../../crates/gateway/src/server/mcp_relay.rs)。从已验证的 grant 获得 ACP 会话 ID，扩展 [会话策略查询](../../crates/acp/src/manager.rs)，同一次读取取得会话限制与 `workspace_id`。工具参数只接受动作所需字段，工作区、进程、启动参数和原始 RPC 方法由服务端控制。
-2. 参照 [desktop_browser 的会话注册方式](../../crates/gateway/src/server/mcp.rs)，用 `research_tools::tools::ToolFunction` 动态注册 `code_intel`。统一检查 `initialize` 提示、`tools/list` 和 `tools/call`。启用条件为普通会话已挂载内置 MCP、绑定有效工作区、工作区已允许语言服务及 Agent 代码查询。知识库读写级别独立生效。直连 `/mcp`、探测、选区专用、引文核验、无工作区及已归档工作区均排除。当前 MCP 声明 `listChanged: false`，新启用时让适配器重新列出工具或重连。撤销时立即复查并中止未完成的查询，缓存的工具名无法继续使用。
-3. 在工作区设置提供「启用语言服务」和「允许本工作区的 Agent 查询已保存代码」。首次启用说明服务器可能加载项目配置、运行构建脚本。授权绑定工作区与实际根目录，根目录变化后重新确认。Agent 仅能调用查询动作。客户端拒绝服务端发起的 `workspace/applyEdit`，安装、执行命令和重命名均在该工具范围之外。[rust-analyzer 构建脚本配置](https://rust-analyzer.github.io/book/configuration.html)
+2. 参照 [desktop_browser 的会话注册方式](../../crates/gateway/src/server/mcp.rs)，用 `research_tools::tools::ToolFunction` 动态注册 `code_intel`。统一检查 `initialize` 提示、`tools/list` 和 `tools/call`。启用条件为普通会话已挂载内置 MCP、绑定有效工作区、全局已允许语言服务及 Agent 代码查询。知识库读写级别独立生效。直连 `/mcp`、探测、选区专用、引文核验、无工作区及已归档工作区均排除。当前 MCP 声明 `listChanged: false`，新启用时让适配器重新列出工具或重连。撤销时立即复查并中止未完成的查询，缓存的工具名无法继续使用。
+3. 在全局设置提供「关闭」「编辑器」「编辑器和智能体」三档权限。首次启用说明服务器可能加载项目配置、运行构建脚本。每次查询仍验证工作区及其实际根目录。Agent 仅能调用查询动作。客户端拒绝服务端发起的 `workspace/applyEdit`，安装、执行命令和重命名均在该工具范围之外。[rust-analyzer 构建脚本配置](https://rust-analyzer.github.io/book/configuration.html)
 4. 输入只允许工作区相对路径。复用 [WorkspaceFiles](../../crates/local-fs/src/workspace.rs) 和 [LocalStore](../../crates/local-fs/src/lib.rs) 检查真实路径，限制向上查找项目根的范围。对定义、引用、诊断附带位置和文档链接同样校验。过滤越界目标并标明结果受范围限制，避免泄露主机路径。服务端返回的 Markdown 按不可信文本呈现。首版只分析本机可读取的项目，远程根目录单独标记为不支持。
 
 ## 共享分析与草稿隔离

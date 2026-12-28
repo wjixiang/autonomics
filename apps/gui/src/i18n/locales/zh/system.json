@@ -16,6 +16,10 @@
     "ready": "就绪",
     "failed": "连接失败"
   },
+  "lsp": {
+    "tab": "语言服务 (LSP)",
+    "description": "全局设置访问权限，管理语言服务器并检查连接。"
+  },
   "monaco": {
     "tab": "Monaco 编辑器",
     "applied": "设置已应用",

@@ -1,7 +1,7 @@
 // REST client for ACP workspaces (`/api/v1/acp/workspaces*`): the directories
 // harness sessions run in, their mounts, and the file panel inside one.
 import { gatewayBinaryRequest, gatewayRequest, webApiPath } from "@/gateway";
-import type { AcpWorkspace, AcpWorkspaceMount, PermissionMode, WorkspaceLspAccess } from "./acp-types";
+import type { AcpWorkspace, AcpWorkspaceMount, PermissionMode } from "./acp-types";
 
 export type AcpWorkspaceView = AcpWorkspace & { session_count: number };
 
@@ -32,7 +32,6 @@ export type AcpUpdateWorkspaceInput = {
   tags?: string[];
   pinned?: boolean;
   archived?: boolean;
-  lsp_access?: WorkspaceLspAccess;
 };
 
 export type AcpWorkspaceFile = {

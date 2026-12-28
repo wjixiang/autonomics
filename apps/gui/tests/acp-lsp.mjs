@@ -22,11 +22,16 @@ async function openFile(page, path) {
   await page.locator("nav").first().getByRole("button", { name: "External ACP", exact: true }).click();
   await page.locator(`[data-acp-workspace-open="${workspaceId}"]`).click();
   if (path === "src/main.rs") {
+    const nav = page.locator("nav").first();
+    await nav.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.locator("[data-settings-shell]").getByRole("tab", { name: "Language servers (LSP)" }).click();
     const registry = page.locator("details").filter({ hasText: "Manage language servers" });
     await registry.locator("summary").click();
     await registry.getByRole("button", { name: "Check connection" }).click();
     await registry.getByText("Handshake successful").waitFor();
     await registry.locator("summary").click();
+    await nav.getByRole("button", { name: "External ACP", exact: true }).click();
+    await page.locator(`[data-acp-workspace-open="${workspaceId}"]`).click();
   }
   const tree = page.getByTestId("acp-workspace-files").getByRole("tree");
   await tree.locator('[data-file-row="src"]').click();

@@ -25,7 +25,9 @@ import { ACP_PREVIEW_TEXT_LIMIT, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceTex
 import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
 import { openAcpWorkspaceFile, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";
-import { useAcpWorkspaces } from "./acp-workspace-store";
+import { ensureAcpLoaded, useAcpSelector } from "./acp-store";
+import { openConfigEditor } from "@/app/workbench/workbench-store";
+import { ensureAcpWorkspacesLoaded, useAcpWorkspaces } from "./acp-workspace-store";
 import { LanguageServerControl, type DiagnosticStatus } from "@/features/lsp";
 
 const loadMonacoTextEditor = () => import("@/components/editor/monaco-text-editor");
@@ -61,8 +63,11 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
 }) {
   const { t } = useTranslation("acp");
   const workspace = useAcpWorkspaces().workspaces?.find((item) => item.id === workspaceId);
-  const lspEnabled = workspace && !workspace.archived && !workspace.remote_root_path &&
-    (workspace.lsp_access === "editor" || workspace.lsp_access === "editor_and_agent");
+  useEffect(() => { void ensureAcpWorkspacesLoaded(); }, []);
+  const localWorkspace = workspace && !workspace.archived && !workspace.remote_root_path;
+  useEffect(() => { ensureAcpLoaded(); }, []);
+  const access = useAcpSelector(state => state.lspAccess);
+  const lspEnabled = localWorkspace && access !== "disabled";
   const location = acpFileLocation(workspaceId, path);
   const fileKey = `${workspaceId}\0${path}`;
   const prevFileKeyRef = useRef(fileKey);
@@ -230,6 +235,9 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
       <h2 className={`truncate font-mono text-sm ${controls ? "min-w-20 flex-1" : "min-w-0"}`} title={path}>{path}</h2>
       {controls}
       <div className="flex shrink-0 items-center gap-2">
+        {localWorkspace && !lspEnabled && content && loaded?.supportsDefinition && (
+          <Button size="sm" variant="ghost" onClick={() => openConfigEditor("lsp")}>{t("workspace.lspOff")}</Button>
+        )}
         {lspEnabled && loaded?.supportsDefinition && (
           <LanguageServerControl key={fileKey} workspaceId={workspaceId} path={path} visible={visible}
             onChange={() => setServerRevision((revision) => revision + 1)} />

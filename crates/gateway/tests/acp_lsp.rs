@@ -153,7 +153,7 @@ checkOnSave = false
     async fn set_access(&self, access: &str) {
         let response = self
             .client
-            .patch(self.workspace_url())
+            .put(format!("{}/api/v1/config/runtime.acp", self.origin()))
             .bearer_auth(&self.daemon.token)
             .json(&json!({"lsp_access": access}))
             .send()
@@ -269,6 +269,7 @@ fn tool_result(response: &Value) -> Value {
 #[tokio::test]
 async fn scoped_agent_and_editor_reuse_a_server_and_resolve_the_same_saved_definition() {
     let fixture = Fixture::start().await;
+    fixture.set_access("disabled").await;
     let query = source_query();
     assert_eq!(
         fixture.definition(&query).send().await.unwrap().status(),
@@ -857,6 +858,7 @@ async fn monaco_f12_and_acp_agent_share_one_process() {
 #[tokio::test]
 async fn language_server_management_requires_editor_access_and_a_pinned_version() {
     let fixture = Fixture::start().await;
+    fixture.set_access("disabled").await;
     let source = "src/main.rs";
     let invalid = json!({"path":source,"revision":0,"version":"https://example.test/unpinned"});
     assert_eq!(
@@ -1051,6 +1053,7 @@ async fn installs_pinned_native_rust_analyzer() {
 #[tokio::test]
 async fn registry_and_handshake_require_local_editor_access() {
     let fixture = Fixture::start().await;
+    fixture.set_access("disabled").await;
     let url = format!("{}/lsp/servers", fixture.workspace_url());
     let list = || fixture.client.get(&url).bearer_auth(&fixture.daemon.token);
     let check = || {
@@ -1189,5 +1192,85 @@ workspace_root_fallback = true
     assert_eq!(opened[0]["languageId"], "typescript");
     assert_eq!(opened[1]["languageId"], "typescriptreact");
     assert_eq!(opened[0]["pid"], opened[1]["pid"]);
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires texlab on PATH, the built GUI and Playwright Chromium"]
+async fn enable_texlab_in_monaco() {
+    let fixture = Fixture::with_catalog(include_str!("../../lsp/registry.toml")).await;
+    std::fs::write(
+        fixture.project.join("main.tex"),
+        r"\documentclass{article}
+\begin{document}
+\section{Introduction}\label{sec:intro}
+See \ref{sec:intro}.
+\sect
+\end{document}
+",
+    )
+    .unwrap();
+    let mut browser = tokio::process::Command::new("node");
+    browser
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/gui"))
+        .arg("tests/acp-texlab.mjs")
+        .env("LSP_TEST_GATEWAY", fixture.origin())
+        .env("LSP_TEST_TOKEN", &fixture.daemon.token)
+        .env("LSP_TEST_WORKSPACE", &fixture.workspace_id)
+        .kill_on_drop(true);
+    let result = tokio::time::timeout(Duration::from_secs(90), browser.status()).await;
+    fixture.stop().await;
+    assert!(result.unwrap().unwrap().success());
+}
+
+#[tokio::test]
+async fn global_lsp_access_covers_existing_and_future_workspaces() {
+    let fixture = Fixture::start().await;
+    assert!(code_intel(&fixture.rpc("tools/list", json!({})).await).is_none());
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("Cargo.toml"), "").unwrap();
+    std::fs::write(root.path().join("main.rs"), SOURCE).unwrap();
+    let second = fixture
+        .daemon
+        .acp
+        .workspaces()
+        .create(
+            &serde_json::from_value(
+                json!({"kind":"local","name":"Second","root_path":root.path()}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        serde_json::to_value(&second)
+            .unwrap()
+            .get("lsp_access")
+            .is_none()
+    );
+    let urls = [
+        format!("{}/lsp/server?path=src/main.rs", fixture.workspace_url()),
+        format!(
+            "{}/api/v1/acp/workspaces/{}/lsp/server?path=main.rs",
+            fixture.origin(),
+            second.id
+        ),
+        format!("{}/api/v1/lsp/servers", fixture.origin()),
+    ];
+    for expected in [StatusCode::OK, StatusCode::FORBIDDEN] {
+        if expected == StatusCode::FORBIDDEN {
+            fixture.set_access("disabled").await;
+        }
+        for url in &urls {
+            let response = fixture
+                .client
+                .get(url)
+                .bearer_auth(&fixture.daemon.token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{url}");
+        }
+    }
     fixture.stop().await;
 }

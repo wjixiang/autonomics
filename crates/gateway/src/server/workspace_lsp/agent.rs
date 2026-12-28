@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use acp::{AcpManager, Workspace, WorkspaceLspAccess};
+use acp::{AcpManager, LspAccess, Workspace};
 use autonomics_lsp::{Cursor, FileQuery, LspError, LspService, Query, QueryResult, Severity};
 use research_tools::tools::{ToolError, ToolFunction, ToolRegistration};
 use research_tools::{ToolResult, tool};
@@ -108,7 +108,7 @@ pub(in crate::server) async fn code_intel_registration(
     workspace_id: &str,
 ) -> Option<ToolRegistration> {
     let workspace = acp.workspaces().get(workspace_id).await.ok()?;
-    if !active_local(&workspace) || workspace.lsp_access != WorkspaceLspAccess::EditorAndAgent {
+    if !active_local(&workspace) || acp.lsp_access() != LspAccess::EditorAndAgent {
         return None;
     }
     Some(ToolRegistration::from(CodeIntel {
@@ -214,7 +214,7 @@ impl CodeIntel {
         }) && workspace.is_ok_and(|workspace| {
             active_local(&workspace)
                 && workspace.root_path == self.workspace.root_path
-                && workspace.lsp_access == WorkspaceLspAccess::EditorAndAgent
+                && self.acp.lsp_access() == LspAccess::EditorAndAgent
         })
     }
 }

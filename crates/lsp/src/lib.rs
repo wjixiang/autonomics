@@ -328,6 +328,10 @@ impl LspService {
     /// Stop all currently running language server processes.
     pub fn stop_all(&self) -> usize {
         let mut sessions = self.sessions.lock().unwrap();
+        for (_, scope) in sessions.workspaces.drain() {
+            scope.cancel();
+        }
+        sessions.starts.clear();
         let mut count = 0usize;
         for (_, session) in sessions.live.drain() {
             session.stop();

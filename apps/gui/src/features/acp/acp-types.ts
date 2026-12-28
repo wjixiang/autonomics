@@ -3,6 +3,7 @@ export type PermissionMode = "ask" | "auto_allow_workspace" | "auto_allow_all";
 export type PermissionModeChoice = "inherit" | PermissionMode;
 
 export type RuntimeAcpConfig = {
+  lsp_access: LspAccess;
   default_permission_mode: PermissionMode;
 };
 
@@ -577,7 +578,7 @@ export type AcpWorkspaceMount = {
 };
 
 /** One row of `acp_workspaces`: the directory harness sessions run in. */
-export type WorkspaceLspAccess = "disabled" | "editor" | "editor_and_agent";
+export type LspAccess = "disabled" | "editor" | "editor_and_agent";
 
 export type AcpWorkspace = {
   id: string;
@@ -595,7 +596,6 @@ export type AcpWorkspace = {
   wiki_entry_id?: string | null;
   target_location_id?: string | null;
   remote_root_path?: string | null;
-  lsp_access?: WorkspaceLspAccess;
   tags: string[];
   pinned: boolean;
   archived: boolean;

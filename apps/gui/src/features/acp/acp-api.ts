@@ -441,7 +441,8 @@ export async function fetchRuntimeAcpConfig(): Promise<RuntimeAcpConfig> {
   const raw = String(section?.values?.default_permission_mode ?? "ask");
   const mode: PermissionMode =
     raw === "auto_allow_workspace" || raw === "auto_allow_all" ? raw : "ask";
-  return { default_permission_mode: mode };
+  const access = section?.values?.lsp_access ?? "editor";
+  return { default_permission_mode: mode, lsp_access: access === "editor" || access === "editor_and_agent" ? access : "disabled" };
 }
 
 export async function updateRuntimeAcpConfig(

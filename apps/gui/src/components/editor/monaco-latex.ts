@@ -3,7 +3,7 @@ import * as monaco from "monaco-editor";
 if (
   !monaco.languages.getLanguages().some((language) => language.id === "latex")
 ) {
-  monaco.languages.register({ id: "latex", extensions: [".tex", ".bib"] });
+  monaco.languages.register({ id: "latex", extensions: [".tex", ".sty", ".cls", ".bib"] });
   monaco.languages.setMonarchTokensProvider("latex", {
     tokenizer: {
       root: [

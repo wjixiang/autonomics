@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use std::path::Path;
 use std::time::Duration;
 
-use acp::{AcpManager, Workspace, WorkspaceLspAccess};
+use acp::{AcpManager, LspAccess, Workspace};
 use autonomics_lsp::{
     CompletionResult, Cursor, DefinitionQuery, DefinitionResult, DiagnosticsResult, DraftView,
     FileQuery, HoverResult, LspError, Query, QueryResult,
@@ -29,10 +29,13 @@ pub(super) use agent::code_intel_registration;
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
-        .route("/acp/workspaces/{id}/lsp/servers", get(servers))
+        .route("/lsp/servers", get(servers))
+        .route("/lsp/servers/{server}/check", post(check_server))
+        .route("/lsp/server", post(change_global_server))
+        .route("/acp/workspaces/{id}/lsp/servers", get(workspace_servers))
         .route(
             "/acp/workspaces/{id}/lsp/servers/{server}/check",
-            post(check_server),
+            post(check_workspace_server),
         )
         .route(
             "/acp/workspaces/{id}/lsp/server",
@@ -59,11 +62,20 @@ pub(crate) struct RegistryEntry {
 
 #[utoipa::path(get, path = "/api/v1/acp/workspaces/{id}/lsp/servers", tag = "acp",
     params(("id" = String, Path)), responses((status = 200, body = [RegistryEntry])))]
-pub(crate) async fn servers(
+pub(crate) async fn workspace_servers(
     State(state): State<GatewayState>,
     RoutePath(id): RoutePath<String>,
 ) -> GatewayResult<Json<Vec<RegistryEntry>>> {
     editor_workspace(&state.acp, &id).await?;
+    servers(State(state)).await
+}
+
+#[utoipa::path(get, path = "/api/v1/lsp/servers", tag = "acp",
+    responses((status = 200, body = [RegistryEntry])))]
+pub(crate) async fn servers(
+    State(state): State<GatewayState>,
+) -> GatewayResult<Json<Vec<RegistryEntry>>> {
+    require_editor(&state.acp)?;
     Ok(Json(
         state
             .lsp
@@ -81,12 +93,24 @@ pub(crate) async fn servers(
 
 #[utoipa::path(post, path = "/api/v1/acp/workspaces/{id}/lsp/servers/{server}/check", tag = "acp",
     params(("id" = String, Path), ("server" = String, Path)), responses((status = 204, description = "Handshake succeeded")))]
-pub(crate) async fn check_server(
+pub(crate) async fn check_workspace_server(
     State(state): State<GatewayState>,
     RoutePath((id, server)): RoutePath<(String, String)>,
 ) -> GatewayResult<StatusCode> {
-    let scope = state.lsp.workspace_scope(&id);
     let workspace = editor_workspace(&state.acp, &id).await?;
+    let status = check_server(State(state.clone()), RoutePath(server)).await?;
+    confirm_editor_scope(&state.acp, &workspace).await?;
+    Ok(status)
+}
+
+#[utoipa::path(post, path = "/api/v1/lsp/servers/{server}/check", tag = "acp",
+    params(("server" = String, Path)), responses((status = 204, description = "Handshake succeeded")))]
+pub(crate) async fn check_server(
+    State(state): State<GatewayState>,
+    RoutePath(server): RoutePath<String>,
+) -> GatewayResult<StatusCode> {
+    let scope = state.lsp.workspace_scope("");
+    require_editor(&state.acp)?;
     let dir = tempfile::tempdir().map_err(|e| GatewayError::Message(e.to_string()))?;
     let root = dir
         .path()
@@ -97,7 +121,7 @@ pub(crate) async fn check_server(
         .check_server(&server, &root, &scope)
         .await
         .map_err(http_error)?;
-    confirm_editor_scope(&state.acp, &workspace).await?;
+    require_editor(&state.acp)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -159,18 +183,41 @@ pub(crate) async fn change_server(
     RoutePath(id): RoutePath<String>,
     Json(input): Json<ChangeServer>,
 ) -> GatewayResult<Json<InstallStatus>> {
-    let workspace = editor_workspace(&state.acp, &id).await?;
-    let scope = state.lsp.workspace_scope(&id);
-    confirm_editor_scope(&state.acp, &workspace).await?;
+    change_target(&state, Some(&id), input).await
+}
+
+#[utoipa::path(post, path = "/api/v1/lsp/server", tag = "acp", request_body = ChangeServer,
+    responses((status = 200, body = InstallStatus)))]
+pub(crate) async fn change_global_server(
+    State(state): State<GatewayState>,
+    Json(input): Json<ChangeServer>,
+) -> GatewayResult<Json<InstallStatus>> {
+    change_target(&state, None, input).await
+}
+
+async fn change_target(
+    state: &GatewayState,
+    id: Option<&str>,
+    input: ChangeServer,
+) -> GatewayResult<Json<InstallStatus>> {
+    let scope = state.lsp.workspace_scope(id.unwrap_or_default());
+    require_editor(&state.acp)?;
+    let workspace = match id {
+        Some(id) => Some(editor_workspace(&state.acp, id).await?),
+        None => None,
+    };
     let analysis_for_target = || async {
         match (&input.path, &input.server) {
             (Some(path), None) => {
-                let files = workspace_files(&state.acp, &workspace)
+                let workspace = workspace
+                    .as_ref()
+                    .ok_or_else(|| GatewayError::Message("Supply a server name".into()))?;
+                let files = workspace_files(&state.acp, workspace)
                     .await
                     .map_err(http_error)?;
                 state
                     .lsp
-                    .status(&id, &files, path)
+                    .status(&workspace.id, &files, path)
                     .await
                     .map_err(http_error)
             }
@@ -209,7 +256,10 @@ pub(crate) async fn change_server(
         _ = scope.cancelled() => return Err(http_error(LspError::Cancelled)),
         result = change => result.map_err(super::acp::map_err)?,
     }
-    confirm_editor_scope(&state.acp, &workspace).await?;
+    require_editor(&state.acp)?;
+    if let Some(workspace) = &workspace {
+        confirm_editor_scope(&state.acp, workspace).await?;
+    }
     let analysis = analysis_for_target().await?;
     Ok(Json(state.lsp_installs.status(analysis)))
 }
@@ -437,17 +487,29 @@ async fn diagnostic_snapshot(
     }
 }
 
+fn require_editor(acp: &AcpManager) -> GatewayResult<()> {
+    if acp.lsp_access() == LspAccess::Disabled {
+        return Err(GatewayError::Coded(
+            StatusCode::FORBIDDEN,
+            "lsp_disabled",
+            "Enable language services in global settings.".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn editor_workspace(acp: &AcpManager, id: &str) -> GatewayResult<Workspace> {
     let workspace = acp
         .workspaces()
         .get(id)
         .await
         .map_err(super::acp::map_err)?;
-    if workspace.lsp_access == WorkspaceLspAccess::Disabled || !active_local(&workspace) {
+    require_editor(acp)?;
+    if !active_local(&workspace) {
         return Err(GatewayError::Coded(
             StatusCode::FORBIDDEN,
             "lsp_disabled",
-            "Enable language services in this local workspace's settings.".to_owned(),
+            "Language services require an active local workspace.".to_owned(),
         ));
     }
     Ok(workspace)

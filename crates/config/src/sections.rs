@@ -599,6 +599,7 @@ impl Section for WikiDistillationConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeAcpConfig {
+    pub lsp_access: String,
     /// Global default permission mode for newly created ACP sessions when
     /// neither the session request, workspace, nor harness overrides it:
     /// `"ask"`, `"auto_allow_workspace"`, or `"auto_allow_all"`.
@@ -608,6 +609,7 @@ pub struct RuntimeAcpConfig {
 impl Default for RuntimeAcpConfig {
     fn default() -> Self {
         Self {
+            lsp_access: "editor".to_string(),
             default_permission_mode: "ask".to_string(),
         }
     }
@@ -617,14 +619,25 @@ impl Section for RuntimeAcpConfig {
     const SPEC: SectionSpec = SectionSpec {
         namespace: "runtime.acp",
         restart_required: false,
-        fields: &[field(
-            "default_permission_mode",
-            Some("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE"),
-            Kind::Str,
-        )],
+        fields: &[
+            field("lsp_access", None, Kind::Str),
+            field(
+                "default_permission_mode",
+                Some("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE"),
+                Kind::Str,
+            ),
+        ],
     };
 
     fn validate(&self) -> Result<()> {
+        if !matches!(
+            self.lsp_access.as_str(),
+            "disabled" | "editor" | "editor_and_agent"
+        ) {
+            return Err(ConfigError::Invalid(
+                "lsp_access must be disabled, editor or editor_and_agent".into(),
+            ));
+        }
         if !matches!(
             self.default_permission_mode.as_str(),
             "ask" | "auto_allow_workspace" | "auto_allow_all"
@@ -1086,6 +1099,7 @@ mod tests {
 
     #[test]
     fn runtime_acp_defaults_validation_and_env_override() {
+        assert_eq!(RuntimeAcpConfig::default().lsp_access, "editor");
         let _guard = env_lock();
         let r = resolve::<RuntimeAcpConfig>(None, None);
         assert_eq!(

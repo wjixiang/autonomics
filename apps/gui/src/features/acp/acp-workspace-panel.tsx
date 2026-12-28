@@ -11,7 +11,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LanguageServerRegistry } from "@/features/lsp";
 import { InspectorHeading } from "@/features/agent";
 import {
   SettingsCard,
@@ -21,7 +20,7 @@ import {
   SettingsSection,
 } from "@/features/system";
 import { cn } from "@/lib/utils";
-import type { AcpMountAccess, AcpWorkspace, PermissionMode, PermissionModeChoice, WorkspaceLspAccess } from "./acp-types";
+import type { AcpMountAccess, AcpWorkspace, PermissionMode, PermissionModeChoice } from "./acp-types";
 import { PermissionModeIcon } from "./acp-permission-icon";
 import { ensureAcpLoaded, refreshAcpOverview, useAcpSelector } from "./acp-store";
 import { refreshAcpWorkspaces, upsertAcpWorkspace } from "./acp-workspace-store";
@@ -138,8 +137,6 @@ export function AcpWorkspacePanel(props: {
   const targetRoot = remoteTarget ? remoteRootPath.trim() || null : null;
   const targetChanged = targetLocationId !== (workspace.target_location_id ?? "") ||
     targetRoot !== (workspace.remote_root_path ?? null);
-  const lspOptions = (["disabled", "editor", "editor_and_agent"] satisfies WorkspaceLspAccess[])
-    .map((value) => ({ value, label: t(`workspace.lspAccess.${value}`) }));
   const defaultPermissionMode = useAcpSelector((snap) => snap.defaultPermissionMode);
   const workspacePermissionValue: PermissionModeChoice = workspace.permission_mode ?? "inherit";
   const effectiveWorkspacePermission: PermissionMode =
@@ -876,68 +873,6 @@ export function AcpWorkspacePanel(props: {
                         </SelectContent>
                       </Select>
                     </div>
-                  </CardContent>
-                </Card>
-              </section>
-            )
-          )}
-
-          {!workspace.archived && !workspace.remote_root_path && (
-            page ? (
-              <SettingsSection heading={t("workspace.lsp")}>
-                <SettingsCard>
-                  <SettingsRow title={t("workspace.lsp")} description={t("workspace.lspDescription")}>
-                    <Select
-                      disabled={busy}
-                      items={lspOptions}
-                      value={workspace.lsp_access ?? "disabled"}
-                      onValueChange={(value) => {
-                        if (value) void run(async () => {
-                          upsertAcpWorkspace(await updateAcpWorkspace(workspace.id, { lsp_access: value }));
-                        });
-                      }}
-                    >
-                      <SelectTrigger aria-label={t("workspace.lsp")} className={sel}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {lspOptions.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </SettingsRow>
-                </SettingsCard>
-                {workspace.lsp_access && workspace.lsp_access !== "disabled" && <LanguageServerRegistry key={workspace.id} workspaceId={workspace.id} />}
-              </SettingsSection>
-            ) : (
-              <section>
-                <InspectorHeading>{t("workspace.lsp")}</InspectorHeading>
-                <Card size="sm" className="gap-0 py-0">
-                  <CardContent className="space-y-1.5 p-2.5 text-xs">
-                    <p className="text-muted-foreground" id={`lsp-description-${workspace.id}`}>
-                      {t("workspace.lspDescription")}
-                    </p>
-                    <Select
-                      disabled={busy}
-                      items={lspOptions}
-                      value={workspace.lsp_access ?? "disabled"}
-                      onValueChange={(value) => {
-                        if (value) void run(async () => {
-                          upsertAcpWorkspace(await updateAcpWorkspace(workspace.id, { lsp_access: value }));
-                        });
-                      }}
-                    >
-                      <SelectTrigger aria-label={t("workspace.lsp")} aria-describedby={`lsp-description-${workspace.id}`} className={sel}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {lspOptions.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {workspace.lsp_access && workspace.lsp_access !== "disabled" && <LanguageServerRegistry key={workspace.id} workspaceId={workspace.id} />}
                   </CardContent>
                 </Card>
               </section>

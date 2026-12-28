@@ -35,6 +35,7 @@ import type {
   AccountUsageState,
   HarnessPreset,
   PendingPermission,
+  LspAccess,
   PermissionMode,
   PlanEntry,
   QueuedPrompt,
@@ -91,6 +92,7 @@ export type AcpStoreState = {
   error: string | null;
   presets: HarnessPreset[];
   harnesses: HarnessConfig[];
+  lspAccess: LspAccess;
   defaultPermissionMode: PermissionMode;
   archivesLoaded: boolean;
   sessions: SessionSummary[];
@@ -118,6 +120,7 @@ let state: AcpStoreState = {
   error: null,
   presets: [],
   harnesses: [],
+  lspAccess: "editor",
   defaultPermissionMode: "ask",
   archivesLoaded: false,
   sessions: [],
@@ -939,7 +942,7 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         error: null,
         presets: Array.isArray(presets) ? presets : [],
         harnesses: Array.isArray(harnesses) ? harnesses : [],
-        ...(acpConfig ? { defaultPermissionMode: acpConfig.default_permission_mode } : {}),
+        ...(acpConfig ? { lspAccess: acpConfig.lsp_access, defaultPermissionMode: acpConfig.default_permission_mode } : {}),
         sessions: nextSessions,
         archivesLoaded: includeArchived,
       });
@@ -974,6 +977,11 @@ export function ensureAcpLoaded(options: { includeArchived?: boolean } = {}): vo
   if (!state.loaded && !state.loading) {
     void refreshAcpOverview();
   }
+}
+
+export async function updateLspAccess(access: LspAccess): Promise<void> {
+  const updated = await updateRuntimeAcpConfig({ lsp_access: access });
+  emit({ lspAccess: updated.lsp_access });
 }
 
 export async function updateAcpDefaultPermissionMode(

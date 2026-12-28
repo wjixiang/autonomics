@@ -314,7 +314,7 @@ pub(crate) async fn update_workspace(
         .update(&id, &req)
         .await
         .map_err(acp_err)?;
-    if workspace.archived || workspace.lsp_access == acp::WorkspaceLspAccess::Disabled {
+    if workspace.archived || workspace.remote_root_path.is_some() {
         state.lsp.stop_workspace(&id);
     }
     Ok(Json(workspace))

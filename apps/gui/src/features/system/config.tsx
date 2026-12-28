@@ -38,7 +38,7 @@ import { setThemeMode, type ThemeMode } from "@/lib/theme";
 import { setLanguage } from "@/i18n";
 import { languages } from "@/i18n/languages";
 import { openPalette } from "@/app/workbench/command-registry";
-import { AcpHarnessesView, AcpMcpPanel, AcpSkillCatalog, AcpUsageSettings } from "@/features/acp";
+import { AcpHarnessesView, AcpMcpPanel, AcpSkillCatalog, AcpUsageSettings, LspSettings } from "@/features/acp";
 import { RemoteHostsPanel } from "./remote-hosts-panel";
 import { ExternalResourcesPanel } from "./external-resources-panel";
 import { WikiPreferencesPanel } from "./wiki-preferences-panel";
@@ -62,6 +62,7 @@ type SettingsTabId =
   | "remote-hosts"
   | "appearance"
   | "browser"
+  | "lsp"
   | "monaco"
   | "wiki"
   | "embedding"
@@ -77,6 +78,7 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "external-resources":
     case "appearance":
     case "browser":
+    case "lsp":
     case "monaco":
     case "wiki":
     case "embedding":
@@ -372,6 +374,16 @@ export function ConfigView({
         targetId: "restrict-images-to-workspace",
       },
       {
+        id: "lsp.access",
+        tab: "lsp",
+        tabLabel: t("lsp.tab"),
+        sectionLabel: t("lsp.tab"),
+        title: t("lsp.tab"),
+        description: t("lsp.description"),
+        keywords: "lsp texlab latex tex hover completion diagnostics definition 语言服务器 补全 跳转 悬停 诊断",
+        targetId: "lsp-access",
+      },
+      {
         id: "monaco.editor",
         tab: "monaco",
         tabLabel: t("monaco.tab"),
@@ -586,6 +598,12 @@ export function ConfigView({
             icon: <Code2 />,
             keywords: tabKeywords("monaco", "monaco editor options 编辑器 配置"),
           },
+          {
+            id: "lsp",
+            label: t("lsp.tab"),
+            icon: <Server />,
+            keywords: tabKeywords("lsp", "language servers LSP 语言服务"),
+          },
           ...(window.autonomicsBrowser ? [{
             id: "browser",
             label: t("browser.title"),
@@ -799,6 +817,12 @@ export function ConfigView({
 
       {!searching && activeTab === "wiki" && (
         <WikiPreferencesPanel highlightedId={highlightedId} />
+      )}
+
+      {!searching && activeTab === "lsp" && (
+        <div data-setting-id="lsp-access">
+          <LspSettings />
+        </div>
       )}
 
       {!searching && activeTab === "monaco" && (

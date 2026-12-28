@@ -143,6 +143,7 @@ pub(crate) fn apply_distillation_config(
 }
 
 pub(crate) fn apply_acp_config(acp: &acp::AcpManager, cfg: &autonomics_config::RuntimeAcpConfig) {
+    acp.set_lsp_access(acp::LspAccess::parse(&cfg.lsp_access));
     acp.set_default_permission_mode(acp::PermissionMode::parse(&cfg.default_permission_mode));
 }
 
@@ -173,7 +174,13 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_co
             let acp_cfg = state
                 .config
                 .section_typed::<autonomics_config::RuntimeAcpConfig>()?;
+            let previous = state.acp.lsp_access();
             apply_acp_config(&state.acp, &acp_cfg);
+            if previous != acp::LspAccess::Disabled
+                && state.acp.lsp_access() == acp::LspAccess::Disabled
+            {
+                state.lsp.stop_all();
+            }
         }
         _ => {}
     }

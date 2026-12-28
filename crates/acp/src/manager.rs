@@ -534,6 +534,7 @@ pub struct LiveAcpSessionProcess {
 
 /// Top-level coordinator for independent ACP harnesses and sessions.
 pub struct AcpManager {
+    lsp_access: ArcSwap<crate::LspAccess>,
     default_permission_mode: ArcSwap<PermissionMode>,
     recommendation_config: ArcSwap<RecommendationConfig>,
     distillation_config: ArcSwap<crate::distillation::DistillationConfig>,
@@ -567,6 +568,14 @@ pub struct AcpManager {
 }
 
 impl AcpManager {
+    pub fn set_lsp_access(&self, access: crate::LspAccess) {
+        self.lsp_access.store(Arc::new(access));
+    }
+
+    pub fn lsp_access(&self) -> crate::LspAccess {
+        **self.lsp_access.load()
+    }
+
     /// Set the global default launch permission mode for new ACP sessions.
     pub fn set_default_permission_mode(&self, mode: PermissionMode) {
         self.default_permission_mode.store(Arc::new(mode));
@@ -766,6 +775,7 @@ impl AcpManager {
             usage_monitor,
             workspaces,
             image_coordinator: crate::media::WorkspaceImageCoordinator::new(),
+            lsp_access: ArcSwap::from_pointee(crate::LspAccess::default()),
             default_permission_mode: ArcSwap::from_pointee(PermissionMode::Ask),
             recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
             distillation_config: ArcSwap::from_pointee(

@@ -16,6 +16,10 @@
     "ready": "Ready",
     "failed": "Failed"
   },
+  "lsp": {
+    "tab": "Language servers (LSP)",
+    "description": "Set global access, manage language servers and check connections."
+  },
   "monaco": {
     "tab": "Monaco Editor",
     "applied": "Settings applied",
