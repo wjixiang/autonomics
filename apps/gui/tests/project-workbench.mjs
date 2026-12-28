@@ -107,6 +107,17 @@ try {
   const tabs = page.locator("[data-context-tab-id]");
   await settings.click();
   await tabs.first().waitFor();
+  const sidebarTabs = sidebar.getByRole("tablist", { name: "Workspace navigation" });
+  const editorTabs = page.locator('[role="tablist"]:has(> [data-editor-tabs-scroll])').first();
+  for (const height of [null, 44]) {
+    if (height) await page.evaluate(h => document.documentElement.style.setProperty("--workbench-tab-height", h + "px"), height);
+    const left = await sidebarTabs.boundingBox();
+    const right = await editorTabs.boundingBox();
+    assert.equal(left.height, right.height);
+    assert.equal(left.y + left.height, right.y + right.height);
+    if (height) assert.equal(left.height, height);
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty("--workbench-tab-height"));
   const globalId = await tabs.first().getAttribute("data-context-tab-id");
   // Plain HTTP over a LAN IP is not a secure context, so crypto.randomUUID is absent.
   await page.evaluate(() => {

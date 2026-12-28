@@ -250,10 +250,8 @@ function AcpWorkspacePage({ workspace }: { workspace: AcpWorkspace }) {
 function AcpSessionEditorBody({ editor, tab }: EditorContext) {
   const { t } = useTranslation(["workbench", "acp"]);
   const sessionId = String(editor.params.sessionId ?? "");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEditorSidebarToggle(`settings:${editor.id}`, () => setSettingsOpen(open => !open));
-  useEditorSidebarToggle(editor.id, () => setSidebarOpen((open) => !open));
   const onTitleChange = useCallback(
     (title: string) => {
       tab?.setTitle(title);
@@ -264,36 +262,21 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
   );
   return (
     <ContainerSidebarLayout
-      open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
+      open={false}
+      onOpenChange={() => {}}
+      sidebar={null}
       sidebarLabel={t("views.acp")}
-      storageKey="autonomics.acp.sidebar.width"
-      defaultWidth={260}
-      openInitiallyAsDrawer
-      sidebar={<AcpSidebar sessionId={sessionId} />}
       rightOpen={settingsOpen}
       onRightOpenChange={setSettingsOpen}
       rightSidebarLabel={t("acp:rightSidebar.title")}
       rightStorageKey="autonomics.acp.settingsSidebar.width"
       rightDefaultWidth={280}
-      rightSidebar={<AcpSettingsSidebar sessionId={sessionId} sourceEditorId={editor.id} />}
+      rightSidebar={<AcpSettingsSidebar sessionId={sessionId} />}
     >
       <AcpSessionView
         sessionId={sessionId}
         sourceEditorId={editor.id}
         onTitleChange={onTitleChange}
-        headerStart={
-          <Button
-            size="icon-xs"
-            variant={sidebarOpen ? "secondary" : "ghost"}
-            aria-label={t("commands.toggleSidebar")}
-            aria-pressed={sidebarOpen}
-            title={t("commands.toggleSidebar")}
-            onClick={() => setSidebarOpen((open) => !open)}
-          >
-            <PanelLeft />
-          </Button>
-        }
         headerActions={
           <Button
             size="icon-xs"

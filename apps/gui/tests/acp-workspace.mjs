@@ -671,19 +671,7 @@ try {
     await sessionView.getByText('alpha <- 0.01').waitFor({ state: hide ? 'detached' : 'visible' });
   }
 
-  // Open the session's own collapsible navigation sidebar; the settings
-  // inspector opens independently in the right sidebar.
-  const navToggle = sessionView.getByRole('button', { name: 'Toggle side bar' });
-  if ((await navToggle.getAttribute('aria-pressed')) !== 'true') await navToggle.click();
-  const visibleSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').first();
-  // The sidebar only lists sessions; harnesses are launched from the "+" picker.
-  assert.equal(
-    await visibleSidebar.locator('[role="list"][aria-label="Configured harnesses"]').count(),
-    0,
-    'no harness list in the sidebar',
-  );
-  assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="harnesses"]').count(), 0);
-  assert.equal(await visibleSidebar.locator('[data-acp-sidebar-tab="overview"]').count(), 0, 'session settings moved to the right sidebar');
+  assert.equal(await sessionView.getByRole('button', { name: 'Toggle side bar' }).count(), 0);
   const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
   await settingsToggle.click();
   const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');

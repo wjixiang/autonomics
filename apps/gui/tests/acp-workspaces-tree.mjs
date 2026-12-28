@@ -196,7 +196,7 @@ try {
           } },
           ...(imagePrompt ? [{
             seq: 2, session_id: 's1', turn_id: 'image-turn', kind: 'user_prompt', created_at: now,
-            payload: { text: imagePrompt.text, attachments: ['plot.png'], images: [0] },
+            payload: { text: imagePrompt.text, file_mentions: imagePrompt.file_mentions, attachments: ['plot.png'], images: [0] },
           }] : []),
         ],
       } });
@@ -412,13 +412,31 @@ try {
   await composer.press('Tab');
   assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `data/cohort.csv` ');
   await fileMenu.waitFor({ state: 'hidden' });
+  const mention = composer.locator('[data-composer-file="data/cohort.csv"]');
+  await mention.getByText('cohort.csv', { exact: true }).waitFor();
+  await mention.locator('svg.lucide-file-spreadsheet').waitFor();
+  await mention.getByRole('button').click();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect  ');
+  await composer.press('Control+z');
+  await mention.waitFor();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `data/cohort.csv` ');
+  await composer.press('End');
+  await composer.press('Backspace');
+  await composer.press('Backspace');
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect ');
+  await composer.fill('Please inspect @cohort');
+  await fileMenu.getByRole('option', { name: 'analysis/cohort report.csv' }).click();
+  await composer.locator('[title="analysis/cohort report.csv"]').getByText('cohort report.csv').waitFor();
+  assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `analysis/cohort report.csv` ');
   await composer.fill('Please inspect @results');
   const folderOption = fileMenu.getByRole('option', { name: 'analysis/results.csv' });
   await folderOption.locator('svg.lucide-folder').waitFor();
   await folderOption.click();
   assert.equal(await composer.getAttribute('data-composer-value'), 'Please inspect `analysis/results.csv` ');
   await fileMenu.waitFor({ state: 'hidden' });
+  await composer.locator('[data-composer-file="analysis/results.csv"] svg.lucide-folder').waitFor();
   await composer.fill('Please inspect `data/cohort.csv` ');
+  assert.equal(await composer.locator('[data-composer-file]').count(), 0, 'typed inline code stays plain text');
   const sessionTab = page.getByRole('tab', { name: 'Alpha run', exact: true });
   const splitTabs = page.getByRole('tablist', { name: 'Split editor tabs' });
   const linkedFileTab = splitTabs.getByRole('tab', { name: 'notes.txt', exact: true });
@@ -1014,26 +1032,34 @@ try {
   assert.deepEqual(bibliographyRequests, []);
   await workspaceTab.click();
 
-  // 6. The session's inspector carries the same workspace. It opens from the
-  //    Sessions tab; session settings dock in the right-hand sidebar.
+  // 6. The global file browser follows the selected session.
   await backToList();
   await page.locator('[data-acp-sidebar-tab="list"]:visible').click();
   await page.locator('#acp-sidebar-list:visible [data-acp-session-row="s1"]').click();
-  // Opening the session keeps the navigation sidebar open; the settings
-  // inspector is docked on the right (reopen it from the status row if needed).
-  const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
-  if (await settingsSidebar.count() === 0) {
-    await page.locator('[data-acp-session="s1"]').getByRole('button', { name: 'Toggle session settings' }).click();
-  }
-  assert.equal(
-    await settingsSidebar.getByRole('tab', { name: 'Workspace files' }).getAttribute('aria-selected'),
-    'true',
-    'the session opens on workspace files',
-  );
-  const sessionPanel = settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
+  const globalSidebar = page.locator('[data-project-sidebar]');
+  await globalSidebar.getByRole('tab', { name: 'Workspace files' }).click();
+  const sessionPanel = globalSidebar.locator('[data-testid="acp-workspace-panel"][data-workspace-kind="managed"]');
   await sessionPanel.waitFor();
   // Under a session the panel is compact: it offers no mount form of its own.
   assert.equal(await sessionPanel.getByTestId('acp-workspace-mount-form').count(), 0);
+
+  const repoSection = globalSidebar.locator('[data-sidebar-workspace="ws-2"]');
+  const repoToggle = repoSection.getByRole('button', { name: 'Legacy repo', exact: true });
+  assert.equal(await repoToggle.getAttribute('aria-expanded'), 'false');
+  await repoToggle.click();
+  await repoSection.locator('[data-file-row="README.md"]').waitFor();
+  assert.equal(await sessionPanel.isVisible(), true, 'both workspaces stay open');
+  const sash = globalSidebar.locator('[data-split-sash="ws-2"]');
+  const boundary = await sash.boundingBox();
+  const initialHeight = (await repoSection.boundingBox()).height;
+  await page.mouse.move(boundary.x + 20, boundary.y);
+  await page.mouse.down();
+  await page.mouse.move(boundary.x + 20, boundary.y - 40, { steps: 5 });
+  await page.mouse.up();
+  assert.ok((await repoSection.boundingBox()).height > initialHeight + 30);
+  await repoToggle.click();
+  await repoSection.getByTestId('file-manager').waitFor({ state: 'hidden' });
+  await globalSidebar.getByRole('tab', { name: 'Projects' }).click();
 
   // 7. "+" on a workspace row unfolds the configured harnesses; picking one
   //    starts a session in that workspace right away, with the harness's saved options.
@@ -1075,16 +1101,10 @@ try {
     'workspace permission can be reset back to follow global/harness default',
   );
 
-  // The header "+" runs in the active session's workspace; the full form stays reachable from it.
-  // Reopen the session's drawer while keeping the session tab active.
-  const freshSession = page.locator('[data-acp-session="s-new"]');
-  await page.getByRole('tab', { name: 'Fresh run', exact: true }).click();
-  await freshSession.waitFor();
-  const sidebarToggle = freshSession.getByRole('button', { name: 'Toggle side bar', exact: true });
-  if (await sidebarToggle.getAttribute('aria-pressed') !== 'true') await sidebarToggle.click();
+  // The ACP home header still offers the full launch form.
   const headerTrigger = page.getByRole('button', { name: 'New ACP session', exact: true });
   await headerTrigger.click();
-  const headerMenu = page.locator('[data-acp-harness-picker="ws-2"]:visible');
+  const headerMenu = page.locator('[data-acp-harness-picker]:visible');
   await headerMenu.waitFor();
   await headerMenu.locator('[data-acp-pick-harness="harness-1"]').waitFor();
   await headerMenu.getByText('Custom new session…').click();
@@ -1173,12 +1193,19 @@ try {
   await contextPanel.waitFor({ state: 'hidden' });
   await composer.locator('[data-composer-attachment="image"]').waitFor();
   await composer.press('Control+End');
-  await page.keyboard.insertText(' Review the marked image');
+  await page.keyboard.insertText(' Review the marked image 🔎 `a.b` @cohort');
+  await fileMenu.getByRole('option', { name: 'analysis/cohort report.csv' }).click();
+  await page.keyboard.insertText('and @results');
+  await folderOption.click();
   const start = session.getByRole('button', { name: /inactive. Click to start/ });
   if (await start.isVisible()) await start.click();
   const posted = page.waitForResponse(response => response.url().endsWith('/acp/sessions/s1/prompt'));
   await session.getByRole('button', { name: 'Send', exact: true }).click();
   assert.equal((await posted).status(), 202);
+  assert.deepEqual(imagePrompt.file_mentions, [
+    { from: imagePrompt.text.indexOf('`analysis/cohort report.csv`'), path: 'analysis/cohort report.csv', is_dir: false },
+    { from: imagePrompt.text.indexOf('`analysis/results.csv`'), path: 'analysis/results.csv', is_dir: true },
+  ]);
   assert.equal(imagePrompt.attachments.length, 1);
   assert.equal(imagePrompt.attachments[0].mime_type, 'image/png');
   assert.ok(imagePrompt.text.includes('1. Review this peak'));
@@ -1188,6 +1215,12 @@ try {
   await page.reload();
   if (!await session.isVisible()) await sessionTab.click();
   await session.getByText('Review the marked image', { exact: false }).first().waitFor();
+  const sentFile = session.locator('[data-message-file="analysis/cohort report.csv"]');
+  await sentFile.getByText('cohort report.csv', { exact: true }).waitFor();
+  await session.locator('[data-message-file="analysis/results.csv"] svg.lucide-folder').waitFor();
+  assert.equal(await sentFile.getByRole('button').count(), 0);
+  assert.equal(await session.locator('[data-message-file]').count(), 2);
+  await session.getByText('`a.b`', { exact: false }).first().waitFor();
   assert.equal(historyReads, 0);
   await session.getByText('1 attached references', { exact: false }).or(session.locator('summary').filter({ hasText: /reference/i })).first().click();
   await session.locator('summary').filter({ hasText: 'plot.png' }).click();

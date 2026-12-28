@@ -180,11 +180,13 @@
     "toggle": "Toggle session settings",
     "tabs": {
       "settings": "Session settings",
-      "skills": "Session skills",
-      "files": "Workspace files",
-      "git": "Git changes"
-    },
-    "noWorkspace": "This session is not bound to a workspace, so there are no files to browse."
+      "skills": "Session skills"
+    }
+  },
+  "globalSidebar": {
+    "title": "Workspace navigation",
+    "files": "Workspace files",
+    "git": "Git changes"
   },
   "picker": {
     "inWorkspace": "New session in {{name}}",
@@ -1171,7 +1173,6 @@
     "filterPlaceholder": "Filter files…",
     "clearFilter": "Clear and close filter",
     "changesSection": "Changes",
-    "untrackedSection": "Untracked",
     "dirtyCount": "{{count}} changed",
     "noChanges": "No changes.",
     "noChangesHint": "Working tree is clean.",
@@ -1282,7 +1283,7 @@
       "deleteTagTitle": "Delete tag {{name}}?",
       "discard": "Discard Changes",
       "discardAll": "Discard All Changes",
-      "discardAllHint": "Are you sure you want to discard all changes? This cannot be undone.",
+      "discardAllHint": "Discard all unstaged changes? This also deletes untracked files and cannot be undone.",
       "discardAllTitle": "Discard All Changes?",
       "discardOneHint": "Are you sure you want to discard changes in \"{{path}}\"? This cannot be undone.",
       "discardTitle": "Discard Changes?",

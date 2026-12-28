@@ -894,21 +894,7 @@ pub(crate) async fn send_prompt(
     Path(id): Path<String>,
     Json(req): Json<acp::PromptRequest>,
 ) -> GatewayResult<(StatusCode, Json<PromptAcceptedResponse>)> {
-    let result = match req.scheduled_at {
-        Some(at) => {
-            state
-                .acp
-                .schedule_prompt(&id, req.text, req.attachments, at)
-                .await
-        }
-        None => {
-            state
-                .acp
-                .send_prompt_enqueued_with(&id, req.text, req.attachments)
-                .await
-        }
-    };
-    let (turn_id, queued) = result.map_err(map_err)?;
+    let (turn_id, queued) = state.acp.submit_prompt(&id, req).await.map_err(map_err)?;
     Ok((
         StatusCode::ACCEPTED,
         Json(PromptAcceptedResponse { turn_id, queued }),

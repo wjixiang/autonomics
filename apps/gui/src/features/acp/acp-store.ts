@@ -6,6 +6,7 @@
  * and live SSE `acp` frames — completely separate from internal agent runtime state.
  */
 
+import type { PromptFileMention } from "@/types";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import i18next from "i18next";
 import { toast, toastCardAction } from "@/components/ui/sonner";
@@ -673,6 +674,7 @@ export function submitAcpPrompt(
   text: string,
   attachments: AcpPromptAttachment[] = [],
   scheduledAt?: number,
+  fileMentions?: PromptFileMention[],
 ): Promise<AcpPromptReceipt> {
   markAcpSessionRead(sessionId);
   const localId = `acp-pending-${nextPendingPromptSeq++}`;
@@ -686,7 +688,7 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments, scheduledAt);
+        const res = await sendAcpPrompt(sessionId, text, attachments, scheduledAt, fileMentions);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         // Sending a prompt to an archived session automatically unarchives it

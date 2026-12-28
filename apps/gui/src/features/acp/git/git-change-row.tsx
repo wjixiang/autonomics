@@ -20,7 +20,7 @@ import { gitStatusColor, gitStatusLabel, splitGitPath } from "./git-status";
 
 /** Which group a file is listed in, and so which two of its versions the
  * row's diff compares and which action moves it out of the group. */
-export type GitChangeSide = "merge" | "staged" | "unstaged" | "untracked";
+export type GitChangeSide = "merge" | "staged" | "unstaged";
 
 /** The status a row shows: the one that belongs to its group. */
 export function sideStatus(entry: AcpGitChangedFile, side: GitChangeSide): string {
@@ -129,7 +129,7 @@ export function AcpGitChangeRow(props: {
               <MoveIcon className="size-3" />
             </button>
           ) : null}
-          {side === "unstaged" || side === "untracked" ? (
+          {side === "unstaged" ? (
             <button
               type="button"
               aria-label={t("workspace.git.discard")}
@@ -160,7 +160,7 @@ export function AcpGitChangeRow(props: {
             {moveLabel}
           </ContextMenuItem>
         ) : null}
-        {side === "unstaged" || side === "untracked" ? (
+        {side === "unstaged" ? (
           <ContextMenuItem
             variant="destructive"
             disabled={props.disabled}
@@ -170,7 +170,7 @@ export function AcpGitChangeRow(props: {
             {t("workspace.git.discard")}
           </ContextMenuItem>
         ) : null}
-        {side === "unstaged" || side === "untracked" ? (
+        {side === "unstaged" ? (
           <ContextMenuItem onClick={() => props.onIgnore(entry)}>
             {t("workspace.git.ignore")}
           </ContextMenuItem>

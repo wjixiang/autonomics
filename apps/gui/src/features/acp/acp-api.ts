@@ -1,3 +1,4 @@
+import type { PromptFileMention } from "@/types";
 import { gatewayRequest } from "@/gateway";
 import type {
   AcpPromptAttachment,
@@ -316,8 +317,12 @@ export function sendAcpPrompt(
   text: string,
   attachments: AcpPromptAttachment[] = [],
   scheduledAt?: number,
+  fileMentions?: PromptFileMention[],
 ): Promise<AcpPromptReceipt> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, { text, attachments, scheduled_at: scheduledAt });
+  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, {
+    text, attachments, scheduled_at: scheduledAt,
+    file_mentions: fileMentions?.length ? fileMentions : undefined,
+  });
 }
 
 export function updateAcpQueuedPromptApi(

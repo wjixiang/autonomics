@@ -38,6 +38,22 @@ const gatewayToken = devGatewayToken();
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), wikiDemoRuntime(import.meta.dirname), {
+    // office-engine 0.23.1 treats formatting a selection as deleting and
+    // re-inserting its text. Leave these operations to word-revisions.ts.
+    name: "word-format-revisions",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.includes("/@p10node/office-engine/dist/") || !code.includes("// src/react/docx/DocxEditor.ts")) return;
+      // Only skip the text tracker if the text itself is unchanged. Enter
+      // over selected text must still record the deleted selection.
+      const call = /if \(this\.tracking && [^\n]+\) \{\s*let \w+ = \w+\((\w+), (\w+),/;
+      if (!call.test(code)) this.error("Check Word revision support after upgrading office-engine");
+      return code.replace(call, (match, before, after) => {
+        const text = (paras: string) => `${paras}.map(p => p.runs.map(r => r.t === "text" ? r.text : "").join("")).join("")`;
+        return match.replace("this.tracking &&", `this.tracking && ${text(before)} !== ${text(after)} &&`);
+      });
+    },
+  }, {
     name: "local-pdf-ocr",
     apply: "build",
     buildStart() {
@@ -73,7 +89,7 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
-  optimizeDeps: { include: ["sucrase"] },
+  optimizeDeps: { include: ["sucrase"], exclude: ["@p10node/office-engine"] },
   clearScreen: false,
   server: {
     allowedHosts: true,

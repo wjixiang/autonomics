@@ -3,9 +3,11 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { invertedEffects, isolateHistory } from "@codemirror/commands";
 import { useEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { X } from "lucide-react";
+import type { PromptFileMention } from "@/types";
+import { chipClassName, FileMentionLabel } from "./file-mention";
 import { ContextPreview, ContextResourceIcon, contextKindLabel, resourceKey, type ContextResource } from "@/features/context";
 
 export type Chip = {
@@ -15,18 +17,25 @@ export type Chip = {
   preview: (resource: ContextResource) => void;
 };
 
-function Attachment({ chip, remove }: { chip: Chip; remove: () => void }) {
+export type WorkspaceMentionEntry = Omit<PromptFileMention, "from">;
+export type FileMention = WorkspaceMentionEntry & { token: string };
+type PositionedMention = FileMention & { from: number };
+
+function Attachment({ chip, remove }: { chip: Chip | PositionedMention; remove: () => void }) {
   const { t } = useTranslation("context");
-  const { resource, token, preview } = chip;
-  const { title } = resource;
+  const title = "resource" in chip ? chip.resource.title : chip.path;
   return (
-    <span className="mx-0.5 inline-flex max-w-full max-md:my-0.5 items-center rounded-md border border-border bg-secondary align-middle text-xs text-muted-foreground">
-      <button type="button" className="flex min-w-0 items-center gap-1 px-1.5 max-md:min-h-7 max-md:px-2 max-md:text-[13px] hover:text-foreground"
-        title={t("draftAttachments.previewTitle", { title })} onClick={() => preview(resource)}>
-        <ContextResourceIcon resource={resource} />
-        <span className="max-w-48 truncate">{token.slice(1, -1)}</span>
-      </button>
-      {resource.kind !== "image" && (
+    <span className={chipClassName}>
+      {"resource" in chip ? (
+        <button type="button" className="flex min-w-0 items-center gap-1 px-1.5 max-md:min-h-7 max-md:px-2 max-md:text-[13px] hover:text-foreground"
+          title={t("draftAttachments.previewTitle", { title })} onClick={() => chip.preview(chip.resource)}>
+          <ContextResourceIcon resource={chip.resource} />
+          <span className="max-w-48 truncate">{chip.token.slice(1, -1)}</span>
+        </button>
+      ) : (
+        <FileMentionLabel path={chip.path} is_dir={chip.is_dir} />
+      )}
+      {(!("resource" in chip) || chip.resource.kind !== "image") && (
         <button type="button" className="grid size-8 md:size-4 shrink-0 place-items-center hover:text-foreground"
           aria-label={t("draftAttachments.removeAttachment", { title })} onClick={remove}>
           <X className="size-3" />
@@ -38,14 +47,19 @@ function Attachment({ chip, remove }: { chip: Chip; remove: () => void }) {
 
 class AttachmentWidget extends WidgetType {
   private root?: Root;
-  constructor(readonly chip: Chip) { super(); }
-  eq(other: AttachmentWidget) { return this.chip.resource === other.chip.resource && this.chip.token === other.chip.token; }
+  constructor(readonly chip: Chip | PositionedMention) { super(); }
+  eq(other: AttachmentWidget) { return this.chip === other.chip; }
   toDOM(view: EditorView) {
     const host = document.createElement("span");
-    host.dataset.composerAttachment = this.chip.resource.kind;
+    const { chip } = this;
+    if ("resource" in chip) host.dataset.composerAttachment = chip.resource.kind;
+    else host.dataset.composerFile = chip.path;
     host.onmousedown = event => event.preventDefault();
     this.root = createRoot(host);
-    this.root.render(<Attachment chip={this.chip} remove={() => removeAttachment(view, this.chip.resource)} />);
+    this.root.render(<Attachment chip={chip} remove={() => {
+      if ("resource" in chip) removeAttachment(view, chip.resource);
+      else if (view.state.field(fileMentions).includes(chip)) removeToken(view, chip);
+    }} />);
     return host;
   }
   destroy() {
@@ -54,30 +68,48 @@ class AttachmentWidget extends WidgetType {
   }
 }
 
-// Keep readable references in the prompt. Only references backed by an
-// explicit attachment become widgets, including when undo restores one.
+function mapTokens<T extends Chip | PositionedMention>(chips: T[], tr: Transaction): T[] {
+  if (!tr.docChanged || !chips.length) return chips;
+  // Map the actual range, so a typed copy of the label stays plain text.
+  const mapped = chips.flatMap(chip => {
+    let from = tr.changes.mapPos(chip.from, 1);
+    if (tr.newDoc.sliceString(from, from + chip.token.length) !== chip.token) {
+      if (!("resource" in chip) || !tr.isUserEvent("move")) return [];
+      from = tr.newDoc.toString().indexOf(chip.token);
+      if (from < 0) return [];
+    }
+    return [from === chip.from ? chip : { ...chip, from }];
+  });
+  return mapped.length === chips.length && mapped.every((chip, i) => chip === chips[i]) ? chips : mapped;
+}
+
+// @ references are plain paths in the prompt, never context uploads. Track
+// only ranges inserted by the picker so ordinary inline code stays editable.
+export const addFileMention = StateEffect.define<PositionedMention>();
+const restoreFileMentions = StateEffect.define<PositionedMention[]>();
+export const fileMentions = StateField.define<PositionedMention[]>({
+  create: () => [],
+  update(previous, tr) {
+    let next = mapTokens(previous, tr);
+    for (const effect of tr.effects) {
+      if (effect.is(addFileMention)) next = [...next, effect.value];
+      if (effect.is(restoreFileMentions)) next = effect.value;
+    }
+    return next;
+  },
+});
+
 const setChips = StateEffect.define<Chip[]>();
 export const attachmentField = StateField.define<Chip[]>({
   create: () => [],
   update(chips, tr) {
     for (const effect of tr.effects) if (effect.is(setChips)) return effect.value;
-    if (!tr.docChanged || !chips.length) return chips;
-    // Map the actual range, so a typed copy of the label stays plain text.
-    const mapped = chips.flatMap(chip => {
-      let from = tr.changes.mapPos(chip.from, 1);
-      if (tr.newDoc.sliceString(from, from + chip.token.length) !== chip.token) {
-        if (!tr.isUserEvent("move")) return [];
-        from = tr.newDoc.toString().indexOf(chip.token);
-        if (from < 0) return [];
-      }
-      return [from === chip.from ? chip : { ...chip, from }];
-    });
-    return mapped.length === chips.length && mapped.every((chip, i) => chip === chips[i]) ? chips : mapped;
+    return mapTokens(chips, tr);
   },
 });
 
 function buildDecorations(state: EditorState) {
-  return Decoration.set(state.field(attachmentField).map(chip => {
+  return Decoration.set([...state.field(attachmentField), ...state.field(fileMentions)].map(chip => {
     return Decoration.replace({ widget: new AttachmentWidget(chip) }).range(chip.from, chip.from + chip.token.length);
   }), true);
 }
@@ -85,15 +117,19 @@ function buildDecorations(state: EditorState) {
 const decorations = StateField.define({
   create: buildDecorations,
   update(value, tr) {
-    return tr.docChanged || tr.startState.field(attachmentField) !== tr.state.field(attachmentField)
-      ? buildDecorations(tr.state) : value;
+    if (tr.docChanged || tr.startState.field(attachmentField) !== tr.state.field(attachmentField)
+      || tr.startState.field(fileMentions) !== tr.state.field(fileMentions)) return buildDecorations(tr.state);
+    return value;
   },
   provide: field => EditorView.decorations.from(field),
 });
 
 export const attachmentExtensions = [
   attachmentField,
+  fileMentions,
   decorations,
+  invertedEffects.of(tr => tr.startState.field(fileMentions) === tr.state.field(fileMentions)
+    ? [] : [restoreFileMentions.of(tr.startState.field(fileMentions))]),
   EditorView.atomicRanges.of(view => view.state.field(decorations)),
   invertedEffects.of(tr => tr.startState.field(attachmentField) === tr.state.field(attachmentField)
     ? [] : [setChips.of(tr.startState.field(attachmentField))]),
@@ -101,7 +137,10 @@ export const attachmentExtensions = [
 
 export function removeAttachment(view: EditorView, resource: ContextResource) {
   const chip = view.state.field(attachmentField).find(item => resourceKey(item.resource) === resourceKey(resource));
-  if (!chip) return;
+  if (chip) removeToken(view, chip);
+}
+
+function removeToken(view: EditorView, chip: Chip | PositionedMention) {
   const { from } = chip;
   view.dispatch({ changes: { from, to: from + chip.token.length }, annotations: isolateHistory.of("full") });
   view.focus();

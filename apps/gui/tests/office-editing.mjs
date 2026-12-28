@@ -11,7 +11,7 @@ const slide = "ppt/slides/slide1.xml";
 const media = "word/media/image.png";
 const fixtures = {
   docx: zipSync({
-    [word]: strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello </w:t></w:r><w:r><w:t>Word</w:t></w:r></w:p></w:body></w:document>'),
+    [word]: strToU8('<w:document xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello </w:t></w:r><w:r><w:t>Word</w:t></w:r></w:p></w:body></w:document>'),
     [media]: new Uint8Array([0, 1, 255]),
   }),
   pptx: zipSync({
@@ -41,6 +41,7 @@ try {
     args: ["--no-sandbox"],
   });
   const page = await browser.newPage();
+  page.on("pageerror", console.error);
   page.setDefaultTimeout(12000);
   await page.route(origin + "/", route => route.fulfill({ contentType: "text/html", body: '<body style="height:100vh;display:flex;margin:0"></body>' }));
   await page.goto(origin);
@@ -122,6 +123,153 @@ try {
       if (extension === "docx") assert.deepEqual(parts[media], unzipSync(fixtures.docx)[media]);
     }
   }
+  // The engine normally puts review tools in overflow at this width.
+  await page.setViewportSize({ width: 620, height: 760 });
+  await open("docx", true);
+  const track = page.getByRole("button", { name: "Track changes", exact: true });
+  const review = page.getByRole("button", { name: "Review", exact: true });
+  const editor = page.locator("[contenteditable=true]");
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await track.click();
+  await page.waitForFunction(() => document.querySelector(".office-revisions button")?.ariaPressed === "true");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.insertText("新");
+  await page.keyboard.press("Control+Shift+e");
+  await page.waitForFunction(() => document.querySelector(".office-revisions button")?.ariaPressed === "false");
+  async function saveWord() {
+    await page.waitForFunction(() => window.office.state.dirty);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForFunction(() => window.office.state.saved && !window.office.state.dirty);
+    return new Uint8Array(await page.evaluate(() => window.office.state.saved));
+  }
+  const original = fixtures.docx;
+  const revised = await saveWord();
+  const markup = strFromU8(unzipSync(revised)[word]);
+  assert.match(markup, /<w:del .*?<w:delText[^>]*>d<\/w:delText>/s);
+  assert.match(markup, /<w:ins .*?<w:t[^>]*>新<\/w:t>/s);
+  fixtures.docx = revised;
+  for (const action of ["Reject", "Accept"]) {
+    if (action === "Accept") await page.setViewportSize({ width: 1920, height: 900 });
+    await open("docx", false);
+    await editor.waitFor({ state: "detached" });
+    assert.equal(await track.count(), 0);
+    await open("docx", true);
+    await editor.waitFor();
+    await review.click();
+    await page.getByText(action + " all changes", { exact: true }).click();
+    const parts = unzipSync(await saveWord());
+    const xml = strFromU8(parts[word]);
+    assert.doesNotMatch(xml, /<w:(ins|del)\b/);
+    assert.equal(xml.replace(/<[^>]+>/g, "").trim(), action === "Reject" ? "Hello Word" : "Hello Wor新");
+    assert.deepEqual(parts[media], unzipSync(revised)[media]);
+  }
+  const details = page.getByRole("button", { name: "Formatting, images and paragraphs" });
+  const dialog = page.getByRole("dialog");
+  async function reopen(data) {
+    fixtures.docx = data;
+    await open("docx", false);
+    await editor.waitFor({ state: "detached" });
+    await open("docx", true);
+    await editor.waitFor();
+  }
+  async function reviewMore(data, action, label) {
+    await reopen(data);
+    await details.click();
+    await dialog.getByText(label).waitFor();
+    await dialog.getByText(action, { exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await editor.waitFor();
+    return saveWord();
+  }
+  const documentXml = data => strFromU8(unzipSync(data)[word]);
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await reopen(original);
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await track.click();
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.getByRole("button", { name: /^Bold/ }).first().click();
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  const formatted = await saveWord();
+  assert.match(documentXml(formatted), /<w:rPrChange /);
+  assert.match(documentXml(formatted), /<w:pPr>.*?<w:rPr>.*?<w:ins /s);
+  const restored = await reviewMore(formatted, "Reject all", /Paragraph split/);
+  assert.doesNotMatch(documentXml(restored), /<w:(b|rPrChange|ins)\b/);
+  assert.equal(documentXml(restored).match(/<w:p\b/g)?.length, 1);
+  const accepted = await reviewMore(formatted, "Accept all", /Text formatting/);
+  assert.match(documentXml(accepted), /<w:b\b/);
+  assert.equal(documentXml(accepted).match(/<w:p\b/g)?.length, 2);
+  await reopen(original);
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await track.click();
+  await page.setViewportSize({ width: 1920, height: 760 });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Insert image", exact: true }).click();
+  await (await chooser).setFiles({
+    name: "test.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+  });
+  const pictured = await saveWord();
+  assert.match(documentXml(pictured), /<w:ins .*?<w:drawing/s);
+  assert.match(documentXml(pictured), /r:embed=/);
+  assert.doesNotMatch(documentXml(pictured), /parsererror/);
+  const withoutImage = await reviewMore(pictured, "Reject all", /Image inserted/);
+  assert.doesNotMatch(documentXml(withoutImage), /<w:drawing/);
+  const withImage = await reviewMore(pictured, "Accept all", /Image inserted/);
+  assert.match(documentXml(withImage), /r:embed=/);
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await reopen(withImage);
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await track.click();
+  await page.keyboard.press("Backspace");
+  const deleted = await saveWord();
+  assert.match(documentXml(deleted), /<w:del .*?<w:drawing/s);
+  const recovered = await reviewMore(deleted, "Reject all", /Image deleted/);
+  assert.match(documentXml(recovered), /r:embed=/);
+  await reopen(accepted);
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await track.click();
+  await page.keyboard.press("Backspace");
+  const joined = await saveWord();
+  assert.match(documentXml(joined), /<w:pPr>.*?<w:rPr>.*?<w:del /s);
+  const separated = await reviewMore(joined, "Reject all", /Paragraphs joined/);
+  assert.equal(documentXml(separated).match(/<w:p\b/g)?.length, 2);
+  // Exercise the DOCX comparison directly for mixed revisions and a change
+  // made after tracking was turned off.
+  const resized = zipSync({ ...unzipSync(withImage), [word]: strToU8(documentXml(withImage)
+    .replace(/cx="10160"/g, 'cx="20320"')
+    .replace("<w:p>", '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>')) });
+  const later = zipSync({ ...unzipSync(resized), [word]: strToU8(documentXml(resized).replace("Hello Word", "Hello Word!")) });
+  const mixed = await page.evaluate(async inputs => {
+    const { WordRevisions } = await import("/src/features/reader/word-revisions.ts");
+    const [start, edit, ordinary] = inputs.map(data => new Uint8Array(data));
+    const state = new WordRevisions(start);
+    state.update(start, true);
+    state.update(edit, false);
+    const result = state.update(ordinary);
+    return Array.from(result);
+  }, [withImage, resized, later].map(data => Array.from(data)));
+  const combined = new Uint8Array(mixed);
+  assert.match(documentXml(combined), /<w:pPrChange /);
+  assert.match(documentXml(combined), /<w:del .*?<w:drawing.*?<w:ins .*?<w:drawing/s);
+  await reopen(combined);
+  await details.click();
+  await dialog.getByText(/Image changed/).locator("../..").getByText("Reject", { exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await editor.waitFor();
+  const partial = await saveWord();
+  assert.match(documentXml(partial), /cx="10160"/);
+  assert.doesNotMatch(documentXml(partial), /cx="20320"/);
+  assert.match(documentXml(partial), /<w:pPrChange /);
+  const reverted = await reviewMore(partial, "Reject all", /Paragraph formatting/);
+  assert.doesNotMatch(documentXml(reverted), /w:jc|w:pPrChange/);
+  assert.match(documentXml(reverted), /Hello Word!/);
   console.log("Office editing passed");
 } finally {
   await browser?.close();

@@ -188,7 +188,7 @@ try {
   await page.keyboard.press("Control+b");
   await page.locator("aside[data-container-sidebar]:visible").getByText("Spatial Transcriptomics", { exact: true }).waitFor();
 
-  // 4. Session tabs start with both sidebars closed. Toggle each independently.
+  // 4. Session tabs only have a settings sidebar.
   await rail.getByRole("button", { name: "External ACP", exact: true }).click();
   const acpHome = page.getByTestId("acp-dashboard");
   await acpHome.getByRole("button", { name: "Unarchived 1" }).waitFor();
@@ -208,7 +208,7 @@ try {
   await page.getByRole("button", { name: "Toggle session settings", exact: true }).click();
   assert.equal(await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').count(), 0);
   await page.keyboard.press("Control+b");
-  await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible [data-acp-sidebar-tab="list"]').waitFor();
+  assert.equal(await page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible').count(), 0);
 
   assert.equal(await rail.getByRole("button", { name: "Toggle bottom panel", exact: true }).count(), 0);
   await page.keyboard.press("Control+j");
@@ -228,7 +228,7 @@ try {
   });
   assert.equal(await page.locator("aside[data-container-sidebar]:visible").count(), 0, "auto-collapsed on push -> drawer crossing");
   const contentWidthBefore = await page.locator('[data-acp-session="s1"]').evaluate((el) => el.getBoundingClientRect().width);
-  await page.keyboard.press("Control+b");
+  await page.getByRole("button", { name: "Toggle session settings", exact: true }).click();
   const drawerAside = page.locator('aside[data-container-sidebar][data-sidebar-mode="drawer"]:visible');
   await drawerAside.waitFor({ state: "visible" });
   const contentWidthAfter = await page.locator('[data-acp-session="s1"]').evaluate((el) => el.getBoundingClientRect().width);
@@ -260,7 +260,9 @@ try {
   });
   await page.locator('[data-acp-session="s1"]').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
-  await page.keyboard.press("Control+b");
+  const appBar = page.locator("[data-mobile-app-bar]");
+  assert.equal(await appBar.getByRole("button", { name: "Toggle side bar", exact: true }).count(), 0);
+  await appBar.getByRole("button", { name: "Toggle session settings" }).click();
   const mobileDrawer = page.locator('aside[data-container-sidebar][data-sidebar-mode="drawer"]:visible');
   await mobileDrawer.waitFor();
   const backdrop = page.getByRole("button", { name: "Collapse side bar" });
@@ -276,6 +278,11 @@ try {
     has: page.getByRole("heading", { name: "Workspaces", exact: true }),
   });
   await moreSheet.waitFor();
+  const mobileProjects = moreSheet.locator("[data-project-sidebar]");
+  for (const name of ["Workspace files", "Git changes"]) {
+    await mobileProjects.getByRole("tab", { name }).click();
+    await mobileProjects.getByText("No workspaces yet").waitFor();
+  }
   assert.equal(await moreSheet.getByRole("button", { name: "Events & notices" }).count(), 0);
 
   assert.deepEqual(errors, []);

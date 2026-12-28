@@ -92,12 +92,13 @@ use crate::types::{
     CreateSessionRequest, DiscoverHarnessesResult, DistillationStatus, DistillationTriggerKind,
     DistilledWikiEntry, ForkSessionRequest, HandoffRequest, HarnessConfig, HarnessHandoff,
     HarnessInput, HarnessPreset, McpAccessMode, PendingPermission, PermissionDecision,
-    PermissionMode, PlanEntry, PresetAvailability, ProbeResult, PromptAttachment, QueuedPrompt,
-    RegistryAgentEntry, RewindCheckpointReason, RewindCheckpointStatus, RewindSessionRequest,
-    RewindSessionResponse, SessionActivitySummary, SessionDetail, SessionEventsFilter,
-    SessionEventsPage, SessionForkKind, SessionForkedFrom, SessionListFilter, SessionModelsState,
-    SessionModesState, SessionStatus, SessionSummary, StoredSessionEvent, ToolCallDigest,
-    TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo, WikiDistillationRecord,
+    PermissionMode, PlanEntry, PresetAvailability, ProbeResult, PromptAttachment,
+    PromptFileMention, PromptRequest, QueuedPrompt, RegistryAgentEntry, RewindCheckpointReason,
+    RewindCheckpointStatus, RewindSessionRequest, RewindSessionResponse, SessionActivitySummary,
+    SessionDetail, SessionEventsFilter, SessionEventsPage, SessionForkKind, SessionForkedFrom,
+    SessionListFilter, SessionModelsState, SessionModesState, SessionStatus, SessionSummary,
+    StoredSessionEvent, ToolCallDigest, TurnOutcome, TurnProgress, UpdateSessionRequest, UsageInfo,
+    WikiDistillationRecord,
 };
 use crate::usage::AccountUsageMonitor;
 use crate::vendor_native::{NativeCliOffer, VendorNativeClient};
@@ -261,10 +262,24 @@ struct QueuedTurn {
     blocks: Vec<Value>,
     /// Attachment names recorded on the queued turn's `user_prompt` event.
     attachment_names: Vec<String>,
+    file_mentions: Vec<PromptFileMention>,
     images: Vec<(i64, String, Vec<u8>)>,
     /// Path references for attachments the harness must open itself; appended
     /// to the wire prompt only.
     note: Option<String>,
+}
+
+impl QueuedTurn {
+    fn event_payload(&self) -> Value {
+        let mut payload = json!({
+            "text": self.text, "attachments": self.attachment_names,
+            "images": self.images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
+        });
+        if !self.file_mentions.is_empty() {
+            payload["file_mentions"] = json!(self.file_mentions);
+        }
+        payload
+    }
 }
 
 /// Request attachments resolved against a live harness's capabilities.
@@ -3158,13 +3173,13 @@ impl AcpManager {
         text: String,
         attachments: Vec<PromptAttachment>,
     ) -> Result<(String, bool)> {
-        self.send_prompt_internal(
+        self.submit_prompt(
             session_id,
-            text,
-            attachments,
-            None,
-            None,
-            PromptDispatch::Queue,
+            PromptRequest {
+                text,
+                attachments,
+                ..Default::default()
+            },
         )
         .await
     }
@@ -3176,21 +3191,36 @@ impl AcpManager {
         attachments: Vec<PromptAttachment>,
         scheduled_at: i64,
     ) -> Result<(String, bool)> {
-        // Keep the timestamp representable by the GUI's Date API.
-        if !(now_ms().saturating_add(1)..=8_640_000_000_000_000).contains(&scheduled_at) {
-            return Err(AcpError::InvalidConfig(
-                "expected a valid future scheduled send time".into(),
-            ));
-        }
-        self.send_prompt_internal(
+        self.submit_prompt(
             session_id,
-            text,
-            attachments,
-            None,
-            None,
-            PromptDispatch::Schedule(scheduled_at),
+            PromptRequest {
+                text,
+                attachments,
+                scheduled_at: Some(scheduled_at),
+                ..Default::default()
+            },
         )
         .await
+    }
+
+    pub async fn submit_prompt(
+        self: &Arc<Self>,
+        session_id: &str,
+        request: PromptRequest,
+    ) -> Result<(String, bool)> {
+        let dispatch = if let Some(at) = request.scheduled_at {
+            // Keep the timestamp representable by the GUI's Date API.
+            if !(now_ms().saturating_add(1)..=8_640_000_000_000_000).contains(&at) {
+                return Err(AcpError::InvalidConfig(
+                    "expected a valid future scheduled send time".into(),
+                ));
+            }
+            PromptDispatch::Schedule(at)
+        } else {
+            PromptDispatch::Queue
+        };
+        self.send_prompt_internal(session_id, request, None, None, dispatch)
+            .await
     }
 
     /// Turn request attachments into ACP content blocks for a live harness.
@@ -3321,8 +3351,10 @@ impl AcpManager {
         let (turn_id, _) = self
             .send_prompt_internal(
                 session_id,
-                text,
-                Vec::new(),
+                PromptRequest {
+                    text,
+                    ..Default::default()
+                },
                 Some(progress_tx),
                 Some(outcome_tx),
                 PromptDispatch::RejectIfBusy(id),
@@ -3574,8 +3606,7 @@ impl AcpManager {
     async fn send_prompt_internal(
         self: &Arc<Self>,
         session_id: &str,
-        text: String,
-        attachments: Vec<PromptAttachment>,
+        request: PromptRequest,
         progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
         outcome_tx: Option<oneshot::Sender<TurnOutcome>>,
         dispatch: PromptDispatch,
@@ -3591,6 +3622,12 @@ impl AcpManager {
             ));
         }
 
+        let PromptRequest {
+            text,
+            attachments,
+            file_mentions,
+            ..
+        } = request;
         let trimmed = text.trim();
         if trimmed.is_empty() && attachments.is_empty() {
             return Err(AcpError::InvalidConfig(
@@ -3682,6 +3719,7 @@ impl AcpManager {
                 .map(|(at, token)| (*at, token.clone().drop_guard())),
             blocks: resolved.blocks,
             attachment_names: resolved.names,
+            file_mentions,
             images: resolved.images,
             note: resolved.note,
         };
@@ -3817,10 +3855,10 @@ impl AcpManager {
         (cancel, started_compaction_id): (CancellationToken, Option<String>),
     ) -> Result<()> {
         let session_id = live.session_id.as_str();
+        let payload = entry.event_payload();
         let QueuedTurn {
             turn_id,
             text,
-            attachment_names,
             images,
             blocks,
             note,
@@ -3857,10 +3895,6 @@ impl AcpManager {
             .update_session_status(session_id, SessionStatus::Running, None)
             .await;
 
-        let payload = json!({
-            "text": text, "attachments": attachment_names,
-            "images": images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>()
-        });
         let prompt_event = match self
             .storage
             .append_event_with_images(session_id, Some(&turn_id), "user_prompt", &payload, &images)
@@ -4285,8 +4319,8 @@ impl AcpManager {
                         &session_id,
                         Some(&next_turn.turn_id),
                         "user_prompt",
-                        &json!({ "text": next_turn.text, "attachments": next_turn.attachment_names, "images": next_turn.images.iter().map(|(index, _, _)| *index).collect::<Vec<_>>() }),
-                &next_turn.images,
+                        &next_turn.event_payload(),
+                        &next_turn.images,
                     )
                     .await
                 {
@@ -4464,7 +4498,10 @@ impl AcpManager {
                     "prompt text must not be empty".into(),
                 ));
             }
-            entry.text = text;
+            if entry.text != text {
+                entry.file_mentions.clear();
+                entry.text = text;
+            }
             st.queued_prompts_snapshot()
         };
         self.emit(AcpGatewayEvent::QueueUpdated {
@@ -10777,6 +10814,32 @@ done
     fn read_capture(dir: &std::path::Path) -> Value {
         let text = std::fs::read_to_string(dir.join("prompt.json")).unwrap();
         serde_json::from_str(&text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn file_mentions_only_decorate_prompt_history() {
+        let (dir, manager, sid) = capturing_manager(capturing_script("true")).await;
+        let text = "Read `docs/a b.md`";
+        let mentions = json!([{"from": 5, "path": "docs/a b.md", "is_dir": false}]);
+        let request =
+            serde_json::from_value(json!({"text": text, "file_mentions": mentions})).unwrap();
+        manager.submit_prompt(&sid, request).await.unwrap();
+        settle(&manager, &sid).await;
+        let events = manager.storage.list_events(&sid).await.unwrap();
+        let event = events
+            .iter()
+            .find(|event| event.kind == "user_prompt")
+            .unwrap();
+        assert_eq!(event.payload["file_mentions"], mentions);
+        assert_eq!(event.payload["text"], text);
+        let capture = read_capture(dir.path());
+        let blocks = capture["params"]["prompt"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["type"], "text");
+        // Harness instructions may precede the original user text.
+        assert!(blocks[0]["text"].as_str().unwrap().ends_with(text));
+        assert!(!capture.to_string().contains("file_mentions"));
+        manager.stop_session(&sid).await.unwrap();
     }
 
     #[tokio::test]

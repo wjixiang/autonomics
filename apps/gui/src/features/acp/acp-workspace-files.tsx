@@ -111,6 +111,7 @@ function WorkspaceSvarView(props: {
 export function AcpWorkspaceFiles(props: {
   fillHeight?: boolean;
   sourceEditorId?: string;
+  onFileOpened?: () => void;
   workspaceId: string;
   dir: string;
   onDirChange: (dir: string) => void;
@@ -190,6 +191,7 @@ export function AcpWorkspaceFiles(props: {
       // The atomic text editor does not replace symlinks.
       writable: entry.writable !== false && !entry.isSymlink,
     }, props.sourceEditorId);
+    props.onFileOpened?.();
   };
   return (
     <div className={props.fillHeight ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"} data-testid="acp-workspace-files">

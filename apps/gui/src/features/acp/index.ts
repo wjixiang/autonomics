@@ -42,6 +42,7 @@ export { AcpQuestionCard } from "./acp-question-card";
 export type { PendingPermission, PermissionDecision } from "./acp-types";
 export { AcpPermissionGate } from "./acp-permission-gate";
 export { LspSettings } from "./lsp-settings";
+export { AcpWorkspaceGit } from "./acp-workspace-git";
 export { AcpWorkspacePanel } from "./acp-workspace-panel";
 export { NewAcpWorktreeDialog } from "./acp-workspace-dialogs";
 export {

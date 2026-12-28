@@ -12,7 +12,7 @@ import {
   combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
 } from "@/features/context";
-import type { ChatItem, QueuedMessage } from "@/types";
+import type { ChatItem, PromptFileMention, QueuedMessage } from "@/types";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { acpExternalApps } from "./acp-workspace-external";
@@ -210,7 +210,6 @@ export function AcpSessionBody({
   contentClassName,
   composerClassName,
   emptyMessage,
-  headerStart = null,
   headerActions = null,
 }: {
   detail: SessionDetail;
@@ -223,8 +222,6 @@ export function AcpSessionBody({
   contentClassName?: string;
   composerClassName?: string;
   emptyMessage?: string;
-  /** Extra controls at the leading end of the status row. */
-  headerStart?: ReactNode;
   /** Extra controls at the trailing end of the status row. */
   headerActions?: ReactNode;
 }) {
@@ -600,7 +597,7 @@ export function AcpSessionBody({
 
   const basket = useContextBasket()?.forScope(`acp:${detail.id}`, detail.title);
 
-  const handleSend = async (textOverride?: string, scheduledAt?: number) => {
+  const handleSend = async (textOverride?: string, scheduledAt?: number, mentions: PromptFileMention[] = []) => {
     if (rewindingRef.current) {
       toast.message(t("rewind.pending"));
       return;
@@ -618,12 +615,15 @@ export function AcpSessionBody({
       reportAcpSessionError(detail.id, t("agent:image.totalTooLarge"));
       return;
     }
-    const body = (parsed?.text ?? sent).trim() + serializeContext(references);
+    const text = parsed?.text ?? sent;
+    const leading = text.length - text.trimStart().length;
+    const fileMentions = mentions.map(item => ({ ...item, from: item.from - leading }));
+    const body = text.trim() + serializeContext(references);
     if (!body && !attachments.length) return;
     assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
-      await submitAcpPrompt(detail.id, body, attachments, scheduledAt);
+      await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions);
       basket?.clearSent(assigned);
     } catch (cause) {
       // A failed POST keeps the request, images included, for retry.
@@ -993,9 +993,9 @@ export function AcpSessionBody({
         ) : null
       }
       onDraftChange={setDraft}
-      onSend={(textOverride) => void handleSend(textOverride)}
+      onSend={(textOverride, mentions) => void handleSend(textOverride, undefined, mentions)}
       onSchedule={harnessStarting || stoppingSessionId === detail.id
-        ? undefined : (scheduledAt) => void handleSend(undefined, scheduledAt)}
+        ? undefined : (scheduledAt, mentions) => void handleSend(undefined, scheduledAt, mentions)}
       onCancel={() =>
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))
       }
@@ -1023,7 +1023,6 @@ export function AcpSessionBody({
       data-context-drop={basket?.scope ?? undefined}
     >
       <div data-session-header={sourceEditorId && !detail.handoff?.context_pending ? "standalone" : undefined} className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
-        {headerStart}
         <AgentStatusIcon status={status} />
         {detail.forked_from && (
           <GitFork
@@ -1209,7 +1208,6 @@ export function AcpSessionBody({
 export function AcpSessionView(props: {
   sessionId: string;
   sourceEditorId?: string;
-  headerStart?: ReactNode;
   headerActions?: ReactNode;
   onTitleChange?: (title: string) => void;
 }) {
@@ -1233,15 +1231,8 @@ export function AcpSessionView(props: {
 
   if (!detail) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        {props.headerStart && (
-          <div className="tab-header flex items-center gap-2 border-b px-1.5 text-xs text-muted-foreground">
-            {props.headerStart}
-          </div>
-        )}
-        <div className="grid min-h-0 flex-1 place-items-center px-6 text-sm text-muted-foreground">
-          {loading ? t("session.loading") : t("session.notFound")}
-        </div>
+      <div className="grid min-h-0 flex-1 place-items-center px-6 text-sm text-muted-foreground">
+        {loading ? t("session.loading") : t("session.notFound")}
       </div>
     );
   }
@@ -1250,7 +1241,6 @@ export function AcpSessionView(props: {
     <AcpSessionBody
       detail={detail}
       sourceEditorId={props.sourceEditorId}
-      headerStart={props.headerStart}
       headerActions={props.headerActions}
     />
   );

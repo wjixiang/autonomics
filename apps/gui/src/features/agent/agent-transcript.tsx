@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import i18next from "@/i18n";
 import { parseContextMessage } from "@/features/context";
+import { MessageFileMentions } from "./file-mention";
 import { AttachedReferences } from "./attached-references";
 import { AgentFileLinks, type AgentFileLink } from "./agent-link-card";
 import { attachCitationHoverCards } from "@/features/wiki/citation-hover-card";
@@ -404,7 +405,8 @@ function ThinkingTrace({
 
 const USER_MESSAGE_PREVIEW_LINES = 8;
 
-function UserMessageText({ text, expanded, onToggle }: {
+function UserMessageText({ text, fileMentions, expanded, onToggle }: {
+  fileMentions?: ChatItem["fileMentions"];
   text: string;
   expanded: boolean;
   onToggle: (expanded: boolean) => void;
@@ -435,7 +437,9 @@ function UserMessageText({ text, expanded, onToggle }: {
         id={textId}
         style={expanded ? undefined : { maxHeight: `${USER_MESSAGE_PREVIEW_LINES}lh`, overflow: "hidden" }}
       >
-        <div ref={textRef}>{text}</div>
+        <div ref={textRef}>
+          {fileMentions?.length ? <MessageFileMentions text={text} mentions={fileMentions} /> : text}
+        </div>
       </div>
       {overflows && (
         <button
@@ -630,6 +634,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
         <div className="max-w-[88%] rounded-2xl rounded-br-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words sm:max-w-[75%]">
           <UserMessageText
             text={attached?.text ?? message.text}
+            fileMentions={message.fileMentions}
             expanded={expanded[message.id] ?? false}
             onToggle={(open) => onToggle(message.id, open)}
           />

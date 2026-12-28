@@ -556,20 +556,13 @@ try {
   const composerInput = sessionRoot.locator('[data-composer-input]');
   await composerInput.waitFor();
 
-  // Open the session's right sidebar files tab and click `report.pdf` so it opens beside the session.
-  const rightSidebar = page.locator('[data-acp-settings-sidebar]');
-  const rightFilesTree = rightSidebar.locator('[data-testid="acp-workspace-files"]').getByTestId('file-manager');
-  const openRightSidebarFile = async (name) => {
-    if (!(await rightFilesTree.isVisible())) {
-      await sessionRoot.getByRole('button', { name: 'Toggle session settings', exact: true }).click();
-    }
-    const row = rightFilesTree.locator(`[data-file-row="${name}"]`);
-    await row.waitFor();
-    await row.click();
-    const scrim = page.getByRole('button', { name: 'Collapse side bar', exact: true });
-    if (await scrim.isVisible()) await scrim.click();
+  // Global files open beside the active session.
+  const globalSidebar = page.locator('[data-project-sidebar]');
+  await globalSidebar.getByRole('tab', { name: 'Workspace files' }).click();
+  const openGlobalFile = async (name) => {
+    await globalSidebar.locator(`[data-file-row="${name}"]`).click();
   };
-  await openRightSidebarFile('report.pdf');
+  await openGlobalFile('report.pdf');
   await pdfRegion.locator('.reader-page-wrapper[data-page="1"] canvas.reader-page-canvas').waitFor();
 
   const assertComposerOwnsFocusAndSelection = async (stage) => {
@@ -621,7 +614,7 @@ try {
   assert.equal(await assertComposerOwnsFocusAndSelection('typing after PDF recovery'), 'Hello world again ');
 
   // 7c. Occluded background PDF tab live reload must not interrupt composer either.
-  await openRightSidebarFile('notes.txt');
+  await openGlobalFile('notes.txt');
   await monacoHost.locator('.view-line').first().waitFor();
   await composerInput.click();
   await page.keyboard.press('End');
@@ -633,7 +626,7 @@ try {
   assert.equal(await assertComposerOwnsFocusAndSelection('typing after background PDF reload'), 'Hello world again bg ');
 
   // 7d. Initial-error PDF (`late.pdf`) recovering via auto-refresh must not auto-focus away from composer.
-  await openRightSidebarFile('late.pdf');
+  await openGlobalFile('late.pdf');
   const latePdfRegion = page.getByRole('region', { name: 'late.pdf', exact: true });
   await latePdfRegion.getByRole('alert').waitFor();
   await composerInput.click();
@@ -647,7 +640,7 @@ try {
   assert.equal(await assertComposerOwnsFocusAndSelection('typing after initial-error PDF recovery'), 'Hello world again bg pdf ');
 
   // 7e. Initial-error Monaco (`late.txt`) recovering via auto-refresh must not auto-focus away from composer.
-  await openRightSidebarFile('late.txt');
+  await openGlobalFile('late.txt');
   const lateTextRegion = page.getByRole('region', { name: 'late.txt', exact: true });
   await lateTextRegion.getByRole('alert').waitFor();
   await composerInput.click();

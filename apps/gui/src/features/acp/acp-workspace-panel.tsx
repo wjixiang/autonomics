@@ -81,12 +81,13 @@ function MountDetails({ mount, includeDescription }: { mount: AcpWorkspace["moun
 export function AcpWorkspacePanel(props: {
   workspace: AcpWorkspace;
   sourceEditorId?: string;
+  onFileOpened?: () => void;
   section?: "settings" | "files";
   /** Fits under a session's own settings: fewer rows, no description. */
   compact?: boolean;
   /** Changes whenever the workspace's files may have changed. */
   reloadKey?: unknown;
-  /** Show the Git changes inline (the right sidebar shows it in its own tab). */
+  /** Show the Git changes inline (the global sidebar has a separate Git tab). */
   includeGit?: boolean;
   layout?: "page";
   onNewSession?: (workspaceId: string) => void;
@@ -996,6 +997,7 @@ export function AcpWorkspacePanel(props: {
           <SettingsCard><div className="p-2"><AcpWorkspaceFiles
             workspaceId={workspace.id}
             sourceEditorId={props.sourceEditorId}
+            onFileOpened={props.onFileOpened}
             dir={dir}
             onDirChange={(next) => {
               setDir(next);
@@ -1071,6 +1073,7 @@ export function AcpWorkspacePanel(props: {
             fillHeight={fillHeight}
             workspaceId={workspace.id}
             sourceEditorId={props.sourceEditorId}
+            onFileOpened={props.onFileOpened}
             dir={dir}
             onDirChange={(next) => {
               setDir(next);

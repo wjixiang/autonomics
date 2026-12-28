@@ -84,6 +84,7 @@
    palettes (reader paper themes, annotation data colors) and pure-black
    elevation shadows. ── */
 :root {
+  --workbench-tab-height: 2.25rem;
   --tab-header-height: 40px;
   --content-max-width: 56rem;
   /* Hover/surface background and color transition duration.

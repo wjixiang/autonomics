@@ -79,9 +79,9 @@ type OpenDiff = {
 const GIT_CHANGE_ROW_HEIGHT = 28;
 
 /** What the diff of a row in a group compares. */
-function diffSideOf(side: GitChangeSide): AcpGitDiffSide {
+function diffSideOf(side: GitChangeSide, entry: AcpGitChangedFile): AcpGitDiffSide {
   if (side === "staged") return "staged";
-  if (side === "unstaged") return "unstaged";
+  if (side === "unstaged" && entry.unstaged_status !== "untracked") return "unstaged";
   return "all";
 }
 
@@ -125,23 +125,21 @@ export function AcpWorkspaceGit(props: {
   const groups = useMemo(() => {
     const conflicted = files.filter((file) => file.status === "conflicted");
     const staged = files.filter((file) => file.staged_status && file.status !== "conflicted");
-    const unstaged = files.filter(
+    const tracked = files.filter(
       (file) =>
         file.unstaged_status &&
         file.unstaged_status !== "untracked" &&
         file.status !== "conflicted",
     );
     const untracked = files.filter((file) => file.unstaged_status === "untracked");
-    return { conflicted, staged, unstaged, untracked };
+    return { conflicted, staged, unstaged: [...tracked, ...untracked] };
   }, [files]);
   const visible = {
     conflicted: groups.conflicted.filter(matches),
     staged: groups.staged.filter(matches),
     unstaged: groups.unstaged.filter(matches),
-    untracked: groups.untracked.filter(matches),
   };
-  const hasChanges =
-    groups.staged.length + groups.unstaged.length + groups.untracked.length > 0;
+  const hasChanges = groups.staged.length + groups.unstaged.length > 0;
 
   const toggleSection = (id: string) => {
     setCollapsedSections((current) => {
@@ -160,20 +158,14 @@ export function AcpWorkspaceGit(props: {
     repo.run(t(`workspace.git.${action}All`), () => changeAcpGitFiles(workspaceId, action, paths));
 
   /** Discarding cannot be taken back, so it is asked about first. */
-  const discard = async (paths: string[], labels: string[]) => {
-    const title =
-      paths.length === 1
-        ? t("workspace.git.discardTitle")
-        : paths.length === 0
-          ? t("workspace.git.discardAllTitle")
-          : t("workspace.git.discardTitle");
-    const description =
-      paths.length === 1
-        ? t("workspace.git.discardOneHint", { path: labels[0] ?? "" })
-        : t("workspace.git.discardAllHint");
+  const discard = async (paths: string[]) => {
+    const single = paths.length === 1;
+    const title = t(single ? "workspace.git.discardTitle" : "workspace.git.discardAllTitle");
+    const description = single
+      ? t("workspace.git.discardOneHint", { path: paths[0] })
+      : t("workspace.git.discardAllHint");
     if (!(await question.ask(title, description, t("workspace.git.discard")))) return;
-    const ok = await move("discard", paths);
-    void ok;
+    await move("discard", paths);
     setOpenDiff(null);
   };
 
@@ -360,7 +352,6 @@ export function AcpWorkspaceGit(props: {
                 : []),
               changeSection("staged", "stagedChanges", "staged", visible.staged),
               changeSection("changes", "changesSection", "unstaged", visible.unstaged),
-              changeSection("untracked", "untrackedSection", "untracked", visible.untracked),
               {
                 id: "graph",
                 collapsed: collapsedSections.has("graph"),
@@ -487,7 +478,6 @@ export function AcpWorkspaceGit(props: {
             merge: groups.conflicted,
             staged: groups.staged,
             changes: groups.unstaged,
-            untracked: groups.untracked,
           } as Record<string, AcpGitChangedFile[]>)[id]!.map((file) => file.path)}
           collapsed={collapsedSections.has(id)}
           onToggle={() => toggleSection(id)}
@@ -496,7 +486,7 @@ export function AcpWorkspaceGit(props: {
           busy={repo.busy !== null}
           onStage={(paths) => move("stage", paths)}
           onUnstage={(paths) => move("unstage", paths)}
-          onDiscard={(paths) => discard(paths, paths)}
+          onDiscard={discard}
           onIgnore={ignore}
           status={status}
         />
@@ -636,11 +626,10 @@ function AcpGitChangeSection(props: {
     useFlushSync: false,
   });
   const keyOf = (entry: AcpGitChangedFile) => `${id}:${entry.path}`;
-  const stageable = side === "unstaged" || side === "untracked";
   const actions =
     side === "merge" ? undefined : (
       <>
-        {stageable ? (
+        {side === "unstaged" ? (
           <>
             <GroupAction
               label={t("workspace.git.discardAll")}
@@ -698,7 +687,7 @@ function AcpGitChangeSection(props: {
                 side={side}
                 selected={selected}
                 disabled={props.busy}
-                onOpen={() => props.onToggleDiff({ key, path: entry.path, side: diffSideOf(side) })}
+                onOpen={() => props.onToggleDiff({ key, path: entry.path, side: diffSideOf(side, entry) })}
                 onMove={(file) =>
                   void (side === "staged"
                     ? props.onUnstage([file.path])

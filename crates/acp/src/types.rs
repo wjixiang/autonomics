@@ -1171,7 +1171,19 @@ pub struct UpdateSessionRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct PromptFileMention {
+    /// UTF-16 offset of the quoted path in the original message.
+    pub from: u32,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PromptRequest {
+    /// Display metadata only. Never sent to the harness or used for file access.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_mentions: Vec<PromptFileMention>,
     /// Text may be empty when `attachments` is non-empty.
     pub text: String,
     /// Binary attachments for the prompt. Images go to the harness as a

@@ -5,7 +5,7 @@
 import i18next from "i18next";
 import { createElement, type ReactNode } from "react";
 import { parseContextMessage, serializeContext, type ContextResource } from "@/features/context";
-import type { ChatImageOrigin, ChatImageRef, ChatItem, ChatToolFileEdit, CompactionView } from "@/types";
+import type { ChatImageOrigin, ChatImageRef, ChatItem, ChatToolFileEdit, CompactionView, PromptFileMention } from "@/types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import type {
   HarnessConfig,
@@ -480,6 +480,11 @@ export function acpHistoryMessages(
           role: "user",
           text: (parsed?.text ?? raw) + serializeContext(resources),
           historyImagePaths,
+          fileMentions: Array.isArray(payload.file_mentions)
+            ? payload.file_mentions.filter((item): item is PromptFileMention =>
+                item && Number.isSafeInteger(item.from) && item.from >= 0 &&
+                typeof item.path === "string" && item.path.length > 0 && typeof item.is_dir === "boolean")
+            : undefined,
         });
         break;
       }

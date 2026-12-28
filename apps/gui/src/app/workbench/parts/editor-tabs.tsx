@@ -110,7 +110,7 @@ export function EditorTabs(props: { groupId: GroupId; group: EditorGroup }) {
       onDragOver={(event) => { if (!editorDrag) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropIndex(props.group.editors.length); }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { stopDragScroll(); setDropIndex(null); } }}
       onDrop={(event) => { if (!editorDrag) return; event.preventDefault(); drop(dropIndex ?? props.group.editors.length); }}
-      className={cn("relative z-10 flex h-9 min-w-0 shrink-0 items-stretch border-b", browser ? "bg-background" : "bg-muted/40")}
+      className={cn("relative z-10 flex h-(--workbench-tab-height) min-w-0 shrink-0 items-stretch border-b", browser ? "bg-background" : "bg-muted/40")}
     >
       <div ref={stripRef} data-editor-tabs-scroll className="editor-tabs-scroll min-w-0 flex-1 overflow-x-auto overflow-y-hidden" onDragOver={(event) => { if (editorDrag) autoScroll(event.clientX); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) stopDragScroll(); }}>
       <div className="flex h-full w-full min-w-full items-stretch">

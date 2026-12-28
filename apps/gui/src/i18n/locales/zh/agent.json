@@ -420,6 +420,8 @@
     "openFile": "打开文件",
     "previous": "上一张",
     "next": "下一张",
+    "expandViewedImages": "展开",
+    "collapseViewedImages": "收起",
     "viewedImagesCount": "查看了 {{count}} 张图片",
     "loadingVisual": "正在加载内联视图…",
     "visualUnavailable": "可视化内容暂不可用",

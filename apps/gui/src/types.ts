@@ -75,7 +75,10 @@ export type ChatImageRef = {
   sourceMessageId?: number;
 };
 
+export type PromptFileMention = { from: number; path: string; is_dir: boolean };
+
 export type ChatItem = {
+  fileMentions?: PromptFileMention[];
   id: number;
   role: "user" | "assistant" | "thinking" | "tool" | "error" | "status" | "system";
   text: string;

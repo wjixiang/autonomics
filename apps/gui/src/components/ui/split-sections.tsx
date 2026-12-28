@@ -182,6 +182,8 @@ export function SplitSections(props: {
   storageKey: string;
   sashLabel: string;
   sashTitle?: string;
+  /** Give fill-height panels equal initial space and scroll when their minimums no longer fit. */
+  minBodyHeight?: number;
   /** In stacked mode (e.g. mobile drawer), sections expand naturally without a fixed split container. */
   stacked?: boolean;
 }) {
@@ -265,16 +267,21 @@ export function SplitSections(props: {
 
   const ids = props.sections.map((section) => section.id);
   const headerHeights = ids.map((id) => measured[`header:${id}`] ?? 0);
-  const preferred = props.sections.map((section) =>
-    section.collapsed ? 0 : (measured[`body:${section.id}`] ?? 0),
-  );
+  const available = containerHeight - headerHeights.reduce((sum, height) => sum + height, 0);
+  const minimum = props.minBodyHeight ?? 0;
+  const expandedCount = props.sections.filter(section => !section.collapsed).length;
+  const preferred = props.sections.map(section => {
+    if (section.collapsed) return 0;
+    if (minimum) return Math.max(minimum, available / expandedCount);
+    return measured[`body:${section.id}`] ?? 0;
+  });
   const hasMeasurement = containerHeight > 0 && headerHeights.some((height) => height > 0);
   const bodyHeights = hasMeasurement
     ? allocateSplitHeights(
-        containerHeight - headerHeights.reduce((sum, height) => sum + height, 0),
+        available,
         preferred,
         drag ? drag.sizes : ids.map((id) => stored[id]),
-      )
+      ).map((size, i) => preferred[i] ? Math.max(minimum, size) : 0)
     : preferred.map(() => 0);
 
   const findNeighbours = (index: number) => {
@@ -302,8 +309,8 @@ export function SplitSections(props: {
       if (!neighbours) return;
       const sizes = drag.sizes.slice();
       const delta = Math.max(
-        -sizes[neighbours.above]!,
-        Math.min(sizes[neighbours.below]!, event.clientY - drag.startY),
+        minimum - sizes[neighbours.above]!,
+        Math.min(sizes[neighbours.below]! - minimum, event.clientY - drag.startY),
       );
       if (delta === 0) return;
       sizes[neighbours.above] = sizes[neighbours.above]! + delta;
@@ -336,7 +343,7 @@ export function SplitSections(props: {
   });
 
   return (
-    <div ref={rootRef} data-split-sections="" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div ref={rootRef} data-split-sections="" className={cn("flex min-h-0 flex-1 flex-col overflow-x-hidden", minimum ? "overflow-y-auto" : "overflow-y-hidden")}>
       {props.sections.map((section, index) => {
         const resizable = index > 0 && findNeighbours(index) !== null;
         const paneHeight = hasMeasurement ? headerHeights[index]! + bodyHeights[index]! : undefined;

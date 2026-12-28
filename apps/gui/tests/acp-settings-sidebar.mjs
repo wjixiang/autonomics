@@ -1,8 +1,7 @@
 // ACP session right-hand settings sidebar Playwright test.
 // Verifies:
 // 1. The session tab docks session settings (the AcpInspector) in a right
-//    sidebar, opened from the session header; the left navigation sidebar loses its
-//    "Session settings" (overview) tab.
+//    sidebar opened from the session header. Session tabs have no left sidebar.
 // 2. Settings edited in the right sidebar reach the gateway (config option,
 //    permission policy, MCP attach).
 // 3. The status-row toggle and the panel's collapse button close/reopen it.
@@ -267,19 +266,28 @@ try {
   const sessionView = page.locator('[data-acp-session="s1"]');
   await sessionView.waitFor();
 
-  // 1. Both session sidebars start closed. Open them from the session header.
+  // 1. Session controls and global workspace tools can be used together.
   const settingsToggle = sessionView.getByRole('button', { name: 'Toggle session settings' });
   assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'false');
-  await sessionView.getByRole('button', { name: 'Toggle side bar', exact: true }).click();
+  assert.equal(await sessionView.getByRole('button', { name: 'Toggle side bar', exact: true }).count(), 0);
   await settingsToggle.click();
   const settingsSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
   await settingsSidebar.waitFor();
   assert.equal(await settingsSidebar.getAttribute('aria-label'), 'Session settings');
   const settingsTab = settingsSidebar.getByRole('tab', { name: 'Session settings' });
-  const filesTab = settingsSidebar.getByRole('tab', { name: 'Workspace files' });
-  const gitTab = settingsSidebar.getByRole('tab', { name: 'Git changes' });
-  assert.equal(await filesTab.getAttribute('aria-selected'), 'true', 'files tab is the default');
-  const filesPanel = settingsSidebar.getByRole('tabpanel', { name: 'Workspace files' });
+  assert.equal(await settingsTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await settingsSidebar.getByRole('tab').count(), 2);
+  await settingsSidebar.getByRole('tab', { name: 'Session skills' }).waitFor();
+  const globalSidebar = page.locator('[data-project-sidebar]');
+  const filesTab = globalSidebar.getByRole('tab', { name: 'Workspace files' });
+  const gitTab = globalSidebar.getByRole('tab', { name: 'Git changes' });
+  const projectsTab = globalSidebar.getByRole('tab', { name: 'Projects' });
+  await filesTab.click();
+  const study = globalSidebar.locator('[role="tabpanel"]:visible [data-sidebar-workspace="ws-1"]');
+  const studyToggle = study.getByRole('button', { name: 'Study workspace', exact: true });
+  assert.equal(await studyToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await globalSidebar.getByRole('combobox').count(), 0);
+  const filesPanel = globalSidebar.getByRole('tabpanel', { name: 'Workspace files' });
   const fileScroll = filesPanel.getByTestId('file-manager-scroll');
   await fileScroll.waitFor();
   const filesBounds = await filesPanel.boundingBox();
@@ -313,11 +321,11 @@ try {
   await workspaceSettings.getByTestId('acp-workspace-target').waitFor();
   await workspaceSettings.getByTestId('acp-workspace-delete').waitFor();
   await filesTab.click();
-  assert.equal(await workspaceSettings.isVisible(), false, 'workspace controls belong to the settings tab');
+  assert.equal(await workspaceSettings.isVisible(), true, 'workspace browsing keeps session settings open');
   assert.equal(await filesTab.getAttribute('aria-selected'), 'true');
-  await settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-panel"]').waitFor();
+  await filesPanel.getByTestId('acp-workspace-panel').waitFor();
   assert.equal(
-    await settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-git"]').count(),
+    await globalSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-git"]').count(),
     0,
     'Git changes moved out of the files tab',
   );
@@ -325,7 +333,7 @@ try {
   // view: header, toolbar, commit box, then the groups and the graph.
   await gitTab.click();
   assert.equal(await gitTab.getAttribute('aria-selected'), 'true');
-  const gitPanel = settingsSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-git"]');
+  const gitPanel = globalSidebar.locator('[role="tabpanel"]:visible [data-testid="acp-workspace-git"]');
   await gitPanel.waitFor();
   const sectionHeight = (id) =>
     gitPanel.locator(`[data-acp-git-section="${id}"]`).evaluate((el) => el.getBoundingClientRect().height);
@@ -342,7 +350,7 @@ try {
     gitPanel.locator(`[data-acp-git-section="${section}"] [data-source-control-path="${path}"]`);
   const stagedRow = row('staged', 'work/analysis.py');
   const changedRow = row('changes', 'work/analysis.py');
-  const untrackedRow = row('untracked', 'notes/new.txt');
+  const untrackedRow = row('changes', 'notes/new.txt');
   await stagedRow.waitFor();
   await changedRow.waitFor();
   await untrackedRow.waitFor();
@@ -350,7 +358,8 @@ try {
   // A file is in both groups when it has staged and unstaged changes.
   assert.equal(await gitPanel.locator('[data-acp-git-section="merge"]').count(), 0);
   await gitPanel.getByRole('button', { name: /^Staged Changes/ }).waitFor();
-  await gitPanel.getByRole('button', { name: /^Untracked/ }).waitFor();
+  await gitPanel.getByRole('button', { name: /^Changes\s*2$/ }).waitFor();
+  assert.equal(await gitPanel.locator('[data-acp-git-section="untracked"]').count(), 0);
   await stagedRow.getByText('M', { exact: true }).waitFor();
   await untrackedRow.getByText('U', { exact: true }).waitFor();
 
@@ -373,6 +382,7 @@ try {
   // The draft survives leaving the tab.
   await gitPanel.getByTestId('acp-git-commit-input').fill('draft');
   await gitTab.press('ArrowLeft');
+  await modified.waitFor();
   await filesTab.press('ArrowRight');
   await gitPanel.getByTestId('acp-git-commit-input').waitFor();
   assert.equal(await gitPanel.getByTestId('acp-git-commit-input').inputValue(), 'draft');
@@ -399,6 +409,18 @@ try {
   await gitPanel.locator('[data-acp-git-section="staged"]').getByRole('button', { name: 'Unstage All Changes' }).click();
   await until(() => gitCalls.some((call) => call.path.endsWith('/changes/unstage')), 'unstaging');
   assert.deepEqual(gitCalls[0].body, { paths: ['work/analysis.py'] });
+  gitCalls.length = 0;
+  const changesSection = gitPanel.locator('[data-acp-git-section="changes"]');
+  await changesSection.locator('> [data-git-measure]').hover();
+  await changesSection.getByRole('button', { name: 'Stage All Changes', exact: true }).click();
+  await until(() => gitCalls.some(call => call.path.endsWith('/changes/stage')), 'staging the merged group');
+  assert.deepEqual(gitCalls[0].body, { paths: ['work/analysis.py', 'notes/new.txt'] });
+  await changesSection.getByRole('button', { name: 'Discard All Changes', exact: true }).click();
+  await confirm.waitFor();
+  assert.match(await confirm.textContent(), /deletes untracked files/);
+  await page.keyboard.press('Escape');
+  await confirm.waitFor({ state: 'hidden' });
+  assert.equal(gitCalls.some(call => call.path.endsWith('/changes/discard')), false);
   // The row's context menu can ignore a file.
   gitCalls.length = 0;
   await untrackedRow.click({ button: 'right' });
@@ -541,24 +563,23 @@ try {
   await gitPanel.getByRole('button', { name: /^Commit graph/ }).click();
   await commits.first().waitFor();
 
-  // The four views always exist and share the whole panel height, like the
+  // The three views always exist and share the whole panel height, like the
   // views of a VS Code sidebar: each keeps its header, and the body left over
   // is split in proportion to the content height.
-  const before = await Promise.all(['staged', 'untracked', 'graph'].map(sectionHeight));
+  const before = await Promise.all(['staged', 'changes', 'graph'].map(sectionHeight));
   const splitHeight = await gitPanel.evaluate((el) => el.querySelector('[data-git-split]').getBoundingClientRect().height);
-  const every = await Promise.all(['staged', 'changes', 'untracked', 'graph'].map(sectionHeight));
-  assert.ok(Math.abs(every.reduce((sum, height) => sum + height, 0) - splitHeight) < 1, `views fill the panel: ${every} vs ${splitHeight}`);
+  assert.ok(Math.abs(before.reduce((sum, height) => sum + height, 0) - splitHeight) < 1, `views fill the panel: ${before} vs ${splitHeight}`);
   assert.ok(before[2] > before[0] && before[0] > (await headerHeightOf('staged')), `taller content gets more: ${before}`);
   // Dragging a sash moves height from one view to the other and remembers it.
-  const sash = gitPanel.locator('[data-git-sash]').nth(2);
+  const sash = gitPanel.locator('[data-git-sash]').nth(1);
   const sashBox = await sash.boundingBox();
   await page.mouse.move(sashBox.x + sashBox.width / 2, sashBox.y);
   await page.mouse.down();
   await page.mouse.move(sashBox.x + sashBox.width / 2, sashBox.y + 60, { steps: 6 });
   await page.mouse.up();
-  const dragged = await Promise.all(['staged', 'untracked', 'graph'].map(sectionHeight));
-  // The third sash sits between the untracked files and the graph.
-  assert.ok(dragged[1] - before[1] > 55, `untracked grew: ${before} -> ${dragged}`);
+  const dragged = await Promise.all(['staged', 'changes', 'graph'].map(sectionHeight));
+  // The second sash sits between changes and the graph.
+  assert.ok(dragged[1] - before[1] > 55, `changes grew: ${before} -> ${dragged}`);
   assert.ok(before[2] - dragged[2] > 55, `graph shrank: ${before} -> ${dragged}`);
   assert.ok(Math.abs(dragged[0] - before[0]) < 1, `staged is untouched: ${before} -> ${dragged}`);
   assert.equal(
@@ -569,21 +590,21 @@ try {
   // Double-clicking a sash drops the remembered split and fits the content again.
   const sashAgain = await sash.boundingBox();
   await page.mouse.dblclick(sashAgain.x + sashAgain.width / 2, sashAgain.y);
-  const reset = await Promise.all(['staged', 'untracked', 'graph'].map(sectionHeight));
+  const reset = await Promise.all(['staged', 'changes', 'graph'].map(sectionHeight));
   assert.ok(Math.abs(reset[0] - before[0]) < 1, `reset to content sizes: ${reset}`);
   assert.equal(
     await page.evaluate(() => localStorage.getItem('autonomics.acp.gitSectionHeights.v2')),
     null,
   );
-  // Icon tabs keep the left sidebar's arrow-key navigation.
+  // Icon tabs support arrow-key navigation.
   await gitTab.press('ArrowLeft');
   assert.equal(await filesTab.getAttribute('aria-selected'), 'true');
   await filesTab.press('ArrowLeft');
+  assert.equal(await projectsTab.getAttribute('aria-selected'), 'true');
   assert.equal(await settingsTab.getAttribute('aria-selected'), 'true');
   await settingsSidebar.getByText('Run differential expression script').waitFor();
   const navSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="left"]:visible');
-  await navSidebar.locator('[data-acp-sidebar-tab="workspaces"]').waitFor();
-  assert.equal(await navSidebar.locator('[data-acp-sidebar-tab="overview"]').count(), 0, 'overview tab moved out of the navigation sidebar');
+  assert.equal(await navSidebar.count(), 0);
 
   // 2. Editing settings in the right sidebar reaches the gateway.
   const waitForCall = async (match) => {
@@ -614,12 +635,9 @@ try {
 
   // 3. The status-row toggle closes/reopens it; the sidebar header has no duplicate collapse button.
   assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'true');
-  // Ctrl+B keeps owning the navigation sidebar only; settings stay docked.
   await page.keyboard.press('Control+b');
-  await navSidebar.waitFor({ state: 'detached' });
+  assert.equal(await navSidebar.count(), 0);
   await settingsSidebar.waitFor({ state: 'visible' });
-  await page.keyboard.press('Control+b');
-  await navSidebar.waitFor({ state: 'visible' });
   await settingsToggle.click();
   await settingsSidebar.waitFor({ state: 'detached' });
   assert.equal(await settingsToggle.getAttribute('aria-pressed'), 'false');
@@ -631,20 +649,21 @@ try {
   bulkGitChanges = true;
   await gitTab.click();
   await gitPanel.getByTestId('acp-git-refresh').click();
-  await row('untracked', 'bulk/file-0000.txt').waitFor();
-  const untrackedSection = gitPanel.locator('[data-acp-git-section="untracked"]');
-  assert.ok(await untrackedSection.getByTestId('source-control-entry').count() < 100);
-  await untrackedSection.locator('[data-git-measure="body:untracked"]').evaluate(body => {
+  await row('changes', 'bulk/file-0000.txt').waitFor();
+  assert.ok(await changesSection.getByTestId('source-control-entry').count() < 100);
+  await changesSection.locator('[data-git-measure="body:changes"]').evaluate(body => {
     const viewport = body.parentElement;
     viewport.scrollTop = viewport.scrollHeight;
   });
-  await row('untracked', 'bulk/file-9499.txt').waitFor({ state: 'attached' });
-  assert.ok(await untrackedSection.getByTestId('source-control-entry').count() < 100);
+  await row('changes', 'bulk/file-9499.txt').waitFor({ state: 'attached' });
+  assert.ok(await changesSection.getByTestId('source-control-entry').count() < 100);
   bulkGitChanges = false;
   await gitPanel.getByTestId('acp-git-refresh').click();
   await untrackedRow.waitFor();
 
-  // 4. Narrow split container: both sidebars auto-collapse into drawer mode;
+  await projectsTab.click();
+
+  // 4. Narrow split container: settings auto-collapse into drawer mode;
   //    the settings drawer overlays without squishing the transcript.
   await page.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
@@ -704,19 +723,24 @@ try {
   await workspacePage.getByTestId('acp-workspace-target').waitFor();
   await workspacePage.getByTestId('acp-workspace-files').waitFor();
 
-  // 6. A session without a workspace still exposes every tab; Files and Git
-  //    show an explicit empty state instead of leaving unresponsive tabs.
+  // 6. Both tools have independent collapsible workspace sections, even without a bound session.
+  await gitTab.click();
+  await studyToggle.click();
+  assert.equal(await studyToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await gitPanel.count(), 0);
+  await filesTab.click();
+  await fileScroll.waitFor();
   await page.evaluate(async () => {
     const store = await import('/src/app/workbench/workbench-store.ts');
     store.openEditor({ kind: 'acp-session', params: { sessionId: 's2' } });
   });
   await page.locator('[data-acp-session="s2"]').waitFor();
-  await page.locator('[data-acp-session="s2"]').getByRole('button', { name: 'Toggle session settings' }).click();
-  const looseSidebar = page.locator('aside[data-container-sidebar][data-sidebar-side="right"]:visible');
-  await looseSidebar.getByRole('tab', { name: 'Workspace files' }).click();
-  await looseSidebar.locator('[role="tabpanel"]:visible').getByText('This session is not bound to a workspace, so there are no files to browse.').waitFor();
-  await looseSidebar.getByRole('tab', { name: 'Git changes' }).click();
-  await looseSidebar.locator('[role="tabpanel"]:visible').getByText('This session is not bound to a workspace, so there are no files to browse.').waitFor();
+  await fileScroll.waitFor();
+  await gitTab.click();
+  assert.equal(await studyToggle.getAttribute('aria-expanded'), 'false');
+  await studyToggle.click();
+  await gitPanel.waitFor();
+  await projectsTab.click();
 
   // 7. A workspace can be removed from the sidebar's context menu, after the
   //    same confirmation the workspace panel's Delete button shows.

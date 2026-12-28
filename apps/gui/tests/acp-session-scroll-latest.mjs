@@ -467,7 +467,7 @@ try {
   await forkTab.hover();
   await forkTab.getByRole('button', { name: /Close/i }).click();
   await page.waitForTimeout(100);
-  await handoffPane.getByRole('button', { name: 'Toggle side bar' }).click();
+  await page.locator('nav').first().getByRole('button', { name: 'External ACP', exact: true }).click();
   await page.locator('[data-testid="acp-workspace-tree"]:visible [data-acp-session-row="s-fork"]').click();
   const reopenedFork = page.locator('[data-acp-session="s-fork"]');
   await reopenedFork.getByText('Marker: REPLY_34_END').waitFor({ state: 'visible' });

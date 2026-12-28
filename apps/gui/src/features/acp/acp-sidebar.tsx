@@ -95,10 +95,9 @@ export function AcpSidebarSessionRow(props: {
 
 export function AcpSidebar(props: {
   headerEnd?: ReactNode;
-  sessionId?: string | null;
   /** The workspace whose settings the tab's main area shows. */
   selectedWorkspaceId?: string | null;
-  /** Asks the tab to show one workspace's settings (non-session scope only). */
+  /** Asks the tab to show one workspace's settings. */
   onSelectWorkspace?: (workspaceId: string) => void;
 }) {
   const { t } = useTranslation("acp");
@@ -128,19 +127,9 @@ export function AcpSidebar(props: {
   const [newWorkspaceId, setNewWorkspaceId] = useState<string | undefined>(undefined);
   const workspaceState = useAcpWorkspaces();
   const { scope } = useAcpScope();
-  const inspectedSessionId =
-    props.sessionId !== undefined
-      ? props.sessionId
-      : editor?.kind === "acp-session"
-        ? String(editor.params.sessionId ?? "") || null
-        : null;
-  // Navigation only: the workspace tree and the session list. A session's
-  // settings live in the right-hand sidebar; a workspace's settings fill the
-  // ACP tab's main area, and in a session tab they open in that tab.
-  const sessionScoped = props.sessionId !== undefined;
   const tabs = SIDEBAR_TABS;
   const selectWorkspace = (workspaceId: string) => {
-    if (sessionScoped || !props.onSelectWorkspace) openAcpWorkspaceTab(workspaceId);
+    if (!props.onSelectWorkspace) openAcpWorkspaceTab(workspaceId);
     else props.onSelectWorkspace(workspaceId);
   };
 
@@ -393,7 +382,7 @@ export function AcpSidebar(props: {
                 setArchivedToggled((current) => ({ ...current, [id]: !current[id] }))
               }
               onInspect={selectWorkspace}
-              inspectedWorkspaceId={inspectedSessionId || sessionScoped ? null : (props.selectedWorkspaceId ?? null)}
+              inspectedWorkspaceId={activeSessionId ? null : (props.selectedWorkspaceId ?? null)}
               renderSession={(session) => (
                 <AcpSidebarSessionRow
                   session={session}

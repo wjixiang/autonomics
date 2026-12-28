@@ -237,8 +237,7 @@ try {
     'prompt was sent after waking',
   );
 
-  // Open the session's left navigation sidebar to confirm s1 returned to active list.
-  await sessionView.getByRole('button', { name: 'Toggle side bar' }).click();
+  await page.locator('nav').first().getByRole('button', { name: 'External ACP', exact: true }).click();
   await tree.locator('[data-acp-session-row="s1"]').waitFor({ state: 'visible' });
   assert.equal(await tree.locator('[data-acp-workspace-archived-toggle="ws-1"]').count(), 0);
 
@@ -256,7 +255,7 @@ try {
   await listPanel.locator('[data-acp-session-row="s2"]').click();
   await page.locator('[data-acp-session="s2"] [data-acp-session-unarchive-btn]').click();
   await page.locator('[data-acp-session="s2"] [data-acp-session-archived-banner]').waitFor({ state: 'hidden' });
-  await page.locator('[data-acp-session="s2"]').getByRole('button', { name: 'Toggle side bar' }).click();
+  await page.locator('nav').first().getByRole('button', { name: 'External ACP', exact: true }).click();
   await page.locator('[data-acp-sidebar-tab="list"]:visible').click();
   await page.locator('#acp-sidebar-list:visible [data-acp-session-row="s2"]').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#acp-sidebar-list:visible [data-acp-list-archived-toggle]').count(), 0);

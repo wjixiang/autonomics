@@ -44,7 +44,9 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { agentStatusTone, leafName, statusLabel } from "./agent";
 import { MobileComposerTools } from "./mobile-composer-tools";
-import { AttachmentPreviews, type Chip } from "./composer-attachments";
+import type { PromptFileMention } from "@/types";
+import { fileMentionToken } from "./file-mention";
+import { AttachmentPreviews, type Chip, type WorkspaceMentionEntry } from "./composer-attachments";
 import { ComposerEditor, type ComposerEditorHandle } from "./composer-editor";
 import { composerIndicatorColor } from "./composer-indicator-color";
 import { ContextUsageRing } from "./context-usage-ring";
@@ -60,8 +62,6 @@ import {
   type ActiveSlashCommandQuery,
   type SlashCommandItem,
 } from "./slash-commands";
-
-type WorkspaceMentionEntry = { path: string; is_dir: boolean };
 
 /** Reasoning-effort ladder; mirrors `ReasoningEffort` in
  *  crates/agentik-types/src/reasoning.rs — every variant must appear.
@@ -142,8 +142,8 @@ export type AgentComposerProps = {
   /** Sets the per-agent reasoning-effort override. */
   onChangeEffort?: (path: string, effort: string) => Promise<void>;
   onDraftChange: (value: string) => void;
-  onSend: (textOverride?: string) => void;
-  onSchedule?: (scheduledAt: number) => void;
+  onSend: (textOverride?: string, mentions?: PromptFileMention[]) => void;
+  onSchedule?: (scheduledAt: number, mentions?: PromptFileMention[]) => void;
   inputLabel?: string;
   placeholder?: string;
   focusInput?: boolean;
@@ -536,17 +536,17 @@ export function AgentComposer(props: AgentComposerProps) {
       void submittedSlash.command.onRun(submittedSlash.args);
       return;
     }
-    props.onSend();
+    props.onSend(undefined, editorRef.current?.getFileMentions());
   };
 
-  const selectWorkspaceFile = (path: string) => {
+  const selectWorkspaceFile = ({ path, is_dir }: WorkspaceMentionEntry) => {
     if (!fileQuery || !editorRef.current) return;
-    const fence = "`".repeat(1 + Math.max(0, ...(path.match(/`+/g) ?? []).map((run) => run.length)));
-    const padded = /^[ `]|[ `]$/.test(path) ? ` ${path} ` : path;
-    const reference = /[\r\n]/.test(path) ? JSON.stringify(path) : `${fence}${padded}${fence}`;
+    const reference = fileMentionToken(path);
     const insert = reference + (/^[ \t]/.test(visibleDraft.slice(fileQuery.end)) ? "" : " ");
     setFileQuery(null);
-    editorRef.current.replaceRange(fileQuery.start, fileQuery.end, insert, fileQuery.start + insert.length);
+    editorRef.current.replaceRange(fileQuery.start, fileQuery.end, insert, fileQuery.start + insert.length, {
+      path, is_dir, token: reference,
+    });
   };
 
   const selectWikiSuggestion = (title: string) => {
@@ -645,7 +645,7 @@ export function AgentComposer(props: AgentComposerProps) {
       if (count > 0 && (event.key === "Enter" || event.key === "Tab") &&
           !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
-        selectWorkspaceFile((fileEntries[fileActiveIndex] ?? fileEntries[0]).path);
+        selectWorkspaceFile(fileEntries[fileActiveIndex] ?? fileEntries[0]);
         return true;
       }
       return false;
@@ -947,7 +947,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 setScheduleError(true);
                 return;
               }
-              props.onSchedule?.(at);
+              props.onSchedule?.(at, editorRef.current?.getFileMentions());
               setScheduleOpen(false);
             }}>
               <label htmlFor={scheduleTimeId}>{t("composer.scheduleLocalTime")}</label>
@@ -1102,7 +1102,7 @@ export function AgentComposer(props: AgentComposerProps) {
                   tabIndex={-1}
                   title={path}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => selectWorkspaceFile(path)}
+                  onClick={() => selectWorkspaceFile({ path, is_dir })}
                   onMouseEnter={() => setFileActiveIndex(index)}
                   className={cn(
                     "flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm outline-none md:min-h-0 md:px-2 md:py-1.5",

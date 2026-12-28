@@ -1,9 +1,11 @@
 import "./project-sidebar.css";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ProjectWorkspaceTools } from "./project-workspace-tools";
 import { ProjectWorkSection } from "@/features/control-plane";
 import { ProjectAcp, ProjectActivity } from "./project-acp";
 import { SidebarResizeHandle } from "@/components/ui/container-sidebar";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Check, Folder, FolderOpen, Layers, Pencil, Plus, Target, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Folder, FolderOpen, FolderTree, GitBranch, Layers, Pencil, Plus, Target, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SplitSectionPane, SplitSections, type SplitSectionItem } from "@/components/ui/split-sections";
 import { cn } from "@/lib/utils";
@@ -45,7 +47,7 @@ function saveCollapsedSections(sections: ReadonlySet<string>) {
 const WIDTH_KEY = "autonomics.workbench.projectSidebarWidth.v1";
 const MIN_WIDTH = 176;
 
-function useProjectSidebarWidth() {
+function useProjectSidebarWidth(tools: boolean) {
   const [viewport, setViewport] = useState(window.innerWidth);
   const [preferred, setPreferred] = useState<number | null>(() => {
     try {
@@ -71,7 +73,7 @@ function useProjectSidebarWidth() {
 
   const maxWidth = Math.min(480, Math.floor(viewport / 2));
   const clampWidth = (next: number) => Math.round(Math.max(MIN_WIDTH, Math.min(maxWidth, next)));
-  const width = clampWidth(preferred ?? Math.min(256, viewport * 0.14));
+  const width = clampWidth(preferred ?? (tools ? 288 : Math.min(256, viewport * 0.14)));
   return { width, maxWidth, clampWidth, saveWidth };
 }
 
@@ -90,7 +92,13 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
     editor, groupId, focused: groupId === groups.active && group.activeId === editor.id,
   })));
   const stacked = Boolean(onSelect);
-  const { width, maxWidth, clampWidth, saveWidth } = useProjectSidebarWidth();
+  const [tab, setTab] = useState<"projects" | "files" | "git">("projects");
+  const { width, maxWidth, clampWidth, saveWidth } = useProjectSidebarWidth(tab !== "projects");
+  const views = [
+    { id: "projects", label: t("projects.title"), icon: Layers },
+    { id: "files", label: t("acp:globalSidebar.files"), icon: FolderTree },
+    { id: "git", label: t("acp:globalSidebar.git"), icon: GitBranch },
+  ] as const;
 
   function toggleSection(id: string) {
     setCollapsedSections(currentSet => {
@@ -288,13 +296,27 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
         !stacked && "relative flex flex-col border-r",
       )}
     >
-      <SplitSections
-        sections={sections}
-        storageKey={SECTION_HEIGHTS_STORAGE_KEY}
-        sashLabel={t("projects.resizeSections")}
-        sashTitle={t("projects.resizeSectionsHint")}
-        stacked={stacked}
-      />
+      <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-h-0 flex-1 gap-0">
+        <TabsList activateOnFocus aria-label={t("acp:globalSidebar.title")}
+          className="w-full shrink-0 gap-1 rounded-none border-b bg-transparent px-2 group-data-horizontal/tabs:h-(--workbench-tab-height)">
+          {views.map(({ id, label, icon: Icon }) => (
+            <TabsTrigger key={id} value={id} aria-label={label} title={label}
+              className="h-full border-0 hover:bg-sidebar-accent data-active:bg-sidebar-accent data-active:text-sidebar-foreground data-active:shadow-none">
+              <Icon aria-hidden />
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="projects" className="flex min-h-0 flex-col">
+          <SplitSections
+            sections={sections}
+            storageKey={SECTION_HEIGHTS_STORAGE_KEY}
+            sashLabel={t("projects.resizeSections")}
+            sashTitle={t("projects.resizeSectionsHint")}
+            stacked={stacked}
+          />
+        </TabsContent>
+        {tab !== "projects" && <ProjectWorkspaceTools key={active} tab={tab} onFileOpened={onSelect} />}
+      </Tabs>
       {!stacked && (
         <SidebarResizeHandle
           side="left"

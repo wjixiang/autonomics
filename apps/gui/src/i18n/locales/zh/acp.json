@@ -180,11 +180,13 @@
     "toggle": "切换会话设置栏",
     "tabs": {
       "settings": "会话设置",
-      "skills": "本次对话的技能",
-      "files": "工作区文件",
-      "git": "Git 改动"
-    },
-    "noWorkspace": "此会话未绑定工作区，没有可浏览的文件。"
+      "skills": "本次对话的技能"
+    }
+  },
+  "globalSidebar": {
+    "title": "工作区导航",
+    "files": "工作区文件",
+    "git": "Git 改动"
   },
   "picker": {
     "inWorkspace": "在 {{name}} 中新建会话",
@@ -1170,7 +1172,6 @@
     "filterPlaceholder": "筛选文件…",
     "clearFilter": "清除并关闭筛选",
     "changesSection": "改动",
-    "untrackedSection": "未跟踪",
     "dirtyCount": "{{count}} 处改动",
     "noChanges": "没有改动。",
     "noChangesHint": "工作区是干净的。",
@@ -1281,7 +1282,7 @@
       "deleteTagTitle": "删除标签 {{name}}？",
       "discard": "放弃改动",
       "discardAll": "放弃所有改动",
-      "discardAllHint": "确定要放弃所有改动吗？此操作无法撤销。",
+      "discardAllHint": "确定要放弃所有未暂存的改动吗？未跟踪的文件也会被删除，此操作无法撤销。",
       "discardAllTitle": "放弃所有改动？",
       "discardOneHint": "确定要放弃 \"{{path}}\" 的改动吗？此操作无法撤销。",
       "discardTitle": "放弃改动？",

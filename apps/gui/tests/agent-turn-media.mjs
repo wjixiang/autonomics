@@ -418,9 +418,22 @@ try {
   await preview.waitFor({ state: 'hidden' });
   if (await tray.isVisible()) await page.keyboard.press('Escape');
 
-  // Viewed-image collapsible toggle is present alongside surfaced tiles.
+  // The borderless toggle spans the card and only expands the viewed images.
   const viewedToggle = strip.getByRole('button', { name: /Viewed 1 image/i });
   await viewedToggle.waitFor({ state: 'visible', timeout: 5000 });
+
+  const viewedCard = viewedToggle.locator('..');
+  assert.equal(await viewedCard.evaluate(el => el.offsetWidth), await strip.evaluate(el => el.clientWidth));
+  assert.equal(await viewedToggle.evaluate(el => el.offsetWidth), await viewedCard.evaluate(el => el.clientWidth));
+  assert.equal(await viewedToggle.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
+  await viewedToggle.click();
+  assert.equal(await viewedToggle.getAttribute('aria-expanded'), 'true');
+  assert.ok(await viewedToggle.getByText('Collapse', { exact: true }).isVisible());
+  assert.equal(await viewedCard.locator('[data-turn-media-tile]').count(), 1);
+  await viewedToggle.click();
+  assert.equal(await viewedToggle.getAttribute('aria-expanded'), 'false');
+  assert.ok(await viewedToggle.getByText('Expand', { exact: true }).isVisible());
+  assert.equal(await tiles.count(), 2);
 
   // 5) Fine-grained image rendering settings in Settings -> Appearance & Display
   await page.locator('nav').first().getByRole('button', { name: 'Settings', exact: true }).click();

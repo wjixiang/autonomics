@@ -439,6 +439,8 @@
     "openFile": "Open file",
     "previous": "Previous",
     "next": "Next",
+    "expandViewedImages": "Expand",
+    "collapseViewedImages": "Collapse",
     "viewedImagesCount_one": "Viewed {{count}} image",
     "viewedImagesCount_other": "Viewed {{count}} images",
     "loadingVisual": "Loading visual…",

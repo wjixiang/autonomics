@@ -198,3 +198,29 @@
 .office-viewer .de-bar > .de-mode-on:has(.lucide-eye) {
   color: inherit;
 }
+
+.office-viewer .office-revisions {
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.office-viewer .office-revisions button[aria-pressed="true"] {
+  background: var(--de-on);
+  color: var(--de-on-ink-strong);
+  border-color: var(--de-accent);
+}
+
+.office-viewer:has(.office-revisions) {
+  container-type: inline-size;
+}
+
+@container (max-width: 680px) {
+  .office-viewer .office-revisions button {
+    padding: 0 6px;
+  }
+
+  .office-viewer .office-revisions button span {
+    display: none;
+  }
+}

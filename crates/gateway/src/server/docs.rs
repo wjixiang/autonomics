@@ -335,6 +335,7 @@ use crate::proto::*;
         acp::RewindCheckpointStatus,
         acp::RewindSessionRequest,
         acp::RewindSessionResponse,
+        acp::PromptFileMention,
         acp::PromptRequest,
         acp::SetConfigOptionRequest,
         acp::SetModeRequest,

@@ -179,7 +179,7 @@ export function AcpInspector(props: {
   workspaceId?: string | null;
   onNewSession?: (workspaceId: string) => void;
   onNewWorktree?: (workspaceId: string) => void;
-  /** The right settings sidebar splits the workspace file browser into its own tab. */
+  /** The global sidebar hosts the workspace file browser. */
   workspacePanelSection?: "settings";
 }) {
   const { t } = useTranslation(["acp", "agent"]);

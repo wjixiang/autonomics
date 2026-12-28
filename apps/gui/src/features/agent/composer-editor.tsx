@@ -12,17 +12,19 @@ import {
   wikiLinkPreviewExtension,
 } from "@/features/wiki";
 import type { ContextResource } from "@/features/context";
-import { attachmentExtensions, attachmentField, removeAttachment, syncAttachments, type Chip } from "./composer-attachments";
+import type { PromptFileMention } from "@/types";
+import { addFileMention, fileMentions, type FileMention, attachmentExtensions, attachmentField, removeAttachment, syncAttachments, type Chip } from "./composer-attachments";
 import { cn } from "@/lib/utils";
 import { slashCommandPreviewExtension, type SlashCommandItem } from "./slash-commands";
 
 const externalSyncAnnotation = Annotation.define<boolean>();
 
 export type ComposerEditorHandle = {
+  getFileMentions: () => PromptFileMention[];
   focus: () => void;
   removeAttachment: (resource: ContextResource) => void;
   insertText: (text: string) => void;
-  replaceRange: (from: number, to: number, insert: string, caret: number) => void;
+  replaceRange: (from: number, to: number, insert: string, caret: number, mention?: FileMention) => void;
   insertSlashTrigger: () => void;
 };
 
@@ -82,6 +84,11 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     };
 
     useImperativeHandle(ref, () => ({
+      getFileMentions() {
+        return (viewRef.current?.state.field(fileMentions) ?? [])
+          .map(({ from, path, is_dir }) => ({ from, path, is_dir }))
+          .sort((a, b) => a.from - b.from);
+      },
       focus() {
         viewRef.current?.focus();
       },
@@ -92,7 +99,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         const view = viewRef.current;
         if (view) view.dispatch(view.state.replaceSelection(text));
       },
-      replaceRange(from, to, insert, caret) {
+      replaceRange(from, to, insert, caret, mention) {
         const view = viewRef.current;
         if (!view) return;
         const clampedFrom = Math.max(0, Math.min(from, view.state.doc.length));
@@ -102,6 +109,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         view.dispatch({
           changes: { from: clampedFrom, to: clampedTo, insert },
           selection: { anchor: clampedCaret },
+          effects: mention ? addFileMention.of({ ...mention, from: clampedFrom }) : undefined,
           scrollIntoView: true,
         });
         view.focus();
