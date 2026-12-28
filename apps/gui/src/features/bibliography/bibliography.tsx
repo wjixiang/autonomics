@@ -121,7 +121,7 @@ type AttachmentEntry = {
   key: string;
   label: string;
   caption: string;
-  kind: "pdf" | "text" | "link" | "notes" | "image" | "table" | "media" | "file";
+  kind: "pdf" | "text" | "link" | "notes" | "image" | "table" | "office" | "media" | "file";
   format?: string | null;
   contentType?: string | null;
   fileFormat?: string | null;
@@ -446,6 +446,7 @@ function AttachmentRow({ article, entry }: { article: BibArticle; entry: Attachm
     : entry.kind === "link" ? Link2
     : entry.kind === "image" ? ImageIcon
     : entry.kind === "table" ? Table2
+    : entry.kind === "office" ? FileText
     : entry.kind === "media" ? ListMusic
     : entry.kind === "file" ? Paperclip
     : NotebookText;
@@ -1159,7 +1160,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
           onPrefer: selected && entry.attachmentKey ? () => void changeAttachment(selected, entry, false) : undefined,
           mutating: busy === "attachment",
           downloading: selected ? downloadingAttachments.has(JSON.stringify([selected.id, entry.key])) : false }
-      : entry.attachmentKey && (entry.kind === "image" || entry.kind === "table" || entry.kind === "media" || entry.kind === "file")
+      : entry.attachmentKey && (entry.kind === "image" || entry.kind === "table" || entry.kind === "office" || entry.kind === "media" || entry.kind === "file")
       // Opaque files cannot be the full text, so there is no "set preferred" action.
       ? { ...entry, onClick: () => selected && openAttachmentFor(selected, entry),
           onDownload: selected ? () => void downloadAttachment(selected, entry) : undefined,

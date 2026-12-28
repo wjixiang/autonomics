@@ -13,6 +13,7 @@ export type AttachmentKind =
   | "text"
   | "image"
   | "table"
+  | "office"
   | "media"
   | "file";
 
@@ -33,7 +34,7 @@ const SPREADSHEET_EXTENSIONS = new Set(["xlsx", "xlsm", "xls"]);
 /** Binary formats that must never be shown as text. */
 const OPAQUE_EXTENSIONS = new Set([
   "ods", "parquet", "feather", "arrow", "db", "sqlite",
-  "doc", "docx", "odt", "rtf", "ppt", "pptx", "odp", "pages", "key", "numbers",
+  "odt", "rtf", "odp", "pages", "key", "numbers",
   "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar", "zst",
   "exe", "dll", "so", "bin", "dat", "dmg", "iso", "jar", "wasm", "class", "o",
   "bam", "sam", "cram", "bcf", "h5", "hdf5", "nc", "mat", "npy", "npz", "pkl", "rds", "rdata", "sav", "dta",
@@ -73,6 +74,12 @@ export function classifyAttachment(input: {
   if (TABLE_EXTENSIONS.has(extension) || contentType === "text/csv" || contentType === "text/tab-separated-values") {
     return { kind: "table", extension, viewable: true };
   }
+  const officeType = contentType.toLowerCase().replace("application/vnd.openxmlformats-officedocument.", "");
+  const officeExtension = officeType === "wordprocessingml.document" ? "docx"
+    : officeType === "presentationml.presentation" ? "pptx"
+    : officeType === "spreadsheetml.sheet" ? "xlsx" : "";
+  const office = /^(docx?|pptx?|xlsx)$/.test(extension) ? extension : officeExtension;
+  if (office) return { kind: office === "xlsx" ? "table" : "office", extension: office, viewable: true };
   if (SPREADSHEET_EXTENSIONS.has(extension) || contentType === "application/vnd.ms-excel") {
     return { kind: "table", extension: extension || "xls", viewable: true };
   }

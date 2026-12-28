@@ -20,7 +20,7 @@ const MAX_LIMIT: usize = 200;
     name = "wiki_list",
     description = "Browse wiki entries WITHOUT a text query: newest first, filterable by \
                    tags (AND) and/or an mtime window, with offset/limit paging. Returns \
-                   metadata only (no content) — use wiki_get for bodies, wiki_search for \
+                   metadata only (no content) — use wiki_get with the returned exact title for bodies (UUID fallback only), wiki_search for \
                    relevance-ranked text search."
 )]
 pub struct WikiListInput {

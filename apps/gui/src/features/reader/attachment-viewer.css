@@ -162,3 +162,39 @@
     padding: 10px 14px;
   }
 }
+
+/* Office renders each label as a text node. Keep it as the accessible name. */
+.office-viewer .de-bar > button.de-mode {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  justify-content: center;
+  gap: 0;
+  font-size: 0;
+}
+
+.office-viewer .de-bar > button.de-mode:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--de-hover);
+}
+
+.office-viewer .de-bar > button.de-mode .de-cm-n {
+  display: none;
+}
+
+.office-viewer .de-bar > .office-disabled-save {
+  order: 1;
+}
+
+/* The engine marks edit mode active. The eye indicates viewing mode. */
+.office-viewer .de-bar > .de-save-dirty,
+.office-viewer .de-bar > .de-mode:has(.lucide-eye) {
+  color: var(--de-accent);
+}
+
+.office-viewer .de-bar > .de-mode-on:has(.lucide-eye) {
+  color: inherit;
+}

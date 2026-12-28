@@ -223,6 +223,16 @@ try {
         fileEntry('late.txt', 256),
       ] });
     }
+    if (path === '/acp/workspaces/ws-1/file/binary' && method === 'PUT') {
+      assert.equal(url.searchParams.get('path'), 'workbook.xlsx');
+      const size = Number(url.searchParams.get('original_size'));
+      const body = req.postDataBuffer();
+      if (!body.subarray(0, size).equals(xlsxBytes)) {
+        return route.fulfill({ status: 412, json: { error: 'file_changed' } });
+      }
+      xlsxBytes = body.subarray(size);
+      return route.fulfill({ status: 204 });
+    }
     if (path === '/acp/workspaces/ws-1/file' && method === 'GET') {
       const filename = url.searchParams.get('path');
       if (filename === 'notes.txt') {
@@ -275,7 +285,7 @@ try {
   // 1. PDF viewer: scroll, zoom, active sidebar pane survive live reload and transient corrupt PDF recovery.
   await filesTree.locator('[data-file-row="report.pdf"]').click();
   const pdfRegion = page.getByRole('region', { name: 'report.pdf', exact: true });
-  await pdfRegion.locator('.reader-page-wrapper[data-page="1"] canvas').waitFor();
+  await pdfRegion.locator('.reader-page-wrapper[data-page="1"] canvas.reader-page-canvas').waitFor();
   await pdfRegion.locator('[data-output="page-count"]').filter({ hasText: '/ 5' }).waitFor();
   await pdfRegion.locator('[data-action="zoom-in"]').click();
   await pdfRegion.locator('[data-action="zoom-in"]').click();
@@ -374,6 +384,32 @@ try {
   const xlsxAfterReload = await xlsxScroll.evaluate((el) => ({ top: el.scrollTop, left: el.scrollLeft }));
   assert.ok(Math.abs(xlsxAfterReload.top - xlsxTarget.top) <= 2, `XLSX scrollTop restored: ${xlsxAfterReload.top} vs ${xlsxTarget.top}`);
   assert.ok(Math.abs(xlsxAfterReload.left - xlsxTarget.left) <= 2, `XLSX scrollLeft restored: ${xlsxAfterReload.left} vs ${xlsxTarget.left}`);
+
+  // Editing starts on the current worksheet. External changes must preserve the draft.
+  await xlsxView.getByRole('button', { name: 'Edit spreadsheet' }).click();
+  await xlsxView.getByText('XLSX_V2_S2_R1_C1', { exact: true }).click();
+  const cellEditor = xlsxView.getByRole('textbox', { name: 'Cell content' });
+  assert.equal(await cellEditor.inputValue(), 'XLSX_V2_S2_R1_C1');
+  await cellEditor.fill('Saved cell');
+  await cellEditor.press('Enter');
+  await xlsxView.getByRole('button', { name: 'Save', exact: true }).click();
+  const preview = xlsxView.getByRole('button', { name: 'Back to preview' });
+  assert.equal(await xlsxView.locator('header.tab-header').count(), 0);
+  await xlsxView.getByTestId('office-viewer').getByRole('button', { name: 'Back to preview' }).waitFor();
+  await preview.click();
+  assert.equal(XLSX.read(xlsxBytes).Sheets.Measurements.A2.v, 'Saved cell');
+  await measurementsTab.waitFor();
+  assert.equal(await measurementsTab.getAttribute('aria-selected'), 'true');
+  await xlsxView.getByRole('button', { name: 'Edit spreadsheet' }).click();
+  await xlsxView.getByText('Saved cell', { exact: true }).click();
+  await cellEditor.fill('My draft');
+  xlsxBytes = makeWorkbook('XLSX_V3');
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['workbook.xlsx']));
+  await cellEditor.press('Enter');
+  await xlsxView.getByRole('button', { name: 'Save', exact: true }).click();
+  await xlsxView.getByRole('alert').waitFor();
+  await xlsxView.getByText('My draft', { exact: true }).waitFor();
+  assert.equal(XLSX.read(xlsxBytes).Sheets.Measurements.A2.v, 'XLSX_V3_S2_R1_C1');
 
   // 4. Image viewer: zoom and scroll position survive live reload and transient decode error recovery.
   await workspaceTab.click();
@@ -534,7 +570,7 @@ try {
     if (await scrim.isVisible()) await scrim.click();
   };
   await openRightSidebarFile('report.pdf');
-  await pdfRegion.locator('.reader-page-wrapper[data-page="1"] canvas').waitFor();
+  await pdfRegion.locator('.reader-page-wrapper[data-page="1"] canvas.reader-page-canvas').waitFor();
 
   const assertComposerOwnsFocusAndSelection = async (stage) => {
     const state = await composerInput.evaluate((el) => {

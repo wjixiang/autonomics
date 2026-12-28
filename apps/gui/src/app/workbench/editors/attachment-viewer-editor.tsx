@@ -18,6 +18,7 @@ export type AttachmentViewerParams = AttachmentViewerSpec;
 const KIND_ICONS: Record<string, LucideIcon> = {
   image: ImageIcon,
   table: Table2,
+  office: FileText,
   media: ListMusic,
   text: FileText,
   file: FileIcon,

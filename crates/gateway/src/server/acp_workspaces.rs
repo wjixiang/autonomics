@@ -31,6 +31,7 @@ use super::state::GatewayState;
 /// The cap on one uploaded file. The workspace enforces it too; this only
 /// lets the body past axum's default limit so the caller gets the typed error.
 const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024;
+const MAX_BINARY_EDIT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 // Workspace stores are instantiated per request. Serialize conditional edits
 // across requests, including when two workspaces point at the same root.
@@ -69,6 +70,11 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(get_file)
                 .put(save_text_file)
                 .layer(DefaultBodyLimit::max(12 * MAX_TEXT_BYTES + 1024)),
+        )
+        .route(
+            "/acp/workspaces/{id}/file/binary",
+            axum::routing::put(save_binary_file)
+                .layer(DefaultBodyLimit::max(2 * MAX_BINARY_EDIT_BYTES)),
         )
         .route("/acp/workspace-file-events", get(watch_files))
         .route(
@@ -850,17 +856,74 @@ pub(crate) async fn save_text_file(
             "A text file cannot contain null bytes".to_owned(),
         ));
     }
+    save_if_unchanged(
+        state,
+        id,
+        path,
+        edit.original.as_bytes(),
+        edit.text.into_bytes(),
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BinaryEditQuery {
+    path: String,
+    original_size: usize,
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/acp/workspaces/{id}/file/binary",
+    tag = "acp",
+    params(
+        ("id" = String, Path),
+        ("path" = String, Query),
+        ("original_size" = usize, Query, description = "Length of the original in bytes"),
+    ),
+    request_body(content = Vec<u8>, description = "Original bytes followed by replacement bytes"),
+    responses(
+        (status = 204, description = "File saved"),
+        (status = 412, description = "File changed or removed"),
+        (status = 413, description = "File exceeds the edit size limit"),
+    )
+)]
+pub(crate) async fn save_binary_file(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Query(query): Query<BinaryEditQuery>,
+    body: axum::body::Bytes,
+) -> GatewayResult<StatusCode> {
+    let Some((original, replacement)) = body.split_at_checked(query.original_size) else {
+        return Err(GatewayError::Coded(
+            StatusCode::BAD_REQUEST,
+            "invalid_size",
+            "Missing original file bytes".to_owned(),
+        ));
+    };
+    if original.len().max(replacement.len()) > MAX_BINARY_EDIT_BYTES {
+        return Err(fs_err(LocalFsError::TooLarge {
+            path: query.path,
+            limit: MAX_BINARY_EDIT_BYTES as u64,
+        }));
+    }
+    save_if_unchanged(state, id, query.path, original, replacement.to_vec()).await
+}
+
+async fn save_if_unchanged(
+    state: GatewayState,
+    id: String,
+    path: String,
+    original: &[u8],
+    replacement: Vec<u8>,
+) -> GatewayResult<StatusCode> {
     let _guard = FILE_EDIT_LOCK.lock().await;
     let workspace = state.acp.workspaces().get(&id).await.map_err(acp_err)?;
     let files = state.acp.workspaces().files(&workspace).map_err(acp_err)?;
     files.check_writable(&path).map_err(fs_err)?;
     let saved = files
         .store()
-        .compare_exchange_bytes(
-            &path,
-            Some(edit.original.as_bytes()),
-            edit.text.into_bytes(),
-        )
+        .compare_exchange_bytes(&path, Some(original), replacement)
         .await
         .map_err(fs_err)?;
     if !saved {

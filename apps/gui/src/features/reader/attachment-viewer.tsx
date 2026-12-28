@@ -9,7 +9,7 @@
 import type { ContextLocation } from "@/features/context";
 import { ImageMarkupView } from "@/components/image-markup/image-markup-view";
 import type { ImageViewportState } from "@/components/image-markup/use-image-zoom";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Download, File as FileIcon, Loader2, RotateCw, Table2 } from "lucide-react";
 import { i18next } from "./i18n";
 import "./attachment-viewer.css";
@@ -17,7 +17,10 @@ import { downloadBibAttachment, fetchBibFulltextRaw, openBibAttachmentPreview } 
 import { classifyAttachment, formatLabel, type ClassifiedAttachment } from "./attachment-kind";
 import { parseXls, parseXlsx, type TableSheet } from "./tabular";
 import { AttachmentTableGrid, type TableScrollState } from "./table-preview/attachment-table-grid";
+import type { OfficeEditing } from "./office-viewer";
 import { DelimitedFilePreview } from "./table-preview/delimited-file-preview";
+
+const OfficeViewer = lazy(() => import("./office-viewer"));
 
 export type SpreadsheetViewportState = {
   activeSheet: number;
@@ -406,7 +409,7 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   [spec.articleId, spec.attachmentKey, spec.expectedHash]);
   const location = { uri: `bib:${spec.articleId}/${spec.attachmentKey}`, articleId: spec.articleId,
     attachmentKey: spec.attachmentKey, contentHash: spec.expectedHash, filename: spec.filename };
-  if (delimited) return <div className="flex min-h-0 flex-1 flex-col" data-context-location={JSON.stringify(location)}>
+  if (delimited) return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-context-location={JSON.stringify(location)}>
     <DelimitedFileViewer filename={spec.filename} contentType={spec.contentType} openSource={openSource} />
   </div>;
   if (classified.kind === "pdf") {
@@ -417,7 +420,7 @@ export function AttachmentViewer({ spec }: { spec: AttachmentViewerSpec }) {
   if (error) return <ViewerError message={error} onRetry={retry} />;
   if (!bytes) return <Centered><Loader2 className="size-8 animate-spin" /></Centered>;
 
-  return <div className="flex min-h-0 flex-1 flex-col" data-context-location={JSON.stringify(location)}><LoadedFileViewer key={JSON.stringify([spec.articleId, spec.attachmentKey])}
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-context-location={JSON.stringify(location)}><LoadedFileViewer key={JSON.stringify([spec.articleId, spec.attachmentKey])}
     classified={classified} filename={spec.filename} bytes={bytes} contentType={contentType}
     location={location} fallback={<FileViewer spec={spec} />} /></div>;
 }
@@ -430,7 +433,9 @@ export function DelimitedFileViewer(props: Pick<Parameters<typeof DelimitedFileP
   />;
 }
 
-export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback, location, viewportRefs }: {
+export function LoadedFileViewer({ classified, filename, bytes, contentType, fallback, location, viewportRefs, officeEditing, officeToolbar }: {
+  officeToolbar?: ReactNode;
+  officeEditing?: OfficeEditing;
   location?: ContextLocation;
   classified: ClassifiedAttachment;
   filename: string;
@@ -439,6 +444,16 @@ export function LoadedFileViewer({ classified, filename, bytes, contentType, fal
   fallback: ReactNode;
   viewportRefs?: LoadedFileViewportRefs;
 }) {
+  if (classified.kind === "office" || (classified.extension === "xlsx" && officeEditing)) {
+    return <Suspense fallback={<Centered><Loader2 className="size-8 animate-spin" /></Centered>}>
+      <OfficeViewer toolbarExtra={officeToolbar} filename={filename} bytes={bytes} extension={classified.extension} editing={officeEditing} fallback={fallback}
+        initialSheet={viewportRefs?.spreadsheet?.current?.activeSheetName}
+        onSheetChange={(activeSheet, activeSheetName) => {
+          const ref = viewportRefs?.spreadsheet;
+          if (ref) ref.current = { activeSheet, activeSheetName, scrollBySheet: ref.current?.scrollBySheet ?? {} };
+        }} />
+    </Suspense>;
+  }
   switch (classified.kind) {
     case "image":
       return <ImageViewer bytes={bytes} contentType={contentType} name={filename} location={location} viewportRef={viewportRefs?.image} />;

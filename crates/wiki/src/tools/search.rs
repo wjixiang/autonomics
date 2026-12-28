@@ -32,8 +32,8 @@ fn snippet(content: &str) -> String {
 #[tool(
     name = "wiki_search",
     description = "Full-text search over wiki entries (BM25, Chinese + English). \
-                   Returns id/title/score/tags/content-snippet ranked by relevance; \
-                   use wiki_get for the full body. Optional tag filter is AND semantics."
+                   Returns title/id/score/tags/content-snippet ranked by relevance; \
+                   use wiki_get with the returned exact title for the full body (UUID fallback only). Optional tag filter is AND semantics."
 )]
 pub struct WikiSearchInput {
     #[desc = "Search query — Chinese or English, mixed terms allowed"]

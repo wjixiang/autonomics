@@ -202,6 +202,14 @@ export function createAcpWorkspaceDir(id: string, path: string): Promise<void> {
   return gatewayRequest("POST", `${base}/${idPart(id)}/dirs`, { path });
 }
 
+export async function saveAcpWorkspaceBinary(
+  id: string, path: string, original: Uint8Array<ArrayBuffer>, replacement: Uint8Array<ArrayBuffer>,
+): Promise<void> {
+  const body = new Blob([original, replacement], { type: "application/octet-stream" });
+  await gatewayBinaryRequest("PUT",
+    `${base}/${idPart(id)}/file/binary?${fileQuery(path)}&original_size=${original.length}`, body);
+}
+
 export async function saveAcpWorkspaceText(id: string, path: string, original: string, text: string): Promise<void> {
   const body = new Blob([JSON.stringify({ original, text })], { type: "application/json" });
   await gatewayBinaryRequest("PUT", `${base}/${idPart(id)}/file?${fileQuery(path)}`, body);

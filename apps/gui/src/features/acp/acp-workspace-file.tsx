@@ -20,7 +20,7 @@ import {
   type TextScrollState,
 } from "@/features/reader";
 import { GatewayHttpError } from "@/gateway";
-import { ACP_PREVIEW_TEXT_LIMIT, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceText, subscribeAcpWorkspaceFiles } from "./acp-workspace-api";
+import { ACP_PREVIEW_TEXT_LIMIT, fetchAcpWorkspaceFileBytes, saveAcpWorkspaceBinary, saveAcpWorkspaceText, subscribeAcpWorkspaceFiles } from "./acp-workspace-api";
 
 import { AcpExternalOpenButton } from "./acp-workspace-external";
 import { AcpWorkspaceImage } from "./acp-workspace-image";
@@ -115,6 +115,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     ? { ...file, kind: "text" as const, viewable: true }
     : file;
   const delimited = classified.kind === "table" && /^(csv|tsv|tab)$/.test(classified.extension);
+  const [editingSheet, setEditingSheet] = useState(false);
   const [editingTableText, setEditingTableText] = useState(false);
   const showEditor = classified.kind === "text" || editingTableText;
   const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof fetchAcpWorkspaceFileBytes>> | null>(null);
@@ -151,16 +152,16 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
         ? diagnostics.status.revision : undefined,
     };
   };
-  const [imageDirty, setImageDirty] = useState(false);
-  const imageDirtyRef = useRef(false);
-  const handleImageCloseState = useCallback((isDirty: boolean) => {
-    imageDirtyRef.current = isDirty;
-    setImageDirty(isDirty);
+  const [viewerDirty, setViewerDirty] = useState(false);
+  const viewerDirtyRef = useRef(false);
+  const handleViewerCloseState = useCallback((isDirty: boolean) => {
+    viewerDirtyRef.current = isDirty;
+    setViewerDirty(isDirty);
   }, []);
-  const refreshBlocked = dirty || saving || imageDirty;
+  const refreshBlocked = dirty || saving || viewerDirty;
   useLayoutEffect(() => {
-    onCloseStateChange(dirty || imageDirty, saving);
-  }, [dirty, imageDirty, saving, onCloseStateChange]);
+    onCloseStateChange(dirty || viewerDirty, saving);
+  }, [dirty, viewerDirty, saving, onCloseStateChange]);
 
   const openSource = useCallback(async (signal: AbortSignal) => {
     const result = await fetchAcpWorkspaceFileBytes(workspaceId, path, FILE_VIEW_LIMIT, signal);
@@ -178,7 +179,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     const limit = showEditor ? ACP_PREVIEW_TEXT_LIMIT : FILE_VIEW_LIMIT;
     const draftAtStart = draftRef.current;
     const shouldApply = () => !controller.signal.aborted &&
-      !savingRef.current && !imageDirtyRef.current && draftRef.current === draftAtStart;
+      !savingRef.current && !viewerDirtyRef.current && draftRef.current === draftAtStart;
     void fetchAcpWorkspaceFileBytes(workspaceId, path, limit, controller.signal).then((result) => {
       if (!shouldApply()) return;
       const content = showEditor && !result.tooLarge ? editableText(result.bytes) : null;
@@ -222,6 +223,23 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     }
   };
 
+  const saveOffice = async (bytes: Uint8Array<ArrayBuffer>) => {
+    if (!loaded || !writable || savingRef.current) throw new Error(t("workspace.fileEditUnsupported"));
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await saveAcpWorkspaceBinary(workspaceId, path, loaded.bytes, bytes);
+      setLoaded({ ...loaded, bytes });
+    } catch (error) {
+      if (error instanceof GatewayHttpError && error.status === 412) throw new Error(t("workspace.fileEditConflict"));
+      if (error instanceof GatewayHttpError && error.status === 413) throw new Error(t("workspace.fileTooLarge"));
+      throw error;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const loading = <div className="grid flex-1 place-items-center" role="status" aria-label={t("workspace.loading")}><Loader2 className="size-5 animate-spin" /></div>;
   const fallback = <p className="p-4 text-muted-foreground">{t("workspace.noPreview")}</p>;
   const diagnosticStatus = lspEnabled && diagnostics?.text === savedText &&
@@ -230,6 +248,13 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     : diagnosticStatus?.state === "unavailable" ? t("workspace.lspUnavailable")
     : diagnosticStatus?.state === "ready" ? t("workspace.lspDiagnosticsCount", { count: diagnosticStatus.count ?? 0 })
     : "";
+  const externalOpen = <AcpExternalOpenButton workspaceId={workspaceId} path={path} />;
+  const sheetToggle = classified.extension === "xlsx" && writable && (
+    <Button variant="ghost" size="sm" aria-pressed={editingSheet}
+      disabled={viewerDirty || saving || !loaded || loaded.tooLarge} onClick={() => setEditingSheet(!editingSheet)}>
+      <Pencil />{t(editingSheet ? "workspace.previewSheet" : "workspace.editSheet")}
+    </Button>
+  );
   const renderHeader = (controls?: ReactNode) => (
     <header className="tab-header flex items-center justify-between gap-2 border-b px-4">
       <h2 className={`truncate font-mono text-sm ${controls ? "min-w-20 flex-1" : "min-w-0"}`} title={path}>{path}</h2>
@@ -253,16 +278,19 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
             <Save aria-hidden />
           </Button>
         )}
+        {sheetToggle}
         {!showEditor && writable && delimited && (
           <Button variant="ghost" size="icon-sm" aria-label={t("workspace.editFile")} title={t("workspace.editFile")} onClick={() => { setLoaded(null); setEditingTableText(true); }}>
             <Pencil aria-hidden />
           </Button>
         )}
-        <AcpExternalOpenButton workspaceId={workspaceId} path={path} />
+        {externalOpen}
       </div>
     </header>
   );
   const showImage = classified.kind === "image" && !loadError && loaded && !loaded.tooLarge;
+  const showOffice = !loadError && loaded && !loaded.tooLarge &&
+    (classified.kind === "office" || (editingSheet && writable && classified.extension === "xlsx"));
   let body;
   if (classified.kind === "file") {
     body = languageCheck?.path === path ? fallback : loading;
@@ -315,7 +343,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
       : <p className="p-4 text-muted-foreground">{t("workspace.fileEditUnsupported")}</p>;
   } else if (classified.kind === "image") {
     body = <AcpWorkspaceImage workspaceId={workspaceId} path={path} bytes={loaded.bytes}
-      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={handleImageCloseState}
+      contentType={loaded.contentType} renderHeader={renderHeader} onCloseStateChange={handleViewerCloseState}
       viewportRef={imageViewportRef} />;
   } else if (classified.kind === "pdf") {
     body = (
@@ -327,6 +355,14 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     );
   } else {
     body = <LoadedFileViewer classified={classified} filename={path} bytes={loaded.bytes} contentType={loaded.contentType}
+      officeToolbar={showOffice && <>
+        {viewerDirty && <span role="status" title={t("workspace.fileUnsaved")} aria-label={t("workspace.fileUnsaved")}
+          className="size-2 shrink-0 rounded-full bg-amber-500" />}
+        {sheetToggle}
+        {externalOpen}
+      </>}
+      officeEditing={writable && (["docx", "pptx"].includes(classified.extension) || editingSheet)
+        ? { save: saveOffice, onDirty: handleViewerCloseState } : undefined}
       fallback={fallback} viewportRefs={loadedViewportRefs} />;
   }
 
@@ -345,7 +381,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
         }
       }}
     >
-      {!showImage && renderHeader()}
+      {!showImage && !showOffice && renderHeader()}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
       {saveError && <p role="alert" className="border-t px-4 py-2 text-destructive">{saveError}</p>}
     </section>

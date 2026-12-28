@@ -100,6 +100,8 @@ async fn recommends_skills_and_wiki_for_pi_and_antigravity() {
         let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
         assert!(text.contains("zirconium-calibration/SKILL.md"), "{preset}");
         assert!(text.contains("Zirconium calibration protocol"), "{preset}");
+        assert!(!text.contains(wiki["id"].as_str().unwrap()), "{preset}");
+        assert!(text.contains("exact title"), "{preset}");
         if preset == "antigravity" {
             assert!(servers.iter().any(|server| {
                 server["name"]

@@ -204,6 +204,7 @@ use crate::proto::*;
         workspace_lsp::editor_query,
         workspace_lsp::diagnostic_events,
         acp_workspace_routes::save_text_file,
+        acp_workspace_routes::save_binary_file,
         acp_workspace_routes::upload_file,
         acp_workspace_routes::rename_file,
         acp_workspace_routes::delete_file,

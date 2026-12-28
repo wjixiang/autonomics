@@ -1011,6 +1011,8 @@
     "openInRStudio": "Open in RStudio",
     "folderReference": "Workspace folder reference",
     "fileReference": "Workspace file reference",
+    "editSheet": "Edit spreadsheet",
+    "previewSheet": "Back to preview",
     "editFile": "Edit text",
     "saveFile": "Save",
     "fileUnsaved": "Unsaved changes",

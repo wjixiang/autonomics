@@ -1011,6 +1011,8 @@
     "openInRStudio": "在 RStudio 中打开",
     "folderReference": "工作区文件夹引用",
     "fileReference": "工作区文件引用",
+    "editSheet": "编辑表格",
+    "previewSheet": "返回预览",
     "editFile": "编辑文本",
     "saveFile": "保存",
     "fileUnsaved": "有未保存的更改",

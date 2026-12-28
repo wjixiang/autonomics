@@ -14,7 +14,7 @@ use crate::service::WikiHandle;
 
 #[tool(
     name = "wiki_get",
-    description = "Fetch one wiki entry by exact title, with UUID as a fallback. \
+    description = "Fetch one wiki entry by its unique exact title. Omit id unless the title is unavailable or does not resolve. \
                    Returns its 2D canvas cells (ID, kind, body, stored flag, and layout x/y/width/height/color/z_index/collapsed), \
                    canvas edges (with relationship labels and anchors), revision for writes, full projected content, metadata, and citations. \
                    Pass summary_only=true to cheaply inspect large canvases (cell previews, layouts, and edges without full bodies), or cell_id to inspect a single cell and its connected edges."

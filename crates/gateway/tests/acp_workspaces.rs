@@ -402,6 +402,29 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         b"replaced"
     );
 
+    std::fs::write(root.join("work/book.xlsx"), [0, 255]).unwrap();
+    let save_binary = || {
+        api.request(
+            reqwest::Method::PUT,
+            format!("{base}/file/binary?path=work%2Fbook.xlsx&original_size=2"),
+        )
+        .body(vec![0u8, 255, 1, 0, 128])
+        .send()
+    };
+    assert_eq!(
+        save_binary().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        save_binary().await.unwrap().status(),
+        StatusCode::PRECONDITION_FAILED
+    );
+    assert_eq!(
+        std::fs::read(root.join("work/book.xlsx")).unwrap(),
+        [1, 0, 128]
+    );
+    std::fs::remove_file(root.join("work/book.xlsx")).unwrap();
+
     // Saving text is conditional and cannot create a deleted file or edit a protected file.
     let edit = |path: &str, original: &str, text: &str| {
         api.request(reqwest::Method::PUT, format!("{base}/file?path={path}"))
