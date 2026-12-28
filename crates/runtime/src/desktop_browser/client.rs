@@ -207,7 +207,29 @@ pub fn load_descriptor(state_dir: &Path) -> Result<BridgeDescriptor, BridgeFailu
     Ok(descriptor)
 }
 
+#[cfg(windows)]
 fn process_alive(pid: u32) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+
+    // SAFETY: request only the right to wait on a non-inheritable handle.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+    }
+    // SAFETY: OpenProcess returned an owned handle, valid throughout the wait.
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return false;
+    }
     // `kill(pid, 0)` signals nothing: it only reports whether the process exists.
     // EPERM still means it exists, owned by someone else.
     let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
@@ -252,7 +274,11 @@ mod tests {
 
         // pid 1 is init on Linux and launchd on macOS; a spawned child that has
         // been reaped is the portable way to name a dead pid.
-        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let pid = child.id();
         child.wait().unwrap();
         std::fs::write(
