@@ -51,7 +51,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { watchLibraryChanges } from "./library-changes";
+import { notifyLibraryChange, watchLibraryChanges } from "./library-changes";
 import { downloadBibAttachment, gatewayRequest, pickUploadFiles, saveTextFile, uploadBibAttachment, watchBibCollections } from "@/gateway";
 import { appAlert } from "@/app/app-alert-dialog";
 import { AttachmentViewer, hasAttachmentOpener, openAttachmentViewer, type AttachmentViewerSpec } from "@/features/reader/attachment-viewer";
@@ -1352,14 +1352,13 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
         setDetail(current => current?.article.id === article.id ? { ...current, article, revision } : current);
         setEditingArticle(null);
         setCreatingArticle(false);
+        if (!creatingArticle) { notifyLibraryChange(article.id, false); return; }
         let membershipFailure: string | null = null;
-        if (creatingArticle) {
-          if (selectedCollection && selectedCollection !== "@unfiled") {
-            try { await gatewayRequest("POST", `/bib/collections/${encodeURIComponent(selectedCollection)}/articles`, { article_id: article.id }); }
-            catch (failure) { membershipFailure = t("main.membershipFailure", { error: String(failure) }); }
-          }
-          selectArticle(article.id);
+        if (selectedCollection && selectedCollection !== "@unfiled") {
+          try { await gatewayRequest("POST", `/bib/collections/${encodeURIComponent(selectedCollection)}/articles`, { article_id: article.id }); }
+          catch (failure) { membershipFailure = t("main.membershipFailure", { error: String(failure) }); }
         }
+        selectArticle(article.id);
         invalidateMetadata();
         await loadLibrary(query);
         if (membershipFailure) setError(membershipFailure);

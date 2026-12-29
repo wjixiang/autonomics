@@ -1,16 +1,26 @@
-import type { DocumentClient, Inline, Paragraph, ParaDirty, RunSet } from "@p10node/office-engine";
+import type { Block, DocumentClient, Inline, Paragraph, ParaDirty, RunSet } from "@p10node/office-engine";
 
-type Position = { pa: string; o: number };
-type Selection = { a: Position; f: Position };
+export type Position = { pa: string; o: number };
+export type Selection = { a: Position; f: Position };
 type Entry = { group?: Entry[]; revision?: (undo: boolean) => void };
 
 // The pinned engine exposes these commands on DocxEditor. The Vite adapter
 // attaches the live instance to its client, never to a global or another tab.
-interface Editor {
+export interface Editor {
   insertText(text: string): void;
+  emptyPara(template: Paragraph): Paragraph;
+  replaceBlocks(start: number, count: number, next: Block[], sel: Selection | null, history?: boolean, want?: boolean): void;
   subscribeState(listener: () => void): () => void;
+  readonly tracking: boolean;
   readonly writes: number;
-  input: { sel(): Selection | null; isComposing: boolean; commandSelection: Selection | null; formatting: boolean };
+  input: {
+    root: HTMLElement | null;
+    lastSel: Selection | null;
+    sel(): Selection | null;
+    isComposing: boolean;
+    commandSelection: Selection | null;
+    formatting: boolean;
+  };
   history: Entry[];
   future: Entry[];
   onHistory?: (undo: boolean, redo: boolean) => void;
@@ -21,7 +31,7 @@ interface Editor {
   review(accept: boolean, all?: boolean): number;
   split(p: Paragraph, left: Inline[], right: Inline[], atEnd: boolean): Paragraph[];
   join(a: Paragraph, b: Paragraph, runs: Inline[]): Paragraph;
-  replace(pas: string[], next: Paragraph[], sel: Selection, opts: { label: string; want: boolean; remount: boolean }): void;
+  replace(pas: string[], next: Paragraph[], sel: Selection, opts: { label?: string; want?: boolean; remount?: boolean; history?: boolean }): void;
   undo(): void;
   redo(): void;
 }
@@ -59,7 +69,7 @@ export function paragraphAddresses(client: DocumentClient) {
   return editorFor(client).allParas().map(row => row.pa);
 }
 
-function cut(runs: Inline[], at: number): [Inline[], Inline[]] {
+export function cut(runs: Inline[], at: number): [Inline[], Inline[]] {
   const left: Inline[] = [], right: Inline[] = [];
   for (const run of runs) {
     const n = run.t === "text" ? run.text.length : 1;
@@ -71,7 +81,7 @@ function cut(runs: Inline[], at: number): [Inline[], Inline[]] {
     }
     at -= n;
   }
-  if (at > 0) throw Error("Word revision extends beyond its paragraph");
+  if (at > 0) throw Error("Word range extends beyond its paragraph");
   return [left, right];
 }
 
@@ -149,22 +159,32 @@ export function reviewLive(client: DocumentClient, changes: LiveChange[], accept
   const editor = editorFor(client);
   const paragraphs = editor.allParas();
   const addresses = positions(paragraphs);
-  const parts: Entry[] = [];
-  const input = editor.input;
-  const { formatting, commandSelection } = input;
-  const future = editor.future;
-  const history = editor.history;
-  input.formatting = true;
-  editor.history = [];
-  try {
+  wordTransaction(client, collect => {
     for (const change of changes.slice().reverse()) {
       if (accept && change.text === undefined) continue;
       const address = change.revisionId ? addresses.get(change.revisionId) : undefined;
       const pa = address?.pa ?? paragraphs[change.paragraph - 1]?.pa;
       if (!pa) throw Error("Cannot locate Word revision");
       apply(editor, pa, address ? { ...change, offset: address.o } : change, accept);
-      parts.push(...editor.history.splice(0));
+      collect();
     }
+  }, metadata);
+}
+
+export function wordTransaction(client: DocumentClient, apply: (collect: () => void) => void | false,
+  metadata?: (undo: boolean) => void, keepFocus = true) {
+  const editor = editorFor(client);
+  const parts: Entry[] = [];
+  const input = editor.input;
+  const { formatting, commandSelection } = input;
+  const future = editor.future;
+  const history = editor.history;
+  input.formatting = keepFocus;
+  editor.history = [];
+  try {
+    const collect = () => { parts.push(...editor.history.splice(0)); };
+    if (apply(collect) === false) return;
+    collect();
   } catch (cause) {
     editor.history = [...parts, ...editor.history];
     while (editor.history.length) editor.undo();
@@ -178,6 +198,7 @@ export function reviewLive(client: DocumentClient, changes: LiveChange[], accept
   const entry: Entry = parts.length === 1 ? parts[0] : { group: parts };
   entry.revision = metadata;
   history.push(entry);
+  if (history.length > 500) history.shift();
   editor.future = [];
   editor.onDirty?.();
   editor.onHistory?.(true, false);

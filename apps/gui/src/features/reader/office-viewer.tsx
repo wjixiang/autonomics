@@ -1,13 +1,15 @@
 import { createViewerController, DocViewer, en, useViewerState } from "@p10node/office-engine";
 import { zhCn } from "@p10node/office-engine/locales/zh-cn";
 import { Eye, FileCheck2, FilePenLine, Save } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { loadWordCitations } from "@/features/bibliography";
 import WordWriting from "./word-writing";
 import WordReview from "./word-review";
 import { WordSession } from "./word-revisions";
 
+let writingTools: ReturnType<typeof loadWordCitations> | undefined;
 const toolbarIcons = { view: <Eye />, edit: <Eye />, save: <Save /> };
 
 // The viewer controller has no revision commands. Delegate to the editor's own
@@ -45,7 +47,8 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
   const zh = i18n.language.startsWith("zh");
   const strings = zh ? zhCn : en;
   const root = useRef<HTMLDivElement>(null);
-  const [initialWord] = useState(() => extension === "docx" && editing ? new WordSession(bytes) : undefined);
+  const writing = extension === "docx" && editing ? use(writingTools ??= loadWordCitations()) : undefined;
+  const [initialWord] = useState(() => writing && new WordSession(bytes, writing));
   const word = useRef(initialWord);
   const [reviewing, setReviewing] = useState(false);
   const viewer = useRef<HTMLDivElement>(null);
@@ -90,9 +93,9 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
     restoreSheet.current = initialSheet;
     setError("");
     setReviewing(false);
-    word.current = extension === "docx" && editing ? new WordSession(bytes) : undefined;
+    word.current = writing && new WordSession(bytes, writing);
     setSource(new Blob([(word.current?.revisions.view() ?? bytes).slice()]));
-  }, [bytes, initialSheet, extension, editing]);
+  }, [bytes, initialSheet, writing]);
 
   async function reviewDetails() {
     const session = word.current;

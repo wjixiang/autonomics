@@ -33,6 +33,7 @@
     "test:txt": "node tests/txt-reader.mjs",
     "test:attachment-tables": "node tests/attachment-table-preview.mjs",
     "test:office": "node tests/office-editing.mjs",
+    "test:word-citations": "node tests/word-citations.mjs",
     "test:bib-menu": "node tests/bibliography-menu.mjs",
     "test:collections": "node tests/nested-collections.mjs",
     "test:bib-search": "node tests/bibliography-search.mjs",

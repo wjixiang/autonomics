@@ -49,6 +49,15 @@ const relations = (body: string) =>
       body +
       "</Relationships>",
   );
+function itemProperties() {
+  return xml(
+    '<ds:datastoreItem ds:itemID="{' +
+      newId().toUpperCase() +
+      '}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="' +
+      ns +
+      '"/></ds:schemaRefs></ds:datastoreItem>',
+  );
+}
 export function wordFile(packet: Packet, plain = false) {
   validate(packet);
   let number = 0,
@@ -120,24 +129,78 @@ export function wordFile(packet: Packet, plain = false) {
     files["customXml/_rels/item1.xml.rels"] = relations(
       relationship("rId1", "customXmlProps", "itemProps1.xml"),
     );
-    files["customXml/itemProps1.xml"] = xml(
-      '<ds:datastoreItem ds:itemID="{' +
-        newId().toUpperCase() +
-        '}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="' +
-        ns +
-        '"/></ds:schemaRefs></ds:datastoreItem>',
-    );
+    files["customXml/itemProps1.xml"] = itemProperties();
   }
   return zipSync(files);
 }
-export function readWord(bytes: Uint8Array) {
+export function citationPart(bytes: Uint8Array) {
   const files = unzipSync(bytes, {
     filter: (f) =>
       /^customXml\/item\d+\.xml$/.test(f.name) && f.originalSize < 10_000_000,
   });
-  for (const file of Object.values(files)) {
+  let found: { path: string; packet: Packet } | undefined;
+  for (const [path, file] of Object.entries(files)) {
     const source = strFromU8(file);
-    if (source.includes(ns)) return parsePart(source);
+    if (!source.includes(ns)) continue;
+    if (found) throw Error("Conflicting citation data");
+    found = { path, packet: parsePart(source) };
   }
+  return found;
+}
+export function readWord(bytes: Uint8Array) {
+  const found = citationPart(bytes);
+  if (found) return found.packet;
   throw Error("No Autonomics fields");
+}
+
+const types = "[Content_Types].xml";
+const docRels = "word/_rels/document.xml.rels";
+
+// Add just our custom XML part to an existing package. Item numbers and
+// relationship IDs may already belong to other Word features or add-ins.
+export function storeCitationPart(bytes: Uint8Array, packet: Packet) {
+  const current = citationPart(bytes);
+  const data = xml(part(packet));
+  if (current) return { [current.path]: data };
+  const names = new Set<string>();
+  const files = unzipSync(bytes, {
+    filter: f => {
+      names.add(f.name);
+      return f.name === types || f.name === docRels;
+    },
+  });
+  let n = 1;
+  while (names.has(`customXml/item${n}.xml`) || names.has(`customXml/itemProps${n}.xml`) ||
+    names.has(`customXml/_rels/item${n}.xml.rels`)) n++;
+  const item = `customXml/item${n}.xml`;
+  const props = `itemProps${n}.xml`;
+  const parse = (path: string, fallback: Uint8Array) => {
+    const doc = new DOMParser().parseFromString(strFromU8(files[path] ?? fallback), "application/xml");
+    if (doc.querySelector("parsererror")) throw Error("Invalid DOCX part " + path);
+    return doc.documentElement;
+  };
+  const links = parse(docRels, relations(""));
+  const content = parse(types, xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'));
+  function append(root: Element, name: string, attrs: Record<string, string>) {
+    const node = root.ownerDocument.createElementNS(root.namespaceURI, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    root.append(node);
+  }
+  const ids = new Set(Array.from(links.children, el => el.getAttribute("Id")));
+  let id = 1;
+  while (ids.has("rId" + id)) id++;
+  append(links, "Relationship", { Id: "rId" + id, Type: rel + "customXml", Target: "../" + item });
+  append(content, "Override", { PartName: "/customXml/" + props,
+    ContentType: "application/vnd.openxmlformats-officedocument.customXmlProperties+xml" });
+  if (!Array.from(content.children).some(el => el.getAttribute("Extension") === "xml")) {
+    append(content, "Override", { PartName: "/" + item, ContentType: "application/xml" });
+  }
+  const serializer = new XMLSerializer();
+  return {
+    [item]: data,
+    [docRels]: xml(serializer.serializeToString(links)),
+    [types]: xml(serializer.serializeToString(content)),
+    [`customXml/_rels/item${n}.xml.rels`]: relations(relationship("rId1", "customXmlProps", props)),
+    ["customXml/" + props]: itemProperties(),
+  };
 }

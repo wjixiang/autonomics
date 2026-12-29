@@ -1,3 +1,4 @@
+import { CitationFields, type WordWritingTools } from "./word-citation-fields";
 import { diffArrays } from "diff";
 import type { DocumentClient, ParaDirty, RunSet } from "@p10node/office-engine";
 import { paragraphAddresses, reviewLive, type LiveChange } from "./word-live-review";
@@ -35,14 +36,14 @@ function write(bytes: Uint8Array, doc: Document) {
 
 // The session retains the original archive for image previews and undo.
 // Only the worker's result buffer can be transferred without detaching it.
-async function writeArchive(bytes: Uint8Array, doc: Document) {
+async function writeArchive(bytes: Uint8Array, doc: Document, parts?: Record<string, Uint8Array>) {
   const worker = new Worker(new URL("./word-archive.worker.ts", import.meta.url), { type: "module" });
   try {
     return await new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
       worker.onmessage = event => resolve(event.data);
       worker.onerror = event => reject(new Error(event.message || "Cannot write Word archive"));
       worker.onmessageerror = () => reject(new Error("Cannot read Word archive result"));
-      worker.postMessage({ bytes, source: xml(doc) });
+      worker.postMessage({ bytes, source: xml(doc), parts });
     });
   } finally {
     worker.terminate();
@@ -173,6 +174,13 @@ function imageDetails(el?: Element) {
     .filter(Boolean).join(" · ");
 }
 
+function restoreDeletedText(deleted: Element) {
+  const restored = make(deleted.ownerDocument, deleted.localName === "delInstrText" ? "instrText" : "t");
+  restored.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
+  restored.textContent = deleted.textContent;
+  deleted.replaceWith(restored);
+}
+
 function resolve(doc: Document, accept: boolean, marks = changes(doc)) {
   for (const mark of marks.reverse()) {
     const parent = mark.parentElement!;
@@ -202,13 +210,8 @@ function resolve(doc: Document, accept: boolean, marks = changes(doc)) {
         if (props) next.prepend(props);
       }
     } else if ((mark.localName === "ins") === accept) {
-      // Restoring a deletion also restores ordinary Word text nodes.
-      for (const deleted of elements(mark, "delText")) {
-        const restored = make(doc, "t");
-        restored.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
-        restored.textContent = deleted.textContent;
-        deleted.replaceWith(restored);
-      }
+      for (const deleted of elements(mark, "delText")) restoreDeletedText(deleted);
+      for (const deleted of elements(mark, "delInstrText")) restoreDeletedText(deleted);
       mark.replaceWith(...Array.from(mark.childNodes));
     }
     else mark.remove();
@@ -226,9 +229,11 @@ type Token = {
 
 // Align characters independently of run boundaries. Word splits a single run
 // into several when a selection is formatted. The final paragraph mark is fixed.
-function tokens(doc: Document) {
+function tokens(doc: Document, citations?: CitationFields) {
+  const list = citations?.bibliographyParagraph(doc);
   const result: Token[] = [];
   for (const p of elements(doc, "p")) {
+    if (p === list) continue;
     for (const run of elements(p, "r")) {
       if (run.closest("*|p") !== p) continue;
       const drawing = image(run);
@@ -251,7 +256,8 @@ function tokens(doc: Document) {
     }
     const mark = paragraphMark(p);
     const previous = child(child(p, "pPr"), "pPrChange");
-    result.push({ key: p.nextElementSibling?.localName === "p" ? "break" : "end", node: p, offset: 0,
+    const following = p.nextElementSibling === list ? list.nextElementSibling : p.nextElementSibling;
+    result.push({ key: following?.localName === "p" ? "break" : "end", node: p, offset: 0,
       mark: ours(mark) ? mark : undefined, previous: ours(previous) ? previous : undefined });
   }
   return result;
@@ -314,9 +320,9 @@ function insertDeleted(token: Token, before: Element, mark: Element) {
   }
 }
 
-function annotate(old: Document, doc: Document, tracking: boolean) {
-  const a = tokens(old);
-  const b = tokens(doc);
+function annotate(old: Document, doc: Document, tracking: boolean, citations?: CitationFields) {
+  const a = tokens(old, citations);
+  const b = tokens(doc, citations);
   const diff = diffArrays(a.map(t => t.key), b.map(t => t.key), { maxEditLength: 20000 });
   if (!diff) throw Error("Too many changes to compare Word revisions");
   let id = 0;
@@ -441,7 +447,8 @@ function originalParagraph(props: Element, current: Element): ParaDirty {
 // Word offsets count UTF-16 units and one position per inline object.
 // Deleted paragraph marks and pictures are absent from the live final view.
 function runText(run: Element) {
-  return Array.from(run.children).map(el => {
+  const children = Array.from(run.children);
+  const text = children.map(el => {
     if (el.localName === "t" || el.localName === "delText") return el.textContent ?? "";
     if (el.localName === "noBreakHyphen") return "\u2011";
     if (el.localName === "softHyphen") return "\u00ad";
@@ -449,10 +456,64 @@ function runText(run: Element) {
     if (["br", "cr"].includes(el.localName)) return "\n";
     return ["drawing", "pict", "sym", "footnoteReference", "endnoteReference"].includes(el.localName) ? "\uFFFC" : "";
   }).join("");
+  // The engine keeps a run containing only field codes as one opaque inline,
+  // even when several instructions share it. Result runs already have text.
+  if (!text && children.some(el => ["fldChar", "instrText", "delInstrText"].includes(el.localName))) return "\uFFFC";
+  return text;
 }
 
-function revisionText(mark?: Element) {
-  return mark && elements(mark, "r").map(runText).join("");
+function revisionText(mark: Element) {
+  return elements(mark, "r").map(runText).join("");
+}
+
+// Rewriting a paragraph can split an imported revision into a separate
+// w:ins/w:del per field code and styled run. Only its first part keeps the
+// original ID. Remember the complete range, reserving other IDs as boundaries.
+function fieldRevisions(doc: Document) {
+  const original = new Map<string, string>();
+  if (!doc.querySelector("*|ins *|fldChar, *|del *|fldChar")) return original;
+  for (const mark of [...elements(doc, "ins"), ...elements(doc, "del")]) {
+    const id = mark.getAttributeNS(word, "id");
+    if (!id) continue;
+    const field = !original.has(id) && mark.querySelector("*|fldChar") && textMark(mark);
+    original.set(id, field ? revisionText(mark) : "");
+  }
+  return original;
+}
+
+function restoreFieldRevisions(doc: Document, original: Map<string, string>) {
+  if (!original.size) return false;
+  let changed = false;
+  for (const mark of [...elements(doc, "ins"), ...elements(doc, "del")]) {
+    const expected = original.get(mark.getAttributeNS(word, "id") ?? "");
+    if (!expected) continue;
+    let text = revisionText(mark);
+    const parts: Element[] = [];
+    let next = mark.nextElementSibling;
+    while (next && text.length < expected.length) {
+      const id = next.getAttributeNS(word, "id");
+      if (!id || original.has(id) || next.namespaceURI !== word || next.localName !== mark.localName ||
+          next.getAttributeNS(word, "author") !== mark.getAttributeNS(word, "author") ||
+          next.getAttributeNS(word, "date") !== mark.getAttributeNS(word, "date") || !child(next, "r")) break;
+      parts.push(next);
+      text += revisionText(next);
+      next = next.nextElementSibling;
+    }
+    if (text !== expected) continue;
+    for (const part of parts) {
+      mark.append(...Array.from(part.childNodes));
+      part.remove();
+      changed = true;
+    }
+  }
+  // Native undo/redo restores opaque runs verbatim, even after unwrapping
+  // the deletion. Reactivate instructions in the exported document too.
+  for (const deleted of elements(doc, "delInstrText")) {
+    if (deleted.closest("*|del, *|moveFrom")) continue;
+    restoreDeletedText(deleted);
+    changed = true;
+  }
+  return changed;
 }
 
 function revisionOffset(p: Element, anchor: Element, boundary: boolean) {
@@ -513,35 +574,46 @@ function liveChange(group: Element[], paragraph: number, bytes: Uint8Array): Liv
 }
 
 export class WordRevisions {
+  private linked = false;
+  private readonly originalFields: Map<string, string>;
   private reviewGroups: Element[][] = [];
   private doc?: Document;
   private bytes: Uint8Array;
   private tracking = false;
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, private citations?: CitationFields) {
     this.bytes = bytes;
     // Leave unsupported or invalid input to the viewer's normal error UI.
     try { this.doc = parse(bytes); } catch { this.doc = undefined; }
+    this.originalFields = this.doc ? fieldRevisions(this.doc) : new Map();
+    if (this.doc && citations) this.linked = citations.prepare(bytes, this.doc);
   }
 
   // Feed the engine the final view. Keep unsupported revision markup outside
   // its serializer, which would otherwise erase it when rewriting a paragraph.
   view() {
-    if (!this.doc || !changes(this.doc).length) return this.bytes;
-    const clean = this.doc.cloneNode(true) as Document;
-    resolve(clean, true);
-    return write(this.bytes, clean);
+    if (!this.doc) return this.bytes;
+    const structural = changes(this.doc).length > 0;
+    const clean = structural ? this.doc.cloneNode(true) as Document : this.doc;
+    if (structural) resolve(clean, true);
+    return structural || this.linked ? write(this.bytes, clean) : this.bytes;
   }
 
-  async update(bytes: Uint8Array<ArrayBuffer>, tracking = this.tracking, exportFile = true) {
+  async update(bytes: Uint8Array<ArrayBuffer>, tracking = this.tracking, exportFile = true, packet = this.citations?.packet) {
     if (!this.doc && !tracking && !this.tracking) return bytes;
     const next = parse(bytes);
     if (!next || !this.doc) throw Error("Cannot read Word revisions");
-    if (this.tracking || changes(this.doc).length) annotate(this.doc, next, this.tracking);
+    const restored = restoreFieldRevisions(next, this.originalFields);
+    if (this.tracking || changes(this.doc).length) annotate(this.doc, next, this.tracking, this.citations);
     this.doc = next;
     this.tracking = tracking;
     this.bytes = bytes;
-    return exportFile && changes(next).length ? writeArchive(bytes, next) : bytes;
+    if (exportFile && packet && this.citations) {
+      const copy = next.cloneNode(true) as Document;
+      const parts = this.citations.export(copy, bytes, packet);
+      return writeArchive(bytes, copy, parts);
+    }
+    return exportFile && (restored || changes(next).length) ? writeArchive(bytes, next) : bytes;
   }
 
   list(zh: boolean, client?: DocumentClient) {
@@ -587,8 +659,8 @@ export class WordRevisions {
         following: boundary ? p.nextElementSibling?.textContent?.slice(0, 40) : undefined,
         beforePicture: picture ? preview?.(deleted) : undefined,
         afterPicture: picture ? preview?.(inserted) : undefined,
-        from: text ? revisionText(deleted) : picture ? imageDetails(deleted) : undefined,
-        to: text ? revisionText(inserted) : picture ? imageDetails(inserted) : undefined,
+        from: text && deleted ? revisionText(deleted) : picture ? imageDetails(deleted) : undefined,
+        to: text && inserted ? revisionText(inserted) : picture ? imageDetails(inserted) : undefined,
         details: format ? formatDetails(el, zh) : [],
       };
     });
@@ -628,18 +700,21 @@ export class WordRevisions {
 // a toggle. The worker returns a Blob without committing the editor's dirty flag.
 export class WordSession {
   revisions: WordRevisions;
+  readonly citations: CitationFields;
   client?: import("@p10node/office-engine").DocumentClient;
   tracking = false;
   private pending = Promise.resolve();
 
-  constructor(bytes: Uint8Array) {
-    this.revisions = new WordRevisions(bytes);
+  constructor(bytes: Uint8Array, writing: WordWritingTools) {
+    this.citations = new CitationFields(writing);
+    this.revisions = new WordRevisions(bytes, this.citations);
   }
 
   snapshot(file: Promise<Blob>, exportFile = false) {
     const tracking = this.tracking;
+    const packet = this.citations.packet;
     const bytes = file.then(blob => blob.arrayBuffer()).then(buffer => new Uint8Array(buffer));
-    const result = Promise.all([this.pending, bytes]).then(([, data]) => this.revisions.update(data, tracking, exportFile));
+    const result = Promise.all([this.pending, bytes]).then(([, data]) => this.revisions.update(data, tracking, exportFile, packet));
     this.pending = result.then(() => undefined, () => undefined);
     return result;
   }

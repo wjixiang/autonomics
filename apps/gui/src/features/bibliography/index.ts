@@ -12,3 +12,8 @@ export { searchLibraryForPalette, snippetRanges, type PaletteLiteratureResult } 
 export { searchLibraryForCitation, type CitationSuggestion } from "./citation-suggest-search";
 export { ResearchNotes } from "./research-notes";
 export { notifyLibraryChange } from "./library-changes";
+export { watchLibraryChanges } from "./library-changes";
+
+// Keep citeproc and CSL assets out of the workbench's initial bundle.
+export const loadWordCitations = () => import("./writing/linked-word");
+export type { Cluster, Packet, RecordItem } from "./writing/model";

@@ -205,6 +205,47 @@ async fn catalog(conn: &Connection) -> Result<ProjectCatalog> {
     }
 }
 
+async fn save_catalog(conn: &Connection, next: &mut ProjectCatalog) -> Result<()> {
+    next.revision += 1;
+    conn.execute(
+        "INSERT INTO project_catalog(id, snapshot) VALUES (1, ?)
+             ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
+        [serde_json::to_string(&next)?],
+    )
+    .await?;
+    Ok(())
+}
+
+// Older gateways stored project-less tasks with an explicit null project_id.
+// Preserve the immutable creation request, run history and scheduling columns.
+async fn recover_unassigned_tasks(conn: &mut Connection) -> Result<()> {
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM tasks WHERE json_type(snapshot, '$.project_id') = 'null' LIMIT 1",
+            (),
+        )
+        .await?;
+    if rows.next().await?.is_none() {
+        return Ok(());
+    }
+    drop(rows);
+    let tx = conn.transaction().await?;
+    let mut projects = catalog(&tx).await?;
+    let id = projects.add_recovery_project();
+    let count = tx
+        .execute(
+            "UPDATE tasks SET snapshot = json_set(snapshot, '$.project_id', ?)
+         WHERE json_type(snapshot, '$.project_id') = 'null'",
+            [id.clone()],
+        )
+        .await?;
+    load(&tx).await?;
+    save_catalog(&tx, &mut projects).await?;
+    tx.commit().await?;
+    tracing::info!(count, project_id = %id, "Recovered unassigned tasks in an archived project");
+    Ok(())
+}
+
 pub(super) async fn project_access(conn: &Connection, task: &Task) -> Result<()> {
     if catalog(conn).await?.workspace(&task.project_id)? != task.input.workspace_id {
         return Err(Error::Conflict("task outside project workspace"));
@@ -227,7 +268,7 @@ impl Store {
         let db = turso::Builder::new_local(&dir.join("control-plane.db").to_string_lossy())
             .build()
             .await?;
-        let conn = db.connect()?;
+        let mut conn = db.connect()?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS project_catalog (
             id INTEGER PRIMARY KEY CHECK(id = 1), snapshot TEXT NOT NULL
@@ -248,6 +289,7 @@ impl Store {
         .await?;
         conn.execute("CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_at)", ())
             .await?;
+        recover_unassigned_tasks(&mut conn).await?;
         Ok(Self {
             db: tokio::sync::Mutex::new(conn),
             turn_gate: Default::default(),
@@ -559,13 +601,7 @@ impl Store {
                 }
             }
         }
-        next.revision += 1;
-        conn.execute(
-            "INSERT INTO project_catalog(id, snapshot) VALUES (1, ?)
-             ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
-            [serde_json::to_string(&next)?],
-        )
-        .await?;
+        save_catalog(&conn, &mut next).await?;
         Ok(next)
     }
 }
@@ -574,6 +610,67 @@ impl Store {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    async fn reopening_recovers_unassigned_tasks_once_without_granting_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let existing = Uuid::new_v4();
+        let (task, _) = store
+            .create(
+                existing,
+                Input {
+                    project_id: Some("p".into()),
+                    title: "Plan".into(),
+                    ..Input::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut snapshot = serde_json::to_value(task).unwrap();
+        snapshot["project_id"] = json!(null);
+        snapshot["input"]["project_id"] = json!(null);
+        snapshot["input"]["workspace_id"] = json!("");
+        let root = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        for (id, parent) in [(root, None), (child, Some(root))] {
+            snapshot["id"] = json!(id);
+            snapshot["parent_id"] = json!(parent);
+            store
+                .db
+                .lock()
+                .await
+                .execute(
+                    "INSERT INTO tasks(id, snapshot, updated_at) VALUES (?, ?, 0)",
+                    (id.to_string(), snapshot.to_string()),
+                )
+                .await
+                .unwrap();
+        }
+        drop(store);
+
+        let store = Store::open(dir.path()).await.unwrap();
+        let recovered = store.get(root).await.unwrap();
+        assert_eq!(recovered.input.project_id, None);
+        assert_eq!(
+            store.get(child).await.unwrap().project_id,
+            recovered.project_id
+        );
+        assert_eq!(store.get(existing).await.unwrap().project_id, "p");
+        let projects = store.projects().await.unwrap();
+        assert!(matches!(
+            projects.workspace(&recovered.project_id),
+            Err(Error::Conflict("project is archived"))
+        ));
+        drop(store);
+
+        let store = Store::open(dir.path()).await.unwrap();
+        assert_eq!(store.projects().await.unwrap().revision, 2);
+        assert_eq!(
+            store.get(root).await.unwrap().project_id,
+            recovered.project_id
+        );
+    }
 
     #[tokio::test]
     async fn tasks_require_a_project_or_parent() {

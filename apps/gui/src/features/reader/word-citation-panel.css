@@ -1,0 +1,47 @@
+.ms-citations {
+  width: clamp(285px, 29cqw, 375px);
+  line-height: 1.45;
+}
+.ms-citations button:disabled { cursor: default; opacity: .48; }
+.ms-cite-style, .ms-cite-search, .ms-cited, .ms-cite-results label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ms-cite-style { padding: 0 10px 6px; }
+.ms-cite-style select, .ms-cite-search {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  background: var(--background);
+}
+.ms-cite-style select, .ms-cite-search input { flex: 1; min-width: 0; }
+.ms-citations .ms-tabs button { flex: 1; font-weight: 500; }
+.ms-cite-search { margin: 10px; color: var(--muted-foreground); }
+.ms-cite-search:focus-within { border-color: var(--ring); }
+.ms-cite-search input { color: var(--foreground); outline: none; }
+.ms-cite-results { min-height: 72px; overflow: auto; flex: 1; padding: 0 6px; }
+.ms-cite-results label { padding: 9px; align-items: flex-start; cursor: pointer; border-radius: 6px; }
+.ms-cite-results label:hover { background-color: var(--muted); }
+.ms-cite-results label:has(:checked) { background-color: var(--accent); }
+.ms-cite-results input { margin-top: 2px; accent-color: var(--primary); }
+.ms-cite-results span { overflow-wrap: anywhere; text-align: left; }
+.ms-citations small { display: block; font-size: 11px; line-height: 1.45; margin-top: 4px; color: var(--muted-foreground); }
+.ms-cited { border-bottom: 1px solid var(--border); padding: 6px 0; }
+.ms-cited button:first-child { flex-direction: column; align-items: flex-start; flex: 1; min-width: 0; }
+.ms-cited b { text-align: left; }
+.ms-citations footer { padding: 10px; border-top: 1px solid var(--border); }
+.ms-citations footer > button { width: 100%; padding: 7px; font-weight: 500; }
+.ms-citations footer > div { display: flex; gap: 4px; flex-wrap: wrap; overflow-y: auto; max-height: 90px; margin-bottom: 8px; }
+.ms-citations footer > div button { background: var(--muted); max-width: 100%; }
+.ms-citations footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-citations footer svg { flex: none; }
+.ms-citations button.ms-insert { color: var(--primary-foreground); background: var(--primary); }
+.ms-citations button.ms-insert:hover:enabled { opacity: .9; }
+.ms-citations [role=alert], .ms-cite-error { color: var(--destructive); overflow-wrap: anywhere; }
+.ms-cite-error { position: absolute; bottom: 40px; left: 8px; z-index: 20; display: flex; gap: 6px; background: var(--popover); padding: 8px; font-size: 12px; }
+@container (max-width: 460px) {
+  .ms-bar { gap: 1px; }
+  .ms-bar button { padding-inline: 4px; }
+  .ms-bar button span, .ms-bar > span { display: none; }
+}

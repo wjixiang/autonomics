@@ -17,6 +17,8 @@
   box-sizing: content-box;
 }
 
+/* Field codes occupy editor positions but have no visible object to outline. */
+.word-workspace .de-p span[data-obj][data-tc]:empty { outline: none; }
 .word-workspace:has(.word-review) [data-tc] { cursor: pointer; }
 .word-workspace:has(.word-review) [data-tc=del] {
   color: #ad2836 !important;

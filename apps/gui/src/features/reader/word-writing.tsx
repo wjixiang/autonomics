@@ -1,10 +1,11 @@
-import { BookOpenText, Maximize2, Minimize2, Omega, X } from "lucide-react";
+import { BookOpenText, Maximize2, Minimize2, Omega, Quote, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ViewerController, ViewerOutline } from "@p10node/office-engine";
 import { manuscriptEditor } from "./word-live-review";
 import { manuscriptIndex } from "./word-manuscript";
 import type { WordSession } from "./word-revisions";
 import "./word-writing.css";
+import { WordCitationPanel } from "./word-citation-panel";
 
 type Props = {
   session: WordSession;
@@ -42,8 +43,12 @@ function ManuscriptPanel({ session, zh, controller, outline, close }: Props & { 
       unsubscribe();
     };
   }, [editor]);
-  const index = useMemo(() => manuscriptIndex(editor?.allParas() ?? [], outline),
-    [editor, outline, version]);
+  const index = useMemo(() => {
+    const rows = editor?.allParas() ?? [];
+    const fields = session.citations;
+    const bibliography = fields.packet && rows.find(row => row.p.runs.some(run => fields.key(run) === "bibliography"));
+    return manuscriptIndex(rows, outline, bibliography?.pa);
+  }, [session, editor, outline, version]);
   const tabs = {
     sections: zh ? "章节" : "Sections",
     captions: zh ? "图表" : "Captions",
@@ -93,7 +98,7 @@ function ManuscriptPanel({ session, zh, controller, outline, close }: Props & { 
 
 export default function WordWriting(props: Props) {
   const { zh, session, dirty, saving } = props;
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanel] = useState<"outline" | "citations" | null>(null);
   const [palette, setPalette] = useState(false);
   const [focus, setFocus] = useState(false);
   const [hint, setHint] = useState(false);
@@ -105,7 +110,7 @@ export default function WordWriting(props: Props) {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       if (workspace.querySelector('[role="dialog"], .de-find')) return;
       if (palette) setPalette(false);
-      else if (panel) setPanel(false);
+      else if (panel) setPanel(null);
       else setFocus(false);
       event.stopPropagation();
     };
@@ -131,10 +136,15 @@ export default function WordWriting(props: Props) {
     setPalette(false);
   }
   return <>
-    {panel && <ManuscriptPanel {...props} close={() => setPanel(false)} />}
+    <WordCitationPanel {...props} bar={bar} open={panel === "citations"} close={() => setPanel(null)} />
+    {panel === "outline" && <ManuscriptPanel {...props} close={() => setPanel(null)} />}
     <div ref={bar} className="ms-bar" data-focus={focus} onMouseDown={event => event.preventDefault()}>
-      <button type="button" aria-pressed={panel} onClick={() => { setPalette(false); setPanel(!panel); }}>
+      <button type="button" aria-pressed={panel === "outline"} onClick={() => { setPalette(false); setPanel(panel === "outline" ? null : "outline"); }}>
         <BookOpenText />{zh ? "手稿" : "Manuscript"}
+      </button>
+      <button type="button" aria-pressed={panel === "citations"}
+        onClick={() => { setPalette(false); setPanel(panel === "citations" ? null : "citations"); }}>
+        <Quote />{zh ? "引用" : "Citations"}
       </button>
       <button type="button" aria-expanded={palette} onClick={() => { setHint(false); setPalette(!palette); }}>
         <Omega />{zh ? "符号" : "Symbols"}
@@ -151,7 +161,7 @@ export default function WordWriting(props: Props) {
       </div>}
       <span>{saving ? (zh ? "保存中…" : "Saving…") : dirty ? (zh ? "未保存" : "Unsaved") : ""}</span>
       <button type="button" title={focusLabel} aria-label={focusLabel} aria-pressed={focus}
-        onClick={() => { setPalette(false); setPanel(false); setFocus(!focus); }}>
+        onClick={() => { setPalette(false); setPanel(null); setFocus(!focus); }}>
         {focus ? <Minimize2 /> : <Maximize2 />}<span>{focusLabel}</span>
       </button>
     </div>

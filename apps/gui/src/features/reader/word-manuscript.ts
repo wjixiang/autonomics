@@ -15,7 +15,7 @@ function wordCount(text: string) {
   return spaced.match(/[\p{L}\p{M}\p{N}]+(?:[-’'.][\p{L}\p{M}\p{N}]+)*/gu)?.length ?? 0;
 }
 
-export function manuscriptIndex(rows: { pa: string; p: Paragraph }[], outline: ViewerOutline | null) {
+export function manuscriptIndex(rows: { pa: string; p: Paragraph }[], outline: ViewerOutline | null, bibliography?: string) {
   const headings = new Map(outline?.items.map(item => [item.id, item.level]));
   const sections: Section[] = [];
   const captions: Anchor[] = [];
@@ -30,13 +30,15 @@ export function manuscriptIndex(rows: { pa: string; p: Paragraph }[], outline: V
     if (!text) continue;
     const id = pa.split(".")[0];
     const label = text.replace(/^\d+(?:\.\d+)*[.)、]?\s*/, "").replace(/[:：]$/, "").trim();
-    const isReferences = references.test(label);
+    const generated = pa === bibliography;
+    const isReferences = generated || references.test(label);
     const level = headings.get(pa) ?? (isReferences || commonHeading.test(label) ? 0 : undefined);
     const isHeading = pa === id && level !== undefined;
-    if (isHeading || !sections.length) {
+    if ((isHeading && !(generated && parents.at(-1)?.references)) || !sections.length) {
       const depth = isHeading ? level : 0;
       while (parents.length && parents.at(-1)!.level >= depth) parents.pop();
-      const section = { id, title: isHeading ? text : "", level: depth, count: 0,
+      const title = generated ? (/^(References|参考文献)\n/.exec(text)?.[1] ?? "References") : text;
+      const section = { id, title: isHeading ? title : "", level: depth, count: 0,
         references: isReferences || !!parents.at(-1)?.references };
       parents.push(section);
       sections.push(section);

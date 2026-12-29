@@ -374,6 +374,65 @@ try {
   const rejectedXml = documentXml(await saveWord());
   assert.match(rejectedXml, /old/);
   assert.doesNotMatch(rejectedXml, /sleep|pheno|noBreakHyphen|<w:(ins|del)\b/);
+  // Reference fields have invisible instruction runs, including an end marker
+  // after the last visible character. Keep these in the selected revision.
+  const reference = n => `<w:r><w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r><w:instrText xml:space="preserve"> REF Bookmark${n} \\h </w:instrText></w:r>
+    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>${n}</w:t></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const removedReference = reference(4).replaceAll("w:instrText", "w:delInstrText").replaceAll("w:t>", "w:delText>");
+  const longText = "The study examined the evidence. ".repeat(90);
+  const withFields = zipSync({ [word]: strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:pPr><w:spacing w:line="540" w:lineRule="exact"/></w:pPr><w:r><w:t>Introduction</w:t></w:r>${reference(1)}
+      <w:del w:id="81" w:author="Reviewer"><w:r><w:delText>Old findings</w:delText></w:r>${removedReference}</w:del>
+      <w:ins w:id="82" w:author="Reviewer"><w:r><w:t>${longText}</w:t></w:r>${reference(2)}
+        <w:r><w:t>Results</w:t></w:r>${reference(3)}</w:ins>
+      <w:ins w:id="83" w:author="Reviewer"><w:r><w:t>Adjacent</w:t></w:r></w:ins>
+    </w:p></w:body></w:document>`) });
+  for (const action of ["Accept", "Reject"]) {
+    await reopen(withFields);
+    const prefix = action === "Reject" ? "Draft " : "";
+    if (prefix) {
+      // Editing nearby makes the engine serialize field runs separately.
+      await editor.click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.insertText(prefix);
+      const pending = documentXml(await saveWord());
+      assert.equal(pending.match(/<w:ins\b/g)?.length, 2);
+      assert.equal(pending.match(/<w:del\b/g)?.length, 1);
+      assert.match(pending, /<w:delInstrText\b/);
+    }
+    await review.click();
+    await panel.getByRole("status", { name: "2 pending" }).waitFor();
+    assert.equal(await panel.locator("del").textContent(), "Old findings4");
+    assert.equal(await panel.locator("ins").textContent(), longText + "2Results3");
+    await page.waitForFunction(expected => {
+      const ranges = CSS.highlights.get("word-selection");
+      return document.querySelector(".de-pages .de-p[data-from]") && ranges && [...ranges].join("") === expected;
+    }, "Old findings4" + longText + "2Results3");
+    await panel.getByRole("button", { name: action, exact: true }).click();
+    await panel.getByRole("status", { name: "1 pending" }).waitFor();
+    assert.equal(await panel.locator("ins").textContent(), "Adjacent");
+    assert.deepEqual(await editor.locator("[data-tc]").allTextContents(), ["Adjacent"]);
+    await page.waitForFunction(() => {
+      const box = document.querySelector(".word-review article").getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    });
+    await panel.getByRole("button", { name: "Undo" }).click();
+    await panel.getByRole("status", { name: "2 pending" }).waitFor();
+    await panel.getByText(action + " remaining").click();
+    await panel.getByText("No pending changes").waitFor();
+    await closeReview();
+    const xml = documentXml(await saveWord());
+    assert.doesNotMatch(xml, /<w:(ins|del|delInstrText)\b/);
+    const ids = action === "Accept" ? ["1", "2", "3"] : ["1", "4"];
+    assert.deepEqual([...xml.matchAll(/ REF Bookmark(\d+) \\h /g)].map(m => m[1]), ids);
+    assert.equal(xml.match(/<w:fldChar\b/g)?.length, ids.length * 3);
+    assert.equal(xml.match(/w:val="superscript"/g)?.length, ids.length);
+    const visible = [...xml.matchAll(/<w:t\b[^>]*>(.*?)<\/w:t>/gs)].map(m => m[1]).join("");
+    assert.equal(visible, prefix + "Introduction1" + (action === "Accept" ? longText + "2Results3Adjacent" : "Old findings4"));
+  }
   // Large review queues must not remount the editor or displace earlier
   // typing when the batch is undone. Inspect the document before saving.
   const paragraphs = Array.from({ length: 981 }, (_, i) =>

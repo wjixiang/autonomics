@@ -28,6 +28,29 @@ struct Project {
 }
 
 impl ProjectCatalog {
+    pub(super) fn add_recovery_project(&mut self) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut name = "Recovered tasks".to_owned();
+        let mut suffix = 2;
+        while self
+            .projects
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            name = format!("Recovered tasks {suffix}");
+            suffix += 1;
+        }
+        // Legacy tasks had no project owner. Never grant them workspace access.
+        self.projects.push(Project {
+            id: id.clone(),
+            name,
+            archived: true,
+            pending_workspace_ids: Some(vec![]),
+            ..Project::default()
+        });
+        id
+    }
+
     pub(super) fn owner(&self, workspace: &str) -> Option<(&str, &str)> {
         self.projects
             .iter()
