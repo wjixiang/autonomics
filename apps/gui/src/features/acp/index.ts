@@ -9,6 +9,7 @@ if (!i18next.hasResourceBundle("en", "acp")) {
   i18next.addResourceBundle("en", "acp", enAcp);
 }
 
+export { useAcpFileLinks } from "./use-acp-file-links";
 export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 export { completeAcp, createAcpSession, type AcpCompletion } from "./acp-api";
 export { AcpDashboard } from "./acp-dashboard";

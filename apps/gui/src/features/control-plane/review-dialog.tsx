@@ -16,7 +16,8 @@ type Props = DialogContext & {
   task: Task;
 };
 
-function ReviewDocument({ label, text, edit, writing }: {
+function ReviewDocument({ workspaceId, label, text, edit, writing }: {
+  workspaceId: string;
   label: string; text: string; edit?: (value: string) => void; writing: boolean;
 }) {
   const { t } = useTranslation("work");
@@ -36,7 +37,7 @@ function ReviewDocument({ label, text, edit, writing }: {
       ? <Textarea className="review-editor" name="evidence" aria-label={label} value={text}
           placeholder={t("writeEvidence")} spellCheck={false} disabled={writing} onChange={e => edit(e.target.value)} />
       : <div className="review-preview" tabIndex={0} role="region" aria-label={t("showReport")}>
-          {text.trim() ? <ReportBody text={text} source={source} />
+          {text.trim() ? <ReportBody workspaceId={workspaceId} text={text} source={source} />
             : <p className="work-note p-4">{t(edit ? "emptyEvidence" : "noRunOutput")}</p>}
         </div>}
   </section>;
@@ -135,7 +136,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
         <DialogHeader className="review-title">
           <DialogTitle><ClipboardCheck size={17} />{title}</DialogTitle>
         </DialogHeader>
-        <ReviewDocument label={t(!editable ? "runOutput" : "evidence")}
+        <ReviewDocument workspaceId={task.input.workspace_id} label={t(!editable ? "runOutput" : "evidence")}
           text={evidence}
           edit={editable ? editEvidence : undefined} writing={writing} />
         <div className="work-form review-fields">

@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
-import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type AgentLinkAction, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
+import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
 import {
   combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
@@ -17,7 +17,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { ComposerTask } from "./composer-task";
 import { acpExternalApps } from "./acp-workspace-external";
-import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
+import { useAcpFileLinks } from "./use-acp-file-links";
 import {
   archiveAcpSession,
   askAcpSideQuestion,
@@ -67,10 +67,9 @@ import {
   useAcpSelector,
   useAcpSessionStream,
 } from "./acp-store";
-import { fetchAcpWorkspaceFiles, searchAcpWorkspaceFiles } from "./acp-workspace-api";
+import { searchAcpWorkspaceFiles } from "./acp-workspace-api";
 import { isFileLink } from "@/lib/file-links";
 import { resolveAcpFileLink } from "./acp-file-links";
-import { openAcpWorkspaceFile } from "./acp-workspace-file-opener";
 import { PermissionModeIcon } from "./acp-permission-icon";
 import type { PermissionMode, SessionDetail } from "./acp-types";
 
@@ -640,56 +639,8 @@ export function AcpSessionBody({
   const workspaceId = detail.workspace_id;
   const [fileLinkMenu, setFileLinkMenu] = useState<{ href: string; path: string; anchor: HTMLAnchorElement } | null>(null);
   const nativeFileActions = typeof window !== "undefined" && Boolean(window.autonomicsDesktop?.openAcpWorkspaceFile);
-  const openNativeFile = useCallback((path: string, action: AcpFileOpenAction) => {
-    if (!workspaceId) return;
-    void openAcpWorkspaceFileOnDesktop(workspaceId, path, action)
-      .catch((error: unknown) => toast.error(t("session.fileLinkSystemError", { error: String(error) })));
-  }, [t, workspaceId]);
-
-  const openMessageFileLink = useCallback((href: string) => {
-    const target = resolveAcpFileLink(href, detail.cwd);
-    if (!workspaceId || !target) {
-      toast.error(t("session.fileLinkOutsideWorkspace"));
-      return;
-    }
-    const slash = target.path.lastIndexOf("/");
-    void fetchAcpWorkspaceFiles(workspaceId, slash < 0 ? "" : target.path.slice(0, slash))
-      .then((files) => {
-        const file = files.find((entry) => entry.path === target.path && !entry.is_dir);
-        if (!file) throw new Error(t("session.fileLinkNotFound", { path: target.path }));
-        openAcpWorkspaceFile({ workspaceId, ...target, writable: file.writable }, sourceEditorId);
-      })
-      .catch((error: unknown) => toast.error(String(error)));
-  }, [detail.cwd, sourceEditorId, t, workspaceId]);
-
-  const describeFileLink = useCallback((href: string): AgentFileLink | undefined => {
-    if (!isFileLink(href)) return undefined;
-    const target = resolveAcpFileLink(href, detail.cwd);
-    if (!workspaceId || !target) return { address: href, hint: t("session.fileLinkOutsideWorkspace") };
-
-    const cwd = detail.cwd.replace(/[/\\]+$/, "");
-    const separator = /^[a-z]:\\|^\\\\/i.test(detail.cwd) ? "\\" : "/";
-    const path = cwd + separator + target.path.replaceAll("/", separator);
-    const location = target.position
-      ? `:${target.position.lineNumber}${target.position.column > 1 ? `:${target.position.column}` : ""}`
-      : "";
-    const actions: AgentLinkAction[] = [
-      { label: t("session.fileLinkOpen"), icon: <File />, group: "primary", run: () => openMessageFileLink(href) },
-    ];
-    if (window.autonomicsDesktop?.openAcpWorkspaceFile) {
-      actions.push(
-        { label: t("session.fileLinkDefaultApp"), icon: <ExternalLink />, group: "external", run: () => openNativeFile(target.path, "default_app") },
-        { label: t("session.fileLinkContainingFolder"), icon: <FolderOpen />, group: "external", run: () => openNativeFile(target.path, "containing_folder") },
-        ...acpExternalApps.map(({ label, action, icon: Icon }) => ({
-          label: t(label),
-          icon: <Icon />,
-          group: "external" as const,
-          run: () => openNativeFile(target.path, action),
-        })),
-      );
-    }
-    return { address: path + location, actions };
-  }, [detail.cwd, openMessageFileLink, openNativeFile, t, workspaceId]);
+  const { describeFileLink, openMessageFileLink, openNativeFile } =
+    useAcpFileLinks(workspaceId, detail.cwd, sourceEditorId);
 
   const showFileLinkMenu = useCallback((href: string, anchor: HTMLAnchorElement) => {
     if (!workspaceId || !isFileLink(href)) return false;

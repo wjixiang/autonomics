@@ -28,10 +28,10 @@ function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
     {run === task.current && liveRun(run) && <RunActivity task={task} run={run} />}
     <small className="block">{date(run.created_at)}{run.finished_at && " → " + date(run.finished_at)}</small>
     {runParts(run).map(part => {
-      if (part === "runOutput" || part === "reviewRecord") return <RunPartBody key={part} run={run} part={part} />;
+      if (part === "runOutput" || part === "reviewRecord") return <RunPartBody workspaceId={task.input.workspace_id} key={part} run={run} part={part} />;
       return <details key={part} open={part === "saved"}>
         <summary>{runPartName(run, part, t)}</summary>
-        <RunPartBody run={run} part={part} />
+        <RunPartBody workspaceId={task.input.workspace_id} run={run} part={part} />
       </details>;
     })}
   </div>;
@@ -96,7 +96,7 @@ export function DecisionHistory({ task, navigate }: { task: Task; navigate: Navi
         <b>{t(record.criterion_revision ? "historicalCheck" : change.kind)}</b> · {reviewerName(record.reviewer, t)} <small>{date(record.at)}</small>
         {description && <p>{description} {record.criterion_revision && " · v" + record.criterion_revision}</p>}
         {change.task_id ? <button className="work-link" onClick={() => navigate("tasks", change.task_id)}>{change.note}<ArrowUpRight size={13} /></button> : change.note}
-        {change.evidence && <WorkReport text={change.evidence} evidence initialOpen={false} />}
+        {change.evidence && <WorkReport workspaceId={task.input.workspace_id} text={change.evidence} evidence initialOpen={false} />}
         {record.evidence_sha256 && <small className="block font-mono">SHA-256 {record.evidence_sha256}</small>}
       </div>;
     })}

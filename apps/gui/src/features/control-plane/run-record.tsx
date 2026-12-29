@@ -65,7 +65,7 @@ export function RunActivity({ task, run }: { task: Task; run: Run }) {
   </span>;
 }
 
-export function RunPartBody({ run, part, inline }: { run: Run; part: RunPart; inline?: boolean }) {
+export function RunPartBody({ workspaceId, run, part, inline }: { workspaceId: string; run: Run; part: RunPart; inline?: boolean }) {
   const { t } = useTranslation("work");
   const { task_context: context, result, review } = run;
   switch (part) {
@@ -75,7 +75,7 @@ export function RunPartBody({ run, part, inline }: { run: Run; part: RunPart; in
       return <>
         {result?.error && <p className="text-destructive">{result.error}</p>}
         {showReason && <p>{reason}</p>}
-        {result?.assistant_text && <WorkReport key={run.id} text={result.assistant_text} inline={inline} />}
+        {result?.assistant_text && <WorkReport workspaceId={workspaceId} key={run.id} text={result.assistant_text} inline={inline} />}
         {run.reconciliation && <p>{run.reconciliation}</p>}
         {!result?.assistant_text && !result?.error && !showReason && !run.reconciliation &&
           <p className="work-note">{t(run.status === "succeeded" && !review ? "missingEvidence" : "noRunOutput")}</p>}
@@ -85,7 +85,7 @@ export function RunPartBody({ run, part, inline }: { run: Run; part: RunPart; in
     case "reviewRecord": return review && <div className="work-panel">
       <p><b>{t(review.decision === "accept" ? "accepted" : "returned")}</b> · {reviewerName(review.reviewer, t)} <small>{date(review.at)}</small></p>
       <p>{review.note}</p>
-      {review.evidence && <><WorkReport text={review.evidence} evidence initialOpen={false} />
+      {review.evidence && <><WorkReport workspaceId={workspaceId} text={review.evidence} evidence initialOpen={false} />
         <small className="block font-mono">SHA-256 {review.evidence_sha256}</small></>}
     </div>;
     case "dispatchedTask": return context && <>

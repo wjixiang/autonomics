@@ -56,6 +56,13 @@ try {
       { id: "unavailable", name: "Disabled harness", enabled: false },
     ]);
     if (path === "/acp/workspaces") return reply([{ id: "ws", name: "Retrieval lab", root_path: "/lab" }, { id: "study", name: "ARE lab", root_path: "/study", default_harness_id: "fixture" }, { id: "other", name: "Other lab", root_path: "/other" }]);
+    if (path === "/acp/workspaces/ws/files") {
+      return reply(new URL(req.url()).searchParams.get("path") === "reports"
+        ? [{ path: "reports/results.txt", is_dir: false, writable: false, len: 15, modified_at: now }] : []);
+    }
+    if (path === "/acp/workspaces/ws/file" && new URL(req.url()).searchParams.get("path") === "reports/results.txt") {
+      return route.fulfill({ contentType: "text/plain", body: "first\nsecond\n" });
+    }
     if (path === "/acp/sessions") return reply(sessions);
     if (path === "/acp/presets") return reply([]);
     assert.notEqual(path, "/goals");
@@ -137,6 +144,10 @@ try {
       const action = input.action;
       assert.ok(!("reviewer" in input));
       node.decisions.push({ ...input, reviewer: "user:local", at: now, version: ++node.version });
+      if (action.kind === "edit") {
+        const { kind, ...attributes } = action;
+        Object.assign(node, attributes);
+      }
       if (action.kind === "archive" || action.kind === "restore") {
         const branch = [node];
         for (const parent of branch) branch.push(...tasks.filter(t => t.parent_id === parent.id));
@@ -211,6 +222,7 @@ try {
   };
   await button(center.locator("header"), "New task").click();
   await fill("title", objective);
+  assert.equal(await dialog.locator("[name=parent_id]").count(), 0);
   await fill("description", "Check the reference dataset, compare the new model, and record a reproducible result.");
   await dialog.getByText("Constraints, priority and dependencies").click();
   await fill("constraints", "Use the frozen validation split");
@@ -221,7 +233,8 @@ try {
   assert.equal(root.parent_id, null);
   assert.equal(await button(detail, "Add subtask").count(), 0);
   await button(list, "Add subtask to " + root.title).click();
-  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), root.id);
+  await dialog.locator("[name=title]").waitFor();
+  assert.equal(await dialog.locator("[name=parent_id]").count(), 0);
   await dialog.getByRole("heading", { name: "New task" }).waitFor();
   await fill("title", "Measure recall at 10");
   await fill("description", prompt);
@@ -270,6 +283,7 @@ try {
       "| Recall@10 | 0.72 | **0.81** | 使用相同的验证集和查询条件 |",
       "| 查询数量 | 500 | 500 | 已排除重复样本 |",
       "| 分析范围 | 标题 | 全文 | 增加摘要和正文索引 |",
+      "", "[Results](reports/results.txt#L2) · [Outside](/lab-other/results.txt)",
       "", "## 复核步骤", "", "1. 核对输入文件 `queries.csv`。", "2. 使用相同参数重新计算召回率。",
       "", "```sh", "python evaluate.py --top-k 10 --input queries.csv --output reports/recall.csv", "```",
       "", "    Recall@10 improved from 0.72 to 0.81 on 500 queries.", "", "<script>window.unsafeReport = true</script>", "",
@@ -288,6 +302,22 @@ try {
   assert.equal(await report.locator("td strong").innerText(), "0.81");
   assert.equal(await report.locator("ol li").count(), 2);
   assert.equal(await report.locator("script").count(), 0);
+  // The source session was deleted. Resolve against the task workspace and keep the report open.
+  const fileCard = page.getByRole("dialog", { name: "File link" });
+  await report.getByRole("link", { name: "Outside" }).click();
+  await fileCard.getByText(/does not point to a file/).waitFor();
+  assert.equal(await button(fileCard, "Open file").count(), 0);
+  await page.keyboard.press("Escape");
+  await fileCard.waitFor({ state: "hidden" });
+  await report.getByRole("link", { name: "Results" }).click();
+  await fileCard.getByText("/lab/reports/results.txt:2", { exact: true }).waitFor();
+  await button(fileCard, "Open file").click();
+  const fileTab = page.getByRole("tablist", { name: "Split editor tabs" }).getByRole("tab", { name: "results.txt", exact: true });
+  await fileTab.waitFor();
+  await page.getByTestId("monaco-text-editor").locator(".line-numbers.active-line-number").getByText("2", { exact: true }).waitFor();
+  assert.ok(await report.isVisible());
+  await fileTab.getByRole("button", { name: /Close/ }).click();
+  await fileTab.waitFor({ state: "hidden" });
   assert.ok(await report.evaluate(el => el.scrollHeight > innerHeight * 0.44 && el.scrollHeight <= el.clientHeight + 1));
   assert.equal(await button(detail, "Show full task description").count(), 0);
   task.description = [prompt, ...Array(8).fill("核对基线和当前版本的召回率，列明验证集来源、样本数量及复核步骤。")].join("\n");
@@ -666,11 +696,13 @@ try {
   await page.setViewportSize({ width: 1280, height: 760 });
   await pane.getByText(group.title).click({ button: "right" });
   await menu("Add subtask").click();
-  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), group.id);
+  await dialog.locator("[name=title]").waitFor();
+  assert.equal(await dialog.locator("[name=parent_id]").count(), 0);
   await button(dialog, "Back").click();
   await entries.getByText(group.title).click({ button: "right" });
   await menu("Add sibling task").click();
-  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), root.id);
+  await dialog.locator("[name=title]").waitFor();
+  assert.equal(await dialog.locator("[name=parent_id]").count(), 0);
   await button(dialog, "Back").click();
   await pane.getByText(group.title).click({ button: "right" });
   await menu("Dispatch task").click();
@@ -979,6 +1011,15 @@ try {
   assert.equal(await live.count(), 0);
   await update({});
   await active.getByText(step).waitFor();
+  await taskAction(bundle, "编辑任务");
+  await dialog.getByText(/已发送给智能体/).waitFor();
+  await button(dialog, "返回").click();
+  await taskAction(bound, "编辑任务");
+  await fill("description", "追加输出校验");
+  await submit();
+  assert.equal(bound.description, "追加输出校验");
+  assert.equal(bound.current.status, "running");
+  assert.equal(bound.current.task_context.task.description, "");
   bound.current.status = "succeeded";
   bound.status = "in_review";
   // Continuation is limited to the original harness and approved alternatives.
@@ -1026,10 +1067,8 @@ try {
   assert.equal(await dialog.locator("[name=scope]").inputValue(), "task");
   await button(dialog, "返回").click();
   await button(list, "为「" + deepest.title + "」添加子任务").click();
-  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), deepest.id);
-  await button(dialog, "返回").click();
-  await button(center.locator("header"), "新建任务").click();
-  await dialog.locator("[name=parent_id]").selectOption(deepest.id);
+  await dialog.locator("[name=title]").waitFor();
+  assert.equal(await dialog.locator("[name=parent_id]").count(), 0);
   await fill("title", "逐项记录复核依据");
   assert.equal(await button(dialog, "添加条件").count(), 0);
   await submit();

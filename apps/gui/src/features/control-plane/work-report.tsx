@@ -1,9 +1,10 @@
-import { memo, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useState } from "react";
 import { ChevronDown, Copy, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { AgentMarkdownBody, copyText, renderAgentMarkdown } from "@/features/agent";
+import { useAcpFileLinks, useAcpWorkspaces } from "@/features/acp";
+import { AgentFileLinks, AgentMarkdownBody, copyText, renderAgentMarkdown } from "@/features/agent";
 
 function useCopyReport() {
   const { t } = useTranslation("work");
@@ -20,9 +21,14 @@ export function CopyReportButton({ text }: { text: string }) {
   </Button>;
 }
 
-// A saved run may outlive its session. Render the snapshot without resolving
-// paths against the currently open workspace or launching live visual frames.
-export const ReportBody = memo(function ReportBody({ text, source = false }: { text: string; source?: boolean }) {
+export const ReportEditorId = createContext<string | undefined>(undefined);
+
+// A report can outlive its session. Resolve files only in the task's own workspace.
+export const ReportBody = memo(function ReportBody({ workspaceId, text, source = false }: {
+  workspaceId: string; text: string; source?: boolean;
+}) {
+  const workspace = useAcpWorkspaces().workspaces?.find(w => w.id === workspaceId);
+  const { describeFileLink } = useAcpFileLinks(workspaceId, workspace?.root_path ?? "", useContext(ReportEditorId));
   const { t } = useTranslation("work");
   const copy = useCopyReport();
   const [rendered, setRendered] = useState<{ text: string; html: string }>();
@@ -44,12 +50,15 @@ export const ReportBody = memo(function ReportBody({ text, source = false }: { t
   }}>
     {source || html === "" ? <pre className="work-report-source">{text}</pre>
       : html === undefined ? <p className="work-note" role="status">{t("loading")}</p>
-      : <AgentMarkdownBody className="md" html={html} />}
+      : <AgentFileLinks.Provider value={describeFileLink}>
+          <AgentMarkdownBody className="md" html={html} />
+        </AgentFileLinks.Provider>}
   </div>;
 });
 
-export const WorkReport = memo(function WorkReport({ text, evidence = false, initialOpen = true, inline = false }: {
+export const WorkReport = memo(function WorkReport({ workspaceId, text, evidence = false, initialOpen = true, inline = false }: {
   text: string;
+  workspaceId: string;
   evidence?: boolean;
   initialOpen?: boolean;
   inline?: boolean;
@@ -68,6 +77,6 @@ export const WorkReport = memo(function WorkReport({ text, evidence = false, ini
       </Button>}
       <CopyReportButton text={text} />
     </div>
-    {expanded && <ReportBody text={text} source={source} />}
+    {expanded && <ReportBody workspaceId={workspaceId} text={text} source={source} />}
   </div>;
 });

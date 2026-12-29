@@ -8,6 +8,7 @@ import { ensureAcpLoaded, ensureAcpWorkspacesLoaded, refreshAcpOverview, refresh
 import { taskControls, taskIndex, type TaskCommand, date, itemKey, workspaceName, type Action, type Data, type Item, type Section } from "./model";
 import { activeProjectId, useProjectIndex } from "@/app/workbench/workbench-store";
 import { useWorkSnapshot } from "./work-snapshot";
+import { ReportEditorId } from "./work-report";
 import { ActionDialog } from "./action-dialog";
 import { TaskExplorer } from "./task-explorer";
 import { TaskDetail, Status } from "./details";
@@ -19,7 +20,8 @@ export type WorkRequest =
   | { section: "tasks"; id?: string; rowKey?: string; action?: "create" }
   | { section: "tasks"; id: string; version: number; action: "command"; command: TaskCommand };
 
-export function TaskCenter({ active, onSetup, request, consume }: {
+export function TaskCenter({ active, onSetup, request, consume, sourceEditorId }: {
+  sourceEditorId?: string;
   active: boolean; onSetup: () => void; request?: WorkRequest | null; consume: () => void;
 }) {
   const { t } = useTranslation("work");
@@ -126,7 +128,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const toggle = t(singlePane ? "showList" : "hideList");
   const resetFilters = () => { setQuery(""); setFilter(""); };
 
-  return <section className="work-center" aria-label={t("hub")} data-testid="task-center">
+  return <ReportEditorId.Provider value={sourceEditorId}><section className="work-center" aria-label={t("hub")} data-testid="task-center">
     <header className="work-bar">
       {section === "inbox" && rows.length > 0 && <Button className="work-focus" variant="ghost" size="icon-sm" aria-label={toggle}
         title={toggle} onClick={() => {
@@ -192,7 +194,12 @@ export function TaskCenter({ active, onSetup, request, consume }: {
             </button>)}
           </div>
         </aside>
-        <div className="work-detail" key={chosen?.id}>
+        <div className="work-detail" key={chosen?.id} onClickCapture={event => {
+          // Opening a file beside the inbox can shrink it into single-pane mode.
+          if (chosen && event.target instanceof Element && event.target.closest("a[data-agent-file-link]")) {
+            setSelected(chosen.id);
+          }
+        }}>
           {task && <TaskDetail task={task} tree={tree} data={data} item={item} navigate={navigate} openItem={openItem}
             open={setAction} write={write} writing={writing}
             navigation={<div className="work-jump">
@@ -212,5 +219,5 @@ export function TaskCenter({ active, onSetup, request, consume }: {
       </div>}
     {action && <ActionDialog projectId={project?.id} action={action} data={data} onSetup={onSetup} dismiss={() => setAction(undefined)}
       navigate={navigate} write={write} writing={writing} />}
-  </section>;
+  </section></ReportEditorId.Provider>;
 }

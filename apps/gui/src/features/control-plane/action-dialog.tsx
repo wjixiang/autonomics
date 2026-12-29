@@ -66,9 +66,8 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const needsHarness = kind === "continue" || launching && mode !== "plan" && mode !== "claim";
   const missingHarness = !harness && (needsHarness || mode === "claim" && !!harnessId);
   const needsSetup = needsHarness && (!harnesses.length || !workspace);
-  // The add button just preselects a parent in the same project task form.
-  const destination = creating ? task?.id : task?.parent_id;
-  const [parentId, setParentId] = useState(destination ?? "");
+  const [moveParentId, setMoveParentId] = useState(task?.parent_id ?? "");
+  const parentId = creating ? task?.id ?? "" : moveParentId;
   const parent = tree.byId.get(parentId);
   const subject = creating ? parent : task;
   const path = subject ? [...tree.ancestors(subject), subject] : [];
@@ -155,22 +154,6 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     }
   }
 
-  const parentPicker = (creating || kind === "move") && <label>{t("parent")}
-    <select name="parent_id" value={parentId} disabled={writing} onChange={event => {
-      const next = event.target.value;
-      setParentId(next);
-      const selected = tree.byId.get(next);
-      if (creating && selected) {
-        const ancestors = new Set([...tree.ancestors(selected), selected].map(node => node.id));
-        setDepIds(ids => ids.filter(id => !ancestors.has(id)));
-      }
-    }}>
-      <option value="">{t("root")}</option>
-      {tree.rows().filter(({ task: p }) => creating ? tree.expandable(p) :
-        p.id !== task?.id && !descendantIds.has(p.id) && (p.id === task?.parent_id || tree.expandable(p)))
-        .map(({ task: p, depth }) => <option key={p.id} value={p.id}>{taskOptionLabel(p, depth)}</option>)}
-    </select>
-  </label>;
   const reopen = creating || kind === "move" && parentId !== task?.parent_id ? parent
     : kind === "edit" ? task : undefined;
   const title = t(kind);
@@ -179,6 +162,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
       <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       <form className="work-form" onSubmit={submit}>
         {reopen?.status === "done" && <p className="work-note">{t("reopenHint")}</p>}
+        {kind === "edit" && task && tree.busy(task) && <p className="work-note">{t("editRunningHint")}</p>}
         {!creating && task && kind !== "edit" && <p className="work-subject">{task.title}</p>}
         {(kind === "archive" || kind === "restore") && <p className="work-note">{t(kind === "archive" ? "archiveHint" : "restoreHint")}</p>}
         {deleting && <>
@@ -189,7 +173,6 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           <p className="work-note">{t("deleteKeep")}</p>
         </>}
         {(creating || kind === "edit") && <>
-          {creating && parentPicker}
           <label>{t("title")}<Input autoFocus required name="title" defaultValue={creating ? "" : task?.title} /></label>
           <label>{t("taskObjective")}<Textarea name="description" defaultValue={creating ? "" : task?.description} placeholder={t("taskExample")} /></label>
           <details open={kind === "edit"}>
@@ -208,7 +191,14 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           </details>
         </>}
         {kind === "move" && task && <>
-          {parentPicker}
+          <label>{t("parent")}
+            <select name="parent_id" value={parentId} disabled={writing} onChange={event => setMoveParentId(event.target.value)}>
+              <option value="">{t("root")}</option>
+              {tree.rows().filter(({ task: p }) =>
+                p.id !== task.id && !descendantIds.has(p.id) && (p.id === task.parent_id || tree.expandable(p)))
+                .map(({ task: p, depth }) => <option key={p.id} value={p.id}>{taskOptionLabel(p, depth)}</option>)}
+            </select>
+          </label>
           <label>{t("order")}<select key={parentId} name="sort_order" defaultValue="retain">
             <option value="retain">{t("retainOrder")}</option>
             {siblings.map(other => <option key={other.id} value={other.id}>{t("before", { title: other.title })}</option>)}

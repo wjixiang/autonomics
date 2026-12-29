@@ -603,14 +603,14 @@ impl Tree {
         } else {
             task.require_unarchived()?;
         }
-        if matches!(command.action, Action::Move { .. } | Action::Edit { .. })
+        if matches!(command.action, Action::Move { .. })
             && self
                 .subtree(id)
                 .iter()
                 .any(|key| self.nodes[key].current.status.occupies_workspace())
         {
             return Err(Error::Conflict(
-                "resolve running attempts before moving or editing a subtree",
+                "resolve running attempts before moving a subtree",
             ));
         }
         if matches!(command.action, Action::Move { .. })

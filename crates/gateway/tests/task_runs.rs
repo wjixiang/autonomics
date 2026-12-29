@@ -1897,3 +1897,84 @@ async fn create_and_move_tasks_in_an_arbitrarily_deep_plan() {
     assert_eq!(queued["title"], "Independent");
     daemon.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bound_chat_turn_records_existing_session_without_resending() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+    for pending in [false, true] {
+        let id = Uuid::new_v4();
+        let url = format!("{base}/tasks/{id}");
+        let mut create = json!({"parent_id":input["parent_id"],"title":"Bound task"});
+        if pending {
+            create["await_claim"] = json!(true);
+            create["harness_id"] = input["harness_id"].clone();
+        }
+        let initial = send(http.put(&url).json(&create), &daemon.token, StatusCode::OK).await;
+        let session = daemon.acp.create_session(serde_json::from_value(json!({
+            "harness_id":input["harness_id"],"workspace_id":input["workspace_id"],"auto_start":false
+        })).unwrap()).await.unwrap().summary.id;
+        let chat = format!("{base}/acp/sessions/{session}");
+        http.put(format!("{chat}/work"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"task_id":id}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let bound = send(http.get(&url), &daemon.token, StatusCode::OK).await;
+        assert_eq!(bound["current"], initial["current"]);
+        let message = if pending {
+            "wait_for_cancel"
+        } else {
+            "my unique instructions"
+        };
+        let prompt = send(
+            http.post(format!("{chat}/prompt"))
+                .json(&json!({"text":message})),
+            &daemon.token,
+            StatusCode::ACCEPTED,
+        )
+        .await;
+        let task = wait(&daemon, &url, if pending { "running" } else { "succeeded" }).await;
+        let run = &task["current"];
+        assert_eq!(run["binding"]["session_id"], session);
+        assert_eq!(run["binding"]["turn_id"], prompt["turn_id"]);
+        assert!(prompt["turn_id"].is_string());
+        assert_eq!(run["claimed_session_id"], session);
+        assert_eq!(run["harness_id"], input["harness_id"]);
+        assert_eq!(run["model"], "test-model");
+        assert_eq!(run["task_context"]["task"]["title"], "Bound task");
+        let run_id = run["id"].as_str().unwrap();
+        if pending {
+            assert_eq!(initial["current"]["id"], run_id);
+            http.post(format!("{url}/runs/{run_id}/cancel"))
+                .bearer_auth(&daemon.token)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            wait(&daemon, &url, "cancelled").await;
+        } else {
+            assert_eq!(task["status"], "in_review");
+            assert_eq!(run["result"]["assistant_text"], "report");
+            assert_eq!(daemon.acp.list_sessions().await.unwrap().len(), 1);
+            let wire = std::fs::read_to_string(daemon.acp.home_dir().join("last-prompt")).unwrap();
+            assert!(wire.contains(message) && wire.contains(run_id), "{wire}");
+        }
+        let detail = daemon.acp.get_session(&session).await.unwrap();
+        assert_eq!(json!(detail.summary.work_context.unwrap().run_id), run_id);
+        assert_eq!(
+            detail
+                .events
+                .iter()
+                .filter(|event| event.kind == "user_prompt")
+                .count(),
+            1
+        );
+    }
+}

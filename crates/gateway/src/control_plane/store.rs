@@ -453,11 +453,18 @@ impl Store {
         let starting = task.current.status == Status::Preparing
             && (prior != Status::Preparing || task.current.id != run);
         let dispatch = prior == Status::Preparing && task.current.status == Status::Dispatching;
-        if starting || dispatch {
+        // An interactive ACP prompt is already reserved. Claim and snapshot
+        // it atomically, without exposing a Preparing run to the scheduler.
+        let interactive = matches!(prior, Status::Planned | Status::AwaitingClaim)
+            && task.current.status == Status::Running;
+        if starting || dispatch || interactive {
             let ready = project_access(&conn, &task)
                 .await
                 .and_then(|_| tree.dispatchable(&task));
-            if dispatch {
+            if interactive {
+                ready?;
+                task.current.task_context = Some(tree.context(&task)?);
+            } else if dispatch {
                 match ready {
                     Ok(()) => {
                         let mut context = tree.context(&task)?;
@@ -753,6 +760,68 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         assert!(store.list(false).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn editing_running_branch_preserves_dispatched_context_and_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let parent = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let plan = json!({"project_id":"p","title":"Parent"});
+        store
+            .create(parent, serde_json::from_value(plan).unwrap())
+            .await
+            .unwrap();
+        let input = json!({"parent_id":parent,"title":"Child","harness_id":"h"});
+        let (task, _) = store
+            .create(child, serde_json::from_value(input).unwrap())
+            .await
+            .unwrap();
+        let run = task.current.id;
+        for status in [Status::Dispatching, Status::Running] {
+            store
+                .change(child, run, |task| {
+                    task.current.status = status;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        for id in [parent, child] {
+            let version = store.get(id).await.unwrap().version;
+            let command = |action| {
+                serde_json::from_value(json!({
+                    "version":version, "reviewer":"user", "action":action
+                }))
+                .unwrap()
+            };
+            let movement = command(json!({"kind":"move","parent_id":null,"sort_order":1}));
+            assert!(matches!(
+                store.command(id, movement).await,
+                Err(Error::Conflict(_))
+            ));
+            let edit = command(json!({
+                "kind":"edit", "title":"Updated", "description":"Revised",
+                "constraints":["new"], "priority":1, "depends_on":[]
+            }));
+            store.command(id, edit).await.unwrap();
+        }
+        let task = store
+            .change(child, run, |task| {
+                task.current
+                    .finish(Status::Succeeded, ExecutionResult::default())
+            })
+            .await
+            .unwrap();
+        assert_eq!(task.title, "Updated");
+        assert_eq!(store.get(parent).await.unwrap().title, "Updated");
+        assert_eq!(task.current.id, run);
+        let sent = task.current.task_context.unwrap();
+        assert_eq!(sent["task"]["title"], "Child");
+        assert_eq!(sent["ancestors"][0]["title"], "Parent");
+        assert_eq!(sent["constraints"], json!([]));
     }
 
     #[tokio::test]

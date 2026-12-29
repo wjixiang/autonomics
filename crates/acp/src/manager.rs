@@ -3636,16 +3636,70 @@ impl AcpManager {
         }
         if let Some(provider) = self.work_provider.get().and_then(std::sync::Weak::upgrade)
             && let Ok(Some(row)) = self.storage.get_session(&live.session_id).await
-            && let (Some(workspace), Some(work)) =
-                (row.workspace_id.as_deref(), row.work_context.as_ref())
-            && let Some(context) = provider
-                .prompt_context(&live.session_id, workspace, work)
-                .await
+            && let (Some(workspace), Some(mut work)) =
+                (row.workspace_id.as_deref(), row.work_context)
         {
-            wire_prefix_parts.push(escape_context_commands(
-                live.harness_preset.as_deref(),
-                &context,
-            ));
+            // Both immediate and queued prompts reach this point only when they
+            // actually run. Tracked dispatches already have their own receiver.
+            if work.run_id.is_none()
+                && let Ok(id) = uuid::Uuid::parse_str(turn_id)
+            {
+                let state = live.state.lock().await;
+                let interactive = state
+                    .active_turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.turn_id == turn_id && turn.outcome_tx.is_none());
+                let model = state
+                    .config_options
+                    .iter()
+                    .find(|option| {
+                        option.category.as_deref() == Some("model") || option.id == "model"
+                    })
+                    .map(|option| option.current_value.clone())
+                    .or_else(|| {
+                        state
+                            .models
+                            .as_ref()
+                            .map(|models| models.current_model_id.clone())
+                    });
+                drop(state);
+                let turn = crate::InteractiveWorkTurn {
+                    session_id: &live.session_id,
+                    workspace_id: workspace,
+                    harness_id: &row.harness_id,
+                    turn_id: id,
+                    model,
+                };
+                if interactive
+                    && let Some((run, tx)) = provider.clone().track_prompt(&work, turn).await
+                {
+                    let mut state = live.state.lock().await;
+                    if let Some(active) =
+                        state.active_turn.as_mut().filter(|t| t.turn_id == turn_id)
+                    {
+                        active.outcome_tx = Some(tx);
+                        work.run_id = Some(run);
+                        if let Err(error) = self
+                            .storage
+                            .set_work_context(&live.session_id, workspace, Some(&work))
+                            .await
+                        {
+                            tracing::warn!(%error, %run, "could not persist interactive task binding");
+                        }
+                    }
+                    drop(state);
+                    self.emit_session_summary(&live.session_id).await;
+                }
+            }
+            if let Some(context) = provider
+                .prompt_context(&live.session_id, workspace, &work)
+                .await
+            {
+                wire_prefix_parts.push(escape_context_commands(
+                    live.harness_preset.as_deref(),
+                    &context,
+                ));
+            }
         }
         if wire_prefix_parts.is_empty() {
             text.to_string()

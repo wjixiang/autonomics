@@ -90,6 +90,8 @@ export function ComposerTask({ detail, busy, saving, onSaving }: {
           })}
           {!matches.length && <p className="p-2 text-muted-foreground">{t(needle ? "noResults" : "empty.tasks")}</p>}
         </div>
+        {!needle && bound && canClaim(bound) && !work?.run_id &&
+          <p className="px-1 text-muted-foreground">{t("boundTurnHint")}</p>}
         {!needle && bound && canClaim(bound) && <Button type="button" size="sm" variant="outline" title={bound.title}
           onClick={() => void save(() => claimTask(bound))}><Play />{t("claimRun")}</Button>}
       </>}

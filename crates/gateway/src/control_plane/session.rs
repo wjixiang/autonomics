@@ -2,6 +2,34 @@
 use super::*;
 use acp::{SessionSummary, SessionWorkContext};
 
+impl Task {
+    fn claim_session(&mut self, version: u64, session: &str, harness: &str) -> Result<()> {
+        self.check_version(version)?;
+        self.active()?;
+        if self.current.is_planned() {
+            self.plan_run(StartTask {
+                version,
+                harness_id: harness.to_owned(),
+                await_claim: true,
+                when_ready: false,
+                scheduled_at: None,
+            })?;
+        }
+        if self.current.status != Status::AwaitingClaim
+            || self
+                .current
+                .harness_id
+                .as_deref()
+                .is_some_and(|h| h != harness)
+        {
+            return Err(Error::Conflict("task cannot be claimed by this harness"));
+        }
+        self.current.harness_id = Some(harness.to_owned());
+        self.current.claimed_session_id = Some(session.to_owned());
+        Ok(())
+    }
+}
+
 impl ControlPlane {
     pub(super) async fn available_session(
         &self,
@@ -105,27 +133,7 @@ impl ControlPlane {
         let task = self
             .store
             .change(task_id, run.unwrap_or_default(), |task| {
-                task.check_version(version)?;
-                if task.current.is_planned() {
-                    task.plan_run(StartTask {
-                        version,
-                        harness_id: session.harness_id.clone(),
-                        await_claim: true,
-                        when_ready: false,
-                        scheduled_at: None,
-                    })?;
-                }
-                if task.current.status != Status::AwaitingClaim
-                    || task
-                        .current
-                        .harness_id
-                        .as_ref()
-                        .is_some_and(|h| h != &session.harness_id)
-                {
-                    return Err(Error::Conflict("task cannot be claimed by this harness"));
-                }
-                task.current.harness_id = Some(session.harness_id.clone());
-                task.current.claimed_session_id = Some(id.to_string());
+                task.claim_session(version, id, &session.harness_id)?;
                 task.current.status = Status::Preparing;
                 Ok(())
             })
@@ -215,6 +223,58 @@ impl ControlPlane {
 
 #[async_trait::async_trait]
 impl acp::WorkContextProvider for ControlPlane {
+    async fn track_prompt(
+        self: Arc<Self>,
+        work: &SessionWorkContext,
+        turn: acp::InteractiveWorkTurn<'_>,
+    ) -> Option<(Uuid, tokio::sync::oneshot::Sender<acp::TurnOutcome>)> {
+        let _gate = self.work_gate.lock().await;
+        let id = work.task_id;
+        let task = self.store.get(id).await.ok()?;
+        if work.run_id.is_some()
+            || task.project_id != work.project_id
+            || task.input.workspace_id != turn.workspace_id
+            || !matches!(task.current.status, Status::Planned | Status::AwaitingClaim)
+        {
+            return None;
+        }
+        let claim = self
+            .store
+            .change(id, task.current.id, |task| {
+                task.claim_session(task.version, turn.session_id, turn.harness_id)?;
+                task.current.model = turn.model;
+                task.current.binding = Some(Binding {
+                    session_id: turn.session_id.to_owned(),
+                    turn_id: turn.turn_id,
+                });
+                task.current.status = Status::Running;
+                Ok(())
+            })
+            .await;
+        let run = match claim {
+            Ok(task) => task.current.id,
+            Err(error) => {
+                tracing::debug!(%id, %error, "bound prompt remains context-only");
+                return None;
+            }
+        };
+        drop(_gate);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::supervise::spawn_safe(
+            &tokio::runtime::Handle::current(),
+            "interactive-task",
+            async move {
+                tokio::select! {
+                    _ = self.shutdown.cancelled() => {},
+                    result = self.settle_turn(id, run, rx) => if let Err(error) = result {
+                        tracing::warn!(%id, %run, %error, "could not settle interactive task");
+                    }
+                }
+            },
+        );
+        Some((run, tx))
+    }
+
     async fn prompt_context(
         &self,
         session: &str,

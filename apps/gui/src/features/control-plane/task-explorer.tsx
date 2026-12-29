@@ -312,7 +312,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
           </section>}
           {shown && !folder && !isTask && <div className="explorer-body">
             {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
-            {kind === "runPart" && <div className="work-run"><RunPartBody run={row.run} part={row.part} inline /></div>}
+            {kind === "runPart" && <div className="work-run"><RunPartBody workspaceId={task.input.workspace_id} run={row.run} part={row.part} inline /></div>}
             {kind === "history" && <DecisionHistory task={task} navigate={navigate} />}
           </div>}
         </div>;

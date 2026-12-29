@@ -137,9 +137,25 @@ pub struct SessionWorkContext {
     pub run_id: Option<uuid::Uuid>,
 }
 
+/// A user prompt already reserved by ACP. The task system must never resend it.
+pub struct InteractiveWorkTurn<'a> {
+    pub session_id: &'a str,
+    pub workspace_id: &'a str,
+    pub harness_id: &'a str,
+    pub turn_id: uuid::Uuid,
+    pub model: Option<String>,
+}
+
 /// Resolve the latest project context at prompt time, without coupling ACP to gateway storage.
 #[async_trait::async_trait]
 pub trait WorkContextProvider: Send + Sync {
+    /// Return a run ID and a terminal-result channel only for an eligible task.
+    async fn track_prompt(
+        self: std::sync::Arc<Self>,
+        work: &SessionWorkContext,
+        turn: InteractiveWorkTurn<'_>,
+    ) -> Option<(uuid::Uuid, tokio::sync::oneshot::Sender<TurnOutcome>)>;
+
     async fn prompt_context(
         &self,
         session: &str,

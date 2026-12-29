@@ -128,6 +128,25 @@ impl ControlPlane {
         });
     }
 
+    pub(super) async fn settle_turn(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        outcome: tokio::sync::oneshot::Receiver<acp::TurnOutcome>,
+    ) -> Result<()> {
+        let result = match outcome.await {
+            Ok(outcome) => ExecutionResult {
+                stop_reason: Some(outcome.stop_reason),
+                assistant_text: outcome.assistant_text,
+                touched_paths: outcome.touched_paths,
+                usage: outcome.usage,
+                error: outcome.error,
+            },
+            Err(_) => ExecutionResult::error("ACP outcome channel closed"),
+        };
+        self.settle(id, run, result.status(), result).await
+    }
+
     async fn settle(
         &self,
         id: Uuid,
@@ -259,17 +278,7 @@ impl ControlPlane {
                         .cancel_turn_if_current(&session, &turn.to_string())
                         .await;
                 }
-                let result = match tracked.outcome.await {
-                    Ok(outcome) => ExecutionResult {
-                        stop_reason: Some(outcome.stop_reason),
-                        assistant_text: outcome.assistant_text,
-                        touched_paths: outcome.touched_paths,
-                        usage: outcome.usage,
-                        error: outcome.error,
-                    },
-                    Err(_) => ExecutionResult::error("ACP outcome channel closed"),
-                };
-                self.settle(id, run, result.status(), result).await
+                self.settle_turn(id, run, tracked.outcome).await
             }
         };
         if owned {

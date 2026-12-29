@@ -225,7 +225,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   if (expandable) primary.push("newTask");
   if (canFinish && task.status !== "in_review") primary.push("complete");
   if (run && run.review?.decision !== "accept" && !final) more.push("checkpoint");
-  if (!busy && expandable) more.push("edit");
+  if (expandable) more.push("edit");
   const parent = tree.byId.get(task.parent_id ?? "");
   if (!busy && !tree.queued(task) && parent?.status !== "done" &&
     !parent?.decisions.some(event => event.action.task_id === task.id)) more.push("move");

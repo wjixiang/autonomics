@@ -762,7 +762,7 @@ export function registerWorkbenchEditorKinds(): void {
     kind: "task-center",
     title: () => i18n.t("work:hub"),
     icon: () => Target,
-    body: ({ editor, tab }) => <TaskCenter request={editor.state as WorkRequest | null}
+    body: ({ editor, tab }) => <TaskCenter sourceEditorId={editor.id} request={editor.state as WorkRequest | null}
       consume={() => patchEditorState(editor.id, null)} active={tab?.active ?? true} onSetup={() => openEditor({ kind: "acp" })} />,
     mount: "keep-alive",
   });
