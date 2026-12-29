@@ -238,13 +238,7 @@ pub(crate) async fn review_task(
     Json(mut review): Json<ReviewInput>,
 ) -> Result<Json<Task>> {
     review.reviewer = user.id.to_string();
-    Ok(Json(
-        state
-            .tasks
-            .store
-            .change(id, run, |task| task.review(review))
-            .await?,
-    ))
+    Ok(Json(state.tasks.review_task(id, run, review).await?))
 }
 
 #[utoipa::path(

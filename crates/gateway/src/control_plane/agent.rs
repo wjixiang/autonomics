@@ -255,7 +255,7 @@ impl Request for GetTask {
 
 #[tool(
     name = "task_create",
-    description = "Plan a task without running it, on user request. Supply parent_id to split any task at any depth. Omit for a project root. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
+    description = "Plan a task without running it, on user request. Supply parent_id to split any task at any depth, reopening completed ancestors. Omit for a project root. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
 )]
 #[serde(deny_unknown_fields)]
 struct CreateTask {
@@ -284,7 +284,7 @@ impl Request for CreateTask {
 
 #[tool(
     name = "task_update",
-    description = "On user request edit the title, description or priority of an unaccepted task. Supply version from task_get."
+    description = "On user request edit the title, description or priority of a task. Editing a completed task reopens it and its completed ancestors. Supply version from task_get."
 )]
 #[serde(deny_unknown_fields)]
 struct UpdateTask {

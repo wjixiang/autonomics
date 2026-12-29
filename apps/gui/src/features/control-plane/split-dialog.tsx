@@ -56,7 +56,7 @@ export function SplitDialog({ task, seed, data, writing, write, navigate, dismis
   const editor = useRef<HTMLTextAreaElement>(null);
   const tree = useMemo(() => taskIndex(data.tasks), [data.tasks]);
   const current = tree.byId.get(task.id);
-  const stale = current?.version !== task.version || !tree.active(task);
+  const stale = current?.version !== task.version || !tree.expandable(task);
   const pending = task.criteria.filter(c => c.accepted_at_version == null);
   const [draft, setDraft] = useState(() => criterionOutline(seed ? [seed] : []));
   const [error, setError] = useState("");
@@ -114,6 +114,7 @@ export function SplitDialog({ task, seed, data, writing, write, navigate, dismis
         </div>
       </DialogHeader>
       <form className="work-form" onSubmit={submit}>
+        {task.status === "done" && <p className="work-note">{t("reopenHint")}</p>}
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
           <div className="min-w-0">
             <div className="mb-1 flex h-7 items-center gap-1">

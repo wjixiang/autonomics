@@ -18,6 +18,7 @@ async fn fixture(daemon: &TestGateway) -> Value {
         echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"task","models":{"currentModelId":"test-model","availableModels":[{"modelId":"test-model","name":"Test"}]}}}'
         read -r prompt || exit 0
         touch "$PROBE/submitted"
+        printf '%s' "$prompt" > "$PROBE/last-prompt"
         case "$prompt" in
             *ask_twice*)
                 echo '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"task","toolCall":{"toolCallId":"tc","title":"Run tests","kind":"execute"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"}]}}'
@@ -110,6 +111,46 @@ async fn wait(daemon: &TestGateway, url: &str, status: &str) -> Value {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn return_reuses_original_session_and_dispatches_feedback_once() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let url = format!("http://{}/api/v1/tasks/{}", daemon.addr, Uuid::new_v4());
+    let http = Client::new();
+    let token = &daemon.token;
+    send(http.put(&url).json(&input), token, StatusCode::OK).await;
+    let first = wait(&daemon, &url, "succeeded").await;
+    let run = &first["current"];
+    let session = run["binding"]["session_id"].as_str().unwrap();
+    let feedback = "Recheck the frozen sample 7231";
+    let review = |task: &Value, decision: &str| {
+        let run = task["current"]["id"].as_str().unwrap();
+        http.post(format!("{url}/runs/{run}/review")).json(&json!({
+            "decision":decision, "version":task["version"], "note":feedback,"redispatch":true
+        }))
+    };
+    send(review(&first, "accept"), token, StatusCode::BAD_REQUEST).await;
+    let queued = send(review(&first, "return"), token, StatusCode::OK).await;
+    assert_eq!(queued["current"]["status"], "queued");
+    assert_eq!(queued["current"]["claimed_session_id"], session);
+    send(review(&first, "return"), token, StatusCode::CONFLICT).await;
+    let second = wait(&daemon, &url, "succeeded").await;
+    assert_eq!(second["history"].as_array().unwrap().len(), 1);
+    assert_eq!(second["history"][0]["review"]["note"], feedback);
+    assert_eq!(second["history"][0]["review"]["decision"], "return");
+    let revised = &second["current"];
+    assert_eq!(revised["attempt"], 2);
+    assert_eq!(revised["binding"]["session_id"], session);
+    assert_ne!(revised["binding"]["turn_id"], run["binding"]["turn_id"]);
+    assert_eq!(revised["task_context"]["revision"]["run_id"], run["id"]);
+    assert_eq!(daemon.acp.list_sessions().await.unwrap().len(), 1);
+    let prompt = std::fs::read_to_string(daemon.acp.home_dir().join("last-prompt")).unwrap();
+    assert!(prompt.contains(feedback), "{prompt}");
+    daemon.acp.delete_session(session).await.unwrap();
+    send(review(&second, "return"), token, StatusCode::CONFLICT).await;
+    assert_eq!(wait(&daemon, &url, "succeeded").await, second);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -443,11 +484,32 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
         ok(http.get(format!("{base}/tasks?parent_id={parent_id}"))).await,
         json!([accepted])
     );
-    conflict(
-        http.put(format!("{base}/tasks/{}", Uuid::new_v4()))
-            .json(&input),
-    )
+    // An accepted leaf and its completed parent both reopen in one write.
+    let followup = format!("{base}/tasks/{}", Uuid::new_v4());
+    let plan = json!({"parent_id":task_id,"title":"Check a second sample"});
+    let created = ok(http.put(&followup).json(&plan)).await;
+    assert_eq!(ok(http.put(&followup).json(&plan)).await, created);
+    let expanded = ok(http.get(&task)).await;
+    assert_eq!(expanded["status"], "in_progress");
+    assert_eq!(expanded["current"]["review"], accepted["current"]["review"]);
+    assert_eq!(expanded["progress"], json!({"total":1,"done":0}));
+    let reopened = ok(http.get(&parent)).await;
+    assert_eq!(reopened["version"], 8);
+    assert_eq!(reopened["status"], "in_progress");
+    assert_eq!(reopened["decisions"], closed["decisions"]);
+    assert_eq!(reopened["progress"]["done"], 0);
+    conflict(command(8, close())).await;
+    ok(http
+        .post(format!("{followup}/actions"))
+        .json(&json!({"version":1,"action":close()})))
     .await;
+    let ready = ok(http.get(&task)).await;
+    assert_eq!(ready["status"], "in_review");
+    ok(http
+        .post(format!("{task}/actions"))
+        .json(&json!({"version":ready["version"],"action":close()})))
+    .await;
+    assert_eq!(ok(command(8, close())).await["status"], "done");
     daemon.stop().await;
 }
 

@@ -1,17 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, Check, CircleCheck, Eye, FileText, Pencil, RotateCcw, Undo2 } from "lucide-react";
+import { Bot, Check, CircleCheck, ClipboardCheck, Eye, FileText, Pencil, RotateCcw, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import type { DialogContext } from "./action-dialog";
+import { useSessionAvailable } from "./run-record";
 import { date, harnessName, type Criterion, type Task } from "./model";
 import { CopyReportButton, ReportBody } from "./work-report";
 import "./review-dialog.css";
 
 type Props = DialogContext & {
   task: Task;
-  kind: "accept" | "return" | "verify";
+  kind: "audit" | "verify";
   criterion?: Criterion;
 };
 
@@ -54,20 +55,27 @@ export function ReviewDialog({ task, kind, criterion, data, dismiss, navigate, w
     node.current?.review?.decision === "accept" && node.current.review.evidence) : [];
   const source = sources.find(node => node.current?.id === sourceId);
   const stale = data.tasks.find(node => node.id === task.id)?.version !== task.version || (!!sourceId && !source);
-  const editable = kind !== "return" && !sourceId;
+  const [decision, setDecision] = useState<"accept" | "return">();
+  const [notes, setNotes] = useState({ accept: "", return: "", verify: "" });
+  const returning = decision === "return";
+  const sessionId = run?.binding?.session_id;
+  const available = useSessionAvailable(sessionId);
+  const [redispatch, setRedispatch] = useState(true);
+  const autoReturn = returning && !!sessionId && available !== false && redispatch;
+  const editable = kind === "verify" ? !sourceId : decision === "accept";
+  const noteKey = kind === "verify" ? "verify" : decision;
+  const noteLabel = t(returning ? "feedback" : kind === "audit" ? "auditNote" : "note");
   // Textareas normalize newlines. Keep the exact original bytes if the reviewer
   // made no effective edits, including when switching between preview and source.
   const snapshot = draft === original.replace(/\r\n?/g, "\n") ? original : draft;
   const title = t(kind);
-  const returning = kind === "return";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (writing || stale) return;
-    const form = new FormData(event.currentTarget);
-    const note = String(form.get("note") ?? "").trim();
+    if (writing || stale || !noteKey) return;
+    const note = notes[noteKey].trim();
     if (editable && !snapshot.trim()) return setError(t("emptyEvidence"));
-    if (!note) return setError(t("reviewRequired"));
+    if (!note) return setError(t("reviewRequired", { field: noteLabel }));
     setError("");
     try {
       const path = "/tasks/" + task.id;
@@ -79,7 +87,8 @@ export function ReviewDialog({ task, kind, criterion, data, dismiss, navigate, w
       } else {
         if (!run) return setError(t("stale"));
         await write("POST", path + "/runs/" + run.id + "/review", {
-          version, decision: kind, note, evidence: returning ? null : snapshot,
+          version, decision, note, evidence: returning ? null : snapshot,
+          ...(autoReturn ? { redispatch: true } : {}),
         });
       }
       navigate("tasks", task.id);
@@ -93,10 +102,10 @@ export function ReviewDialog({ task, kind, criterion, data, dismiss, navigate, w
     <DialogContent className="work-review" showCloseButton={!writing}>
       <form className="review-layout" onSubmit={submit} onChange={() => setError("")}>
         <DialogHeader className="review-title">
-          <DialogTitle>{returning ? <Undo2 size={17} /> : <CircleCheck size={17} />}{title}</DialogTitle>
+          <DialogTitle>{kind === "audit" ? <ClipboardCheck size={17} /> : <CircleCheck size={17} />}{title}</DialogTitle>
         </DialogHeader>
-        <ReviewDocument sourceId={sourceId} label={t(returning ? "runOutput" : "evidence")}
-          text={sourceId ? source?.current?.review?.evidence ?? "" : snapshot}
+        <ReviewDocument sourceId={sourceId} label={t(kind === "audit" && !editable ? "runOutput" : "evidence")}
+          text={kind === "audit" && !editable ? original : sourceId ? source?.current?.review?.evidence ?? "" : snapshot}
           edit={editable ? setDraft : undefined} writing={writing} />
         <div className="work-form review-fields">
           <div className="review-context">
@@ -114,18 +123,35 @@ export function ReviewDialog({ task, kind, criterion, data, dismiss, navigate, w
               {sources.map(node => <option key={node.id} value={node.current?.id}>{node.title} · #{node.current?.attempt}</option>)}
             </select>
           </label>}
-          <label>{t(returning ? "feedback" : "note")}
-            <Textarea name="note" required disabled={writing} placeholder={t(returning ? "feedbackHint" : "reviewNoteHint")} />
-          </label>
-          {kind === "accept" && snapshot !== original && <Button className="justify-self-start" size="xs" variant="outline"
+          {kind === "audit" && <fieldset className="audit-decision" disabled={writing}>
+            <legend>{t("auditDecision")}</legend>
+            {(["accept", "return"] as const).map(value => <label key={value}>
+              <input type="radio" name="decision" value={value} required checked={decision === value}
+                onChange={() => setDecision(value)} />
+              {t(value)}
+            </label>)}
+          </fieldset>}
+          {returning && (sessionId && available !== false
+            ? <label className="work-check">
+                <input type="checkbox" name="redispatch" checked={redispatch} disabled={writing}
+                  onChange={event => setRedispatch(event.target.checked)} />
+                {t("redispatch")}
+              </label>
+            : <p className="work-note">{t("manualReturn")}</p>)}
+          {noteKey && <label>{noteLabel}
+            <Textarea name="note" required disabled={writing} value={notes[noteKey]}
+              onChange={event => setNotes({ ...notes, [noteKey]: event.target.value })}
+              placeholder={t(returning ? "feedbackHint" : "reviewNoteHint")} />
+          </label>}
+          {decision === "accept" && snapshot !== original && <Button className="justify-self-start" size="xs" variant="outline"
             disabled={writing} onClick={() => { setDraft(original); setError(""); }}><RotateCcw />{t("restoreEvidence")}</Button>}
         </div>
         <div className="review-footer">
           {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
           <div>
             <Button variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-            <Button type="submit" disabled={writing || stale}>
-              {returning ? <Undo2 /> : <Check />}{t(writing ? "saving" : kind)}
+            <Button type="submit" disabled={writing || stale || !noteKey}>
+              {returning ? <Undo2 /> : <Check />}{t(writing ? "saving" : autoReturn ? "returnAndRun" : kind === "audit" ? "submitAudit" : "verify")}
             </Button>
           </div>
         </div>

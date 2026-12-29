@@ -304,7 +304,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
               {...dropZone(task)}>{content}</ContextMenuTrigger>
           </TaskMenu> : <div className="explorer-line">{content}</div>}
           {shown && !folder && <div className="explorer-body">
-            {row.kind === "criterion" && <CriterionBody task={task} row={row.check} open={open} active={tree.active(task)} />}
+            {row.kind === "criterion" && <CriterionBody task={task} row={row.check} open={open} active={tree.expandable(task)} />}
             {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
             {kind === "runPart" && <div className="work-run"><RunPartBody run={row.run} part={row.part} inline /></div>}
             {kind === "history" && <DecisionHistory task={task} navigate={navigate} />}

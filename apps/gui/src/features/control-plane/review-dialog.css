@@ -84,6 +84,15 @@
   align-content: start;
   padding: var(--review-pad);
 }
+.audit-decision { display: flex; gap: 8px; min-width: 0; }
+.audit-decision legend { margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+.work-form .audit-decision label {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  padding: 8px 4px; border: 1px solid var(--border); border-radius: 7px; cursor: pointer;
+}
+.audit-decision label:hover { background: var(--muted); }
+.audit-decision label:has(:checked) { border-color: var(--primary); color: var(--primary); }
+.work-form .audit-decision input { width: auto; accent-color: var(--primary); }
 .review-context { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .review-context p { font-size: 14px; font-weight: 500; line-height: 1.65; white-space: pre-wrap; text-wrap: balance; user-select: text; }
 .review-run { margin-top: 10px; flex-wrap: wrap; gap: 4px 7px; color: var(--muted-foreground); font-size: 12px; }

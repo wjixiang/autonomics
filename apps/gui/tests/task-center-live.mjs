@@ -113,7 +113,9 @@ async function execute() {
   }
   const first = await verifyAttempt(harness.id, "ARE-CHECK-83");
   if (!handoff) return;
-  await click(detail, "Request changes");
+  await click(detail, "Audit result");
+  await dialog.getByRole("radio", { name: "Request changes" }).check();
+  await dialog.locator("[name=redispatch]").uncheck();
   await fill("note", "Include the adjustment");
   await submit();
   await click(detail, "More");
@@ -168,7 +170,8 @@ async function review() {
   await detail.getByRole("button", { name: "Mark unread" }).waitFor();
   await detail.getByText("Session unavailable").first().waitFor();
   assert.equal(await detail.getByRole("button", { name: "Open session" }).count(), 0);
-  await click(detail, "Accept result");
+  await click(detail, "Audit result");
+  await dialog.getByRole("radio", { name: "Approve" }).check();
   await dialog.locator(".review-preview .md").getByText(expected).first().waitFor();
   await click(dialog, "Edit Markdown");
   assert.equal((await dialog.locator('[name=evidence]').inputValue()).trim(), expected);

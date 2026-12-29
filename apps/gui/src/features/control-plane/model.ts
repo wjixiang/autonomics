@@ -35,6 +35,7 @@ export type Run = {
   checkpoint: Checkpoint | null;
   scheduled_at: number | null;
   task_context?: {
+    revision?: { run_id: string; note: string };
     task?: Pick<Task, "title" | "description" | "version" | "criteria">;
     ancestors?: { title: string }[];
     completed_children?: { task_id: string; title: string; summary: string }[];
@@ -80,7 +81,7 @@ export type Data = {
   harnesses: HarnessConfig[];
 };
 export type TaskCommand = "newTask" | "split" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
-  | "addCriterion" | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "accept" | "return" | "checkpoint" | "continue";
+  | "addCriterion" | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "audit" | "checkpoint" | "continue";
 export type Action =
   | { kind: "newTask" }
   | { kind: "revise" | "verify"; task: Task; criterion: Criterion }
@@ -155,11 +156,13 @@ export function taskIndex(tasks: Task[]) {
   const order = rows();
   const state = new Map(order.map(({ task }, i) => [task.id, {
     start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: openTask(task),
+    expandable: !task.paused && task.status !== "cancelled",
     queued: task.current?.status === "queued" && !!task.current.dispatch_root_id, planned: false,
   }]));
   for (const { task } of order) {
     const entry = state.get(task.id)!;
     if (task.parent_id && !state.get(task.parent_id)?.active) entry.active = false;
+    if (task.parent_id && !state.get(task.parent_id)?.expandable) entry.expandable = false;
     entry.planned = entry.active && !task.current;
     const link = (id?: string) => {
       const target = id && state.get(id);
@@ -185,6 +188,7 @@ export function taskIndex(tasks: Task[]) {
     }
   }
   const active = (task: Task) => !!state.get(task.id)?.active;
+  const expandable = (task: Task) => !!state.get(task.id)?.expandable;
   const busy = (task: Task) => !!state.get(task.id)?.busy;
   const planned = (task: Task) => !!state.get(task.id)?.planned;
   const queued = (task: Task) => !!state.get(task.id)?.queued;
@@ -196,13 +200,14 @@ export function taskIndex(tasks: Task[]) {
     const entry = state.get(task.id);
     return entry && (entry.minRef < entry.start || entry.maxRef > entry.end);
   };
-  return { byId, children, ancestors, descendants, rows, ready, active, busy, planned, queued, branch, referenced };
+  return { byId, children, ancestors, descendants, rows, ready, active, expandable, busy, planned, queued, branch, referenced };
 }
 export type TaskIndex = ReturnType<typeof taskIndex>;
 
 export function taskControls(task: Task, tree: TaskIndex) {
   const run = task.current;
   const active = tree.active(task);
+  const expandable = tree.expandable(task);
   const final = task.status === "done";
   const resolved = task.progress.total === task.progress.done;
   const canRetry = !!run && ["failed", "cancelled", "abandoned"].includes(run.status);
@@ -215,20 +220,20 @@ export function taskControls(task: Task, tree: TaskIndex) {
     && task.criteria.every(c => c.accepted_at_version != null);
   if (canFinish && task.status === "in_review") primary.push("complete");
   if (tree.planned(task)) primary.push("start");
-  if (run?.status === "succeeded" && !run.review) primary.push("accept", "return");
+  if (run?.status === "succeeded" && !run.review) primary.push("audit");
   if (run?.status === "needs_confirmation" && active) primary.push("confirm");
   if (run?.status === "unknown") primary.push("reconcile");
   if (canRetry && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("retry");
   if (canContinue && run?.checkpoint && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("continue");
-  if (active) primary.push("newTask", "split");
+  if (expandable) primary.push("newTask", "split");
   if (canFinish && task.status !== "in_review") primary.push("complete");
   if (run && run.review?.decision !== "accept" && !final) more.push("checkpoint");
-  if (!busy && !final && !task.criteria.some(c => c.accepted_at_version != null) && run?.review?.decision !== "accept") more.push("edit");
+  if (!busy && expandable) more.push("edit");
   const parent = tree.byId.get(task.parent_id ?? "");
   if (!busy && !tree.queued(task) && parent?.status !== "done" &&
     !parent?.decisions.some(event => event.action.task_id === task.id)) more.push("move");
+  if (expandable) more.push("addCriterion");
   if (!final && task.status !== "cancelled") {
-    if (active) more.push("addCriterion");
     more.push(task.paused ? "resume" : "pause");
     if (!run && resolved) more.push("cancel");
   }
@@ -238,5 +243,5 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const label = (kind: TaskCommand) => kind === "newTask" ? "newChild"
     : kind === "start" && run ? "dispatchChildren"
     : kind === "cancelRun" && disabled(kind) ? "cancelling" : kind;
-  return { primary, more, disabled, label, canContinue, deleteBlock, active };
+  return { primary, more, disabled, label, canContinue, deleteBlock, active, expandable };
 }

@@ -96,6 +96,10 @@ pub(crate) struct Task {
     decisions: Vec<Record>,
     paused: bool,
     completed: bool,
+    // An accepted leaf that gained new work needs explicit completion, even if
+    // its last child is later moved or deleted.
+    #[serde(default)]
+    reopened: bool,
     cancelled: bool,
     #[serde(default)]
     review_read: bool,
@@ -298,6 +302,7 @@ impl Task {
             decisions: vec![],
             paused: false,
             completed: false,
+            reopened: false,
             cancelled: false,
             review_read: false,
             input,

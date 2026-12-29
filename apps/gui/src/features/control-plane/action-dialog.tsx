@@ -32,7 +32,7 @@ const lines = (value: string) => value.split("\n").map(line => line.trim()).filt
 
 export function ActionDialog(props: Props) {
   const { action } = props;
-  if (action.kind === "accept" || action.kind === "return" || action.kind === "verify") {
+  if (action.kind === "audit" || action.kind === "verify") {
     return <ReviewDialog {...props} task={action.task} kind={action.kind}
       criterion={action.kind === "verify" ? action.criterion : undefined} />;
   }
@@ -85,7 +85,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const excluded = new Set(path.map(p => p.id));
   const descendantIds = new Set(task && (kind === "move" || deleting) ? tree.descendants(task).map(t => t.id) : []);
   const dependencies = tree.rows().filter(row => !excluded.has(row.task.id));
-  const stale = creating ? !!parentId && (!parent || !tree.active(parent))
+  const stale = creating ? !!parentId && (!parent || !tree.expandable(parent))
     : deleting && (children.length !== descendantIds.size ||
       children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
     || task && tree.byId.get(task.id)?.version !== task.version;
@@ -175,16 +175,19 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
       }
     }}>
       <option value="">{t("root")}</option>
-      {tree.rows().filter(({ task: p }) => creating ? tree.active(p) :
-        p.id !== task?.id && !descendantIds.has(p.id) && (p.id === task?.parent_id || tree.active(p)))
+      {tree.rows().filter(({ task: p }) => creating ? tree.expandable(p) :
+        p.id !== task?.id && !descendantIds.has(p.id) && (p.id === task?.parent_id || tree.expandable(p)))
         .map(({ task: p, depth }) => <option key={p.id} value={p.id}>{taskOptionLabel(p, depth)}</option>)}
     </select>
   </label>;
+  const reopen = creating || kind === "move" && parentId !== task?.parent_id ? parent
+    : ["edit", "revise", "addCriterion"].includes(kind) ? task : undefined;
   const title = t(kind);
   return <Dialog open onOpenChange={open => { if (!open && !writing) dismiss(); }}>
     <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto" showCloseButton={!writing}>
       <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       <form className="work-form" onSubmit={submit}>
+        {reopen?.status === "done" && <p className="work-note">{t("reopenHint")}</p>}
         {!creating && task && kind !== "edit" && <p className="work-subject">{criterion?.description ?? task.title}</p>}
         {deleting && <>
           <p>{t("deleteTaskHint", { count: children.length })}</p>

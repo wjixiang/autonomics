@@ -15,7 +15,7 @@ export function CheckpointView({ value }: { value: Checkpoint }) {
   </div>)}</dl>;
 }
 
-function useSessionAvailable(sessionId?: string) {
+export function useSessionAvailable(sessionId?: string) {
   const available = useAcpSelector(s => {
     if (!sessionId) return null;
     if (s.sessions.some(session => session.id === sessionId)) return true;
@@ -92,6 +92,7 @@ export function RunPartBody({ run, part, inline }: { run: Run; part: RunPart; in
       {context.ancestors?.length ? <small>{context.ancestors.map(p => p.title).join(" / ")}</small> : null}
       <p className="font-medium">{context.task?.title}</p>
       {context.task?.description && <p className="whitespace-pre-wrap">{context.task.description}</p>}
+      {context.revision && <p className="whitespace-pre-wrap"><b>{t("feedback")}</b> · {context.revision.note}</p>}
       <ul className="list-disc pl-5">{context.task?.criteria?.map(c =>
         <li key={c.id}>{c.description} <small>v{c.revision}</small></li>)}</ul>
       {!!context.constraints?.length && <>

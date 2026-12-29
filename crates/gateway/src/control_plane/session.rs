@@ -3,7 +3,11 @@ use super::*;
 use acp::{SessionSummary, SessionWorkContext};
 
 impl ControlPlane {
-    async fn available_session(&self, id: &str, from_turn: bool) -> Result<SessionSummary> {
+    pub(super) async fn available_session(
+        &self,
+        id: &str,
+        from_turn: bool,
+    ) -> Result<SessionSummary> {
         let session = if from_turn {
             let detail = self.acp.get_session(id).await?;
             if detail.summary.archived
@@ -188,9 +192,13 @@ impl ControlPlane {
         if task.current.dispatch_root_id.is_some()
             && task.current.claimed_session_id.is_some()
             && (task.current.claimed_session_id.as_deref() != Some(id)
-                || !session
-                    .work_context
-                    .is_some_and(|c| c.project_id == work.project_id && c.task_id == task_id))
+                || !session.work_context.is_some_and(|c| {
+                    c.project_id == work.project_id
+                        && c.task_id == task_id
+                        && task.revision_request().is_none_or(|(previous, _)| {
+                            c.run_id == Some(previous) || c.run_id == Some(run_id)
+                        })
+                }))
         {
             return Err(Error::Conflict(
                 "assigned session no longer focuses on this task",
@@ -243,6 +251,9 @@ impl acp::WorkContextProvider for ControlPlane {
             } else {
                 "This attempt ended. Do not resume automatically."
             };
+        }
+        if data.get("revision").is_some() {
+            instruction = "Revise your previous result for this task according to revision.note. Respect inherited constraints. Do not dispatch child tasks. Submit the revised result for user review.";
         }
         data["workspace_id"] = serde_json::json!(workspace);
         Some(format!(

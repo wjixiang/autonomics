@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type LucideIcon, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, ListTree, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
+import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, ListTree, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { CriteriaPanel } from "./criteria-panel";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -105,7 +105,7 @@ export function DecisionHistory({ task, navigate }: { task: Task; navigate: Navi
 }
 
 const commandIcons: Partial<Record<TaskCommand, LucideIcon>> = {
-  start: Play, newTask: Plus, accept: Check, retry: RotateCcw, complete: CircleCheck, continue: Play, confirm: Play,
+  start: Play, newTask: Plus, audit: ClipboardCheck, retry: RotateCcw, complete: CircleCheck, continue: Play, confirm: Play,
 };
 
 export function TaskActions({ task, open, controls }: { task: Task; open: Open; controls: ReturnType<typeof taskControls> }) {
@@ -286,7 +286,7 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
         {children.map(node => <TaskLink key={node.id} node={node} navigate={navigate} />)}
       </Tabs.Panel>}
       {!!task.criteria.length && <Tabs.Panel value="criteria" keepMounted>
-        <CriteriaPanel task={task} open={open} active={controls.active} revealSections={revealSections} />
+        <CriteriaPanel task={task} open={open} active={controls.expandable} revealSections={revealSections} />
       </Tabs.Panel>}
       {!!constraints && <Tabs.Panel value="constraints">
         <TaskConstraints task={task} tree={tree} navigate={navigate} />
@@ -295,7 +295,7 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
         <TaskAttempts task={task} data={data} />
       </Tabs.Panel>}
       {!!task.decisions.length && <Tabs.Panel value="history"><DecisionHistory task={task} navigate={navigate} /></Tabs.Panel>}
-    </Tabs.Root> : controls.active && <div className="work-actions work-plan-options">
+    </Tabs.Root> : controls.expandable && <div className="work-actions work-plan-options">
       {controls.more.includes("edit") && <Button variant="ghost" size="sm" onClick={() => open({ kind: "edit", task })}>{t("edit")}</Button>}
       <Button variant="ghost" size="sm" onClick={() => open({ kind: "addCriterion", task })}><Plus />{t("addCriterion")}</Button>
     </div>}

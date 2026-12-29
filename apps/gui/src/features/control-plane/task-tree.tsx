@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEven
 import { useTranslation } from "react-i18next";
 import {
   type LucideIcon, Ban, Check, ChevronRight, Circle, CircleCheck, ClipboardCheck, ClipboardList, CornerDownRight,
-  ListChecks, ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2, Undo2,
+  ListChecks, ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2,
 } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, resolveHarnessIconProps, useAcpSelector } from "@/features/acp";
@@ -26,7 +26,7 @@ type Command = (task: Task, kind: TaskCommand, destination?: string | null) => v
 const menuIcons: Record<TaskCommand, LucideIcon> = {
   newTask: CornerDownRight, split: ListTree, start: Play, edit: Pencil, move: Move, addCriterion: ListChecks,
   pause: Pause, resume: Play, complete: CircleCheck, cancel: Ban, deleteTask: Trash2, cancelRun: Square,
-  retry: RotateCcw, confirm: Check, reconcile: SearchCheck, accept: ClipboardCheck, return: Undo2,
+  retry: RotateCcw, confirm: Check, reconcile: SearchCheck, audit: ClipboardCheck,
   checkpoint: Save, continue: Play,
 };
 
@@ -36,11 +36,11 @@ export function TaskMenu({ task, tree, controls, onOpen, onNewRoot, command, chi
 }) {
   const { t } = useTranslation("work");
   const parent = tree.byId.get(task.parent_id ?? "");
-  const canAddSibling = !task.parent_id || !!parent && tree.active(parent);
+  const canAddSibling = !task.parent_id || !!parent && tree.expandable(parent);
   const available = [...controls.primary, ...controls.more];
   const other = available.filter(kind => !["newTask", "split", "start", "cancel", "cancelRun", "deleteTask"].includes(kind));
   const danger = available.filter(kind => ["cancel", "cancelRun", "deleteTask"].includes(kind));
-  const hint = !controls.active ? "menuInactive"
+  const hint = !controls.expandable ? "menuInactive" : !controls.active ? "reopenHint"
     : !available.includes("start") ? "menuAssigned" : undefined;
 
   function item(kind: TaskCommand, destructive = false) {
@@ -80,7 +80,7 @@ export function useTaskDrag(tree: TaskIndex, command: Command) {
   const excluded = new Set(moving ? [moving, ...tree.descendants(moving)].map(n => n.id) : []);
   function dropZone(parent?: Task) {
     const dest = parent?.id ?? null;
-    const allowed = moving && moving.parent_id !== dest && (!parent || (!excluded.has(parent.id) && tree.active(parent)));
+    const allowed = moving && moving.parent_id !== dest && (!parent || (!excluded.has(parent.id) && tree.expandable(parent)));
     return {
       "data-target": !!allowed && target === (dest ?? "root"),
       onDragOver(event: DragEvent) {

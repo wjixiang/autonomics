@@ -84,6 +84,12 @@ try {
         criteria: input.criteria.map(c => ({ ...c, revision: 1, accepted_at_version: null })) };
       if (input.await_claim || input.harness_id) task.current = { id: "run", attempt: 1, harness_id: input.harness_id,
         status: input.await_claim ? "awaiting_claim" : input.scheduled_at ? "scheduled" : "preparing", created_at: now, scheduled_at: input.scheduled_at };
+      let parent = tasks.find(t => t.id === task.parent_id);
+      while (parent?.status === "done") {
+        parent.status = "in_progress";
+        parent.version++;
+        parent = tasks.find(t => t.id === parent.parent_id);
+      }
       tasks.push(task);
       return reply(task);
     }
@@ -314,13 +320,54 @@ try {
   const preview = documentPane.locator(".review-preview");
   const reviewFields = dialog.locator(".review-fields");
   const confirmReview = dialog.locator('[type="submit"]');
-  await button(detail, "Request changes").click();
+  await button(detail, "Audit result").click();
+  assert.equal(await confirmReview.isDisabled(), true);
+  await dialog.getByRole("radio", { name: "Request changes" }).check();
+  await dialog.getByText(/original session is unavailable/).waitFor();
   await preview.locator("table").waitFor();
   assert.equal(await dialog.locator("[name=evidence]").count(), 0);
   await button(dialog, "View source").click();
   assert.equal(await preview.locator("pre").textContent(), task.current.result.assistant_text);
+  await fill("note", "Please check the sample size.");
+  await page.route("**/tasks/*/runs/run/review", route => {
+    const request = route.request().postDataJSON();
+    assert.equal(request.decision, "return");
+    assert.ok(!request.redispatch);
+    assert.equal(request.note, "Please check the sample size.");
+    assert.equal(request.evidence, null);
+    return route.fulfill({ status: 409, json: { error: "Version conflict" } });
+  }, { times: 1 });
+  await confirmReview.click();
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await dialog.locator("[name=note]").inputValue(), "Please check the sample size.");
   await button(dialog, "Back").click();
 
+  sessions.push({ id: "original", harness_id: "fixture", title: "Original", status: "stopped", workspace_id: "ws",
+    work_context: { project_id: task.project_id, task_id: task.id, run_id: "run" }, created_at: now, updated_at: now });
+  task.current.binding.session_id = "original";
+  await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
+  await button(center, "Refresh").click();
+  await button(detail, "Open session").waitFor();
+  await button(detail, "Audit result").click();
+  await dialog.getByRole("radio", { name: "Request changes" }).check();
+  const autoReturn = dialog.locator("[name=redispatch]");
+  assert.ok(await autoReturn.isChecked());
+  await autoReturn.uncheck();
+  await button(dialog, "Submit audit").waitFor();
+  await autoReturn.check();
+  await fill("note", "Revise the report.");
+  await page.route("**/tasks/*/runs/run/review", route => {
+    const request = route.request().postDataJSON();
+    assert.equal(request.redispatch, true);
+    assert.equal(request.note, "Revise the report.");
+    return route.fulfill({ status: 409, json: { error: "Session busy" } });
+  }, { times: 1 });
+  await button(dialog, "Return and dispatch").click();
+  await dialog.getByRole("alert").waitFor();
+  await button(dialog, "Back").click();
+  sessions.pop();
+  task.current.binding.session_id = "deleted";
+  await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
   const originalTitle = task.title;
   task.title = "核对参考语料库的检索质量，复现前十条结果的召回率并比较基线";
   task.current.result.assistant_text += [
@@ -332,7 +379,8 @@ try {
   ].join("\r\n");
   await button(center, "Refresh").click();
   await detail.getByRole("heading", { name: task.title }).waitFor();
-  await button(detail, "Accept result").click();
+  await button(detail, "Audit result").click();
+  await dialog.getByRole("radio", { name: "Approve" }).check();
   await preview.locator("h1").filter({ hasText: "检索质量评估报告" }).waitFor();
   assert.equal(await preview.locator("table tbody tr").count(), 3);
   assert.equal(await preview.locator("td strong").innerText(), "0.81");
@@ -341,7 +389,7 @@ try {
   await fill("note", "复核了 500 条查询的原始结果。使用同一验证集重算，Recall@10 与报告一致。");
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
   await button(dialog, "编辑原文").waitFor();
-  await dialog.getByRole("heading", { name: "接受结果" }).click();
+  await dialog.getByRole("heading", { name: "审计结果" }).click();
   const reviewSize = async (width, height) => {
     await page.setViewportSize({ width, height });
     await page.waitForFunction(h => parseInt(document.documentElement.style.getPropertyValue("--app-height")) === h, height);
@@ -381,6 +429,13 @@ try {
   await preview.locator("strong").filter({ hasText: "Verified" }).waitFor();
   await button(dialog, "Edit Markdown").click();
   assert.equal(await dialog.locator("[name=evidence]").inputValue(), "  # Revised report\n\n**Verified**\n");
+  await dialog.getByRole("radio", { name: "Request changes" }).check();
+  assert.equal(await dialog.locator("[name=note]").inputValue(), "");
+  await fill("note", "Please recheck the sample.");
+  await preview.locator("table").waitFor();
+  await dialog.getByRole("radio", { name: "Approve" }).check();
+  assert.match(await dialog.locator("[name=note]").inputValue(), /500/);
+  assert.equal(await dialog.locator("[name=evidence]").inputValue(), "  # Revised report\n\n**Verified**\n");
   await fill("evidence", "   ");
   await confirmReview.click();
   await dialog.getByRole("alert").waitFor();
@@ -390,6 +445,7 @@ try {
   await preview.locator("table").waitFor();
   task.title = originalTitle;
   await submit();
+  assert.equal(task.current.review.decision, "accept");
   assert.equal(task.current.review.evidence, task.current.result.assistant_text);
   assert.equal(task.current.review.reviewer, "user:local");
   const expand = async node => {
@@ -562,6 +618,20 @@ try {
   await button(detail, "Complete task").click();
   await submit();
   assert.equal(root.status, "done");
+  await button(detail, "Split task").click();
+  await dialog.getByText(/Saving reopens/).waitFor();
+  await button(dialog, "Back").click();
+  await more("Edit task");
+  await dialog.getByText(/Saving reopens/).waitFor();
+  await button(dialog, "Back").click();
+  await button(pane, "Add subtask to " + task.title).click();
+  await dialog.getByText(/Saving reopens/).waitFor();
+  await fill("title", "Follow-up analysis");
+  await submit();
+  assert.equal(tasks.at(-1).parent_id, task.id);
+  assert.equal(task.status, "in_progress");
+  assert.equal(root.status, "in_progress");
+  assert.equal(task.current.review.decision, "accept");
   await button(center.locator("header"), "New task").click();
   await fill("title", "Publish summary");
   await submit();

@@ -29,6 +29,9 @@ pub(super) enum Decision {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviewInput {
     version: u64,
+    /// Queue another attempt in this run’s original ACP session on return.
+    #[serde(default)]
+    redispatch: bool,
     // Older clients send this field. The HTTP handler always replaces it
     // with the authenticated actor before applying the operation.
     #[serde(default)]
@@ -62,7 +65,90 @@ pub(super) fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
+impl ControlPlane {
+    pub(super) async fn review_task(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        input: ReviewInput,
+    ) -> Result<Task> {
+        if !input.redispatch {
+            return self.store.change(id, run, |task| task.review(input)).await;
+        }
+        if !matches!(input.decision, Decision::Return) {
+            return Err(Error::Invalid(
+                "only returned results can be dispatched again",
+            ));
+        }
+        // Serialize the original session reservation with claims and manual dispatch.
+        // The store rechecks the attempt and version before committing both changes.
+        let _gate = self.work_gate.lock().await;
+        let task = self.store.get(id).await?;
+        task.check_version(input.version)?;
+        if task.current.id != run {
+            return Err(Error::Conflict("stale run ID"));
+        }
+        let binding = task
+            .current
+            .binding
+            .as_ref()
+            .ok_or(Error::Conflict("missing original session"))?;
+        let session = self.available_session(&binding.session_id, false).await?;
+        if session.workspace_id.as_ref() != Some(&task.input.workspace_id)
+            || task
+                .current
+                .harness_id
+                .as_ref()
+                .is_some_and(|h| h != &session.harness_id)
+            || !session.work_context.is_some_and(|work| {
+                work.project_id == task.project_id && work.task_id == id && work.run_id == Some(run)
+            })
+            || !self
+                .acp
+                .get_harness(&session.harness_id)
+                .await
+                .is_ok_and(|h| h.enabled)
+        {
+            return Err(Error::Conflict(
+                "original session assignment changed or harness disabled",
+            ));
+        }
+        let task = self
+            .store
+            .change(id, run, |task| {
+                task.review(input)?;
+                let mut next = Run::new(task.current.attempt + 1);
+                next.status = Status::Queued;
+                next.claimed_session_id = Some(session.id);
+                next.harness_id = Some(session.harness_id);
+                next.dispatch_root_id = Some(id);
+                next.context = task
+                    .current
+                    .checkpoint
+                    .clone()
+                    .or_else(|| task.current.context.clone());
+                task.history
+                    .push(std::mem::replace(&mut task.current, next));
+                Ok(())
+            })
+            .await?;
+        self.schedule_changed.notify_one();
+        Ok(task)
+    }
+}
+
 impl Task {
+    // A manual handoff must never inherit private feedback meant for another session.
+    pub(super) fn revision_request(&self) -> Option<(Uuid, &str)> {
+        let previous = self.history.last()?;
+        if !previous.returned()
+            || self.current.claimed_session_id.as_ref()? != &previous.binding.as_ref()?.session_id
+        {
+            return None;
+        }
+        Some((previous.id, &previous.review.as_ref()?.note))
+    }
+
     pub(super) fn check_version(&self, version: u64) -> Result<()> {
         if self.version != version {
             return Err(Error::Conflict("stale task version"));

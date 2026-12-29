@@ -226,6 +226,14 @@ impl Task {
         Ok(())
     }
 
+    fn reopen(&mut self) {
+        self.completed = false;
+        self.reopened = true;
+        self.status = TaskStatus::Todo;
+        self.review_read = false;
+        self.current.read_items.clear();
+    }
+
     pub(super) fn bump(&mut self) {
         self.version += 1;
         self.updated_at = now();
@@ -298,8 +306,16 @@ impl Task {
         let mut evidence_sha256 = None;
         let mut criterion_revision = None;
         let done = self.status == TaskStatus::Done;
-        if done && !matches!(command.action, Action::Move { .. }) {
-            return Err(Error::Conflict("completed tasks are immutable"));
+        if done
+            && !matches!(
+                command.action,
+                Action::Move { .. }
+                    | Action::Edit { .. }
+                    | Action::AddCriterion { .. }
+                    | Action::Revise { .. }
+            )
+        {
+            return Err(Error::Conflict("task is already complete"));
         }
         match &command.action {
             Action::Pause => {
@@ -336,6 +352,7 @@ impl Task {
                     ));
                 }
                 self.completed = true;
+                self.reopened = false;
             }
             Action::AddCriterion {
                 criterion_id,
@@ -437,20 +454,15 @@ impl Task {
                 if title.trim().is_empty() {
                     return Err(Error::Invalid("provide a title"));
                 }
-                if self.current.accepted()
-                    || self
-                        .criteria
-                        .iter()
-                        .any(|c| c.accepted_at_version.is_some())
-                {
-                    return Err(Error::Conflict("accepted work cannot be rewritten"));
-                }
                 self.title = title.trim().to_owned();
                 self.description.clone_from(description);
                 self.priority = *priority;
                 self.constraints.clone_from(constraints);
                 self.depends_on.clone_from(depends_on);
             }
+        }
+        if done && !matches!(command.action, Action::Move { .. }) {
+            self.reopen();
         }
         self.review_read = false;
         self.current.read_items.clear();
@@ -600,7 +612,7 @@ impl Tree {
                 TaskStatus::InReview
             } else if total > 0 && done < total {
                 TaskStatus::InProgress
-            } else if run.accepted() && total == 0 && task.criteria.is_empty() {
+            } else if run.accepted() && !task.reopened && total == 0 && task.criteria.is_empty() {
                 TaskStatus::Done
             } else if run.accepted() || total > 0 && run.is_planned() {
                 TaskStatus::InReview
@@ -657,7 +669,24 @@ impl Tree {
         Ok(())
     }
 
-    pub fn command(&mut self, id: Uuid, command: Command) -> Result<()> {
+    // Only mutate the in-memory tree until the entire operation validates.
+    // The caller persists the reopened nodes together with the new work.
+    pub fn reopen_path(&mut self, mut parent: Option<Uuid>) -> Result<Vec<Uuid>> {
+        let mut changed = Vec::new();
+        while let Some(id) = parent {
+            let node = self.nodes.get_mut(&id).ok_or(Error::Missing)?;
+            if node.status == TaskStatus::Done {
+                node.reopen();
+                node.bump();
+                changed.push(id);
+            }
+            node.active()?;
+            parent = node.parent_id;
+        }
+        Ok(changed)
+    }
+
+    pub fn command(&mut self, id: Uuid, command: Command) -> Result<Vec<Uuid>> {
         self.get(id)?.check_version(command.version)?;
         if matches!(command.action, Action::Move { .. } | Action::Edit { .. })
             && self
@@ -677,18 +706,24 @@ impl Tree {
         {
             return Err(Error::Conflict("cannot move a queued assignment"));
         }
-        if let Action::Move {
-            parent_id: Some(parent),
-            ..
-        } = &command.action
-        {
-            self.require_path(self.get(*parent)?)?;
-        }
+        let task = self.get(id)?;
+        let mut changed = match &command.action {
+            Action::Move { parent_id, .. } if *parent_id != task.parent_id => {
+                self.reopen_path(*parent_id)?
+            }
+            Action::Edit { .. } | Action::Revise { .. } | Action::AddCriterion { .. }
+                if task.status == TaskStatus::Done =>
+            {
+                self.reopen_path(task.parent_id)?
+            }
+            _ => Vec::new(),
+        };
         let mut node = self.take(id)?;
         node.apply(command, self)?;
         self.nodes.insert(id, node);
         self.refresh()?;
-        Ok(())
+        changed.push(id);
+        Ok(changed)
     }
 
     pub fn context(&self, task: &Task) -> Result<Value> {

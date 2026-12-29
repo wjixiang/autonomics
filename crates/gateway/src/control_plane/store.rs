@@ -46,6 +46,18 @@ async fn ensure_unused(conn: &Connection, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+async fn save_changes(conn: &mut Connection, tree: &Tree, ids: &[Uuid]) -> Result<()> {
+    if let [id] = ids {
+        return save(conn, tree.get(*id)?).await;
+    }
+    let tx = conn.transaction().await?;
+    for id in ids {
+        save(&tx, tree.get(*id)?).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 impl Store {
     async fn remove(&self, removal: Removal) -> Result<()> {
         let _guard = self.turn_gate.read().await;
@@ -268,7 +280,7 @@ impl Store {
         worker: Option<(Uuid, Uuid)>,
     ) -> Result<(Task, bool)> {
         input.normalize()?;
-        let conn = self.db.lock().await;
+        let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         // Check the current branch under the same lock as the insert. A parent
         // may have been moved since the session's active turn was checked.
@@ -317,8 +329,6 @@ impl Store {
                 return Err(Error::Conflict("cannot parent a task to itself"));
             }
             let parent = tree.get(parent)?;
-            parent.active()?;
-            tree.require_path(parent)?;
             if input
                 .project_id
                 .as_ref()
@@ -335,14 +345,16 @@ impl Store {
             return Err(Error::Conflict("task outside project workspace"));
         }
         task.input.workspace_id = workspace.to_owned();
+        let mut changed = tree.reopen_path(task.parent_id)?;
         tree.insert_new(task)?;
         tree.refresh()?;
-        let task = tree.take(id)?;
+        let task = tree.get(id)?;
         if task.current.status == Status::Preparing {
-            tree.dispatchable(&task)?;
+            tree.dispatchable(task)?;
         }
-        save(&conn, &task).await?;
-        Ok((task, true))
+        changed.push(id);
+        save_changes(&mut conn, &tree, &changed).await?;
+        Ok((tree.take(id)?, true))
     }
 
     pub(super) async fn split(&self, root: Uuid, request: SplitRequest) -> Result<Vec<Uuid>> {
@@ -352,13 +364,10 @@ impl Store {
         let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         let parent = tree.get(root)?;
-        parent.check_version(request.version)?;
         if parent.project_id != request.project_id {
             return Err(Error::Conflict("split outside the selected project"));
         }
         project_access(&conn, parent).await?;
-        parent.active()?;
-        tree.require_path(parent)?;
         let workspace = parent.input.workspace_id.clone();
         let mut ids = Vec::with_capacity(request.tasks.len());
         let mut seen = std::collections::HashSet::from([root]);
@@ -398,12 +407,11 @@ impl Store {
         if replayed != 0 {
             return Err(Error::Conflict("cannot partially replay a split"));
         }
+        tree.get(root)?.check_version(request.version)?;
+        let mut changed = tree.reopen_path(Some(root))?;
         tree.refresh()?;
-        let tx = conn.transaction().await?;
-        for id in &ids {
-            save(&tx, tree.get(*id)?).await?;
-        }
-        tx.commit().await?;
+        changed.extend_from_slice(&ids);
+        save_changes(&mut conn, &tree, &changed).await?;
         Ok(ids)
     }
 
@@ -434,7 +442,14 @@ impl Store {
                 .and_then(|_| tree.dispatchable(&task));
             if dispatch {
                 match ready {
-                    Ok(()) => task.current.task_context = Some(tree.context(&task)?),
+                    Ok(()) => {
+                        let mut context = tree.context(&task)?;
+                        if let Some((previous, note)) = task.revision_request() {
+                            context["revision"] =
+                                serde_json::json!({"run_id":previous, "note":note});
+                        }
+                        task.current.task_context = Some(context);
+                    }
                     Err(error) => {
                         task.current.binding = None;
                         task.current
@@ -445,7 +460,8 @@ impl Store {
                 ready?;
             }
         } else if prior == Status::Planned
-            || task.current.status == Status::AwaitingClaim && task.current.id != run
+            || matches!(task.current.status, Status::AwaitingClaim | Status::Queued)
+                && task.current.id != run
         {
             project_access(&conn, &task).await?;
             tree.require_path(&task)?;
@@ -461,13 +477,12 @@ impl Store {
 
     pub(super) async fn command(&self, id: Uuid, command: Command) -> Result<Task> {
         let _guard = self.turn_gate.read().await;
-        let conn = self.db.lock().await;
+        let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         project_access(&conn, tree.get(id)?).await?;
-        tree.command(id, command)?;
-        let task = tree.take(id)?;
-        save(&conn, &task).await?;
-        Ok(task)
+        let changed = tree.command(id, command)?;
+        save_changes(&mut conn, &tree, &changed).await?;
+        tree.take(id)
     }
 }
 
@@ -697,6 +712,71 @@ mod tests {
         assert_eq!(json!(reopened.get(task_id).await.unwrap()), json!(accepted));
         assert_eq!(json!(reopened.get(parent).await.unwrap()), json!(decision));
         assert_eq!(reopened.list(false).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn completed_branches_reopen_atomically_and_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let root = Uuid::new_v4();
+        let leaf = Uuid::new_v4();
+        let sibling = Uuid::new_v4();
+        let cmd = |version: u64, action: serde_json::Value| {
+            serde_json::from_value(json!({"version":version,"reviewer":"user","action":action}))
+                .unwrap()
+        };
+        let complete = |v| cmd(v, json!({"kind":"complete"}));
+        for (id, parent) in [(root, None), (leaf, Some(root)), (sibling, Some(root))] {
+            store
+                .create(
+                    id,
+                    serde_json::from_value(
+                        json!({"project_id":"p","parent_id":parent,"title":"Plan"}),
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        for id in [leaf, sibling, root] {
+            store.command(id, complete(1)).await.unwrap();
+        }
+        let child = Uuid::new_v4();
+        let request = |version| {
+            serde_json::from_value(json!({"version":version,"project_id":"p",
+            "tasks":[{"id":child,"parent_id":leaf,"title":"Next"}]}))
+            .unwrap()
+        };
+        assert!(store.split(leaf, request(1)).await.is_err());
+        let invalid =
+            serde_json::from_value(json!({"title":"Cycle","parent_id":leaf,"depends_on":[root]}))
+                .unwrap();
+        assert!(store.create(child, invalid).await.is_err());
+        assert_eq!(store.get(root).await.unwrap().status, TaskStatus::Done);
+        assert_eq!(store.get(leaf).await.unwrap().version, 2);
+        assert_eq!(store.split(leaf, request(2)).await.unwrap(), vec![child]);
+        assert_eq!(store.split(leaf, request(2)).await.unwrap(), vec![child]);
+        drop(store);
+        let store = Store::open(dir.path()).await.unwrap();
+        let parent = store.get(root).await.unwrap();
+        assert_eq!(parent.status, TaskStatus::InProgress);
+        assert_eq!(parent.progress.done, 1);
+        assert_eq!(parent.version, 3);
+        assert_eq!(store.get(sibling).await.unwrap().status, TaskStatus::Done);
+        store.command(child, complete(1)).await.unwrap();
+        store.command(leaf, complete(3)).await.unwrap();
+        store.command(root, complete(3)).await.unwrap();
+        let edited = store.command(child,cmd(2,json!({"kind":"edit","title":"Revised","description":"","priority":0,"constraints":[],"depends_on":[]}))).await.unwrap();
+        assert_eq!(edited.status, TaskStatus::Todo);
+        assert_eq!(
+            store.get(root).await.unwrap().status,
+            TaskStatus::InProgress
+        );
+        assert_eq!(
+            store.get(leaf).await.unwrap().status,
+            TaskStatus::InProgress
+        );
     }
 
     #[tokio::test]
