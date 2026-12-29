@@ -81,7 +81,7 @@ try {
       waiting.current.status = "succeeded";
       return route.fulfill({ json: waiting });
     }
-    if (["/tasks", "/inbox"].includes(path)) return route.fulfill({ json: [] });
+    if (path === "/tasks") return route.fulfill({ json: [] });
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });

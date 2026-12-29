@@ -1,8 +1,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { gatewayRequest } from "@/gateway";
-import type { Data, Item, Task } from "./model";
+import type { Data, Task } from "./model";
 
-export type Snapshot = Pick<Data, "tasks" | "inbox">;
+export type Snapshot = Pick<Data, "tasks">;
 
 function createFeed(projectId: string) {
   const scope = "?project_id=" + encodeURIComponent(projectId);
@@ -17,17 +17,9 @@ function createFeed(projectId: string) {
     const controller = new AbortController();
     loading = controller;
     try {
-      const [tasks, inbox] = await Promise.all(["/tasks", "/inbox"].map(path =>
-        gatewayRequest("GET", path + scope + (path === "/tasks" ? "&include_archived=true" : ""), undefined, { signal: controller.signal })));
+      const tasks: Task[] = await gatewayRequest("GET", "/tasks" + scope + "&include_archived=true", undefined, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      // The lists are separate reads. Never present a decision against a different attempt.
-      const owned = (tasks as Task[]).filter(task => task.project_id === projectId);
-      const current = new Map(owned.map(task => [task.id, task]));
-      const valid = inbox.filter((entry: Item) => {
-        const task = current.get(entry.task_id);
-        return !task?.archived_by && task?.version === entry.version && (task.current?.id ?? task.id) === entry.run_id;
-      });
-      state = { snapshot: { tasks: owned, inbox: valid }, loadError: "" };
+      state = { snapshot: { tasks: tasks.filter(task => task.project_id === projectId) }, loadError: "" };
     } catch (cause) {
       if (controller.signal.aborted) return;
       state = { ...state, loadError: cause instanceof Error ? cause.message : String(cause) };

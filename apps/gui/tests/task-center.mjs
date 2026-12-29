@@ -26,10 +26,9 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  let approval;
   let catalog = { revision: 0, projects: [] };
   const now = Date.now();
-  const tasks = [], inbox = [], sessions = [], dispatches = [];
+  const tasks = [], sessions = [], dispatches = [];
   const objective = "Benchmark retrieval quality on the reference corpus";
   const prompt = "Compare ranked search results against the baseline";
   await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
@@ -76,7 +75,6 @@ try {
       }
       return reply(tasks);
     }
-    if (path === "/inbox") return reply(inbox);
     const id = path.split("/")[2];
     const input = req.postData() && req.postDataJSON();
     const node = tasks.find(t => t.id === id);
@@ -102,20 +100,11 @@ try {
       tasks.push(task);
       return reply(task);
     }
-    if (path === "/inbox/" + id + "/run/decision") {
-      approval = input;
-      inbox.pop();
-      return route.fulfill({ status: 204 });
-    }
-    if (path === "/inbox/" + id + "/run/read") {
-      inbox[0].read = input.read;
-      return route.fulfill({ status: 204 });
-    }
     if (path === "/tasks/" + id + "/runs/run/review") {
       assert.ok(!("reviewer" in input));
       node.current.review = { ...input, reviewer: "user:local", at: now };
       node.status = "done";
-      inbox.pop();
+      delete node.attention;
       return reply(node);
     }
 
@@ -262,18 +251,22 @@ try {
   task.current.status = "running";
   task.current.task_context = { ancestors: [{ title: root.title }], constraints: root.constraints };
   task.current.task_context.task = { title: task.title, version: 1, description: prompt };
-  inbox.push({ task_id: task.id, run_id: "run", version: 1, kind: "permission", read: false, updated_at: now,
-    request: { request_id: "read-file", session_id: "s", title: "Read scores", locations: [], created_at: now,
-      options: [{ option_id: "once", kind: "allow_once", name: "Read once" }] } });
+  task.attention = "permission";
+  task.current.binding = { session_id: "s", turn_id: "turn" };
   await button(center, "Refresh").click();
-  await button(pane, "Inbox").getByText("1").waitFor();
-  await button(pane, "Inbox").click();
+  await button(pane, "Needs attention").getByText("1").waitFor();
+  assert.equal(await taskRow(root).locator(".task-attention").innerText(), "1");
+  await button(detail, "Collapse all").click();
+  await button(pane, "Needs attention").click();
+  const attentionFilter = center.locator("select");
+  await taskRow(task).getByText("Awaiting approval").waitFor();
+  assert.equal(await attentionFilter.inputValue(), "attention");
   await detail.getByText("Context sent to the agent · v1").click();
-  await detail.locator(".work-run").getByText("Use the frozen validation split").waitFor();
+  await detail.getByText("Use the frozen validation split").first().waitFor();
   await screenshot("agent-context");
-  await button(detail, "Read once").click();
-  await center.getByText("You’re all caught up").waitFor();
-  assert.deepEqual(approval, { version: 1, request_id: "read-file", decision: { outcome: "selected", option_id: "once" } });
+  task.attention = "question";
+  await button(center, "Refresh").click();
+  await taskRow(task).getByText("Awaiting answer").waitFor();
 
   task.status = "in_review";
   Object.assign(task.current, { status: "succeeded", binding: { session_id: "deleted", turn_id: "turn" }, finished_at: now, result: {
@@ -289,12 +282,10 @@ try {
       "", "    Recall@10 improved from 0.72 to 0.81 on 500 queries.", "", "<script>window.unsafeReport = true</script>", "",
     ].join("\r\n"), touched_paths: ["reports/recall.csv"],
   } });
-  inbox.push({ task_id: task.id, run_id: "run", version: 1, kind: "review", read: false, updated_at: now });
+  task.attention = "review";
   await button(center, "Refresh").click();
-  await tab("Inbox");
-  await button(detail, "Mark read").click();
-  await button(detail, "Mark unread").waitFor();
-  await detail.getByText("Session unavailable").waitFor();
+  await detail.locator('[title="Session unavailable"]').first().waitFor();
+  await detail.locator('[data-part="runOutput"]').getByRole("treeitem").click();
   assert.equal(await button(detail, "Open session").count(), 0);
   const report = detail.locator(".work-report").first();
   await report.locator("h1").filter({ hasText: "检索质量评估报告" }).waitFor();
@@ -318,13 +309,13 @@ try {
   assert.ok(await report.isVisible());
   await fileTab.getByRole("button", { name: /Close/ }).click();
   await fileTab.waitFor({ state: "hidden" });
-  assert.ok(await report.evaluate(el => el.scrollHeight > innerHeight * 0.44 && el.scrollHeight <= el.clientHeight + 1));
+  await taskRow(task).dblclick();
   assert.equal(await button(detail, "Show full task description").count(), 0);
   task.description = [prompt, ...Array(8).fill("核对基线和当前版本的召回率，列明验证集来源、样本数量及复核步骤。")].join("\n");
   await button(center, "Refresh").click();
   const description = detail.locator(".work-objective p");
   await button(detail, "Show full task description").waitFor();
-  assert.ok(await description.evaluate(el => getComputedStyle(el).fontSize === "14px" && el.clientHeight <= 96 && el.scrollHeight > el.clientHeight));
+  assert.ok(await description.evaluate(el => getComputedStyle(el).fontSize === "13px" && el.clientHeight <= 96 && el.scrollHeight > el.clientHeight));
   await screenshot("task-description");
   await button(detail, "Show full task description").click();
   assert.ok(await description.evaluate(el => el.scrollHeight <= el.clientHeight + 1));
@@ -332,7 +323,6 @@ try {
   task.description = prompt;
   await button(center, "Refresh").click();
   await button(detail, "Show full task description").waitFor({ state: "hidden" });
-  await screenshot("inbox");
   await report.evaluate(el => el.scrollIntoView({ block: "start" }));
   await screenshot("task-report");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
@@ -345,9 +335,9 @@ try {
   await button(report, "View source").click();
   assert.equal(await report.locator("pre").textContent(), task.current.result.assistant_text);
   await button(report, "Preview").click();
-  await button(report, "Run result").click();
+  await detail.locator('[data-part="runOutput"]').getByRole("treeitem").click();
   assert.equal(await report.locator("table").count(), 0);
-  await button(report, "Run result").click();
+  await detail.locator('[data-part="runOutput"]').getByRole("treeitem").click();
   await report.locator("table").waitFor();
   // The same renderer is used for review, including code copying and safe markup.
   const documentPane = dialog.locator(".review-document");
@@ -366,7 +356,7 @@ try {
     return route.fulfill({ json: { harness_id: "second", stop_reason: stopReason,
       text: context.decision === "return" ? "Please check the sample size." : "The revised report is verified." } });
   });
-  await button(detail, "Audit result").click();
+  await taskAction(task, "Audit result");
   assert.equal(await confirmReview.isDisabled(), true);
   await dialog.getByRole("radio", { name: "Request changes" }).check();
   await dialog.getByText(/original session is unavailable/).waitFor();
@@ -400,7 +390,7 @@ try {
   await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
   await button(center, "Refresh").click();
   await button(detail, "Open session").waitFor();
-  await button(detail, "Audit result").click();
+  await taskAction(task, "Audit result");
   await dialog.getByRole("radio", { name: "Request changes" }).check();
   const autoReturn = dialog.locator("[name=redispatch]");
   assert.ok(await autoReturn.isChecked());
@@ -430,8 +420,8 @@ try {
     ...Array.from({ length: 12 }, (_, i) => (i + 1) + ". 核对第 " + (i + 1) + " 组验证样本的排序记录和检索结果。"),
   ].join("\r\n");
   await button(center, "Refresh").click();
-  await detail.getByRole("heading", { name: task.title }).waitFor();
-  await button(detail, "Audit result").click();
+  await taskRow(task).getByText(task.title).waitFor();
+  await taskAction(task, "Audit result");
   await dialog.getByRole("radio", { name: "Approve" }).check();
   await preview.locator("h1").filter({ hasText: "检索质量评估报告" }).waitFor();
   assert.equal(await preview.locator("table tbody tr").count(), 3);
@@ -527,6 +517,9 @@ try {
   assert.equal(task.current.review.decision, "accept");
   assert.equal(task.current.review.evidence, task.current.result.assistant_text);
   assert.equal(task.current.review.reviewer, "user:local");
+  await button(pane, "Needs attention").waitFor({ state: "hidden" });
+  await attentionFilter.selectOption("");
+  await button(detail, "Expand all").click();
   const expand = async node => {
     if (await node.getAttribute("aria-expanded") === "false") await node.click();
   };
@@ -1083,6 +1076,26 @@ try {
   await dialog.locator('[name="target-' + source.id + '"]').waitFor();
   await button(dialog, "返回").click();
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+  // Both trees link directly to the bound session, even under a collapsed ancestor.
+  await page.evaluate(async () => {
+    const { registerAcpOpeners } = await import("/src/features/acp/acp-store.ts");
+    window.openedSessions = [];
+    registerAcpOpeners({ openSession: id => window.openedSessions.push(id) });
+  });
+  source.attention = "question";
+  source.status = "in_progress";
+  source.current = { id: "deep-run", attempt: 1, status: "running", created_at: now,
+    binding: { session_id: "deep-session", turn_id: "deep-turn" } };
+  await button(detail, "Collapse all").click();
+  await button(center, "Refresh").click();
+  await button(pane, "Needs attention").click();
+  await taskRow(source).getByText("Awaiting answer").click();
+  assert.deepEqual(await page.evaluate(() => window.openedSessions), ["deep-session"]);
+  await taskRow(source).press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.openedSessions), ["deep-session", "deep-session"]);
+  assert.equal(await taskRow(delivery).locator(".task-attention").innerText(), "1");
+  await dashboard.locator('[data-task-node="' + source.id + '"] .work-status').click();
+  assert.deepEqual(await page.evaluate(() => window.openedSessions), Array(3).fill("deep-session"));
   await button(sidebar, "Global workbench").click();
   await tab("Tasks");
   await center.locator(".work-empty").waitFor();

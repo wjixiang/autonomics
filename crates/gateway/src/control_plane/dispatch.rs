@@ -95,7 +95,6 @@ impl Store {
         mut request: DispatchRequest,
         workspace: Option<&str>,
     ) -> Result<DispatchResult> {
-        let _guard = self.turn_gate.read().await;
         let mut conn = self.db.lock().await;
         let mut tree = store::load(&conn).await?;
         let task = tree.get(root)?;

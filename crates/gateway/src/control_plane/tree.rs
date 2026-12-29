@@ -175,8 +175,6 @@ impl Task {
         self.completed = false;
         self.reopened = true;
         self.status = TaskStatus::Todo;
-        self.review_read = false;
-        self.current.read_items.clear();
     }
 
     pub(super) fn bump(&mut self) {
@@ -319,10 +317,6 @@ impl Task {
         }
         if done && !archival && !matches!(command.action, Action::Move { .. }) {
             self.reopen();
-        }
-        if !archival {
-            self.review_read = false;
-            self.current.read_items.clear();
         }
         self.bump();
         self.decisions.push(Record {

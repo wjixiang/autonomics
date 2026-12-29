@@ -7,9 +7,6 @@ use turso::Connection;
 
 pub(super) struct Store {
     pub(super) db: tokio::sync::Mutex<Connection>,
-    // An inbox decision must stay on the validated version until ACP
-    // consumes it. Never hold the SQL connection while awaiting ACP.
-    pub(super) turn_gate: tokio::sync::RwLock<()>,
 }
 
 fn decode(row: turso::Row) -> Result<Task> {
@@ -91,7 +88,6 @@ async fn save_changes(conn: &mut Connection, tree: &Tree, ids: &[Uuid]) -> Resul
 
 impl Store {
     async fn remove(&self, removal: Removal) -> Result<()> {
-        let _guard = self.turn_gate.read().await;
         let mut conn = self.db.lock().await;
         let Removal {
             id,
@@ -179,13 +175,6 @@ impl ControlPlane {
             .await?;
         Ok(())
     }
-}
-
-async fn find(conn: &Connection, id: Uuid) -> Result<Option<Task>> {
-    let mut rows = conn
-        .query("SELECT snapshot FROM tasks WHERE id = ?", [id.to_string()])
-        .await?;
-    rows.next().await?.map(decode).transpose()
 }
 
 pub(super) async fn save(conn: &Connection, task: &Task) -> Result<()> {
@@ -323,7 +312,6 @@ impl Store {
         recover_unassigned_tasks(&mut conn).await?;
         Ok(Self {
             db: tokio::sync::Mutex::new(conn),
-            turn_gate: Default::default(),
         })
     }
 
@@ -437,7 +425,6 @@ impl Store {
         run: Uuid,
         change: impl FnOnce(&mut Task) -> Result<()>,
     ) -> Result<Task> {
-        let _guard = self.turn_gate.read().await;
         let conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         let mut task = tree.take(id)?;
@@ -491,7 +478,6 @@ impl Store {
             tree.require_path(&task)?;
         }
         task.bump();
-        task.current.read_items.clear();
         tree.nodes.insert(id, task);
         tree.refresh()?;
         let task = tree.take(id)?;
@@ -500,7 +486,6 @@ impl Store {
     }
 
     pub(super) async fn command(&self, id: Uuid, command: Command) -> Result<Task> {
-        let _guard = self.turn_gate.read().await;
         let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         project_access(&conn, tree.get(id)?).await?;
@@ -574,32 +559,6 @@ impl Store {
             .await?;
         }
         Ok(())
-    }
-
-    pub(super) async fn set_read(
-        &self,
-        id: Uuid,
-        run: Uuid,
-        version: u64,
-        key: String,
-        read: bool,
-    ) -> Result<()> {
-        let conn = self.db.lock().await;
-        let mut task = find(&conn, id).await?.ok_or(Error::Missing)?;
-        task.check_version(version)?;
-        if task.inbox_id() != run {
-            return Err(Error::Conflict("stale run ID"));
-        }
-        // Reading a notification must not invalidate outstanding decisions.
-        if task.current.is_planned() {
-            task.review_read = read;
-            return save(&conn, &task).await;
-        }
-        task.current.read_items.retain(|item| *item != key);
-        if read {
-            task.current.read_items.push(key);
-        }
-        save(&conn, &task).await
     }
 }
 

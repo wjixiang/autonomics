@@ -166,12 +166,10 @@ async function verifyAttempt(harnessId, answer) {
 async function review() {
   const task = await childTask();
   assert.equal(task.status, "in_review");
-  await click(center.locator("nav"), "Inbox");
-  await click(detail, "Mark read");
-  await detail.getByRole("button", { name: "Mark unread" }).waitFor();
-  await detail.getByText("Session unavailable").first().waitFor();
+  await center.locator("select").selectOption("attention");
+  await detail.locator('[title="Session unavailable"]').first().waitFor();
   assert.equal(await detail.getByRole("button", { name: "Open session" }).count(), 0);
-  await click(detail, "Audit result");
+  await taskAction(task.id, "Audit result");
   await dialog.getByRole("radio", { name: "Approve" }).check();
   await dialog.locator(".review-preview .md").getByText(expected).first().waitFor();
   await click(dialog, "Edit Markdown");
@@ -182,13 +180,12 @@ async function review() {
   await dialog.locator(".review-preview pre code").waitFor();
   await fill("note", "Checked arithmetic");
   await submit();
-  const [review] = await api("/inbox");
-  assert.equal(review.task_id, task.parent_id);
-  await click(center.locator("nav"), "Tasks");
+  assert.equal((await api("/tasks/" + task.parent_id)).attention, "review");
+  await center.locator("select").selectOption("");
   await taskAction(task.parent_id, "Complete task");
   await submit();
   await detail.locator(".explorer-status").getByText("Done", { exact: true }).first().waitFor();
-  assert.deepEqual(await api("/inbox"), []);
+  assert.equal((await api("/tasks/" + task.id)).attention, undefined);
   const accepted = await childTask();
   const parent = await api("/tasks/" + task.parent_id);
   assert.equal(parent.status, "done");
@@ -201,7 +198,7 @@ async function review() {
   assert.ok(parent.decisions.every(record => record.reviewer === "user:local"));
   assert.equal(accepted.current.review.evidence, snapshot);
 
-  console.log("Verified inbox, review, evidence and closure after restart");
+  console.log("Verified task attention, review, evidence and closure after restart");
 
   // Use the embedded GUI and the task creation route, then reload from storage.
   await click(center.locator("header"), "New task");

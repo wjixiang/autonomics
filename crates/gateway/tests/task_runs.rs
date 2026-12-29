@@ -534,13 +534,18 @@ async fn pause_during_harness_startup_blocks_dispatch_until_explicit_retry() {
     daemon.stop().await;
 }
 
-async fn inbox_item(daemon: &TestGateway, kind: &str) -> Value {
+async fn attention_task(daemon: &TestGateway, kind: &str) -> Value {
     let http = Client::new();
-    let url = format!("http://{}/api/v1/inbox", daemon.addr);
+    let url = format!("http://{}/api/v1/tasks", daemon.addr);
     tokio::time::timeout(TEST_TIMEOUT, async {
         loop {
-            let inbox = send(http.get(&url), &daemon.token, StatusCode::OK).await;
-            if let Some(entry) = inbox.as_array().unwrap().iter().find(|e| e["kind"] == kind) {
+            let tasks = send(http.get(&url), &daemon.token, StatusCode::OK).await;
+            if let Some(entry) = tasks
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["attention"] == kind)
+            {
                 return entry.clone();
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -551,7 +556,7 @@ async fn inbox_item(daemon: &TestGateway, kind: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn inbox_resolves_only_the_current_turn_and_request_and_read_is_not_acceptance() {
+async fn task_attention_tracks_native_acp_requests_and_parent_review() {
     let daemon = start_test_gateway().await;
     let http = Client::new();
     let mut input = fixture(&daemon).await;
@@ -564,96 +569,55 @@ async fn inbox_resolves_only_the_current_turn_and_request_and_read_is_not_accept
     ok(http.put(&url).json(&input)).await;
     let running = wait(&daemon, &url, "running").await;
     let run = running["current"]["id"].as_str().unwrap();
-    let permission = inbox_item(&daemon, "permission").await;
-    let request_id = &permission["request"]["request_id"];
-    let decision = |attempt: &str, version: &Value, request: &Value, choice: Value| {
-        http.post(format!("{base}/inbox/{id}/{attempt}/decision"))
-            .bearer_auth(token)
-            .json(&json!({"version":version,"request_id":request,"decision":choice}))
-            .send()
-    };
-    let allow = || json!({"outcome":"selected","option_id":"allow"});
-    let version = &permission["version"];
-    assert_eq!(
-        decision(run, &json!(0), request_id, allow())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::CONFLICT
-    );
-    assert_eq!(
-        decision(&Uuid::new_v4().to_string(), version, request_id, allow())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::CONFLICT
-    );
-    assert_eq!(
-        decision(
-            run,
-            version,
-            request_id,
-            json!({"outcome":"selected","option_id":"forged"})
-        )
+    let permission = attention_task(&daemon, "permission").await;
+    assert_eq!(permission["id"], json!(id));
+    let session = permission["current"]["binding"]["session_id"]
+        .as_str()
+        .unwrap();
+    let request = daemon
+        .acp
+        .get_session(session)
         .await
         .unwrap()
-        .status(),
-        StatusCode::BAD_REQUEST
-    );
-    let mark = |item: &Value| {
-        http.put(format!("{base}/inbox/{}/{}/read",item["task_id"].as_str().unwrap(),item["run_id"].as_str().unwrap())).bearer_auth(token)
-        .json(&json!({"version":item["version"],"request_id":item["request"]["request_id"],"read":true})).send()
-    };
-    assert_eq!(
-        mark(&permission).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(inbox_item(&daemon, "permission").await["read"], true);
-    assert_eq!(
-        decision(run, version, request_id, allow())
+        .pending_permissions
+        .remove(0);
+    let allow =
+        || serde_json::from_value(json!({"outcome":"selected","option_id":"allow"})).unwrap();
+    daemon
+        .acp
+        .respond_permission(session, &request.request_id, allow())
+        .await
+        .unwrap();
+    let question = attention_task(&daemon, "question").await;
+    assert_eq!(question["current"]["id"], run);
+    assert!(
+        daemon
+            .acp
+            .respond_permission(session, &request.request_id, allow())
             .await
-            .unwrap()
-            .status(),
-        StatusCode::NO_CONTENT
+            .is_err()
     );
-    let question = inbox_item(&daemon, "question").await;
-    assert_eq!(question["read"], false);
-    assert_eq!(
-        decision(run, version, request_id, allow())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::CONFLICT
-    );
-    assert_eq!(
-        decision(
-            run,
-            &question["version"],
-            &question["request"]["request_id"],
-            json!({"outcome":"answered","content":{"answer":"unit"}})
-        )
+    let question = daemon
+        .acp
+        .get_session(session)
         .await
         .unwrap()
-        .status(),
-        StatusCode::NO_CONTENT
-    );
-    let review = inbox_item(&daemon, "review").await;
-    assert_eq!(
-        mark(&review).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(inbox_item(&daemon, "review").await["read"], true);
-    assert_eq!(ok(http.get(&url)).await["status"], "in_review");
+        .pending_permissions
+        .remove(0);
+    let answer =
+        serde_json::from_value(json!({"outcome":"answered","content":{"answer":"unit"}})).unwrap();
+    daemon
+        .acp
+        .respond_permission(session, &question.request_id, answer)
+        .await
+        .unwrap();
+    let review = attention_task(&daemon, "review").await;
+    assert_eq!(review["status"], "in_review");
     ok(http.post(format!("{url}/runs/{run}/review")).json(&json!({"version":review["version"],"reviewer":"user","decision":"accept","note":"verified","evidence":"tests"}))).await;
     // Accepting the only child now raises a separate parent review.
-    let parent = inbox_item(&daemon, "review").await;
-    assert_eq!(parent["task_id"], input["parent_id"]);
-    assert_eq!(parent["read"], false);
-    assert_eq!(
-        mark(&parent).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(inbox_item(&daemon, "review").await["read"], true);
+    let parent = attention_task(&daemon, "review").await;
+    assert_eq!(parent["id"], input["parent_id"]);
+    assert!(ok(http.get(&url)).await["attention"].is_null());
     daemon.stop().await;
 }
 
@@ -721,22 +685,14 @@ async fn missed_schedule_survives_restart_until_confirmed_exactly_once() {
     let daemon = daemon
         .restart_after(std::time::Duration::from_millis(1050))
         .await;
-    let missed = inbox_item(&daemon, "missed_schedule").await;
-    assert_eq!(missed["run_id"], run);
+    let missed = attention_task(&daemon, "missed_schedule").await;
+    assert_eq!(missed["current"]["id"], run);
     assert!(daemon.acp.list_sessions().await.unwrap().is_empty());
-    let read = http
-        .put(format!(
-            "http://{}/api/v1/inbox/{id}/{run}/read",
-            daemon.addr
-        ))
-        .bearer_auth(&daemon.token)
-        .json(&json!({"version":missed["version"],"read":true}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(read.status(), StatusCode::NO_CONTENT);
     let daemon = daemon.restart_after(std::time::Duration::ZERO).await;
-    assert_eq!(inbox_item(&daemon, "missed_schedule").await["read"], true);
+    assert_eq!(
+        attention_task(&daemon, "missed_schedule").await["id"],
+        json!(id)
+    );
     let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
     let confirm = |version: &Value| {
         http.post(format!("{url}/runs/{run}/confirm"))
@@ -752,7 +708,7 @@ async fn missed_schedule_survives_restart_until_confirmed_exactly_once() {
     let statuses = [a.unwrap().status(), b.unwrap().status()];
     assert!(statuses.contains(&StatusCode::OK) && statuses.contains(&StatusCode::CONFLICT));
     wait(&daemon, &url, "succeeded").await;
-    assert_eq!(inbox_item(&daemon, "review").await["read"], false);
+    assert_eq!(attention_task(&daemon, "review").await["id"], json!(id));
     assert_eq!(daemon.acp.list_sessions().await.unwrap().len(), 1);
     daemon.stop().await;
 }
@@ -768,49 +724,48 @@ async fn permission_from_previous_attempt_cannot_authorize_retry() {
     input["description"] = json!("ask_twice");
     let ok = |request| send(request, &daemon.token, StatusCode::OK);
     ok(http.put(&task).json(&input)).await;
-    let reply = |item: &Value, request: &Value, decision: Value| {
-        let run = item["run_id"].as_str().unwrap();
-        http.post(format!("{base}/inbox/{id}/{run}/decision"))
-            .bearer_auth(&daemon.token)
-            .json(&json!({"version":item["version"],"request_id":request,"decision":decision}))
-            .send()
-    };
-    wait(&daemon, &task, "running").await;
-    let first = inbox_item(&daemon, "permission").await;
-    let request = &first["request"]["request_id"];
-    assert_eq!(
-        reply(&first, request, json!({"outcome":"cancelled"}))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NO_CONTENT
-    );
-    wait(&daemon, &task, "cancelled").await;
-    let old_run = first["run_id"].as_str().unwrap();
-    ok(http.post(format!("{task}/runs/{old_run}/retry"))).await;
-    wait(&daemon, &task, "running").await;
-    let second = inbox_item(&daemon, "permission").await;
-    assert_ne!(first["run_id"], second["run_id"]);
-    assert_ne!(request, &second["request"]["request_id"]);
-    let allow = || json!({"outcome":"selected","option_id":"allow"});
-    for item in [&first, &second] {
-        assert_eq!(
-            reply(item, request, allow()).await.unwrap().status(),
-            StatusCode::CONFLICT
-        );
-    }
-    assert_eq!(inbox_item(&daemon, "permission").await, second);
-    assert_eq!(
-        reply(
-            &second,
-            &second["request"]["request_id"],
-            json!({"outcome":"cancelled"})
-        )
+    let first = attention_task(&daemon, "permission").await;
+    let session = first["current"]["binding"]["session_id"].as_str().unwrap();
+    let request = daemon
+        .acp
+        .get_session(session)
         .await
         .unwrap()
-        .status(),
-        StatusCode::NO_CONTENT
+        .pending_permissions
+        .remove(0);
+    let cancel = || serde_json::from_value(json!({"outcome":"cancelled"})).unwrap();
+    daemon
+        .acp
+        .respond_permission(session, &request.request_id, cancel())
+        .await
+        .unwrap();
+    wait(&daemon, &task, "cancelled").await;
+    let old_run = first["current"]["id"].as_str().unwrap();
+    ok(http.post(format!("{task}/runs/{old_run}/retry"))).await;
+    let second = attention_task(&daemon, "permission").await;
+    let next = second["current"]["binding"]["session_id"].as_str().unwrap();
+    assert_ne!(first["current"]["id"], second["current"]["id"]);
+    let allow = serde_json::from_value(json!({"outcome":"selected","option_id":"allow"})).unwrap();
+    assert!(
+        daemon
+            .acp
+            .respond_permission(next, &request.request_id, allow)
+            .await
+            .is_err()
     );
+    assert_eq!(attention_task(&daemon, "permission").await, second);
+    let pending = daemon
+        .acp
+        .get_session(next)
+        .await
+        .unwrap()
+        .pending_permissions
+        .remove(0);
+    daemon
+        .acp
+        .respond_permission(next, &pending.request_id, cancel())
+        .await
+        .unwrap();
     wait(&daemon, &task, "cancelled").await;
     daemon.stop().await;
 }
@@ -853,17 +808,17 @@ async fn project_owns_tree_and_supplies_the_only_task_workspace() {
         ok(http.put(&url).json(&input)).await["current"]["id"],
         task["current"]["id"]
     );
-    for path in ["tasks", "inbox"] {
+    {
         assert_eq!(
-            ok(http.get(format!("{base}/{path}?project_id=p")))
+            ok(http.get(format!("{base}/tasks?project_id=p")))
                 .await
                 .as_array()
                 .unwrap()
                 .len(),
-            if path == "tasks" { 2 } else { 1 }
+            2
         );
         assert_eq!(
-            ok(http.get(format!("{base}/{path}?project_id=foreign"))).await,
+            ok(http.get(format!("{base}/tasks?project_id=foreign"))).await,
             json!([])
         );
     }
@@ -1401,10 +1356,6 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
         StatusCode::CONFLICT,
     )
     .await;
-    assert_eq!(
-        send(http.get(format!("{base}/inbox")), token, StatusCode::OK).await,
-        json!([])
-    );
     let detail = daemon.acp.get_session(session).await.unwrap();
     assert!(detail.summary.work_context.is_none());
     assert!(!detail.events.is_empty());
@@ -1469,9 +1420,9 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
     let detail = daemon.acp.get_session(session).await.unwrap();
     assert!(detail.summary.work_context.is_none());
     assert!(!detail.events.is_empty());
-    for path in ["tasks", "inbox"] {
+    {
         let all = send(
-            http.get(format!("http://{}/api/v1/{path}", daemon.addr)),
+            http.get(format!("http://{}/api/v1/tasks", daemon.addr)),
             &daemon.token,
             StatusCode::OK,
         )

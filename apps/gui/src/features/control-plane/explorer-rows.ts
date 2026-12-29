@@ -28,6 +28,7 @@ export type ExplorerRow = {
   depth: number;
   name: string;
   progress?: Task["progress"];
+  pendingChildren?: number;
   count?: number;
   initiallyOpen?: boolean;
 } & (
@@ -70,7 +71,7 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
     while (parents.length > depth) finishTask();
     parents.push({ task, constraints: (parents.at(-1)?.constraints ?? 0) + task.constraints.length });
     rows.push({
-      key: task.id, name: task.title, kind: "task", task, depth, progress: task.progress,
+      key: task.id, name: task.title, kind: "task", task, depth, pendingChildren: tree.pendingChildren(task), progress: task.progress,
       initiallyOpen: task.progress.total > 0 || (!sidebar && !rows.length),
     });
   }
@@ -90,7 +91,7 @@ export function filterRows(rows: ExplorerRow[], query: string, filter: string, t
     path.length = depth;
     if (row.kind === "task") {
       const status = taskStatus(task);
-      if ((!filter || filter === status)
+      if ((filter === "attention" ? !!task.attention : !filter || filter === status)
         && (!term || [task.title, task.description, t("status." + status)].some(text => text.toLocaleLowerCase().includes(term)))) {
         matchedTasks.add(task.id);
       }

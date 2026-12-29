@@ -2,14 +2,13 @@
   "projectWork": "Project tasks",
   "openTask": "Open task",
   "hub": "Task center",
-  "hubTitle": "Task center · Task tree and inbox",
+  "hubTitle": "Task center · Task tree",
   "tasks": "Tasks",
-  "inbox": "Inbox",
   "refresh": "Refresh",
   "archives": "Archived",
   "archive": "Archive task",
   "restore": "Restore task",
-  "archiveHint": "Hide this task and its descendants from the task list, inbox and dispatch. Progress, dependencies and execution records are preserved. Restore them from Archived.",
+  "archiveHint": "Hide this task and its descendants from the task list and dispatch. Progress, dependencies and execution records are preserved. Restore them from Archived.",
   "restoreHint": "Restore the original location. Previously archived branches will stay archived.",
   "restoreParent": "Restore the parent task first.",
   "archiveLocked": "Resolve running, queued, scheduled or unconfirmed attempts in this branch first.",
@@ -29,10 +28,6 @@
   "seeTasks": "View tasks",
   "search": "Search",
   "taskList": "Task list",
-  "showList": "Show list",
-  "hideList": "Hide list",
-  "prevItem": "Previous item",
-  "nextItem": "Next item",
   "searchTasks": "Search task titles or descriptions",
   "historicalCheck": "Past verification",
   "columnName": "Name",
@@ -42,7 +37,6 @@
   "expandAll": "Expand all",
   "collapseAll": "Collapse all",
   "taskStatus": "Task status",
-  "searchInbox": "Search inbox",
   "clearSearch": "Clear search",
   "resetFilters": "Reset filters",
   "taskDetails": "Task details",
@@ -61,17 +55,14 @@
   "inherited": "Inherited from {{title}}",
   "filter": "Filter by status",
   "all": "All",
-  "unread": "Unread",
   "noResults": "No matches",
   "empty": {
     "archives": "No archived tasks",
-    "tasks": "No tasks yet",
-    "inbox": "You’re all caught up"
+    "tasks": "No tasks yet"
   },
   "hint": {
     "archives": "Right-click a task and choose Archive task to move it here.",
-    "tasks": "Create a task, break it into subtasks and choose when to run it.",
-    "inbox": "Result audits, missed schedules and questions from agents will appear here."
+    "tasks": "Create a task, break it into subtasks and choose when to run it."
   },
   "status": {
     "paused": "Paused",
@@ -88,8 +79,8 @@
     "succeeded": "Succeeded",
     "unknown": "Unknown",
     "abandoned": "Abandoned",
-    "permission": "Approval",
-    "question": "Question",
+    "permission": "Awaiting approval",
+    "question": "Awaiting answer",
     "failure": "Failure",
     "review": "Result audit",
     "missed_schedule": "Missed schedule",
@@ -132,8 +123,6 @@
   "evidence": "Evidence snapshot",
   "shared": "Incoming checkpoint",
   "saved": "Saved checkpoint",
-  "markRead": "Mark read",
-  "markUnread": "Mark unread",
   "missedHint": "The gateway found this task overdue on startup. Check that it is still needed.",
   "unknownHint": "Check the original session and any external jobs before retrying.",
   "checkpointHint": "Save a checkpoint to continue with this or another allowed agent.",
@@ -269,5 +258,7 @@
   "focusTask": "Session task",
   "retainOrder": "Keep original order",
   "before": "Before {{title}}",
-  "last": "Last"
+  "last": "Last",
+  "attention": "Needs attention",
+  "pendingChildren": "{{n}} subtasks need attention"
 }

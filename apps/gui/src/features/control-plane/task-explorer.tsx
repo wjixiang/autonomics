@@ -6,17 +6,17 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTrigger } from "@/components/ui/context-menu";
-import { AcpAgentIcon, resolveHarnessIconProps } from "@/features/acp";
+import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps } from "@/features/acp";
 import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
-import { date, harnessName, taskControls, taskStatus, type Data, type Item, type Navigate, type Open, type Task, type TaskCommand, type TaskIndex } from "./model";
+import { date, harnessName, taskControls, pendingSession, taskStatus, type Data, type Navigate, type Open, type Task, type TaskCommand, type TaskIndex } from "./model";
 import { TaskMenu, useTaskDrag } from "./task-tree";
 import "./task-explorer.css";
 
 type Props = {
-  projectId: string; tree: TaskIndex; data: Data; reveal?: { id: string; rowKey?: string };
-  open: Open; navigate: Navigate; openItem: (item: Item) => void;
+  projectId: string; tree: TaskIndex; data: Data; reveal?: { id: string; rowKey?: string; attention?: boolean };
+  open: Open; navigate: Navigate;
 };
 
 const files = { runs: SquareTerminal, constraints: ScrollText, history: History };
@@ -57,6 +57,7 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
       <Icon className="explorer-icon" size={16} data-accepted={accepted} />
       {isTask && row.depth > 5 && <span className="explorer-count" title={t("level", { n: row.depth + 1 })}>{row.depth + 1}</span>}
       <span className="explorer-label">{row.name}</span>
+      {!!row.pendingChildren && <span className="task-attention" title={t("pendingChildren", { n: row.pendingChildren })}>{row.pendingChildren}</span>}
       {row.count != null && <span className="explorer-count">{row.count}</span>}
     </span>
     <span className="explorer-progress">
@@ -75,7 +76,7 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
   </>;
 }
 
-export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, navigate }: Props) {
+export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: Props) {
   const { t } = useTranslation("work");
   const list = useRef<HTMLDivElement>(null);
   const storageKey = (tree.archived ? "autonomics.tasks.archives." : "autonomics.tasks.explorer.") + projectId;
@@ -101,7 +102,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
   const selected = current?.row.task;
   const openKey = opened;
   const statuses = new Set([...tree.byId.values()].map(taskStatus));
-  if (filter) statuses.add(filter);
+  if (filter && filter !== "attention") statuses.add(filter);
   const command = (task: Task, kind: TaskCommand) => open({ kind, task });
 
   function saveFolds(next: Map<string, boolean>) {
@@ -160,6 +161,11 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
   });
   useLayoutEffect(() => {
     if (!reveal || reveal === lastReveal.current) return;
+    if (reveal.attention) {
+      lastReveal.current = reveal;
+      search("", "attention");
+      return;
+    }
     const task = tree.byId.get(reveal.id);
     if (!task) return;
     lastReveal.current = reveal;
@@ -201,6 +207,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
   }
   function keyDown(event: KeyboardEvent, index: number) {
     const { row, folder, expanded } = visible[index];
+    const session = row.kind === "task" && pendingSession(row.task);
     let next = index;
     switch (event.key) {
       case " ":
@@ -208,6 +215,10 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
         setInfo(!info);
         break;
       case "Enter":
+        if (session) {
+          openAcpSessionTab(session);
+          break;
+        }
         if (row.kind !== "task" || !folder) return;
         setFolder(row, !expanded);
         break;
@@ -245,6 +256,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
       </div>
       <select aria-label={t("filter")} value={filter} onChange={e => search(query, e.target.value)}>
         <option value="">{t("all")}</option>
+        {!tree.archived && <option value="attention">{t("attention")} ({tree.pendingCount})</option>}
         <optgroup label={t("taskStatus")}>
           {[...statuses].map(status => <option key={status} value={status}>{t("status." + status)}</option>)}
         </optgroup>
@@ -271,6 +283,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
         const showActivity = task.current && liveRun(task.current) && (kind === "attempt"
           ? row.run === task.current : (isTask || kind === "runs") && !expanded);
         const controls = isTask && taskControls(task, tree);
+        const session = isTask && pendingSession(task);
         const add = isTask ? t("addChildFor", { title: task.title }) : undefined;
         const dispatch = isTask ? t("dispatchFor", { title: task.title }) : undefined;
         const content = <>
@@ -281,7 +294,10 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
             aria-selected={chosen} aria-expanded={folder || !isTask ? shown : undefined}
             title={row.name}
             {...(controls && dragSource(task, controls.more.includes("move")))}
-            onClick={() => activate(index)} onKeyDown={event => keyDown(event, index)}
+            onClick={event => {
+              if (session && (event.target as Element).closest(".explorer-status")) openAcpSessionTab(session);
+              else activate(index);
+            }} onKeyDown={event => keyDown(event, index)}
             onDoubleClick={isTask ? () => setInfo(!info) : undefined}>
             {!isTask && <span className="explorer-caret" aria-hidden="true"><ChevronRight size={14} /></span>}
             <Entry row={row} expanded={shown} data={data} />
@@ -307,7 +323,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
               {...dropZone(task)}>{content}</ContextMenuTrigger>
           </TaskMenu> : <div className="explorer-line">{content}</div>}
           {controls && chosen && info && <section className="explorer-body" aria-label={t("taskDetails")}>
-            <TaskOverview task={task} data={data} tree={tree} navigate={navigate} openItem={openItem}
+            <TaskOverview task={task} data={data} tree={tree} navigate={navigate}
               commands={<TaskActions task={task} open={open} controls={controls} />} />
           </section>}
           {shown && !folder && !isTask && <div className="explorer-body">

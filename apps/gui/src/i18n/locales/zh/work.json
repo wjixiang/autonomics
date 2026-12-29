@@ -2,14 +2,13 @@
   "projectWork": "项目任务",
   "openTask": "打开任务",
   "hub": "任务中心",
-  "hubTitle": "任务中心 · 任务树与收件箱",
+  "hubTitle": "任务中心 · 任务树",
   "tasks": "任务",
-  "inbox": "收件箱",
   "refresh": "刷新",
   "archives": "已归档",
   "archive": "归档任务",
   "restore": "恢复任务",
-  "archiveHint": "此任务和下级任务将从任务列表、收件箱和派发范围中隐藏。进度、依赖和执行记录会保留，可在「已归档」中恢复。",
+  "archiveHint": "此任务和下级任务将从任务列表和派发范围中隐藏。进度、依赖和执行记录会保留，可在「已归档」中恢复。",
   "restoreHint": "恢复到原来的位置。此前单独归档的下级任务将保持归档。",
   "restoreParent": "请先恢复上级任务。",
   "archiveLocked": "请先处理此任务或下级任务中正在运行、排队、定时或待确认的执行。",
@@ -29,10 +28,6 @@
   "seeTasks": "查看任务",
   "search": "搜索",
   "taskList": "任务列表",
-  "showList": "显示列表",
-  "hideList": "收起列表",
-  "prevItem": "上一项",
-  "nextItem": "下一项",
   "searchTasks": "搜索任务名称或说明",
   "historicalCheck": "历史验收记录",
   "columnName": "名称",
@@ -42,7 +37,6 @@
   "expandAll": "展开全部",
   "collapseAll": "全部折叠",
   "taskStatus": "任务状态",
-  "searchInbox": "搜索收件箱",
   "clearSearch": "清除搜索",
   "resetFilters": "重置筛选",
   "taskDetails": "任务详情",
@@ -61,17 +55,14 @@
   "inherited": "继承自 {{title}}",
   "filter": "按状态筛选",
   "all": "全部",
-  "unread": "未读",
   "noResults": "没有匹配项",
   "empty": {
     "archives": "暂无归档任务",
-    "tasks": "还没有任务",
-    "inbox": "暂无待办"
+    "tasks": "还没有任务"
   },
   "hint": {
     "archives": "右键点击任务，选择「归档任务」即可将它移到这里。",
-    "tasks": "先创建任务，再按需添加子任务、安排执行或交给已有会话认领。",
-    "inbox": "待审计结果、错过的计划和智能体提问会显示在这里。"
+    "tasks": "先创建任务，再按需添加子任务、安排执行或交给已有会话认领。"
   },
   "status": {
     "paused": "已暂停",
@@ -88,8 +79,8 @@
     "succeeded": "执行成功",
     "unknown": "结果未知",
     "abandoned": "已核对放弃",
-    "permission": "权限审批",
-    "question": "提问",
+    "permission": "等待授权",
+    "question": "等待回答",
     "failure": "执行失败",
     "review": "结果审计",
     "missed_schedule": "错过计划",
@@ -132,8 +123,6 @@
   "evidence": "证据快照",
   "shared": "收到的检查点",
   "saved": "已保存的检查点",
-  "markRead": "标为已读",
-  "markUnread": "标为未读",
   "missedHint": "网关启动时发现任务已过期，请核对是否仍需执行。",
   "unknownHint": "重试前请核对原会话、外部作业及其影响。",
   "checkpointHint": "保存检查点后，可交给当前或其他获准的执行器继续。",
@@ -269,5 +258,7 @@
   "focusTask": "会话绑定任务",
   "retainOrder": "保持原顺序",
   "before": "放在「{{title}}」之前",
-  "last": "放在末尾"
+  "last": "放在末尾",
+  "attention": "待我处理",
+  "pendingChildren": "{{n}} 个子任务待我处理"
 }

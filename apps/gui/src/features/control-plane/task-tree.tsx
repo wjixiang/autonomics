@@ -5,11 +5,11 @@ import {
   ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2,
 } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { AcpAgentIcon, resolveHarnessIconProps, useAcpSelector } from "@/features/acp";
+import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps, useAcpSelector } from "@/features/acp";
 import { Status } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow } from "./explorer-rows";
 import { RunActivity, RunSessionButton } from "./run-record";
-import { taskControls, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
+import { taskControls, pendingSession, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
 import type { WorkRequest } from "./task-center";
 import { toast } from "sonner";
 import { gatewayRequest, GatewayHttpError } from "@/gateway";
@@ -193,7 +193,7 @@ export function useTaskDashboard(projectId: string, tree: TaskIndex) {
   useEffect(() => {
     if (filter && !active) setFilter(undefined);
   }, [active, filter]);
-  const priority = ["running", "in_review", "failed", "blocked", "queued", "in_progress", "todo"];
+  const priority = ["permission", "question", "running", "in_review", "failed", "blocked", "queued", "in_progress", "todo"];
   const summaries = [...new Set([...priority, ...counts.keys()])].filter(s => s !== "done" && counts.has(s)).slice(0, 2);
   if (active && active !== "done" && !summaries.includes(active)) summaries[1] = active;
   summaries.push("done");
@@ -258,16 +258,18 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
   if (kind === "runs") return <><SquareTerminal size={14} /><span>{row.name}</span><small>{row.count}</small></>;
   const Icon = task.status === "done" ? ClipboardCheck : ClipboardList;
   const status = taskStatus(task);
+  const showMetrics = !!progress?.total || !!pendingSession(task);
   return <>
     <span className="task-node-heading">
       <Icon className="task-clipboard" size={14} data-done={task.status === "done"} />
       {row.depth > 5 && <small title={t("level", { n: row.depth + 1 })}>{row.depth + 1}</small>}
       <span className="task-node-title">{task.title}</span>
-      {!progress?.total && <Status value={status} />}
+      {!!row.pendingChildren && <span className="task-attention" title={t("pendingChildren", { n: row.pendingChildren })}>{row.pendingChildren}</span>}
+      {!showMetrics && <Status value={status} />}
     </span>
-    {!!progress?.total && <span className="task-node-metrics">
+    {showMetrics && <span className="task-node-metrics">
       <Status value={status} />
-      <Progress progress={progress} label={t("children")} />
+      {!!progress?.total && <Progress progress={progress} label={t("children")} />}
     </span>}
     {task.current && liveRun(task.current) && <RunActivity task={task} run={task.current} />}
   </>;
@@ -289,8 +291,13 @@ export function TaskTree({ dashboard, tree, show }: Props) {
 
   function keyDown(event: KeyboardEvent, index: number) {
     const { row, folder, expanded } = items[index];
+    const session = row.kind === "task" && pendingSession(row.task);
     let next = index;
     switch (event.key) {
+      case "Enter":
+        if (!session) return;
+        openAcpSessionTab(session);
+        break;
       case "ArrowDown": next++; break;
       case "ArrowUp": next--; break;
       case "Home": next = 0; break;
@@ -323,6 +330,7 @@ export function TaskTree({ dashboard, tree, show }: Props) {
         const isTask = kind === "task";
         const controls = isTask && taskControls(task, tree);
         const toggle = () => expand(key, !expanded);
+        const session = isTask && pendingSession(task);
         const onOpen = () => show({ section: "tasks", id: task.id, rowKey: key });
         const title = name;
         const attrs = {
@@ -338,7 +346,11 @@ export function TaskTree({ dashboard, tree, show }: Props) {
             aria-expanded={folder ? expanded : undefined} tabIndex={tabStop === key ? 0 : -1}
             onFocus={() => setFocus(key)} onKeyDown={event => keyDown(event, index)}
             {...(controls && dragSource(task, controls.more.includes("move")))}
-            onClick={!isTask && folder ? toggle : onOpen}>
+            onClick={event => {
+              if (session && (event.target as Element).closest(".work-status")) openAcpSessionTab(session);
+              else if (!isTask && folder) toggle();
+              else onOpen();
+            }}>
             {!isTask && folder && <ChevronRight className="task-tree-caret" size={13} />}
             <SidebarEntry row={row} />
           </button>

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { taskIndex } from "./model";
-import { Archive, ChevronsDownUp, ChevronsUpDown, Inbox, Plus } from "lucide-react";
+import { Archive, ChevronsDownUp, ChevronsUpDown, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "@/app/workbench/project-index";
 import { openEditor, patchEditorState } from "@/app/workbench/workbench-store";
@@ -23,7 +23,6 @@ export function ProjectWorkSection({ project, height, collapsed, onToggle, stack
   const tree = useMemo(() => taskIndex(snapshot?.tasks ?? []), [snapshot?.tasks]);
   const count = tree.byId.size;
   const dashboard = useTaskDashboard(project.id, tree);
-  const unread = snapshot?.inbox.filter(item => !item.read).length ?? 0;
   const FoldIcon = dashboard.anyOpen ? ChevronsDownUp : ChevronsUpDown;
   const foldLabel = t(dashboard.anyOpen ? "collapseAll" : "expandAll");
   function show(request: WorkRequest) {
@@ -40,9 +39,10 @@ export function ProjectWorkSection({ project, height, collapsed, onToggle, stack
       </button>}
       {snapshot?.tasks.some(task => task.archived_by) && <button title={t("archives")} aria-label={t("archives")}
         onClick={() => show({ section: "archives" })}><Archive size={14} /></button>}
-      <button title={t("inbox")} aria-label={t("inbox")} onClick={() => show({ section: "inbox" })}>
-        <Inbox size={14} />{unread > 0 && <span title={t("unread")}>{unread}</span>}
-      </button>
+      {tree.pendingCount > 0 && <button title={t("attention")} aria-label={t("attention")}
+        onClick={() => show({ section: "tasks", action: "attention" })}>
+        <span className="task-attention">{tree.pendingCount}</span>
+      </button>}
       <button disabled={!project.workspaceId} title={t("newTask")} aria-label={t("newTask")} onClick={create}>
         <Plus size={14} />
       </button>

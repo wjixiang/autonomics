@@ -23,9 +23,6 @@ use crate::proto::*;
         lifecycle::gateway_status,
         tasks::list_projects,
         tasks::save_projects,
-        tasks::list_inbox,
-        tasks::read_inbox,
-        tasks::decide_inbox,
         tasks::confirm_schedule,
         tasks::task_action,
         tasks::start_task,
@@ -390,7 +387,6 @@ use crate::proto::*;
         acp_workspace_routes::HostDirectoryEntry,
     )),
     tags(
-        (name = "inbox", description = "Task reviews, failures and active decisions"),
         (name = "tasks", description = "Project task trees, acceptance history and ACP execution attempts"),
         (name = "gateway", description = "Daemon lifecycle and health"),
         (name = "acp", description = "Independent external ACP harnesses and interactive sessions"),

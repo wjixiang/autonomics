@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
-import type { AcpWorkspace, HarnessConfig, PendingPermission } from "@/features/acp";
+import type { AcpWorkspace, HarnessConfig } from "@/features/acp";
 
-export type Section = "tasks" | "inbox" | "archives";
+export type Section = "tasks" | "archives";
 type DecisionRecord = {
   version: number;
   at: number;
@@ -58,19 +58,10 @@ export type Task = {
   status: "todo" | "in_progress" | "blocked" | "in_review" | "done" | "cancelled";
   current?: Run;
   history: Run[];
-};
-export type Item = {
-  task_id: string;
-  run_id: string;
-  version: number;
-  kind: string;
-  read: boolean;
-  updated_at: number;
-  request: PendingPermission | null;
+  attention?: "permission" | "question" | "review" | "changes_requested" | "failure" | "missed_schedule" | "reconciliation";
 };
 export type Data = {
   tasks: Task[];
-  inbox: Item[];
   workspaces: AcpWorkspace[];
   harnesses: HarnessConfig[];
 };
@@ -81,7 +72,6 @@ export type Action =
   | { kind: TaskCommand; task: Task };
 export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
-export const itemKey = (item: Item) => [item.task_id, item.run_id, item.kind, item.request?.request_id].join("/");
 export const date = (ms: number) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" });
 // Named reviewers on historical snapshots and ACP session identities stay intact.
 export const reviewerName = (id: string, t: TFunction<"work">) => id === "user:local" ? t("localUser") : id;
@@ -91,7 +81,13 @@ export type Write = (method: string, path: string, body?: unknown) => Promise<un
 
 export const unresolved = (task: Task) => ["preparing", "dispatching", "running", "unknown"].includes(task.current?.status ?? "");
 export const openTask = (task: Task) => !task.paused && !["done", "cancelled"].includes(task.status);
+export function pendingSession(task: Task) {
+  return (task.attention === "permission" || task.attention === "question") ? task.current?.binding?.session_id : undefined;
+}
+
 export function taskStatus(task: Task) {
+  if (task.attention === "permission" || task.attention === "question" || task.attention === "changes_requested") return task.attention;
+  if (task.attention === "failure") return task.current?.status ?? "failed";
   if (task.paused) return "paused";
   const status = task.current?.status;
   return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
@@ -147,7 +143,7 @@ export function taskIndex(allTasks: Task[], archived = false) {
   // and running descendants once for all rows, including collapsed branches.
   const order = rows();
   const state = new Map(order.map(({ task }, i) => [task.id, {
-    start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: !archived && openTask(task),
+    pending: Number(!!task.attention), start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: !archived && openTask(task),
     archivedChild: archivedParents.has(task.id),
     archiveLocked: ["queued", "scheduled", "needs_confirmation"].includes(task.current?.status ?? ""),
     expandable: !archived && !task.paused && task.status !== "cancelled",
@@ -173,6 +169,7 @@ export function taskIndex(allTasks: Task[], archived = false) {
     const entry = state.get(task.id)!;
     const parent = task.parent_id && state.get(task.parent_id);
     if (parent) {
+      parent.pending += entry.pending;
       parent.end = Math.max(parent.end, entry.end);
       parent.minRef = Math.min(parent.minRef, entry.minRef);
       parent.maxRef = Math.max(parent.maxRef, entry.maxRef);
@@ -198,7 +195,9 @@ export function taskIndex(allTasks: Task[], archived = false) {
   };
   const archiveLocked = (task: Task) => !!state.get(task.id)?.archiveLocked || busy(task);
   const archivedChild = (task: Task) => !!state.get(task.id)?.archivedChild;
-  return { all, archived, archiveLocked, archivedChild, byId, children, ancestors, descendants, rows, ready, active, expandable, busy, planned, queued, branch, referenced };
+  const pendingChildren = (task: Task) => (state.get(task.id)?.pending ?? 0) - Number(!!task.attention);
+  const pendingCount = tasks.filter(task => task.attention).length;
+  return { pendingCount, pendingChildren, all, archived, archiveLocked, archivedChild, byId, children, ancestors, descendants, rows, ready, active, expandable, busy, planned, queued, branch, referenced };
 }
 export type TaskIndex = ReturnType<typeof taskIndex>;
 

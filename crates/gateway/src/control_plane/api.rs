@@ -9,14 +9,16 @@ use axum::{
     routing::{get, post},
 };
 
+async fn task_response(state: &GatewayState, mut task: Task) -> Result<Json<Task>> {
+    task.attention = task.attention(&state.acp).await;
+    Ok(Json(task))
+}
+
 pub(crate) fn routes() -> Router<GatewayState> {
     Router::new()
         .route("/acp/sessions/{id}/work", axum::routing::put(bind_task))
         .route("/acp/sessions/{id}/claim", post(claim_task))
         .route("/projects", get(list_projects).put(save_projects))
-        .route("/inbox", get(list_inbox))
-        .route("/inbox/{id}/{run}/read", axum::routing::put(read_inbox))
-        .route("/inbox/{id}/{run}/decision", post(decide_inbox))
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/tasks/{id}/actions", post(task_action))
         .route("/tasks/{id}/start", post(start_task))
@@ -66,13 +68,7 @@ pub(crate) async fn create_task(
     Path(id): Path<Uuid>,
     Json(input): Json<Input>,
 ) -> Result<Json<Task>> {
-    Ok(Json(state.tasks.submit(id, input).await?))
-}
-
-#[derive(Deserialize, utoipa::IntoParams)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct ProjectFilter {
-    project_id: Option<String>,
+    task_response(&state, state.tasks.submit(id, input).await?).await
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -104,6 +100,9 @@ pub(crate) async fn list_tasks(
     if let Some(id) = filter.parent_id {
         tasks.retain(|task| task.parent_id == Some(id));
     }
+    for task in &mut tasks {
+        task.attention = task.attention(&state.acp).await;
+    }
     Ok(Json(tasks))
 }
 
@@ -115,7 +114,8 @@ pub(crate) async fn detail_task(
     State(state): State<GatewayState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Task>> {
-    Ok(Json(state.tasks.store.get(id).await?))
+    let task = state.tasks.store.get(id).await?;
+    task_response(&state, task).await
 }
 
 #[utoipa::path(
@@ -133,7 +133,7 @@ pub(crate) async fn cancel_task(
             .cancel_turn_if_current(&binding.session_id, &binding.turn_id.to_string())
             .await;
     }
-    Ok(Json(task))
+    task_response(&state, task).await
 }
 
 #[utoipa::path(
@@ -146,7 +146,7 @@ pub(crate) async fn retry_task(
 ) -> Result<Json<Task>> {
     let task = state.tasks.store.change(id, run, Task::retry).await?;
     state.tasks.launch(&task);
-    Ok(Json(task))
+    task_response(&state, task).await
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -184,7 +184,7 @@ pub(crate) async fn reconcile_task(
             Ok(())
         })
         .await?;
-    Ok(Json(task))
+    task_response(&state, task).await
 }
 
 #[utoipa::path(post,path="/api/v1/tasks/{id}/actions",tag="tasks",
@@ -198,7 +198,7 @@ pub(crate) async fn task_action(
     input.reviewer = user.id.to_string();
     let task = state.tasks.store.command(id, input).await?;
     state.tasks.schedule_changed.notify_one();
-    Ok(Json(task))
+    task_response(&state, task).await
 }
 
 #[utoipa::path(post, path="/api/v1/tasks/{id}/dispatch", tag="tasks",
@@ -218,7 +218,7 @@ pub(crate) async fn start_task(
     Path(id): Path<Uuid>,
     Json(input): Json<StartTask>,
 ) -> Result<Json<Task>> {
-    Ok(Json(state.tasks.start(id, input).await?))
+    task_response(&state, state.tasks.start(id, input).await?).await
 }
 
 #[utoipa::path(
@@ -232,7 +232,7 @@ pub(crate) async fn review_task(
     Json(mut review): Json<ReviewInput>,
 ) -> Result<Json<Task>> {
     review.reviewer = user.id.to_string();
-    Ok(Json(state.tasks.review_task(id, run, review).await?))
+    task_response(&state, state.tasks.review_task(id, run, review).await?).await
 }
 
 #[utoipa::path(
@@ -244,13 +244,15 @@ pub(crate) async fn save_checkpoint(
     Path((id, run)): Path<(Uuid, Uuid)>,
     Json(request): Json<SaveCheckpoint>,
 ) -> Result<Json<Task>> {
-    Ok(Json(
+    task_response(
+        &state,
         state
             .tasks
             .store
             .change(id, run, |task| task.save_checkpoint(request))
             .await?,
-    ))
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -268,7 +270,7 @@ pub(crate) async fn continue_task(
         .change(id, run, |task| task.continue_run(request))
         .await?;
     state.tasks.spawn(&task);
-    Ok(Json(task))
+    task_response(&state, task).await
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -300,37 +302,7 @@ pub(crate) async fn confirm_schedule(
         })
         .await?;
     state.tasks.spawn(&task);
-    Ok(Json(task))
-}
-
-#[utoipa::path(get,path="/api/v1/inbox",tag="inbox",params(ProjectFilter),responses((status=200,body=Vec<InboxItem>)))]
-pub(crate) async fn list_inbox(
-    State(state): State<GatewayState>,
-    Query(filter): Query<ProjectFilter>,
-) -> Result<Json<Vec<InboxItem>>> {
-    Ok(Json(state.tasks.inbox(filter.project_id.as_deref()).await?))
-}
-
-#[utoipa::path(put,path="/api/v1/inbox/{id}/{run}/read",tag="inbox",
-    request_body=InboxRead,responses((status=204),(status=409)))]
-pub(crate) async fn read_inbox(
-    State(state): State<GatewayState>,
-    Path((id, run)): Path<(Uuid, Uuid)>,
-    Json(input): Json<InboxRead>,
-) -> Result<StatusCode> {
-    state.tasks.mark_read(id, run, input).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[utoipa::path(post,path="/api/v1/inbox/{id}/{run}/decision",tag="inbox",
-    request_body=InboxDecision,responses((status=204),(status=400),(status=409)))]
-pub(crate) async fn decide_inbox(
-    State(state): State<GatewayState>,
-    Path((id, run)): Path<(Uuid, Uuid)>,
-    Json(input): Json<InboxDecision>,
-) -> Result<StatusCode> {
-    state.tasks.decide(id, run, input).await?;
-    Ok(StatusCode::NO_CONTENT)
+    task_response(&state, task).await
 }
 
 #[utoipa::path(get, path = "/api/v1/projects", tag = "projects",
@@ -386,12 +358,14 @@ pub(crate) async fn claim_task(
     Path(id): Path<String>,
     Json(body): Json<SessionClaim>,
 ) -> Result<Json<Task>> {
-    Ok(Json(
+    task_response(
+        &state,
         state
             .tasks
             .claim_task(&id, body.task_id, body.run_id, body.version, false)
             .await?,
-    ))
+    )
+    .await
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]

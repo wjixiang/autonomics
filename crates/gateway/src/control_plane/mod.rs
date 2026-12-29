@@ -3,7 +3,6 @@
 mod agent;
 pub(crate) mod api;
 mod dispatch;
-mod inbox;
 mod projects;
 mod review;
 mod scheduler;
@@ -21,7 +20,6 @@ use uuid::Uuid;
 
 pub(crate) use api::routes;
 use dispatch::{DispatchRequest, DispatchResult};
-use inbox::*;
 use review::*;
 use store::Store;
 use tree::*;
@@ -79,6 +77,49 @@ pub(crate) struct Input {
     allowed_harness_ids: Vec<String>,
 }
 
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum TaskAttention {
+    Review,
+    ChangesRequested,
+    Reconciliation,
+    Failure,
+    MissedSchedule,
+    Permission,
+    Question,
+}
+
+impl Task {
+    async fn attention(&self, acp: &acp::AcpManager) -> Option<TaskAttention> {
+        if self.archived_by.is_some()
+            || matches!(self.status, TaskStatus::Done | TaskStatus::Cancelled)
+        {
+            return None;
+        }
+        match self.current.status {
+            Status::NeedsConfirmation => Some(TaskAttention::MissedSchedule),
+            Status::Unknown => Some(TaskAttention::Reconciliation),
+            Status::Failed | Status::Abandoned => Some(TaskAttention::Failure),
+            Status::Succeeded if self.current.returned() => Some(TaskAttention::ChangesRequested),
+            Status::Dispatching | Status::Running if self.current.cancel_requested_at.is_none() => {
+                let binding = self.current.binding.as_ref()?;
+                let pending = acp
+                    .pending_for_turn(&binding.session_id, &binding.turn_id.to_string())
+                    .await;
+                if pending.iter().any(|request| request.question.is_none()) {
+                    Some(TaskAttention::Permission)
+                } else if !pending.is_empty() {
+                    Some(TaskAttention::Question)
+                } else {
+                    None
+                }
+            }
+            _ if self.status == TaskStatus::InReview => Some(TaskAttention::Review),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[schema(as = ControlPlaneTask)]
 pub(crate) struct Task {
@@ -102,8 +143,9 @@ pub(crate) struct Task {
     #[serde(default)]
     reopened: bool,
     cancelled: bool,
-    #[serde(default)]
-    review_read: bool,
+    /// Computed for task queries only. Live ACP requests are never persisted.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    attention: Option<TaskAttention>,
     input: Input,
     version: u64,
     created_at: i64,
@@ -179,8 +221,6 @@ struct Run {
     context: Option<Checkpoint>,
     checkpoint: Option<Checkpoint>,
     review: Option<TaskReview>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    read_items: Vec<String>,
     result: Option<ExecutionResult>,
     reconciliation: Option<String>,
 }
@@ -239,7 +279,6 @@ impl Run {
             context: None,
             checkpoint: None,
             review: None,
-            read_items: vec![],
             result: None,
             reconciliation: None,
         }
@@ -305,7 +344,7 @@ impl Task {
             completed: false,
             reopened: false,
             cancelled: false,
-            review_read: false,
+            attention: None,
             input,
             version: 1,
             status: TaskStatus::Todo,
