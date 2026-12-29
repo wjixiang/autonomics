@@ -22,7 +22,7 @@ pub(super) struct Removal {
     pub tasks: std::collections::HashMap<Uuid, u64>,
 }
 
-async fn load(conn: &Connection) -> Result<Tree> {
+pub(super) async fn load(conn: &Connection) -> Result<Tree> {
     let mut rows = conn.query("SELECT snapshot FROM tasks", ()).await?;
     let mut tree = Tree::default();
     while let Some(row) = rows.next().await? {
@@ -192,7 +192,7 @@ async fn catalog(conn: &Connection) -> Result<ProjectCatalog> {
     }
 }
 
-async fn project_access(conn: &Connection, task: &Task) -> Result<()> {
+pub(super) async fn project_access(conn: &Connection, task: &Task) -> Result<()> {
     if let Some(project) = &task.project_id
         && catalog(conn).await?.workspace(project)? != task.input.workspace_id
     {

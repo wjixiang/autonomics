@@ -26,11 +26,12 @@ impl ControlPlane {
                 .await
                 .map_err(|_| Error::Conflict("select an idle workspace session"))?
         };
-        if self.store.list(true).await?.iter().any(|task| {
+        if self.store.list(false).await?.iter().any(|task| {
             let run = &task.current;
-            run.claimed_session_id.as_deref() == Some(id)
-                || run.binding.as_ref().is_some_and(|b| b.session_id == id)
-                || session.work_context.as_ref().and_then(|c| c.run_id) == Some(run.id)
+            (run.status.occupies_workspace() || run.status == Status::Queued)
+                && (run.claimed_session_id.as_deref() == Some(id)
+                    || run.binding.as_ref().is_some_and(|b| b.session_id == id)
+                    || session.work_context.as_ref().and_then(|c| c.run_id) == Some(run.id))
         }) {
             return Err(Error::Conflict("session has an unresolved task"));
         }
@@ -193,6 +194,19 @@ impl ControlPlane {
         let mut work = self
             .task_work(&task, session.workspace_id.as_deref().unwrap_or_default())
             .await?;
+        // A queued assignment may outlive a gateway restart. Never repurpose
+        // a different session or silently replace the reviewed target.
+        if task.current.dispatch_root_id.is_some()
+            && task.current.claimed_session_id.is_some()
+            && (task.current.claimed_session_id.as_deref() != Some(id)
+                || !session
+                    .work_context
+                    .is_some_and(|c| c.project_id == work.project_id && c.task_id == task_id))
+        {
+            return Err(Error::Conflict(
+                "assigned session no longer focuses on this task",
+            ));
+        }
         work.run_id = Some(run_id);
         self.acp
             .set_work_context(id, &input.workspace_id, Some(&work))
@@ -233,7 +247,9 @@ impl acp::WorkContextProvider for ControlPlane {
             data["run_id"] = serde_json::json!(id);
             data["run_status"] = serde_json::json!(run.status);
             data["attempt"] = serde_json::json!(run.attempt);
-            instruction = if executing {
+            instruction = if executing && run.dispatch_root_id.is_some() {
+                "Execute only the assigned task. Ancestors and child tasks are context. Do not duplicate or dispatch child work. Respect inherited constraints. Use task_get and task_checkpoint if available. Leave acceptance to the user."
+            } else if executing {
                 "Work on this task. Respect ancestor constraints. Use task_get and task_checkpoint if available. Leave acceptance to the user."
             } else {
                 "This attempt ended. Do not resume automatically."

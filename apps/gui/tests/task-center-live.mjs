@@ -96,10 +96,18 @@ async function execute() {
     assert.ok(plan.input.scheduled_at > Date.now());
     console.log("Scheduled; waiting for dispatch");
   }
+  if (process.env.AUTONOMICS_TASK_LIVE_STEPS) {
+    for (const action of JSON.parse(process.env.AUTONOMICS_TASK_LIVE_STEPS)) {
+      await Promise.all([
+        detail.locator('[data-kind="attempt"] .run-live').getByText(action, { exact: true }).waitFor(),
+        page.locator("[data-acp-session-row]").getByText(action, { exact: true }).waitFor(),
+      ]);
+      console.log("Activity matched the ACP sidebar", action);
+    }
+  }
   const first = await verifyAttempt(harness.id, "ARE-CHECK-83");
   if (!handoff) return;
   await click(detail, "Request changes");
-  await fill("reviewer", "Live test");
   await fill("note", "Include the adjustment");
   await submit();
   await click(detail, "More");
@@ -135,8 +143,13 @@ async function verifyAttempt(harnessId, answer) {
   const { session_id, turn_id } = task.current.binding;
   const session = await api("/acp/sessions/" + session_id);
   assert.ok(session.events.some(e => e.turn_id === turn_id && e.kind === "turn_end" && e.payload.stop_reason === "end_turn"));
-  await detail.getByText(answer, { exact: true }).first().waitFor();
-  await detail.getByRole("button", { name: "Open session" }).first().waitFor();
+  const row = detail.locator(`[data-kind="attempt"][data-run-id="${task.current.id}"]`);
+  const attempt = row.getByRole("treeitem");
+  if (await attempt.getAttribute("aria-expanded") === "false") await attempt.click();
+  const output = detail.locator(`[data-part="runOutput"][data-run-id="${task.current.id}"]`);
+  await output.getByRole("treeitem").click();
+  await output.getByText(answer, { exact: true }).first().waitFor();
+  await row.getByRole("button", { name: "Open session" }).waitFor();
   console.log(task.current.model, "completed", task.current.id);
   return task;
 }
@@ -150,10 +163,13 @@ async function review() {
   await detail.getByText("Session unavailable").first().waitFor();
   assert.equal(await detail.getByRole("button", { name: "Open session" }).count(), 0);
   await click(detail, "Accept result");
+  await dialog.locator(".review-preview .md").getByText(expected).first().waitFor();
+  await click(dialog, "Edit Markdown");
   assert.equal((await dialog.locator('[name=evidence]').inputValue()).trim(), expected);
-  await fill("reviewer", "Live test");
   const snapshot = "    " + expected + "\n";
   await fill("evidence", snapshot);
+  await click(dialog, "Preview");
+  await dialog.locator(".review-preview pre code").waitFor();
   await fill("note", "Checked arithmetic");
   await submit();
   const [review] = await api("/inbox");
@@ -161,13 +177,11 @@ async function review() {
   await click(center.locator("nav"), "Inbox");
   await click(detail, "Confirm criterion");
   await dialog.locator("select").selectOption(task.current.id);
-  await fill("reviewer", "Live test");
   await fill("note", "Prefix and sum match");
   await submit();
   await click(detail, "Complete task");
-  await fill("reviewer", "Live test");
   await submit();
-  await detail.getByText("Done", { exact: true }).first().waitFor();
+  await detail.locator(".explorer-status").getByText("Done", { exact: true }).first().waitFor();
   assert.deepEqual(await api("/inbox"), []);
   const accepted = await childTask();
   const parent = await api("/tasks/" + task.parent_id);
@@ -177,6 +191,8 @@ async function review() {
   assert.equal(accepted.current.id, task.current.id);
   assert.equal(accepted.history.length, handoff ? 1 : 0);
   assert.equal(parent.decisions[0].action.run_id, task.current.id);
+  assert.equal(accepted.current.review.reviewer, "user:local");
+  assert.ok(parent.decisions.every(record => record.reviewer === "user:local"));
   assert.ok(parent.decisions[0].evidence_sha256);
   assert.equal(parent.decisions[0].evidence_sha256, accepted.current.review.evidence_sha256);
   assert.equal(accepted.current.review.evidence, snapshot);

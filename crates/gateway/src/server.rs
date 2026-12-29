@@ -32,6 +32,7 @@ mod settings;
 pub(crate) mod state;
 pub(crate) mod workspace_lsp;
 
+pub(crate) use auth::GatewayUser;
 pub use error::GatewayError;
 pub use router::{api_router, router_with_bib};
 pub use state::GatewayState;

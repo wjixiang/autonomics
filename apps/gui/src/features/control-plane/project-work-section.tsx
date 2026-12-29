@@ -34,7 +34,7 @@ export function ProjectWorkSection({ project, height, collapsed, onToggle, stack
       title={t("newTask")} aria-label={t("newTask")} onClick={create}><Plus className="size-3.5" /></button>}>
     {loadError && <p className="px-2 py-1 text-xs text-destructive" title={loadError}>{t("retryLoad")}</p>}
     {!snapshot ? !loadError && <p className="px-2 py-1 text-xs text-muted-foreground">{t("loading")}</p>
-      : count ? <TaskTree projectId={project.id} tree={tree} compact show={show} />
+      : count ? <TaskTree projectId={project.id} tree={tree} show={show} />
       : <button disabled={!project.workspaceId} className="w-full rounded-md px-2 py-2 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
           onClick={create}>{project.workspaceId ? t("newTask") : t("bindFirst")}</button>}
   </SplitSectionPane>;

@@ -4,10 +4,12 @@ import { type LucideIcon, ArrowUpRight, CalendarClock, Check, ChevronDown, Chevr
 import { Tabs } from "@base-ui/react/tabs";
 import { CriteriaPanel } from "./criteria-panel";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { liveRun, runPartName, runParts } from "./explorer-rows";
+import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
 import { WorkReport } from "./work-report";
 import { Button } from "@/components/ui/button";
-import { AcpPermissionGate, AcpQuestionCard, ensureAcpLoaded, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
-import { type TaskCommand, type TaskIndex, taskControls, date, fields, harnessName, workspaceName, type Checkpoint, type Data, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
+import { AcpPermissionGate, AcpQuestionCard, openAcpSessionTab, useAcpSelector, type PermissionDecision } from "@/features/acp";
+import { type TaskCommand, type TaskIndex, taskControls, date, harnessName, reviewerName, workspaceName, type Data, type Item, type Navigate, type Open, type Run, type Task, type Write } from "./model";
 
 export function Status({ value }: { value: string }) {
   const { t } = useTranslation("work");
@@ -16,67 +18,23 @@ export function Status({ value }: { value: string }) {
 
 type DetailProps = { data: Data; navigate: Navigate; open: Open };
 
-export function CheckpointView({ value }: { value: Checkpoint }) {
-  const { t } = useTranslation("work");
-  return <dl className="work-facts">{fields.map(field => <div key={field}>
-    <dt>{t(field)}</dt><dd>{value[field].join("\n") || "—"}</dd>
-  </div>)}</dl>;
-}
-
-export function useSessionAvailable(sessionId?: string) {
-  const available = useAcpSelector(s => {
-    if (s.sessions.some(session => session.id === sessionId)) return true;
-    return s.archivesLoaded ? false : null;
-  });
-  useEffect(() => {
-    if (sessionId && available === null) ensureAcpLoaded({ includeArchived: true });
-  }, [sessionId, available]);
-  return available;
-}
-
 function RunView({ run, task, data }: { run: Run; task: Task; data: Data }) {
   const { t } = useTranslation("work");
-  const context = run.task_context;
-  const result = run.result;
-  const review = run.review;
-  const sessionId = run.binding?.session_id;
-  const available = useSessionAvailable(sessionId);
   return <div className="work-run">
     <div className="work-actions">
       <Status value={run.status} />
       <span>{harnessName(data, run.harness_id ?? task.input.harness_id)} {run.model && " · " + run.model}</span>
-      {sessionId && available && <Button size="xs" variant="ghost" className="ml-auto" onClick={() => openAcpSessionTab(sessionId)}>{t("session")}<ArrowUpRight /></Button>}
-      {sessionId && available === false && <small className="ml-auto">{t("sessionUnavailable")}</small>}
+      <RunSessionButton run={run} />
     </div>
+    {run === task.current && liveRun(run) && <RunActivity task={task} run={run} />}
     <small className="block">{date(run.created_at)}{run.finished_at && " → " + date(run.finished_at)}</small>
-    {result?.error && <p className="text-destructive">{result.error}</p>}
-    {result?.stop_reason && !["end_turn", "cancelled"].includes(result.stop_reason) && <p>{result.stop_reason}</p>}
-    {result?.assistant_text && <WorkReport key={run.id} text={result.assistant_text} />}
-    {run.status === "succeeded" && !review && !result?.assistant_text && <p className="work-note">{t("missingEvidence")}</p>}
-    {!!result?.touched_paths.length && <details><summary>{t("paths")}</summary><div className="work-output">{result.touched_paths.join("\n")}</div></details>}
-    {run.reconciliation && <p>{run.reconciliation}</p>}
-    {review && <div className="work-panel">
-      <p><b>{t(review.decision === "accept" ? "accepted" : "returned")}</b> · {review.reviewer} <small>{date(review.at)}</small></p>
-      <p>{review.note}</p>
-      {review.evidence && <><WorkReport text={review.evidence} evidence initialOpen={false} />
-        <small className="block font-mono">SHA-256 {review.evidence_sha256}</small></>}
-    </div>}
-    {context && <details>
-      <summary>{t("dispatchedTask")} · v{context.task?.version ?? context.version}</summary>
-      {context.ancestors?.length ? <small>{context.ancestors.map(p => p.title).join(" / ")}</small> : null}
-      <p className="font-medium">{context.task?.title ?? context.objective}</p>
-      {context.task?.description && <p className="whitespace-pre-wrap">{context.task.description}</p>}
-      <ul className="list-disc pl-5">{(context.task?.criteria ?? context.criteria)?.map(c =>
-        <li key={c.id}>{c.description} <small>v{c.revision}</small></li>)}</ul>
-      {!!context.constraints?.length && <>
-        <p>{t("constraints")}</p>
-        <ul className="list-disc pl-5">{context.constraints.map((line, i) => <li key={i}>{line}</li>)}</ul>
-      </>}
-      {context.completed_children?.map(child => <p key={child.task_id}><b>{child.title}</b> {child.summary}</p>)}
-    </details>}
-    {run.context && <details><summary>{t("shared")}</summary><CheckpointView value={run.context} /></details>}
-    {run.checkpoint && <details open><summary>{t("saved")}</summary><CheckpointView value={run.checkpoint} /></details>}
-    <small className="block font-mono">Run {run.id}</small>
+    {runParts(run).map(part => {
+      if (part === "runOutput" || part === "reviewRecord") return <RunPartBody key={part} run={run} part={part} />;
+      return <details key={part} open={part === "saved"}>
+        <summary>{runPartName(run, part, t)}</summary>
+        <RunPartBody run={run} part={part} />
+      </details>;
+    })}
   </div>;
 }
 
@@ -129,14 +87,14 @@ function TaskObjective({ text }: { text: string }) {
   </div>;
 }
 
-function DecisionHistory({ task, navigate }: { task: Task; navigate: Navigate }) {
+export function DecisionHistory({ task, navigate }: { task: Task; navigate: Navigate }) {
   const { t } = useTranslation("work");
   return <div className="work-events">
     {[...task.decisions].reverse().map(record => {
       const change = record.action;
       const description = change.description ?? task.criteria.find(c => c.id === change.criterion_id)?.description;
       return <div className="work-event" key={record.version}>
-        <b>{t(change.kind === "accept" ? "verify" : change.kind === "add_criterion" ? "addCriterion" : change.kind)}</b> · {record.reviewer} <small>{date(record.at)}</small>
+        <b>{t(change.kind === "accept" ? "verify" : change.kind === "add_criterion" ? "addCriterion" : change.kind)}</b> · {reviewerName(record.reviewer, t)} <small>{date(record.at)}</small>
         {description && <p>{description} {record.criterion_revision && " · v" + record.criterion_revision}</p>}
         {change.task_id ? <button className="work-link" onClick={() => navigate("tasks", change.task_id)}>{change.note}<ArrowUpRight size={13} /></button> : change.note}
         {change.evidence && <WorkReport text={change.evidence} evidence initialOpen={false} />}
@@ -150,7 +108,7 @@ const commandIcons: Partial<Record<TaskCommand, LucideIcon>> = {
   start: Play, newChild: Plus, accept: Check, retry: RotateCcw, complete: CircleCheck, continue: Play, confirm: Play,
 };
 
-function TaskActions({ task, open, controls }: { task: Task; open: Open; controls: ReturnType<typeof taskControls> }) {
+export function TaskActions({ task, open, controls }: { task: Task; open: Open; controls: ReturnType<typeof taskControls> }) {
   const { t } = useTranslation("work");
   const { primary, more, disabled, deleteBlock } = controls;
   return <div className="work-actions">
@@ -158,7 +116,7 @@ function TaskActions({ task, open, controls }: { task: Task; open: Open; control
       const Icon = commandIcons[kind];
       return <Button key={kind} size="sm" variant={kind === "cancelRun" ? "destructive" : i === 0 ? "default" : "outline"}
         disabled={disabled(kind)} onClick={() => open({ kind, task })}>
-        {Icon && <Icon />}{t(kind === "cancelRun" && disabled(kind) ? "cancelling" : kind)}
+        {Icon && <Icon />}{t(kind === "cancelRun" && disabled(kind) ? "cancelling" : kind === "start" && task.current ? "dispatchChildren" : kind)}
       </Button>;
     })}
     <DropdownMenu>
@@ -175,6 +133,96 @@ function TaskActions({ task, open, controls }: { task: Task; open: Open; control
   </div>;
 }
 
+function TaskLink({ node, navigate }: { node: Task; navigate: Navigate }) {
+  return <button key={node.id} className="work-row" onClick={() => navigate("tasks", node.id)}>
+    <span className="min-w-0 flex-1 line-clamp-2">{node.title}</span>
+    {node.progress.total > 0 && <small>{node.progress.done}/{node.progress.total}</small>}
+    <Status value={node.paused ? "paused" : node.status} /><ChevronRight size={14} />
+  </button>;
+}
+
+export function TaskOverview({ task, tree, data, openItem, navigate, commands, inboxControls }: {
+  task: Task; tree: TaskIndex; data: Data; navigate: Navigate; openItem: (item: Item) => void;
+  commands?: ReactNode; inboxControls?: ReactNode;
+}) {
+  const { t } = useTranslation("work");
+  const parents = tree.ancestors(task);
+  const run = task.current;
+  const controls = taskControls(task, tree);
+  const sessions = useAcpSelector(s => s.sessions);
+  const linked = sessions.filter(s => s.work_context?.task_id === task.id && s.id !== run?.binding?.session_id);
+  const description = task.description.startsWith(task.title + "\n")
+    ? task.description.slice(task.title.length + 1).trimStart() : task.description;
+
+  return <div className="work-overview">
+    <div className="work-meta">
+      <Status value={task.paused ? "paused" : task.status} />
+      {parents.length > 0 && <div className="work-path">
+        {parents.map(p => <button key={p.id} title={p.title} className="work-link min-w-0" onClick={() => navigate("tasks", p.id)}>
+          <ChevronRight size={13} /><span className="truncate">{p.title}</span>
+        </button>)}
+      </div>}
+      {task.priority !== 0 && <span><Flag size={13} />{t("priority")} {task.priority}</span>}
+      {run?.scheduled_at && <span><CalendarClock size={13} />{date(run.scheduled_at)}</span>}
+      <span className="work-workspace"><Folder size={13} />{workspaceName(data, task)}</span>
+    </div>
+    <h1>{task.title}</h1>
+    {description && description !== task.title && <TaskObjective text={description} />}
+    {commands && <div className="work-commands">
+      {commands}
+      <time dateTime={new Date(task.updated_at).toISOString()}>{t("updated", { date: date(task.updated_at) })}</time>
+    </div>}
+    {inboxControls}
+    {!inboxControls && data.inbox.filter(i => i.task_id === task.id && i.request).map(i =>
+      <button key={i.request!.request_id} className="work-row" onClick={() => openItem(i)}>
+        <Status value={i.kind} />{i.request!.title}<ChevronRight size={14} />
+      </button>)}
+    {parents.some(p => p.paused) && <p className="work-note">{t("inactiveParent")}</p>}
+    {run?.status === "awaiting_claim" && <p className="work-note">{t("awaitClaimHint")}</p>}
+    {run?.status === "needs_confirmation" && <p className="work-note">{t("missedHint")}</p>}
+    {run?.status === "unknown" && <p className="work-note">{t("unknownHint")}</p>}
+    {controls.canContinue && !run?.checkpoint && <p className="work-note">{t("checkpointHint")}</p>}
+    {!!linked.length && <div className="work-actions">{linked.map(s =>
+      <button className="work-link max-w-full" key={s.id} onClick={() => openAcpSessionTab(s.id)}>
+        <ArrowUpRight size={13} /><span className="truncate">{s.title || t("session")}</span>
+      </button>)}</div>}
+    {!!task.depends_on.length && <details className="work-dependencies">
+      <summary>{t("dependsOn")} · {task.depends_on.length}</summary>
+      {task.depends_on.map(id => tree.byId.get(id)).map(n => n && <TaskLink key={n.id} node={n} navigate={navigate} />)}
+    </details>}
+    {!tree.ready(task) && <p className="work-note">{t("waitingDependencies")}</p>}
+  </div>;
+}
+
+export function TaskConstraints({ task, tree, navigate }: { task: Task; tree: TaskIndex; navigate: Navigate }) {
+  const { t } = useTranslation("work");
+  const sources = [...tree.ancestors(task), task].filter(node => node.constraints.length);
+  return sources.map(source => <section key={source.id} className="work-constraints">
+    {task.parent_id && (source.id === task.id ? <h2>{t("ownConstraints")}</h2>
+      : <button className="work-link" onClick={() => navigate("tasks", source.id)}>
+        {t("inherited", { title: source.title })}<ArrowUpRight size={13} />
+      </button>)}
+    <ol>{source.constraints.map((line, i) => <li key={i}>{line}</li>)}</ol>
+  </section>);
+}
+
+function TaskAttempts({ task, data }: { task: Task; data: Data }) {
+  const { t } = useTranslation("work");
+  const run = task.current;
+  if (!run) return null;
+  return <>
+    <h2>{t("attempt", { n: run.attempt })}</h2>
+    <RunView task={task} run={run} data={data} />
+    {!!task.history.length && <section>
+      <h2>{t("previous")}</h2>
+      {[...task.history].reverse().map(r => <details key={r.id}>
+        <summary>{t("attempt", { n: r.attempt })} · {harnessName(data, r.harness_id ?? task.input.harness_id)} · {t("status." + r.status)}</summary>
+        <RunView run={r} task={task} data={data} />
+      </details>)}
+    </section>}
+  </>;
+}
+
 type DetailSection = "children" | "criteria" | "constraints" | "runs" | "history";
 
 export function TaskDetail({ task, tree, data, item, openItem, open, navigate, write, writing, navigation }: DetailProps & {
@@ -187,8 +235,6 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
   const constraints = sources.reduce((sum, node) => sum + node.constraints.length, 0);
   const run = task.current;
   const controls = taskControls(task, tree);
-  const sessions = useAcpSelector(s => s.sessions);
-  const linked = sessions.filter(s => s.work_context?.task_id === task.id && s.id !== run?.binding?.session_id);
   const { done, total } = task.progress;
   const verified = task.criteria.filter(c => c.accepted_at_version != null).length;
   const available: { key: DetailSection; count: number | string }[] = [];
@@ -214,54 +260,11 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
     }
   }
 
-  const row = (node: Task) => <button key={node.id} className="work-row" onClick={() => navigate("tasks", node.id)}>
-    <span className="min-w-0 flex-1 line-clamp-2">{node.title}</span>
-    {node.progress.total > 0 && <small>{node.progress.done}/{node.progress.total}</small>}
-    <Status value={node.paused ? "paused" : node.status} /><ChevronRight size={14} />
-  </button>;
-  const description = task.description.startsWith(task.title + "\n")
-    ? task.description.slice(task.title.length + 1).trimStart() : task.description;
-
   return <article>
     {navigation}
-    <div className="work-overview">
-      <div className="work-meta">
-        <Status value={task.paused ? "paused" : task.status} />
-        {parents.length > 0 && <div className="work-path">
-          {parents.map(p => <button key={p.id} title={p.title} className="work-link min-w-0" onClick={() => navigate("tasks", p.id)}>
-            <ChevronRight size={13} /><span className="truncate">{p.title}</span>
-          </button>)}
-        </div>}
-        {task.priority !== 0 && <span><Flag size={13} />{t("priority")} {task.priority}</span>}
-        {run?.scheduled_at && <span><CalendarClock size={13} />{date(run.scheduled_at)}</span>}
-        <span className="work-workspace"><Folder size={13} />{workspaceName(data, task)}</span>
-      </div>
-      <h1>{task.title}</h1>
-      {description && description !== task.title && <TaskObjective text={description} />}
-      <div className="work-commands">
-        <TaskActions task={task} open={open} controls={controls} />
-        <time dateTime={new Date(task.updated_at).toISOString()}>{t("updated", { date: date(task.updated_at) })}</time>
-      </div>
-      {item && <InboxControls item={item} write={write} writing={writing} />}
-      {!item && data.inbox.filter(i => i.task_id === task.id && i.request).map(i =>
-        <button key={i.request!.request_id} className="work-row" onClick={() => openItem(i)}>
-          <Status value={i.kind} />{i.request!.title}<ChevronRight size={14} />
-        </button>)}
-      {parents.some(p => p.paused) && <p className="work-note">{t("inactiveParent")}</p>}
-      {run?.status === "awaiting_claim" && <p className="work-note">{t("awaitClaimHint")}</p>}
-      {run?.status === "needs_confirmation" && <p className="work-note">{t("missedHint")}</p>}
-      {run?.status === "unknown" && <p className="work-note">{t("unknownHint")}</p>}
-      {controls.canContinue && !run?.checkpoint && <p className="work-note">{t("checkpointHint")}</p>}
-      {!!linked.length && <div className="work-actions">{linked.map(s =>
-        <button className="work-link max-w-full" key={s.id} onClick={() => openAcpSessionTab(s.id)}>
-          <ArrowUpRight size={13} /><span className="truncate">{s.title || t("session")}</span>
-        </button>)}</div>}
-      {!!task.depends_on.length && <details className="work-dependencies">
-        <summary>{t("dependsOn")} · {task.depends_on.length}</summary>
-        {task.depends_on.map(id => tree.byId.get(id)).map(n => n && row(n))}
-      </details>}
-      {!tree.ready(task) && <p className="work-note">{t("waitingDependencies")}</p>}
-    </div>
+    <TaskOverview task={task} data={data} tree={tree} openItem={openItem} navigate={navigate}
+      commands={<TaskActions task={task} open={open} controls={controls} />}
+      inboxControls={item && <InboxControls item={item} write={write} writing={writing} />} />
     {section ? <Tabs.Root className="work-sections" value={section} ref={tabs}
       onValueChange={key => {
         if (!key) return;
@@ -278,30 +281,16 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
           <GitBranch size={14} />{t("childProgress", { done, total })}
           <span className="work-progress"><span style={{ width: (100 * done / total) + "%" }} /></span>
         </div>
-        {children.map(row)}
+        {children.map(node => <TaskLink key={node.id} node={node} navigate={navigate} />)}
       </Tabs.Panel>}
       {!!task.criteria.length && <Tabs.Panel value="criteria" keepMounted>
         <CriteriaPanel task={task} open={open} active={controls.active} revealSections={revealSections} />
       </Tabs.Panel>}
       {!!constraints && <Tabs.Panel value="constraints">
-        {sources.map(source => <section key={source.id} className="work-constraints">
-          {parents.length > 0 && (source.id === task.id ? <h2>{t("ownConstraints")}</h2>
-            : <button className="work-link" onClick={() => navigate("tasks", source.id)}>
-              {t("inherited", { title: source.title })}<ArrowUpRight size={13} />
-            </button>)}
-          <ol>{source.constraints.map((line, i) => <li key={i}>{line}</li>)}</ol>
-        </section>)}
+        <TaskConstraints task={task} tree={tree} navigate={navigate} />
       </Tabs.Panel>}
       {run && <Tabs.Panel value="runs" className="work-attempts">
-        <h2>{t("attempt", { n: run.attempt })}</h2>
-        <RunView task={task} run={run} data={data} />
-        {!!task.history.length && <section>
-          <h2>{t("previous")}</h2>
-          {[...task.history].reverse().map(r => <details key={r.id}>
-            <summary>{t("attempt", { n: r.attempt })} · {harnessName(data, r.harness_id ?? task.input.harness_id)} · {t("status." + r.status)}</summary>
-            <RunView run={r} task={task} data={data} />
-          </details>)}
-        </section>}
+        <TaskAttempts task={task} data={data} />
       </Tabs.Panel>}
       {!!task.decisions.length && <Tabs.Panel value="history"><DecisionHistory task={task} navigate={navigate} /></Tabs.Panel>}
     </Tabs.Root> : controls.active && <div className="work-actions work-plan-options">

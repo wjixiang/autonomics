@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { AcpWorkspace, HarnessConfig, PendingPermission } from "@/features/acp";
 
 export type Section = "tasks" | "inbox";
@@ -26,6 +27,7 @@ export type Run = {
   cancel_requested_at: number | null;
   harness_id: string | null;
   claimed_session_id?: string;
+  dispatch_root_id?: string;
   binding: { session_id: string; turn_id: string } | null;
   model: string | null;
   result: { assistant_text: string; error: string | null; touched_paths: string[]; stop_reason: string | null } | null;
@@ -87,12 +89,26 @@ export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
 export const itemKey = (item: Item) => [item.task_id, item.run_id, item.kind, item.request?.request_id].join("/");
 export const date = (ms: number) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" });
+// Named reviewers on historical snapshots and ACP session identities stay intact.
+export const reviewerName = (id: string, t: TFunction<"work">) => id === "user:local" ? t("localUser") : id;
 export const harnessName = (data: Data, id: string) => data.harnesses.find(h => h.id === id)?.name ?? id;
 export const workspaceName = (data: Data, task: Task) => data.workspaces.find(w => w.id === task.input.workspace_id)?.name ?? task.input.workspace_id;
 export type Write = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
 export const unresolved = (task: Task) => ["preparing", "dispatching", "running", "unknown"].includes(task.current?.status ?? "");
 export const openTask = (task: Task) => !task.paused && !["done", "cancelled"].includes(task.status);
+export function taskStatus(task: Task) {
+  if (task.paused) return "paused";
+  const status = task.current?.status;
+  return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
+    ? status : task.status;
+}
+
+export function taskProgress(task: Task) {
+  return task.progress.total ? task.progress
+    : { done: task.criteria.filter(c => c.accepted_at_version != null).length, total: task.criteria.length };
+}
+
 export function taskIndex(tasks: Task[]) {
   const byId = new Map(tasks.map(task => [task.id, task]));
   const children = new Map<string | null, Task[]>();
@@ -116,12 +132,12 @@ export function taskIndex(tasks: Task[]) {
     for (let i = 0; i < nodes.length && i < tasks.length; i++) nodes.push(...children.get(nodes[i].id) ?? []);
     return nodes;
   }
-  function rows(folded = new Set<string>(), matches?: Set<string>) {
+  function rows(folded = new Set<string>()) {
     const result: { task: Task; depth: number }[] = [];
     const stack = (children.get(null) ?? []).map(task => ({ task, depth: 0 })).reverse();
     while (stack.length) {
       const row = stack.pop()!;
-      if (!matches || matches.has(row.task.id)) result.push(row);
+      result.push(row);
       if (folded.has(row.task.id)) continue;
       const nested = children.get(row.task.id) ?? [];
       for (let i = nested.length - 1; i >= 0; i--) stack.push({ task: nested[i], depth: row.depth + 1 });
@@ -134,10 +150,12 @@ export function taskIndex(tasks: Task[]) {
   const order = rows();
   const state = new Map(order.map(({ task }, i) => [task.id, {
     start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: openTask(task),
+    queued: task.current?.status === "queued" && !!task.current.dispatch_root_id, planned: false,
   }]));
   for (const { task } of order) {
     const entry = state.get(task.id)!;
     if (task.parent_id && !state.get(task.parent_id)?.active) entry.active = false;
+    entry.planned = entry.active && !task.current;
     const link = (id?: string) => {
       const target = id && state.get(id);
       if (target) {
@@ -157,15 +175,23 @@ export function taskIndex(tasks: Task[]) {
       parent.minRef = Math.min(parent.minRef, entry.minRef);
       parent.maxRef = Math.max(parent.maxRef, entry.maxRef);
       parent.busy ||= entry.busy;
+      parent.planned ||= entry.planned;
+      parent.queued ||= entry.queued;
     }
   }
   const active = (task: Task) => !!state.get(task.id)?.active;
   const busy = (task: Task) => !!state.get(task.id)?.busy;
+  const planned = (task: Task) => !!state.get(task.id)?.planned;
+  const queued = (task: Task) => !!state.get(task.id)?.queued;
+  const branch = (task: Task) => {
+    const entry = state.get(task.id);
+    return entry ? order.slice(entry.start, entry.end + 1) : [];
+  };
   const referenced = (task: Task) => {
     const entry = state.get(task.id);
     return entry && (entry.minRef < entry.start || entry.maxRef > entry.end);
   };
-  return { byId, children, ancestors, descendants, rows, ready, active, busy, referenced };
+  return { byId, children, ancestors, descendants, rows, ready, active, busy, planned, queued, branch, referenced };
 }
 export type TaskIndex = ReturnType<typeof taskIndex>;
 
@@ -183,7 +209,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept")
     && task.criteria.every(c => c.accepted_at_version != null);
   if (canFinish && task.status === "in_review") primary.push("complete");
-  if (active && !run && task.project_id) primary.push("start");
+  if (task.project_id && tree.planned(task)) primary.push("start");
   if (run?.status === "succeeded" && !run.review) primary.push("accept", "return");
   if (run?.status === "needs_confirmation" && active) primary.push("confirm");
   if (run?.status === "unknown") primary.push("reconcile");
@@ -194,7 +220,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   if (run && run.review?.decision !== "accept" && !final) more.push("checkpoint");
   if (!busy && !final && !task.criteria.some(c => c.accepted_at_version != null) && run?.review?.decision !== "accept") more.push("edit");
   const parent = tree.byId.get(task.parent_id ?? "");
-  if (!busy && task.project_id && parent?.status !== "done" &&
+  if (!busy && !tree.queued(task) && task.project_id && parent?.status !== "done" &&
     !parent?.decisions.some(event => event.action.task_id === task.id)) more.push("move");
   if (!final && task.status !== "cancelled") {
     if (active) more.push("addCriterion");

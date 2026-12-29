@@ -29,7 +29,11 @@ pub(super) enum Decision {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviewInput {
     version: u64,
-    reviewer: String,
+    // Older clients send this field. The HTTP handler always replaces it
+    // with the authenticated actor before applying the operation.
+    #[serde(default)]
+    #[schema(ignore)]
+    pub(super) reviewer: String,
     pub(super) decision: Decision,
     note: String,
     pub(super) evidence: Option<String>,

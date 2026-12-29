@@ -143,6 +143,13 @@ async fn swagger_docs_expose_the_gateway_api() {
         );
     }
     assert!(openapi["components"]["schemas"]["Article"].is_object());
+    for name in ["TaskCommand", "ReviewInput"] {
+        let fields = openapi["components"]["schemas"][name]["properties"]
+            .as_object()
+            .unwrap();
+        assert!(fields.contains_key("version"));
+        assert!(!fields.contains_key("reviewer"));
+    }
     let expected_paths = [
         "/api/v1/gateway/status",
         "/api/v1/state",

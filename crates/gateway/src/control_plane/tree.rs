@@ -53,6 +53,10 @@ pub(super) struct Record {
 #[schema(as = TaskCommand)]
 pub(crate) struct Command {
     pub(super) version: u64,
+    // Older clients send this field. The HTTP handler always replaces it
+    // with the authenticated actor before applying the operation.
+    #[serde(default)]
+    #[schema(ignore)]
     pub(super) reviewer: String,
     pub(super) action: Action,
 }
@@ -616,6 +620,14 @@ impl Tree {
                 "resolve running attempts before moving or editing a subtree",
             ));
         }
+        if matches!(command.action, Action::Move { .. })
+            && self.subtree(id).iter().any(|key| {
+                let run = &self.nodes[key].current;
+                run.status == Status::Queued && run.dispatch_root_id.is_some()
+            })
+        {
+            return Err(Error::Conflict("cannot move a queued assignment"));
+        }
         if let Action::Move {
             parent_id: Some(parent),
             ..
@@ -645,12 +657,25 @@ impl Tree {
             .filter(|child| child.status == TaskStatus::Done)
             .map(Task::completed_summary)
             .collect();
-        Ok(json!({
+        let mut context = json!({
             "task": task.overview(),
             "ancestors": ancestors.iter().map(|p| p.overview()).collect::<Vec<_>>(),
             "constraints": constraints,
             "completed_children": completed,
             "checkpoint": task.current.checkpoint.as_ref().or(task.current.context.as_ref())
-        }))
+        });
+        if let Some(root) = task.current.dispatch_root_id {
+            let children: Vec<_> = self
+                .children_of(task.id)
+                .iter()
+                .map(|id| {
+                    let child = &self.nodes[id];
+                    json!({"task_id": id, "title": child.title, "status": child.status})
+                })
+                .collect();
+            context["dispatch"] =
+                json!({"root_task_id":root,"assigned_task_id":task.id,"children":children});
+        }
+        Ok(context)
     }
 }

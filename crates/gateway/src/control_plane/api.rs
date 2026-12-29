@@ -1,9 +1,9 @@
 use super::projects::ProjectCatalog;
 use super::*;
-use crate::server::{GatewayError, GatewayState};
+use crate::server::{GatewayError, GatewayState, GatewayUser};
 use axum::response::{IntoResponse, Response};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
@@ -20,6 +20,7 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/tasks/{id}/actions", post(task_action))
         .route("/tasks/{id}/start", post(start_task))
+        .route("/tasks/{id}/dispatch", post(dispatch_tasks))
         .route("/tasks/{id}/runs/{run}/review", post(review_task))
         .route(
             "/tasks/{id}/runs/{run}/checkpoint",
@@ -189,11 +190,23 @@ pub(crate) async fn reconcile_task(
 pub(crate) async fn task_action(
     State(state): State<GatewayState>,
     Path(id): Path<Uuid>,
-    Json(input): Json<Command>,
+    Extension(user): Extension<GatewayUser>,
+    Json(mut input): Json<Command>,
 ) -> Result<Json<Task>> {
+    input.reviewer = user.id.to_string();
     let task = state.tasks.store.command(id, input).await?;
     state.tasks.schedule_changed.notify_one();
     Ok(Json(task))
+}
+
+#[utoipa::path(post, path="/api/v1/tasks/{id}/dispatch", tag="tasks",
+    request_body=DispatchRequest, responses((status=200,body=DispatchResult),(status=400),(status=409)))]
+pub(crate) async fn dispatch_tasks(
+    State(state): State<GatewayState>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<DispatchRequest>,
+) -> Result<Json<DispatchResult>> {
+    Ok(Json(state.tasks.dispatch(id, input).await?))
 }
 
 #[utoipa::path(post,path="/api/v1/tasks/{id}/start",tag="tasks",
@@ -213,8 +226,10 @@ pub(crate) async fn start_task(
 pub(crate) async fn review_task(
     State(state): State<GatewayState>,
     Path((id, run)): Path<(Uuid, Uuid)>,
-    Json(review): Json<ReviewInput>,
+    Extension(user): Extension<GatewayUser>,
+    Json(mut review): Json<ReviewInput>,
 ) -> Result<Json<Task>> {
+    review.reviewer = user.id.to_string();
     Ok(Json(
         state
             .tasks

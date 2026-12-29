@@ -94,20 +94,18 @@
 .task-tree { min-width: 0; font-size: 13px; }
 .task-branch, .task-node, .task-drop-root { display: flex; align-items: center; min-width: 0; }
 .task-branch { padding-right: 4px; margin: 1px 0; border-radius: 7px; }
-.task-node { flex: 1; gap: 7px; padding: 9px 2px; text-align: left; overflow-wrap: anywhere; }
+.task-node { flex: 1; gap: 7px; padding: 4px 1px; font-size: 12px; text-align: left; overflow-wrap: anywhere; }
 .task-node .task-symbol { flex-shrink: 0; color: var(--muted-foreground); }
-.task-tree[data-compact=false] .task-symbol { align-self: start; margin-top: 3px; }
-.task-tree[data-compact=true] .task-node { padding: 4px 1px; font-size: 12px; }
 .task-tree-toggle, .task-tree-add { width: 20px; height: 22px; display: grid; place-items: center; color: var(--muted-foreground); border-radius: 5px; }
 .task-tree-toggle:hover, .task-tree-add:hover { color: var(--primary); }
 .task-branch:hover, .task-branch:focus-within { background: var(--accent); }
-.task-branch[data-selected=true], .task-tree [data-target=true] {
+.task-tree [data-target=true] {
   background: color-mix(in srgb, var(--primary) 10%, var(--background));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 25%, transparent);
 }
 .task-drop-root { padding: 8px; gap: 8px; border-radius: 7px; border: 1px dashed var(--border); }
 @media (hover: hover) {
-  .task-branch:not(:hover,:focus-within,[data-selected=true]) .task-tree-add { opacity: 0; }
+  .task-branch:not(:hover,:focus-within) .task-tree-add { opacity: 0; }
 }
 .work-status {
   display: inline-flex;
@@ -127,7 +125,7 @@
 .work-empty > span { display: inline-flex; padding: 16px; color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); border-radius: 18px; }
 .work-empty h2 { margin: 18px 0 6px; font-size: 18px; font-weight: 600; }
 .work-empty p { color: var(--muted-foreground); margin-bottom: 18px; }
-.task-node-meta, .task-tree-count {
+.task-tree-count {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -136,9 +134,6 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.task-node-meta { margin-top: 5px; gap: 10px; flex-wrap: wrap; }
-.task-node-meta .work-progress { height: 3px; max-width: 64px; }
-.task-tree[data-compact=true] .task-tree-count { font-size: 11px; }
 .work-detail {
   container: detail / inline-size;
   min-width: 0;

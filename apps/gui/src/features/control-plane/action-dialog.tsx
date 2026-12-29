@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { WorkReport } from "./work-report";
+import { ReviewDialog } from "./review-dialog";
+import { DispatchDialog } from "./dispatch-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,23 +9,38 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { newGatewayRequestId } from "@/gateway";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { CriterionFields, type CriterionDraft } from "./criterion-fields";
-import { CheckpointView } from "./details";
+import { CheckpointView } from "./run-record";
 import { fields, taskIndex, type Action, type Data, type Navigate, type Write } from "./model";
 
-type Props = {
-  projectId?: string;
-  action: Action;
+export type DialogContext = {
   data: Data;
   dismiss: () => void;
   navigate: Navigate;
   write: Write;
   writing: boolean;
+};
+
+type Props = DialogContext & {
+  projectId?: string;
+  action: Action;
   onSetup: () => void;
 };
 
 const lines = (value: string) => value.split("\n").map(line => line.trim()).filter(Boolean);
 
-export function ActionDialog({ projectId, action, data, dismiss, write, navigate, writing, onSetup }: Props) {
+export function ActionDialog(props: Props) {
+  const { action } = props;
+  if (action.kind === "accept" || action.kind === "return" || action.kind === "verify") {
+    return <ReviewDialog {...props} task={action.task} kind={action.kind}
+      criterion={action.kind === "verify" ? action.criterion : undefined} />;
+  }
+  if (action.kind === "start") {
+    return <DispatchDialog {...props} task={action.task} classic={<TaskActionDialog {...props} />} />;
+  }
+  return <TaskActionDialog {...props} />;
+}
+
+function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, writing, onSetup }: Props) {
   const { t } = useTranslation("work");
   const { kind } = action;
   // Hold the reviewed revision while the list is refreshed in the background.
@@ -41,18 +57,17 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
   const project = useProjectIndex().projects.find(p => p.id === projectId);
   const workspaceId = task?.input.workspace_id ?? project?.workspaceId;
   const workspace = data.workspaces.find(w => !w.archived && w.id === workspaceId);
-  const [harnessId, setHarnessId] = useState("");
+  const [harnessId, setHarnessId] = useState(() => {
+    const enabled = data.harnesses.filter(h => h.enabled);
+    if (kind !== "start") return "";
+    return enabled.find(h => h.id === workspace?.default_harness_id)?.id ?? (enabled.length === 1 ? enabled[0].id : "");
+  });
   const [mode, setMode] = useState(creating ? "plan" : kind === "start" && task && !tree.ready(task) ? "ready" : "now");
-  const [source, setSource] = useState("");
-  const review = kind === "accept" || kind === "return";
   const harnesses = data.harnesses.filter(h => h.enabled && (kind !== "continue" ||
     h.id === task?.current?.harness_id || h.id === task?.input.harness_id || task?.input.allowed_harness_ids.includes(h.id)));
   const harness = harnesses.find(h => h.id === harnessId);
   const needsHarness = kind === "continue" || launching && mode !== "plan" && mode !== "claim";
   const needsSetup = needsHarness && (!harnesses.length || !workspace);
-  const sources = data.tasks.filter(a => (a.id === task?.id || a.parent_id === task?.id) &&
-    a.current?.review?.decision === "accept" && a.current.review.evidence);
-  const evidence = source ? sources.find(a => a.current?.id === source) : undefined;
   const parents = task ? tree.ancestors(task) : [];
   const inherited = task && (kind === "newChild" || kind === "continue") ? [...parents, task] : parents;
   const excluded = new Set(task ? [task.id, ...parents.map(p => p.id)] : []);
@@ -60,8 +75,8 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
   const dependencies = tree.rows().filter(row => !excluded.has(row.task.id));
   const stale = deleting && (children.length !== descendantIds.size ||
     children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
-    || task && tree.byId.get(task.id)?.version !== task.version || kind === "verify" && !!source && !evidence;
-  const decision = ["revise", "verify", "complete", "addCriterion", "pause", "resume", "cancel"].includes(kind);
+    || task && tree.byId.get(task.id)?.version !== task.version;
+  const decision = ["revise", "complete", "addCriterion", "pause", "resume", "cancel"].includes(kind);
   const destination = "destination" in action && action.destination !== undefined ? action.destination : task?.parent_id;
   const [parentId, setParentId] = useState(destination ?? "");
   const siblings = (tree.children.get(parentId || null) ?? []).filter(node => node.id !== task?.id);
@@ -110,26 +125,14 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
         if (kind === "addCriterion" || kind === "revise") command = {
           kind: kind === "revise" ? kind : "add_criterion", criterion_id: criterion?.id ?? id, description: text("description"),
         };
-        if (kind === "verify") {
-          const proof = evidence ? { kind: "accept", task_id: evidence.id, run_id: source }
-            : { kind: "verify", evidence: String(form.get("evidence")) };
-          command = { ...proof, criterion_id: criterion?.id, note: text("note") };
-        }
         await write("POST", "/tasks/" + task.id + "/actions", {
-          version: task.version, reviewer: text("reviewer") || "User", action: command,
+          version: task.version, action: command,
         });
         navigate("tasks", task.id);
       } else if (task?.current) {
         const version = task.version;
         const path = "/tasks/" + task.id + "/runs/" + task.current.id;
-        if (review) {
-          // Indentation and trailing newlines are part of the evidence digest.
-          const evidence = kind === "accept" ? String(form.get("evidence") ?? "") : null;
-          if (evidence !== null && !evidence.trim()) throw new Error(t("emptyEvidence"));
-          const original = task.current.result?.assistant_text;
-          await write("POST", path + "/review", { version, reviewer: text("reviewer"), decision: kind, note: text("note"),
-            evidence: original?.replace(/\r\n?/g, "\n") === evidence ? original : evidence });
-        } else if (kind === "checkpoint") {
+        if (kind === "checkpoint") {
           const checkpoint = Object.fromEntries(fields.map(key => [key, lines(text(key))]));
           await write("PUT", path + "/checkpoint", { version, checkpoint });
         } else if (kind === "continue") {
@@ -227,17 +230,7 @@ export function ActionDialog({ projectId, action, data, dismiss, write, navigate
           <label>{t("description")}<Textarea name="description" required defaultValue={criterion?.description} /></label>
           {kind === "revise" && <p className="work-note">{t("reviseHint")}</p>}
         </>}
-        {kind === "verify" && <>
-          <label>{t("source")}<select value={source} onChange={e => setSource(e.target.value)}>
-            <option value="">{t("manual")}</option>
-            {sources.map(a => <option key={a.id} value={a.current?.id}>{a.title} · #{a.current?.attempt}</option>)}
-          </select></label>
-          {evidence?.current?.review?.evidence && <WorkReport key={source} text={evidence.current.review.evidence} evidence />}
-          {!source && <label>{t("evidence")}<Textarea name="evidence" required /></label>}
-        </>}
-        {kind === "accept" && <label>{t("evidence")}<Textarea required name="evidence" defaultValue={task?.current?.result?.assistant_text} /></label>}
-        {(review || decision) && <label>{t("reviewer")}<Input required name="reviewer" autoComplete="off" /></label>}
-        {(review || kind === "verify" || kind === "reconcile") && <label>{t(kind === "return" ? "feedback" : "note")}<Textarea required name="note" /></label>}
+        {kind === "reconcile" && <label>{t("note")}<Textarea required name="note" /></label>}
         {kind === "reconcile" && <label className="work-check"><input type="checkbox" name="stopped" required />{t("stopped")}</label>}
         {kind === "checkpoint" && <>
           <p className="work-note">{t("checkpointInfo")}</p>

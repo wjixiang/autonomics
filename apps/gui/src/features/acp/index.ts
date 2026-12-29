@@ -22,7 +22,7 @@ export { AcpSkillBrowser } from "./acp-skill-browser";
 export { AcpSkillCatalog } from "./acp-skill-catalog";
 export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
 export { AcpSettingsSidebar } from "./acp-settings-sidebar";
-export { acpAgentStatus } from "./acp-transcript";
+export { acpAgentStatus, acpSessionStep } from "./acp-transcript";
 export { AcpActivityStatusSegment } from "./acp-activity-status-segment";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";

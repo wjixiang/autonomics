@@ -2,6 +2,7 @@
 //! authoritative evidence of user acceptance.
 mod agent;
 pub(crate) mod api;
+mod dispatch;
 mod inbox;
 mod migration;
 mod projects;
@@ -20,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub(crate) use api::routes;
+use dispatch::{DispatchRequest, DispatchResult};
 use inbox::*;
 use review::*;
 use store::Store;
@@ -163,6 +165,8 @@ struct Run {
     cancel_requested_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claimed_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dispatch_root_id: Option<Uuid>,
     binding: Option<Binding>,
     model: Option<String>,
     harness_id: Option<String>,
@@ -225,6 +229,7 @@ impl Run {
             finished_at: None,
             cancel_requested_at: None,
             claimed_session_id: None,
+            dispatch_root_id: None,
             binding: None,
             model: None,
             harness_id: None,

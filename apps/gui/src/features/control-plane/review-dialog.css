@@ -1,0 +1,127 @@
+/* Keep the review actions in view independently of the report's length. */
+.work-review[data-slot="dialog-content"] {
+  --review-bar: 50px;
+  --review-pad: clamp(16px, 2vw, 24px);
+  width: min(1180px, calc(100vw - 32px));
+  max-width: none;
+  top: calc(var(--app-height, 100dvh) / 2);
+  height: min(880px, calc(var(--app-height, 100dvh) - 40px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.work-review [data-slot="dialog-close"] { top: calc((var(--review-bar) - 28px) / 2); right: 12px; }
+.review-layout {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(238px, 31%, 356px);
+  grid-template-rows: var(--review-bar) minmax(0, 1fr) auto;
+  grid-template-areas: "document title" "document fields" "document footer";
+  overflow-wrap: anywhere;
+}
+.review-title {
+  grid-area: title;
+  justify-content: center;
+  padding: 0 46px 0 var(--review-pad);
+  border-bottom: 1px solid var(--border);
+}
+.review-title h2, .review-toolbar h3, .review-toolbar, .review-run, .review-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.review-title h2 { font-size: 15px; font-weight: 600; }
+.review-title svg { color: var(--primary); }
+.review-document {
+  grid-area: document;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--review-bar) minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--background);
+  container-type: inline-size;
+}
+.review-toolbar {
+  padding: 0 var(--review-pad);
+  border-bottom: 1px solid var(--border);
+  gap: 5px;
+  background: var(--popover);
+  color: var(--muted-foreground);
+}
+.review-toolbar h3 { margin-right: auto; color: var(--foreground); font-size: 14px; font-weight: 500; }
+.review-toolbar h3 svg { color: var(--muted-foreground); }
+.review-preview, .review-fields, .review-editor {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.review-preview:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px; }
+.review-preview .work-report-body {
+  border: none;
+  padding: clamp(16px, 4cqw, 36px);
+  color: var(--foreground);
+}
+.review-document .review-editor {
+  field-sizing: fixed;
+  height: 100%;
+  resize: none;
+  padding: var(--review-pad);
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  font: 13px/1.75 var(--font-mono, monospace);
+  box-shadow: none;
+}
+.review-document .review-editor:focus { outline: 1px solid var(--ring); outline-offset: -1px; }
+.review-fields {
+  grid-area: fields;
+  align-content: start;
+  padding: var(--review-pad);
+}
+.review-context { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.review-context p { font-size: 14px; font-weight: 500; line-height: 1.65; white-space: pre-wrap; text-wrap: balance; user-select: text; }
+.review-run { margin-top: 10px; flex-wrap: wrap; gap: 4px 7px; color: var(--muted-foreground); font-size: 12px; }
+.review-run span:last-of-type { margin-left: auto; white-space: nowrap; }
+.review-run time { flex-basis: 100%; }
+.review-fields :is(select, textarea) { background: var(--background); font-size: 13px; }
+.review-fields textarea {
+  field-sizing: fixed;
+  height: clamp(100px, 23dvh, 220px);
+  line-height: 1.65;
+  resize: vertical;
+}
+.review-footer {
+  grid-area: footer;
+  padding: 16px var(--review-pad);
+  border-top: 1px solid var(--border);
+}
+.review-footer > div { justify-content: flex-end; }
+.review-footer p { font-size: 13px; max-height: 15dvh; overflow: auto; margin-bottom: 10px; }
+@media (max-width: 619px) {
+  .work-review[data-slot="dialog-content"] {
+    --review-bar: 44px;
+    --review-pad: 14px;
+    width: calc(100vw - 16px);
+    height: calc(var(--app-height, 100dvh) - 16px);
+    max-height: none;
+  }
+  .review-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--review-bar) minmax(0, 3fr) minmax(0, 2fr) auto;
+    grid-template-areas: "title" "document" "fields" "footer";
+  }
+  .review-document { border-right: none; border-bottom: 1px solid var(--border); }
+  .review-toolbar { background: var(--background); }
+  .review-fields { gap: 10px; }
+  .review-fields textarea { height: 76px; }
+  .review-fields :is(select, textarea) { font-size: 16px; }
+  .review-context { padding-bottom: 10px; }
+  .review-run time { display: none; }
+  .review-footer { padding-block: 10px; }
+}

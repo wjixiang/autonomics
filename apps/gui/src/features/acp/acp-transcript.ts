@@ -11,6 +11,7 @@ import type {
   HarnessConfig,
   SessionDetail,
   SessionForkedFrom,
+  SessionSummary,
   StoredSessionEvent,
 } from "./acp-types";
 
@@ -278,6 +279,18 @@ function toolCallItems(ev: StoredSessionEvent): ChatItem[] {
     time: ev.created_at,
   });
   return items;
+}
+
+/** The live line shared by session rows and the task that owns the turn. */
+export function acpSessionStep(session: SessionSummary): string | null {
+  const activity = session.activity;
+  if (session.status === "waiting_permission") return activity?.pending_attention_title ?? null;
+  if (session.status !== "running" && session.status !== "starting") return null;
+  if (session.pending_permissions_count && activity?.pending_attention_title) return activity.pending_attention_title;
+  if (!activity?.current_step) return activity?.last_tool_title ?? null;
+  return activity.plan_total > 0
+    ? `${activity.plan_completed}/${activity.plan_total} · ${activity.current_step}`
+    : activity.current_step;
 }
 
 /** ACP lifecycle → the internal agent's lifecycle vocabulary, which the

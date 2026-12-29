@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import type { AcpWorkspace, SessionSummary } from "./acp-types";
 import { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
 import { AcpExternalOpenContextMenu } from "./acp-workspace-external";
-import { acpAgentStatus } from "./acp-transcript";
+import { acpAgentStatus, acpSessionStep } from "./acp-transcript";
 import { ensureAcpLoaded, useAcpSelector } from "./acp-store";
 
 export type AcpWorkspaceGroup = {
@@ -50,14 +50,7 @@ export function AcpSessionRow(props: {
   const archiveLabel = session.archived
     ? t("sidebar.unarchiveSession")
     : t("sidebar.archiveSession");
-  const liveStep =
-    session.status === "running" || session.status === "starting"
-      ? session.activity?.current_step
-        ? session.activity.plan_total > 0
-          ? `${session.activity.plan_completed}/${session.activity.plan_total} · ${session.activity.current_step}`
-          : session.activity.current_step
-        : session.activity?.last_tool_title ?? null
-      : null;
+  const liveStep = acpSessionStep(session);
   return (
     <ContextMenu>
       <ContextMenuTrigger render={

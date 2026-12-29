@@ -319,7 +319,7 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     let conflict = |request| send(request, token, StatusCode::CONFLICT);
     let command = |version: u64, action: Value| {
         http.post(format!("{parent}/actions"))
-            .json(&json!({"version":version,"reviewer":"user","action":action}))
+            .json(&json!({"version":version,"action":action}))
     };
     let close = || json!({"kind":"complete"});
     let definition = json!({
@@ -360,10 +360,11 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     conflict(command(1, accept(first_id))).await;
     conflict(command(1, close())).await;
     let returned = ok(http.post(format!("{run}/review")).json(&json!({
-        "version":first["version"],"decision":"return","reviewer":"user","note":"private review"
+        "version":first["version"],"decision":"return","reviewer":"session:pretend","note":"private review"
     })))
     .await;
     assert_eq!(returned["status"], "blocked");
+    assert_eq!(returned["current"]["review"]["reviewer"], "user:local");
     let checkpoint = |version: &Value| {
         http.put(format!("{run}/checkpoint")).json(&json!({
             "version":version,"checkpoint":{"completed":["baseline"],"pending":["verify split"]}
@@ -379,7 +380,12 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     };
     conflict(resume("not-allowed", true)).await;
     conflict(resume(&other.id, false)).await;
-    ok(command(1, json!({"kind":"pause"}))).await;
+    // Legacy clients may still pass a reviewer, but cannot choose the actor.
+    let paused = ok(http.post(format!("{parent}/actions")).json(&json!({
+        "version":1, "reviewer":"session:pretend", "action":{"kind":"pause"}
+    })))
+    .await;
+    assert_eq!(paused["decisions"][0]["reviewer"], "user:local");
     conflict(resume(&other.id, true)).await;
     conflict(command(1, json!({"kind":"resume"}))).await;
     ok(command(2, json!({"kind":"resume"}))).await;
@@ -392,9 +398,10 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     assert!(!wire.contains("private review"));
     let second_id = second["current"]["id"].as_str().unwrap();
     let review = |evidence: Value| {
-        http.post(format!("{task}/runs/{second_id}/review")).json(&json!({
-        "version":second["version"],"decision":"accept","reviewer":"user","note":"checked","evidence":evidence
-    }))
+        http.post(format!("{task}/runs/{second_id}/review"))
+            .json(&json!({
+                "version":second["version"],"decision":"accept","note":"checked","evidence":evidence
+            }))
     };
     send(review(Value::Null), token, StatusCode::BAD_REQUEST).await;
     let accepted = ok(review(json!("split manifest v2"))).await;
@@ -402,6 +409,8 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     conflict(command(3, accept(first_id))).await;
     let verified = ok(command(3, accept(second_id))).await;
     assert_eq!(verified["status"], "in_review");
+    assert_eq!(accepted["current"]["review"]["reviewer"], "user:local");
+    assert_eq!(verified["decisions"][2]["reviewer"], "user:local");
     conflict(
         http.delete(&task)
             .json(&json!({"version":accepted["version"]})),
@@ -984,14 +993,26 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
         created["run_id"]
     );
     assert!(created["run_id"].is_null());
-    payload(
+    let edited = payload(
         call(
-            "task_submit",
-            json!({"task_id":id,"version":created["version"]}),
+            "task_update",
+            json!({"task_id":id,"version":created["version"],"priority":5}),
         )
         .await,
     );
     let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let stored = send(http.get(&url), &daemon.token, StatusCode::OK).await;
+    assert_eq!(
+        stored["decisions"][0]["reviewer"],
+        format!("session:{session}")
+    );
+    payload(
+        call(
+            "task_submit",
+            json!({"task_id":id,"version":edited["version"]}),
+        )
+        .await,
+    );
     let task = wait(&daemon, &url, "running").await;
     let run = &task["current"];
     assert_eq!(
@@ -1449,5 +1470,245 @@ async fn planned_parent_queues_until_dependency_finishes_then_receives_completed
         "child report"
     );
     assert_eq!(result["status"], "in_review");
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dispatch_subtree_validates_snapshot_and_routes_each_task_once() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let token = &daemon.token;
+    let ok = |request| send(request, token, StatusCode::OK);
+    let url = |id: Uuid| format!("{base}/tasks/{id}");
+    let root = Uuid::new_v4();
+    let child = Uuid::new_v4();
+    let leaf = Uuid::new_v4();
+    let paused = Uuid::new_v4();
+    let dormant = Uuid::new_v4();
+    let reserved = Uuid::new_v4();
+    let gate = Uuid::new_v4();
+    let harness = &input["harness_id"];
+    let config = daemon
+        .acp
+        .get_harness(harness.as_str().unwrap())
+        .await
+        .unwrap();
+    let alternate = daemon
+        .acp
+        .create_harness(
+            &serde_json::from_value(json!({
+                "name":"alternate","command":config.command,"args":config.args,"env":config.env
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let session = daemon
+        .acp
+        .create_session(
+            serde_json::from_value(json!({
+                "harness_id":alternate.id,"workspace_id":input["workspace_id"],"auto_start":false
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .summary
+        .id;
+    let focus = |id: Value| {
+        http.put(format!("{base}/acp/sessions/{session}/work"))
+            .bearer_auth(token)
+            .json(&json!({"task_id":id}))
+            .send()
+    };
+    ok(http
+        .put(url(gate))
+        .json(&json!({"project_id":"p","title":"Prerequisite"})))
+    .await;
+    for (id, parent, priority) in [
+        (root, input["parent_id"].clone(), 0),
+        (child, json!(root), 1),
+        (leaf, json!(child), 10),
+        (paused, json!(root), 0),
+        (dormant, json!(paused), 0),
+    ] {
+        ok(http.put(url(id)).json(&json!({
+            "parent_id":parent,"title":format!("Task {id}"),"priority":priority,"depends_on":[gate]
+        })))
+        .await;
+    }
+    ok(http
+        .post(format!("{}/actions", url(paused)))
+        .json(&json!({"version":1,"action":{"kind":"pause"}})))
+    .await;
+    let waiting = ok(http.put(url(reserved)).json(&json!({
+        "parent_id":root,"title":"Manual claim","await_claim":true
+    })))
+    .await;
+    let request = json!({
+        "project_id":"p","scope":"subtree","tasks":{
+            (root.to_string()):{"version":1,"harness_id":harness},
+            (child.to_string()):{"version":1,"harness_id":harness},
+            (leaf.to_string()):{"version":1,"harness_id":alternate.id,"session_id":session},
+            (paused.to_string()):{"version":2},
+            (dormant.to_string()):{"version":1},
+            (reserved.to_string()):{"version":1}
+        }
+    });
+    let dispatch = |body: &Value| http.post(format!("{}/dispatch", url(root))).json(body);
+    // Never take over an unbound session, add an unseen node, or submit a
+    // subset of the assignments when only a descendant changed.
+    send(dispatch(&request), token, StatusCode::CONFLICT).await;
+    assert_eq!(
+        focus(json!(leaf)).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let mut stale = request.clone();
+    stale["tasks"][leaf.to_string()]["version"] = json!(0);
+    send(dispatch(&stale), token, StatusCode::CONFLICT).await;
+    let mut missing = request.clone();
+    missing["tasks"]
+        .as_object_mut()
+        .unwrap()
+        .remove(&dormant.to_string());
+    send(dispatch(&missing), token, StatusCode::CONFLICT).await;
+    let mut extra = request.clone();
+    extra["tasks"][gate.to_string()] = json!({"version":1,"harness_id":harness});
+    send(dispatch(&extra), token, StatusCode::CONFLICT).await;
+    let mut invalid = request.clone();
+    invalid["tasks"][child.to_string()]["harness_id"] = json!("unavailable");
+    send(dispatch(&invalid), token, StatusCode::CONFLICT).await;
+    for id in [root, child, leaf] {
+        assert_eq!(ok(http.get(url(id))).await["version"], 1);
+    }
+
+    let result = ok(dispatch(&request)).await;
+    assert_eq!(result["queued"], json!([root, child, leaf]));
+    assert_eq!(result["skipped"].as_array().unwrap().len(), 3);
+    send(dispatch(&request), token, StatusCode::CONFLICT).await;
+    assert_eq!(
+        focus(Value::Null).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    for id in [root, child, leaf] {
+        let task = ok(http.get(url(id))).await;
+        assert_eq!(task["current"]["status"], "queued");
+        assert_eq!(task["current"]["dispatch_root_id"], json!(root));
+    }
+    for id in [gate, paused, dormant] {
+        assert!(ok(http.get(url(id))).await.get("current").is_none());
+    }
+    assert_eq!(
+        ok(http.get(url(reserved))).await["current"],
+        waiting["current"]
+    );
+    assert!(!daemon.acp.home_dir().join("submitted").exists());
+
+    let hold = daemon.acp.home_dir().join("hold");
+    std::fs::write(&hold, "").unwrap();
+    ok(http
+        .post(format!("{}/actions", url(gate)))
+        .json(&json!({"version":1,"action":{"kind":"complete"}})))
+    .await;
+    let first = wait(&daemon, &url(leaf), "preparing").await;
+    assert_eq!(first["current"]["claimed_session_id"], session);
+    assert_eq!(ok(http.get(url(root))).await["current"]["status"], "queued");
+    assert_eq!(
+        ok(http.get(url(child))).await["current"]["status"],
+        "queued"
+    );
+    std::fs::remove_file(hold).unwrap();
+    for id in [leaf, child, root] {
+        let result = wait(&daemon, &url(id), "succeeded").await;
+        let run = &result["current"];
+        assert_eq!(run["attempt"], 1);
+        assert_eq!(run["task_context"]["dispatch"]["root_task_id"], json!(root));
+        assert_eq!(
+            run["task_context"]["dispatch"]["assigned_task_id"],
+            json!(id)
+        );
+        if id == leaf {
+            assert_eq!(run["binding"]["session_id"], session);
+            assert_eq!(run["harness_id"], alternate.id);
+        } else {
+            assert_ne!(run["binding"]["session_id"], session);
+            assert_eq!(&run["harness_id"], harness);
+        }
+    }
+    assert_eq!(daemon.acp.list_sessions().await.unwrap().len(), 3);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dispatch_single_then_only_new_descendants_without_replacing_attempts() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1/tasks", daemon.addr);
+    let ok = |request| send(request, &daemon.token, StatusCode::OK);
+    let parent = Uuid::new_v4();
+    let child = Uuid::new_v4();
+    let outside = Uuid::new_v4();
+    let gate = Uuid::new_v4();
+    let endpoint = format!("{base}/{parent}/dispatch");
+    ok(http
+        .put(format!("{base}/{gate}"))
+        .json(&json!({"project_id":"p","title":"Block execution"})))
+    .await;
+    for (id, parent_id) in [
+        (parent, input["parent_id"].clone()),
+        (child, json!(parent)),
+        (outside, input["parent_id"].clone()),
+    ] {
+        ok(http.put(format!("{base}/{id}")).json(&json!({
+            "title":format!("Node {id}"),"parent_id":parent_id,"depends_on":[gate]
+        })))
+        .await;
+    }
+    let assignment = json!({"version":1,"harness_id":input["harness_id"]});
+    let first = json!({"project_id":"p","scope":"task","tasks":{(parent.to_string()):assignment}});
+    let send_once = || {
+        http.post(&endpoint)
+            .bearer_auth(&daemon.token)
+            .json(&first)
+            .send()
+    };
+    let (a, b) = tokio::join!(send_once(), send_once());
+    let mut codes = [a.unwrap().status(), b.unwrap().status()];
+    codes.sort();
+    assert_eq!(codes, [StatusCode::OK, StatusCode::CONFLICT]);
+    let root_url = format!("{base}/{parent}");
+    let before = ok(http.get(&root_url)).await;
+    assert_eq!(before["current"]["status"], "queued");
+    assert!(
+        ok(http.get(format!("{base}/{child}")))
+            .await
+            .get("current")
+            .is_none()
+    );
+    let second = json!({"project_id":"p","scope":"subtree","tasks":{
+        (parent.to_string()):{"version":before["version"]},
+        (child.to_string()):assignment
+    }});
+    let result = ok(http.post(&endpoint).json(&second)).await;
+    assert_eq!(result["queued"], json!([child]));
+    assert_eq!(result["skipped"], json!([parent]));
+    assert_eq!(ok(http.get(&root_url)).await["current"], before["current"]);
+    assert!(
+        ok(http.get(format!("{base}/{outside}")))
+            .await
+            .get("current")
+            .is_none()
+    );
+    send(
+        http.post(format!("{base}/{child}/actions")).json(&json!({
+            "version":2,"action":{"kind":"move","parent_id":outside,"sort_order":1}
+        })),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
     daemon.stop().await;
 }

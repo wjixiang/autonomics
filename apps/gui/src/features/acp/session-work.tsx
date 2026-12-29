@@ -24,7 +24,7 @@ export function SessionWork({ detail, busy, run }: Props) {
   const tree = taskIndex(tasks);
   const rows = tree.rows();
   const bound = tree.byId.get(work?.task_id ?? "");
-  const locked = tasks.some(task => unresolved(task) && task.current &&
+  const locked = tasks.some(task => (unresolved(task) || task.current?.status === "queued") && task.current &&
     (task.current.claimed_session_id === detail.id || task.current.binding?.session_id === detail.id || task.current.id === work?.run_id));
   const disabled = busy || locked || detail.archived || !!detail.queued_prompts?.length ||
     !["idle", "stopped"].includes(detail.status) || !!detail.pending_permissions_count;

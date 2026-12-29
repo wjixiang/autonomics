@@ -9,7 +9,7 @@ import { taskControls, taskIndex, type TaskCommand, date, itemKey, workspaceName
 import { activeProjectId, useProjectIndex } from "@/app/workbench/workbench-store";
 import { useWorkSnapshot } from "./work-snapshot";
 import { ActionDialog } from "./action-dialog";
-import { TaskTree } from "./task-tree";
+import { TaskExplorer } from "./task-explorer";
 import { TaskDetail, Status } from "./details";
 import "./task-center.css";
 
@@ -26,6 +26,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const [projectId] = useState(activeProjectId);
   const project = useProjectIndex().projects.find(p => p.id === projectId);
   const [section, setSection] = useState<Section>("tasks");
+  const [reveal, setReveal] = useState<{ id: string }>();
   const [selected, setSelected] = useState("");
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
@@ -66,9 +67,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
     }
   }
 
-  const rows = section === "tasks" ? tree.rows().map(({ task }) => ({
-    id: task.id, title: task.title, description: task.description, status: task.status, updated: task.updated_at, subtitle: "", unread: false,
-  })) : data.inbox.flatMap(item => {
+  const rows = data.inbox.flatMap(item => {
     const task = tree.byId.get(item.task_id);
     return task ? [{ id: itemKey(item), title: task.title, description: task.description, status: item.kind, updated: item.updated_at,
       subtitle: workspaceName(data, task), unread: !item.read }] : [];
@@ -78,28 +77,23 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const index = Math.max(0, visible.findIndex(r => r.id === selected));
   const chosen = visible[index];
   const item = section === "inbox" ? data.inbox.find(i => itemKey(i) === chosen?.id) : undefined;
-  const task = tree.byId.get((section === "tasks" ? chosen?.id : item?.task_id) ?? "");
-  const matches = section === "tasks" && (query || filter) ? new Set<string>() : undefined;
-  if (matches) for (const row of visible) {
-    let node = tree.byId.get(row.id);
-    while (node && !matches.has(node.id)) {
-      matches.add(node.id);
-      node = tree.byId.get(node.parent_id ?? "");
-    }
-  }
+  const task = item && tree.byId.get(item.task_id);
+  const empty = section === "tasks" ? !data.tasks.length : !rows.length;
   const unread = data.inbox.filter(i => !i.read).length;
   const Icon = sections[section];
   const isDetail = chosen && selected === chosen.id;
   const error = loadError || workspaceError || harnessError;
   const navigate: Navigate = (next, id = "") => {
-    // Keep the filtered list and its scroll position while inspecting a result.
+    // Preserve the current position when recording evidence deep in a checklist.
+    if (next === "tasks" && section === next && (action?.kind === "verify" || action?.kind === "revise")) return;
+    if (next === "tasks") setReveal(id ? { id } : undefined);
     if (next !== section || !id || !visible.some(row => row.id === id)) {
       setQuery("");
       setFilter("");
     }
     if (!id) setFocused(false);
     setSection(next);
-    setSelected(id);
+    setSelected(next === "inbox" ? id : "");
   };
 
   function show(next: WorkRequest) {
@@ -127,7 +121,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
 
   return <section className="work-center" aria-label={t("hub")} data-testid="task-center">
     <header className="work-bar">
-      {rows.length > 0 && <Button className="work-focus" variant="ghost" size="icon-sm" aria-label={toggle}
+      {section === "inbox" && rows.length > 0 && <Button className="work-focus" variant="ghost" size="icon-sm" aria-label={toggle}
         title={toggle} onClick={() => {
           if (!singlePane && chosen) setSelected(chosen.id);
           setFocused(!singlePane);
@@ -152,24 +146,26 @@ export function TaskCenter({ active, onSetup, request, consume }: {
     </header>
     {error && <p role="alert" className="border-b p-3 text-xs text-destructive">{error}</p>}
     {!snapshot ? <p role="status" className="p-6 text-sm text-muted-foreground">{error ? t("retryLoad") : t("loading")}</p>
-      : !rows.length ? <div className="work-empty">
+      : empty ? <div className="work-empty">
         <span><Icon size={28} /></span>
         <h2>{t("empty." + section)}</h2><p>{canCreate ? t("hint." + section) : t(project ? "bindFirst" : "selectProject")}</p>
         {section === "inbox"
           ? <Button variant="outline" onClick={() => navigate("tasks")}>{t("seeTasks")}<ChevronRight /></Button>
           : canCreate && <Button variant="outline" onClick={() => setAction({ kind: "newTask" })}><Plus />{t("newTask")}</Button>}
       </div>
+      : section === "tasks" ? <TaskExplorer tree={tree} projectId={projectId} data={data} reveal={reveal}
+          open={setAction} navigate={navigate} openItem={openItem} />
       : <div className="work-split" data-detail={!!isDetail} data-focus={singlePane}>
         <aside>
           <div className="work-tools">
             <div className="work-search">
-              <Search size={14} /><input value={query} placeholder={t(section === "tasks" ? "searchTasks" : "searchInbox")}
+              <Search size={14} /><input value={query} placeholder={t("searchInbox")}
                 aria-label={t("search")} onChange={e => { setQuery(e.target.value); setSelected(""); }} />
               {query && <button aria-label={t("clearSearch")} onClick={() => setQuery("")}><X size={14} /></button>}
             </div>
             <select aria-label={t("filter")} value={filter} onChange={e => {setFilter(e.target.value); setSelected("");}}>
               <option value="">{t("all")}</option>
-              {section === "inbox" && <option value="unread">{t("unread")}</option>}
+              <option value="unread">{t("unread")}</option>
               {[...new Set([...rows.map(r => r.status), filter])].filter(k => k && k !== "unread").map(k => <option key={k} value={k}>{t("status." + k)}</option>)}
             </select>
           </div>
@@ -177,8 +173,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
             {!visible.length && <div className="work-no-results">{t("noResults")}
               <Button variant="link" size="sm" onClick={resetFilters}>{t("resetFilters")}</Button>
             </div>}
-            {section === "tasks" ? <TaskTree projectId={projectId} tree={tree} selected={chosen?.id} show={show} matches={matches} />
-              : visible.map(row => <button key={row.id} aria-current={chosen?.id === row.id} onClick={() => setSelected(row.id)}>
+            {visible.map(row => <button key={row.id} aria-current={chosen?.id === row.id} onClick={() => setSelected(row.id)}>
               <div className="flex items-center justify-between gap-2"><Status value={row.status} />
                 {row.unread && <i aria-label={t("unread")} className="size-2 rounded-full bg-blue-500" />}
                 <time className="ml-auto text-[11px] text-muted-foreground">{date(row.updated)}</time>
@@ -195,7 +190,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
             open={setAction} write={write} writing={writing}
             navigation={<div className="work-jump">
               <button className="work-back" onClick={() => { setSelected(""); setFocused(false); }}>
-                <ArrowLeft size={15} />{t(section === "tasks" ? "taskList" : "inbox")}
+                <ArrowLeft size={15} />{t("inbox")}
               </button>
               {visible.length > 1 && <>
                 <span>{index + 1} / {visible.length}</span>

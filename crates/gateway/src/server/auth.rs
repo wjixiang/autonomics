@@ -32,6 +32,13 @@ pub const SESSION_COOKIE: &str = "autonomics_session";
 /// How long a browser session stays valid.
 pub const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 
+/// The actor behind an authenticated request, independent of the credential
+/// used to sign in. Both bearer and cookie access currently have one owner.
+#[derive(Clone)]
+pub(crate) struct GatewayUser {
+    pub(crate) id: Arc<str>,
+}
+
 /// The credentials a request may present.
 #[derive(Clone)]
 pub struct AuthContext {
@@ -39,6 +46,7 @@ pub struct AuthContext {
     pub token: Arc<String>,
     /// Live browser sessions.
     pub sessions: SessionStore,
+    user: GatewayUser,
 }
 
 impl AuthContext {
@@ -47,6 +55,9 @@ impl AuthContext {
         Self {
             token: Arc::new(token),
             sessions: SessionStore::new(),
+            user: GatewayUser {
+                id: "user:local".into(),
+            },
         }
     }
 }
@@ -175,10 +186,11 @@ pub async fn logout(State(auth): State<Arc<AuthContext>>, headers: HeaderMap) ->
 /// cookie both pass.
 pub(crate) async fn bearer_or_session(
     State(auth): State<Arc<AuthContext>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, Response> {
     if authorized(&auth, &request) {
+        request.extensions_mut().insert(auth.user.clone());
         return Ok(next.run(request).await);
     }
     let body = Json(json!({ "error": "missing or invalid credentials" })).into_response();

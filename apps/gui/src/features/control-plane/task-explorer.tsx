@@ -1,0 +1,329 @@
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Bookmark, Braces, CheckCircle2, ClipboardCheck, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, FileText, Folder, FolderOpen,
+  History, Info, Play, Plus, ScrollText, Search, SquareTerminal, X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ContextMenuTrigger } from "@/components/ui/context-menu";
+import { AcpAgentIcon, resolveHarnessIconProps } from "@/features/acp";
+import { CriterionBody } from "./criteria-panel";
+import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
+import { explorerRows, filterRows, liveRun, type ExplorerRow, type RunPart } from "./explorer-rows";
+import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
+import { date, harnessName, taskControls, taskStatus, type Data, type Item, type Navigate, type Open, type Task, type TaskCommand, type TaskIndex } from "./model";
+import { TaskMenu, useTaskDrag } from "./task-tree";
+import "./task-explorer.css";
+
+type Props = {
+  projectId: string; tree: TaskIndex; data: Data; reveal?: { id: string };
+  open: Open; navigate: Navigate; openItem: (item: Item) => void;
+};
+
+const files = { runs: SquareTerminal, constraints: ScrollText, history: History };
+
+const runFiles = {
+  runOutput: FileText, paths: Files, reviewRecord: ClipboardCheck, dispatchedTask: Braces,
+  shared: Import, saved: Bookmark, runInfo: Info,
+} satisfies Record<RunPart, typeof FileText>;
+
+function Entry({ row, expanded, folder, data }: { row: ExplorerRow; expanded: boolean; folder: boolean; data: Data }) {
+  const { t } = useTranslation("work");
+  const { kind, task, progress } = row;
+  if (kind === "attempt") {
+    const { run } = row;
+    const id = run.harness_id || task.input.harness_id || "";
+    const name = harnessName(data, id);
+    const icon = resolveHarnessIconProps({ harness_id: id, harness_name: name }, data.harnesses);
+    const agent = [name, run.model].filter(Boolean).join(" · ");
+    const time = run.finished_at ?? run.created_at;
+    return <>
+      <span className="explorer-name">
+        <AcpAgentIcon {...icon} variant="inline" size={15} />
+        <span className="explorer-label">{row.name}</span>
+        {agent && <span className="explorer-meta" title={agent}>{agent}</span>}
+      </span>
+      <span className="explorer-progress">{run.review && t(run.review.decision === "accept" ? "accepted" : "returned")}</span>
+      <span className="explorer-status"><Status value={run.status} /></span>
+      <time className="explorer-date" dateTime={new Date(time).toISOString()}>{date(time)}</time>
+    </>;
+  }
+  const check = row.kind === "criterion" ? row.check : undefined;
+  const accepted = check?.criterion.accepted_at_version != null;
+  const Icon = kind === "runPart" ? runFiles[row.part]
+    : kind === "criterion" ? accepted ? CheckCircle2 : Circle
+    : kind === "group" || kind === "task" ? folder ? expanded ? FolderOpen : Folder : FileText : files[kind];
+  const isTask = kind === "task";
+  const label = t(isTask && task.progress.total ? "children" : "criteria");
+  return <>
+    <span className="explorer-name">
+      <Icon className="explorer-icon" size={16} data-accepted={accepted} />
+      {check && <span className="criterion-code">{check.code ?? String(check.number).padStart(2, "0")}</span>}
+      <span className={check ? "criterion-text" : "explorer-label"}>{row.name}</span>
+      {check?.metadata && !expanded && <span className="explorer-meta">{check.metadata}</span>}
+      {row.count != null && <span className="explorer-count">{row.count}</span>}
+    </span>
+    <span className="explorer-progress">
+      {progress && progress.total > 0 && <span title={label}>
+        <span className="work-progress"><span style={{ width: progress.done / progress.total * 100 + "%" }} /></span>
+        {progress.done} / {progress.total}
+      </span>}
+    </span>
+    <span className="explorer-status">
+      {isTask && <Status value={taskStatus(task)} />}
+      {kind === "runs" && !expanded && task.current && <Status value={task.current.status} />}
+      {check && <span className="explorer-check" data-accepted={accepted}>{t(accepted ? "verified" : "unverified")}</span>}
+    </span>
+    <span className="explorer-date">
+      {isTask && <time dateTime={new Date(task.updated_at).toISOString()}>{date(task.updated_at)}</time>}
+    </span>
+  </>;
+}
+
+function visibleRows(rows: ExplorerRow[], folds: Map<string, boolean>, searching: boolean) {
+  const result = [];
+  let hiddenBelow = Infinity;
+  for (const [i, row] of rows.entries()) {
+    if (row.depth > hiddenBelow) continue;
+    const folder = rows[i + 1]?.depth > row.depth;
+    const expanded = folder && (folds.get(row.key) ?? (searching || row.initiallyOpen));
+    hiddenBelow = folder && !expanded ? row.depth : Infinity;
+    result.push({ row, folder, expanded: !!expanded });
+  }
+  return result;
+}
+
+export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, navigate }: Props) {
+  const { t } = useTranslation("work");
+  const list = useRef<HTMLDivElement>(null);
+  const storageKey = "autonomics.tasks.explorer." + projectId;
+  const [folds, setFolds] = useState<Map<string, boolean>>(() => {
+    try { return new Map(JSON.parse(localStorage.getItem(storageKey) ?? "[]")); }
+    catch { return new Map(); }
+  });
+  const [searchFolds, setSearchFolds] = useState(new Map<string, boolean>());
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [cursor, setCursor] = useState("");
+  const [searchCursor, setSearchCursor] = useState("");
+  const [opened, setOpened] = useState<string | null>();
+  const [info, setInfo] = useState(false);
+  const searching = !!(query.trim() || filter);
+  const rows = useMemo(() => explorerRows(tree, t), [tree, t]);
+  const { rows: filtered, firstMatch } = useMemo(() => filterRows(rows, query, filter, t), [rows, query, filter, t]);
+  const folderState = searching ? searchFolds : folds;
+  const visible = useMemo(() => visibleRows(filtered, folderState, searching), [filtered, folderState, searching]);
+  const checks = searching ? filtered.filter(r => r.kind === "criterion") : [];
+  // Ancestors provide context. Actions belong to a matching row until the user picks another one.
+  const current = visible.find(v => v.row.key === (searching ? searchCursor : cursor))
+    ?? visible.find(v => v.row.key === firstMatch) ?? visible[0];
+  const selected = current?.row.task;
+  const openKey = opened === undefined && checks.length === 1 ? checks[0].key : opened;
+  const statuses = new Set(data.tasks.map(taskStatus));
+  if (filter && !["unverified", "verified"].includes(filter)) statuses.add(filter);
+  const command = (task: Task, kind: TaskCommand, destination?: string | null) => open({ kind, task, destination });
+  const { dragSource, dropZone, root } = useTaskDrag(tree, command);
+
+  function saveFolds(next: Map<string, boolean>) {
+    setFolds(next);
+    try { localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* Keep the in-memory state. */ }
+  }
+
+  const selectKey = searching ? setSearchCursor : setCursor;
+  function setFolder(row: ExplorerRow, expanded: boolean) {
+    const next = new Map(folderState).set(row.key, expanded);
+    // A live folder opens by default. Keep any attempt the user expanded
+    // visible when the run finishes in the background.
+    if (row.kind === "attempt" && expanded) next.set(row.task.id + "/runs", true);
+    if (searching) setSearchFolds(next);
+    else saveFolds(next);
+  }
+
+  function expandAll(expanded: boolean) {
+    const next = new Map<string, boolean>();
+    filtered.forEach((row, i) => {
+      if (filtered[i + 1]?.depth > row.depth) next.set(row.key, expanded);
+    });
+    if (searching) setSearchFolds(next);
+    else saveFolds(next);
+    if (!expanded) {
+      setOpened(null);
+      selectKey(selected ? (tree.ancestors(selected)[0] ?? selected).id : "");
+      if (list.current) list.current.scrollTop = 0;
+    }
+  }
+
+  function search(text: string, status: string) {
+    setQuery(text);
+    setFilter(status);
+    setSearchFolds(new Map());
+    setSearchCursor("");
+    setOpened(undefined);
+    setInfo(false);
+    if (list.current) list.current.scrollTop = 0;
+  }
+
+  // A sidebar link, a newly created task or a move can target a closed branch.
+  // A background refresh must never reopen it or reset the reader's scroll.
+  const lastReveal = useRef<Props["reveal"]>(undefined);
+  const scrollTo = useRef("");
+  useLayoutEffect(() => {
+    if (!reveal || reveal === lastReveal.current) return;
+    const task = tree.byId.get(reveal.id);
+    if (!task) return;
+    lastReveal.current = reveal;
+    search("", "");
+    const next = new Map(folds);
+    for (const parent of [...tree.ancestors(task), task]) next.set(parent.id, true);
+    if (task.current) next.set(task.id + "/runs", true);
+    saveFolds(next);
+    setCursor(task.id);
+    setOpened(null);
+    scrollTo.current = task.id;
+  }, [reveal, tree]);
+  useLayoutEffect(() => {
+    if (!scrollTo.current || current?.row.key !== scrollTo.current) return;
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    scrollTo.current = "";
+  }, [visible, current]);
+
+  function select(row: ExplorerRow) {
+    selectKey(row.key);
+    if (row.task !== selected) setInfo(false);
+  }
+  function activate(index: number) {
+    const { row, folder, expanded } = visible[index];
+    select(row);
+    if (row.kind === "task") {
+      if (folder && !expanded) setFolder(row, true);
+      if (!folder) setInfo(current?.row.key === row.key ? !info : true);
+    } else if (folder) setFolder(row, !expanded);
+    else setOpened(openKey === row.key ? null : row.key);
+  }
+  function keyDown(event: KeyboardEvent, index: number) {
+    const { row, folder, expanded } = visible[index];
+    let next = index;
+    switch (event.key) {
+      case "Enter":
+        if (row.kind !== "task" || !folder) return;
+        setFolder(row, !expanded);
+        break;
+      case "ArrowDown": next++; break;
+      case "ArrowUp": next--; break;
+      case "Home": next = 0; break;
+      case "End": next = visible.length - 1; break;
+      case "ArrowRight":
+        if (folder && expanded) next++;
+        else if (folder) setFolder(row, true);
+        else if (row.kind !== "task") setOpened(row.key);
+        else setInfo(true);
+        break;
+      case "ArrowLeft":
+        if (folder && expanded) setFolder(row, false);
+        else if (openKey === row.key) setOpened(null);
+        else if (row.kind === "task" && info) setInfo(false);
+        else if (row.depth) while (next && visible[next].row.depth >= row.depth) next--;
+        break;
+      default: return;
+    }
+    event.preventDefault();
+    if (next !== index && visible[next]) {
+      select(visible[next].row);
+      list.current?.querySelectorAll<HTMLButtonElement>(".explorer-node")[next]?.focus();
+    }
+  }
+
+  return <article className="task-explorer">
+    <div className="work-tools">
+      <div className="work-search">
+        <Search size={14} />
+        <input value={query} aria-label={t("search")} placeholder={t("searchTasks")} onChange={e => search(e.target.value, filter)} />
+        {query && <button aria-label={t("clearSearch")} onClick={() => search("", filter)}><X size={14} /></button>}
+      </div>
+      <select aria-label={t("filter")} value={filter} onChange={e => search(query, e.target.value)}>
+        <option value="">{t("all")}</option>
+        <optgroup label={t("taskStatus")}>
+          {[...statuses].map(status => <option key={status} value={status}>{t("status." + status)}</option>)}
+        </optgroup>
+        <optgroup label={t("criterionStatus")}>
+          <option value="unverified">{t("unverified")}</option>
+          <option value="verified">{t("verified")}</option>
+        </optgroup>
+      </select>
+      <Button size="icon-sm" variant="ghost" title={t("expandAll")} aria-label={t("expandAll")} onClick={() => expandAll(true)}><ChevronsUpDown /></Button>
+      <Button size="icon-sm" variant="ghost" title={t("collapseAll")} aria-label={t("collapseAll")} onClick={() => expandAll(false)}><ChevronsDownUp /></Button>
+    </div>
+    <div className="explorer-columns" aria-hidden="true">
+      <span>{t("columnName")}</span>
+      <span className="explorer-progress">{t("columnProgress")}</span>
+      <span>{t("columnStatus")}</span>
+      <span className="explorer-date">{t("columnUpdated")}</span>
+    </div>
+    <div className="explorer-list" ref={list} role="tree" aria-label={t("taskList")}>
+      {!visible.length && <div className="work-no-results">{t("noResults")}
+        <Button variant="link" size="sm" onClick={() => search("", "")}>{t("resetFilters")}</Button>
+      </div>}
+      {visible.map(({ row, folder, expanded }, index) => {
+        const { key, task, depth, kind } = row;
+        const chosen = row === current.row;
+        const shown = folder ? expanded : openKey === key;
+        const isTask = kind === "task";
+        // Keep the live action on just the deepest visible row of this run.
+        const showActivity = task.current && liveRun(task.current) && (kind === "attempt"
+          ? row.run === task.current : (isTask || kind === "runs") && !expanded);
+        const controls = isTask && taskControls(task, tree);
+        const add = isTask ? t("addChildFor", { title: task.title }) : undefined;
+        const dispatch = isTask ? t("dispatchFor", { title: task.title }) : undefined;
+        const content = <>
+          {isTask && folder ? <button className="explorer-caret" tabIndex={-1} aria-label={t("toggleChildren", { title: task.title })} aria-expanded={expanded}
+            onClick={() => { select(row); setFolder(row, !expanded); }}><ChevronRight size={15} /></button>
+            : isTask && <span className="explorer-caret" />}
+          <button className="explorer-node" role="treeitem" tabIndex={chosen ? 0 : -1} aria-level={depth + 1}
+            aria-selected={chosen} aria-expanded={folder || !isTask ? shown : undefined}
+            title={row.kind === "criterion" ? row.check.criterion.description : row.name}
+            {...(controls && dragSource(task, controls.more.includes("move")))}
+            onClick={() => activate(index)} onKeyDown={event => keyDown(event, index)}
+            onDoubleClick={isTask ? () => setInfo(true) : undefined}>
+            {!isTask && <span className="explorer-caret" aria-hidden="true"><ChevronRight size={14} /></span>}
+            <Entry row={row} expanded={shown} folder={folder} data={data} />
+            {showActivity && task.current && <RunActivity task={task} run={task.current} />}
+          </button>
+          {kind === "attempt" && <RunSessionButton run={row.run} compact />}
+          {controls && controls.primary.includes("start") && <button className="explorer-dispatch" title={dispatch} aria-label={dispatch}
+            onClick={() => { select(row); command(task, "start"); }}><Play size={13} /></button>}
+          {controls && controls.primary.includes("newChild") && <button className="explorer-add" title={add} aria-label={add}
+            onClick={() => command(task, "newChild")}><Plus size={15} /></button>}
+        </>;
+        return <div key={key} className="explorer-entry" data-kind={kind} data-selected={chosen} data-open={shown}
+          data-task-id={task.id} data-run-id={"run" in row ? row.run.id : undefined} data-part={kind === "runPart" ? row.part : undefined}
+          style={{ "--level": Math.min(depth, 10) } as CSSProperties}>
+          {controls ? <TaskMenu task={task} controls={controls} command={command} onOpen={() => {
+            select(row);
+            setInfo(true);
+            if (folder) setFolder(row, true);
+          }}>
+            <ContextMenuTrigger className="explorer-line" data-task-node={task.id} onContextMenu={() => select(row)}
+              {...dropZone(task)}>{content}</ContextMenuTrigger>
+          </TaskMenu> : <div className="explorer-line">{content}</div>}
+          {shown && !folder && <div className="explorer-body">
+            {row.kind === "criterion" && <CriterionBody task={task} row={row.check} open={open} active={tree.active(task)} />}
+            {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
+            {kind === "runPart" && <div className="work-run"><RunPartBody run={row.run} part={row.part} inline /></div>}
+            {kind === "history" && <DecisionHistory task={task} navigate={navigate} />}
+          </div>}
+        </div>;
+      })}
+      {root}
+    </div>
+    {selected && <footer className="explorer-selection">
+      <div className="explorer-commands">
+        <button className="explorer-info" title={t("taskDetails")} aria-label={t("taskDetails")} aria-expanded={info}
+          onClick={() => setInfo(!info)}>
+          <Info size={15} /><span className="truncate">{selected.title}</span>
+        </button>
+        <TaskActions task={selected} open={open} controls={taskControls(selected, tree)} />
+      </div>
+      {info && <TaskOverview key={selected.id} task={selected} data={data} tree={tree} navigate={navigate} openItem={openItem} />}
+    </footer>}
+  </article>;
+}

@@ -29,7 +29,7 @@ try {
   let approval;
   let catalog = { revision: 0, projects: [] };
   const now = Date.now();
-  const tasks = [], inbox = [];
+  const tasks = [], inbox = [], sessions = [], dispatches = [];
   const objective = "Benchmark retrieval quality on the reference corpus";
   const prompt = "Compare ranked search results against the baseline";
   await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
@@ -47,9 +47,11 @@ try {
     if (path === "/gateway/status") return reply({ running: true });
     if (path === "/acp/harnesses") return reply([
       { id: "fixture", preset: "codex", name: "Codex", enabled: true, permission_mode: "ask", attach_mcp: false },
+      { id: "second", preset: "claude-code", name: "Claude Code", enabled: true, permission_mode: "ask", attach_mcp: false },
     ]);
-    if (path === "/acp/workspaces") return reply([{ id: "ws", name: "Retrieval lab", root_path: "/lab" }, { id: "study", name: "ARE lab", root_path: "/study" }, { id: "other", name: "Other lab", root_path: "/other" }]);
-    if (["/acp/presets", "/acp/sessions"].includes(path)) return reply([]);
+    if (path === "/acp/workspaces") return reply([{ id: "ws", name: "Retrieval lab", root_path: "/lab" }, { id: "study", name: "ARE lab", root_path: "/study", default_harness_id: "fixture" }, { id: "other", name: "Other lab", root_path: "/other" }]);
+    if (path === "/acp/sessions") return reply(sessions);
+    if (path === "/acp/presets") return reply([]);
     assert.notEqual(path, "/goals");
     if (path === "/tasks") {
       for (const task of [...tasks].reverse()) {
@@ -91,10 +93,25 @@ try {
       return route.fulfill({ status: 204 });
     }
     if (path === "/tasks/" + id + "/runs/run/review") {
-      node.current.review = { ...input, at: now };
+      assert.ok(!("reviewer" in input));
+      node.current.review = { ...input, reviewer: "user:local", at: now };
       node.status = "done";
       inbox.pop();
       return reply(node);
+    }
+    if (path === "/tasks/" + id + "/dispatch") {
+      dispatches.push({ id, ...input });
+      const queued = [], skipped = [];
+      for (const [key, target] of Object.entries(input.tasks)) {
+        const node = tasks.find(t => t.id === key);
+        assert.equal(target.version, node.version);
+        if (!target.harness_id) { skipped.push(key); continue; }
+        queued.push(key);
+        node.current = { id: "run-" + key, status: "queued", attempt: 1, created_at: now,
+          harness_id: target.harness_id, claimed_session_id: target.session_id, dispatch_root_id: id };
+        node.version++;
+      }
+      return reply({ queued, skipped });
     }
     if (path === "/tasks/" + id + "/start") {
       assert.deepEqual(input, { version: node.version, harness_id: "fixture", when_ready: true, await_claim: false, scheduled_at: null });
@@ -105,7 +122,8 @@ try {
     if (path === "/tasks/" + id + "/actions") {
       assert.equal(node.version, input.version);
       const action = input.action;
-      node.decisions.push({ ...input, at: now, version: ++node.version });
+      assert.ok(!("reviewer" in input));
+      node.decisions.push({ ...input, reviewer: "user:local", at: now, version: ++node.version });
       if (action.kind === "move") Object.assign(node, { parent_id: action.parent_id, sort_order: action.sort_order });
       if (action.kind === "pause" || action.kind === "resume") node.paused = action.kind === "pause";
       if (action.kind === "accept" || action.kind === "verify") node.criteria.find(c => c.id === action.criterion_id).accepted_at_version = node.version;
@@ -142,7 +160,8 @@ try {
     await center.getByText(name + " · " + name + " lab").waitFor();
   };
   await createProject("Retrieval");
-  const list = center.locator("aside");
+  const list = center.getByRole("tree");
+  const entries = list.getByRole("treeitem");
   const pane = sidebar.locator('[data-split-section="tasks"]');
   const menu = name => page.getByRole("menuitem", { name, exact: true });
   const more = async name => {
@@ -244,20 +263,113 @@ try {
   assert.equal(await report.locator("table").count(), 0);
   await button(report, "Run result").click();
   await report.locator("table").waitFor();
+  // The same renderer is used for review, including code copying and safe markup.
+  const documentPane = dialog.locator(".review-document");
+  const preview = documentPane.locator(".review-preview");
+  const reviewFields = dialog.locator(".review-fields");
+  const confirmReview = dialog.locator('[type="submit"]');
+  await button(detail, "Request changes").click();
+  await preview.locator("table").waitFor();
+  assert.equal(await dialog.locator("[name=evidence]").count(), 0);
+  await button(dialog, "View source").click();
+  assert.equal(await preview.locator("pre").textContent(), task.current.result.assistant_text);
+  await button(dialog, "Back").click();
+
+  const originalTitle = task.title;
+  task.title = "核对参考语料库的检索质量，复现前十条结果的召回率并比较基线";
+  task.current.result.assistant_text += [
+    "", "## 结果解读", "",
+    "相同的 500 条查询上，前十条结果的召回率从 0.72 提高到 0.81。关键词较短的查询更容易受同义词影响，仍需逐项复核未命中的样本。", "",
+    "> 本次对比只适用于固定的验证集，尚未评估其他语种或不同规模的语料。", "",
+    "## 后续核查", "",
+    ...Array.from({ length: 12 }, (_, i) => (i + 1) + ". 核对第 " + (i + 1) + " 组验证样本的排序记录和检索结果。"),
+  ].join("\r\n");
+  await button(center, "Refresh").click();
+  await detail.getByRole("heading", { name: task.title }).waitFor();
   await button(detail, "Accept result").click();
-  await fill("reviewer", "Alex");
-  await fill("note", "Reproduced the benchmark");
+  await preview.locator("h1").filter({ hasText: "检索质量评估报告" }).waitFor();
+  assert.equal(await preview.locator("table tbody tr").count(), 3);
+  assert.equal(await preview.locator("td strong").innerText(), "0.81");
+  assert.equal(await preview.locator("script").count(), 0);
+  assert.equal(await dialog.locator("[name=reviewer]").count(), 0);
+  await fill("note", "复核了 500 条查询的原始结果。使用同一验证集重算，Recall@10 与报告一致。");
+  await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+  await button(dialog, "编辑原文").waitFor();
+  await dialog.getByRole("heading", { name: "接受结果" }).click();
+  const reviewSize = async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(h => parseInt(document.documentElement.style.getPropertyValue("--app-height")) === h, height);
+    await preview.locator("table").waitFor();
+    await page.mouse.move(0, 0);
+    await screenshot("review-" + width);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1));
+    const left = await documentPane.boundingBox();
+    const right = await reviewFields.boundingBox();
+    if (width >= 620) {
+      assert.ok(left.width > right.width && left.x + left.width <= right.x + 1);
+    } else {
+      assert.ok(left.y + left.height <= right.y + 1);
+    }
+    const footer = await confirmReview.boundingBox();
+    assert.ok(footer.y + footer.height <= height && footer.x + footer.width <= width, JSON.stringify({footer, width, height}));
+  };
+  await reviewSize(1280, 820);
+  await reviewSize(720, 856);
+  const footer = await confirmReview.boundingBox();
+  await preview.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  assert.ok(await preview.evaluate(el => el.scrollTop > 0));
+  assert.deepEqual(await confirmReview.boundingBox(), footer);
+  await preview.evaluate(el => { el.scrollTop = 0; });
+  await reviewSize(390, 820);
+  await page.evaluate(() => { window.copiedReport = ""; });
+  await preview.locator("[data-copy-code]").click();
+  assert.match(await page.evaluate(() => window.copiedReport), /^python evaluate/);
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+  await button(dialog, "Edit Markdown").click();
+  assert.ok(await dialog.locator("[name=evidence]").evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight > 450));
+  await fill("evidence", "  # Revised report\n\n**Verified**\n");
+  await button(dialog, "Preview").click();
+  await preview.locator("strong").filter({ hasText: "Verified" }).waitFor();
+  await button(dialog, "Edit Markdown").click();
+  assert.equal(await dialog.locator("[name=evidence]").inputValue(), "  # Revised report\n\n**Verified**\n");
   await fill("evidence", "   ");
-  await dialog.locator('[type="submit"]').click();
+  await confirmReview.click();
   await dialog.getByRole("alert").waitFor();
   assert.equal(task.status, "in_review");
-  await fill("evidence", task.current.result.assistant_text);
+  await button(dialog, "Restore run output").click();
+  await button(dialog, "Preview").click();
+  await preview.locator("table").waitFor();
+  task.title = originalTitle;
   await submit();
   assert.equal(task.current.review.evidence, task.current.result.assistant_text);
-  await list.getByText(root.title).click();
+  assert.equal(task.current.review.reviewer, "user:local");
+  const expand = async node => {
+    if (await node.getAttribute("aria-expanded") === "false") await node.click();
+  };
+  const attempts = list.locator('[data-kind="runs"]').first().getByRole("treeitem");
+  const attempt = list.locator('[data-kind="attempt"]').first().getByRole("treeitem");
+  const runPart = (id, part) => list.locator(`[data-run-id="${id}"][data-part="${part}"]`);
+  const reviewRecord = runPart("run", "reviewRecord");
+  await expand(attempts);
+  await expand(attempt);
+  await reviewRecord.getByRole("treeitem").click();
+  await reviewRecord.getByText(/Local user/).waitFor();
+  await runPart("run", "paths").getByRole("treeitem").click();
+  await list.getByText("reports/recall.csv", { exact: true }).waitFor();
+  await runPart("run", "runInfo").getByRole("treeitem").click();
+  await list.getByText("turn", { exact: true }).waitFor();
+  await entries.getByText(root.title).click();
+  await entries.getByText("The benchmark can be reproduced").click();
   await button(detail, "Confirm criterion").click();
+  assert.equal(await dialog.locator("[name=reviewer]").count(), 0);
+  await fill("evidence", "Manual draft");
   await dialog.locator("select").selectOption("run");
-  await fill("reviewer", "Alex");
+  await preview.locator("table").waitFor();
+  assert.equal(await button(dialog, "Edit Markdown").count(), 0);
+  await dialog.locator("select").selectOption("");
+  assert.equal(await dialog.locator("[name=evidence]").inputValue(), "Manual draft");
+  await dialog.locator("select").selectOption("run");
   await fill("note", "Verified against the reference corpus");
   await submit();
   assert.equal(root.decisions[0].action.task_id, task.id);
@@ -276,7 +388,6 @@ try {
   const leaf = tasks[3];
   assert.equal(leaf.parent_id, group.id);
   await button(detail, "Complete task").click();
-  await fill("reviewer", "Alex");
   await submit();
   await button(list, "Add subtask to " + group.title).click();
   await fill("title", "Repeat on the validation split");
@@ -284,8 +395,20 @@ try {
   await submit();
   const waiting = tasks[4];
   assert.equal(waiting.input.await_claim, true);
-  await list.getByText(root.title).click();
-  await detail.getByText("1 / 2").waitFor();
+  await entries.getByText(root.title).click();
+  await list.locator("[data-task-node]").filter({ hasText: root.title }).getByText("1 / 2").waitFor();
+  await button(detail, "Task details").click();
+  await detail.locator(".work-objective").getByText(/Check the reference dataset/).waitFor();
+  await button(detail, "Task details").click();
+  await button(detail, "Collapse all").click();
+  assert.equal(await list.getByRole("treeitem").count(), 1);
+  await pane.getByText(leaf.title).click();
+  await list.getByRole("treeitem", { selected: true }).getByText(leaf.title).waitFor();
+  await entries.getByText(root.title).click();
+  await button(detail, "Expand all").click();
+  // Keep the source and drop target in view together, even with the run's files.
+  await attempts.click();
+  await entries.getByText(root.title).click();
   if (process.env.TASK_CENTER_SCREENSHOTS) await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
   await screenshot("task-tree");
   if (process.env.TASK_CENTER_SCREENSHOTS) {
@@ -296,23 +419,24 @@ try {
     root.criteria[0].description = "能在相同数据集上复现报告中的指标";
     root.decisions[0].action.note = "已核对参考语料库和查询条件";
     await button(center, "Refresh").click();
-    await list.getByText(titles[0]).waitFor();
+    await entries.getByText(titles[0]).waitFor();
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
     await button(detail, "新建子任务").waitFor();
     await screenshot("task-tree-zh");
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
     tasks.forEach((task, i) => Object.assign(task, original[i]));
     await button(center, "Refresh").click();
-    await list.getByText(root.title).waitFor();
+    await entries.getByText(root.title).waitFor();
   }
   await button(list, "Toggle subtasks of " + group.title).click();
-  await list.getByText(leaf.title).waitFor({ state: "hidden" });
+  await entries.getByText(leaf.title).waitFor({ state: "hidden" });
   await center.getByLabel("Search", { exact: true }).fill("dataset version");
-  await list.getByText(leaf.title).waitFor();
-  await list.getByText(root.title).waitFor();
+  await list.getByRole("treeitem", { selected: true }).getByText(leaf.title).waitFor();
+  await detail.locator(".explorer-info").getByText(leaf.title).waitFor();
+  await entries.getByText(root.title).waitFor();
   await center.getByLabel("Search", { exact: true }).fill("");
   await button(list, "Toggle subtasks of " + group.title).click();
-  await list.getByText(waiting.title).dragTo(list.getByText(root.title));
+  await entries.getByText(waiting.title).dragTo(entries.getByText(root.title));
   await dialog.locator("[name=parent_id]").waitFor();
   assert.equal(await dialog.locator("[name=parent_id]").inputValue(), root.id);
   await submit();
@@ -323,28 +447,31 @@ try {
   assert.equal(waiting.parent_id, group.id);
   await tab("Tasks");
   await page.setViewportSize({ width: 390, height: 820 });
-  await center.locator("aside").getByText(task.title).click();
-  await detail.getByRole("heading", { name: task.title }).waitFor();
+  await entries.getByText(task.title).click();
+  await expand(attempts);
+  await expand(attempt);
+  await runPart("run", "runOutput").getByRole("treeitem").click();
+  await entries.getByText(root.title).waitFor();
   await report.locator("table").waitFor();
-  assert.ok(await center.locator(".work-detail").evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
   if (process.env.TASK_CENTER_SCREENSHOTS) await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
   await screenshot("tasks-mobile");
   await report.evaluate(el => el.scrollIntoView({ block: "start" }));
   await screenshot("task-report-mobile");
-  await button(detail, "Evidence snapshot").click();
-  await detail.locator(".work-report").nth(1).locator("table").waitFor();
+  await reviewRecord.getByRole("treeitem").click();
+  await button(reviewRecord, "Evidence snapshot").click();
+  await reviewRecord.locator(".work-report table").waitFor();
   assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth));
-  await button(center.locator(".work-detail"), "Task list").click();
-  await center.locator("aside").getByText(task.title).waitFor();
+  await attempts.click();
+  await report.waitFor({ state: "hidden" });
+  await entries.getByText(task.title).waitFor();
 
   await page.setViewportSize({ width: 1280, height: 760 });
   await pane.getByText(group.title).click({ button: "right" });
   await menu("Pause").click();
-  await fill("reviewer", "Alex");
   await submit();
-  await detail.getByText("Paused").waitFor();
+  await entries.getByText("Paused").waitFor();
   await more("Resume");
-  await fill("reviewer", "Alex");
   await submit();
   await more("Delete task");
   await dialog.getByText(new RegExp(leaf.title)).waitFor();
@@ -356,10 +483,9 @@ try {
   await button(dialog, "Back").click();
   await more("Delete task");
   await submit();
-  await list.getByText(group.title).waitFor({ state: "hidden" });
+  await entries.getByText(group.title).waitFor({ state: "hidden" });
   assert.equal(tasks.length, 2);
   await button(detail, "Complete task").click();
-  await fill("reviewer", "Alex");
   await submit();
   assert.equal(root.status, "done");
   await button(center.locator("header"), "New task").click();
@@ -369,13 +495,11 @@ try {
   await dialog.locator("[name=mode]").selectOption("ready");
   await dialog.locator("[name=harness_id]").selectOption("fixture");
   await submit();
-  await detail.getByText("Queued", { exact: true }).waitFor();
+  await list.locator('[data-kind="task"] .explorer-status').getByText("Queued", { exact: true }).waitFor();
 
   // A narrow workbench pane can still be on a desktop. Use its width, independent of the outer window.
-  await button(center, "Hide list").click();
-  await list.waitFor({ state: "hidden" });
-  await button(center, "Show list").click();
-  await list.waitFor();
+  assert.equal(await button(center, "Hide list").count(), 0);
+  await list.getByRole("treeitem", { selected: true }).getByText("Publish summary").waitFor();
   await createProject("ARE");
   const checks = [
     ["编辑", "核对工作树、编译入口、现有图件、模型脚本及工程病表。", "baseline.json 已生成。43 份材料和两个仓库版本可追踪，未重做历史分析。已归档于 docs/are-five-figures/baseline.json。"],
@@ -389,56 +513,74 @@ try {
     ["编辑", "归档本阶段的评审意见和修改明细。", "所有未解决的问题均有追踪记录。"],
     ["复核", "确认阶段材料清单并冻结版本。", "保存索引和可复现的版本标识。"],
   ];
-  const labels = ["P0 证据范围", "P1 方法设计", "P2 数据核验", "P3 经验迁移", "P4 结果解释", "P5 图件复核"];
+  const labels = ["P0 证据范围", "P1 模型接口", "P2 数据核验", "P3 经验迁移", "P4 结果解释", "P5 图件复核", "P6 手稿交付"];
   const criteria = Array.from({ length: 60 }, (_, i) => {
     const [owner, summary, proof] = checks[i % checks.length];
     const code = "S" + String(i + 1).padStart(2, "0");
     const depends = i === 0 ? "无前置" : "前置 S" + String(i).padStart(2, "0");
     return { id: "check-" + i, revision: 1, accepted_at_version: null,
-      description: "【" + labels[Math.floor(i / 10)] + " · " + code + "】" + owner + " · " + depends + "｜" + summary + "【验收】" + proof + (i === 58 ? " 参见 review-index.csv" : "") };
+      description: "【" + labels[Math.floor((i + 4) / 10)] + " · " + code + "】" + owner + " · " + depends + "｜" + summary + "【验收】" + proof + (i === 58 ? " 参见 review-index.csv" : "") };
   });
   const plan = { ...root, project_id: catalog.projects.find(p => p.name === "ARE").id, input: { workspace_id: "study" },
     id: "review", status: "todo", version: 1, decisions: [], description: "", sort_order: 1,
     title: "ARE 单篇手稿执行计划 · P0–P6｜智能体与生物医学基础模型双向解释、经验迁移和血管移植物验证",
     criteria, constraints: Array.from({ length: 10 }, (_, i) => "约束 " + (i + 1)) };
   const plainText = "保留普通文本及换行\n" + "Long_unbroken_file_name".repeat(12);
-  tasks.push({ ...plan, id: "plain", title: "汇总图件", sort_order: 0,
+  tasks.push({ ...plan, id: "plain", title: "汇总图件", sort_order: 2, decisions: [],
     criteria: [{ ...criteria[0], description: plainText }], constraints: [] }, plan);
   await button(center, "Refresh").click();
-  await list.getByText(plan.title).waitFor();
+  await entries.getByText(plan.title).waitFor();
   await tab("Tasks");
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
   await page.setViewportSize({ width: 1280, height: 1013 });
   await center.evaluate(el => { el.style.maxWidth = "720px"; });
-  await list.getByText(plan.title).click();
+  await entries.getByText(plan.title).click();
   assert.equal((await center.boundingBox()).width, 720);
-  assert.ok(await list.isHidden());
-  const summaries = detail.locator(".criterion-summary");
-  const headings = detail.locator(".criteria-heading");
-  const search = detail.getByRole("textbox", { name: "搜索验收条件" });
-  const filters = detail.getByRole("group", { name: "验收状态" });
+  assert.ok(await list.isVisible());
+  assert.equal(await center.locator(".work-detail").count(), 0);
+  const summaries = list.locator('[data-kind="criterion"] .explorer-node');
+  const headings = list.locator('[data-kind="group"] .explorer-node');
+  const search = detail.getByRole("textbox", { name: "搜索" });
+  const filter = detail.getByLabel("按状态筛选");
+  const fits = el => el.scrollWidth <= el.clientWidth;
+  const planRow = list.getByRole("treeitem").filter({ hasText: plan.title });
   await search.waitFor();
-  assert.equal(await summaries.count(), 60);
-  assert.equal(await headings.count(), 6);
-  assert.ok((await summaries.first().boundingBox()).width > 640);
+  assert.equal(await headings.count(), 7);
+  assert.equal(await summaries.count(), 6);
   assert.equal(await button(detail, "确认验收").count(), 0);
-  await summaries.first().click();
+  assert.ok(await list.evaluate(fits));
+  await planRow.press("ArrowRight");
+  assert.equal(await headings.first().getAttribute("aria-selected"), "true");
+  await headings.first().press("ArrowRight");
+  const s01 = summaries.filter({ hasText: "S01" }).first();
+  assert.equal(await s01.getAttribute("aria-selected"), "true");
+  await s01.press("Enter");
   await detail.getByText(/baseline.json/).waitFor();
   assert.equal(await button(detail, "确认验收").count(), 1);
   if (process.env.TASK_CENTER_SCREENSHOTS) {
     await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
     await page.mouse.move(1, 1);
+    await search.focus();
+    await search.blur();
     await center.screenshot({ animations: "disabled", path: process.env.TASK_CENTER_SCREENSHOTS + "/criteria-zh.png" });
   }
+  await s01.press("ArrowLeft");
+  await s01.press("ArrowLeft");
+  assert.equal(await headings.first().getAttribute("aria-selected"), "true");
   await headings.first().click();
-  assert.equal(await summaries.count(), 50);
-  await button(detail, "收起所有分组").click();
   assert.equal(await summaries.count(), 0);
-  await button(detail, "展开所有分组").click();
-  assert.equal(await summaries.count(), 60);
+  const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === "/api/v1/tasks");
+  await button(center, "刷新").click();
+  await refreshed;
+  assert.equal(await headings.first().getAttribute("aria-expanded"), "false");
+  await button(detail, "全部折叠").click();
+  assert.equal(await summaries.count(), 0);
+  assert.equal(await list.getByRole("treeitem").count(), 2);
+  await button(detail, "展开全部").click();
+  assert.equal(await summaries.count(), 61);
   await summaries.last().scrollIntoViewIfNeeded();
   await search.fill("review-index.csv");
-  await summaries.getByText("S59", { exact: true }).waitFor();
+  await list.getByRole("treeitem", { selected: true }).getByText("S59", { exact: true }).waitFor();
   await detail.locator(".criterion-requirement").filter({ hasText: "review-index.csv" }).waitFor();
   assert.equal(await summaries.count(), 1);
   await button(detail, "修改条件").click();
@@ -446,34 +588,203 @@ try {
   await button(dialog, "返回").click();
   await button(detail, "确认验收").click();
   await fill("evidence", "review-index.csv");
-  await fill("reviewer", "Alex");
   await fill("note", "已核对归档记录");
   await submit();
   assert.equal(criteria[58].accepted_at_version, 2);
   assert.equal(criteria[0].accepted_at_version, null);
+  assert.equal(await search.inputValue(), "review-index.csv");
   await button(detail, "清除搜索").click();
-  await filters.getByText("已验收", { exact: false }).click();
+  await filter.selectOption("verified");
   assert.equal(await summaries.count(), 1);
   await detail.getByText("已核对归档记录").waitFor();
-  await detail.getByRole("tab", { name: /约束/ }).click();
+  await detail.getByText(/本地用户/).waitFor();
+  await filter.selectOption("");
+  await list.locator('[data-kind="constraints"] .explorer-node').click();
   assert.equal(await detail.locator(".work-constraints li").count(), 10);
-  await detail.getByRole("tab", { name: /验收条件/ }).click();
-  assert.equal(await summaries.count(), 1);
-  await filters.getByText("待验收", { exact: false }).click();
-  assert.equal(await summaries.count(), 59);
+  await list.locator('[data-kind="history"] .explorer-node').click();
+  await list.locator(".work-event").getByText(/已核对归档记录/).waitFor();
+  await filter.selectOption("unverified");
+  assert.equal(await summaries.count(), 60);
   await search.fill("S01");
+  await list.getByRole("treeitem", { selected: true }).getByText("S01", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 820 });
   assert.equal(await summaries.count(), 1);
   await detail.getByText(/baseline.json/).waitFor();
-  const fits = el => el.scrollWidth <= el.clientWidth;
-  assert.ok(await center.locator(".work-detail").evaluate(fits));
+  assert.ok(await list.evaluate(fits));
   await screenshot("criteria-mobile");
-  await button(detail, "上一项").click();
+  await search.fill("Long_unbroken");
   assert.equal(await detail.locator(".criterion-text").textContent(), plainText);
-  assert.ok(await center.locator(".work-detail").evaluate(fits));
-  await button(detail, "下一项").click();
-  await detail.getByRole("heading", { name: plan.title }).waitFor();
+  assert.ok(await list.evaluate(fits));
+  await search.fill("no-matching-condition");
+  await button(detail, "重置筛选").click();
+  await planRow.waitFor();
+  assert.ok(await list.evaluate(fits));
   await center.evaluate(el => { el.style.maxWidth = ""; });
+  // A branch is independent of which folders the user expanded or searched.
+  const addNode = (id, parent_id, title, extra = {}) => {
+    const node = { ...plan, title, id, parent_id, version: 1, decisions: [], criteria: [], constraints: [],
+      sort_order: tasks.length, ...extra };
+    tasks.push(node);
+    return node;
+  };
+  const bundle = addNode("bundle", plan.id, "P1 模型接口与验证");
+  const part = addNode("part", bundle.id, "整理模型输入与接口");
+  const check = addNode("check", part.id, "运行最小验证样例", { depends_on: [part.id] });
+  const bound = addNode("bound", bundle.id, "检查数据映射与输出");
+  const pause = addNode("paused", bundle.id, "复核参考数据集", { paused: true });
+  const awaiting = addNode("reserved", bundle.id, "等待已有会话认领", {
+    current: { id: "wait", status: "awaiting_claim", attempt: 1, created_at: now },
+  });
+  const linked = { id: "linked", title: "接口复核", harness_id: "second", harness_name: "Claude Code",
+    status: "idle", workspace_id: "study", cwd: "/study", additional_dirs: [], pending_permissions_count: 0,
+    work_context: { project_id: plan.project_id, task_id: bound.id }, created_at: now, updated_at: now };
+  sessions.push(linked);
+  await page.setViewportSize({ width: 1280, height: 880 });
+  await button(center, "刷新").click();
+  const launch = button(list, "派发「" + bundle.title + "」");
+  await launch.waitFor();
+  await button(detail, "全部折叠").click();
+  await search.fill(bundle.title);
+  await launch.click();
+  const scope = dialog.locator('[name="scope"]');
+  const target = id => dialog.locator('[name="target-' + id + '"]');
+  assert.equal(await scope.inputValue(), "subtree");
+  assert.equal(await dialog.locator(".dispatch-row").count(), 6);
+  assert.equal(await target("bound").inputValue(), "session:linked:second");
+  assert.equal(await target("paused").count(), 0);
+  assert.equal(await target("reserved").count(), 0);
+  await scope.selectOption("task");
+  assert.equal(await dialog.locator(".dispatch-row").count(), 1);
+  await scope.selectOption("subtree");
+  await target("part").selectOption("new:second");
+  await dialog.getByText("等待前置任务完成").waitFor();
+  await screenshot("dispatch-tree-zh");
+  await page.setViewportSize({ width: 390, height: 820 });
+  assert.ok(await dialog.evaluate(fits));
+  await screenshot("dispatch-mobile-zh");
+  await page.setViewportSize({ width: 1280, height: 880 });
+  // A stale child must stop the entire submission, including the parent.
+  check.version++;
+  await dialog.getByRole("alert").waitFor();
+  assert.ok(await dialog.locator('[type="submit"]').isDisabled());
+  assert.equal(dispatches.length, 0);
+  await button(dialog, "返回").click();
+  // An ambiguous binding must not silently pick a conversation.
+  sessions.push({ ...linked, id: "also-linked", title: "第二个会话" });
+  await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
+  await launch.click();
+  assert.equal(await target("bound").inputValue(), "");
+  assert.ok(await dialog.locator('[type="submit"]').isDisabled());
+  await target("bound").selectOption("session:linked:second");
+  await target("part").selectOption("new:second");
+  await submit();
+  assert.deepEqual(dispatches, [{
+    id: bundle.id, project_id: plan.project_id, scope: "subtree", tasks: {
+      [bundle.id]: { version: 1, harness_id: "fixture" },
+      [part.id]: { version: 1, harness_id: "second" },
+      [check.id]: { version: 2, harness_id: "fixture" },
+      [bound.id]: { version: 1, harness_id: "second", session_id: "linked" },
+      [pause.id]: { version: 1 },
+      [awaiting.id]: { version: 1 },
+    },
+  }]);
+  assert.equal(plan.current, undefined);
+  assert.equal(await button(detail, "派发任务").count(), 0);
+  // An assigned parent can dispatch just its newly planned descendants.
+  addNode("later", bundle.id, "补充输入格式说明");
+  await button(center, "刷新").click();
+  await button(detail, "派发子任务").click();
+  assert.ok(await scope.isDisabled());
+  assert.equal(await dialog.locator(".dispatch-row select").count(), 1);
+  await submit();
+  assert.equal(dispatches[1].tasks.later.harness_id, "fixture");
+  assert.deepEqual(dispatches[1].tasks.bundle, { version: 2 });
+
+  // ACP events reach a task without opening the transcript or refreshing tasks.
+  // The first attempt used the same session, but only the current turn is live.
+  const binding = { session_id: linked.id, turn_id: "turn-2" };
+  const saved = { completed: ["固定输入"], pending: ["验证输出"], decisions: [], verification: [], artifacts: [] };
+  const sent = { task: { title: bound.title, description: "", criteria: [], version: 2 }, constraints: [] };
+  const previous = { ...bound.current, id: "previous", binding: { ...binding, turn_id: "turn-1" }, model: "sonnet",
+    status: "succeeded", finished_at: now - 60000, created_at: now - 120000, checkpoint: saved,
+    result: { assistant_text: "已核对输入字段。", touched_paths: ["schema.json"] },
+    review: { reviewer: "user:local", at: now, decision: "return", note: "补充输出校验。" } };
+  bound.history = [previous];
+  bound.status = "in_progress";
+  Object.assign(bound.current, { attempt: 2, status: "running", binding, model: "sonnet", task_context: sent, context: saved });
+  Object.assign(linked, { status: "running", live: true, work_context: { ...linked.work_context, run_id: bound.current.id } });
+  await button(center, "刷新").click();
+  const event = payload => page.evaluate(async payload =>
+    (await import("/src/features/acp/acp-store.ts")).applyAcpEvent(payload), payload);
+  const update = extra => event({ kind: "session_updated", session: { ...linked, ...extra } });
+  const live = list.locator(".run-live");
+  const active = list.locator('[data-kind="attempt"][data-run-id="run-bound"]');
+  const boundTask = list.locator('[data-task-node="bound"]');
+  await boundTask.getByRole("treeitem").click();
+  await active.getByText("第 2 次尝试").waitFor();
+  await active.getByText("Claude Code · sonnet").waitFor();
+  await button(active, "打开会话").waitFor();
+  await update({});
+  const command = "python verify_mapping.py --input schema.json --check-output";
+  await event({ kind: "tool_call", session_id: linked.id, tool_call: { title: command, kind: "execute", status: "in_progress" } });
+  await active.getByText(command).waitFor({ timeout: 1500 });
+  await sidebar.locator('[data-acp-session-row="linked"]').getByText(command).waitFor();
+  assert.equal(await live.count(), 1);
+  const runFolder = list.locator('[data-kind="runs"][data-task-id="bound"]').getByRole("treeitem");
+  await active.getByRole("treeitem").press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await list.locator('[data-kind="runs"] .run-live').getByText(command).waitFor();
+  await boundTask.locator(".explorer-caret").click();
+  await boundTask.getByText(command).waitFor();
+  await event({ kind: "plan_updated", session_id: linked.id, entries: [
+    { status: "completed", content: "核对输入字段" }, { status: "in_progress", content: "检查字段映射并验证输出文件" },
+  ] });
+  const step = "1/2 · 检查字段映射并验证输出文件";
+  await boundTask.getByText(step).waitFor({ timeout: 1500 });
+  await boundTask.getByRole("treeitem").click();
+  await runFolder.click();
+  await active.getByText(step).waitFor();
+  await active.getByRole("treeitem").click();
+  assert.equal(await active.getByRole("treeitem").getAttribute("aria-level"), "5");
+  assert.equal(await runPart("run-bound", "shared").getByRole("treeitem").getAttribute("aria-level"), "6");
+  assert.equal(await live.count(), 1);
+  if (process.env.TASK_CENTER_SCREENSHOTS) await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
+  await screenshot("run-tree-zh");
+  await page.setViewportSize({ width: 390, height: 820 });
+  await active.scrollIntoViewIfNeeded();
+  await list.locator('[data-kind="attempt"][data-run-id="previous"]').getByText("已退回修改").waitFor();
+  await screenshot("run-mobile-zh");
+  assert.ok(await list.evaluate(fits));
+  await runPart("run-bound", "shared").getByRole("treeitem").click();
+  await list.getByText("验证输出", { exact: true }).waitFor();
+  await list.locator('[data-kind="attempt"][data-run-id="previous"] .explorer-node').click();
+  await runPart("previous", "saved").getByRole("treeitem").click();
+  await runPart("previous", "saved").getByText("固定输入").waitFor();
+  await page.setViewportSize({ width: 1280, height: 880 });
+  await event({ kind: "permission_requested", session_id: linked.id, permission: {
+    request_id: "read", title: "读取输出文件", session_id: linked.id, created_at: now, options: [], locations: [],
+  } });
+  await active.getByText("读取输出文件").waitFor({ timeout: 1500 });
+  await event({ kind: "permission_resolved", session_id: linked.id, request_id: "read" });
+  await update({ archived: true });
+  await live.waitFor({ state: "hidden" });
+  await update({});
+  await active.getByText(step).waitFor();
+  await update({ work_context: { ...linked.work_context, run_id: "another-run" } });
+  await live.waitFor({ state: "hidden" });
+  await update({});
+  await active.getByText(step).waitFor();
+  await event({ kind: "message_chunk", session_id: linked.id, turn_id: "turn-3", text: "other turn" });
+  await live.waitFor({ state: "hidden" });
+  await update({ status: "idle", live: false });
+  assert.equal(await live.count(), 0);
+  await update({});
+  await active.getByText(step).waitFor();
+  bound.current.status = "succeeded";
+  bound.status = "in_review";
+  await button(center, "刷新").click();
+  await live.waitFor({ state: "hidden" });
+  await active.getByText("执行成功").waitFor();
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
   await page.setViewportSize({ width: 1280, height: 760 });
   await createProject("Other");
