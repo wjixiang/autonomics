@@ -200,8 +200,8 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
                     title={t("projects.delete")} aria-label={t("projects.delete")} onClick={async () => {
                     if (!window.confirm(t("projects.confirmDelete", { name: project.name }))) return;
                     try {
-                      const goals = await gatewayRequest("GET", "/goals?project_id=" + encodeURIComponent(project.id));
-                      if (goals.length) toast.error(t("projects.hasGoals"));
+                      const tasks = await gatewayRequest("GET", "/tasks?project_id=" + encodeURIComponent(project.id));
+                      if (tasks.length) toast.error(t("projects.hasTasks"));
                       else deleteArchivedProject(project.id);
                     } catch (error) {
                       toast.error(String(error));
@@ -233,11 +233,11 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
             ),
           },
           {
-            id: "goals",
-            collapsed: collapsedSections.has("goals"),
+            id: "tasks",
+            collapsed: collapsedSections.has("tasks"),
             render: (height: number | undefined) => (
               <ProjectWorkSection key={current.id} project={current} height={height}
-                collapsed={collapsedSections.has("goals")} onToggle={() => toggleSection("goals")}
+                collapsed={collapsedSections.has("tasks")} onToggle={() => toggleSection("tasks")}
                 stacked={stacked} onSelect={onSelect} />
             ),
           },

@@ -69,7 +69,7 @@ impl BuiltinMcp for BuiltinResearchMcp {
                         || (method == Some("tools/call")
                             && request["params"]["name"]
                                 .as_str()
-                                .is_some_and(|n| n.starts_with("project_"))))
+                                .is_some_and(|n| n.starts_with("task_"))))
                         && let Some(tasks) = self.tasks.upgrade()
                     {
                         scoped.extend(tasks.agent_tools(sid, scope).await);

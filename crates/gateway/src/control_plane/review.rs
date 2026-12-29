@@ -20,7 +20,7 @@ pub(crate) struct SaveCheckpoint {
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-enum Decision {
+pub(super) enum Decision {
     Accept,
     Return,
 }
@@ -30,18 +30,18 @@ enum Decision {
 pub(crate) struct ReviewInput {
     version: u64,
     reviewer: String,
-    decision: Decision,
+    pub(super) decision: Decision,
     note: String,
-    evidence: Option<String>,
+    pub(super) evidence: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(super) struct TaskReview {
     at: i64,
     reviewer: String,
-    decision: Decision,
+    pub(super) decision: Decision,
     note: String,
-    evidence: Option<String>,
+    pub(super) evidence: Option<String>,
     evidence_sha256: Option<String>,
 }
 
@@ -54,7 +54,7 @@ pub(crate) struct ContinueInput {
     confirm_share: bool,
 }
 
-fn digest(text: &str) -> String {
+pub(super) fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
@@ -68,7 +68,7 @@ impl Task {
 
     pub(super) fn save_checkpoint(&mut self, request: SaveCheckpoint) -> Result<()> {
         self.check_version(request.version)?;
-        if matches!(self.status, TaskStatus::Accepted) {
+        if self.current.accepted() || self.status == TaskStatus::Done {
             return Err(Error::Conflict("accepted task is immutable"));
         }
         self.current.checkpoint = Some(request.checkpoint);
@@ -127,17 +127,21 @@ impl Task {
 
     pub(super) fn continue_run(&mut self, request: ContinueInput) -> Result<()> {
         self.check_version(request.version)?;
-        if !matches!(
-            self.status,
-            TaskStatus::ChangesRequested | TaskStatus::Failed | TaskStatus::Cancelled
-        ) {
+        if !self.current.returned()
+            && !matches!(
+                self.current.status,
+                Status::Failed | Status::Abandoned | Status::Cancelled
+            )
+        {
             return Err(Error::Conflict(
                 "return the result or resolve the current run first",
             ));
         }
         if !request.confirm_share
             || request.confirmed_workspace_id != self.input.workspace_id
-            || (request.harness_id != self.input.harness_id
+            || (Some(&request.harness_id) != self.current.harness_id.as_ref()
+                && (self.input.harness_id.is_empty()
+                    || request.harness_id != self.input.harness_id)
                 && !self.input.allowed_harness_ids.contains(&request.harness_id))
         {
             return Err(Error::Conflict(
@@ -159,11 +163,16 @@ impl Task {
 }
 
 impl Run {
-    pub(super) fn task_status(&self) -> TaskStatus {
-        match self.review.as_ref().map(|r| &r.decision) {
-            Some(Decision::Accept) => TaskStatus::Accepted,
-            Some(Decision::Return) => TaskStatus::ChangesRequested,
-            None => self.status.into(),
-        }
+    pub(super) fn accepted(&self) -> bool {
+        matches!(
+            self.review.as_ref().map(|r| &r.decision),
+            Some(Decision::Accept)
+        )
+    }
+    pub(super) fn returned(&self) -> bool {
+        matches!(
+            self.review.as_ref().map(|r| &r.decision),
+            Some(Decision::Return)
+        )
     }
 }

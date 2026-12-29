@@ -11,19 +11,15 @@ use axum::{
 
 pub(crate) fn routes() -> Router<GatewayState> {
     Router::new()
-        .route("/acp/sessions/{id}/work", axum::routing::put(bind_goal))
+        .route("/acp/sessions/{id}/work", axum::routing::put(bind_task))
         .route("/acp/sessions/{id}/claim", post(claim_task))
         .route("/projects", get(list_projects).put(save_projects))
         .route("/inbox", get(list_inbox))
         .route("/inbox/{id}/{run}/read", axum::routing::put(read_inbox))
         .route("/inbox/{id}/{run}/decision", post(decide_inbox))
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
-        .route("/goals", get(list_goals))
-        .route(
-            "/goals/{id}",
-            get(detail_goal).put(create_goal).delete(delete_goal),
-        )
-        .route("/goals/{id}/actions", post(goal_action))
+        .route("/tasks/{id}/actions", post(task_action))
+        .route("/tasks/{id}/start", post(start_task))
         .route("/tasks/{id}/runs/{run}/review", post(review_task))
         .route(
             "/tasks/{id}/runs/{run}/checkpoint",
@@ -43,8 +39,8 @@ pub(crate) fn routes() -> Router<GatewayState> {
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let code = match self {
-            Error::InvalidInput | Error::Invalid(_) => StatusCode::BAD_REQUEST,
-            Error::Missing | Error::MissingGoal => StatusCode::NOT_FOUND,
+            Error::Invalid(_) => StatusCode::BAD_REQUEST,
+            Error::Missing => StatusCode::NOT_FOUND,
             Error::Conflict(_) => StatusCode::CONFLICT,
             _ => {
                 tracing::error!(%self, "task request failed");
@@ -69,19 +65,8 @@ pub(crate) async fn create_task(
     Path(id): Path<Uuid>,
     Json(input): Json<Input>,
 ) -> Result<Json<Task>> {
-    if input.goal_id.is_none() {
-        return Err(Error::Invalid("goal_id is required"));
-    }
-    if input.objective.trim().is_empty()
-        || input.harness_id.trim().is_empty()
-        || input
-            .allowed_harness_ids
-            .iter()
-            .any(|id| id.trim().is_empty() || id.trim() != id)
-        || input.harness_id.trim() != input.harness_id
-        || input.workspace_id.trim() != input.workspace_id
-    {
-        return Err(Error::InvalidInput);
+    if input.project_id.is_none() && input.parent_id.is_none() {
+        return Err(Error::Invalid("project_id or parent_id is required"));
     }
     Ok(Json(state.tasks.submit(id, input).await?))
 }
@@ -96,7 +81,7 @@ pub(crate) struct ProjectFilter {
 #[into_params(parameter_in = Query)]
 pub(crate) struct TaskFilter {
     project_id: Option<String>,
-    goal_id: Option<Uuid>,
+    parent_id: Option<Uuid>,
 }
 
 #[utoipa::path(
@@ -113,8 +98,8 @@ pub(crate) async fn list_tasks(
         .store
         .scoped_tasks(filter.project_id.as_deref())
         .await?;
-    if let Some(id) = filter.goal_id {
-        tasks.retain(|task| task.input.goal_id == Some(id));
+    if let Some(id) = filter.parent_id {
+        tasks.retain(|task| task.parent_id == Some(id));
     }
     Ok(Json(tasks))
 }
@@ -157,7 +142,7 @@ pub(crate) async fn retry_task(
     Path((id, run)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Task>> {
     let task = state.tasks.store.change(id, run, Task::retry).await?;
-    state.tasks.spawn(&task);
+    state.tasks.launch(&task);
     Ok(Json(task))
 }
 
@@ -199,52 +184,26 @@ pub(crate) async fn reconcile_task(
     Ok(Json(task))
 }
 
-#[utoipa::path(
-    put, path="/api/v1/goals/{id}", tag="goals",
-    request_body=GoalInput, responses((status=200,body=Goal))
-)]
-pub(crate) async fn create_goal(
+#[utoipa::path(post,path="/api/v1/tasks/{id}/actions",tag="tasks",
+    request_body=Command,responses((status=200,body=Task),(status=409)))]
+pub(crate) async fn task_action(
     State(state): State<GatewayState>,
     Path(id): Path<Uuid>,
-    Json(input): Json<GoalInput>,
-) -> Result<Json<Goal>> {
-    Ok(Json(state.tasks.store.create_goal(id, input).await?))
+    Json(input): Json<Command>,
+) -> Result<Json<Task>> {
+    let task = state.tasks.store.command(id, input).await?;
+    state.tasks.schedule_changed.notify_one();
+    Ok(Json(task))
 }
 
-#[utoipa::path(
-    get, path="/api/v1/goals", tag="goals", params(ProjectFilter), responses((status=200,body=Vec<Goal>))
-)]
-pub(crate) async fn list_goals(
-    State(state): State<GatewayState>,
-    Query(filter): Query<ProjectFilter>,
-) -> Result<Json<Vec<Goal>>> {
-    let mut goals = state.tasks.store.goals().await?;
-    if let Some(project) = filter.project_id {
-        goals.retain(|g| g.original.project_id.as_deref().unwrap_or("global") == project);
-    }
-    Ok(Json(goals))
-}
-
-#[utoipa::path(
-    get, path="/api/v1/goals/{id}", tag="goals", responses((status=200,body=Goal))
-)]
-pub(crate) async fn detail_goal(
+#[utoipa::path(post,path="/api/v1/tasks/{id}/start",tag="tasks",
+    request_body=StartTask,responses((status=200,body=Task),(status=409)))]
+pub(crate) async fn start_task(
     State(state): State<GatewayState>,
     Path(id): Path<Uuid>,
-) -> Result<Json<Goal>> {
-    Ok(Json(state.tasks.store.goal(id).await?))
-}
-
-#[utoipa::path(
-    post, path="/api/v1/goals/{id}/actions", tag="goals",
-    request_body=GoalCommand, responses((status=200,body=Goal))
-)]
-pub(crate) async fn goal_action(
-    State(state): State<GatewayState>,
-    Path(id): Path<Uuid>,
-    Json(command): Json<GoalCommand>,
-) -> Result<Json<Goal>> {
-    Ok(Json(state.tasks.store.command(id, command).await?))
+    Json(input): Json<StartTask>,
+) -> Result<Json<Task>> {
+    Ok(Json(state.tasks.start(id, input).await?))
 }
 
 #[utoipa::path(
@@ -387,18 +346,18 @@ pub(crate) async fn save_projects(
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SessionGoal {
+pub(crate) struct SessionTask {
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    goal_id: Option<Uuid>,
+    task_id: Option<Uuid>,
 }
 
-#[utoipa::path(put,path="/api/v1/acp/sessions/{id}/work",tag="tasks",request_body=SessionGoal,responses((status=204)))]
-pub(crate) async fn bind_goal(
+#[utoipa::path(put,path="/api/v1/acp/sessions/{id}/work",tag="tasks",request_body=SessionTask,responses((status=204)))]
+pub(crate) async fn bind_task(
     State(state): State<GatewayState>,
     Path(id): Path<String>,
-    Json(body): Json<SessionGoal>,
+    Json(body): Json<SessionTask>,
 ) -> Result<StatusCode> {
-    state.tasks.bind_goal(&id, body.goal_id).await?;
+    state.tasks.bind_task(&id, body.task_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -406,7 +365,7 @@ pub(crate) async fn bind_goal(
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionClaim {
     task_id: Uuid,
-    run_id: Uuid,
+    run_id: Option<Uuid>,
     version: u64,
 }
 
@@ -419,38 +378,18 @@ pub(crate) async fn claim_task(
     Ok(Json(
         state
             .tasks
-            .claim_task(&id, body.task_id, body.run_id, body.version)
+            .claim_task(&id, body.task_id, body.run_id, body.version, false)
             .await?,
     ))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DeleteGoal {
-    version: u64,
-    /// Confirm the exact set of child task IDs and versions to delete with this goal.
-    #[serde(default)]
-    tasks: std::collections::HashMap<Uuid, u64>,
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct DeleteTask {
     version: u64,
-}
-
-#[utoipa::path(delete, path="/api/v1/goals/{id}", tag="goals", request_body=DeleteGoal,
-    responses((status=204),(status=404),(status=409)))]
-pub(crate) async fn delete_goal(
-    State(state): State<GatewayState>,
-    Path(id): Path<Uuid>,
-    Json(DeleteGoal { version, tasks }): Json<DeleteGoal>,
-) -> Result<StatusCode> {
-    state
-        .tasks
-        .delete_work(store::Removal::Goal { id, version, tasks })
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    /// Confirm the exact set of descendant IDs and versions.
+    #[serde(default)]
+    tasks: std::collections::HashMap<Uuid, u64>,
 }
 
 #[utoipa::path(delete, path="/api/v1/tasks/{id}", tag="tasks", request_body=DeleteTask,
@@ -458,11 +397,11 @@ pub(crate) async fn delete_goal(
 pub(crate) async fn delete_task(
     State(state): State<GatewayState>,
     Path(id): Path<Uuid>,
-    Json(DeleteTask { version }): Json<DeleteTask>,
+    Json(DeleteTask { version, tasks }): Json<DeleteTask>,
 ) -> Result<StatusCode> {
     state
         .tasks
-        .delete_work(store::Removal::Task { id, version })
+        .delete_work(store::Removal { id, version, tasks })
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

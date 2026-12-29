@@ -32,17 +32,23 @@ async function api(path, data) {
   assert.ok(response.ok(), path + " HTTP " + response.status());
   return response.json();
 }
+async function childTask() {
+  const tasks = await api("/tasks");
+  assert.equal(tasks.length, 2);
+  const parent = tasks.find(t => t.parent_id === null);
+  const child = tasks.find(t => t.parent_id === parent.id);
+  assert.equal(parent.current, undefined);
+  return child;
+}
 async function submit() {
   await dialog.locator('[type="submit"]').click();
   await dialog.waitFor({ state: "hidden" });
 }
 async function openProject() {
-  const catalog = await api("/projects");
-  await page.evaluate(({ projects }) => localStorage.setItem("autonomics.projects.v1", JSON.stringify({
-    projects, active: "live", synced: true,
-  })), catalog);
   await page.reload();
-  await click(page.locator("[data-project-sidebar]"), "Project goals and tasks");
+  const sidebar = page.locator("[data-project-sidebar]");
+  await click(sidebar, "Research");
+  await click(sidebar, "Project tasks");
 }
 async function execute() {
   const harness = await api("/acp/harnesses", {
@@ -59,22 +65,23 @@ async function execute() {
   } });
   assert.ok(saved.ok());
   await openProject();
-  await click(center.locator("header"), "New goal");
-  await fill("objective", "Verify the arithmetic control");
+  await click(center.locator("header"), "New task");
+  await fill("title", "Verify the arithmetic control");
+  await click(dialog, "Add criterion");
   await fill("criteria", "The final answer is " + expected);
-  await dialog.locator("summary").click();
+  await dialog.getByText("Constraints, priority and dependencies").click();
   await fill("constraints", "Use the prefix ARE-CHECK- immediately before the numeric answer.");
   await submit();
-  await click(detail, "New task");
-  await fill("objective", "Calculate 46 + 37. If a numeric adjustment is present in the task checkpoint, add that adjustment too. Reply only with the required prefix and the sum. Do not use any tools.");
-  assert.equal(await dialog.getByLabel(/^Workspace/).inputValue(), workspace.id);
+  await click(detail, "Add subtask");
+  await fill("title", "Compute the sum");
+  await fill("description", "Calculate 46 + 37. If a numeric adjustment is present in the task checkpoint, add that adjustment too. Reply only with the required prefix and the sum. Do not use any tools.");
+  await dialog.locator("[name=mode]").selectOption(scheduled ? "schedule" : "now");
   await dialog.getByLabel(/^Harness/).selectOption(harness.id);
   if (handoff) {
-    await dialog.locator("summary").click();
+    await dialog.getByText("Allow other harnesses for continuation").click();
     await dialog.getByLabel("Review harness", { exact: true }).check();
   }
   if (scheduled) {
-    await dialog.getByLabel("Run once later").check();
     const local = await page.evaluate(() => {
       const d = new Date(Date.now() + 65000);
       return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -83,8 +90,8 @@ async function execute() {
   }
   await submit();
   if (scheduled) {
-    const [plan] = await api("/tasks");
-    assert.equal(plan.status, "scheduled");
+    const plan = await childTask();
+    assert.equal(plan.current.status, "scheduled");
     assert.equal(plan.current.binding, null);
     assert.ok(plan.input.scheduled_at > Date.now());
     console.log("Scheduled; waiting for dispatch");
@@ -95,7 +102,8 @@ async function execute() {
   await fill("reviewer", "Live test");
   await fill("note", "Include the adjustment");
   await submit();
-  await click(detail, "Save checkpoint");
+  await click(detail, "More");
+  await page.getByRole("menuitem", { name: "Save checkpoint" }).click();
   await fill("decisions", "Numeric adjustment: 5");
   await submit();
   await click(detail, "Continue task");
@@ -116,13 +124,14 @@ async function verifyAttempt(harnessId, answer) {
   const deadline = Date.now() + 160_000;
   let task;
   do {
-    [task] = await api("/tasks");
-    if (!["executing", "scheduled"].includes(task.status)) break;
+    task = await childTask();
+    if (!["preparing", "dispatching", "running", "scheduled"].includes(task.current.status)) break;
     await delay(1000);
   } while (Date.now() < deadline);
-  assert.equal(task.status, "needs_review", task.current.result?.error || task.current.status);
+  assert.equal(task.status, "in_review", task.current.result?.error || task.current.status);
   assert.equal(task.current.result.assistant_text.trim(), answer);
   assert.equal(task.current.harness_id, harnessId);
+  assert.equal(task.current.task_context.ancestors[0].task_id, task.parent_id);
   const { session_id, turn_id } = task.current.binding;
   const session = await api("/acp/sessions/" + session_id);
   assert.ok(session.events.some(e => e.turn_id === turn_id && e.kind === "turn_end" && e.payload.stop_reason === "end_turn"));
@@ -133,8 +142,8 @@ async function verifyAttempt(harnessId, answer) {
 }
 
 async function review() {
-  const [task] = await api("/tasks");
-  assert.equal(task.status, "needs_review");
+  const task = await childTask();
+  assert.equal(task.status, "in_review");
   await click(center.locator("nav"), "Inbox");
   await click(detail, "Mark read");
   await detail.getByRole("button", { name: "Mark unread" }).waitFor();
@@ -147,25 +156,29 @@ async function review() {
   await fill("evidence", snapshot);
   await fill("note", "Checked arithmetic");
   await submit();
-  assert.deepEqual(await api("/inbox"), []);
-  await click(center.locator("nav"), "Goals");
+  const [review] = await api("/inbox");
+  assert.equal(review.task_id, task.parent_id);
+  await click(center.locator("nav"), "Inbox");
   await click(detail, "Confirm criterion");
   await dialog.locator("select").selectOption(task.current.id);
   await fill("reviewer", "Live test");
   await fill("note", "Prefix and sum match");
   await submit();
-  await click(detail, "Close goal");
+  await click(detail, "Complete task");
   await fill("reviewer", "Live test");
   await submit();
-  await detail.getByText("Closed", { exact: true }).waitFor();
-  const [goal] = await api("/goals");
-  const [accepted] = await api("/tasks");
-  assert.equal(accepted.status, "accepted");
+  await detail.getByText("Done", { exact: true }).first().waitFor();
+  assert.deepEqual(await api("/inbox"), []);
+  const accepted = await childTask();
+  const parent = await api("/tasks/" + task.parent_id);
+  assert.equal(parent.status, "done");
+  assert.deepEqual(parent.progress, { total: 1, done: 1 });
+  assert.equal(accepted.status, "done");
   assert.equal(accepted.current.id, task.current.id);
   assert.equal(accepted.history.length, handoff ? 1 : 0);
-  assert.equal(goal.history[0].action.run_id, task.current.id);
-  assert.ok(goal.history[0].evidence_sha256);
-  assert.equal(goal.history[0].evidence_sha256, accepted.current.review.evidence_sha256);
+  assert.equal(parent.decisions[0].action.run_id, task.current.id);
+  assert.ok(parent.decisions[0].evidence_sha256);
+  assert.equal(parent.decisions[0].evidence_sha256, accepted.current.review.evidence_sha256);
   assert.equal(accepted.current.review.evidence, snapshot);
 
   console.log("Verified inbox, review, evidence and closure after restart");

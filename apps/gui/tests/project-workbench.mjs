@@ -40,7 +40,7 @@ try {
     session("one", "First run"), session("two", "Other run"),
     { ...session("loose", "Unbound run"), workspace_id: null },
   ];
-  let goal;
+  let rootTask;
   let waiting;
   const launches = [];
   const workspaces = [workspace];
@@ -66,21 +66,21 @@ try {
       catalog = { revision: revision + 1, projects };
       return route.fulfill({ json: catalog });
     }
-    if (goal && path === "/goals") return route.fulfill({ json: [goal] });
-    if (waiting && path === "/tasks") return route.fulfill({ json: [waiting] });
+    if (waiting && path === "/tasks") return route.fulfill({ json: [rootTask, waiting] });
     if (path === "/acp/sessions/one/work") {
-      const { goal_id } = request.postDataJSON();
-      sessions[0].work_context = goal_id ? { goal_id, project_id: goal.original.project_id } : null;
+      const { task_id } = request.postDataJSON();
+      sessions[0].work_context = task_id ? { task_id, project_id: rootTask.project_id } : null;
       return route.fulfill({ status: 204 });
     }
     if (path === "/acp/sessions/one/claim") {
       assert.deepEqual(request.postDataJSON(), { task_id: "waiting", run_id: "attempt", version: 2 });
-      assert.equal(sessions[0].work_context.goal_id, goal.id);
+      assert.equal(sessions[0].work_context.task_id, rootTask.id);
       Object.assign(sessions[0].work_context, { task_id: "waiting", run_id: "attempt" });
-      waiting.status = "needs_review";
+      waiting.status = "in_review";
+      waiting.current.status = "succeeded";
       return route.fulfill({ json: waiting });
     }
-    if (["/goals", "/tasks", "/inbox"].includes(path)) return route.fulfill({ json: [] });
+    if (["/tasks", "/inbox"].includes(path)) return route.fulfill({ json: [] });
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 0 } });
     if (path === "/gateway/status") return route.fulfill({ json: { running: true } });
@@ -316,27 +316,27 @@ try {
   await page.locator('[data-acp-session="one"]').waitFor();
   assert.equal(await button("Alpha").getAttribute("aria-current"), "true");
 
-  goal = { id: "goal", status: "active", criteria: [], original: {
-    project_id: catalog.projects.find(p => p.workspaceId === "ws").id, objective: "Assess sources",
-  } };
-  waiting = { id: "waiting", version: 2, status: "awaiting_claim", current: { id: "attempt" },
-    input: { goal_id: goal.id, harness_id: "fixture", workspace_id: "ws", objective: "Read abstract" } };
+  rootTask = { id: "root", parent_id: null, status: "in_progress", title: "Assess sources", criteria: [], decisions: [],
+    depends_on: [], progress: { total: 1, done: 0 }, project_id: catalog.projects.find(p => p.workspaceId === "ws").id,
+    input: { workspace_id: "ws" } };
+  waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, parent_id: rootTask.id, status: "todo",
+    progress: { total: 0, done: 0 }, current: { id: "attempt", status: "awaiting_claim", harness_id: "fixture" } };
   const inspector = page.locator("[data-acp-settings-sidebar]");
   const toggleSettings = page.getByRole("button", { name: "Toggle session settings" });
   if (!await inspector.isVisible()) await toggleSettings.click();
   await inspector.locator('[data-acp-settings-tab="settings"]').click();
-  const goalSelect = inspector.getByRole("combobox", { name: "Goals", exact: true });
-  await goalSelect.selectOption("goal");
+  const taskSelect = inspector.getByRole("combobox", { name: "Session task", exact: true });
+  await taskSelect.selectOption("root");
   await inspector.getByLabel("Select a task to claim").selectOption("waiting");
   await inspector.getByRole("button", { name: "Claim and run" }).click();
-  await inspector.getByRole("button", { name: "Keep goal only" }).click();
-  await inspector.getByRole("button", { name: "Keep goal only" }).waitFor({ state: "hidden" });
-  assert.equal(await goalSelect.inputValue(), "goal");
-  await goalSelect.selectOption("");
-  await page.waitForFunction(() => document.querySelector('[aria-label="Goals"] option:checked')?.value === "");
+  await inspector.getByRole("button", { name: "Keep task context only" }).click();
+  await inspector.getByRole("button", { name: "Keep task context only" }).waitFor({ state: "hidden" });
+  assert.equal(await taskSelect.inputValue(), "waiting");
+  await taskSelect.selectOption("");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Session task"] option:checked')?.value === "");
   assert.equal(sessions[0].work_context, null);
   await toggleSettings.press("Enter");
-  goal = waiting = undefined;
+  rootTask = waiting = undefined;
   const projectSession = linkedSession("one");
   assert.equal(await links.locator("[data-acp-workspace-row]").count(), 0);
   await projectSession.getByText("External fixture", { exact: true }).waitFor();
@@ -420,7 +420,7 @@ try {
   await archivedToggle.waitFor({ state: "detached" });
 
   // VS Code-style collapsible & resizable split sections in ProjectSidebar.
-  for (const id of ["projects", "acp", "goals", "open-tabs"]) {
+  for (const id of ["projects", "acp", "tasks", "open-tabs"]) {
     const section = sidebar.locator(`[data-split-section="${id}"]`);
     const toggle = section.locator(`[data-split-measure="header:${id}"] button[aria-expanded]:not([aria-haspopup])`);
     const headerHeight = await section.locator(`[data-split-measure="header:${id}"]`).evaluate(el => el.getBoundingClientRect().height);

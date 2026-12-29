@@ -39,6 +39,14 @@ impl ProjectCatalog {
             .map(|p| (p.id.as_str(), p.name.as_str()))
     }
 
+    pub(super) fn bound_workspace(&self, id: &str) -> Option<&str> {
+        self.projects
+            .iter()
+            .find(|p| p.id == id)?
+            .workspace_id
+            .as_deref()
+    }
+
     pub(super) fn workspace(&self, id: &str) -> Result<&str> {
         let project = self
             .projects

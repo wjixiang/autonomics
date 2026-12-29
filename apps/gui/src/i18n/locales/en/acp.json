@@ -594,8 +594,8 @@
     "full": "Full (task dispatch and permanent cleanup)",
     "hint": {
       "inherit": "Use the access tier in MCP Settings.",
-      "read_only": "Read Wiki, Bibliography and current project goals and tasks. Register artifacts.",
-      "curate": "Project sessions can create goals. Task workers can save their own checkpoints. Includes Wiki editing, library imports, curation and soft deletion.",
+      "read_only": "Read Wiki, Bibliography and current project tasks. Register artifacts.",
+      "curate": "Project sessions can plan tasks. Workers can add subtasks and save their own checkpoints. Includes Wiki editing, library imports, curation and soft deletion.",
       "full": "Project sessions can also start or schedule tasks, which may consume model credits. Allows permanent knowledge cleanup."
     }
   },

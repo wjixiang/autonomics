@@ -1,0 +1,656 @@
+//! Every node can own both child tasks and execution attempts. Rollups are
+//! projections of one locked snapshot, never commands that approve work.
+use super::*;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CriterionInput {
+    pub id: Uuid,
+    pub description: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(super) struct Criterion {
+    id: Uuid,
+    description: String,
+    revision: u64,
+    accepted_at_version: Option<u64>,
+}
+
+impl From<&CriterionInput> for Criterion {
+    fn from(c: &CriterionInput) -> Self {
+        Self {
+            id: c.id,
+            description: c.description.clone(),
+            revision: 1,
+            accepted_at_version: None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[schema(as = TaskProgress)]
+pub(super) struct Progress {
+    pub total: usize,
+    pub done: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[schema(as = TaskDecisionRecord)]
+pub(super) struct Record {
+    version: u64,
+    at: i64,
+    reviewer: String,
+    action: Action,
+    criterion_revision: Option<u64>,
+    evidence_sha256: Option<String>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = TaskCommand)]
+pub(crate) struct Command {
+    pub(super) version: u64,
+    pub(super) reviewer: String,
+    pub(super) action: Action,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schema(as = TaskAction)]
+pub(super) enum Action {
+    Pause,
+    Resume,
+    Cancel,
+    #[serde(alias = "close")]
+    Complete,
+    Revise {
+        criterion_id: Uuid,
+        description: String,
+    },
+    AddCriterion {
+        criterion_id: Uuid,
+        description: String,
+    },
+    Accept {
+        criterion_id: Uuid,
+        task_id: Uuid,
+        run_id: Uuid,
+        note: String,
+    },
+    Verify {
+        criterion_id: Uuid,
+        evidence: String,
+        note: String,
+    },
+    Move {
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        parent_id: Option<Uuid>,
+        sort_order: i64,
+    },
+    Edit {
+        title: String,
+        description: String,
+        constraints: Vec<String>,
+        priority: i32,
+        depends_on: Vec<Uuid>,
+    },
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StartTask {
+    pub version: u64,
+    #[serde(default)]
+    pub harness_id: String,
+    #[serde(default)]
+    pub await_claim: bool,
+    #[serde(default)]
+    pub when_ready: bool,
+    pub scheduled_at: Option<i64>,
+}
+
+pub(super) fn validate_run(
+    harness: &str,
+    claim: bool,
+    when_ready: bool,
+    schedule: Option<i64>,
+) -> Result<()> {
+    if harness.trim() != harness || harness.is_empty() && !claim {
+        return Err(Error::Invalid("select a harness"));
+    }
+    if claim && when_ready {
+        return Err(Error::Invalid("choose a single execution mode"));
+    }
+    if let Some(at) = schedule
+        && (claim || when_ready || at <= now() || at > 8_640_000_000_000_000)
+    {
+        return Err(Error::Invalid(
+            "schedule a future time without combining execution modes",
+        ));
+    }
+    Ok(())
+}
+
+impl Run {
+    pub(super) fn reserve(
+        harness: String,
+        claim: bool,
+        when_ready: bool,
+        schedule: Option<i64>,
+    ) -> Self {
+        let mut run = Self::new(1);
+        run.harness_id = (!harness.is_empty()).then_some(harness);
+        run.scheduled_at = schedule;
+        if claim {
+            run.status = Status::AwaitingClaim;
+        } else if when_ready {
+            run.status = Status::Queued;
+        } else if schedule.is_some() {
+            run.status = Status::Scheduled;
+        }
+        run
+    }
+}
+
+impl Input {
+    pub(super) fn normalize(&mut self) -> Result<()> {
+        if self.title.trim().is_empty() {
+            self.title = self
+                .description
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(72)
+                .collect();
+        }
+        self.title = self.title.trim().to_owned();
+        let mut ids = HashSet::new();
+        if self.title.is_empty()
+            || self.workspace_id.trim() != self.workspace_id
+            || self
+                .allowed_harness_ids
+                .iter()
+                .any(|id| id.is_empty() || id.trim() != id)
+            || self
+                .criteria
+                .iter()
+                .any(|c| c.description.trim().is_empty() || !ids.insert(c.id))
+        {
+            return Err(Error::Invalid(
+                "provide a title, valid harness names and unique nonempty criteria",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Task {
+    pub(super) fn references(&self, id: Uuid) -> bool {
+        self.decisions
+            .iter()
+            .any(|r| matches!(r.action, Action::Accept { task_id, .. } if task_id == id))
+    }
+
+    pub(super) fn active(&self) -> Result<()> {
+        if self.paused || matches!(self.status, TaskStatus::Done | TaskStatus::Cancelled) {
+            return Err(Error::Conflict("task is paused, cancelled or complete"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn bump(&mut self) {
+        self.version += 1;
+        self.updated_at = now();
+    }
+
+    pub(super) fn plan_run(&mut self, start: StartTask) -> Result<()> {
+        self.check_version(start.version)?;
+        self.active()?;
+        if !self.current.is_planned() {
+            return Err(Error::Conflict("task already has an attempt"));
+        }
+        validate_run(
+            &start.harness_id,
+            start.await_claim,
+            start.when_ready,
+            start.scheduled_at,
+        )?;
+        self.current = Run::reserve(
+            start.harness_id,
+            start.await_claim,
+            start.when_ready,
+            start.scheduled_at,
+        );
+        Ok(())
+    }
+
+    pub(super) fn overview(&self) -> Value {
+        let run = (!self.current.is_planned()).then_some(&self.current);
+        json!({
+            "task_id": self.id, "parent_id": self.parent_id, "project_id": self.project_id,
+            "title": self.title, "description": self.description, "status": self.status,
+            "paused": self.paused, "version": self.version, "constraints": self.constraints,
+            "criteria": self.criteria, "priority": self.priority, "depends_on": self.depends_on,
+            "progress": self.progress, "run_id": run.map(|r| r.id), "run_status": run.map(|r| r.status)
+        })
+    }
+
+    fn completed_summary(&self) -> Value {
+        let accepted = self
+            .current
+            .review
+            .as_ref()
+            .and_then(|r| r.evidence.as_deref());
+        let manual = self.decisions.iter().rev().find_map(|record| {
+            if self
+                .criteria
+                .iter()
+                .any(|c| c.accepted_at_version == Some(record.version))
+                && let Action::Verify { evidence, .. } = &record.action
+            {
+                return Some(evidence.as_str());
+            }
+            None
+        });
+        let summary = accepted
+            .or(manual)
+            .unwrap_or_default()
+            .chars()
+            .take(1200)
+            .collect::<String>();
+        json!({"task_id": self.id, "title": self.title, "summary": summary})
+    }
+
+    fn apply(&mut self, command: Command, tree: &Tree) -> Result<()> {
+        self.check_version(command.version)?;
+        if command.reviewer.trim().is_empty() {
+            return Err(Error::Invalid("reviewer is required"));
+        }
+        let version = self.version + 1;
+        let mut evidence_sha256 = None;
+        let mut criterion_revision = None;
+        let done = self.status == TaskStatus::Done;
+        if done && !matches!(command.action, Action::Move { .. }) {
+            return Err(Error::Conflict("completed tasks are immutable"));
+        }
+        match &command.action {
+            Action::Pause => {
+                self.active()?;
+                self.paused = true;
+            }
+            Action::Resume => {
+                if !self.paused {
+                    return Err(Error::Conflict("task is not paused"));
+                }
+                self.paused = false;
+            }
+            Action::Cancel => {
+                if !self.current.is_planned()
+                    || self.cancelled
+                    || self.progress.done != self.progress.total
+                {
+                    return Err(Error::Conflict("resolve child tasks and attempts first"));
+                }
+                self.cancelled = true;
+            }
+            Action::Complete => {
+                self.active()?;
+                if self
+                    .criteria
+                    .iter()
+                    .any(|c| c.accepted_at_version.is_none())
+                    || self.progress.total != self.progress.done
+                    || (!self.current.is_planned() && !self.current.accepted())
+                    || !tree.ready(self)
+                {
+                    return Err(Error::Conflict(
+                        "outstanding children, dependencies, result or criteria",
+                    ));
+                }
+                self.completed = true;
+            }
+            Action::AddCriterion {
+                criterion_id,
+                description,
+            } => {
+                if description.trim().is_empty()
+                    || self.criteria.iter().any(|c| c.id == *criterion_id)
+                {
+                    return Err(Error::Invalid("provide a unique nonempty criterion"));
+                }
+                self.criteria.push(Criterion::from(&CriterionInput {
+                    id: *criterion_id,
+                    description: description.clone(),
+                }));
+                criterion_revision = Some(1);
+            }
+            Action::Revise {
+                criterion_id,
+                description,
+            } => {
+                let c = self.criterion(*criterion_id)?;
+                if description.trim().is_empty() || *description == c.description {
+                    return Err(Error::Invalid("provide a changed description"));
+                }
+                c.description.clone_from(description);
+                c.revision += 1;
+                c.accepted_at_version = None;
+                criterion_revision = Some(c.revision);
+            }
+            Action::Verify {
+                criterion_id, note, ..
+            }
+            | Action::Accept {
+                criterion_id, note, ..
+            } => {
+                if note.trim().is_empty() {
+                    return Err(Error::Invalid("explain the evidence"));
+                }
+                evidence_sha256 = Some(match &command.action {
+                    Action::Accept {
+                        task_id, run_id, ..
+                    } => {
+                        let source = if *task_id == self.id {
+                            &*self
+                        } else {
+                            tree.get(*task_id)?
+                        };
+                        if (source.id != self.id && source.parent_id != Some(self.id))
+                            || source.current.id != *run_id
+                        {
+                            return Err(Error::Conflict(
+                                "use an accepted run of this task or a direct child",
+                            ));
+                        }
+                        source.accepted_digest()?
+                    }
+                    Action::Verify { evidence, .. } if !evidence.trim().is_empty() => {
+                        digest(evidence)
+                    }
+                    _ => return Err(Error::Invalid("provide evidence")),
+                });
+                let c = self.criterion(*criterion_id)?;
+                if c.accepted_at_version.is_some() {
+                    return Err(Error::Conflict("criterion already confirmed"));
+                }
+                c.accepted_at_version = Some(version);
+                criterion_revision = Some(c.revision);
+            }
+            Action::Move {
+                parent_id,
+                sort_order,
+            } => {
+                if *parent_id != self.parent_id {
+                    if let Some(old) = self.parent_id {
+                        let parent = tree.get(old)?;
+                        if parent.references(self.id) || parent.status == TaskStatus::Done {
+                            return Err(Error::Conflict(
+                                "cannot move accepted evidence out of its parent",
+                            ));
+                        }
+                    }
+                    if let Some(new) = parent_id {
+                        if *new == self.id {
+                            return Err(Error::Conflict("cannot parent a task to itself"));
+                        }
+                        tree.get(*new)?.active()?;
+                    }
+                    self.parent_id = *parent_id;
+                }
+                self.sort_order = *sort_order;
+            }
+            Action::Edit {
+                title,
+                description,
+                constraints,
+                priority,
+                depends_on,
+            } => {
+                if title.trim().is_empty() {
+                    return Err(Error::Invalid("provide a title"));
+                }
+                if self.current.accepted()
+                    || self
+                        .criteria
+                        .iter()
+                        .any(|c| c.accepted_at_version.is_some())
+                {
+                    return Err(Error::Conflict("accepted work cannot be rewritten"));
+                }
+                self.title = title.trim().to_owned();
+                self.description.clone_from(description);
+                self.priority = *priority;
+                self.constraints.clone_from(constraints);
+                self.depends_on.clone_from(depends_on);
+            }
+        }
+        self.review_read = false;
+        self.current.read_items.clear();
+        self.bump();
+        self.decisions.push(Record {
+            version,
+            at: self.updated_at,
+            reviewer: command.reviewer,
+            action: command.action,
+            criterion_revision,
+            evidence_sha256,
+        });
+        Ok(())
+    }
+    fn criterion(&mut self, id: Uuid) -> Result<&mut Criterion> {
+        self.criteria
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or(Error::Conflict("unknown criterion"))
+    }
+}
+
+/// A single consistent view for rendering, validating ancestry and dispatch.
+#[derive(Default)]
+pub(super) struct Tree {
+    pub nodes: HashMap<Uuid, Task>,
+    pub children: HashMap<Uuid, Vec<Uuid>>,
+}
+
+impl Tree {
+    pub fn get(&self, id: Uuid) -> Result<&Task> {
+        self.nodes.get(&id).ok_or(Error::Missing)
+    }
+    pub fn take(&mut self, id: Uuid) -> Result<Task> {
+        self.nodes.remove(&id).ok_or(Error::Missing)
+    }
+    pub fn children_of(&self, id: Uuid) -> &[Uuid] {
+        self.children.get(&id).map_or(&[], Vec::as_slice)
+    }
+    pub fn subtree(&self, id: Uuid) -> Vec<Uuid> {
+        let mut nodes = vec![id];
+        let mut i = 0;
+        while i < nodes.len() {
+            nodes.extend_from_slice(self.children_of(nodes[i]));
+            i += 1;
+        }
+        nodes
+    }
+    pub fn ready(&self, task: &Task) -> bool {
+        task.depends_on.iter().all(|id| {
+            self.nodes
+                .get(id)
+                .is_some_and(|t| t.status == TaskStatus::Done)
+        })
+    }
+
+    // Process children and dependencies before dependents. This rejects both
+    // ancestry cycles and cycles mixing dependency and containment edges.
+    pub fn refresh(&mut self) -> Result<()> {
+        self.children.clear();
+        let mut counts = HashMap::new();
+        let mut after: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        for t in self.nodes.values() {
+            counts.insert(t.id, t.depends_on.len());
+            let mut seen = HashSet::new();
+            for link in t.depends_on.iter().chain(t.parent_id.iter()) {
+                let other = self.get(*link)?;
+                if !seen.insert(*link)
+                    || t.project_id != other.project_id
+                    || t.input.workspace_id != other.input.workspace_id
+                {
+                    return Err(Error::Conflict("invalid or cross-project task link"));
+                }
+            }
+            if let Some(p) = t.parent_id {
+                self.children.entry(p).or_default().push(t.id);
+            }
+            for dep in &t.depends_on {
+                after.entry(*dep).or_default().push(t.id);
+            }
+        }
+        for (p, children) in &mut self.children {
+            children.sort_by_key(|id| (self.nodes[id].sort_order, *id));
+            *counts.get_mut(p).ok_or(Error::Missing)? += children.len();
+        }
+        let mut queue: Vec<_> = counts
+            .iter()
+            .filter_map(|(id, n)| (*n == 0).then_some(*id))
+            .collect();
+        let mut visited = 0;
+        while let Some(id) = queue.pop() {
+            visited += 1;
+            let task = self.get(id)?;
+            let children = self.children_of(id);
+            let total = children.len();
+            let done = children
+                .iter()
+                .filter(|id| self.nodes[id].status == TaskStatus::Done)
+                .count();
+            let run = &task.current;
+            let status = if task.completed {
+                TaskStatus::Done
+            } else if task.cancelled || run.status == Status::Cancelled {
+                TaskStatus::Cancelled
+            } else if task.paused
+                || !self.ready(task)
+                || matches!(
+                    run.status,
+                    Status::Unknown | Status::Abandoned | Status::Failed
+                )
+                || run.returned()
+            {
+                TaskStatus::Blocked
+            } else if run.status.occupies_workspace() {
+                TaskStatus::InProgress
+            } else if run.status == Status::Succeeded && run.review.is_none() {
+                TaskStatus::InReview
+            } else if total > 0 && done < total {
+                TaskStatus::InProgress
+            } else if run.accepted() && total == 0 && task.criteria.is_empty() {
+                TaskStatus::Done
+            } else if run.accepted() || total > 0 && run.is_planned() {
+                TaskStatus::InReview
+            } else {
+                TaskStatus::Todo
+            };
+            for parent in task
+                .parent_id
+                .iter()
+                .chain(after.get(&id).into_iter().flatten())
+            {
+                let left = counts.get_mut(parent).ok_or(Error::Missing)?;
+                *left -= 1;
+                if *left == 0 {
+                    queue.push(*parent);
+                }
+            }
+            let t = self.nodes.get_mut(&id).ok_or(Error::Missing)?;
+            t.status = status;
+            t.progress = Progress { total, done };
+        }
+        if visited != self.nodes.len() {
+            return Err(Error::Conflict("task tree or dependency cycle"));
+        }
+        Ok(())
+    }
+
+    pub fn ancestors(&self, t: &Task) -> Result<Vec<&Task>> {
+        let mut path = vec![];
+        let mut next = t.parent_id;
+        while let Some(id) = next {
+            let node = self.get(id)?;
+            path.push(node);
+            next = node.parent_id;
+        }
+        path.reverse();
+        Ok(path)
+    }
+
+    pub fn require_path(&self, t: &Task) -> Result<()> {
+        for p in self.ancestors(t)? {
+            p.active()?;
+        }
+        Ok(())
+    }
+
+    pub fn dispatchable(&self, t: &Task) -> Result<()> {
+        self.require_path(t)?;
+        if t.paused || t.completed || t.cancelled || !self.ready(t) {
+            return Err(Error::Conflict(
+                "task paused, completed or waiting for dependencies",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn command(&mut self, id: Uuid, command: Command) -> Result<()> {
+        self.get(id)?.check_version(command.version)?;
+        if matches!(command.action, Action::Move { .. } | Action::Edit { .. })
+            && self
+                .subtree(id)
+                .iter()
+                .any(|key| self.nodes[key].current.status.occupies_workspace())
+        {
+            return Err(Error::Conflict(
+                "resolve running attempts before moving or editing a subtree",
+            ));
+        }
+        if let Action::Move {
+            parent_id: Some(parent),
+            ..
+        } = &command.action
+        {
+            self.require_path(self.get(*parent)?)?;
+        }
+        let mut node = self.take(id)?;
+        node.apply(command, self)?;
+        self.nodes.insert(id, node);
+        self.refresh()?;
+        Ok(())
+    }
+
+    pub fn context(&self, task: &Task) -> Result<Value> {
+        let ancestors = self.ancestors(task)?;
+        let constraints: Vec<_> = ancestors
+            .iter()
+            .copied()
+            .chain(std::iter::once(task))
+            .flat_map(|t| &t.constraints)
+            .collect();
+        let completed: Vec<_> = self
+            .children_of(task.id)
+            .iter()
+            .map(|id| &self.nodes[id])
+            .filter(|child| child.status == TaskStatus::Done)
+            .map(Task::completed_summary)
+            .collect();
+        Ok(json!({
+            "task": task.overview(),
+            "ancestors": ancestors.iter().map(|p| p.overview()).collect::<Vec<_>>(),
+            "constraints": constraints,
+            "completed_children": completed,
+            "checkpoint": task.current.checkpoint.as_ref().or(task.current.context.as_ref())
+        }))
+    }
+}

@@ -34,18 +34,19 @@ impl ControlPlane {
 
     async fn tick(self: &Arc<Self>) -> Result<Duration> {
         let at = now();
-        for (id, run) in self.store.due(at).await? {
+        for (id, run) in self.store.due(at, false).await? {
             if self.shutdown.is_cancelled() {
                 break;
             }
             // Recheck under the store lock. The write that clears due_at also
-            // claims the workspace. A busy workspace or paused goal leaves
+            // claims the workspace. A busy workspace or paused ancestor leaves
             // the deadline untouched for a later pass.
             match self
                 .store
                 .change(id, run, |task| {
-                    if task.current.status != Status::Scheduled
-                        || task.input.scheduled_at.is_none_or(|due| due > now())
+                    if task.current.status != Status::Queued
+                        && (task.current.status != Status::Scheduled
+                            || task.current.scheduled_at.is_none_or(|due| due > now()))
                     {
                         return Err(Error::Conflict("no longer due"));
                     }

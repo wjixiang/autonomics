@@ -18,7 +18,7 @@ enum InboxKind {
 pub(crate) struct InboxItem {
     task_id: Uuid,
     run_id: Uuid,
-    goal_id: Option<Uuid>,
+    parent_id: Option<Uuid>,
     workspace_id: String,
     objective: String,
     version: u64,
@@ -56,19 +56,31 @@ impl Task {
         }
     }
 
+    pub(super) fn inbox_id(&self) -> Uuid {
+        if self.current.is_planned() {
+            self.id
+        } else {
+            self.current.id
+        }
+    }
+
     fn inbox_item(&self, kind: InboxKind, request: Option<acp::PendingPermission>) -> InboxItem {
         let key = inbox_key(&kind, request.as_ref());
         InboxItem {
             task_id: self.id,
-            run_id: self.current.id,
-            goal_id: self.input.goal_id,
+            run_id: self.inbox_id(),
+            parent_id: self.parent_id,
             workspace_id: self.input.workspace_id.clone(),
-            objective: self.input.objective.clone(),
+            objective: self.title.clone(),
             version: self.version,
             kind,
             updated_at: request.as_ref().map_or(self.updated_at, |r| r.created_at),
-            scheduled_at: self.input.scheduled_at,
-            read: self.current.read_items.contains(&key),
+            scheduled_at: self.current.scheduled_at,
+            read: if self.current.is_planned() {
+                self.review_read
+            } else {
+                self.current.read_items.contains(&key)
+            },
             request,
         }
     }
@@ -83,13 +95,12 @@ fn inbox_key(kind: &InboxKind, request: Option<&acp::PendingPermission>) -> Stri
 
 impl ControlPlane {
     async fn items(&self, task: &Task) -> Vec<InboxItem> {
-        let kind = match task.status {
-            TaskStatus::NeedsReview => InboxKind::Review,
-            TaskStatus::NeedsConfirmation => InboxKind::MissedSchedule,
-            TaskStatus::NeedsReconciliation => InboxKind::Reconciliation,
-            TaskStatus::Failed => InboxKind::Failure,
-            TaskStatus::ChangesRequested => InboxKind::ChangesRequested,
-            TaskStatus::Executing => {
+        let kind = match task.current.status {
+            Status::NeedsConfirmation => InboxKind::MissedSchedule,
+            Status::Unknown => InboxKind::Reconciliation,
+            Status::Failed | Status::Abandoned => InboxKind::Failure,
+            Status::Succeeded if task.current.returned() => InboxKind::ChangesRequested,
+            Status::Dispatching | Status::Running => {
                 let Some(binding) = task.decision_binding() else {
                     return vec![];
                 };
@@ -108,10 +119,8 @@ impl ControlPlane {
                     })
                     .collect();
             }
-            TaskStatus::AwaitingClaim
-            | TaskStatus::Accepted
-            | TaskStatus::Cancelled
-            | TaskStatus::Scheduled => return vec![],
+            _ if task.status == TaskStatus::InReview => InboxKind::Review,
+            _ => return vec![],
         };
         vec![task.inbox_item(kind, None)]
     }

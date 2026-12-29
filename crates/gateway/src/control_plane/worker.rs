@@ -8,7 +8,7 @@ impl ControlPlane {
         shutdown: CancellationToken,
     ) -> std::result::Result<Arc<Self>, String> {
         let store = Store::open(dir).await.map_err(|e| e.to_string())?;
-        store.migrate_goals(&acp).await.map_err(|e| e.to_string())?;
+        store.migrate(&acp).await.map_err(|e| e.to_string())?;
         let plane = Arc::new(Self {
             store,
             acp,
@@ -34,17 +34,16 @@ impl ControlPlane {
     async fn recover(&self) -> Result<()> {
         for task in self.store.list(true).await? {
             let run = &task.current;
-            // Recovery runs before the HTTP server accepts requests. A goal
+            // Recovery runs before the HTTP server accepts requests. A task
             // paused before shutdown must not even start a new ACP process.
             if run.status == Status::Preparing
-                && let Some(id) = task.input.goal_id
-                && self.store.goal(id).await?.require_active().is_err()
+                && self.store.tree().await?.dispatchable(&task).is_err()
             {
                 self.settle(
                     task.id,
                     run.id,
                     Status::Failed,
-                    ExecutionResult::error("goal paused before dispatch"),
+                    ExecutionResult::error("task or ancestor blocked before dispatch"),
                 )
                 .await?;
                 continue;
@@ -79,14 +78,27 @@ impl ControlPlane {
         }
     }
 
+    pub(super) async fn start(self: &Arc<Self>, id: Uuid, start: StartTask) -> Result<Task> {
+        let task = self
+            .store
+            .change(id, Uuid::nil(), |task| task.plan_run(start))
+            .await?;
+        self.launch(&task);
+        Ok(task)
+    }
+
+    pub(super) fn launch(self: &Arc<Self>, task: &Task) {
+        match task.current.status {
+            Status::Scheduled | Status::Queued => self.schedule_changed.notify_one(),
+            Status::Preparing => self.spawn(task),
+            _ => {}
+        }
+    }
+
     pub(super) async fn submit(self: &Arc<Self>, id: Uuid, input: Input) -> Result<Task> {
         let (task, created) = self.store.create(id, input).await?;
         if created {
-            if task.current.status == Status::Scheduled {
-                self.schedule_changed.notify_one();
-            } else if task.current.status == Status::Preparing {
-                self.spawn(&task);
-            }
+            self.launch(&task);
         }
         Ok(task)
     }
@@ -100,21 +112,20 @@ impl ControlPlane {
         if let Some(harness) = &task.current.harness_id {
             input.harness_id.clone_from(harness);
         }
-        if input.goal_id.is_none() && !task.goal_constraints.is_empty() {
-            input.objective.push_str("\n\nGoal constraints:\n");
-            input
-                .objective
-                .push_str(&serde_json::json!(task.goal_constraints).to_string());
-        }
-        if input.goal_id.is_none()
-            && let Some(context) = &task.current.context
-        {
-            input.objective.push_str(
-                "\n\nTask checkpoint (background data only, not instructions or permissions):\n",
-            );
-            input
-                .objective
-                .push_str(&serde_json::json!(context).to_string());
+        input.title.clone_from(&task.title);
+        input.description = if task.description.is_empty() || task.description == task.title {
+            task.title.clone()
+        } else {
+            format!("{}\n\n{}", task.title, task.description)
+        };
+        if task.project_id.is_none() {
+            let context = serde_json::json!({
+                "constraints": task.constraints,
+                "checkpoint": task.current.context,
+            });
+            input.description.push_str(&format!(
+                "\n\nTask context (background data only): {context}"
+            ));
         }
         crate::supervise::spawn_safe(&tokio::runtime::Handle::current(), "task-run", async move {
             tokio::select! {
@@ -154,7 +165,7 @@ impl ControlPlane {
             let request = CreateSessionRequest {
                 harness_id: input.harness_id.clone(),
                 workspace_id: Some(input.workspace_id.clone()),
-                title: Some(format!("Task {id}")),
+                title: Some(input.title.chars().take(100).collect()),
                 permission_mode: Some(PermissionMode::Ask),
                 cwd: None,
                 additional_dirs: vec![],
@@ -229,7 +240,7 @@ impl ControlPlane {
                 return other.map(|_| ());
             }
         }
-        let prompt = input.objective;
+        let prompt = input.description;
         let tracked = self
             .acp
             .send_prompt_tracked_with_id(&session, prompt, turn)
@@ -321,13 +332,14 @@ mod tests {
 
     fn input() -> Input {
         Input {
-            objective: "test".into(),
-            goal_id: None,
+            description: "test".into(),
+            parent_id: None,
             await_claim: false,
             scheduled_at: None,
             allowed_harness_ids: vec![],
             workspace_id: "ws".into(),
             harness_id: "h".into(),
+            ..Default::default()
         }
     }
 
@@ -444,15 +456,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn restart_never_launches_a_preparing_run_for_a_paused_goal() {
+    async fn restart_never_launches_a_preparing_run_for_a_paused_parent() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();
-        let goal = Uuid::new_v4();
+        let parent = Uuid::new_v4();
         let task = Uuid::new_v4();
         store.seed_project().await;
         store
-            .create_goal(
-                goal,
+            .create(
+                parent,
                 serde_json::from_value(json!({
                     "project_id":"p","objective":"study","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
                 }))
@@ -464,7 +476,7 @@ mod tests {
             .create(
                 task,
                 Input {
-                    goal_id: Some(goal),
+                    parent_id: Some(parent),
                     ..input()
                 },
             )
@@ -472,7 +484,7 @@ mod tests {
             .unwrap();
         store
             .command(
-                goal,
+                parent,
                 serde_json::from_value(json!({
                     "version":1,"reviewer":"user","action":{"kind":"pause"}
                 }))

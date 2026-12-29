@@ -4,7 +4,7 @@ export type Project = {
   id: string;
   name: string;
   archived?: boolean;
-  /** Preserve legacy links during catalog sync. Ownership lives on the goal. */
+  /** Preserve legacy links during catalog sync. Ownership lives on the task. */
   goalIds?: string[];
   taskIds?: string[];
   workspaceId?: string;

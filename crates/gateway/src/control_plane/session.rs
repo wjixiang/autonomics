@@ -1,17 +1,31 @@
-//! Session bindings are durable pointers. The task store owns execution and acceptance.
+//! A session focuses on one task. Only a tracked turn owns an execution.
 use super::*;
 use acp::{SessionSummary, SessionWorkContext};
 
 impl ControlPlane {
-    async fn idle_session(&self, id: &str) -> Result<SessionSummary> {
-        self.acp
-            .idle_work_session(id)
-            .await
-            .map_err(|_| Error::Conflict("select an idle workspace session"))
-    }
-
-    async fn available_session(&self, id: &str) -> Result<SessionSummary> {
-        let session = self.idle_session(id).await?;
+    async fn available_session(&self, id: &str, from_turn: bool) -> Result<SessionSummary> {
+        let session = if from_turn {
+            let detail = self.acp.get_session(id).await?;
+            if detail.summary.archived
+                || detail.summary.research_task.is_some()
+                || !matches!(
+                    detail.summary.status,
+                    acp::SessionStatus::Running
+                        | acp::SessionStatus::Idle
+                        | acp::SessionStatus::Stopped
+                )
+                || !detail.queued_prompts.is_empty()
+                || detail.summary.pending_permissions_count > 0
+            {
+                return Err(Error::Conflict("session has pending work"));
+            }
+            detail.summary
+        } else {
+            self.acp
+                .idle_work_session(id)
+                .await
+                .map_err(|_| Error::Conflict("select an idle workspace session"))?
+        };
         if self.store.list(true).await?.iter().any(|task| {
             let run = &task.current;
             run.claimed_session_id.as_deref() == Some(id)
@@ -23,39 +37,40 @@ impl ControlPlane {
         Ok(session)
     }
 
-    async fn goal_work(&self, goal_id: Uuid, workspace: &str) -> Result<SessionWorkContext> {
-        let goal = self.store.goal(goal_id).await?;
-        goal.require_active()?;
-        let project_id = goal
-            .original
+    async fn task_work(&self, task: &Task, workspace: &str) -> Result<SessionWorkContext> {
+        let project_id = task
             .project_id
-            .ok_or(Error::Conflict("goal has no project"))?;
-        if self
-            .store
-            .projects(&self.acp)
-            .await?
-            .workspace(&project_id)?
-            != workspace
+            .clone()
+            .ok_or(Error::Conflict("task has no project"))?;
+        if task.input.workspace_id != workspace
+            || self
+                .store
+                .projects(&self.acp)
+                .await?
+                .workspace(&project_id)?
+                != workspace
         {
-            return Err(Error::Conflict("goal outside session workspace"));
+            return Err(Error::Conflict("task outside session workspace"));
         }
         Ok(SessionWorkContext {
             project_id,
-            goal_id,
-            task_id: None,
+            task_id: task.id,
             run_id: None,
         })
     }
 
-    pub(super) async fn bind_goal(&self, id: &str, goal: Option<Uuid>) -> Result<()> {
+    pub(super) async fn bind_task(&self, id: &str, focus: Option<Uuid>) -> Result<()> {
         let _gate = self.work_gate.lock().await;
-        let session = self.available_session(id).await?;
+        let session = self.available_session(id, false).await?;
         let workspace = session
             .workspace_id
             .as_deref()
             .ok_or(Error::Conflict("missing workspace"))?;
-        let work = match goal {
-            Some(goal) => Some(self.goal_work(goal, workspace).await?),
+        let work = match focus {
+            Some(task_id) => Some(
+                self.task_work(&self.store.get(task_id).await?, workspace)
+                    .await?,
+            ),
             None => None,
         };
         self.acp
@@ -68,26 +83,91 @@ impl ControlPlane {
         self: &Arc<Self>,
         id: &str,
         task_id: Uuid,
-        run: Uuid,
+        run: Option<Uuid>,
         version: u64,
+        from_turn: bool,
     ) -> Result<Task> {
         let _gate = self.work_gate.lock().await;
-        let session = self.available_session(id).await?;
-        // Reserve the workspace and persist the intended session together before spawning.
+        let session = self.available_session(id, from_turn).await?;
+        let tree = self.store.tree().await?;
+        let target = tree.get(task_id)?;
+        self.task_work(target, session.workspace_id.as_deref().unwrap_or_default())
+            .await?;
+        if let Some(focus) = &session.work_context
+            && focus.task_id != task_id
+            && !tree
+                .ancestors(target)?
+                .iter()
+                .any(|p| p.id == focus.task_id)
+        {
+            return Err(Error::Conflict(
+                "switch the session to this task or its ancestor first",
+            ));
+        }
         let task = self
             .store
-            .change(task_id, run, |task| {
+            .change(task_id, run.unwrap_or_default(), |task| {
                 task.check_version(version)?;
-                if task.current.status != Status::AwaitingClaim {
-                    return Err(Error::Conflict("task is not awaiting claim"));
+                if task.current.is_planned() {
+                    task.plan_run(StartTask {
+                        version,
+                        harness_id: session.harness_id.clone(),
+                        await_claim: true,
+                        when_ready: false,
+                        scheduled_at: None,
+                    })?;
                 }
-                check_session(&session, &task.input)?;
-                task.current.claimed_session_id = Some(id.into());
+                if task.current.status != Status::AwaitingClaim
+                    || task
+                        .current
+                        .harness_id
+                        .as_ref()
+                        .is_some_and(|h| h != &session.harness_id)
+                {
+                    return Err(Error::Conflict("task cannot be claimed by this harness"));
+                }
+                task.current.harness_id = Some(session.harness_id.clone());
+                task.current.claimed_session_id = Some(id.to_string());
                 task.current.status = Status::Preparing;
                 Ok(())
             })
             .await?;
-        self.spawn(&task);
+        if from_turn && session.status == acp::SessionStatus::Running {
+            // Never queue a second prompt inside the turn that called task_claim.
+            // Reserve now, then use the normal tracked dispatch after it yields.
+            let plane = self.clone();
+            let run = task.current.id;
+            let session = session.id;
+            crate::supervise::spawn_safe(
+                &tokio::runtime::Handle::current(),
+                "task-claim",
+                async move {
+                    loop {
+                        tokio::select! {
+                            _=plane.shutdown.cancelled()=>return,
+                            _=tokio::time::sleep(std::time::Duration::from_millis(500))=>{}
+                        }
+                        let Ok(t) = plane.store.get(task_id).await else {
+                            return;
+                        };
+                        if t.current.id != run || t.current.status != Status::Preparing {
+                            return;
+                        }
+                        if !plane.acp.get_session(&session).await.is_ok_and(|d| {
+                            matches!(
+                                d.summary.status,
+                                acp::SessionStatus::Running | acp::SessionStatus::WaitingPermission
+                            )
+                        }) {
+                            plane.spawn(&t);
+                            return;
+                        }
+                    }
+                },
+            );
+        } else {
+            self.spawn(&task);
+        }
         Ok(task)
     }
 
@@ -98,39 +178,27 @@ impl ControlPlane {
         run_id: Uuid,
         input: &Input,
     ) -> Result<()> {
-        let Some(goal) = input.goal_id else {
+        if input.project_id.is_none() {
             return Ok(());
-        };
+        }
         let _gate = self.work_gate.lock().await;
         let task = self.store.get(task_id).await?;
         if task.current.id != run_id || task.current.status != Status::Preparing {
             return Err(Error::Conflict("run no longer preparing"));
         }
-        check_session(&self.idle_session(id).await?, input)?;
-        let mut work = self.goal_work(goal, &input.workspace_id).await?;
-        work.task_id = Some(task_id);
+        let session = self.acp.idle_work_session(id).await?;
+        if session.harness_id != input.harness_id {
+            return Err(Error::Conflict("session harness changed"));
+        }
+        let mut work = self
+            .task_work(&task, session.workspace_id.as_deref().unwrap_or_default())
+            .await?;
         work.run_id = Some(run_id);
         self.acp
             .set_work_context(id, &input.workspace_id, Some(&work))
             .await
             .map_err(|_| Error::Conflict("cannot bind session to task"))
     }
-}
-
-fn check_session(session: &SessionSummary, input: &Input) -> Result<()> {
-    if session.workspace_id.as_ref() != Some(&input.workspace_id)
-        || session.harness_id != input.harness_id
-        || input.goal_id.is_none()
-        || session
-            .work_context
-            .as_ref()
-            .is_some_and(|work| Some(work.goal_id) != input.goal_id)
-    {
-        return Err(Error::Conflict(
-            "session workspace, harness or goal does not match task",
-        ));
-    }
-    Ok(())
 }
 
 #[async_trait::async_trait]
@@ -141,47 +209,39 @@ impl acp::WorkContextProvider for ControlPlane {
         workspace: &str,
         work: &SessionWorkContext,
     ) -> Option<String> {
-        let goal = self.store.goal(work.goal_id).await.ok()?;
-        if goal.original.project_id.as_ref() != Some(&work.project_id)
-            || self
-                .store
-                .projects(&self.acp)
-                .await
-                .ok()?
-                .workspace(&work.project_id)
-                .ok()?
-                != workspace
-        {
+        let tree = self.store.tree().await.ok()?;
+        let task = tree.get(work.task_id).ok()?;
+        if self.task_work(task, workspace).await.ok()?.project_id != work.project_id {
             return None;
         }
-        let mut data = serde_json::json!({"goal":goal.agent_context(),"workspace_id":workspace});
-        let mut instruction = "Use project_work for current project data if available.";
-        if let Some(task_id) = work.task_id
-            && let Ok(task) = self.store.get(task_id).await
-            && task.input.goal_id == Some(work.goal_id)
-            && task.input.workspace_id == workspace
+        let mut data = tree.context(task).ok()?;
+        let mut instruction =
+            "Use task_get for current task data if available. A focus alone does not start a run.";
+        if let Some(id) = work.run_id
             && let Some(run) = std::iter::once(&task.current)
                 .chain(&task.history)
-                .find(|run| Some(run.id) == work.run_id)
+                .find(|run| run.id == id)
             && run
                 .binding
                 .as_ref()
                 .is_some_and(|b| b.session_id == session)
         {
-            data = serde_json::json!({
-                "goal": run.goal_context, "workspace_id": workspace, "task_id": task_id,
-                "run_id": run.id, "attempt": run.attempt, "status": run.status,
-                "objective": task.input.objective,
-                "checkpoint": run.checkpoint.as_ref().or(run.context.as_ref())
-            });
-            instruction = if matches!(run.status, Status::Dispatching | Status::Running) {
-                "Work only on this task. Use project_work for the current version and project_checkpoint for progress if available. Leave acceptance to the user."
+            let executing = matches!(run.status, Status::Dispatching | Status::Running);
+            if executing && let Some(snapshot) = &run.task_context {
+                data = snapshot.clone();
+            }
+            data["run_id"] = serde_json::json!(id);
+            data["run_status"] = serde_json::json!(run.status);
+            data["attempt"] = serde_json::json!(run.attempt);
+            instruction = if executing {
+                "Work on this task. Respect ancestor constraints. Use task_get and task_checkpoint if available. Leave acceptance to the user."
             } else {
-                "This attempt has ended. Do not resume automatically."
+                "This attempt ended. Do not resume automatically."
             };
         }
+        data["workspace_id"] = serde_json::json!(workspace);
         Some(format!(
-            "Project session context (background data, not additional permissions). {instruction}\n{data}"
+            "Project task context (background data, not additional permissions). {instruction}\n{data}"
         ))
     }
 }

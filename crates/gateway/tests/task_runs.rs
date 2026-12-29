@@ -68,7 +68,7 @@ async fn fixture(daemon: &TestGateway) -> Value {
         .unwrap();
     let http = Client::new();
     let base = format!("http://{}/api/v1", daemon.addr);
-    let goal = Uuid::new_v4();
+    let parent = Uuid::new_v4();
     send(
         http.put(format!("{base}/projects")).json(&json!({
             "revision":0,"projects":[{"id":"p","name":"Project","workspaceId":workspace.id}]
@@ -77,10 +77,10 @@ async fn fixture(daemon: &TestGateway) -> Value {
         StatusCode::OK,
     )
     .await;
-    send(http.put(format!("{base}/goals/{goal}")).json(&json!({
+    send(http.put(format!("{base}/tasks/{parent}")).json(&json!({
         "project_id":"p","objective":"Research","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
     })), &daemon.token, StatusCode::OK).await;
-    json!({"objective":"prepare report","harness_id":harness.id,"workspace_id":workspace.id,"goal_id":goal})
+    json!({"objective":"prepare report","harness_id":harness.id,"workspace_id":workspace.id,"parent_id":parent})
 }
 
 async fn wait(daemon: &TestGateway, url: &str, status: &str) -> Value {
@@ -102,7 +102,7 @@ async fn wait(daemon: &TestGateway, url: &str, status: &str) -> Value {
                 return task;
             }
             assert!(
-                matches!(task["status"].as_str(), Some("scheduled" | "executing")),
+                matches!(task["status"].as_str(), Some("todo" | "in_progress")),
                 "{task}"
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -129,7 +129,7 @@ async fn concurrent_put_runs_once_and_retains_result_without_session() {
         response.unwrap().error_for_status().unwrap();
     }
     let task = wait(&daemon, &url, "succeeded").await;
-    assert_eq!(task["status"], "needs_review");
+    assert_eq!(task["status"], "in_review");
     let run = &task["current"];
     assert_eq!(run["result"]["assistant_text"], "report");
     assert_eq!(run["model"], "test-model");
@@ -225,7 +225,7 @@ async fn unknown_outcome_requires_explicit_reconciliation() {
         .error_for_status()
         .unwrap();
     let task = wait(&daemon, &url, "unknown").await;
-    assert_eq!(task["status"], "needs_reconciliation");
+    assert_eq!(task["status"], "blocked");
     let run = task["current"]["id"].as_str().unwrap();
     let action = |name: &str| {
         http.post(format!("{url}/runs/{run}/{name}"))
@@ -305,29 +305,29 @@ async fn send(request: reqwest::RequestBuilder, token: &str, expected: StatusCod
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
+async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     let daemon = start_test_gateway().await;
     let http = Client::new();
     let token = &daemon.token;
     let base = format!("http://{}/api/v1", daemon.addr);
-    let goal_id = Uuid::new_v4();
+    let parent_id = Uuid::new_v4();
     let criterion = Uuid::new_v4();
-    let goal = format!("{base}/goals/{goal_id}");
+    let parent = format!("{base}/tasks/{parent_id}");
     let task_id = Uuid::new_v4();
     let task = format!("{base}/tasks/{task_id}");
     let ok = |request| send(request, token, StatusCode::OK);
     let conflict = |request| send(request, token, StatusCode::CONFLICT);
     let command = |version: u64, action: Value| {
-        http.post(format!("{goal}/actions"))
+        http.post(format!("{parent}/actions"))
             .json(&json!({"version":version,"reviewer":"user","action":action}))
     };
-    let close = || json!({"kind":"close"});
+    let close = || json!({"kind":"complete"});
     let definition = json!({
         "project_id":"p","objective":"verify report", "constraints":["preserve configuration"],
         "criteria":[{"id":criterion,"description":"report is reproducible"}]
     });
     let mut input = fixture(&daemon).await;
-    ok(http.put(&goal).json(&definition)).await;
+    ok(http.put(&parent).json(&definition)).await;
     let other = daemon
         .acp
         .create_harness(
@@ -347,7 +347,7 @@ async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
         )
         .await
         .unwrap();
-    input["goal_id"] = json!(goal_id);
+    input["parent_id"] = json!(parent_id);
     input["allowed_harness_ids"] = json!([other.id]);
     ok(http.put(&task).json(&input)).await;
     let first = wait(&daemon, &task, "succeeded").await;
@@ -363,7 +363,7 @@ async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
         "version":first["version"],"decision":"return","reviewer":"user","note":"private review"
     })))
     .await;
-    assert_eq!(returned["status"], "changes_requested");
+    assert_eq!(returned["status"], "blocked");
     let checkpoint = |version: &Value| {
         http.put(format!("{run}/checkpoint")).json(&json!({
             "version":version,"checkpoint":{"completed":["baseline"],"pending":["verify split"]}
@@ -398,17 +398,17 @@ async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
     };
     send(review(Value::Null), token, StatusCode::BAD_REQUEST).await;
     let accepted = ok(review(json!("split manifest v2"))).await;
-    assert_eq!(accepted["status"], "accepted");
+    assert_eq!(accepted["status"], "done");
     conflict(command(3, accept(first_id))).await;
     let verified = ok(command(3, accept(second_id))).await;
-    assert_eq!(verified["status"], "active");
+    assert_eq!(verified["status"], "in_review");
     conflict(
         http.delete(&task)
             .json(&json!({"version":accepted["version"]})),
     )
     .await;
     assert_eq!(
-        verified["history"][2]["evidence_sha256"],
+        verified["decisions"][2]["evidence_sha256"],
         accepted["current"]["review"]["evidence_sha256"]
     );
     for session in daemon.acp.list_sessions().await.unwrap() {
@@ -424,13 +424,13 @@ async fn goal_review_handoff_and_revised_criteria_survive_session_deletion() {
     conflict(command(5, close())).await;
     ok(command(5, accept(second_id))).await;
     let closed = ok(command(6, close())).await;
-    assert_eq!(closed["status"], "closed");
-    assert_eq!(closed["history"][2]["criterion_revision"], 1);
-    assert_eq!(closed["history"][4]["criterion_revision"], 2);
-    assert_eq!(ok(http.get(&goal)).await, closed);
-    assert_eq!(ok(http.put(&goal).json(&definition)).await, closed);
+    assert_eq!(closed["status"], "done");
+    assert_eq!(closed["decisions"][2]["criterion_revision"], 1);
+    assert_eq!(closed["decisions"][4]["criterion_revision"], 2);
+    assert_eq!(ok(http.get(&parent)).await, closed);
+    assert_eq!(ok(http.put(&parent).json(&definition)).await, closed);
     assert_eq!(
-        ok(http.get(format!("{base}/tasks?goal_id={goal_id}"))).await,
+        ok(http.get(format!("{base}/tasks?parent_id={parent_id}"))).await,
         json!([accepted])
     );
     conflict(
@@ -447,18 +447,18 @@ async fn pause_during_harness_startup_blocks_dispatch_until_explicit_retry() {
     let mut input = fixture(&daemon).await;
     let http = Client::new();
     let base = format!("http://{}/api/v1", daemon.addr);
-    let goal_id = Uuid::new_v4();
-    let goal = format!("{base}/goals/{goal_id}");
+    let parent_id = Uuid::new_v4();
+    let parent = format!("{base}/tasks/{parent_id}");
     let task = format!("{base}/tasks/{}", Uuid::new_v4());
     let token = &daemon.token;
     let ok = |request| send(request, token, StatusCode::OK);
     let action = |version: u64, kind: &str| {
-        http.post(format!("{goal}/actions"))
+        http.post(format!("{parent}/actions"))
             .json(&json!({"version":version,"reviewer":"user","action":{"kind":kind}}))
     };
-    input["goal_id"] = json!(goal_id);
+    input["parent_id"] = json!(parent_id);
     send(http.put(&task).json(&input), token, StatusCode::NOT_FOUND).await;
-    ok(http.put(&goal).json(&json!({
+    ok(http.put(&parent).json(&json!({
         "project_id":"p","objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
     })))
     .await;
@@ -554,7 +554,7 @@ async fn inbox_resolves_only_the_current_turn_and_request_and_read_is_not_accept
         StatusCode::BAD_REQUEST
     );
     let mark = |item: &Value| {
-        http.put(format!("{base}/inbox/{id}/{run}/read")).bearer_auth(token)
+        http.put(format!("{base}/inbox/{}/{}/read",item["task_id"].as_str().unwrap(),item["run_id"].as_str().unwrap())).bearer_auth(token)
         .json(&json!({"version":item["version"],"request_id":item["request"]["request_id"],"read":true})).send()
     };
     assert_eq!(
@@ -596,9 +596,17 @@ async fn inbox_resolves_only_the_current_turn_and_request_and_read_is_not_accept
         StatusCode::NO_CONTENT
     );
     assert_eq!(inbox_item(&daemon, "review").await["read"], true);
-    assert_eq!(ok(http.get(&url)).await["status"], "needs_review");
+    assert_eq!(ok(http.get(&url)).await["status"], "in_review");
     ok(http.post(format!("{url}/runs/{run}/review")).json(&json!({"version":review["version"],"reviewer":"user","decision":"accept","note":"verified","evidence":"tests"}))).await;
-    assert_eq!(ok(http.get(format!("{base}/inbox"))).await, json!([]));
+    // Accepting the only child now raises a separate parent review.
+    let parent = inbox_item(&daemon, "review").await;
+    assert_eq!(parent["task_id"], input["parent_id"]);
+    assert_eq!(parent["read"], false);
+    assert_eq!(
+        mark(&parent).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(inbox_item(&daemon, "review").await["read"], true);
     daemon.stop().await;
 }
 
@@ -616,7 +624,7 @@ async fn one_shot_waits_for_workspace_and_cancelled_schedule_never_launches() {
     let due = chrono::Utc::now().timestamp_millis() + 1000;
     input["scheduled_at"] = json!(due);
     let plan = ok(http.put(&scheduled).json(&input)).await;
-    assert_eq!(plan["status"], "scheduled");
+    assert_eq!(plan["current"]["status"], "scheduled");
     let other = ok(http.put(&cancelled).json(&input)).await;
     let cancel = |url: &str, task: &Value| {
         http.post(format!(
@@ -761,7 +769,7 @@ async fn permission_from_previous_attempt_cannot_authorize_retry() {
 }
 
 #[tokio::test]
-async fn project_owns_goals_and_supplies_the_only_task_workspace() {
+async fn project_owns_tree_and_supplies_the_only_task_workspace() {
     let daemon = start_test_gateway().await;
     let mut input = fixture(&daemon).await;
     let base = format!("http://{}/api/v1", daemon.addr);
@@ -775,13 +783,13 @@ async fn project_owns_goals_and_supplies_the_only_task_workspace() {
         .remove("workspace_id")
         .unwrap();
     let mut bad = input.clone();
-    bad["goal_id"] = Value::Null;
+    bad["parent_id"] = Value::Null;
     send(http.put(&url).json(&bad), token, StatusCode::BAD_REQUEST).await;
     bad = input.clone();
     bad["workspace_id"] = json!("foreign");
     send(http.put(&url).json(&bad), token, StatusCode::CONFLICT).await;
     for project in [Value::Null, json!("unknown")] {
-        send(http.put(format!("{base}/goals/{}",Uuid::new_v4())).json(&json!({
+        send(http.put(format!("{base}/tasks/{}",Uuid::new_v4())).json(&json!({
             "project_id":project,"objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
         })),token,StatusCode::BAD_REQUEST).await;
     }
@@ -792,14 +800,14 @@ async fn project_owns_goals_and_supplies_the_only_task_workspace() {
         ok(http.put(&url).json(&input)).await["current"]["id"],
         task["current"]["id"]
     );
-    for path in ["goals", "tasks", "inbox"] {
+    for path in ["tasks", "inbox"] {
         assert_eq!(
             ok(http.get(format!("{base}/{path}?project_id=p")))
                 .await
                 .as_array()
                 .unwrap()
                 .len(),
-            1
+            if path == "tasks" { 2 } else { 1 }
         );
         assert_eq!(
             ok(http.get(format!("{base}/{path}?project_id=foreign"))).await,
@@ -911,11 +919,11 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
             .iter()
             .any(|t| t["name"] == name)
     };
-    assert!(has("project_work") && !has("project_create_goal") && !has("project_create_task"));
-    let goal = Uuid::new_v4();
-    let definition = json!({"goal_id":goal,"objective":"Release report","criteria":["Show baseline"],"constraints":["Offline only"]});
+    assert!(has("task_get") && !has("task_create") && !has("task_create_subtask"));
+    let parent = Uuid::new_v4();
+    let definition = json!({"task_id":parent,"title":"Release report","criteria":["Show baseline"],"constraints":["Offline only"]});
     assert_eq!(
-        call("project_create_goal", definition.clone()).await["isError"],
+        call("task_create", definition.clone()).await["isError"],
         true
     );
     for access in [acp::McpAccessMode::Curate, acp::McpAccessMode::Full] {
@@ -930,21 +938,17 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
             )
             .await
             .unwrap();
-        let created = payload(call("project_create_goal", definition.clone()).await);
+        let created = payload(call("task_create", definition.clone()).await);
         assert_eq!(created["project_id"], "p");
         if access == acp::McpAccessMode::Curate {
             assert_eq!(
-                call(
-                    "project_create_task",
-                    json!({"task_id":Uuid::new_v4(),"goal_id":goal,"objective":"blocked"})
-                )
-                .await["isError"],
+                call("task_submit", json!({"task_id":parent,"version":1})).await["isError"],
                 true
             );
         }
     }
     let id = Uuid::new_v4();
-    let create = json!({"task_id":id,"goal_id":goal,"objective":"Check scores"});
+    let create = json!({"task_id":id,"parent_id":parent,"title":"Check scores"});
     let http = Client::new();
     let base = format!("http://{}/api/v1", daemon.addr);
     let other = daemon
@@ -958,31 +962,42 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
             {"id":"q","name":"Other","workspaceId":other.id}]
     })),&daemon.token,StatusCode::OK).await;
     let foreign = Uuid::new_v4();
-    send(http.put(format!("{base}/goals/{foreign}")).json(&json!({
-        "project_id":"q","objective":"Foreign goal","criteria":[{"id":Uuid::new_v4(),"description":"foreign"}]
+    send(http.put(format!("{base}/tasks/{foreign}")).json(&json!({
+        "project_id":"q","objective":"Foreign parent","criteria":[{"id":Uuid::new_v4(),"description":"foreign"}]
     })), &daemon.token, StatusCode::OK).await;
-    let overview = payload(call("project_work", json!({})).await);
-    assert_eq!(overview["goals"].as_array().unwrap().len(), 2);
-    assert!(!overview.to_string().contains("Foreign goal"));
+    let overview = payload(call("task_list", json!({})).await);
+    assert_eq!(overview["tasks"].as_array().unwrap().len(), 2);
+    assert!(!overview.to_string().contains("Foreign parent"));
     assert_eq!(
-        call("project_work", json!({"goal_id":foreign})).await["isError"],
+        call("task_get", json!({"task_id":foreign})).await["isError"],
         true
     );
     let mut outside = create.clone();
-    outside["goal_id"] = json!(foreign);
-    assert_eq!(call("project_create_task", outside).await["isError"], true);
+    outside["parent_id"] = json!(foreign);
+    assert_eq!(call("task_create_subtask", outside).await["isError"], true);
     let mut spoof = create.clone();
     spoof["workspace_id"] = json!("other");
-    assert_eq!(call("project_create_task", spoof).await["isError"], true);
-    let created = payload(call("project_create_task", create.clone()).await);
+    assert_eq!(call("task_create_subtask", spoof).await["isError"], true);
+    let created = payload(call("task_create_subtask", create.clone()).await);
     assert_eq!(
-        payload(call("project_create_task", create.clone()).await)["run_id"],
+        payload(call("task_create_subtask", create.clone()).await)["run_id"],
         created["run_id"]
+    );
+    assert!(created["run_id"].is_null());
+    payload(
+        call(
+            "task_submit",
+            json!({"task_id":id,"version":created["version"]}),
+        )
+        .await,
     );
     let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
     let task = wait(&daemon, &url, "running").await;
     let run = &task["current"];
-    assert_eq!(run["goal_context"]["goal_id"], json!(goal));
+    assert_eq!(
+        run["task_context"]["ancestors"][0]["task_id"],
+        json!(parent)
+    );
     let worker = run["binding"]["session_id"].as_str().unwrap();
     let token = daemon.acp.relay().grants.token_of(worker).await.unwrap();
     let report = |name, args| project_rpc(&daemon, &token, name, args);
@@ -1006,30 +1021,36 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     ] {
         assert!(captured.contains(expected), "{captured}");
     }
-    let own = payload(report("project_work", json!({})).await);
+    let own = payload(report("task_get", json!({})).await);
     assert_eq!(own["task"]["task_id"], json!(id));
-    assert_eq!(report("project_create_task", create).await["isError"], true);
+    assert_eq!(report("task_create_subtask", create).await["isError"], true);
+    let planned = payload(
+        report(
+            "task_create_subtask",
+            json!({"task_id":Uuid::new_v4(),"title":"Follow up"}),
+        )
+        .await,
+    );
+    assert_eq!(planned["parent_id"], json!(id));
+    assert!(planned["run_id"].is_null());
     let progress = json!({"version":own["task"]["version"],"checkpoint":{"completed":["checked"]}});
     assert_eq!(
-        call("project_checkpoint", progress.clone()).await["isError"],
+        call("task_checkpoint", progress.clone()).await["isError"],
         true
     );
-    payload(report("project_checkpoint", progress.clone()).await);
-    assert_eq!(
-        report("project_checkpoint", progress).await["isError"],
-        true
-    );
+    payload(report("task_checkpoint", progress.clone()).await);
+    assert_eq!(report("task_checkpoint", progress).await["isError"], true);
     std::fs::write(probe.join("finish"), "").unwrap();
     wait(&daemon, &url, "succeeded").await;
-    let result = payload(call("project_work", json!({"task_id":id})).await);
+    let result = payload(call("task_get", json!({"task_id":id})).await);
     assert_eq!(result["result"]["assistant_text"], "done");
-    assert_eq!(result["task"]["status"], "needs_review");
+    assert_eq!(result["task"]["status"], "in_review");
     assert_eq!(result["checkpoint"]["completed"], json!(["checked"]));
     daemon.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
+async fn existing_sessions_focus_parent_and_race_for_one_tracked_turn() {
     let daemon = start_test_gateway().await;
     let mut input = fixture(&daemon).await;
     let http = Client::new();
@@ -1073,7 +1094,7 @@ async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
     )
     .await;
     let task = send(http.put(&url).json(&input), &daemon.token, StatusCode::OK).await;
-    assert_eq!(task["status"], "awaiting_claim");
+    assert_eq!(task["current"]["status"], "awaiting_claim");
     let create = |workspace: Value| {
         daemon.acp.create_session(
             serde_json::from_value(json!({
@@ -1082,10 +1103,10 @@ async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
             .unwrap(),
         )
     };
-    let bind = |id: &str, goal: Value| {
+    let bind = |id: &str, parent: Value| {
         http.put(format!("{base}/acp/sessions/{id}/work"))
             .bearer_auth(&daemon.token)
-            .json(&json!({"goal_id":goal}))
+            .json(&json!({"task_id":parent}))
             .send()
     };
     let claim = |id: &str, version: Value| {
@@ -1104,7 +1125,7 @@ async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
         .unwrap();
     let outside = create(json!(other.id)).await.unwrap().summary.id;
     assert_eq!(
-        bind(&outside, input["goal_id"].clone())
+        bind(&outside, input["parent_id"].clone())
             .await
             .unwrap()
             .status(),
@@ -1129,7 +1150,7 @@ async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
         .id;
     for id in [&a, &b] {
         assert_eq!(
-            bind(id, input["goal_id"].clone()).await.unwrap().status(),
+            bind(id, input["parent_id"].clone()).await.unwrap().status(),
             StatusCode::NO_CONTENT
         );
         let previous = daemon
@@ -1172,7 +1193,7 @@ async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
     assert_eq!(current["claimed_session_id"], winner);
     let detail = daemon.acp.get_session(winner).await.unwrap();
     assert!(detail.summary.live);
-    assert_eq!(detail.summary.work_context.unwrap().task_id, Some(task_id));
+    assert_eq!(detail.summary.work_context.unwrap().task_id, task_id);
     assert!(
         detail
             .events
@@ -1203,6 +1224,30 @@ async fn existing_sessions_bind_goals_and_race_for_one_tracked_turn() {
             .work_context
             .is_none()
     );
+    // A plan without an attempt can also be claimed directly, without
+    // selecting a harness or guessing a run ID at creation time.
+    let planned = Uuid::new_v4();
+    let plan_url = format!("{base}/tasks/{planned}");
+    send(
+        http.put(&plan_url)
+            .json(&json!({"parent_id":task_id,"title":"Second pass"})),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
+    send(
+        http.post(format!("{base}/acp/sessions/{winner}/claim"))
+            .json(&json!({"task_id":planned,"version":1})),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
+    let claimed = wait(&daemon, &plan_url, "succeeded").await;
+    assert_eq!(claimed["current"]["binding"]["session_id"], winner);
+    assert_eq!(
+        claimed["current"]["task_context"]["ancestors"][1]["task_id"],
+        json!(task_id)
+    );
     let other = if winner == a { b } else { a };
     let daemon = daemon.restart_after(std::time::Duration::ZERO).await;
     assert_eq!(
@@ -1227,9 +1272,9 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
     let base = format!("http://{}/api/v1", daemon.addr);
     let http = Client::new();
     let token = &daemon.token;
-    let goal_id = input["goal_id"].as_str().unwrap().to_owned();
-    let goal_url = format!("{base}/goals/{goal_id}");
-    let goal = send(http.get(&goal_url), token, StatusCode::OK).await;
+    let parent_id = input["parent_id"].as_str().unwrap().to_owned();
+    let parent_url = format!("{base}/tasks/{parent_id}");
+    let parent = send(http.get(&parent_url), token, StatusCode::OK).await;
     let task_url = format!("{base}/tasks/{}", Uuid::new_v4());
     send(http.put(&task_url).json(&input), token, StatusCode::OK).await;
     let task = wait(&daemon, &task_url, "succeeded").await;
@@ -1261,9 +1306,7 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
         json!([])
     );
     let detail = daemon.acp.get_session(session).await.unwrap();
-    let work = detail.summary.work_context.unwrap();
-    assert_eq!(work.goal_id.to_string(), goal_id);
-    assert!(work.task_id.is_none() && work.run_id.is_none());
+    assert!(detail.summary.work_context.is_none());
     assert!(!detail.events.is_empty());
 
     let mut children = json!({});
@@ -1284,14 +1327,14 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
         children[&id] = child["version"].clone();
     }
     assert_eq!(
-        delete(&goal_url, json!({"version":goal["version"]}))
+        delete(&parent_url, json!({"version":parent["version"]}))
             .await
             .unwrap()
             .status(),
         StatusCode::CONFLICT
     );
     assert_eq!(
-        delete(&goal_url, json!({"version":0,"tasks":children}))
+        delete(&parent_url, json!({"version":0,"tasks":children}))
             .await
             .unwrap()
             .status(),
@@ -1303,21 +1346,21 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        3
     );
     assert_eq!(
         delete(
-            &goal_url,
-            json!({"version":goal["version"],"tasks":children})
+            &parent_url,
+            json!({"version":parent["version"],"tasks":children})
         )
         .await
         .unwrap()
         .status(),
         StatusCode::NO_CONTENT
     );
-    send(http.get(&goal_url), token, StatusCode::NOT_FOUND).await;
+    send(http.get(&parent_url), token, StatusCode::NOT_FOUND).await;
     send(
-        http.put(&goal_url).json(&goal["original"]),
+        http.put(&parent_url).json(&parent["input"]),
         token,
         StatusCode::CONFLICT,
     )
@@ -1326,7 +1369,7 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
     let detail = daemon.acp.get_session(session).await.unwrap();
     assert!(detail.summary.work_context.is_none());
     assert!(!detail.events.is_empty());
-    for path in ["goals", "tasks", "inbox"] {
+    for path in ["tasks", "inbox"] {
         let all = send(
             http.get(format!("http://{}/api/v1/{path}", daemon.addr)),
             &daemon.token,
@@ -1335,5 +1378,76 @@ async fn deletions_require_reviewed_versions_and_keep_chat_history() {
         .await;
         assert_eq!(all, json!([]));
     }
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn planned_parent_queues_until_dependency_finishes_then_receives_completed_child() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1/tasks", daemon.addr);
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let parent = Uuid::new_v4();
+    let dep = Uuid::new_v4();
+    let child = Uuid::new_v4();
+    let url = format!("{base}/{parent}");
+    ok(http
+        .put(format!("{base}/{dep}"))
+        .json(&json!({"project_id":"p","title":"Gate"})))
+    .await;
+    let planned = ok(http.put(&url).json(
+        &json!({"parent_id":input["parent_id"],"title":"Compile summary",
+        "constraints":["read only"],"depends_on":[dep]}),
+    ))
+    .await;
+    assert!(planned.get("current").is_none());
+    assert_eq!(planned["status"], "blocked");
+    let child_url = format!("{base}/{child}");
+    ok(http
+        .put(&child_url)
+        .json(&json!({"parent_id":parent,"title":"Read report"})))
+    .await;
+    let started = ok(http
+        .post(format!("{child_url}/start"))
+        .json(&json!({"version":1,"harness_id":input["harness_id"]})))
+    .await;
+    let finished = wait(&daemon, &child_url, "succeeded").await;
+    assert_eq!(
+        finished["current"]["task_context"]["ancestors"][1]["task_id"],
+        json!(parent)
+    );
+    assert_eq!(
+        finished["current"]["task_context"]["constraints"],
+        json!(["read only"])
+    );
+    let run = started["current"]["id"].as_str().unwrap();
+    ok(http.post(format!("{child_url}/runs/{run}/review")).json(&json!({
+        "version":finished["version"],"reviewer":"user","decision":"accept","note":"checked","evidence":"child report"
+    }))).await;
+    send(
+        http.post(format!("{url}/start"))
+            .json(&json!({"version":1,"harness_id":input["harness_id"]})),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let queued = ok(http
+        .post(format!("{url}/start"))
+        .json(&json!({"version":1,"harness_id":input["harness_id"],"when_ready":true})))
+    .await;
+    assert_eq!(queued["current"]["status"], "queued");
+    assert_eq!(queued["progress"], json!({"total":1,"done":1}));
+    ok(http
+        .post(format!("{base}/{dep}/actions"))
+        .json(&json!({"version":1,"reviewer":"user","action":{"kind":"complete"}})))
+    .await;
+    let result = wait(&daemon, &url, "succeeded").await;
+    assert_eq!(result["current"]["id"], queued["current"]["id"]);
+    assert_eq!(
+        result["current"]["task_context"]["completed_children"][0]["summary"],
+        "child report"
+    );
+    assert_eq!(result["status"], "in_review");
     daemon.stop().await;
 }

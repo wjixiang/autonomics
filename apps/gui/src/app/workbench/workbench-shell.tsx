@@ -85,7 +85,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   useEffect(
     () =>
       registerCommands("shell-runtime", [
-        { id: "work.open", title: t("work:hubTitle"), category: "agent", keywords: "goals tasks inbox 研究目标 任务 收件箱", run: () => { openEditor({ kind: "task-center" }); } },
+        { id: "work.open", title: t("work:hubTitle"), category: "agent", keywords: "tasks subtasks inbox 任务 子任务 收件箱", run: () => { openEditor({ kind: "task-center" }); } },
         { id: "project.previous", title: t("projects.previous"), category: "view", shortcut: "Alt + Shift + ↑", run: () => cycleProject(-1) },
         { id: "project.next", title: t("projects.next"), category: "view", shortcut: "Alt + Shift + ↓", run: () => cycleProject(1) },
         { id: "acp.new", title: t("acp:sidebar.newSession"), category: "agent", keywords: "create start new ACP session", run: openSpawnDialog },

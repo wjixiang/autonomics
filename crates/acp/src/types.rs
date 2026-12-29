@@ -109,14 +109,33 @@ where
     deserialize_optional_permission_mode(deserializer).map(Some)
 }
 
-/// Durable assignment. A goal-only session may plan work without owning a run.
+/// A session can focus on a task without owning an execution attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(try_from = "StoredWorkContext")]
 pub struct SessionWorkContext {
     pub project_id: String,
-    pub goal_id: uuid::Uuid,
-    pub task_id: Option<uuid::Uuid>,
+    pub task_id: uuid::Uuid,
     pub run_id: Option<uuid::Uuid>,
+}
+
+#[derive(Deserialize)]
+struct StoredWorkContext {
+    project_id: String,
+    goal_id: Option<uuid::Uuid>,
+    task_id: Option<uuid::Uuid>,
+    run_id: Option<uuid::Uuid>,
+}
+
+impl TryFrom<StoredWorkContext> for SessionWorkContext {
+    type Error = &'static str;
+    fn try_from(w: StoredWorkContext) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            project_id: w.project_id,
+            task_id: w.task_id.or(w.goal_id).ok_or("missing task binding")?,
+            run_id: w.run_id,
+        })
+    }
 }
 
 /// Resolve the latest project context at prompt time, without coupling ACP to gateway storage.

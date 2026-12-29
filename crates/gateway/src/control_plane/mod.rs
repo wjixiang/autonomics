@@ -2,13 +2,14 @@
 //! authoritative evidence of user acceptance.
 mod agent;
 pub(crate) mod api;
-mod goals;
 mod inbox;
+mod migration;
 mod projects;
 mod review;
 mod scheduler;
 mod session;
 mod store;
+mod tree;
 mod worker;
 
 use std::sync::Arc;
@@ -19,10 +20,10 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub(crate) use api::routes;
-use goals::*;
 use inbox::*;
 use review::*;
 use store::Store;
+use tree::*;
 
 pub(crate) struct ControlPlane {
     store: Store,
@@ -36,12 +37,8 @@ pub(crate) struct ControlPlane {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("provide a nonempty objective and harness IDs without surrounding whitespace")]
-    InvalidInput,
     #[error("{0}")]
     Invalid(&'static str),
-    #[error("goal not found")]
-    MissingGoal,
     #[error("task not found")]
     Missing,
     #[error("{0}")]
@@ -60,19 +57,27 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
+/// Immutable creation request, used for replay detection even after edits or moves.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default, deny_unknown_fields)]
 #[schema(as = ControlPlaneInput)]
 pub(crate) struct Input {
-    objective: String,
-    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(alias = "goal_id")]
+    parent_id: Option<Uuid>,
+    title: String,
+    #[serde(alias = "objective")]
+    description: String,
+    constraints: Vec<String>,
+    criteria: Vec<CriterionInput>,
+    priority: i32,
+    sort_order: Option<i64>,
+    depends_on: Vec<Uuid>,
     workspace_id: String,
     harness_id: String,
-    goal_id: Option<Uuid>,
-    #[serde(default)]
     await_claim: bool,
+    when_ready: bool,
     scheduled_at: Option<i64>,
-    #[serde(default)]
     allowed_harness_ids: Vec<String>,
 }
 
@@ -80,31 +85,42 @@ pub(crate) struct Input {
 #[schema(as = ControlPlaneTask)]
 pub(crate) struct Task {
     id: Uuid,
+    project_id: Option<String>,
+    parent_id: Option<Uuid>,
+    title: String,
+    description: String,
+    priority: i32,
+    sort_order: i64,
+    depends_on: Vec<Uuid>,
+    constraints: Vec<String>,
+    criteria: Vec<Criterion>,
+    decisions: Vec<Record>,
+    paused: bool,
+    completed: bool,
+    cancelled: bool,
+    #[serde(default)]
+    review_read: bool,
     input: Input,
-    #[serde(default)]
-    goal_constraints: Vec<String>,
-    #[serde(default)]
     version: u64,
     created_at: i64,
     updated_at: i64,
     status: TaskStatus,
+    #[serde(default)]
+    progress: Progress,
+    #[serde(default = "Run::planned", skip_serializing_if = "Run::is_planned")]
     current: Run,
     history: Vec<Run>,
 }
 
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = ControlPlaneTaskStatus)]
 enum TaskStatus {
-    AwaitingClaim,
-    Scheduled,
-    NeedsConfirmation,
-    Executing,
-    NeedsReview,
-    Accepted,
-    ChangesRequested,
-    NeedsReconciliation,
-    Failed,
+    Todo,
+    InProgress,
+    Blocked,
+    InReview,
+    Done,
     Cancelled,
 }
 
@@ -112,7 +128,9 @@ enum TaskStatus {
 #[serde(rename_all = "snake_case")]
 #[schema(as = ControlPlaneStatus)]
 enum Status {
+    Planned,
     AwaitingClaim,
+    Queued,
     Scheduled,
     NeedsConfirmation,
     Preparing,
@@ -134,21 +152,6 @@ impl Status {
     }
 }
 
-impl From<Status> for TaskStatus {
-    fn from(status: Status) -> Self {
-        match status {
-            Status::AwaitingClaim => Self::AwaitingClaim,
-            Status::Scheduled => Self::Scheduled,
-            Status::NeedsConfirmation => Self::NeedsConfirmation,
-            Status::Preparing | Status::Dispatching | Status::Running => Self::Executing,
-            Status::Succeeded => Self::NeedsReview,
-            Status::Unknown => Self::NeedsReconciliation,
-            Status::Failed | Status::Abandoned => Self::Failed,
-            Status::Cancelled => Self::Cancelled,
-        }
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[schema(as = ControlPlaneRun)]
 struct Run {
@@ -164,7 +167,10 @@ struct Run {
     model: Option<String>,
     harness_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    goal_context: Option<serde_json::Value>,
+    #[serde(alias = "goal_context")]
+    task_context: Option<serde_json::Value>,
+    #[serde(default)]
+    scheduled_at: Option<i64>,
     context: Option<Checkpoint>,
     checkpoint: Option<Checkpoint>,
     review: Option<TaskReview>,
@@ -210,25 +216,40 @@ impl ExecutionResult {
 }
 
 impl Run {
-    fn new(attempt: usize) -> Self {
+    fn planned() -> Self {
         Self {
-            id: Uuid::new_v4(),
-            attempt,
-            status: Status::Preparing,
-            created_at: now(),
+            id: Uuid::nil(),
+            created_at: 0,
+            status: Status::Planned,
+            attempt: 0,
             finished_at: None,
             cancel_requested_at: None,
             claimed_session_id: None,
             binding: None,
             model: None,
             harness_id: None,
-            goal_context: None,
+            task_context: None,
+            scheduled_at: None,
             context: None,
             checkpoint: None,
             review: None,
             read_items: vec![],
             result: None,
             reconciliation: None,
+        }
+    }
+
+    fn is_planned(&self) -> bool {
+        self.status == Status::Planned
+    }
+
+    fn new(attempt: usize) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            attempt,
+            status: Status::Preparing,
+            created_at: now(),
+            ..Self::planned()
         }
     }
 
@@ -248,21 +269,39 @@ impl Run {
 
 impl Task {
     fn new(id: Uuid, input: Input) -> Self {
-        let mut current = Run::new(1);
-        current.harness_id = Some(input.harness_id.clone());
-        if input.await_claim {
-            current.status = Status::AwaitingClaim;
-        } else if input.scheduled_at.is_some() {
-            current.status = Status::Scheduled;
-        }
+        let time = now();
+        let current = if input.harness_id.is_empty() && !input.await_claim {
+            Run::planned()
+        } else {
+            Run::reserve(
+                input.harness_id.clone(),
+                input.await_claim,
+                input.when_ready,
+                input.scheduled_at,
+            )
+        };
         Self {
             id,
+            project_id: input.project_id.clone(),
+            parent_id: input.parent_id,
+            title: input.title.clone(),
+            description: input.description.clone(),
+            constraints: input.constraints.clone(),
+            priority: input.priority,
+            sort_order: input.sort_order.unwrap_or(time),
+            depends_on: input.depends_on.clone(),
+            criteria: input.criteria.iter().map(Criterion::from).collect(),
+            decisions: vec![],
+            paused: false,
+            completed: false,
+            cancelled: false,
+            review_read: false,
             input,
             version: 1,
-            goal_constraints: vec![],
-            status: current.task_status(),
-            created_at: current.created_at,
-            updated_at: current.created_at,
+            status: TaskStatus::Todo,
+            progress: Progress::default(),
+            created_at: time,
+            updated_at: time,
             current,
             history: vec![],
         }
@@ -276,6 +315,11 @@ impl Task {
             return Err(Error::Conflict("run is not eligible for retry"));
         }
         let mut next = Run::new(self.current.attempt + 1);
+        // Cancelling an open claim before any session took it leaves no
+        // harness to retry. Re-open the claim instead of starting a process.
+        if self.current.harness_id.is_none() && self.input.harness_id.is_empty() {
+            next.status = Status::AwaitingClaim;
+        }
         next.harness_id.clone_from(&self.current.harness_id);
         next.context.clone_from(&self.current.context);
         self.history
@@ -286,7 +330,10 @@ impl Task {
     fn cancel(&mut self) -> Result<()> {
         let run = &mut self.current;
         match run.status {
-            Status::AwaitingClaim | Status::Scheduled | Status::NeedsConfirmation => {
+            Status::AwaitingClaim
+            | Status::Queued
+            | Status::Scheduled
+            | Status::NeedsConfirmation => {
                 let time = now();
                 run.cancel_requested_at = Some(time);
                 run.finished_at = Some(time);

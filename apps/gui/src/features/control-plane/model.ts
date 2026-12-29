@@ -1,30 +1,20 @@
 import type { AcpWorkspace, HarnessConfig, PendingPermission } from "@/features/acp";
 
-export type Section = "goals" | "tasks" | "inbox";
+export type Section = "tasks" | "inbox";
 export type Criterion = {
   id: string;
   description: string;
   revision: number;
   accepted_at_version: number | null;
 };
-type GoalRecord = {
+type DecisionRecord = {
   version: number;
   at: number;
   reviewer: string;
-  action: { kind: string; criterion_id?: string; task_id?: string; run_id?: string; note?: string; description?: string };
+  action: { kind: string; criterion_id?: string; task_id?: string; run_id?: string; note?: string; description?: string; evidence?: string };
   criterion_revision: number | null;
   evidence_sha256: string | null;
 };
-export type Goal = {
-  id: string;
-  original: { project_id?: string | null; objective: string; constraints: string[]; criteria: Pick<Criterion, "id" | "description">[] };
-  version: number;
-  updated_at: number;
-  status: "active" | "paused" | "closed";
-  criteria: Criterion[];
-  history: GoalRecord[];
-};
-
 export const fields = ["completed", "pending", "decisions", "verification", "artifacts"] as const;
 export type Checkpoint = Record<typeof fields[number], string[]>;
 export type Run = {
@@ -41,7 +31,13 @@ export type Run = {
   result: { assistant_text: string; error: string | null; touched_paths: string[]; stop_reason: string | null } | null;
   reconciliation: string | null;
   checkpoint: Checkpoint | null;
-  goal_context?: { objective: string; version: number; criteria: Criterion[]; constraints: string[] };
+  scheduled_at: number | null;
+  task_context?: {
+    task?: Pick<Task, "title" | "description" | "version" | "criteria">;
+    ancestors?: { title: string }[];
+    completed_children?: { task_id: string; title: string; summary: string }[];
+    objective?: string; version?: number; criteria?: Criterion[]; constraints: string[];
+  };
   context: Checkpoint | null;
   review: { decision: string; reviewer: string; at: number; note: string; evidence: string | null; evidence_sha256: string | null } | null;
 };
@@ -49,10 +45,21 @@ export type Task = {
   id: string;
   version: number;
   updated_at: number;
-  input: { objective: string; goal_id: string | null; workspace_id: string; harness_id: string; allowed_harness_ids: string[]; await_claim?: boolean; scheduled_at: number | null };
-  status: string;
-  goal_constraints: string[];
-  current: Run;
+  project_id: string | null;
+  parent_id: string | null;
+  title: string;
+  description: string;
+  priority: number;
+  sort_order: number;
+  depends_on: string[];
+  constraints: string[];
+  criteria: Criterion[];
+  decisions: DecisionRecord[];
+  paused: boolean;
+  progress: { done: number; total: number };
+  input: { workspace_id: string; harness_id: string; allowed_harness_ids: string[] };
+  status: "todo" | "in_progress" | "blocked" | "in_review" | "done" | "cancelled";
+  current?: Run;
   history: Run[];
 };
 export type Item = {
@@ -65,59 +72,137 @@ export type Item = {
   request: PendingPermission | null;
 };
 export type Data = {
-  goals: Goal[];
   tasks: Task[];
   inbox: Item[];
   workspaces: AcpWorkspace[];
   harnesses: HarnessConfig[];
 };
+export type TaskCommand = "newChild" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
+  | "addCriterion" | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "accept" | "return" | "checkpoint" | "continue";
 export type Action =
-  | { kind: "newGoal" }
-  | { kind: "newTask"; goal?: Goal }
-  | { kind: "pause" | "resume" | "close" | "deleteGoal"; goal: Goal }
-  | { kind: "revise" | "verify"; goal: Goal; criterion: Criterion }
-  | { kind: "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "accept" | "return" | "checkpoint" | "continue"; task: Task };
+  | { kind: "newTask" }
+  | { kind: "revise" | "verify"; task: Task; criterion: Criterion }
+  | { kind: TaskCommand; task: Task; destination?: string | null };
 export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
-export const runPath = (task: Task) => `/tasks/${task.id}/runs/${task.current.id}`;
 export const itemKey = (item: Item) => [item.task_id, item.run_id, item.kind, item.request?.request_id].join("/");
-export const date = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+export const date = (ms: number) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" });
 export const harnessName = (data: Data, id: string) => data.harnesses.find(h => h.id === id)?.name ?? id;
 export const workspaceName = (data: Data, task: Task) => data.workspaces.find(w => w.id === task.input.workspace_id)?.name ?? task.input.workspace_id;
-export const progress = (goal: Goal) => goal.criteria.filter(c => c.accepted_at_version != null).length;
 export type Write = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
-export function unresolved(task: Task) {
-  return task.status === "executing" || task.status === "needs_reconciliation";
-}
-
-export function goalControls(goal: Goal, linked: Task[]) {
-  return {
-    active: goal.status === "active",
-    canDelete: !linked.some(unresolved),
-    editable: goal.status !== "closed",
-    canClose: progress(goal) === goal.criteria.length &&
-      !linked.some(task => ["awaiting_claim", "scheduled", "needs_confirmation", "executing", "needs_reconciliation"].includes(task.status)),
-  };
-}
-
-export type TaskCommand = Extract<Action, { task: Task }>["kind"];
-export function taskControls(task: Task, goal?: Goal) {
-  const active = !task.input.goal_id || goal?.status === "active";
-  const canRetry = ["failed", "cancelled"].includes(task.status);
-  const canContinue = canRetry || task.status === "changes_requested";
-  const commands: { kind: TaskCommand; disabled?: boolean; variant?: "outline" | "destructive" }[] = [];
-  if (task.status === "needs_review") commands.push({ kind: "accept" }, { kind: "return", variant: "outline" });
-  if (task.status === "needs_confirmation") commands.push({ kind: "confirm", disabled: !active });
-  if (task.status === "needs_reconciliation") commands.push({ kind: "reconcile" });
-  if (canRetry) commands.push({ kind: "retry", disabled: !active });
-  if (canContinue && task.current.checkpoint) commands.push({ kind: "continue", disabled: !active });
-  if (task.status !== "accepted") commands.push({ kind: "checkpoint", variant: "outline" });
-  if (["awaiting_claim", "scheduled", "needs_confirmation", "executing"].includes(task.status)) {
-    commands.push({ kind: "cancelRun", variant: "destructive", disabled: !!task.current.cancel_requested_at });
+export const unresolved = (task: Task) => ["preparing", "dispatching", "running", "unknown"].includes(task.current?.status ?? "");
+export const openTask = (task: Task) => !task.paused && !["done", "cancelled"].includes(task.status);
+export function taskIndex(tasks: Task[]) {
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const children = new Map<string | null, Task[]>();
+  for (const task of tasks) {
+    const list = children.get(task.parent_id) ?? [];
+    list.push(task);
+    children.set(task.parent_id, list);
   }
-  const referenced = goal?.history.some(record => record.action.task_id === task.id);
-  const deleteBlock = referenced ? "deleteReferenced" : unresolved(task) ? "deleteRunning" : undefined;
-  commands.push({ kind: "deleteTask", variant: "destructive", disabled: !!deleteBlock });
-  return { active, canContinue, commands, deleteBlock };
+  for (const list of children.values()) list.sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
+  function ancestors(task: Task) {
+    const path: Task[] = [];
+    let current = byId.get(task.parent_id ?? "");
+    while (current && path.length < tasks.length) {
+      path.push(current);
+      current = byId.get(current.parent_id ?? "");
+    }
+    return path.reverse();
+  }
+  function descendants(task: Task) {
+    const nodes = [...children.get(task.id) ?? []];
+    for (let i = 0; i < nodes.length && i < tasks.length; i++) nodes.push(...children.get(nodes[i].id) ?? []);
+    return nodes;
+  }
+  function rows(folded = new Set<string>(), matches?: Set<string>) {
+    const result: { task: Task; depth: number }[] = [];
+    const stack = (children.get(null) ?? []).map(task => ({ task, depth: 0 })).reverse();
+    while (stack.length) {
+      const row = stack.pop()!;
+      if (!matches || matches.has(row.task.id)) result.push(row);
+      if (folded.has(row.task.id)) continue;
+      const nested = children.get(row.task.id) ?? [];
+      for (let i = nested.length - 1; i >= 0; i--) stack.push({ task: nested[i], depth: row.depth + 1 });
+    }
+    return result;
+  }
+  const ready = (task: Task) => task.depends_on.every(id => byId.get(id)?.status === "done");
+  // In preorder each subtree is contiguous. Aggregate incoming link positions
+  // and running descendants once for all rows, including collapsed branches.
+  const order = rows();
+  const state = new Map(order.map(({ task }, i) => [task.id, {
+    start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: openTask(task),
+  }]));
+  for (const { task } of order) {
+    const entry = state.get(task.id)!;
+    if (task.parent_id && !state.get(task.parent_id)?.active) entry.active = false;
+    const link = (id?: string) => {
+      const target = id && state.get(id);
+      if (target) {
+        target.minRef = Math.min(target.minRef, entry.start);
+        target.maxRef = Math.max(target.maxRef, entry.start);
+      }
+    };
+    task.depends_on.forEach(link);
+    task.decisions.forEach(d => link(d.action.task_id));
+  }
+  for (let i = order.length - 1; i >= 0; i--) {
+    const { task } = order[i];
+    const entry = state.get(task.id)!;
+    const parent = task.parent_id && state.get(task.parent_id);
+    if (parent) {
+      parent.end = Math.max(parent.end, entry.end);
+      parent.minRef = Math.min(parent.minRef, entry.minRef);
+      parent.maxRef = Math.max(parent.maxRef, entry.maxRef);
+      parent.busy ||= entry.busy;
+    }
+  }
+  const active = (task: Task) => !!state.get(task.id)?.active;
+  const busy = (task: Task) => !!state.get(task.id)?.busy;
+  const referenced = (task: Task) => {
+    const entry = state.get(task.id);
+    return entry && (entry.minRef < entry.start || entry.maxRef > entry.end);
+  };
+  return { byId, children, ancestors, descendants, rows, ready, active, busy, referenced };
+}
+export type TaskIndex = ReturnType<typeof taskIndex>;
+
+export function taskControls(task: Task, tree: TaskIndex) {
+  const run = task.current;
+  const active = tree.active(task);
+  const final = task.status === "done";
+  const resolved = task.progress.total === task.progress.done;
+  const canRetry = !!run && ["failed", "cancelled", "abandoned"].includes(run.status);
+  const canContinue = canRetry || run?.review?.decision === "return";
+  const busy = tree.busy(task);
+  const deleteBlock = tree.referenced(task) ? "deleteReferenced" : busy ? "deleteRunning" : undefined;
+  const primary: TaskCommand[] = [];
+  const more: TaskCommand[] = [];
+  const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept")
+    && task.criteria.every(c => c.accepted_at_version != null);
+  if (canFinish && task.status === "in_review") primary.push("complete");
+  if (active && !run && task.project_id) primary.push("start");
+  if (run?.status === "succeeded" && !run.review) primary.push("accept", "return");
+  if (run?.status === "needs_confirmation" && active) primary.push("confirm");
+  if (run?.status === "unknown") primary.push("reconcile");
+  if (canRetry && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("retry");
+  if (canContinue && run?.checkpoint && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("continue");
+  if (active && task.project_id) primary.push("newChild");
+  if (canFinish && task.status !== "in_review") primary.push("complete");
+  if (run && run.review?.decision !== "accept" && !final) more.push("checkpoint");
+  if (!busy && !final && !task.criteria.some(c => c.accepted_at_version != null) && run?.review?.decision !== "accept") more.push("edit");
+  const parent = tree.byId.get(task.parent_id ?? "");
+  if (!busy && task.project_id && parent?.status !== "done" &&
+    !parent?.decisions.some(event => event.action.task_id === task.id)) more.push("move");
+  if (!final && task.status !== "cancelled") {
+    if (active) more.push("addCriterion");
+    more.push(task.paused ? "resume" : "pause");
+    if (!run && resolved) more.push("cancel");
+  }
+  if (run && ["awaiting_claim", "scheduled", "queued", "needs_confirmation", "preparing", "running", "dispatching"].includes(run.status)) primary.push("cancelRun");
+  more.push("deleteTask");
+  const disabled = (kind: TaskCommand) => kind === "deleteTask" ? !!deleteBlock : kind === "cancelRun" && !!run?.cancel_requested_at;
+  return { primary, more, disabled, canContinue, deleteBlock, active };
 }

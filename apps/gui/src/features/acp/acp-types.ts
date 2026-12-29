@@ -434,7 +434,7 @@ export type SessionActivitySummary = {
 };
 
 export type SessionSummary = {
-  work_context?: { project_id: string; goal_id: string; task_id?: string | null; run_id?: string | null } | null;
+  work_context?: { project_id: string; task_id: string; run_id?: string | null } | null;
   research_task?: ResearchTask;
   id: string;
   harness_id: string;

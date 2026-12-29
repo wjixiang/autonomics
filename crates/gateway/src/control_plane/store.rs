@@ -6,7 +6,7 @@ use super::*;
 use turso::Connection;
 
 pub(super) struct Store {
-    db: tokio::sync::Mutex<Connection>,
+    pub(super) db: tokio::sync::Mutex<Connection>,
     // An inbox decision must stay on the validated version until ACP
     // consumes it. Never hold the SQL connection while awaiting ACP.
     pub(super) turn_gate: tokio::sync::RwLock<()>,
@@ -16,16 +16,21 @@ fn decode(row: turso::Row) -> Result<Task> {
     Ok(serde_json::from_str(&row.get::<String>(0)?)?)
 }
 
-pub(super) enum Removal {
-    Goal {
-        id: Uuid,
-        version: u64,
-        tasks: std::collections::HashMap<Uuid, u64>,
-    },
-    Task {
-        id: Uuid,
-        version: u64,
-    },
+pub(super) struct Removal {
+    pub id: Uuid,
+    pub version: u64,
+    pub tasks: std::collections::HashMap<Uuid, u64>,
+}
+
+async fn load(conn: &Connection) -> Result<Tree> {
+    let mut rows = conn.query("SELECT snapshot FROM tasks", ()).await?;
+    let mut tree = Tree::default();
+    while let Some(row) = rows.next().await? {
+        let task = decode(row)?;
+        tree.nodes.insert(task.id, task);
+    }
+    tree.refresh()?;
+    Ok(tree)
 }
 
 async fn ensure_unused(conn: &Connection, kind: &str, id: Uuid) -> Result<()> {
@@ -45,71 +50,42 @@ impl Store {
     async fn remove(&self, removal: Removal) -> Result<()> {
         let _guard = self.turn_gate.read().await;
         let mut conn = self.db.lock().await;
-        // Validate the entire reviewed set under the same lock as dispatch,
-        // scheduling, goal acceptance and creation of new children.
-        let (goal, tasks) = match removal {
-            Removal::Task { id, version } => {
-                let task = find(&conn, id).await?.ok_or(Error::Missing)?;
-                task.check_version(version)?;
-                if task.current.status.occupies_workspace() {
-                    return Err(Error::Conflict("task has an unresolved run"));
-                }
-                if let Some(parent) = task.input.goal_id
-                    && load_goal(&conn, parent).await?.references_task(id)
-                {
-                    return Err(Error::Conflict(
-                        "task is referenced by goal acceptance history",
-                    ));
-                }
-                (None, vec![id])
+        let Removal {
+            id,
+            version,
+            mut tasks,
+        } = removal;
+        let tree = load(&conn).await?;
+        tree.get(id)?.check_version(version)?;
+        let subtree = tree.subtree(id);
+        for &key in &subtree {
+            let node = tree.get(key)?;
+            if node.current.status.occupies_workspace() {
+                return Err(Error::Conflict("subtree has an unresolved run"));
             }
-            Removal::Goal {
-                id,
-                version,
-                mut tasks,
-            } => {
-                let goal = load_goal(&conn, id).await?;
-                if goal.version != version {
-                    return Err(Error::Conflict("stale goal version"));
-                }
-                let mut children = vec![];
-                let mut rows = conn.query("SELECT snapshot FROM tasks", ()).await?;
-                while let Some(row) = rows.next().await? {
-                    let child = decode(row)?;
-                    if child.input.goal_id != Some(id) {
-                        continue;
-                    }
-                    if child.current.status.occupies_workspace() {
-                        return Err(Error::Conflict("goal has an unresolved run"));
-                    }
-                    if tasks.remove(&child.id) != Some(child.version) {
-                        return Err(Error::Conflict("linked tasks changed"));
-                    }
-                    children.push(child.id);
-                }
-                if !tasks.is_empty() {
-                    return Err(Error::Conflict("linked tasks changed"));
-                }
-                (Some(id), children)
+            if key != id && tasks.remove(&key) != Some(node.version) {
+                return Err(Error::Conflict("subtree changed"));
             }
-        };
+        }
+        if !tasks.is_empty() {
+            return Err(Error::Conflict("subtree changed"));
+        }
+        let removed: std::collections::HashSet<_> = subtree.iter().copied().collect();
+        for other in tree.nodes.values().filter(|t| !removed.contains(&t.id)) {
+            if other.depends_on.iter().any(|dep| removed.contains(dep)) || other.references(id) {
+                return Err(Error::Conflict(
+                    "task is referenced by another task or acceptance history",
+                ));
+            }
+        }
         // Keep only retired IDs, never the deleted snapshots. They prevent late
         // retries from recreating scheduled work and allow ACP cleanup after a crash.
         let tx = conn.transaction().await?;
-        for id in tasks {
+        for id in subtree {
             tx.execute("DELETE FROM tasks WHERE id = ?", [id.to_string()])
                 .await?;
             tx.execute(
                 "INSERT INTO removed_work(kind,id) VALUES ('task',?)",
-                [id.to_string()],
-            )
-            .await?;
-        }
-        if let Some(id) = goal {
-            tx.execute("DELETE FROM goals WHERE id = ?", [id.to_string()])
-                .await?;
-            tx.execute(
-                "INSERT INTO removed_work(kind,id) VALUES ('goal',?)",
                 [id.to_string()],
             )
             .await?;
@@ -130,30 +106,27 @@ impl ControlPlane {
     // Called at startup before serving requests or under work_gate. Never hold
     // the control-plane connection across calls into ACP.
     pub(super) async fn detach_removed_work(&self) -> Result<()> {
-        let mut goals = std::collections::HashSet::new();
         let mut tasks = std::collections::HashSet::new();
         {
             let conn = self.store.db.lock().await;
             let mut rows = conn
-                .query("SELECT kind,id FROM removed_work WHERE pending = 1", ())
+                .query(
+                    "SELECT id FROM removed_work WHERE pending = 1 AND kind='task'",
+                    (),
+                )
                 .await?;
             while let Some(row) = rows.next().await? {
-                let set = if row.get::<String>(0)? == "goal" {
-                    &mut goals
-                } else {
-                    &mut tasks
-                };
-                set.insert(
-                    row.get::<String>(1)?
+                tasks.insert(
+                    row.get::<String>(0)?
                         .parse::<Uuid>()
                         .map_err(|_| Error::Invalid("invalid deleted work ID"))?,
                 );
             }
         }
-        if goals.is_empty() && tasks.is_empty() {
+        if tasks.is_empty() {
             return Ok(());
         }
-        self.acp.detach_deleted_work(&goals, &tasks).await?;
+        self.acp.detach_deleted_work(&tasks).await?;
         self.store
             .db
             .lock()
@@ -171,7 +144,7 @@ async fn find(conn: &Connection, id: Uuid) -> Result<Option<Task>> {
     rows.next().await?.map(decode).transpose()
 }
 
-async fn save(conn: &Connection, task: &Task) -> Result<()> {
+pub(super) async fn save(conn: &Connection, task: &Task) -> Result<()> {
     let claim = task
         .current
         .status
@@ -197,9 +170,12 @@ async fn save(conn: &Connection, task: &Task) -> Result<()> {
             claim,
             serde_json::to_string(task)?,
             task.updated_at,
-            task.input
-                .scheduled_at
-                .filter(|_| task.current.status == Status::Scheduled),
+            match task.current.status {
+                Status::Scheduled => task.current.scheduled_at,
+                // Zero marks a ready queue entry, never a missed appointment.
+                Status::Queued => Some(0),
+                _ => None,
+            },
         ),
     )
     .await?;
@@ -216,69 +192,26 @@ async fn catalog(conn: &Connection) -> Result<ProjectCatalog> {
     }
 }
 
-async fn check_dispatch(conn: &Connection, id: Uuid, workspace: &str) -> Result<Goal> {
-    let goal = load_goal(conn, id).await?;
-    goal.require_active()?;
-    if let Some(project) = &goal.original.project_id
-        && catalog(conn).await?.workspace(project)? != workspace
+async fn project_access(conn: &Connection, task: &Task) -> Result<()> {
+    if let Some(project) = &task.project_id
+        && catalog(conn).await?.workspace(project)? != task.input.workspace_id
     {
         return Err(Error::Conflict("task outside project workspace"));
     }
-    Ok(goal)
+    Ok(())
 }
 
 impl Store {
-    // Startup only, before recovery. Never guess ownership from workspace alone.
-    pub(super) async fn migrate_goals(&self, acp: &acp::AcpManager) -> Result<()> {
-        let mut legacy = self.goals().await?;
-        legacy.retain(|goal| goal.original.project_id.is_none());
-        if legacy.is_empty() {
-            return Ok(());
-        }
-        let projects = self.projects(acp).await?;
-        self.assign_legacy_goals(legacy, &projects).await
-    }
-
-    async fn assign_legacy_goals(
-        &self,
-        legacy: Vec<Goal>,
-        projects: &ProjectCatalog,
-    ) -> Result<()> {
-        let tasks = self.list(false).await?;
+    pub(super) async fn tree(&self) -> Result<Tree> {
         let conn = self.db.lock().await;
-        for mut goal in legacy {
-            if let Some((project, workspace)) = projects.legacy_owner(&goal.id.to_string())
-                && tasks
-                    .iter()
-                    .all(|t| t.input.goal_id != Some(goal.id) || t.input.workspace_id == workspace)
-            {
-                goal.original.project_id = Some(project.to_owned());
-                save_goal(&conn, &goal).await?;
-            }
-        }
-        Ok(())
+        load(&conn).await
     }
 
     pub(super) async fn scoped_tasks(&self, project: Option<&str>) -> Result<Vec<Task>> {
-        let Some(project) = project else {
-            return self.list(false).await;
-        };
-        let goals: std::collections::HashSet<_> = self
-            .goals()
-            .await?
-            .into_iter()
-            .filter(|g| g.original.project_id.as_deref().unwrap_or("global") == project)
-            .map(|g| g.id)
-            .collect();
         let mut tasks = self.list(false).await?;
-        tasks.retain(|t| {
-            t.input
-                .goal_id
-                .map_or(project == "global", |id| goals.contains(&id))
-        });
+        tasks.retain(|t| project.is_none_or(|p| t.project_id.as_deref().unwrap_or("global") == p));
         Ok(tasks)
     }
-
     pub(super) async fn open(dir: &std::path::Path) -> Result<Self> {
         let db = turso::Builder::new_local(&dir.join("control-plane.db").to_string_lossy())
             .build()
@@ -295,8 +228,8 @@ impl Store {
             id TEXT PRIMARY KEY, claim TEXT UNIQUE, snapshot TEXT NOT NULL, updated_at INTEGER NOT NULL
         )", ()).await?;
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS goals (
-            id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, updated_at INTEGER NOT NULL
+            "CREATE TABLE IF NOT EXISTS migrated_roots (
+            old_id TEXT PRIMARY KEY, new_id TEXT NOT NULL
         )",
             (),
         )
@@ -330,64 +263,79 @@ impl Store {
     }
 
     pub(super) async fn list(&self, active_only: bool) -> Result<Vec<Task>> {
-        let conn = self.db.lock().await;
-        let mut rows = conn.query(
-            "SELECT snapshot FROM tasks WHERE ? OR claim IS NOT NULL ORDER BY updated_at DESC, id",
-            [i64::from(!active_only)],
-        ).await?;
-        let mut tasks = Vec::new();
-        while let Some(row) = rows.next().await? {
-            tasks.push(decode(row)?);
-        }
+        let mut tasks: Vec<_> = self
+            .tree()
+            .await?
+            .nodes
+            .into_values()
+            .filter(|t| !active_only || t.current.status.occupies_workspace())
+            .collect();
+        tasks.sort_by_key(|t| (t.sort_order, t.id));
         Ok(tasks)
     }
 
     pub(super) async fn get(&self, id: Uuid) -> Result<Task> {
-        let conn = self.db.lock().await;
-        find(&conn, id).await?.ok_or(Error::Missing)
+        self.tree().await?.take(id)
     }
 
     pub(super) async fn create(&self, id: Uuid, mut input: Input) -> Result<(Task, bool)> {
+        input.normalize()?;
         let conn = self.db.lock().await;
-        if let Some(existing) = find(&conn, id).await? {
+        let mut tree = load(&conn).await?;
+        if let Some(existing) = tree.nodes.get(&id) {
             if input.workspace_id.is_empty() {
                 input.workspace_id.clone_from(&existing.input.workspace_id);
+            }
+            if input.project_id.is_none() && input.parent_id.is_some() {
+                input.project_id.clone_from(&existing.input.project_id);
             }
             if existing.input != input {
                 return Err(Error::Conflict("task ID already used for different input"));
             }
-            return Ok((existing, false));
+            return Ok((tree.take(id)?, false));
         }
         ensure_unused(&conn, "task", id).await?;
-        if input.await_claim && input.scheduled_at.is_some() {
-            return Err(Error::Invalid(
-                "a task cannot be both scheduled and awaiting claim",
-            ));
-        }
-        if input
-            .scheduled_at
-            .is_some_and(|at| at <= now() || at > 8_640_000_000_000_000)
+        ensure_unused(&conn, "goal", id).await?;
+        if !input.harness_id.is_empty()
+            || input.await_claim
+            || input.when_ready
+            || input.scheduled_at.is_some()
         {
-            return Err(Error::Invalid(
-                "scheduled_at must be a future UTC timestamp in milliseconds",
-            ));
+            validate_run(
+                &input.harness_id,
+                input.await_claim,
+                input.when_ready,
+                input.scheduled_at,
+            )?;
         }
-        let mut task = Task::new(id, input);
-        if let Some(goal_id) = task.input.goal_id {
-            let goal = load_goal(&conn, goal_id).await?;
-            goal.require_active()?;
-            let project = goal
-                .original
-                .project_id
-                .as_deref()
-                .ok_or(Error::Conflict("goal has no project"))?;
+        if let Some(parent) = input.parent_id {
+            if parent == id {
+                return Err(Error::Conflict("cannot parent a task to itself"));
+            }
+            let parent = tree.get(parent)?;
+            parent.active()?;
+            tree.require_path(parent)?;
+            if input.project_id.is_some() && input.project_id != parent.project_id {
+                return Err(Error::Conflict("cross-project parent"));
+            }
+            input.project_id.clone_from(&parent.project_id);
+            if input.project_id.is_none() {
+                return Err(Error::Conflict("parent has no project"));
+            }
+        }
+        if let Some(project) = &input.project_id {
             let projects = catalog(&conn).await?;
             let workspace = projects.workspace(project)?;
-            if !task.input.workspace_id.is_empty() && task.input.workspace_id != workspace {
+            if !input.workspace_id.is_empty() && input.workspace_id != workspace {
                 return Err(Error::Conflict("task outside project workspace"));
             }
-            task.input.workspace_id = workspace.to_owned();
-            task.goal_constraints = goal.original.constraints;
+            input.workspace_id = workspace.to_owned();
+        }
+        tree.nodes.insert(id, Task::new(id, input));
+        tree.refresh()?;
+        let task = tree.take(id)?;
+        if task.current.status == Status::Preparing {
+            tree.dispatchable(&task)?;
         }
         save(&conn, &task).await?;
         Ok((task, true))
@@ -401,129 +349,59 @@ impl Store {
     ) -> Result<Task> {
         let _guard = self.turn_gate.read().await;
         let conn = self.db.lock().await;
-        let mut task = find(&conn, id).await?.ok_or(Error::Missing)?;
+        let mut tree = load(&conn).await?;
+        let mut task = tree.take(id)?;
         if task.current.id != run {
             return Err(Error::Conflict("stale run ID"));
         }
         let prior = task.current.status;
         change(&mut task)?;
-        if let Some(goal_id) = task.input.goal_id {
-            if task.current.id != run
-                || task.current.status == Status::Preparing && prior != Status::Preparing
-            {
-                check_dispatch(&conn, goal_id, &task.input.workspace_id).await?;
-            } else if prior == Status::Preparing && task.current.status == Status::Dispatching {
-                match check_dispatch(&conn, goal_id, &task.input.workspace_id).await {
-                    Ok(goal) => task.current.goal_context = Some(goal.agent_context()),
+        if prior == Status::Planned && task.current.is_planned() {
+            return Err(Error::Conflict("task has no run"));
+        }
+        let starting = task.current.status == Status::Preparing
+            && (prior != Status::Preparing || task.current.id != run);
+        let dispatch = prior == Status::Preparing && task.current.status == Status::Dispatching;
+        if starting || dispatch {
+            let ready = project_access(&conn, &task)
+                .await
+                .and_then(|_| tree.dispatchable(&task));
+            if dispatch {
+                match ready {
+                    Ok(()) => task.current.task_context = Some(tree.context(&task)?),
                     Err(error) => {
                         task.current.binding = None;
                         task.current
                             .finish(Status::Failed, ExecutionResult::error(error))?;
                     }
                 }
+            } else {
+                ready?;
             }
+        } else if prior == Status::Planned
+            || task.current.status == Status::AwaitingClaim && task.current.id != run
+        {
+            project_access(&conn, &task).await?;
+            tree.require_path(&task)?;
         }
-        task.version += 1;
-        task.updated_at = now();
-        task.status = task.current.task_status();
+        task.bump();
+        task.current.read_items.clear();
+        tree.nodes.insert(id, task);
+        tree.refresh()?;
+        let task = tree.take(id)?;
         save(&conn, &task).await?;
         Ok(task)
     }
-}
 
-async fn load_goal(conn: &Connection, id: Uuid) -> Result<Goal> {
-    let mut rows = conn
-        .query("SELECT snapshot FROM goals WHERE id = ?", [id.to_string()])
-        .await?;
-    let row = rows.next().await?.ok_or(Error::MissingGoal)?;
-    Ok(serde_json::from_str(&row.get::<String>(0)?)?)
-}
-
-async fn save_goal(conn: &Connection, goal: &Goal) -> Result<()> {
-    conn.execute(
-        "INSERT INTO goals(id,snapshot,updated_at) VALUES (?,?,?)
-         ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot,updated_at=excluded.updated_at",
-        (
-            goal.id.to_string(),
-            serde_json::to_string(goal)?,
-            goal.updated_at,
-        ),
-    )
-    .await?;
-    Ok(())
-}
-
-impl Store {
-    pub(super) async fn create_goal(&self, id: Uuid, input: GoalInput) -> Result<Goal> {
+    pub(super) async fn command(&self, id: Uuid, command: Command) -> Result<Task> {
+        let _guard = self.turn_gate.read().await;
         let conn = self.db.lock().await;
-        match load_goal(&conn, id).await {
-            Ok(goal) if goal.original == input => Ok(goal),
-            Ok(_) => Err(Error::Conflict("goal ID already used for different input")),
-            Err(Error::MissingGoal) => {
-                ensure_unused(&conn, "goal", id).await?;
-                let project = input
-                    .project_id
-                    .as_deref()
-                    .ok_or(Error::Invalid("project_id is required"))?;
-                catalog(&conn).await?.workspace(project)?;
-                let goal = Goal::new(id, input)?;
-                save_goal(&conn, &goal).await?;
-                Ok(goal)
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    pub(super) async fn goals(&self) -> Result<Vec<Goal>> {
-        let conn = self.db.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT snapshot FROM goals ORDER BY updated_at DESC, id",
-                (),
-            )
-            .await?;
-        let mut goals = vec![];
-        while let Some(row) = rows.next().await? {
-            goals.push(serde_json::from_str(&row.get::<String>(0)?)?);
-        }
-        Ok(goals)
-    }
-
-    pub(super) async fn goal(&self, id: Uuid) -> Result<Goal> {
-        let conn = self.db.lock().await;
-        load_goal(&conn, id).await
-    }
-
-    pub(super) async fn command(&self, id: Uuid, command: GoalCommand) -> Result<Goal> {
-        // The same mutex serializes goal lifecycle, task review and dispatch.
-        // Accepted evidence is immutable, so only the goal row needs writing.
-        let conn = self.db.lock().await;
-        let mut goal = load_goal(&conn, id).await?;
-        let source = match &command.action {
-            GoalAction::Accept { task_id, .. } => find(&conn, *task_id).await?,
-            GoalAction::Close => {
-                let mut rows = conn.query("SELECT snapshot FROM tasks", ()).await?;
-                while let Some(row) = rows.next().await? {
-                    let task = decode(row)?;
-                    if task.input.goal_id == Some(id)
-                        && (task.current.status.occupies_workspace()
-                            || matches!(
-                                task.current.status,
-                                Status::AwaitingClaim
-                                    | Status::Scheduled
-                                    | Status::NeedsConfirmation
-                            ))
-                    {
-                        return Err(Error::Conflict("goal has unresolved runs"));
-                    }
-                }
-                None
-            }
-            _ => None,
-        };
-        goal.apply(command, source.as_ref())?;
-        save_goal(&conn, &goal).await?;
-        Ok(goal)
+        let mut tree = load(&conn).await?;
+        project_access(&conn, tree.get(id)?).await?;
+        tree.command(id, command)?;
+        let task = tree.take(id)?;
+        save(&conn, &task).await?;
+        Ok(task)
     }
 }
 
@@ -543,24 +421,47 @@ impl Store {
             .transpose()?)
     }
 
-    pub(super) async fn due(&self, at: i64) -> Result<Vec<(Uuid, Uuid)>> {
-        let conn = self.db.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT snapshot FROM tasks WHERE due_at <= ? ORDER BY due_at, id",
-                [at],
-            )
-            .await?;
-        let mut due = Vec::new();
-        while let Some(row) = rows.next().await? {
-            let task = decode(row)?;
-            due.push((task.id, task.current.id));
+    pub(super) async fn due(&self, at: i64, recovering: bool) -> Result<Vec<(Uuid, Uuid)>> {
+        // Avoid decoding the tree on idle ticks. On a busy tick validate the
+        // whole queue once rather than loading all snapshots per blocked run.
+        if self.next_deadline().await?.is_none_or(|next| next > at) {
+            return Ok(vec![]);
         }
-        Ok(due)
+        let tree = self.tree().await?;
+        let mut eligible = Vec::new();
+        let mut busy: std::collections::HashSet<_> = tree
+            .nodes
+            .values()
+            .filter(|task| task.current.status.occupies_workspace())
+            .map(|task| &task.input.workspace_id)
+            .collect();
+        for task in tree.nodes.values() {
+            let run = &task.current;
+            let due =
+                run.status == Status::Scheduled && run.scheduled_at.is_some_and(|ms| ms <= at);
+            if (due || !recovering && run.status == Status::Queued)
+                && (recovering || tree.dispatchable(task).is_ok())
+            {
+                eligible.push(task);
+            }
+        }
+        eligible.sort_by_key(|t| {
+            (
+                std::cmp::Reverse(t.priority),
+                t.current.scheduled_at.unwrap_or(t.current.created_at),
+                t.sort_order,
+                t.id,
+            )
+        });
+        Ok(eligible
+            .into_iter()
+            .filter(|t| recovering || busy.insert(&t.input.workspace_id))
+            .map(|t| (t.id, t.current.id))
+            .collect())
     }
 
     pub(super) async fn mark_missed(&self, at: i64) -> Result<()> {
-        for (id, run) in self.due(at).await? {
+        for (id, run) in self.due(at, true).await? {
             self.change(id, run, |task| {
                 task.current.status = Status::NeedsConfirmation;
                 Ok(())
@@ -581,10 +482,14 @@ impl Store {
         let conn = self.db.lock().await;
         let mut task = find(&conn, id).await?.ok_or(Error::Missing)?;
         task.check_version(version)?;
-        if task.current.id != run {
+        if task.inbox_id() != run {
             return Err(Error::Conflict("stale run ID"));
         }
         // Reading a notification must not invalidate outstanding decisions.
+        if task.current.is_planned() {
+            task.review_read = read;
+            return save(&conn, &task).await;
+        }
         task.current.read_items.retain(|item| *item != key);
         if read {
             task.current.read_items.push(key);
@@ -631,15 +536,11 @@ impl Store {
         let current = read_projects(&conn, acp).await?;
         next.validate_against(&current, acp).await?;
         if next.removes_project(&current) {
-            let mut rows = conn.query("SELECT snapshot FROM goals", ()).await?;
+            let mut rows = conn.query("SELECT snapshot FROM tasks", ()).await?;
             while let Some(row) = rows.next().await? {
-                let goal: Goal = serde_json::from_str(&row.get::<String>(0)?)?;
-                if goal
-                    .original
-                    .project_id
-                    .is_some_and(|id| !next.contains(&id))
-                {
-                    return Err(Error::Invalid("projects with goals must remain archived"));
+                let task = decode(row)?;
+                if task.project_id.is_some_and(|id| !next.contains(&id)) {
+                    return Err(Error::Invalid("projects with tasks must remain archived"));
                 }
             }
         }
@@ -661,98 +562,42 @@ mod tests {
 
     #[test]
     fn standalone_p01_snapshot_still_loads_and_retries() {
-        let mut task: Task = serde_json::from_value(json!({
-            "id":Uuid::new_v4(),"input":{"objective":"test","harness_id":"h","workspace_id":"ws"},
-            "created_at":1,"updated_at":2,"status":"failed","history":[],
-            "current":{"id":Uuid::new_v4(),"status":"failed","attempt":1,"created_at":1,"finished_at":2}
-        })).unwrap();
-        assert!(task.input.goal_id.is_none());
+        let mut task = Task::new(
+            Uuid::new_v4(),
+            serde_json::from_value(
+                json!({"objective":"test","harness_id":"h","workspace_id":"ws"}),
+            )
+            .unwrap(),
+        );
+        assert!(task.input.parent_id.is_none());
         assert!(task.input.allowed_harness_ids.is_empty());
+        task.current
+            .finish(Status::Failed, ExecutionResult::default())
+            .unwrap();
         task.retry().unwrap();
         assert_eq!(task.current.attempt, 2);
     }
 
     #[tokio::test]
-    async fn legacy_goals_require_a_unique_owner_and_consistent_workspaces() {
+    async fn reopen_preserves_checkpoint_and_acceptance_and_rejects_cross_parent_evidence() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();
-        let [owned, shared, foreign, loose] = std::array::from_fn(|_| Uuid::new_v4());
-        let projects = ProjectCatalog::from_snapshot(
-            &json!({"revision":1,"projects":[
-                {"id":"p","name":"P","workspaceId":"ws","goalIds":[owned,shared,foreign]},
-                {"id":"q","name":"Q","workspaceId":"other","goalIds":[shared]}
-            ]})
-            .to_string(),
-        )
-        .unwrap();
-        {
-            let conn = store.db.lock().await;
-            for id in [owned, shared, foreign, loose] {
-                let goal = Goal::new(
-                    id,
-                    serde_json::from_value(json!({
-                        "objective":"old","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
-                    }))
-                    .unwrap(),
-                )
-                .unwrap();
-                save_goal(&conn, &goal).await.unwrap();
-            }
-            for (goal, ws) in [(owned, "ws"), (foreign, "other")] {
-                let task = Task::new(
-                    Uuid::new_v4(),
-                    serde_json::from_value(json!({
-                        "objective":"test","harness_id":"h","workspace_id":ws,"goal_id":goal
-                    }))
-                    .unwrap(),
-                );
-                save(&conn, &task).await.unwrap();
-            }
-        }
-        store
-            .assign_legacy_goals(store.goals().await.unwrap(), &projects)
-            .await
-            .unwrap();
-        drop(store);
-        let store = Store::open(dir.path()).await.unwrap();
-        assert_eq!(
-            store
-                .goal(owned)
-                .await
-                .unwrap()
-                .original
-                .project_id
-                .as_deref(),
-            Some("p")
-        );
-        for id in [shared, foreign, loose] {
-            assert!(store.goal(id).await.unwrap().original.project_id.is_none());
-        }
-        assert_eq!(store.scoped_tasks(Some("global")).await.unwrap().len(), 1);
-        assert_eq!(store.scoped_tasks(Some("p")).await.unwrap().len(), 1);
-        assert!(store.scoped_tasks(Some("q")).await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn reopen_preserves_checkpoint_and_acceptance_and_rejects_cross_goal_evidence() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).await.unwrap();
-        let goal = Uuid::new_v4();
+        let parent = Uuid::new_v4();
         let other = Uuid::new_v4();
         let criterion = Uuid::new_v4();
         let task_id = Uuid::new_v4();
         store.seed_project().await;
-        for id in [goal, other] {
+        for id in [parent, other] {
             let input = serde_json::from_value(json!({"project_id":"p","objective":"study",
                 "criteria":[{"id":criterion,"description":"report"}]}))
             .unwrap();
-            store.create_goal(id, input).await.unwrap();
+            store.create(id, input).await.unwrap();
         }
         let (task, _) = store
             .create(
                 task_id,
                 serde_json::from_value(json!({
-                    "objective":"test","harness_id":"h","workspace_id":"ws","goal_id":goal
+                    "objective":"test","harness_id":"h","workspace_id":"ws","parent_id":parent
                 }))
                 .unwrap(),
             )
@@ -793,11 +638,164 @@ mod tests {
             store.command(other, accept()).await,
             Err(Error::Conflict(_))
         ));
-        let decision = store.command(goal, accept()).await.unwrap();
+        let decision = store.command(parent, accept()).await.unwrap();
         drop(store);
         let reopened = Store::open(dir.path()).await.unwrap();
         assert_eq!(json!(reopened.get(task_id).await.unwrap()), json!(accepted));
-        assert_eq!(json!(reopened.goal(goal).await.unwrap()), json!(decision));
-        assert_eq!(reopened.goals().await.unwrap().len(), 2);
+        assert_eq!(json!(reopened.get(parent).await.unwrap()), json!(decision));
+        assert_eq!(reopened.list(false).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn nested_tasks_validate_links_inherit_context_and_roll_up_only_after_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let [root, branch, leaf, dependent, other] = std::array::from_fn(|_| Uuid::new_v4());
+        let criterion = Uuid::new_v4();
+        for (id, input) in [
+            (
+                root,
+                json!({"project_id":"p","title":"Plan","constraints":["one"]}),
+            ),
+            (
+                branch,
+                json!({"parent_id":root,"title":"Group","constraints":["two"]}),
+            ),
+            (
+                leaf,
+                json!({"parent_id":branch,"title":"Do","criteria":[{"id":criterion,"description":"proof"}]}),
+            ),
+            (
+                dependent,
+                json!({"project_id":"p","title":"Next","depends_on":[branch]}),
+            ),
+            (other, json!({"project_id":"p","title":"Other"})),
+        ] {
+            let (task, created) = store
+                .create(id, serde_json::from_value(input).unwrap())
+                .await
+                .unwrap();
+            assert!(created);
+            assert!(json!(task).get("current").is_none());
+            assert_eq!(task.input.workspace_id, "ws");
+        }
+        let cmd = |version: u64, action: serde_json::Value| {
+            serde_json::from_value(json!({"version":version,"reviewer":"user","action":action}))
+                .unwrap()
+        };
+        let move_to = |parent| cmd(1, json!({"kind":"move","parent_id":parent,"sort_order":5}));
+        assert!(store.command(root, move_to(leaf)).await.is_err());
+        assert!(store.command(dependent, move_to(branch)).await.is_err());
+        assert!(
+            store
+                .command(branch, cmd(1, json!({"kind":"complete"})))
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .create(
+                    Uuid::new_v4(),
+                    serde_json::from_value(
+                        json!({"project_id":"different","title":"bad","parent_id":root})
+                    )
+                    .unwrap()
+                )
+                .await
+                .is_err()
+        );
+        let tree = store.tree().await.unwrap();
+        let ctx = tree.context(tree.get(leaf).unwrap()).unwrap();
+        assert_eq!(ctx["constraints"], json!(["one", "two"]));
+        assert_eq!(ctx["ancestors"][0]["task_id"], json!(root));
+        assert_eq!(tree.get(dependent).unwrap().status, TaskStatus::Blocked);
+        store
+            .command(root, cmd(1, json!({"kind":"pause"})))
+            .await
+            .unwrap();
+        let tree = store.tree().await.unwrap();
+        assert!(tree.dispatchable(tree.get(leaf).unwrap()).is_err());
+        store
+            .command(root, cmd(2, json!({"kind":"resume"})))
+            .await
+            .unwrap();
+        store.command(leaf,cmd(1,json!({"kind":"verify","criterion_id":criterion,"evidence":"log","note":"verified"}))).await.unwrap();
+        store
+            .command(leaf, cmd(2, json!({"kind":"complete"})))
+            .await
+            .unwrap();
+        let tree = store.tree().await.unwrap();
+        let group = tree.get(branch).unwrap();
+        assert_eq!(group.status, TaskStatus::InReview);
+        assert_eq!(group.progress.done, 1);
+        assert_eq!(
+            tree.context(group).unwrap()["completed_children"][0]["summary"],
+            "log"
+        );
+        assert_eq!(
+            tree.context(group).unwrap()["completed_children"][0]["title"],
+            "Do"
+        );
+        assert_eq!(tree.get(root).unwrap().progress.done, 0);
+        store.command(branch, move_to(other)).await.unwrap();
+        store
+            .command(branch, cmd(2, json!({"kind":"complete"})))
+            .await
+            .unwrap();
+        let tree = store.tree().await.unwrap();
+        assert_eq!(tree.get(other).unwrap().status, TaskStatus::InReview);
+        assert_eq!(tree.get(root).unwrap().progress.total, 0);
+        assert_eq!(tree.get(dependent).unwrap().status, TaskStatus::Todo);
+        let remove = || Removal {
+            id: other,
+            version: 1,
+            tasks: [(leaf, 3), (branch, 3)].into_iter().collect(),
+        };
+        assert!(store.remove(remove()).await.is_err());
+        store
+            .remove(Removal {
+                id: dependent,
+                version: 1,
+                tasks: Default::default(),
+            })
+            .await
+            .unwrap();
+        let mut stale = remove();
+        stale.tasks.remove(&leaf);
+        assert!(store.remove(stale).await.is_err());
+        store.remove(remove()).await.unwrap();
+        assert_eq!(store.list(false).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn ready_queue_survives_restart_and_respects_priority_and_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let [early, urgent, blocked] = std::array::from_fn(|_| Uuid::new_v4());
+        for (id, priority, deps) in [
+            (early, 1, vec![]),
+            (urgent, 5, vec![]),
+            (blocked, 10, vec![early]),
+        ] {
+            let input =
+                serde_json::from_value(json!({"project_id":"p","title":"queue","harness_id":"h",
+                "when_ready":true,"priority":priority,"depends_on":deps}))
+                .unwrap();
+            store.create(id, input).await.unwrap();
+        }
+        drop(store);
+        let store = Store::open(dir.path()).await.unwrap();
+        store.mark_missed(now()).await.unwrap();
+        let due = store.due(now(), false).await.unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, urgent);
+        assert_eq!(
+            store.get(blocked).await.unwrap().current.status,
+            Status::Queued
+        );
+        store.change(urgent, due[0].1, Task::cancel).await.unwrap();
+        assert_eq!(store.due(now(), false).await.unwrap()[0].0, early);
     }
 }

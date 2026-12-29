@@ -3063,12 +3063,18 @@ impl AcpManager {
         Ok(session)
     }
 
+    pub async fn migrate_task_bindings(
+        &self,
+        roots: &std::collections::HashMap<String, String>,
+    ) -> Result<()> {
+        self.storage.migrate_task_bindings(roots).await
+    }
+
     pub async fn detach_deleted_work(
         &self,
-        goals: &std::collections::HashSet<uuid::Uuid>,
         tasks: &std::collections::HashSet<uuid::Uuid>,
     ) -> Result<()> {
-        for id in self.storage.detach_deleted_work(goals, tasks).await? {
+        for id in self.storage.detach_deleted_work(tasks).await? {
             self.emit_session_summary(&id).await;
         }
         Ok(())
