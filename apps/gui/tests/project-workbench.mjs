@@ -78,7 +78,17 @@ try {
       assert.equal(sessions[0].work_context.task_id, rootTask.id);
       Object.assign(sessions[0].work_context, { task_id: "waiting", run_id: "attempt" });
       waiting.status = "in_review";
-      waiting.current.status = "succeeded";
+      Object.assign(sessions[0], { status: "idle", live: true });
+      const turns = ["draft", "followup"].map((turn_id, i) => ({
+        turn_id, prompt_preview: "Task message " + i, started_at: Date.now(), finished_at: Date.now(), status: "succeeded", files: 0,
+      }));
+      Object.assign(waiting.current, { status: "succeeded", created_at: Date.now(), finished_at: Date.now(), turns, binding: { session_id: "one", turn_id: "followup" },
+        candidate_turn_id: "draft", result: { assistant_text: "Original result", touched_paths: [] } });
+      sessions[0].events = turns.flatMap(({ turn_id, prompt_preview }, i) =>
+        ["user_prompt", "assistant_message", "turn_end"].map((kind, j) => ({
+          turn_id, kind, seq: 3 * i + j + 1, created_at: Date.now(),
+          payload: j === 2 ? { stop_reason: "end_turn" } : { text: j ? "Result " + i : prompt_preview },
+        })));
       return route.fulfill({ json: waiting });
     }
     if (path === "/tasks") return route.fulfill({ json: [] });
@@ -208,6 +218,21 @@ try {
   await projectDialog.getByRole("button", { name: "Save" }).click();
   await button("Archive project").click();
   assert.equal(await tabs.first().getAttribute("data-context-tab-id"), globalId);
+  // Search live switch targets in both palette modes and restore each layout.
+  const paletteInput = page.locator("[cmdk-input]");
+  const projectRows = page.locator('[cmdk-item][data-value^="cmd:project.switch."]');
+  await page.keyboard.press("Control+k");
+  await paletteInput.fill("project");
+  await projectRows.filter({ hasText: "Alpha" }).waitFor();
+  assert.equal(await projectRows.count(), 1);
+  await paletteInput.fill("alp");
+  await paletteInput.press("Enter");
+  await paletteInput.waitFor({ state: "hidden" });
+  await panes.nth(1).waitFor();
+  await page.keyboard.press("Control+Shift+p");
+  await paletteInput.fill("global");
+  await projectRows.filter({ hasText: "Global workbench" }).click();
+  assert.equal(await tabs.first().getAttribute("data-context-tab-id"), globalId);
   await sidebar.locator("summary").click();
   await button("Beta 2").click();
   await button("Beta 2").click();
@@ -274,6 +299,7 @@ try {
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.equal(launches.length, 0);
   await newInWorkspace.click();
+  await picker.locator("input").click();
   await picker.locator("input").fill("fixture");
   await picker.locator("[data-acp-pick-harness]").nth(1).waitFor({ state: "detached" });
   assert.equal(await picker.locator("[data-acp-pick-harness]").count(), 1);
@@ -318,14 +344,14 @@ try {
   await page.locator('[data-acp-session="one"]').waitFor();
   assert.equal(await button("Alpha").getAttribute("aria-current"), "true");
 
-  rootTask = { id: "root", parent_id: null, status: "in_progress", title: "Assess sources", decisions: [], history: [], constraints: [],
+  rootTask = { id: "root", parent_id: null, updated_at: Date.now(), version: 1, sort_order: 1, status: "in_progress", title: "Assess sources", decisions: [], history: [], constraints: [],
     depends_on: [], progress: { total: 1, done: 0 }, project_id: catalog.projects.find(p => p.workspaceId === "ws").id,
     input: { workspace_id: "ws" } };
   // Binding the root must allow a claim several levels down its branch.
   branch = Array.from({ length: 7 }, (_, i) => ({
     ...rootTask, id: "part-" + i, parent_id: i ? "part-" + (i - 1) : rootTask.id, title: "Part " + (i + 1),
   }));
-  waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, parent_id: branch.at(-1).id, status: "todo",
+  waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, updated_at: Date.now(), parent_id: branch.at(-1).id, status: "todo",
     progress: { total: 0, done: 0 }, current: { id: "attempt", attempt: 1, status: "awaiting_claim", harness_id: "fixture" } };
   const composerTask = page.locator('[data-acp-session="one"]').getByTestId("composer-task");
   const taskPicker = page.getByTestId("composer-task-picker");
@@ -367,6 +393,45 @@ try {
   await claimTask.selectOption("waiting");
   assert.match(await claimTask.locator("option:checked").textContent(), /Assess sources \/ Part 1 .* Part 7 \/ Read abstract/);
   await inspector.getByRole("button", { name: "Claim and run" }).click();
+  await composerTask.getByText(/Continue task/).waitFor();
+  await toggleSettings.press("Enter");
+  await inspector.waitFor({ state: "hidden" });
+  const firstReply = page.locator('[data-task-turn="draft"]');
+  await firstReply.getByText("Candidate").waitFor();
+  await page.locator('[data-task-turn="followup"]').getByRole("button", { name: "Use as result" }).waitFor();
+  await page.route("**/tasks/waiting/runs/attempt/turns/draft", route => route.fulfill({ json: {
+    prompt: "Task message 0", result: waiting.current.result,
+  } }));
+  await firstReply.getByRole("button", { name: /Read abstract/ }).click();
+  const draftEntry = page.locator('.explorer-entry[data-turn-id="draft"]');
+  await draftEntry.locator(".explorer-body").getByText("Original result", { exact: true }).waitFor();
+  assert.equal(await draftEntry.getByRole("treeitem").getAttribute("aria-selected"), "true");
+  await draftEntry.getByRole("button", { name: "Open session" }).click();
+  await page.getByText("Task message 0", { exact: true }).first().waitFor();
+  await composerTask.waitFor();
+  if (await inspector.isVisible()) await toggleSettings.press("Enter");
+  const sentPrompts = [];
+  await page.route("**/api/v1/acp/sessions/one/prompt", route => {
+    sentPrompts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { turn_id: "prompt-" + sentPrompts.length } });
+  });
+  await composerTask.click();
+  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).check();
+  await composerTask.getByText("Outside task").waitFor();
+  for (const text of ["Unrelated question", "Continue the original work"]) {
+    await taskDraft.click();
+    await taskDraft.pressSequentially(text);
+    const sent = page.waitForResponse(response => response.url().endsWith("/one/prompt"));
+    await page.locator('[data-acp-session="one"]').getByRole("button", { name: "Send", exact: true }).click();
+    await sent;
+    await composerTask.getByText(/Continue task/).waitFor();
+  }
+  assert.equal(sentPrompts[0].skip_task, true);
+  assert.equal(sentPrompts[0].task_target, undefined);
+  assert.deepEqual(sentPrompts[1].task_target, sessions[0].work_context);
+  assert.equal(sentPrompts[1].skip_task, undefined);
+  await toggleSettings.press("Enter");
+  await inspector.locator('[data-acp-settings-tab="settings"]').click();
   await inspector.getByRole("button", { name: "Keep task context only" }).click();
   await inspector.getByRole("button", { name: "Keep task context only" }).waitFor({ state: "hidden" });
   assert.equal(await taskSelect.inputValue(), "waiting");

@@ -6,6 +6,7 @@ import { AgentStatusIcon } from "@/features/agent";
 import { acpAgentStatus, acpSessionStep, ensureAcpLoaded, openAcpSessionTab, useAcpSelector } from "@/features/acp";
 import type { RunPart } from "./explorer-rows";
 import { date, fields, reviewerName, type Checkpoint, type Run, type Task } from "./model";
+import { RunFiles } from "./run-files";
 import { WorkReport } from "./work-report";
 
 export function CheckpointView({ value }: { value: Checkpoint }) {
@@ -27,7 +28,7 @@ export function useSessionAvailable(sessionId?: string) {
   return available;
 }
 
-export function RunSessionButton({ run, compact }: { run: Run; compact?: boolean }) {
+export function RunSessionButton({ run, compact, turnId }: { run: Run; compact?: boolean; turnId?: string }) {
   const { t } = useTranslation("work");
   const sessionId = run.binding?.session_id ?? run.claimed_session_id;
   const available = useSessionAvailable(sessionId);
@@ -36,7 +37,7 @@ export function RunSessionButton({ run, compact }: { run: Run; compact?: boolean
     ? <span className="explorer-session" title={t("sessionUnavailable")}><Unplug size={14} aria-label={t("sessionUnavailable")} /></span>
     : <small className="ml-auto">{t("sessionUnavailable")}</small>;
   return <Button size={compact ? "icon-xs" : "xs"} variant="ghost" className={compact ? "explorer-session" : "ml-auto"}
-    title={t("session")} aria-label={t("session")} onClick={() => openAcpSessionTab(sessionId)}>
+    title={t("session")} aria-label={t("session")} onClick={() => openAcpSessionTab(sessionId, undefined, { turnId: turnId ?? run.binding?.turn_id })}>
     {!compact && t("session")}<ArrowUpRight className="size-4" />
   </Button>;
 }
@@ -65,7 +66,7 @@ export function RunActivity({ task, run }: { task: Task; run: Run }) {
   </span>;
 }
 
-export function RunPartBody({ workspaceId, run, part, inline }: { workspaceId: string; run: Run; part: RunPart; inline?: boolean }) {
+export function RunPartBody({ taskId, workspaceId, run, part, inline }: { taskId: string; workspaceId: string; run: Run; part: RunPart; inline?: boolean }) {
   const { t } = useTranslation("work");
   const { task_context: context, result, review } = run;
   switch (part) {
@@ -81,9 +82,12 @@ export function RunPartBody({ workspaceId, run, part, inline }: { workspaceId: s
           <p className="work-note">{t(run.status === "succeeded" && !review ? "missingEvidence" : "noRunOutput")}</p>}
       </>;
     }
-    case "paths": return <div className="work-output">{result?.touched_paths.join("\n")}</div>;
+    case "paths": return <RunFiles key={run.id} taskId={taskId} workspaceId={workspaceId} run={run} />;
     case "reviewRecord": return review && <div className="work-panel">
       <p><b>{t(review.decision === "accept" ? "accepted" : "returned")}</b> · {reviewerName(review.reviewer, t)} <small>{date(review.at)}</small></p>
+      {!!review.source_turn_ids?.length && !!run.turns?.length && <p className="work-note">
+        {t("turnEvidence")} · {run.turns.flatMap((turn, i) => review.source_turn_ids?.includes(turn.turn_id) ? [t("turnNumber", { n: i + 1 })] : []).join(" · ")}
+      </p>}
       <p>{review.note}</p>
       {review.evidence && <><WorkReport workspaceId={workspaceId} text={review.evidence} evidence initialOpen={false} />
         <small className="block font-mono">SHA-256 {review.evidence_sha256}</small></>}

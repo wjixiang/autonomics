@@ -131,8 +131,8 @@ impl Scope {
     ) -> Result<Value> {
         let worker = if let Some(owner) = self.worker {
             let task = self.task(owner).await?;
-            self.require_turn(&task).await?;
-            Some((owner, task.current.id))
+            let turn = self.require_turn(&task).await?;
+            Some((owner, task.current.id, turn))
         } else {
             if let Some(parent) = parent {
                 self.task(parent).await?;
@@ -152,7 +152,7 @@ impl Scope {
         Ok(task.overview())
     }
 
-    async fn require_turn(&self, task: &Task) -> Result<()> {
+    async fn require_turn(&self, task: &Task) -> Result<Uuid> {
         let b = task.current.binding.as_ref().ok_or(Error::Missing)?;
         if !matches!(task.current.status, Status::Running | Status::Dispatching)
             || task.current.cancel_requested_at.is_some()
@@ -164,7 +164,7 @@ impl Scope {
         {
             return Err(Error::Conflict("task turn is no longer active"));
         }
-        Ok(())
+        Ok(b.turn_id)
     }
 }
 
@@ -377,20 +377,13 @@ struct ReportProgress {
 impl Request for ReportProgress {
     async fn execute(self, scope: &Scope) -> Result<Value> {
         let task = scope.task(scope.worker.ok_or(Error::Missing)?).await?;
-        let binding = task.current.binding.as_ref().ok_or(Error::Missing)?;
-        if !scope
-            .plane
-            .acp
-            .is_active_turn(&scope.session, &binding.turn_id.to_string())
-            .await
-        {
-            return Err(Error::Conflict("task turn is no longer active"));
-        }
+        let turn = scope.require_turn(&task).await?;
         let task = scope
             .plane
             .store
             .change(task.id, task.current.id, |task| {
                 if !matches!(task.current.status, Status::Running | Status::Dispatching)
+                    || task.current.last_turn_id() != Some(turn)
                     || task.current.cancel_requested_at.is_some()
                 {
                     return Err(Error::Conflict("task is no longer running"));

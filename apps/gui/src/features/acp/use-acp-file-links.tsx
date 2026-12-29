@@ -67,5 +67,8 @@ export function useAcpFileLinks(
     return { address: path + location, actions };
   }, [rootPath, openMessageFileLink, openNativeFile, t, workspaceId]);
 
-  return { describeFileLink, openMessageFileLink, openNativeFile };
+  const canOpenFile = useCallback((path: string) =>
+    !!(workspaceId && rootPath && resolveAcpFileLink(path, rootPath)), [workspaceId, rootPath]);
+
+  return { describeFileLink, openMessageFileLink, openNativeFile, canOpenFile };
 }

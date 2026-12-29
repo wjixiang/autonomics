@@ -8,7 +8,9 @@ import { taskStatus } from "@/features/control-plane";
 import type { SessionDetail } from "./acp-types";
 import { useSessionWork } from "./session-work";
 
-export function ComposerTask({ detail, busy, saving, onSaving }: {
+export function ComposerTask({ detail, busy, saving, onSaving, skip, onSkip }: {
+  skip: boolean;
+  onSkip: (value: boolean) => void;
   detail: SessionDetail;
   busy: boolean;
   saving: boolean;
@@ -49,6 +51,9 @@ export function ComposerTask({ detail, busy, saving, onSaving }: {
       <Icon className={saving ? "size-3.5 shrink-0 animate-spin" : "size-3.5 shrink-0"} />
       {work && <>
         <span className="truncate font-medium">{bound?.title ?? (snapshot ? work.task_id : t("loading"))}</span>
+        {skip ? <span className="shrink-0 text-amber-500">{t("turnSkipped")}</span>
+          : state.continuing && bound?.current ? <span className="shrink-0 text-primary">{t("attempt", { n: bound.current.attempt })} · {t("turnContinue")}</span>
+          : snapshot && !state.target && <span className="shrink-0 text-muted-foreground">{t("turnContext")}</span>}
         {status && <span className="shrink-0 text-muted-foreground">{status}</span>}
         {bound && bound.progress.total > 0 && <span className="shrink-0 tabular-nums">{bound.progress.done}/{bound.progress.total}</span>}
         <ChevronDown className="size-3 shrink-0" />
@@ -63,6 +68,10 @@ export function ComposerTask({ detail, busy, saving, onSaving }: {
         </Button>}
       </div>
       {work && <p className="line-clamp-3 break-words px-1 text-muted-foreground" title={path}>{path}</p>}
+      {work && <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-accent">
+        <input type="checkbox" checked={skip} onChange={e => { onSkip(e.target.checked); setOpen(false); }} />
+        {t("turnSkip")}
+      </label>}
       {disabled && !saving && !detail.archived && <p className="px-1 text-muted-foreground">{t("bindingBusy")}</p>}
       {loadError && <p role="alert" className="break-words px-1 text-destructive">{loadError}</p>}
       {!disabled && snapshot && <>

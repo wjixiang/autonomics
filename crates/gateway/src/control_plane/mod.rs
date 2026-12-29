@@ -1,7 +1,7 @@
-//! Durable, manual and one-shot scheduled work. An ACP turn is one attempt, never
-//! authoritative evidence of user acceptance.
+//! Durable, manual and one-shot scheduled work. Each attempt can span multiple ACP turns.
 mod agent;
 pub(crate) mod api;
+mod diffs;
 mod dispatch;
 mod projects;
 mod review;
@@ -9,6 +9,7 @@ mod scheduler;
 mod session;
 mod store;
 mod tree;
+mod turns;
 mod worker;
 
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use dispatch::{DispatchRequest, DispatchResult};
 use review::*;
 use store::Store;
 use tree::*;
+use turns::*;
 
 pub(crate) struct ControlPlane {
     store: Store,
@@ -31,6 +33,7 @@ pub(crate) struct ControlPlane {
     // Serialize project binding with workspace archive/delete across the two stores.
     pub(crate) project_binding: tokio::sync::Mutex<()>,
     work_gate: tokio::sync::Mutex<()>,
+    turn_settled: tokio::sync::Notify,
     schedule_changed: Arc<tokio::sync::Notify>,
 }
 
@@ -211,7 +214,12 @@ struct Run {
     claimed_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dispatch_root_id: Option<Uuid>,
+    /// Most recent turn, used for live operations only while the run is active.
     binding: Option<Binding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    turns: Vec<TaskTurn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    candidate_turn_id: Option<Uuid>,
     model: Option<String>,
     harness_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,13 +240,15 @@ struct Binding {
     turn_id: Uuid,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[schema(as = ControlPlaneExecutionResult)]
 struct ExecutionResult {
     stop_reason: Option<String>,
     error: Option<String>,
     assistant_text: String,
     touched_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diff_turn_id: Option<Uuid>,
     usage: Option<acp::UsageInfo>,
 }
 
@@ -272,6 +282,8 @@ impl Run {
             claimed_session_id: None,
             dispatch_root_id: None,
             binding: None,
+            turns: vec![],
+            candidate_turn_id: None,
             model: None,
             harness_id: None,
             task_context: None,

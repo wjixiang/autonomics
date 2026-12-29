@@ -2434,6 +2434,35 @@ async fn list_sessions_filters_workspace_family_and_events_endpoint_pages_cleanl
         .expect("tool_call event present");
     assert_eq!(tool_event["payload"]["_truncated"], true);
 
+    // A task can page backwards within its bound turn without picking up
+    // unrelated events or moving the session-wide polling cursor.
+    let turn = tool_event["turn_id"].as_str().unwrap();
+    let before = events.last().unwrap()["seq"].as_i64().unwrap();
+    for (id, count) in [(turn, 1), ("another-turn", 0)] {
+        let page: Value = http
+            .get(format!("{base}/acp/sessions/{s_peer_same}/events"))
+            .bearer_auth(&daemon.token)
+            .query(&[
+                ("turn_id", id),
+                ("kinds", "tool_call,assistant_message"),
+                ("before_seq", &before.to_string()),
+            ])
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(page["last_seq"], last_seq);
+        assert_eq!(page["total_matching_events"], count);
+        if count == 1 {
+            assert_eq!(page["events"][0]["seq"], tool_event["seq"]);
+            assert_eq!(page["events"][0]["payload"]["rawOutput"], "x".repeat(200));
+        }
+    }
+
     // Incremental poll with after_seq=last_seq returns 0 new events while preserving last_seq.
     let tail_page: Value = http
         .get(format!("{base}/acp/sessions/{s_peer_same}/events"))

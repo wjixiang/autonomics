@@ -1,10 +1,11 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, Check, ClipboardCheck, Eye, FileText, LoaderCircle, Pencil, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { completeAcp } from "@/features/acp";
+import { fetchTurn } from "./task-turn";
 import { auditPrompt } from "./audit-prompt";
 import type { DialogContext } from "./action-dialog";
 import { useSessionAvailable } from "./run-record";
@@ -16,7 +17,8 @@ type Props = DialogContext & {
   task: Task;
 };
 
-function ReviewDocument({ workspaceId, label, text, edit, writing }: {
+function ReviewDocument({ workspaceId, label, text, edit, writing, children }: {
+  children?: ReactNode;
   workspaceId: string;
   label: string; text: string; edit?: (value: string) => void; writing: boolean;
 }) {
@@ -33,6 +35,7 @@ function ReviewDocument({ workspaceId, label, text, edit, writing }: {
       </Button>
       <CopyReportButton text={text} />
     </div>
+    {children}
     {source && edit
       ? <Textarea className="review-editor" name="evidence" aria-label={label} value={text}
           placeholder={t("writeEvidence")} spellCheck={false} disabled={writing} onChange={e => edit(e.target.value)} />
@@ -46,8 +49,38 @@ function ReviewDocument({ workspaceId, label, text, edit, writing }: {
 export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: Props) {
   const { t, i18n } = useTranslation("work");
   const run = task.current;
-  const original = run?.result?.assistant_text ?? "";
-  const [draft, setDraft] = useState(original);
+  const turns = run?.turns ?? [];
+  const latest = turns.filter(turn => turn.status === "succeeded").at(-1);
+  // An empty successful turn can still be reviewed with hand-written evidence.
+  const candidate = run?.candidate_turn_id ?? latest?.turn_id;
+  const candidateIndex = turns.findIndex(turn => turn.turn_id === candidate);
+  const [sources, setSources] = useState<string[]>(() => candidate ? [candidate] : []);
+  const [replies, setReplies] = useState<Record<string, string>>(() => candidate
+    ? { [candidate]: run?.result?.assistant_text ?? "" } : {});
+  const [sourceError, setSourceError] = useState("");
+  const loading = sources.some(id => replies[id] === undefined);
+  const unavailable = loading || (!!turns.length && !sources.length);
+  const original = turns.length ? sources.map(id => {
+    const heading = sources.length < 2 ? "" : "## " + t("turnNumber", { n: turns.findIndex(turn => turn.turn_id === id) + 1 }) + "\n\n";
+    return replies[id]?.trim() ? heading + replies[id] : "";
+  }).filter(Boolean).join("\n\n") : run?.result?.assistant_text ?? "";
+  const [edited, setEdited] = useState<string>();
+  const draft = edited ?? original;
+  const drafts = useRef(new Map<string, { edited?: string; notes: { accept: string; return: string } }>());
+  useEffect(() => {
+    if (!run || !loading) return;
+    const controller = new AbortController();
+    const missing = sources.filter(id => replies[id] === undefined);
+    void Promise.all(missing.map(async id => {
+      const detail = await fetchTurn(task.id, run.id, id, controller.signal);
+      return [id, detail.result?.assistant_text ?? ""] as const;
+    })).then(entries => {
+      if (!controller.signal.aborted) setReplies(prev => ({ ...prev, ...Object.fromEntries(entries) }));
+    }).catch(reason => {
+      if (!controller.signal.aborted) setSourceError(String(reason));
+    });
+    return () => controller.abort();
+  }, [task.id, run, sources, replies, loading]);
   const [error, setError] = useState("");
   const stale = data.tasks.find(node => node.id === task.id)?.version !== task.version;
   const [decision, setDecision] = useState<"accept" | "return">();
@@ -78,11 +111,29 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
 
   function editEvidence(value: string) {
     cancelGeneration();
-    setDraft(value);
+    setEdited(value);
+  }
+
+  function toggleTurn(id: string) {
+    const selected = new Set(sources);
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    chooseTurns(turns.map(turn => turn.turn_id).filter(key => selected.has(key)));
+  }
+
+  function chooseTurns(next: string[]) {
+    cancelGeneration();
+    setSourceError("");
+    setError("");
+    drafts.current.set(sources.join(), { edited, notes });
+    const saved = drafts.current.get(next.join());
+    setSources(next);
+    setEdited(saved?.edited);
+    setNotes(saved?.notes ?? { accept: "", return: "" });
   }
 
   async function generateNote() {
-    if (!decision || !run || generation || stale || writing) return;
+    if (unavailable || !decision || !run || generation || stale || writing) return;
     const controller = new AbortController();
     setGeneration(controller);
     setError("");
@@ -110,7 +161,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (writing || stale || generation || !decision) return;
+    if (unavailable || writing || stale || generation || !decision) return;
     const note = notes[decision].trim();
     if (editable && !snapshot.trim()) return setError(t("emptyEvidence"));
     if (!note) return setError(t("reviewRequired", { field: noteLabel }));
@@ -121,6 +172,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
       if (!run) return setError(t("stale"));
       await write("POST", path + "/runs/" + run.id + "/review", {
         version, decision, note, evidence: returning ? null : snapshot,
+        ...(turns.length ? { source_turn_ids: sources, through_turn_id: run.binding?.turn_id } : {}),
         ...(autoReturn ? { redispatch: true } : {}),
       });
       navigate("tasks", task.id);
@@ -137,8 +189,29 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
           <DialogTitle><ClipboardCheck size={17} />{title}</DialogTitle>
         </DialogHeader>
         <ReviewDocument workspaceId={task.input.workspace_id} label={t(!editable ? "runOutput" : "evidence")}
-          text={evidence}
-          edit={editable ? editEvidence : undefined} writing={writing} />
+          text={unavailable ? "" : evidence}
+          edit={editable ? editEvidence : undefined} writing={writing || unavailable}>
+          {turns.length > 1 && <fieldset className="review-turns" disabled={writing || stale}>
+            <legend>{t("turnChoose")}</legend>
+            {turns.map((turn, i) => <label key={turn.turn_id} title={turn.prompt_preview}>
+              <input type="checkbox" disabled={turn.status !== "succeeded"} checked={sources.includes(turn.turn_id)}
+                onChange={() => toggleTurn(turn.turn_id)} />
+              <span>{t("turnNumber", { n: i + 1 })}</span>
+              <span className="truncate">{turn.prompt_preview || task.title}</span>
+              {turn.turn_id === run?.candidate_turn_id ? <span className="text-primary">{t("turnCandidate")}</span>
+                : turn.status !== "succeeded" && <span>{t("status." + turn.status)}</span>}
+            </label>)}
+            {sourceError ? <p role="alert" className="text-destructive">{sourceError}</p>
+              : loading ? <p role="status">{t("turnLoading")}</p>
+              : run && turns.at(-1)?.turn_id !== candidate && sources.length === 1 && sources[0] === candidate &&
+                <div className="flex flex-wrap items-center gap-1 pt-1">
+                  {t("turnLater", { n: candidateIndex + 1, count: turns.length - candidateIndex - 1 })}
+                  {latest && latest.turn_id !== candidate && <Button size="xs" variant="ghost" className="text-primary" type="button"
+                    onClick={() => chooseTurns([latest.turn_id])}>{t("turnUseLatest")}</Button>}
+                </div>}
+            {(edited !== undefined || notes.accept || notes.return) && <p>{t("turnChanged")}</p>}
+          </fieldset>}
+        </ReviewDocument>
         <div className="work-form review-fields">
           <div className="review-context">
             <p>{task.title}</p>
@@ -168,7 +241,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
             <div className="flex flex-wrap items-center justify-between gap-1">
               <label htmlFor={noteId}>{noteLabel}</label>
               <Button type="button" size="xs" variant="ghost" className="text-primary"
-                disabled={!generation && (writing || stale || !run || (editable && !evidence.trim()))}
+                disabled={!generation && (unavailable || writing || stale || !run || (editable && !evidence.trim()))}
                 onClick={() => generation ? cancelGeneration() : void generateNote()}>
                 {generation ? <LoaderCircle className="motion-safe:animate-spin" /> : <Sparkles />}
                 {t(generation ? "cancelAuditGeneration" : "generateAudit")}
@@ -199,7 +272,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
           {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
           <div>
             <Button variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-            <Button type="submit" disabled={writing || stale || !!generation || !decision}>
+            <Button type="submit" disabled={unavailable || writing || stale || !!generation || !decision}>
               {returning ? <Undo2 /> : <Check />}{t(writing ? "saving" : autoReturn ? "returnAndRun" : "submitAudit")}
             </Button>
           </div>

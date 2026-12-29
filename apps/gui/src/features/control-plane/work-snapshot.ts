@@ -29,6 +29,15 @@ function createFeed(projectId: string) {
     for (const notify of listeners) notify();
   }
 
+  // The ACP event precedes the outcome transaction. Coalesce adjacent end/start
+  // events and retain polling as a fallback for slow writes and reconnects.
+  let pending: number | undefined;
+  function changed() {
+    if (!listeners.size) return;
+    window.clearTimeout(pending);
+    pending = window.setTimeout(() => void refresh(true), 180);
+  }
+
   function poll() {
     if (!document.hidden) void refresh();
   }
@@ -48,15 +57,19 @@ function createFeed(projectId: string) {
       loading = undefined;
       state = { loadError: "" };
       window.clearInterval(timer);
+      window.clearTimeout(pending);
       document.removeEventListener("visibilitychange", poll);
     };
   }
 
   const read = () => state;
-  return { subscribe, read, refresh };
+  return { subscribe, read, refresh, changed };
 }
 
 const feeds = new Map<string, ReturnType<typeof createFeed>>();
+export function notifyTaskTurn(projectId: string) {
+  feeds.get(projectId)?.changed();
+}
 const inactive = () => () => {};
 export function useWorkSnapshot(projectId: string, active: boolean) {
   const feed = useMemo(() => {

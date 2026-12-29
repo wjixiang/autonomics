@@ -28,6 +28,8 @@ pub(super) enum Decision {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviewInput {
+    source_turn_ids: Option<Vec<Uuid>>,
+    through_turn_id: Option<Uuid>,
     version: u64,
     /// Queue another attempt in this run’s original ACP session on return.
     #[serde(default)]
@@ -44,6 +46,10 @@ pub(crate) struct ReviewInput {
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(super) struct TaskReview {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    source_turn_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    through_turn_id: Option<Uuid>,
     at: i64,
     reviewer: String,
     pub(super) decision: Decision,
@@ -70,8 +76,61 @@ impl ControlPlane {
         &self,
         id: Uuid,
         run: Uuid,
-        input: ReviewInput,
+        mut input: ReviewInput,
     ) -> Result<Task> {
+        let _gate = self.work_gate.lock().await;
+        let task = self.store.get(id).await?;
+        task.check_version(input.version)?;
+        let current = &task.current;
+        if current.id != run || current.status != Status::Succeeded || current.review.is_some() {
+            return Err(Error::Conflict("attempt is not awaiting review"));
+        }
+        if let Some(binding) = &current.binding
+            && self
+                .acp
+                .task_has_pending_prompt(&binding.session_id, id)
+                .await
+        {
+            return Err(Error::Conflict(
+                "finish or remove pending task messages before review",
+            ));
+        }
+        if input.through_turn_id.is_some() && input.through_turn_id != current.last_turn_id() {
+            return Err(Error::Conflict("turns changed since opening the review"));
+        }
+        input.through_turn_id = current.last_turn_id();
+        // Omission supports single-turn clients. An explicit empty or invalid
+        // selection must never silently approve a different deliverable.
+        let sources = if let Some(requested) = input.source_turn_ids.take() {
+            let ids: std::collections::HashSet<_> = requested.iter().copied().collect();
+            let selected: Vec<_> = current
+                .turns
+                .iter()
+                .filter(|turn| turn.status == Status::Succeeded && ids.contains(&turn.turn_id))
+                .map(|turn| turn.turn_id)
+                .collect();
+            if selected.is_empty() || selected.len() != requested.len() {
+                return Err(Error::Invalid(
+                    "select distinct successful turns from this attempt",
+                ));
+            }
+            if matches!(input.decision, Decision::Accept) && input.evidence.is_none() {
+                let mut replies = Vec::new();
+                for &turn in &selected {
+                    let detail = self.store.turn_detail(id, run, turn).await?;
+                    replies.push(detail.result.ok_or(Error::Missing)?.assistant_text);
+                }
+                input.evidence = Some(replies.join("\n\n"));
+            }
+            selected
+        } else {
+            current
+                .candidate_turn_id
+                .or(current.last_turn_id())
+                .into_iter()
+                .collect()
+        };
+        input.source_turn_ids = Some(sources);
         if !input.redispatch {
             return self.store.change(id, run, |task| task.review(input)).await;
         }
@@ -79,14 +138,6 @@ impl ControlPlane {
             return Err(Error::Invalid(
                 "only returned results can be dispatched again",
             ));
-        }
-        // Serialize the original session reservation with claims and manual dispatch.
-        // The store rechecks the attempt and version before committing both changes.
-        let _gate = self.work_gate.lock().await;
-        let task = self.store.get(id).await?;
-        task.check_version(input.version)?;
-        if task.current.id != run {
-            return Err(Error::Conflict("stale run ID"));
         }
         let binding = task
             .current
@@ -191,6 +242,8 @@ impl Task {
             evidence_sha256 = Some(digest(snapshot));
         }
         self.current.review = Some(TaskReview {
+            source_turn_ids: input.source_turn_ids.unwrap_or_default(),
+            through_turn_id: input.through_turn_id,
             at: now(),
             reviewer: input.reviewer,
             decision: input.decision,

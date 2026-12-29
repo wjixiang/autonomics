@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ArchiveRestore, Bookmark, Braces, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileText,
+  AlertTriangle, ArchiveRestore, Bookmark, Braces, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileText,
   History, Info, Play, Plus, ScrollText, Search, SquareTerminal, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps } from "@/features/acp";
 import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
+import { TurnBody, turnLabel } from "./task-turn";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
 import { date, harnessName, taskControls, pendingSession, taskStatus, type Data, type Navigate, type Open, type Task, type TaskCommand, type TaskIndex } from "./model";
 import { TaskMenu, useTaskDrag } from "./task-tree";
@@ -29,6 +30,21 @@ const runFiles = {
 function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; data: Data }) {
   const { t } = useTranslation("work");
   const { kind, task, progress } = row;
+  if (kind === "turn") {
+    const { turn, run, index } = row;
+    const time = turn.finished_at ?? turn.started_at;
+    const label = turnLabel(run, turn.turn_id, t);
+    return <>
+      <span className="explorer-name">
+        <span className="font-mono text-xs text-muted-foreground">{String(index + 1).padStart(2, "0")}</span>
+        {label && <span className="explorer-count explorer-result">{label}</span>}
+        <span className="explorer-label">{row.name}</span>
+      </span>
+      <span className="explorer-progress">{turn.files > 0 && <><Files size={13} /> {turn.files}</>}</span>
+      <span className="explorer-status"><Status value={turn.status} /></span>
+      <time className="explorer-date" dateTime={new Date(time).toISOString()}>{date(time)}</time>
+    </>;
+  }
   if (kind === "attempt") {
     const { run } = row;
     const id = run.harness_id || task.input.harness_id || "";
@@ -36,10 +52,15 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
     const icon = resolveHarnessIconProps({ harness_id: id, harness_name: name }, data.harnesses);
     const agent = [name, run.model].filter(Boolean).join(" · ");
     const time = run.finished_at ?? run.created_at;
+    const last = run.turns?.at(-1);
+    const warning = run.status === "succeeded" && last && last.status !== "succeeded";
     return <>
       <span className="explorer-name">
         <AcpAgentIcon {...icon} variant="inline" size={15} />
-        <span className="explorer-label">{row.name}</span>
+        <span className="explorer-label">
+          {row.name}{!!run.turns?.length && " · " + t("turnCount", { count: run.turns.length })}
+          {warning && <span className="explorer-warning" title={t("turnFailed")}><AlertTriangle size={14} aria-label={t("turnFailed")} /></span>}
+        </span>
         {agent && <span className="explorer-meta" title={agent}>{agent}</span>}
       </span>
       <span className="explorer-progress">{run.review && t(run.review.decision === "accept" ? "accepted" : "returned")}</span>
@@ -184,7 +205,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
     if (row.kind === "task" && task.current) next.set(task.id + "/runs", true);
     saveFolds(next);
     setCursor(row.key);
-    setOpened(null);
+    setOpened(row.kind === "turn" ? row.key : null);
     scrollTo.current = row.key;
   }, [reveal, rows, tree]);
   useLayoutEffect(() => {
@@ -303,7 +324,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
             <Entry row={row} expanded={shown} data={data} />
             {showActivity && task.current && <RunActivity task={task} run={task.current} />}
           </button>
-          {kind === "attempt" && <RunSessionButton run={row.run} compact />}
+          {(kind === "attempt" || kind === "turn") && <RunSessionButton run={row.run} turnId={kind === "turn" ? row.turn.turn_id : undefined} compact />}
           {controls && controls.primary.includes("restore") && <button className="explorer-add" title={t("restore")} aria-label={t("restore")}
             onClick={() => command(task, "restore")}><ArchiveRestore size={15} /></button>}
           {controls && controls.primary.includes("start") && <button className="explorer-dispatch" title={dispatch} aria-label={dispatch}
@@ -312,7 +333,8 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
             onClick={() => command(task, "newTask")}><Plus size={15} /></button>}
         </>;
         return <div key={key} className="explorer-entry" data-kind={kind} data-selected={chosen} data-open={shown}
-          data-task-id={task.id} data-run-id={"run" in row ? row.run.id : undefined} data-part={kind === "runPart" ? row.part : undefined}
+          data-task-id={task.id} data-run-id={"run" in row ? row.run.id : undefined} data-turn-id={kind === "turn" ? row.turn.turn_id : undefined}
+          data-part={kind === "runPart" ? row.part : kind === "turn" ? "runOutput" : undefined}
           style={{ "--level": depth } as CSSProperties}>
           {controls ? <TaskMenu task={task} tree={tree} controls={controls} command={command} onNewRoot={() => open({ kind: "newTask" })} onOpen={() => {
             select(row);
@@ -328,7 +350,8 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
           </section>}
           {shown && !folder && !isTask && <div className="explorer-body">
             {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
-            {kind === "runPart" && <div className="work-run"><RunPartBody workspaceId={task.input.workspace_id} run={row.run} part={row.part} inline /></div>}
+            {kind === "turn" && <TurnBody task={task} run={row.run} turn={row.turn} />}
+            {kind === "runPart" && <div className="work-run"><RunPartBody taskId={task.id} workspaceId={task.input.workspace_id} run={row.run} part={row.part} inline /></div>}
             {kind === "history" && <DecisionHistory task={task} navigate={navigate} />}
           </div>}
         </div>;

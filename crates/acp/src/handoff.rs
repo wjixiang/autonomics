@@ -174,7 +174,7 @@ fn excerpt_conversation(
 /// Tool calls in transcript order, with a call's later updates folded into
 /// it. An update reports only what changed, so a call keeps the input its
 /// first event carried.
-fn tool_calls(events: &[&StoredSessionEvent]) -> Vec<(usize, Value)> {
+pub(crate) fn tool_calls(events: &[&StoredSessionEvent]) -> Vec<(usize, Value)> {
     let mut out: Vec<(usize, Value)> = Vec::new();
     let mut slots: HashMap<(Option<String>, String), usize> = HashMap::new();
     for (message_index, event) in events.iter().enumerate() {

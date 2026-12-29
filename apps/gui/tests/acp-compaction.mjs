@@ -455,7 +455,8 @@ try {
   await activity.getByRole('button', { name: 'scanpy', exact: true }).click();
   await activity.waitFor({ state: 'hidden' });
   await skillPreview.locator('.view-lines').getByText('Scanpy workspace skill', { exact: false }).waitFor();
-  await page.getByRole('button', { name: 'Skill Browser', exact: true }).click();
+  await page.locator('nav').first().getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-settings-shell]').getByRole('tab', { name: 'Skill Browser', exact: true }).click();
   await page.getByRole('tab', { name: 'Skill Browser', selected: true }).waitFor();
   await page.getByRole('table', { name: 'Global skills' }).waitFor();
   await sessionTab.click();

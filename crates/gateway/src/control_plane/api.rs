@@ -23,6 +23,12 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/actions", post(task_action))
         .route("/tasks/{id}/start", post(start_task))
         .route("/tasks/{id}/dispatch", post(dispatch_tasks))
+        .route("/tasks/{id}/runs/{run}/turns/{turn}", get(turn_detail))
+        .route("/tasks/{id}/runs/{run}/turns/{turn}/diff", get(turn_diff))
+        .route(
+            "/tasks/{id}/runs/{run}/candidate",
+            axum::routing::put(select_candidate),
+        )
         .route("/tasks/{id}/runs/{run}/review", post(review_task))
         .route(
             "/tasks/{id}/runs/{run}/checkpoint",
@@ -179,8 +185,17 @@ pub(crate) async fn reconcile_task(
                 ));
             }
             task.current.reconciliation = Some(resolution.note);
-            task.current.status = Status::Abandoned;
-            task.current.finished_at = Some(now());
+            let run = &mut task.current;
+            run.finished_at = Some(now());
+            if let Some(turn) = run.turns.last_mut() {
+                turn.status = Status::Abandoned;
+                turn.finished_at = run.finished_at;
+            }
+            run.status = if run.candidate_turn_id.is_some() {
+                Status::Succeeded
+            } else {
+                Status::Abandoned
+            };
             Ok(())
         })
         .await?;
@@ -389,4 +404,59 @@ pub(crate) async fn delete_task(
         .delete_work(store::Removal { id, version, tasks })
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(get,path="/api/v1/tasks/{id}/runs/{run}/turns/{turn}",tag="tasks",responses((status=200,body=TaskTurnDetail),(status=404)))]
+pub(crate) async fn turn_detail(
+    State(state): State<GatewayState>,
+    Path((id, run, turn)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<TaskTurnDetail>> {
+    Ok(Json(state.tasks.store.turn_detail(id, run, turn).await?))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SelectCandidate {
+    version: u64,
+    turn_id: Uuid,
+}
+
+#[utoipa::path(put,path="/api/v1/tasks/{id}/runs/{run}/candidate",tag="tasks",request_body=SelectCandidate,responses((status=200,body=Task),(status=409)))]
+pub(crate) async fn select_candidate(
+    State(state): State<GatewayState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(body): Json<SelectCandidate>,
+) -> Result<Json<Task>> {
+    let detail = state.tasks.store.turn_detail(id, run, body.turn_id).await?;
+    let task = state
+        .tasks
+        .store
+        .change(id, run, |task| {
+            task.check_version(body.version)?;
+            let current = &mut task.current;
+            if current.review.is_some()
+                || current.status != Status::Succeeded
+                || current.turn(body.turn_id)?.status != Status::Succeeded
+            {
+                return Err(Error::Conflict(
+                    "select a successful turn in the unreviewed attempt",
+                ));
+            }
+            current.candidate_turn_id = Some(body.turn_id);
+            current.result = Some(detail.result.ok_or(Error::Missing)?);
+            Ok(())
+        })
+        .await?;
+    task_response(&state, task).await
+}
+
+#[utoipa::path(
+    get, path="/api/v1/tasks/{id}/runs/{run}/turns/{turn}/diff", tag="tasks",
+    responses((status=200, body=acp::TurnDiffSnapshot),(status=404))
+)]
+pub(crate) async fn turn_diff(
+    State(state): State<GatewayState>,
+    Path((id, run, turn)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<acp::TurnDiffSnapshot>> {
+    Ok(Json(state.tasks.store.turn_diff(id, run, turn).await?))
 }

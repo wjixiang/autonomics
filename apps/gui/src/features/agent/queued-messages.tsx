@@ -356,6 +356,7 @@ function QueuedRow({
         </span>
       )}
 
+      {message.taskLabel && <span className="max-w-40 truncate text-xs text-primary" title={message.taskLabel}>{message.taskLabel}</span>}
       {message.scheduledAt != null && (
         <span className="flex shrink-0 items-center gap-1">
           <Clock className="size-3" aria-hidden="true" />

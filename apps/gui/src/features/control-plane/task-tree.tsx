@@ -193,7 +193,7 @@ export function useTaskDashboard(projectId: string, tree: TaskIndex) {
   useEffect(() => {
     if (filter && !active) setFilter(undefined);
   }, [active, filter]);
-  const priority = ["permission", "question", "running", "in_review", "failed", "blocked", "queued", "in_progress", "todo"];
+  const priority = ["permission", "question", "running", "review", "in_review", "failed", "blocked", "queued", "in_progress", "todo"];
   const summaries = [...new Set([...priority, ...counts.keys()])].filter(s => s !== "done" && counts.has(s)).slice(0, 2);
   if (active && active !== "done" && !summaries.includes(active)) summaries[1] = active;
   summaries.push("done");
@@ -240,6 +240,7 @@ function Progress({ progress, label }: { progress: Task["progress"]; label: stri
 }
 
 function Attempt({ row }: { row: Extract<ExplorerRow, { kind: "attempt" }> }) {
+  const { t } = useTranslation("work");
   const harnesses = useAcpSelector(s => s.harnesses);
   const id = row.run.harness_id || row.task.input.harness_id;
   const name = harnesses.find(h => h.id === id)?.name ?? id;
@@ -247,6 +248,7 @@ function Attempt({ row }: { row: Extract<ExplorerRow, { kind: "attempt" }> }) {
   return <>
     <AcpAgentIcon {...icon} variant="inline" size={13} />
     <span className="truncate" title={[name, row.run.model].filter(Boolean).join(" · ")}>{row.name}</span>
+    {!!row.run.turns?.length && <small>{t("turnCount", { count: row.run.turns.length })}</small>}
     <Status value={row.run.status} />
   </>;
 }

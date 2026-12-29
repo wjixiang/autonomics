@@ -11,7 +11,7 @@ if (!i18next.hasResourceBundle("en", "acp")) {
 
 export { useAcpFileLinks } from "./use-acp-file-links";
 export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
-export { completeAcp, createAcpSession, type AcpCompletion } from "./acp-api";
+export { completeAcp, createAcpSession, fetchAcpTurnToolEvents, type AcpCompletion } from "./acp-api";
 export { AcpDashboard } from "./acp-dashboard";
 export { AcpSidebar, AcpSidebarSessionRow, NewAcpSessionDialog } from "./acp-sidebar";
 export { useAcpWorkspaceActions } from "./acp-workspace-actions";
@@ -23,7 +23,7 @@ export { AcpSkillBrowser } from "./acp-skill-browser";
 export { AcpSkillCatalog } from "./acp-skill-catalog";
 export { AcpSessionBody, AcpSessionTabIcon, AcpSessionView } from "./acp-session-view";
 export { AcpSettingsSidebar } from "./acp-settings-sidebar";
-export { acpAgentStatus, acpSessionStep } from "./acp-transcript";
+export { acpAgentStatus, acpHistoryMessages, acpSessionStep } from "./acp-transcript";
 export { AcpActivityStatusSegment } from "./acp-activity-status-segment";
 export { AcpUsageSettings } from "./acp-usage-settings";
 export { AcpUsageStatusSegment } from "./acp-usage-status-segment";

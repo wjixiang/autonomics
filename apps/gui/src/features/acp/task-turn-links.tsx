@@ -1,0 +1,49 @@
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { openEditor, patchEditorState } from "@/app/workbench/workbench-store";
+import { CandidateButton, turnLabel } from "@/features/control-plane";
+import type { ChatItem } from "@/types";
+import type { ReactNode } from "react";
+import type { useSessionWork } from "./session-work";
+
+// A turn can produce several assistant messages, or none when it is cancelled.
+// Show one permanent link on the last reply, falling back to the user's prompt.
+export function useTaskTurnLinks(
+  sessionId: string,
+  snapshot: NonNullable<ReturnType<typeof useSessionWork>>["snapshot"],
+  messages: ChatItem[],
+) {
+  const { t } = useTranslation("work");
+  return useMemo(() => {
+    if (!snapshot) return;
+    const anchors = new Map<string, number>();
+    for (const message of messages) {
+      if (message.turnId && (message.role === "assistant" || message.role === "user")) {
+        anchors.set(message.turnId, message.id);
+      }
+    }
+    const links = new Map<number, ReactNode>();
+    for (const task of snapshot.tasks) {
+      for (const run of [task.current, ...task.history]) {
+        if (!run?.turns || run.binding?.session_id !== sessionId) continue;
+        run.turns.forEach((turn, index) => {
+          const anchor = anchors.get(turn.turn_id);
+          if (anchor == null) return;
+          const rowKey = task.id + "/runs/" + run.id + "/turn/" + turn.turn_id;
+          function reveal() {
+            const id = openEditor({ kind: "task-center" });
+            patchEditorState(id, { section: "tasks", id: task.id, rowKey });
+          }
+          links.set(anchor, <div data-task-turn={turn.turn_id} className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <button type="button" title={t("turnOpen")} onClick={reveal} className="max-w-full truncate hover:text-primary">
+              {task.title} · {t("attempt", { n: run.attempt })} · {t("turnNumber", { n: index + 1 })} ↗
+            </button>
+            <span className="text-primary">{turnLabel(run, turn.turn_id, t)}</span>
+            <CandidateButton task={task} run={run} turn={turn} />
+          </div>);
+        });
+      }
+    }
+    return (message: ChatItem) => links.get(message.id);
+  }, [messages, snapshot, sessionId, t]);
+}

@@ -85,6 +85,17 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
 .explorer-entry[data-kind=task] .explorer-node { min-height: 39px; font-weight: 500; }
 .explorer-entry[data-kind=task] .explorer-icon { color: var(--primary); }
 .explorer-meta { max-width: 31%; color: var(--muted-foreground); font-size: 11.5px; flex: none; }
+.explorer-count.explorer-result {
+  flex: none;
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.explorer-name .explorer-warning svg {
+  display: inline;
+  margin-inline-start: 6px;
+  vertical-align: text-bottom;
+  color: light-dark(#995510, #ecb567);
+}
 .explorer-entry[data-kind=attempt] .explorer-label { flex: none; font-weight: 500; }
 .explorer-entry[data-kind=attempt] .explorer-meta { max-width: none; flex: 0 1 auto; font-size: 12px; }
 .explorer-entry[data-kind=runPart] .explorer-name { grid-column: 1 / 3; }

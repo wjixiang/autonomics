@@ -15,6 +15,8 @@ import {
 import type { ChatItem, PromptFileMention, QueuedMessage } from "@/types";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
+import { useSessionWork } from "./session-work";
+import { useTaskTurnLinks } from "./task-turn-links";
 import { ComposerTask } from "./composer-task";
 import { acpExternalApps } from "./acp-workspace-external";
 import { useAcpFileLinks } from "./use-acp-file-links";
@@ -63,6 +65,7 @@ import {
   reorderAcpQueuedPrompts,
   steerAcpQueuedPrompt,
   submitAcpPrompt,
+  consumeTurnFocus,
   updateAcpQueuedPrompt,
   useAcpSelector,
   useAcpSessionStream,
@@ -94,6 +97,7 @@ const PERMISSION_DESCRIPTION_KEYS = {
 const AcpSessionTranscript = memo(function AcpSessionTranscript({
   sessionId,
   historyTranscript,
+  renderFooter,
   hasPendingPermissions,
   status,
   harnessName,
@@ -113,6 +117,7 @@ const AcpSessionTranscript = memo(function AcpSessionTranscript({
   onOpenChangedFile,
 }: {
   sessionId: string;
+  renderFooter?: (message: ChatItem) => ReactNode;
   historyTranscript: { messages: ChatItem[]; waitingForSchedule: boolean };
   hasPendingPermissions: boolean;
   status: string;
@@ -133,6 +138,8 @@ const AcpSessionTranscript = memo(function AcpSessionTranscript({
   onOpenChangedFile?: (path: string) => void;
 }) {
   const { t } = useTranslation(["acp", "agent"]);
+  const focus = useAcpSelector(s => s.turnFocus?.sessionId === sessionId ? s.turnFocus : undefined);
+  const focusTurn = useMemo(() => focus && { turnId: focus.turnId, done: () => consumeTurnFocus(focus) }, [focus]);
   const hostActive = useContext(SidebarHostActiveContext);
   const stream = useAcpSessionStream(sessionId, hostActive);
 
@@ -169,6 +176,8 @@ const AcpSessionTranscript = memo(function AcpSessionTranscript({
 
   return (
     <AgentTranscript
+      focusTurn={focusTurn}
+      renderFooter={renderFooter}
       sessionId={sessionId}
       onOpenSkill={onOpenSkill}
       messages={transcript.messages}
@@ -247,6 +256,11 @@ export function AcpSessionBody({
   const hasActiveStream = streamMeta.active;
 
   const [draft, setDraft] = useState("");
+  const work = useSessionWork(detail, false, !!detail.work_context);
+  const skipKey = detail.id + "/" + detail.work_context?.task_id;
+  const [skipFor, setSkipFor] = useState<string>();
+  const skipTask = !!detail.work_context && skipFor === skipKey;
+  useEffect(() => setSkipFor(undefined), [skipKey]);
   const [startingSessionId, setStartingSessionId] = useState<string>();
   const sessionStarts = useRef(new Map<string, Promise<void>>());
   const [stoppingSessionId, setStoppingSessionId] = useState<string>();
@@ -439,6 +453,8 @@ export function AcpSessionBody({
     [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, harnesses, streamTurnId],
   );
 
+  const renderFooter = useTaskTurnLinks(detail.id, work?.snapshot, historyTranscript.messages);
+
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
   // commands into the composer's Orca-style slash command catalog.
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
@@ -550,6 +566,7 @@ export function AcpSessionBody({
         status: "queued",
         mutable: true,
         scheduledAt: item.scheduled_at,
+        taskLabel: item.task_target ? work?.tree.all.get(item.task_target.task_id)?.title ?? item.task_target.task_id : undefined,
       }));
     const serverIds = new Set(serverQueued.map((item) => String(item.id)));
     const localPending: QueuedMessage[] = (pendingPrompts ?? [])
@@ -564,7 +581,7 @@ export function AcpSessionBody({
         scheduledAt: item.scheduledAt,
       }));
     return [...serverQueued, ...localPending];
-  }, [detail.events, detail.queued_prompts, pendingPrompts]);
+  }, [detail.events, detail.queued_prompts, pendingPrompts, work?.tree]);
 
   const handleEditQueued = useCallback(
     async (turnId: string, text: string) => {
@@ -623,9 +640,12 @@ export function AcpSessionBody({
     assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
-      await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions);
+      if (skipTask) setSkipFor(undefined);
+      const taskOptions = skipTask ? { skip_task: true } : work?.target ? { task_target: work.target } : undefined;
+      await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions, taskOptions);
       basket?.clearSent(assigned);
     } catch (cause) {
+      if (skipTask) setSkipFor(skipKey);
       // A failed POST keeps the request, images included, for retry.
       setDraft((current) =>
         current.trim() ? restoreFailedContextDraft(current, sent) : sent,
@@ -838,6 +858,7 @@ export function AcpSessionBody({
   const [bindingSession, setBindingSession] = useState<string>();
   const binding = bindingSession === detail.id;
   const taskControl = <ComposerTask key={detail.id} detail={detail} busy={!!rewindDisabledReason || archiving}
+    skip={skipTask} onSkip={value => setSkipFor(value ? skipKey : undefined)}
     saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (
     <AgentComposer
@@ -1090,6 +1111,7 @@ export function AcpSessionBody({
       <AcpSessionTranscript
         sessionId={detail.id}
         historyTranscript={historyTranscript}
+        renderFooter={renderFooter}
         hasPendingPermissions={detail.pending_permissions.length > 0}
         status={status}
         harnessName={detail.harness_name}

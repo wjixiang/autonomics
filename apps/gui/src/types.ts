@@ -137,6 +137,7 @@ export type ChatItem = {
 };
 
 export type QueuedMessage = {
+  taskLabel?: string;
   id: number | string;
   text: string;
   status: "sending" | "queued";

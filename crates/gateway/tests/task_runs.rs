@@ -20,6 +20,18 @@ async fn fixture(daemon: &TestGateway) -> Value {
         touch "$PROBE/submitted"
         printf '%s' "$prompt" > "$PROBE/last-prompt"
         case "$prompt" in
+            *multi_begin*)
+                while ! test -f "$PROBE/release"; do sleep 0.02; done
+                for n in 3 4 5 6 7; do
+                    printf '%s\n' "$prompt" >> "$PROBE/multi"
+                    reason=end_turn
+                    if test "$n" -eq 7; then reason=cancelled; fi
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"tool_call","toolCallId":"change","kind":"edit","status":"completed","content":[{"type":"diff","path":"result.md","oldText":"old","newText":"revision-'"$n"'"}],"rawOutput":"private log"}}}'
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"report-'"$n"'"}}}}'
+                    echo '{"jsonrpc":"2.0","id":'"$n"',"result":{"stopReason":"'"$reason"'"}}'
+                    read -r prompt || exit 0
+                done
+                ;;
             *ask_twice*)
                 echo '{"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{"sessionId":"task","toolCall":{"toolCallId":"tc","title":"Run tests","kind":"execute"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"}]}}'
                 read -r answer
@@ -1928,4 +1940,209 @@ async fn bound_chat_turn_records_existing_session_without_resending() {
             1
         );
     }
+}
+
+#[tokio::test]
+async fn queued_followups_preserve_the_candidate_and_audit_turn_sources() {
+    let daemon = start_test_gateway().await;
+    let mut input = fixture(&daemon).await;
+    input["description"] = json!("multi_begin");
+    let http = Client::new();
+    let token = &daemon.token;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    send(http.put(&url).json(&input), token, StatusCode::OK).await;
+    let first = wait(&daemon, &url, "running").await;
+    let run = &first["current"];
+    let run_id = run["id"].as_str().unwrap();
+    let session = run["binding"]["session_id"].as_str().unwrap();
+    let prompt = format!("{base}/acp/sessions/{session}/prompt");
+    let target = json!({"project_id":"p","task_id":id,"run_id":run_id});
+    let endpoint = format!("{url}/runs/{run_id}");
+    for message in [
+        json!({"text":"explain changes","task_target":target}),
+        json!({"text":"outside task","skip_task":true}),
+        json!({"text":"deliver revision","task_target":target}),
+        json!({"text":"cancel edit","task_target":target}),
+    ] {
+        send(
+            http.post(&prompt).json(&message),
+            token,
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    }
+    std::fs::write(daemon.acp.home_dir().join("release"), "").unwrap();
+    let task = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let task = send(http.get(&url), token, StatusCode::OK).await;
+            if task["current"]["turns"][3]["status"] == "cancelled" {
+                break task;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let wire = std::fs::read_to_string(daemon.acp.home_dir().join("multi")).unwrap();
+    assert_eq!(wire.lines().count(), 5);
+    assert!(!wire.lines().nth(2).unwrap().contains(run_id));
+    let current = &task["current"];
+    assert_eq!(current["id"], run_id);
+    assert_eq!(current["attempt"], 1);
+    assert_eq!(task["status"], "in_review");
+    assert_eq!(current["result"]["assistant_text"], "report-3");
+    let turns = &current["turns"];
+    let a = &turns[0]["turn_id"];
+    let b = &turns[1]["turn_id"];
+    let c = &turns[2]["turn_id"];
+    let d = &turns[3]["turn_id"];
+    assert_eq!(current["candidate_turn_id"], *a);
+    assert_eq!(current["binding"]["turn_id"], *d);
+    let detail_url = format!("{endpoint}/turns/{}", c.as_str().unwrap());
+    let detail = send(http.get(&detail_url), token, StatusCode::OK).await;
+    assert_eq!(detail["prompt"], "deliver revision");
+    assert_eq!(detail["result"]["assistant_text"], "report-6");
+    let candidate = |turn: &Value| {
+        http.put(format!("{endpoint}/candidate"))
+            .json(&json!({"turn_id":turn,"version":task["version"]}))
+    };
+    send(candidate(d), token, StatusCode::CONFLICT).await;
+    let changed = send(candidate(c), token, StatusCode::OK).await;
+    assert_eq!(changed["current"]["result"]["assistant_text"], "report-6");
+    let audit = |ids: Value, through: &Value| {
+        http.post(format!("{endpoint}/review")).json(&json!({
+            "decision":"accept","note":"verified","version":changed["version"],
+            "source_turn_ids":ids,"through_turn_id":through
+        }))
+    };
+    send(audit(json!([c]), c), token, StatusCode::CONFLICT).await;
+    send(audit(json!([]), d), token, StatusCode::BAD_REQUEST).await;
+    send(audit(json!([d]), d), token, StatusCode::BAD_REQUEST).await;
+    send(audit(json!([b, b]), d), token, StatusCode::BAD_REQUEST).await;
+    let accepted = send(audit(json!([c, b]), d), token, StatusCode::OK).await;
+    let review = &accepted["current"]["review"];
+    assert_eq!(review["source_turn_ids"], json!([b, c]));
+    assert_eq!(review["through_turn_id"], *d);
+    assert_eq!(review["evidence"], "report-4\n\nreport-6");
+    assert_eq!(current["result"]["diff_turn_id"], *a);
+    assert_eq!(changed["current"]["result"]["diff_turn_id"], *c);
+    assert!(!accepted.to_string().contains("revision-6"));
+    daemon.acp.delete_session(session).await.unwrap();
+    assert_eq!(
+        send(http.get(detail_url), token, StatusCode::OK).await,
+        detail
+    );
+    // No one opened the diff while the session existed. Each recorded
+    // turn, including a cancelled turn with a completed edit, owns its copy.
+    let daemon = daemon.restart_after(std::time::Duration::ZERO).await;
+    let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let diff_url =
+        |turn: &Value| format!("{url}/runs/{run_id}/turns/{}/diff", turn.as_str().unwrap());
+    for (turn, revision) in [(a, 3), (b, 4), (c, 6), (d, 7)] {
+        let saved = send(http.get(diff_url(turn)), &daemon.token, StatusCode::OK).await;
+        assert_eq!(
+            saved["edits"][0]["content"][0]["newText"],
+            format!("revision-{revision}")
+        );
+        assert!(!saved.to_string().contains("private log"));
+    }
+    assert_eq!(
+        http.delete(&url)
+            .bearer_auth(&daemon.token)
+            .json(&json!({"version":accepted["version"]}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    send(http.get(diff_url(c)), &daemon.token, StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn resume_stopped_task_session_and_protect_the_review_boundary() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let token = &daemon.token;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    send(http.put(&url).json(&input), token, StatusCode::OK).await;
+    let original = wait(&daemon, &url, "succeeded").await;
+    let run = &original["current"];
+    let session = run["binding"]["session_id"].as_str().unwrap();
+    let prompt = format!("{base}/acp/sessions/{session}/prompt");
+    let run_id = run["id"].as_str().unwrap();
+    let target = json!({"project_id":"p","task_id":id,"run_id":run_id});
+    let review = |task: &Value| {
+        http.post(format!("{url}/runs/{run_id}/review"))
+            .json(&json!({
+                "version":task["version"],"decision":"accept","note":"checked"
+            }))
+    };
+
+    // The dispatch process has exited, but the persisted association is sufficient.
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while daemon.acp.get_session(session).await.unwrap().summary.live {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let delayed = send(
+        http.post(&prompt).json(&json!({
+            "text":"pending follow-up","task_target":target,"scheduled_at":4102444800000_i64
+        })),
+        token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    assert_eq!(delayed["queued"], true);
+    send(review(&original), token, StatusCode::CONFLICT).await;
+    daemon
+        .acp
+        .delete_queued_prompt(session, delayed["turn_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let receipt = send(
+        http.post(&prompt)
+            .json(&json!({"text":"Explain the report","task_target":target})),
+        token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let updated = wait(&daemon, &url, "succeeded").await;
+    let turns = updated["current"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1]["turn_id"], receipt["turn_id"]);
+    assert_eq!(turns[1]["prompt_preview"], "Explain the report");
+    assert_eq!(
+        updated["current"]["candidate_turn_id"],
+        run["binding"]["turn_id"]
+    );
+    let prompt_text = std::fs::read_to_string(daemon.acp.home_dir().join("last-prompt")).unwrap();
+    assert_eq!(prompt_text.matches("Explain the report").count(), 1);
+    assert!(prompt_text.contains("Continue this task"));
+    send(review(&original), token, StatusCode::CONFLICT).await;
+    let accepted = send(review(&updated), token, StatusCode::OK).await;
+    assert_eq!(
+        accepted["current"]["review"]["through_turn_id"],
+        receipt["turn_id"]
+    );
+    assert_eq!(
+        accepted["current"]["review"]["source_turn_ids"][0],
+        run["binding"]["turn_id"]
+    );
+    send(
+        http.post(&prompt)
+            .json(&json!({"text":"stale message","task_target":target})),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let after = send(http.get(&url), token, StatusCode::OK).await;
+    assert_eq!(after["current"], accepted["current"]);
 }

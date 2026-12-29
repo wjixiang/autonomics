@@ -2688,14 +2688,27 @@ impl AcpStorage {
         session_id: &str,
         after_seq: i64,
     ) -> Result<Vec<StoredSessionEvent>> {
+        self.list_events_in_range(session_id, after_seq, None, None)
+            .await
+    }
+
+    pub(crate) async fn list_events_in_range(
+        &self,
+        session_id: &str,
+        after_seq: i64,
+        before_seq: Option<i64>,
+        turn_id: Option<&str>,
+    ) -> Result<Vec<StoredSessionEvent>> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT seq, session_id, turn_id, kind, payload_json, created_at
                  FROM acp_events
                  WHERE session_id = ?1 AND seq > ?2
+                   AND (?3 IS NULL OR seq < ?3)
+                   AND (?4 IS NULL OR turn_id = ?4)
                  ORDER BY seq ASC",
-                (session_id, after_seq),
+                (session_id, after_seq, before_seq, turn_id),
             )
             .await
             .map_err(storage_err)?;

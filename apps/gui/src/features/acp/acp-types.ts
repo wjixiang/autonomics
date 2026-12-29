@@ -499,7 +499,13 @@ export type AcpPromptAttachment = {
 
 export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 
+export type PromptTaskOptions = {
+  skip_task?: boolean;
+  task_target?: NonNullable<SessionSummary["work_context"]>;
+};
+
 export type QueuedPrompt = {
+  task_target?: SessionSummary["work_context"];
   id: string;
   text: string;
   created_at: number;

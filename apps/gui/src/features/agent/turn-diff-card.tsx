@@ -206,21 +206,24 @@ function TurnDiffEditBlock({
   );
 }
 
+type TurnFile = TurnDiffFile | { path: string };
+
 function TurnDiffFileRow({
   file,
   workspaceRoot,
   onOpenFile,
 }: {
-  file: TurnDiffFile;
+  file: TurnFile;
   workspaceRoot?: string | null;
   onOpenFile?: (path: string) => void;
 }) {
   const { t } = useTranslation("agent");
   const [open, setOpen] = useState(false);
   const { displayPath, name, dir } = formatChangedFilePath(file.path, workspaceRoot);
-  const canOpen = Boolean(onOpenFile && !file.deleted);
-  const hasEdits = file.edits.length > 0;
-  const badge = file.deleted ? t("turnDiff.deleted") : fileExtensionBadge(file.path);
+  const change = "edits" in file ? file : undefined;
+  const canOpen = Boolean(onOpenFile && !change?.deleted);
+  const hasEdits = !!change?.edits.length;
+  const badge = change?.deleted ? t("turnDiff.deleted") : fileExtensionBadge(file.path);
 
   const rowContent = (
     <>
@@ -232,7 +235,7 @@ function TurnDiffFileRow({
         {dir}
       </span>
       <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-        <DiffLineCounts added={file.added} removed={file.removed} />
+        {change && <DiffLineCounts added={change.added} removed={change.removed} />}
         <span className="text-muted-foreground/85">· {badge}</span>
       </span>
     </>
@@ -297,11 +300,11 @@ function TurnDiffFileRow({
       {hasEdits && (
         <CollapsibleContent className="h-(--collapsible-panel-height) min-w-0 overflow-hidden transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0">
           <div className="space-y-2 py-1.5 pl-2">
-            {file.edits.map((entry) => (
+            {change.edits.map((entry) => (
               <TurnDiffEditBlock
                 key={entry.key}
                 entry={entry}
-                showHeader={file.edits.length > 1}
+                showHeader={change.edits.length > 1}
               />
             ))}
           </div>
@@ -311,18 +314,58 @@ function TurnDiffFileRow({
   );
 }
 
+type TurnFileActions = {
+  workspaceRoot?: string | null;
+  onOpenFile?: (path: string) => void;
+  canOpenFile?: (path: string) => boolean;
+};
+
+// Location-only rows use the same file controls without claiming an edit.
+export function TurnFileList({
+  files,
+  workspaceRoot,
+  onOpenFile,
+  canOpenFile,
+}: TurnFileActions & { files: readonly TurnFile[] }) {
+  const { t } = useTranslation("agent");
+  const [showAll, setShowAll] = useState(false);
+  const visibleFiles = showAll ? files : files.slice(0, MAX_VISIBLE_FILES);
+  const hiddenCount = files.length - visibleFiles.length;
+  return (
+    <div className="space-y-0.5 pt-1">
+      {visibleFiles.map((file) => (
+        <TurnDiffFileRow
+          key={file.path}
+          file={file}
+          workspaceRoot={workspaceRoot}
+          onOpenFile={canOpenFile && !canOpenFile(file.path) ? undefined : onOpenFile}
+        />
+      ))}
+      {hiddenCount > 0 && (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="mt-0.5 text-muted-foreground hover:text-foreground"
+          onClick={() => setShowAll(true)}
+        >
+          {t("turnDiff.showMoreFiles", { count: hiddenCount })}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export const TurnDiffCard = memo(function TurnDiffCard({
   diff,
   workspaceRoot,
   onOpenFile,
+  canOpenFile,
   open: controlledOpen,
   defaultOpen = true,
   onOpenChange,
   onToggleTurnDiff,
-}: {
+}: TurnFileActions & {
   diff: TurnDiffSummary;
-  workspaceRoot?: string | null;
-  onOpenFile?: (path: string) => void;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -330,7 +373,6 @@ export const TurnDiffCard = memo(function TurnDiffCard({
 }) {
   const { t } = useTranslation("agent");
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-  const [showAll, setShowAll] = useState(false);
 
   const open = controlledOpen ?? uncontrolledOpen;
   const handleOpenChange = useCallback(
@@ -342,8 +384,6 @@ export const TurnDiffCard = memo(function TurnDiffCard({
     [controlledOpen, onOpenChange, onToggleTurnDiff, diff.turnKey],
   );
 
-  const visibleFiles = showAll ? diff.files : diff.files.slice(0, MAX_VISIBLE_FILES);
-  const hiddenCount = diff.files.length - visibleFiles.length;
   const titleText = t("turnDiff.changedFiles", { count: diff.files.length });
 
   return (
@@ -378,26 +418,7 @@ export const TurnDiffCard = memo(function TurnDiffCard({
         data-slot="turn-diff-body"
         className="h-(--collapsible-panel-height) min-w-0 overflow-hidden transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0"
       >
-        <div className="space-y-0.5 pt-1">
-          {visibleFiles.map((file) => (
-            <TurnDiffFileRow
-              key={file.path}
-              file={file}
-              workspaceRoot={workspaceRoot}
-              onOpenFile={onOpenFile}
-            />
-          ))}
-          {hiddenCount > 0 && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="mt-0.5 text-muted-foreground hover:text-foreground"
-              onClick={() => setShowAll(true)}
-            >
-              {t("turnDiff.showMoreFiles", { count: hiddenCount })}
-            </Button>
-          )}
-        </div>
+        <TurnFileList files={diff.files} workspaceRoot={workspaceRoot} onOpenFile={onOpenFile} canOpenFile={canOpenFile} />
       </CollapsibleContent>
     </Collapsible>
   );

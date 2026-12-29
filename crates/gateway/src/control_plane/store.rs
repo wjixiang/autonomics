@@ -122,6 +122,13 @@ impl Store {
         // retries from recreating scheduled work and allow ACP cleanup after a crash.
         let tx = conn.transaction().await?;
         for id in subtree {
+            tx.execute(
+                "DELETE FROM task_turn_diffs WHERE task_id = ?",
+                [id.to_string()],
+            )
+            .await?;
+            tx.execute("DELETE FROM task_turns WHERE task_id = ?", [id.to_string()])
+                .await?;
             tx.execute("DELETE FROM tasks WHERE id = ?", [id.to_string()])
                 .await?;
             tx.execute(
@@ -307,6 +314,23 @@ impl Store {
             (),
         )
         .await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS task_turns (
+            task_id TEXT NOT NULL, run_id TEXT NOT NULL, session_id TEXT NOT NULL,
+            turn_id TEXT NOT NULL, detail TEXT NOT NULL,
+            PRIMARY KEY(task_id,run_id,turn_id), UNIQUE(session_id,turn_id)
+        )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS task_turn_diffs (
+            task_id TEXT NOT NULL, run_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+            snapshot TEXT NOT NULL, PRIMARY KEY(task_id,run_id,turn_id)
+        )",
+            (),
+        )
+        .await?;
         conn.execute("CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_at)", ())
             .await?;
         recover_unassigned_tasks(&mut conn).await?;
@@ -339,17 +363,18 @@ impl Store {
         &self,
         id: Uuid,
         mut input: Input,
-        worker: Option<(Uuid, Uuid)>,
+        worker: Option<(Uuid, Uuid, Uuid)>,
     ) -> Result<(Task, bool)> {
         input.normalize()?;
         let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         // Check the current branch under the same lock as the insert. A parent
         // may have been moved since the session's active turn was checked.
-        if let Some((owner, run)) = worker {
+        if let Some((owner, run, turn)) = worker {
             let attempt = &tree.get(owner)?.current;
             let parent = tree.get(input.parent_id.ok_or(Error::Missing)?)?;
             if attempt.id != run
+                || attempt.last_turn_id() != Some(turn)
                 || !matches!(attempt.status, Status::Running | Status::Dispatching)
                 || attempt.cancel_requested_at.is_some()
                 || parent.id != owner && !tree.ancestors(parent)?.iter().any(|t| t.id == owner)
@@ -439,37 +464,9 @@ impl Store {
         }
         let starting = task.current.status == Status::Preparing
             && (prior != Status::Preparing || task.current.id != run);
-        let dispatch = prior == Status::Preparing && task.current.status == Status::Dispatching;
-        // An interactive ACP prompt is already reserved. Claim and snapshot
-        // it atomically, without exposing a Preparing run to the scheduler.
-        let interactive = matches!(prior, Status::Planned | Status::AwaitingClaim)
-            && task.current.status == Status::Running;
-        if starting || dispatch || interactive {
-            let ready = project_access(&conn, &task)
-                .await
-                .and_then(|_| tree.dispatchable(&task));
-            if interactive {
-                ready?;
-                task.current.task_context = Some(tree.context(&task)?);
-            } else if dispatch {
-                match ready {
-                    Ok(()) => {
-                        let mut context = tree.context(&task)?;
-                        if let Some((previous, note)) = task.revision_request() {
-                            context["revision"] =
-                                serde_json::json!({"run_id":previous, "note":note});
-                        }
-                        task.current.task_context = Some(context);
-                    }
-                    Err(error) => {
-                        task.current.binding = None;
-                        task.current
-                            .finish(Status::Failed, ExecutionResult::error(error))?;
-                    }
-                }
-            } else {
-                ready?;
-            }
+        if starting {
+            project_access(&conn, &task).await?;
+            tree.dispatchable(&task)?;
         } else if prior == Status::Planned
             || matches!(task.current.status, Status::AwaitingClaim | Status::Queued)
                 && task.current.id != run
@@ -739,15 +736,18 @@ mod tests {
             .await
             .unwrap();
         let run = task.current.id;
-        for status in [Status::Dispatching, Status::Running] {
-            store
-                .change(child, run, |task| {
-                    task.current.status = status;
-                    Ok(())
-                })
-                .await
-                .unwrap();
-        }
+        let turn = Uuid::new_v4();
+        store
+            .register_turn(child, run, "Child", |task| {
+                task.current.binding = Some(Binding {
+                    session_id: "session".into(),
+                    turn_id: turn,
+                });
+                task.current.status = Status::Running;
+                Ok(())
+            })
+            .await
+            .unwrap();
         for id in [parent, child] {
             let version = store.get(id).await.unwrap().version;
             let command = |action| {
@@ -767,13 +767,21 @@ mod tests {
             }));
             store.command(id, edit).await.unwrap();
         }
-        let task = store
-            .change(child, run, |task| {
-                task.current
-                    .finish(Status::Succeeded, ExecutionResult::default())
-            })
+        store
+            .finish_turn(
+                child,
+                run,
+                turn,
+                ExecutionResult {
+                    stop_reason: Some("end_turn".into()),
+                    assistant_text: "done".into(),
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .unwrap();
+        let task = store.get(child).await.unwrap();
         assert_eq!(task.title, "Updated");
         assert_eq!(store.get(parent).await.unwrap().title, "Updated");
         assert_eq!(task.current.id, run);

@@ -6,6 +6,7 @@
  * and live SSE `acp` frames — completely separate from internal agent runtime state.
  */
 
+import { notifyTaskTurn } from "@/features/control-plane";
 import { playAgentSound } from "@/lib/agent-sound";
 import type { PromptFileMention } from "@/types";
 import { useCallback, useRef, useSyncExternalStore } from "react";
@@ -40,6 +41,7 @@ import type {
   LspAccess,
   PermissionMode,
   PlanEntry,
+  PromptTaskOptions,
   QueuedPrompt,
   SessionActivitySummary,
   SessionDetail,
@@ -85,6 +87,7 @@ export type AcpUnreadCompletion = {
 };
 
 export type AcpStoreState = {
+  turnFocus?: { sessionId: string; turnId: string };
   revision: number;
   mcpRevision: number;
   skillsRevision: number;
@@ -680,6 +683,7 @@ export function submitAcpPrompt(
   attachments: AcpPromptAttachment[] = [],
   scheduledAt?: number,
   fileMentions?: PromptFileMention[],
+  taskOptions?: PromptTaskOptions,
 ): Promise<AcpPromptReceipt> {
   markAcpSessionRead(sessionId);
   const localId = `acp-pending-${nextPendingPromptSeq++}`;
@@ -693,7 +697,7 @@ export function submitAcpPrompt(
     .catch(() => {})
     .then(async () => {
       try {
-        const res = await sendAcpPrompt(sessionId, text, attachments, scheduledAt, fileMentions);
+        const res = await sendAcpPrompt(sessionId, text, attachments, scheduledAt, fileMentions, taskOptions);
         const turnId = res?.turn_id;
         const queued = Boolean(res?.queued);
         // Sending a prompt to an archived session automatically unarchives it
@@ -890,7 +894,12 @@ export function registerAcpOpeners(impl: AcpOpeners): void {
   openers = impl;
 }
 
-export function openAcpSessionTab(sessionId: string, title?: string, options?: { fromActivity?: boolean }): void {
+export function consumeTurnFocus(focus: AcpStoreState["turnFocus"]) {
+  if (focus && state.turnFocus === focus) emit({ turnFocus: undefined });
+}
+
+export function openAcpSessionTab(sessionId: string, title?: string, options?: { fromActivity?: boolean; turnId?: string }): void {
+  if (options?.turnId || state.turnFocus) emit({ turnFocus: options?.turnId ? { sessionId, turnId: options.turnId } : undefined });
   markAcpSessionRead(sessionId);
   const source = state.sessions.find(session => session.id === sessionId) ?? state.details[sessionId];
   openers?.openSession(sessionId, title, source ? source.workspace_id ?? null : undefined, options?.fromActivity);
@@ -1432,6 +1441,10 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     }
     case "session_event": {
       const existing = state.details[event.session_id];
+      if (["user_prompt", "turn_end", "error"].includes(event.event.kind)) {
+        const work = existing?.work_context ?? state.sessions.find(s => s.id === event.session_id)?.work_context;
+        if (work) notifyTaskTurn(work.project_id);
+      }
       const buf = state.streaming[event.session_id];
       const sameTurn = buf && (!event.event.turn_id || event.event.turn_id === buf.turnId);
       if (!existing) {

@@ -12,7 +12,24 @@ type DecisionRecord = {
 };
 export const fields = ["completed", "pending", "decisions", "verification", "artifacts"] as const;
 export type Checkpoint = Record<typeof fields[number], string[]>;
+export type TaskTurn = {
+  turn_id: string;
+  origin?: "dispatch" | "chat";
+  prompt_preview: string;
+  model: string | null;
+  started_at: number;
+  finished_at: number | null;
+  status: string;
+  files: number;
+};
+export type TaskTurnDetail = {
+  prompt: string;
+  task_context: Run["task_context"];
+  result: Run["result"];
+};
 export type Run = {
+  turns?: TaskTurn[];
+  candidate_turn_id?: string;
   id: string;
   attempt: number;
   status: string;
@@ -24,7 +41,7 @@ export type Run = {
   dispatch_root_id?: string;
   binding: { session_id: string; turn_id: string } | null;
   model: string | null;
-  result: { assistant_text: string; error: string | null; touched_paths: string[]; stop_reason: string | null } | null;
+  result: { usage?: { used?: number; size?: number } | null; assistant_text: string; error: string | null; touched_paths: string[]; diff_turn_id?: string; stop_reason: string | null } | null;
   reconciliation: string | null;
   checkpoint: Checkpoint | null;
   scheduled_at: number | null;
@@ -36,7 +53,7 @@ export type Run = {
     constraints: string[];
   };
   context: Checkpoint | null;
-  review: { decision: string; reviewer: string; at: number; note: string; evidence: string | null; evidence_sha256: string | null } | null;
+  review: { source_turn_ids?: string[]; through_turn_id?: string; decision: string; reviewer: string; at: number; note: string; evidence: string | null; evidence_sha256: string | null } | null;
 };
 export type Task = {
   id: string;
@@ -90,6 +107,7 @@ export function taskStatus(task: Task) {
   if (task.attention === "failure") return task.current?.status ?? "failed";
   if (task.paused) return "paused";
   const status = task.current?.status;
+  if (task.status === "in_review" && status === "succeeded" && !task.current?.review) return "review";
   return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
     ? status : task.status;
 }

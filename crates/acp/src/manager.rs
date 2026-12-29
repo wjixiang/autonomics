@@ -63,6 +63,7 @@ mod mcp_install;
 mod side_question;
 mod skill_lifecycle;
 mod skill_trial;
+mod turn_files;
 use crate::skills::install::managed::{
     BulkSkillAdoptionItem, BulkSkillAdoptionPreview, BulkSkillAdoptionResult, SkillManagement,
     SkillManagementPreview, SkillManagementRequest, SkillManagementTarget,
@@ -243,6 +244,7 @@ impl ActiveCompaction {
 }
 
 struct ActiveTurn {
+    task_id: Option<uuid::Uuid>,
     turn_id: String,
     cancel: CancellationToken,
     progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
@@ -254,7 +256,24 @@ struct ActiveTurn {
     wiki_recommendations: crate::wiki_recommendations::Recommendations,
 }
 
+fn native_invocation(text: &str) -> bool {
+    command_only_prompt(text).is_some()
+        || text
+            .split_whitespace()
+            .next()
+            .and_then(command_only_prompt)
+            .is_some_and(|name| !name.contains('/'))
+}
+
+fn same_target(expected: &crate::SessionWorkContext, actual: &crate::SessionWorkContext) -> bool {
+    actual.project_id == expected.project_id
+        && actual.task_id == expected.task_id
+        && (expected.run_id.is_none() || expected.run_id == actual.run_id)
+}
+
 struct QueuedTurn {
+    work: Option<crate::SessionWorkContext>,
+    require_tracking: bool,
     turn_id: String,
     text: String,
     created_at: i64,
@@ -271,6 +290,14 @@ struct QueuedTurn {
 }
 
 impl QueuedTurn {
+    // Queue entries are editable. Recheck the actual text at execution time
+    // so a message edited into /compact never becomes a task result.
+    fn task_target(&self) -> Option<&crate::SessionWorkContext> {
+        self.work
+            .as_ref()
+            .filter(|_| !native_invocation(&self.text))
+    }
+
     fn event_payload(&self) -> Value {
         let mut payload = json!({
             "text": self.text, "attachments": self.attachment_names,
@@ -454,6 +481,7 @@ impl LiveSessionState {
         self.queued_turns
             .iter()
             .map(|entry| QueuedPrompt {
+                task_target: entry.task_target().cloned(),
                 id: entry.turn_id.clone(),
                 text: entry.text.clone(),
                 created_at: entry.created_at,
@@ -1785,10 +1813,19 @@ impl AcpManager {
             None => (row.status, false, 0, None),
         };
 
-        let events_after = self.storage.list_events_after(id, filter.after_seq).await?;
+        let events_after = self
+            .storage
+            .list_events_in_range(
+                id,
+                filter.after_seq,
+                filter.before_seq,
+                filter.turn_id.as_deref(),
+            )
+            .await?;
+        // last_seq is the session-wide polling cursor even on a historical page.
         let last_seq = match events_after.last() {
-            Some(last) => last.seq,
-            None => self.storage.max_event_seq(id).await?,
+            Some(last) if filter.before_seq.is_none() && filter.turn_id.is_none() => last.seq,
+            _ => self.storage.max_event_seq(id).await?,
         };
 
         let normalized_kinds: Vec<String> = filter
@@ -3038,6 +3075,21 @@ impl AcpManager {
         let _ = self.work_provider.set(Arc::downgrade(&provider));
     }
 
+    pub async fn task_has_pending_prompt(&self, session: &str, task: uuid::Uuid) -> bool {
+        let Some(live) = self.live.read().await.get(session).cloned() else {
+            return false;
+        };
+        let state = live.state.lock().await;
+        state
+            .active_turn
+            .as_ref()
+            .is_some_and(|t| t.task_id == Some(task))
+            || state
+                .queued_turns
+                .iter()
+                .any(|q| q.task_target().is_some_and(|w| w.task_id == task))
+    }
+
     /// Check a candidate without loading its transcript or scanning harness commands.
     pub async fn idle_work_session(&self, id: &str) -> Result<SessionSummary> {
         let row = self
@@ -3455,7 +3507,86 @@ impl AcpManager {
         })
     }
 
-    async fn prepare_wire_text(&self, live: &LiveSession, turn_id: &str, text: &str) -> String {
+    /// Reserve only once the prompt reaches the head of the queue. Never replace a
+    /// tracked dispatch's outcome channel or silently reassign an old queued message.
+    async fn prepare_work(&self, live: &LiveSession, entry: &QueuedTurn) -> Result<Option<String>> {
+        let Some(target) = entry.task_target() else {
+            return Ok(None);
+        };
+        let Some(provider) = self.work_provider.get().and_then(std::sync::Weak::upgrade) else {
+            if entry.require_tracking {
+                return Err(AcpError::Conflict("task provider unavailable".into()));
+            }
+            return Ok(None);
+        };
+        let row = self
+            .storage
+            .get_session(&live.session_id)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(live.session_id.clone()))?;
+        let mut work = row
+            .work_context
+            .filter(|w| same_target(target, w))
+            .ok_or_else(|| AcpError::Conflict("task binding changed before execution".into()))?;
+        let workspace = row
+            .workspace_id
+            .as_deref()
+            .ok_or_else(|| AcpError::Conflict("missing task workspace".into()))?;
+        let state = live.state.lock().await;
+        let interactive = state
+            .active_turn
+            .as_ref()
+            .is_some_and(|t| t.turn_id == entry.turn_id && t.outcome_tx.is_none());
+        let model = state
+            .config_options
+            .iter()
+            .find(|opt| opt.category.as_deref() == Some("model") || opt.id == "model")
+            .map(|opt| opt.current_value.clone())
+            .or_else(|| state.models.as_ref().map(|m| m.current_model_id.clone()));
+        drop(state);
+        if interactive {
+            let turn = crate::InteractiveWorkTurn {
+                session_id: &live.session_id,
+                workspace_id: workspace,
+                harness_id: &row.harness_id,
+                turn_id: uuid::Uuid::parse_str(&entry.turn_id)
+                    .map_err(|_| AcpError::Conflict("invalid turn ID".into()))?,
+                model,
+                prompt: &entry.text,
+                require_tracking: entry.require_tracking,
+            };
+            if let Some((run, tx)) = provider.clone().track_prompt(&work, turn).await? {
+                let mut state = live.state.lock().await;
+                let active = state
+                    .active_turn
+                    .as_mut()
+                    .filter(|t| t.turn_id == entry.turn_id)
+                    .ok_or_else(|| {
+                        AcpError::Conflict("turn ended before task assignment".into())
+                    })?;
+                active.outcome_tx = Some(tx);
+                if work.run_id != Some(run) {
+                    work.run_id = Some(run);
+                    self.storage
+                        .set_work_context(&live.session_id, workspace, Some(&work))
+                        .await?;
+                }
+                drop(state);
+                self.emit_session_summary(&live.session_id).await;
+            }
+        }
+        Ok(provider
+            .prompt_context(&live.session_id, workspace, &work)
+            .await)
+    }
+
+    async fn prepare_wire_text(
+        &self,
+        live: &LiveSession,
+        turn_id: &str,
+        text: &str,
+        task_context: Option<String>,
+    ) -> String {
         let mut discovered = None;
         let config = self.recommendation_config.load_full();
         if config.record_status
@@ -3497,13 +3628,7 @@ impl AcpManager {
         }
         // Keep native invocations (including commands with arguments) at
         // byte zero, and preserve one-shot context for the next ordinary task.
-        if command_only_prompt(text).is_some()
-            || text
-                .split_whitespace()
-                .next()
-                .and_then(command_only_prompt)
-                .is_some_and(|name| !name.contains('/'))
-        {
+        if native_invocation(text) {
             return text.to_owned();
         }
         // Build wire prompt text: consume one-shot standing instructions /
@@ -3634,72 +3759,11 @@ impl AcpManager {
                 }
             }
         }
-        if let Some(provider) = self.work_provider.get().and_then(std::sync::Weak::upgrade)
-            && let Ok(Some(row)) = self.storage.get_session(&live.session_id).await
-            && let (Some(workspace), Some(mut work)) =
-                (row.workspace_id.as_deref(), row.work_context)
-        {
-            // Both immediate and queued prompts reach this point only when they
-            // actually run. Tracked dispatches already have their own receiver.
-            if work.run_id.is_none()
-                && let Ok(id) = uuid::Uuid::parse_str(turn_id)
-            {
-                let state = live.state.lock().await;
-                let interactive = state
-                    .active_turn
-                    .as_ref()
-                    .is_some_and(|turn| turn.turn_id == turn_id && turn.outcome_tx.is_none());
-                let model = state
-                    .config_options
-                    .iter()
-                    .find(|option| {
-                        option.category.as_deref() == Some("model") || option.id == "model"
-                    })
-                    .map(|option| option.current_value.clone())
-                    .or_else(|| {
-                        state
-                            .models
-                            .as_ref()
-                            .map(|models| models.current_model_id.clone())
-                    });
-                drop(state);
-                let turn = crate::InteractiveWorkTurn {
-                    session_id: &live.session_id,
-                    workspace_id: workspace,
-                    harness_id: &row.harness_id,
-                    turn_id: id,
-                    model,
-                };
-                if interactive
-                    && let Some((run, tx)) = provider.clone().track_prompt(&work, turn).await
-                {
-                    let mut state = live.state.lock().await;
-                    if let Some(active) =
-                        state.active_turn.as_mut().filter(|t| t.turn_id == turn_id)
-                    {
-                        active.outcome_tx = Some(tx);
-                        work.run_id = Some(run);
-                        if let Err(error) = self
-                            .storage
-                            .set_work_context(&live.session_id, workspace, Some(&work))
-                            .await
-                        {
-                            tracing::warn!(%error, %run, "could not persist interactive task binding");
-                        }
-                    }
-                    drop(state);
-                    self.emit_session_summary(&live.session_id).await;
-                }
-            }
-            if let Some(context) = provider
-                .prompt_context(&live.session_id, workspace, &work)
-                .await
-            {
-                wire_prefix_parts.push(escape_context_commands(
-                    live.harness_preset.as_deref(),
-                    &context,
-                ));
-            }
+        if let Some(context) = task_context {
+            wire_prefix_parts.push(escape_context_commands(
+                live.harness_preset.as_deref(),
+                &context,
+            ));
         }
         if wire_prefix_parts.is_empty() {
             text.to_string()
@@ -3779,6 +3843,8 @@ impl AcpManager {
         let PromptRequest {
             text,
             attachments,
+            skip_task,
+            task_target,
             file_mentions,
             ..
         } = request;
@@ -3864,7 +3930,25 @@ impl AcpManager {
             PromptDispatch::Schedule(at) => Some((at, CancellationToken::new())),
             _ => None,
         };
+        let work = if skip_task {
+            None
+        } else {
+            self.storage
+                .get_session(session_id)
+                .await?
+                .and_then(|row| row.work_context)
+        };
+        if let Some(target) = &task_target
+            && !native_invocation(&text)
+            && !work.as_ref().is_some_and(|work| same_target(target, work))
+        {
+            return Err(AcpError::Conflict(
+                "task binding changed; refresh the session".into(),
+            ));
+        }
         let entry = QueuedTurn {
+            work,
+            require_tracking: task_target.is_some(),
             turn_id: turn_id.clone(),
             text,
             created_at: now_ms(),
@@ -3878,6 +3962,15 @@ impl AcpManager {
             note: resolved.note,
         };
         let reservation = {
+            let sessions = self.live.read().await;
+            if !sessions
+                .get(session_id)
+                .is_some_and(|s| Arc::ptr_eq(s, &live))
+            {
+                return Err(AcpError::Busy(
+                    "session stopped while preparing this message; retry".into(),
+                ));
+            }
             let mut st = live.state.lock().await;
             if timer.is_some() || st.active_turn.is_some() {
                 if !matches!(
@@ -3900,7 +3993,20 @@ impl AcpManager {
             }
             self.reserve_prompt(&live, &mut st, &entry, true, progress_tx, outcome_tx)
         };
-        self.start_reserved_prompt(live, entry, reservation).await?;
+        // A bound message can wait for the previous task transaction. Keep the
+        // reservation alive if its HTTP client disconnects during that wait.
+        if entry.work.is_some() {
+            let manager = self.clone();
+            tokio::spawn(async move {
+                manager
+                    .start_reserved_prompt(live, entry, reservation)
+                    .await
+            })
+            .await
+            .map_err(|e| AcpError::Process(e.to_string()))??;
+        } else {
+            self.start_reserved_prompt(live, entry, reservation).await?;
+        }
         Ok((turn_id, false))
     }
 
@@ -3916,6 +4022,7 @@ impl AcpManager {
         let cancel = CancellationToken::new();
         self.set_prompt_suggestion(live, st, None);
         st.active_turn = Some(ActiveTurn {
+            task_id: entry.task_target().map(|w| w.task_id),
             turn_id: entry.turn_id.clone(),
             cancel: cancel.clone(),
             progress_tx,
@@ -4002,6 +4109,30 @@ impl AcpManager {
         });
     }
 
+    async fn reject_work_prompt(&self, live: &LiveSession, entry: QueuedTurn, error: &AcpError) {
+        let mut state = live.state.lock().await;
+        if state
+            .active_turn
+            .as_ref()
+            .is_some_and(|t| t.turn_id == entry.turn_id)
+        {
+            state.active_turn = None;
+            state.status = SessionStatus::Idle;
+            state.last_error = Some(error.to_string());
+            // An immediate send is restored by the composer. A delayed or
+            // queued send has already been acknowledged and must stay visible.
+            if entry.schedule.is_some() {
+                state.queued_turns.push_front(entry);
+                self.emit(AcpGatewayEvent::QueueUpdated {
+                    session_id: live.session_id.clone(),
+                    queued_prompts: state.queued_prompts_snapshot(),
+                });
+            }
+        }
+        drop(state);
+        self.emit_session_summary(&live.session_id).await;
+    }
+
     async fn start_reserved_prompt(
         self: &Arc<Self>,
         live: Arc<LiveSession>,
@@ -4009,6 +4140,13 @@ impl AcpManager {
         (cancel, started_compaction_id): (CancellationToken, Option<String>),
     ) -> Result<()> {
         let session_id = live.session_id.as_str();
+        let task_context = match self.prepare_work(&live, &entry).await {
+            Ok(context) => context,
+            Err(error) => {
+                self.reject_work_prompt(&live, entry, &error).await;
+                return Err(error);
+            }
+        };
         let payload = entry.event_payload();
         let QueuedTurn {
             turn_id,
@@ -4077,7 +4215,9 @@ impl AcpManager {
         let manager = Arc::clone(self);
         let session_id = session_id.to_string();
         tokio::spawn(async move {
-            let base_wire = manager.prepare_wire_text(&live, &turn_id, &text).await;
+            let base_wire = manager
+                .prepare_wire_text(&live, &turn_id, &text, task_context)
+                .await;
             let mut wire_text = match &carried {
                 // Historical text may quote a slash command; it must not run.
                 Some((PendingContext::Harness { .. }, context)) => format!(
@@ -4302,32 +4442,32 @@ impl AcpManager {
                 {
                     assistant_text = comp.reply.trim().to_string();
                 }
-                let mut tool_calls = Vec::with_capacity(st.tool_calls.len());
+                let mut calls = Vec::with_capacity(st.tool_calls.len());
                 let mut seen_ids = HashSet::new();
-                let mut touched_paths = Vec::new();
                 for id in tool_call_order {
                     if let Some(raw) = st.tool_calls.get(&id) {
                         seen_ids.insert(id);
-                        let digest = extract_tool_call_digest(raw);
-                        for path in &digest.locations {
-                            if !touched_paths.contains(path) {
-                                touched_paths.push(path.clone());
-                            }
-                        }
-                        tool_calls.push(digest);
+                        calls.push(raw);
                     }
                 }
-                for (id, raw) in &st.tool_calls {
-                    if seen_ids.contains(id) {
-                        continue;
-                    }
-                    let digest = extract_tool_call_digest(raw);
-                    for path in &digest.locations {
+                calls.extend(
+                    st.tool_calls
+                        .iter()
+                        .filter_map(|(id, raw)| (!seen_ids.contains(id)).then_some(raw)),
+                );
+                let diff_snapshot = if outcome_tx.is_some() {
+                    crate::TurnDiffSnapshot::capture(calls.iter().copied())
+                } else {
+                    Default::default()
+                };
+                let tool_calls: Vec<_> = calls.into_iter().map(extract_tool_call_digest).collect();
+                let mut touched_paths = Vec::new();
+                for call in &tool_calls {
+                    for path in &call.locations {
                         if !touched_paths.contains(path) {
                             touched_paths.push(path.clone());
                         }
                     }
-                    tool_calls.push(digest);
                 }
                 let outcome = TurnOutcome {
                     session_id: session_id.clone(),
@@ -4338,6 +4478,7 @@ impl AcpManager {
                     plan: st.plan.clone(),
                     usage: st.usage.clone(),
                     touched_paths,
+                    diff_snapshot,
                     error: error_msg.clone(),
                 };
 
@@ -4467,6 +4608,29 @@ impl AcpManager {
             }
 
             if let Some((next_turn, next_cancel, next_compact_id)) = next_queued {
+                let task_context = match self.prepare_work(&live, &next_turn).await {
+                    Ok(context) => context,
+                    Err(error) => {
+                        self.append_session_error(
+                            &session_id,
+                            Some(&next_turn.turn_id),
+                            &error.to_string(),
+                        )
+                        .await;
+                        let mut st = live.state.lock().await;
+                        st.active_turn = None;
+                        st.status = SessionStatus::Idle;
+                        st.last_error = Some(error.to_string());
+                        st.queued_turns.push_front(next_turn);
+                        self.emit(AcpGatewayEvent::QueueUpdated {
+                            session_id: session_id.clone(),
+                            queued_prompts: st.queued_prompts_snapshot(),
+                        });
+                        drop(st);
+                        self.emit_session_summary(&session_id).await;
+                        break;
+                    }
+                };
                 match self
                     .storage
                     .append_event_with_images(
@@ -4533,7 +4697,7 @@ impl AcpManager {
                 }
                 self.emit_session_summary(&session_id).await;
                 wire_text = self
-                    .prepare_wire_text(&live, &next_turn.turn_id, &next_turn.text)
+                    .prepare_wire_text(&live, &next_turn.turn_id, &next_turn.text, task_context)
                     .await;
                 if let Some(note) = &next_turn.note {
                     wire_text = format!("{wire_text}\n\n{note}");
@@ -4897,8 +5061,33 @@ impl AcpManager {
         stopped
     }
 
+    /// Do not interrupt an interactive follow-up (including queued prompts)
+    /// when cleaning up a process started by the task worker.
+    pub async fn stop_idle_task_session(&self, session_id: &str) -> Result<()> {
+        self.stop_process(session_id, true, true).await?;
+        Ok(())
+    }
+
     async fn stop_session_internal(&self, session_id: &str, emit_update: bool) -> Result<bool> {
-        let removed = self.live.write().await.remove(session_id);
+        self.stop_process(session_id, emit_update, false).await
+    }
+
+    async fn stop_process(
+        &self,
+        session_id: &str,
+        emit_update: bool,
+        only_idle: bool,
+    ) -> Result<bool> {
+        let removed = {
+            let mut sessions = self.live.write().await;
+            if only_idle && let Some(live) = sessions.get(session_id) {
+                let state = live.state.lock().await;
+                if state.active_turn.is_some() || !state.queued_turns.is_empty() {
+                    return Ok(false);
+                }
+            }
+            sessions.remove(session_id)
+        };
         let mut cleared_queue = false;
         if let Some(live) = removed {
             let cancel = {
@@ -9109,6 +9298,17 @@ fn extract_tool_call_digest(raw: &Value) -> ToolCallDigest {
             }
         }
     }
+    // Some edit tools only identify their target in rawInput. Keep the
+    // run's file section discoverable even without locations or diff blocks.
+    if locations.is_empty()
+        && matches!(kind.as_deref(), Some("edit" | "delete" | "move"))
+        && let Some(input) = raw.get("rawInput").or_else(|| raw.get("raw_input"))
+        && let Some(path) = ["file_path", "path", "filePath", "Path", "TargetFile"]
+            .iter()
+            .find_map(|key| input.get(*key)?.as_str().and_then(non_empty))
+    {
+        locations.push(path.to_owned());
+    }
     ToolCallDigest {
         tool_call_id,
         title,
@@ -9723,6 +9923,20 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapab
         assert_eq!(detail.models.unwrap().current_model_id, "gpt-5-mini");
 
         manager.stop_session(&sid).await.unwrap();
+    }
+
+    #[test]
+    fn edit_without_locations_uses_its_input_path() {
+        let mut edit = json!({"kind":"edit","rawInput":{"TargetFile":"results/table.csv"}});
+        assert_eq!(
+            extract_tool_call_digest(&edit).locations,
+            ["results/table.csv"]
+        );
+        edit["locations"] = json!([{"path":"/work/results/table.csv"}]);
+        assert_eq!(
+            extract_tool_call_digest(&edit).locations,
+            ["/work/results/table.csv"]
+        );
     }
 
     #[tokio::test]

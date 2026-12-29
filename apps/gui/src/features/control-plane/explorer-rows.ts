@@ -1,12 +1,12 @@
 import type { TFunction } from "i18next";
-import { taskStatus, type Run, type Task, type TaskIndex } from "./model";
+import { taskStatus, type Run, type TaskTurn, type Task, type TaskIndex } from "./model";
 
 export type RunPart = "runOutput" | "paths" | "reviewRecord" | "dispatchedTask" | "shared" | "saved" | "runInfo";
 
 export function runParts(run: Run): RunPart[] {
   const parts: RunPart[] = [];
   if (run.result || run.reconciliation || run.status === "succeeded") parts.push("runOutput");
-  if (run.result?.touched_paths.length) parts.push("paths");
+  if (run.result?.touched_paths.length || run.result?.diff_turn_id) parts.push("paths");
   if (run.review) parts.push("reviewRecord");
   if (run.task_context) parts.push("dispatchedTask");
   if (run.context) parts.push("shared");
@@ -33,6 +33,7 @@ export type ExplorerRow = {
   initiallyOpen?: boolean;
 } & (
   | { kind: "task" | "constraints" | "runs" | "history" }
+  | { kind: "turn"; run: Run; turn: TaskTurn; index: number }
   | { kind: "attempt"; run: Run }
   | { kind: "runPart"; run: Run; part: RunPart }
 );
@@ -54,7 +55,12 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
         const key = folder + "/" + run.id;
         rows.push({ task, run, depth: depth + 1, kind: "attempt", key, name: t("attempt", { n: run.attempt }) });
         if (sidebar) continue;
+        run.turns?.forEach((turn, index) => {
+          const name = turn.prompt_preview || run.task_context?.task?.title || t("runOutput");
+          rows.push({ task, run, turn, index, depth: depth + 2, kind: "turn", key: key + "/turn/" + turn.turn_id, name });
+        });
         for (const part of runParts(run)) {
+          if (run.turns?.length && (part === "runOutput" || part === "paths")) continue;
           rows.push({
             task, run, part, depth: depth + 2, kind: "runPart", key: key + "/" + part,
             name: runPartName(run, part, t),

@@ -1,5 +1,5 @@
 import type { PromptFileMention } from "@/types";
-import { gatewayRequest } from "@/gateway";
+import { gatewayRequest, gatewayRequestOptional } from "@/gateway";
 import type {
   AcpPromptAttachment,
   AcpPromptReceipt,
@@ -32,6 +32,7 @@ import type {
   PermissionDecision,
   PermissionMode,
   ProbeResult,
+  PromptTaskOptions,
   QueuedPrompt,
   NativeCliOffer,
   PackageRunner,
@@ -45,6 +46,7 @@ import type {
   SessionModelsState,
   SessionModesState,
   SessionSummary,
+  StoredSessionEvent,
   SkillCandidate,
   SkillChange,
   SkillChangeResult,
@@ -207,6 +209,28 @@ export function fetchAcpSession(id: string): Promise<SessionDetail> {
   return gatewayRequest("GET", `/acp/sessions/${encodeURIComponent(id)}`);
 }
 
+/** Fetch just one attempt's tool events, including updates split across pages. */
+export async function fetchAcpTurnToolEvents(
+  workspaceId: string, sessionId: string, turnId: string, signal: AbortSignal,
+): Promise<StoredSessionEvent[] | null> {
+  const query = new URLSearchParams({ turn_id: turnId, kinds: "tool_call", limit: "200" });
+  const pages: StoredSessionEvent[][] = [];
+  let before = Infinity;
+  for (;;) {
+    const page = await gatewayRequestOptional<{
+      session_id: string; workspace_id?: string; events: StoredSessionEvent[]; skipped_older_events: number;
+    }>(`/acp/sessions/${encodeURIComponent(sessionId)}/events?${query}`, signal);
+    if (!page || page.session_id !== sessionId || page.workspace_id !== workspaceId) return null;
+    pages.push(page.events.filter(event =>
+      event.session_id === sessionId && event.turn_id === turnId && event.kind === "tool_call"));
+    if (!page.skipped_older_events) return pages.reverse().flat();
+    const first = page.events[0]?.seq;
+    if (!(first < before)) throw new Error("ACP event pagination did not advance");
+    before = first;
+    query.set("before_seq", String(first));
+  }
+}
+
 export function updateAcpSession(id: string, req: UpdateSessionRequest): Promise<SessionSummary> {
   return gatewayRequest("PATCH", `/acp/sessions/${encodeURIComponent(id)}`, req);
 }
@@ -332,9 +356,10 @@ export function sendAcpPrompt(
   attachments: AcpPromptAttachment[] = [],
   scheduledAt?: number,
   fileMentions?: PromptFileMention[],
+  taskOptions?: PromptTaskOptions,
 ): Promise<AcpPromptReceipt> {
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/prompt`, {
-    text, attachments, scheduled_at: scheduledAt,
+    text, attachments, scheduled_at: scheduledAt, ...taskOptions,
     file_mentions: fileMentions?.length ? fileMentions : undefined,
   });
 }

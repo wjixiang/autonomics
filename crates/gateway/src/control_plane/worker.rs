@@ -14,6 +14,7 @@ impl ControlPlane {
             shutdown,
             project_binding: Default::default(),
             work_gate: Default::default(),
+            turn_settled: Default::default(),
             schedule_changed: Default::default(),
         });
         plane.acp.set_work_provider(plane.clone());
@@ -27,6 +28,10 @@ impl ControlPlane {
             .await
             .map_err(|e| e.to_string())?;
         plane.recover().await.map_err(|e| e.to_string())?;
+        plane
+            .backfill_turn_diffs()
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(plane)
     }
 
@@ -50,15 +55,41 @@ impl ControlPlane {
             if !matches!(run.status, Status::Dispatching | Status::Running) {
                 continue;
             }
+            let mut snapshot = None;
             let result = match &run.binding {
                 Some(binding) => match self.acp.get_session(&binding.session_id).await {
-                    Ok(detail) => recover_result(binding, &detail.events),
+                    Ok(detail)
+                        if detail
+                            .summary
+                            .workspace_id
+                            .as_deref()
+                            .is_some_and(|id| id != task.input.workspace_id) =>
+                    {
+                        ExecutionResult::error("ACP session belongs to another workspace")
+                    }
+                    Ok(detail) => {
+                        let mut result = recover_result(binding, &detail.events);
+                        let (diff, paths) = acp::TurnDiffSnapshot::from_events(
+                            &binding.session_id,
+                            &binding.turn_id.to_string(),
+                            &detail.events,
+                        );
+                        snapshot = Some(diff);
+                        result.touched_paths = paths;
+                        result
+                    }
                     Err(e) => ExecutionResult::error(e),
                 },
                 None => ExecutionResult::error("missing ACP binding"),
             };
-            self.settle(task.id, run.id, result.status(), result)
-                .await?;
+            if let Some(turn) = run.last_turn_id() {
+                self.store
+                    .finish_turn(task.id, run.id, turn, result, snapshot)
+                    .await?;
+            } else {
+                self.settle(task.id, run.id, result.status(), result)
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -132,19 +163,29 @@ impl ControlPlane {
         &self,
         id: Uuid,
         run: Uuid,
+        turn: Uuid,
         outcome: tokio::sync::oneshot::Receiver<acp::TurnOutcome>,
     ) -> Result<()> {
-        let result = match outcome.await {
-            Ok(outcome) => ExecutionResult {
-                stop_reason: Some(outcome.stop_reason),
-                assistant_text: outcome.assistant_text,
-                touched_paths: outcome.touched_paths,
-                usage: outcome.usage,
-                error: outcome.error,
-            },
-            Err(_) => ExecutionResult::error("ACP outcome channel closed"),
+        let (result, snapshot) = match outcome.await {
+            Ok(outcome) => (
+                ExecutionResult {
+                    stop_reason: Some(outcome.stop_reason),
+                    assistant_text: outcome.assistant_text,
+                    touched_paths: outcome.touched_paths,
+                    usage: outcome.usage,
+                    error: outcome.error,
+                    ..Default::default()
+                },
+                Some(outcome.diff_snapshot),
+            ),
+            Err(_) => (ExecutionResult::error("ACP outcome channel closed"), None),
         };
-        self.settle(id, run, result.status(), result).await
+        let saved = self
+            .store
+            .finish_turn(id, run, turn, result, snapshot)
+            .await;
+        self.turn_settled.notify_waiters();
+        saved
     }
 
     async fn settle(
@@ -209,7 +250,7 @@ impl ControlPlane {
             Ok(detail) => detail,
             Err(error) => {
                 if owned {
-                    let _ = self.acp.stop_session(&session).await;
+                    let _ = self.acp.stop_idle_task_session(&session).await;
                 }
                 return self
                     .settle(id, run, Status::Failed, ExecutionResult::error(error))
@@ -227,7 +268,7 @@ impl ControlPlane {
         // after it must never cause a second submission, even without a reply.
         let dispatch = self
             .store
-            .change(id, run, |task| {
+            .register_turn(id, run, &input.description, |task| {
                 if task.current.status != Status::Preparing {
                     return Err(Error::Conflict("run is no longer preparing"));
                 }
@@ -246,7 +287,11 @@ impl ControlPlane {
                 if owned {
                     let _ = self.acp.delete_session(&session).await;
                 }
-                return other.map(|_| ());
+                if let Err(error) = other {
+                    self.settle(id, run, Status::Failed, ExecutionResult::error(error))
+                        .await?;
+                }
+                return Ok(());
             }
         }
         let prompt = input.description;
@@ -257,8 +302,21 @@ impl ControlPlane {
         let result = match tracked {
             Err(error) => {
                 // ACP returns an error here only before starting the prompt worker.
-                self.settle(id, run, Status::Failed, ExecutionResult::error(error))
-                    .await
+                let settled = self
+                    .store
+                    .finish_turn(
+                        id,
+                        run,
+                        turn,
+                        ExecutionResult {
+                            stop_reason: Some("error".into()),
+                            ..ExecutionResult::error(error)
+                        },
+                        None,
+                    )
+                    .await;
+                self.turn_settled.notify_waiters();
+                settled
             }
             Ok(tracked) => {
                 drop(tracked.progress);
@@ -278,11 +336,11 @@ impl ControlPlane {
                         .cancel_turn_if_current(&session, &turn.to_string())
                         .await;
                 }
-                self.settle_turn(id, run, tracked.outcome).await
+                self.settle_turn(id, run, turn, tracked.outcome).await
             }
         };
         if owned {
-            let _ = self.acp.stop_session(&session).await;
+            let _ = self.acp.stop_idle_task_session(&session).await;
         }
         result
     }
@@ -393,6 +451,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let acp = manager(root).await;
+        let workspace = acp
+            .workspaces()
+            .create(&serde_json::from_value(json!({"name":"Tasks"})).unwrap())
+            .await
+            .unwrap();
         let harness = acp
             .create_harness(
                 &serde_json::from_value(json!({
@@ -405,7 +468,7 @@ mod tests {
         let session = acp
             .create_session(
                 serde_json::from_value(json!({
-                    "harness_id":harness.id, "cwd":root
+                    "harness_id":harness.id, "workspace_id":workspace.id, "auto_start":false
                 }))
                 .unwrap(),
             )
@@ -413,14 +476,51 @@ mod tests {
             .unwrap()
             .summary
             .id;
+        let store = Store::open(root).await.unwrap();
+        store
+            .save_projects(
+                serde_json::from_value(json!({
+                    "revision":0, "projects":[{"id":"p","name":"P","workspaceId":workspace.id}]
+                }))
+                .unwrap(),
+                &acp,
+            )
+            .await
+            .unwrap();
         drop(acp);
         let turn = Uuid::new_v4();
+        let previous = Uuid::new_v4();
         let id = Uuid::new_v4();
-        let store = Store::open(root).await.unwrap();
-        store.seed_project().await;
-        let (task, _) = store.create(id, input()).await.unwrap();
+        let (task, _) = store
+            .create(
+                id,
+                Input {
+                    workspace_id: workspace.id,
+                    ..input()
+                },
+            )
+            .await
+            .unwrap();
+        // An already finished attempt from before task-owned diffs existed.
+        let mut prior = Run::new(1);
+        let prior_id = prior.id;
+        prior.binding = Some(Binding {
+            session_id: session.clone(),
+            turn_id: previous,
+        });
+        prior
+            .finish(
+                Status::Succeeded,
+                ExecutionResult {
+                    touched_paths: vec!["result.md".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         store
             .change(id, task.current.id, |task| {
+                task.history.push(prior);
+                task.current.attempt = 2;
                 task.current.status = Status::Running;
                 task.current.binding = Some(Binding {
                     session_id: session.clone(),
@@ -432,6 +532,12 @@ mod tests {
             .unwrap();
         drop(store);
         let storage = acp::AcpStorage::open(&root.join("acp.db")).await.unwrap();
+        for (t, content) in [(previous, "earlier"), (turn, "latest")] {
+            storage.append_event(&session, Some(&t.to_string()), "tool_call", &json!({
+                "toolCallId":"edit","kind":"edit","status":"completed",
+                "content":[{"type":"diff","path":"result.md","oldText":"old","newText":content}]
+            })).await.unwrap();
+        }
         for (kind, data) in [
             ("assistant_message", json!({"text":"recovered report"})),
             ("turn_end", json!({"stop_reason":"end_turn"})),
@@ -449,10 +555,18 @@ mod tests {
         let recovered = plane.store.get(id).await.unwrap();
         assert_eq!(recovered.current.id, task.current.id);
         assert_eq!(recovered.current.status, Status::Succeeded);
-        assert_eq!(
-            recovered.current.result.unwrap().assistant_text,
-            "recovered report"
-        );
+        let result = recovered.current.result.unwrap();
+        assert_eq!(result.assistant_text, "recovered report");
+        assert_eq!(result.touched_paths, ["result.md"]);
+        assert_eq!(result.diff_turn_id, Some(turn));
+        plane.acp.delete_session(&session).await.unwrap();
+        for (run, t, content) in [
+            (prior_id, previous, "earlier"),
+            (task.current.id, turn, "latest"),
+        ] {
+            let diff = plane.store.turn_diff(id, run, t).await.unwrap();
+            assert_eq!(diff.edits[0]["content"][0]["newText"], content);
+        }
         assert!(plane.store.list(true).await.unwrap().is_empty());
     }
 
@@ -539,6 +653,88 @@ mod tests {
             plane.store.change(id, run, Task::retry).await,
             Err(Error::Conflict(_))
         ));
+        assert!(matches!(
+            plane.store.create(Uuid::new_v4(), input()).await,
+            Err(Error::Conflict(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn followups_recheck_workspace_and_recover_only_the_active_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let id = Uuid::new_v4();
+        let run = store.create(id, input()).await.unwrap().0.current.id;
+        let register = |turn_id| {
+            store.register_turn(id, run, "message", move |task| {
+                task.current.binding = Some(Binding {
+                    session_id: "missing".into(),
+                    turn_id,
+                });
+                task.current.status = Status::Running;
+                Ok(())
+            })
+        };
+        let first = Uuid::new_v4();
+        register(first).await.unwrap();
+        store
+            .finish_turn(
+                id,
+                run,
+                first,
+                ExecutionResult {
+                    stop_reason: Some("end_turn".into()),
+                    assistant_text: "first report".into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let other = Uuid::new_v4();
+        let busy = store.create(other, input()).await.unwrap().0.current.id;
+        let second = Uuid::new_v4();
+        assert!(matches!(register(second).await, Err(Error::Conflict(_))));
+        assert!(matches!(
+            store.turn_detail(id, run, second).await,
+            Err(Error::Missing)
+        ));
+        store.change(other, busy, Task::cancel).await.unwrap();
+        register(second).await.unwrap();
+        // A delayed tool request from the previous turn cannot mutate this turn's branch.
+        let child = Input {
+            parent_id: Some(id),
+            title: "late child".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            store
+                .create_scoped(Uuid::new_v4(), child, Some((id, run, first)))
+                .await,
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            store
+                .finish_turn(id, run, first, ExecutionResult::default(), None)
+                .await,
+            Err(Error::Conflict(_))
+        ));
+        drop(store);
+        let plane = ControlPlane::open(
+            dir.path(),
+            manager(dir.path()).await,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let task = plane.store.get(id).await.unwrap();
+        assert_eq!(task.current.status, Status::Unknown);
+        assert_eq!(task.current.turns.len(), 2);
+        assert_eq!(task.current.turns[0].status, Status::Succeeded);
+        assert_eq!(task.current.turns[1].status, Status::Unknown);
+        assert_eq!(task.current.candidate_turn_id, Some(first));
+        assert_eq!(task.current.result.unwrap().assistant_text, "first report");
         assert!(matches!(
             plane.store.create(Uuid::new_v4(), input()).await,
             Err(Error::Conflict(_))

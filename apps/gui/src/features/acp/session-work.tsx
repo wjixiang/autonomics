@@ -42,7 +42,11 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
   const claimTask = (task: typeof tasks[number]) => update("claim", {
     task_id: task.id, run_id: task.current?.id, version: task.version,
   });
-  return { tree, rows, bound, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask };
+  const attempt = bound?.current;
+  const continuing = !!(work?.run_id && attempt?.id === work.run_id && attempt.binding?.session_id === detail.id
+    && !attempt.review && ["dispatching", "running", "succeeded"].includes(attempt.status));
+  const target = work && bound && (continuing || !work.run_id && canClaim(bound)) ? work : undefined;
+  return { tree, rows, bound, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing };
 }
 
 export function SessionWork({ detail, busy, run }: Props) {

@@ -39,8 +39,8 @@
   "palette": {
     "resultReference": "搜索结果引用",
     "title": "搜索与命令面板",
-    "description": "Ctrl+K 打开 · 统一搜索标签页、命令、知识库与文献 · Tab 筛选 · Enter 执行。",
-    "placeholderAll": "搜索标签页、命令、知识库、文献或 ACP…",
+    "description": "Ctrl+K 打开 · 统一搜索标签页、项目、命令、知识库与文献 · Tab 筛选 · Enter 执行。",
+    "placeholderAll": "搜索标签页、项目、命令、知识库、文献或 ACP…",
     "placeholderCommands": "输入并执行命令…",
     "placeholderWiki": "搜索知识库（BM25 全文，支持 tag:标签）…",
     "placeholderTabs": "跳转到已打开的标签页…",
@@ -101,6 +101,7 @@
       "disabled": "已停用"
     },
     "categories": {
+      "project": "切换项目",
       "view": "视图",
       "go": "导航",
       "agent": "Agent",
@@ -142,7 +143,7 @@
     "placeholder": "搜索或输入命令…"
   },
   "commands": {
-    "quickOpen": "统一搜索标签页、命令与知识库",
+    "quickOpen": "统一搜索标签页、项目、命令与知识库",
     "openCommandPalette": "执行命令",
     "wikiSearch": "检索知识库",
     "literatureSearch": "检索文献",
@@ -234,7 +235,7 @@
   },
   "editorArea": {
     "emptyPre": "按 ",
-    "emptyPost": " 搜索标签页、命令或知识库，或从左侧打开",
+    "emptyPost": " 搜索标签页、项目、命令或知识库，或从左侧打开",
     "library": "文献库",
     "wiki": "知识库",
     "settings": "设置",

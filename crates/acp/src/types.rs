@@ -139,6 +139,8 @@ pub struct SessionWorkContext {
 
 /// A user prompt already reserved by ACP. The task system must never resend it.
 pub struct InteractiveWorkTurn<'a> {
+    pub prompt: &'a str,
+    pub require_tracking: bool,
     pub session_id: &'a str,
     pub workspace_id: &'a str,
     pub harness_id: &'a str,
@@ -154,7 +156,7 @@ pub trait WorkContextProvider: Send + Sync {
         self: std::sync::Arc<Self>,
         work: &SessionWorkContext,
         turn: InteractiveWorkTurn<'_>,
-    ) -> Option<(uuid::Uuid, tokio::sync::oneshot::Sender<TurnOutcome>)>;
+    ) -> crate::Result<Option<(uuid::Uuid, tokio::sync::oneshot::Sender<TurnOutcome>)>>;
 
     async fn prompt_context(
         &self,
@@ -1080,6 +1082,8 @@ pub struct StoredSessionEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct QueuedPrompt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_target: Option<SessionWorkContext>,
     pub id: String,
     pub text: String,
     pub created_at: i64,
@@ -1113,6 +1117,8 @@ pub struct SessionListFilter {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionEventsFilter {
     pub after_seq: i64,
+    pub before_seq: Option<i64>,
+    pub turn_id: Option<String>,
     pub limit: Option<usize>,
     pub kinds: Vec<String>,
     pub max_payload_chars: Option<usize>,
@@ -1241,6 +1247,12 @@ pub struct PromptFileMention {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PromptRequest {
+    /// Exclude this prompt only. The session keeps its task binding.
+    #[serde(default)]
+    pub skip_task: bool,
+    /// Require this assignment at execution, including after queueing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_target: Option<SessionWorkContext>,
     /// Display metadata only. Never sent to the harness or used for file access.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_mentions: Vec<PromptFileMention>,
@@ -1543,6 +1555,13 @@ pub enum TurnProgress {
     },
 }
 
+/// Ordered, completed file edits. No prompts, tool logs, or read results.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct TurnDiffSnapshot {
+    pub edits: Vec<serde_json::Value>,
+}
+
 /// Reliable terminal result delivered once when a tracked ACP turn completes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnOutcome {
@@ -1558,6 +1577,8 @@ pub struct TurnOutcome {
     pub usage: Option<UsageInfo>,
     #[serde(default)]
     pub touched_paths: Vec<String>,
+    #[serde(skip)]
+    pub diff_snapshot: TurnDiffSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

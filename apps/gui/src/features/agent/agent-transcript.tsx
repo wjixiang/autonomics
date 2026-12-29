@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -461,7 +461,10 @@ function UserMessageText({ text, fileMentions, expanded, onToggle }: {
  *  identity (see appendStreamDelta's immutability note), so every other row
  *  bails here instead of re-running markdown/tool rendering per token. All
  *  props must keep stable identities across renders for this to hold. */
+const TurnFooter = createContext<((message: ChatItem) => ReactNode) | undefined>(undefined);
+
 export const MessageItem = memo(function MessageItem({ message, streamingId, backgroundWaitLabel, display, expanded, onToggle, onCopy, onBranch, onFork, rewind, renderHandOff, onOpenForkSource, onOpenSkill }: MessageItemProps) {
+  const renderFooter = useContext(TurnFooter);
   const { t } = useTranslation("agent");
   const isStreaming = message.id === streamingId;
 
@@ -651,6 +654,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
           rewindDisabledReason={rewind?.disabledReason}
           onBranch={isStreaming || !onBranch ? undefined : () => onBranch("user", message.text)}
           handOff={isStreaming ? undefined : renderHandOff?.(message)} />}
+        {!isStreaming && renderFooter?.(message)}
       </div>
     );
   }
@@ -670,6 +674,7 @@ export const MessageItem = memo(function MessageItem({ message, streamingId, bac
           onBranch={isStreaming || !onBranch ? undefined : () => onBranch("assistant", message.text)}
           onFork={isStreaming || !onFork || !message.forkable ? undefined : () => onFork(message)}
           handOff={isStreaming ? undefined : renderHandOff?.(message)} />}
+        {!isStreaming && renderFooter?.(message)}
       </div>
     );
   }
@@ -1113,6 +1118,7 @@ export function TranscriptArea({
  * citation hover cards and resource link handlers.
  */
 export function AgentTranscript({
+  focusTurn, renderFooter,
   messages,
   historyLoading,
   streaming,
@@ -1138,6 +1144,8 @@ export function AgentTranscript({
   workspaceRoot,
   onOpenChangedFile,
 }: {
+  focusTurn?: { turnId: string; done: () => void };
+  renderFooter?: (message: ChatItem) => ReactNode;
   messages: ChatItem[];
   historyLoading: boolean;
   streaming: ChatItem | null;
@@ -1682,12 +1690,33 @@ export function AgentTranscript({
     setAtBottom(false);
     applyWindowStart(Math.max(0, index - 10));
   }, [applyWindowStart, transcriptBlocks]);
+  useLayoutEffect(() => {
+    if (!focusTurn || !transcriptNode || historyLoading) return;
+    const message = messages.find(m => m.turnId === focusTurn.turnId && m.role === "user");
+    if (!message) return;
+    atBottomRef.current = false;
+    scrollingToBottomRef.current = false;
+    pendingAnchorRef.current = null;
+    setAtBottom(false);
+    const node = transcriptNode.querySelector<HTMLElement>("[" + MESSAGE_ATTR + '="' + message.id + '"]');
+    if (!node) {
+      revealMessage(message.id);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      node.scrollIntoView({ block: "start" });
+      node.animate?.([{ backgroundColor: "var(--accent)" }, { backgroundColor: "transparent" }], 1300);
+      focusTurn.done();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusTurn, messages, transcriptNode, historyLoading, revealMessage, windowStart]);
   const running = statusLabel(status);
 
   return (
     <div ref={containerRef} className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <AgentMediaContext.Provider value={mediaContext}>
         <AgentFileLinks.Provider value={resolveFileLink}>
+          <TurnFooter.Provider value={renderFooter}>
           <TranscriptArea
             historyLoading={historyLoading}
             hiddenCount={windowStart}
@@ -1729,6 +1758,7 @@ export function AgentTranscript({
             workspaceRoot={workspaceRoot}
             onOpenChangedFile={onOpenChangedFile}
           />
+          </TurnFooter.Provider>
           {lightbox && (
             <TurnImageLightbox
               images={lightbox.images}

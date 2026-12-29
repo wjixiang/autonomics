@@ -76,6 +76,8 @@ const DIRECT_EDIT_TOOLS = new Set([
   "edit_file",
   "str_replace",
   "replace_file_content",
+  "multi_replace_file_content",
+  "write_to_file",
   "write",
   "write_file",
   "create_file",
@@ -619,14 +621,24 @@ function extractFromChangesArray(changes: unknown[]): ExtractedFileEdit[] {
   return out;
 }
 
-function extractFromMultiEdit(input: Record<string, unknown>, path: string): ExtractedFileEdit[] | null {
-  if (!Array.isArray(input.edits)) return null;
+function replacementTexts(input: Record<string, unknown>): [string | null, string | null] {
+  for (const [from, to] of [
+    ["TargetContent", "ReplacementContent"], ["Target", "Replacement"],
+    ["oldText", "newText"], ["old_text", "new_text"],
+  ]) {
+    const before = asString(input[from]);
+    const after = asString(input[to]);
+    if (before !== null && after !== null) return [before, after];
+  }
+  return [asString(input.old_string) ?? asString(input.oldString), asString(input.new_string) ?? asString(input.newString)];
+}
+
+function extractFromMultiEdit(edits: unknown[], path: string): ExtractedFileEdit[] | null {
   const lines: DiffLine[] = [];
   let truncated = false;
-  for (const raw of input.edits) {
+  for (const raw of edits) {
     if (!isPlainObject(raw)) continue;
-    const oldStr = asString(raw.old_string) ?? asString(raw.oldString);
-    const newStr = asString(raw.new_string) ?? asString(raw.newString);
+    const [oldStr, newStr] = replacementTexts(raw);
     if (oldStr === null && newStr === null) continue;
     pushGapIfNeeded(lines);
     const diff = computeLineDiff(oldStr ?? "", newStr ?? "");
@@ -654,21 +666,26 @@ function extractFromDirectEditInput(
   const path =
     asNonEmptyString(input.file_path) ??
     asNonEmptyString(input.path) ??
+    asNonEmptyString(input.filePath) ??
+    asNonEmptyString(input.Path) ??
+    asNonEmptyString(input.TargetFile) ??
     firstLocationPath(input);
   if (!path) return null;
 
-  if (lowerName === "multiedit" || lowerName === "multi_edit" || Array.isArray(input.edits)) {
-    const multi = extractFromMultiEdit(input, path);
+  const edits = input.edits ?? input.ReplacementChunks;
+  if (Array.isArray(edits)) {
+    const multi = extractFromMultiEdit(edits, path);
     if (multi) return multi;
   }
 
-  const oldStr = asString(input.old_string) ?? asString(input.oldString);
-  const newStr = asString(input.new_string) ?? asString(input.newString);
-  const content = asString(input.content) ?? asString(input.file_text);
+  const [oldStr, newStr] = replacementTexts(input);
+  const content = asString(input.content) ?? asString(input.file_text) ??
+    (input.Overwrite === false ? asString(input.CodeContent) : null);
 
   if (oldStr === null && content !== null) {
     const created =
       lowerName === "create_file" ||
+      (input.Overwrite === false && typeof input.CodeContent === "string") ||
       asString(input.command) === "create" ||
       (resultText !== undefined && CREATED_SUCCESSFULLY_RE.test(resultText));
     const lines = allLinesAs(content, "add");

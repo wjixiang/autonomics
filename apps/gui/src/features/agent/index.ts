@@ -18,8 +18,8 @@ export {
   type DisplaySettings,
 } from "./agent";
 export { AgentTranscript, AssistantMarkdown, type TranscriptRewind } from "./agent-transcript";
-export { computeTurnDiffs, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff";
-export { TurnDiffCard } from "./turn-diff-card";
+export { computeTurnDiffs, formatChangedFilePath, type TurnDiffFile, type TurnDiffSummary } from "./turn-diff";
+export { TurnDiffCard, TurnFileList } from "./turn-diff-card";
 export {
   computeTurnMedia,
   extractMarkdownImageTargets,

@@ -387,9 +387,63 @@ try {
   sessions.push({ id: "original", harness_id: "fixture", title: "Original", status: "stopped", workspace_id: "ws",
     work_context: { project_id: task.project_id, task_id: task.id, run_id: "run" }, created_at: now, updated_at: now });
   task.current.binding.session_id = "original";
+  task.current.result.touched_paths.push("/lab/reports/results.txt", "/elsewhere/raw.csv", "reports/analysis.py");
   await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
   await button(center, "Refresh").click();
   await button(detail, "Open session").waitFor();
+  // The same session may be reused. Page through the bound turn, merge
+  // tool updates, and keep reads, failed edits and other turns out of the diff.
+  const filePart = list.locator('[data-part="paths"]');
+  const filePages = [];
+  await page.route("**/acp/sessions/original/events?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    assert.equal(params.get("turn_id"), "turn");
+    assert.equal(params.get("kinds"), "tool_call");
+    const before = params.get("before_seq");
+    filePages.push(before);
+    const tool = (seq, toolCallId, status, newText, turn_id = "turn") => ({
+      seq, turn_id, session_id: "original", created_at: now, kind: "tool_call",
+      payload: { kind: "edit", status, toolCallId,
+        content: [{ type: "diff", path: "reports/results.txt", oldText: "before", newText }] },
+    });
+    const replace = {
+      seq: 5, turn_id: "turn", session_id: "original", created_at: now, kind: "tool_call",
+      payload: { kind: "edit", status: "completed", toolCallId: "replace",
+        rawInput: { TargetFile: "/lab/reports/analysis.py", ReplacementChunks: [
+          { TargetContent: "limit = 5", ReplacementContent: "limit = 10" },
+          { TargetContent: "rank()", ReplacementContent: "rank(limit)" },
+        ] } },
+    };
+    return route.fulfill({ json: {
+      workspace_id: "ws", session_id: "original", skipped_older_events: before ? 0 : 2,
+      events: before ? [tool(1, "edit", "in_progress", "draft"), tool(2, "bad", "failed", "ignored")]
+        : [tool(3, "edit", "completed", "after"), tool(4, "later", "completed", "unrelated", "next"), replace],
+    } });
+  });
+  await filePart.getByRole("treeitem").click();
+  const diff = filePart.locator('[data-turn-diff="t:turn"]');
+  await diff.waitFor();
+  assert.deepEqual(filePages, [null, "3"]);
+  assert.equal(await diff.locator("[data-turn-diff-file]").count(), 2);
+  assert.match(await diff.locator('[data-turn-diff-file="reports/analysis.py"]').innerText(), /\+2 -2/);
+  const resultsRow = diff.locator('[data-turn-diff-file="reports/results.txt"]');
+  assert.match(await resultsRow.innerText(), /\+1 -1/);
+  await resultsRow.locator('[data-slot="turn-diff-toggle"]').click();
+  const code = resultsRow.locator('[data-slot="turn-diff-code"]');
+  await code.getByText("after", { exact: true }).waitFor();
+  await code.getByText("before", { exact: true }).waitFor();
+  await resultsRow.locator('[data-slot="turn-diff-edit"] button').click();
+  assert.equal(await page.evaluate(() => window.copiedReport), "-before\n+after");
+  await filePart.locator("summary").click();
+  assert.equal(await filePart.locator("[data-turn-diff-file]").count(), 4);
+  assert.equal(await filePart.locator('[data-turn-diff-file="/elsewhere/raw.csv"] button').count(), 0);
+  await screenshot("run-files");
+  await resultsRow.getByText("results.txt", { exact: true }).click();
+  await fileTab.waitFor();
+  await fileTab.getByRole("button", { name: /Close/ }).click();
+  await fileTab.waitFor({ state: "hidden" });
+  await filePart.getByRole("treeitem").click();
+  task.current.result.touched_paths = ["reports/recall.csv"];
   await taskAction(task, "Audit result");
   await dialog.getByRole("radio", { name: "Request changes" }).check();
   const autoReturn = dialog.locator("[name=redispatch]");
@@ -532,7 +586,27 @@ try {
   await reviewRecord.getByRole("treeitem").click();
   await reviewRecord.getByText(/Local user/).waitFor();
   await runPart("run", "paths").getByRole("treeitem").click();
-  await list.getByText("reports/recall.csv", { exact: true }).waitFor();
+  await filePart.getByText(/Original session unavailable/).waitFor();
+  await filePart.locator('[data-turn-diff-file="reports/recall.csv"]').waitFor();
+  assert.equal(await filePart.locator("[data-turn-diff]").count(), 0);
+  // A persisted task diff must be sufficient on its own, even after deletion.
+  await filePart.getByRole("treeitem").click();
+  const sessionRequests = [];
+  await page.route("**/acp/sessions/deleted/events?*", route => {
+    sessionRequests.push(route.request().url());
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.route("**/tasks/" + task.id + "/runs/run/turns/turn/diff", route =>
+    route.fulfill({ json: { edits: [
+      { kind: "edit", content: [{ type: "diff", path: "/lab/reports/recall.csv", oldText: "score,0.72", newText: "score,0.81" }] },
+      { title: "edit_file", rawInput: { path: "reports/recall.csv", old_string: "score,0.81", new_string: "score,0.83" } },
+    ] } }), { times: 1 });
+  await filePart.getByRole("treeitem").click();
+  const savedFile = filePart.locator('[data-turn-diff-file="reports/recall.csv"]');
+  await savedFile.locator('[data-slot="turn-diff-toggle"]').click();
+  await savedFile.getByText("score,0.72", { exact: true }).waitFor();
+  await savedFile.getByText("score,0.83", { exact: true }).waitFor();
+  assert.deepEqual(sessionRequests, []);
   await runPart("run", "runInfo").getByRole("treeitem").click();
   await list.getByText("turn", { exact: true }).waitFor();
   await entries.getByText(root.title).click();
@@ -1031,6 +1105,79 @@ try {
   await button(dialog, "返回").click();
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
   await page.setViewportSize({ width: 1280, height: 760 });
+  // Unreviewed follow-ups share one attempt. The latest message may be a failed
+  // edit, and must never replace a successful candidate or become evidence.
+  const replies = ["# First draft", "**Explanation**", "# Revised deliverable", ""].map(assistant_text =>
+    ({ assistant_text, touched_paths: [] }));
+  const turns = ["Prepare draft", "Explain the mapping", "Revise fields", "Cancelled edit"].map((prompt_preview, i) => ({
+    turn_id: "step-" + i, prompt_preview, status: i < 3 ? "succeeded" : "cancelled",
+    model: "sonnet", started_at: now, finished_at: now, files: 0,
+  }));
+  Object.assign(bound.current, { turns, review: null, candidate_turn_id: "step-0",
+    result: replies[0], binding: { session_id: linked.id, turn_id: "step-3" } });
+  bound.attention = "review";
+  const runUrl = "**/tasks/bound/runs/run-bound";
+  // An embedded patch may not have ACP locations. Resolve this turn alone,
+  // even though the candidate and the latest session turn are both different.
+  replies[2].diff_turn_id = "step-2";
+  await page.route(runUrl + "/turns/step-2/diff", route => route.fulfill({ json: { edits: [
+    { title: "apply_patch", rawInput: { patch: "*** Begin Patch\n*** Add File: fields.csv\n+revised,42\n*** End Patch" } },
+  ] } }));
+  await page.route(runUrl + "/turns/*", route => {
+    const i = Number(route.request().url().at(-1));
+    return route.fulfill({ json: { prompt: turns[i].prompt_preview, result: replies[i], task_context: sent } });
+  });
+  await page.route(runUrl + "/candidate", route => {
+    assert.deepEqual(route.request().postDataJSON(), { turn_id: "step-2", version: bound.version });
+    bound.version++;
+    Object.assign(bound.current, { candidate_turn_id: "step-2", result: replies[2] });
+    return route.fulfill({ json: bound });
+  });
+  await button(center, "Refresh").click();
+  await active.getByText(/4 turns/).waitFor();
+  await taskRow(bound).getByText("Awaiting audit").waitFor();
+  if (await active.getByRole("treeitem").getAttribute("aria-expanded") === "false") await active.getByRole("treeitem").click();
+  const revised = list.locator('[data-turn-id="step-2"]');
+  await revised.getByRole("treeitem").click();
+  await revised.locator("h1").getByText("Revised deliverable").waitFor();
+  await revised.locator('[data-turn-diff="t:step-2"] [data-turn-diff-file="fields.csv"]').waitFor();
+  await button(revised, "Use as result").click();
+  await revised.getByText("Candidate").waitFor();
+  await taskAction(bound, "Audit result");
+  const choices = dialog.locator(".review-turns input");
+  assert.equal(await choices.nth(3).isDisabled(), true);
+  assert.equal(await choices.nth(2).isChecked(), true);
+  await dialog.getByRole("radio", { name: "Approve" }).check();
+  await auditNote.fill("For the revision only");
+  await choices.nth(1).check();
+  await preview.locator("strong").getByText("Explanation").waitFor();
+  assert.equal(await auditNote.inputValue(), "");
+  await choices.nth(1).uncheck();
+  assert.equal(await auditNote.inputValue(), "For the revision only");
+  await choices.nth(1).check();
+  await generateNote.click();
+  await page.waitForFunction(() => document.querySelector('[name="note"]')?.value);
+  assert.match(auditRequests.at(-1).evidence, /Explanation[\s\S]+Revised deliverable/);
+  assert.doesNotMatch(auditRequests.at(-1).evidence, /First draft/);
+  if (process.env.TURN_AUDIT_SHOT) {
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+    await preview.getByText("第 2 轮", { exact: true }).waitFor();
+    await dialog.screenshot({ path: process.env.TURN_AUDIT_SHOT });
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+    await preview.getByText("Turn 2", { exact: true }).waitFor();
+  }
+  await page.route(runUrl + "/review", route => {
+    const body = route.request().postDataJSON();
+    assert.deepEqual(body.source_turn_ids, ["step-1", "step-2"]);
+    assert.equal(body.through_turn_id, "step-3");
+    assert.equal(body.evidence, auditRequests.at(-1).evidence);
+    bound.current.review = { ...body, at: now, reviewer: "user:local" };
+    bound.attention = null;
+    bound.status = "done";
+    return route.fulfill({ json: bound });
+  });
+  await submit();
+  await revised.getByText("Accepted").waitFor();
   await createProject("Other");
   await center.locator(".work-empty").waitFor();
   assert.equal(await pane.getByText(root.title).count(), 0);

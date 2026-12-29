@@ -39,8 +39,8 @@
   "palette": {
     "resultReference": "Search result reference",
     "title": "Search & command palette",
-    "description": "Ctrl+K to open · search tabs, commands, knowledge base, or literature · Tab to filter · Enter to open.",
-    "placeholderAll": "Search tabs, commands, Wiki, literature, or ACP…",
+    "description": "Ctrl+K to open · search tabs, projects, commands, knowledge base, or literature · Tab to filter · Enter to open.",
+    "placeholderAll": "Search tabs, projects, commands, Wiki, literature, or ACP…",
     "placeholderCommands": "Run a command…",
     "placeholderWiki": "Search knowledge base (BM25 full-text, or tag:name)…",
     "placeholderTabs": "Jump to an open tab…",
@@ -101,6 +101,7 @@
       "disabled": "Disabled"
     },
     "categories": {
+      "project": "Switch project",
       "view": "View",
       "go": "Navigate",
       "agent": "Agent",
@@ -142,7 +143,7 @@
     "placeholder": "Search or run a command…"
   },
   "commands": {
-    "quickOpen": "Search tabs, commands, and knowledge base",
+    "quickOpen": "Search tabs, projects, commands, and knowledge base",
     "openCommandPalette": "Run command",
     "wikiSearch": "Search knowledge base",
     "literatureSearch": "Search literature",
@@ -234,7 +235,7 @@
   },
   "editorArea": {
     "emptyPre": "Press ",
-    "emptyPost": " to search tabs, commands, or knowledge base, or open from the left",
+    "emptyPost": " to search tabs, projects, commands, or knowledge base, or open from the left",
     "library": "Library",
     "wiki": "Knowledge base",
     "settings": "Settings",

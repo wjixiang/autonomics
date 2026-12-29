@@ -134,3 +134,27 @@
   .review-run time { display: none; }
   .review-footer { padding-block: 10px; }
 }
+
+.review-document:has(.review-turns) { grid-template-rows: var(--review-bar) auto minmax(0, 1fr); }
+.review-turns {
+  min-width: 0;
+  max-height: min(24vh, 200px);
+  padding: 6px var(--review-pad) 10px;
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.review-turns legend { padding-top: 10px; }
+.review-turns label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  cursor: pointer;
+  color: var(--foreground);
+}
+.review-turns label:has(:disabled) { opacity: .6; cursor: default; }
+.review-turns label > :not(.truncate) { flex-shrink: 0; }
+.review-turns input { accent-color: var(--primary); }
+.review-turns p { padding-top: 6px; }

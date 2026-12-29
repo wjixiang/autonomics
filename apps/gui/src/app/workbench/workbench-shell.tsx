@@ -1,6 +1,8 @@
 import { ProjectDialog } from "./parts/project-dialog";
 import { ProjectSidebar } from "./parts/project-sidebar";
 import { useCallback, useEffect, useState } from "react";
+import { Folder, Layers } from "lucide-react";
+import { GLOBAL_PROJECT } from "./project-index";
 import { useTranslation } from "react-i18next";
 import { NewAcpSessionDialog, openAcpActivityTray } from "@/features/acp";
 import { setBrowserTabFavicon } from "@/features/browser";
@@ -40,7 +42,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   useEffect(() => window.autonomicsBrowser?.setTheme?.(mode), [mode]);
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
-  const { collapsed } = useProjectIndex();
+  const { collapsed, projects, active } = useProjectIndex();
   const project = useActiveProject();
   useEffect(watchProjects, []);
   const sheets = useMobileSheets();
@@ -80,6 +82,23 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
 
   const [spawnOpen, setSpawnOpen] = useState(false);
   const openSpawnDialog = useCallback(() => setSpawnOpen(true), []);
+
+  useEffect(() => {
+    const targets = [
+      { id: GLOBAL_PROJECT, name: t("projects.global") },
+      ...projects.filter(project => !project.archived),
+    ];
+    return registerCommands("project-switcher", targets
+      .filter(target => target.id !== active)
+      .map(({ id, name }) => ({
+        id: `project.switch.${id}`,
+        title: name,
+        category: "project",
+        keywords: "switch project 切换项目",
+        icon: id === GLOBAL_PROJECT ? Layers : Folder,
+        run: () => switchProject(id),
+      })));
+  }, [projects, active, t, i18n.language]);
 
   // Runtime-dependent commands (owner "shell-runtime").
   useEffect(

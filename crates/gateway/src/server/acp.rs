@@ -120,6 +120,8 @@ pub(crate) struct ListSessionsQuery {
 pub(crate) struct SessionEventsQuery {
     #[serde(default)]
     pub after_seq: Option<i64>,
+    pub before_seq: Option<i64>,
+    pub turn_id: Option<String>,
     #[serde(default)]
     pub limit: Option<usize>,
     /// Comma-separated event kinds (e.g. `user_prompt,assistant_message,tool_call,turn_end,error`).
@@ -641,6 +643,8 @@ pub(crate) async fn get_session(
     params(
         ("id" = String, Path, description = "ACP Session ID"),
         ("after_seq" = Option<i64>, Query, description = "Return only events with seq > after_seq (default 0)"),
+        ("before_seq" = Option<i64>, Query, description = "Return only events with seq < before_seq"),
+        ("turn_id" = Option<String>, Query, description = "Restrict events to one ACP turn"),
         ("limit" = Option<usize>, Query, description = "Maximum number of latest matching events to return (default 50, max 200)"),
         ("kinds" = Option<String>, Query, description = "Comma-separated event kind filter (e.g. user_prompt,assistant_message,tool_call,turn_end,error)"),
         ("max_payload_chars" = Option<usize>, Query, description = "Optional per-event JSON payload character cap for compact inspection")
@@ -668,6 +672,8 @@ pub(crate) async fn list_session_events(
         .unwrap_or_default();
     let filter = acp::SessionEventsFilter {
         after_seq: query.after_seq.unwrap_or(0),
+        before_seq: query.before_seq,
+        turn_id: query.turn_id,
         limit: query.limit,
         kinds,
         max_payload_chars: query.max_payload_chars,

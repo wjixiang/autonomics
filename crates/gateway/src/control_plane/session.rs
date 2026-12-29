@@ -227,25 +227,76 @@ impl acp::WorkContextProvider for ControlPlane {
         self: Arc<Self>,
         work: &SessionWorkContext,
         turn: acp::InteractiveWorkTurn<'_>,
-    ) -> Option<(Uuid, tokio::sync::oneshot::Sender<acp::TurnOutcome>)> {
+    ) -> acp::Result<Option<(Uuid, tokio::sync::oneshot::Sender<acp::TurnOutcome>)>> {
         let _gate = self.work_gate.lock().await;
         let id = work.task_id;
-        let task = self.store.get(id).await.ok()?;
-        if work.run_id.is_some()
-            || task.project_id != work.project_id
-            || task.input.workspace_id != turn.workspace_id
-            || !matches!(task.current.status, Status::Planned | Status::AwaitingClaim)
-        {
-            return None;
+        let conflict = |e: Error| acp::AcpError::Conflict(e.to_string());
+        // ACP can reserve the next FIFO message before the previous outcome
+        // receiver has committed. Wait for that exact run, never replay a prompt.
+        let task = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let settled = self.turn_settled.notified();
+                let task = self.store.get(id).await.map_err(conflict)?;
+                let run = &task.current;
+                if work.run_id == Some(run.id)
+                    && matches!(run.status, Status::Running | Status::Dispatching)
+                    && run.binding.as_ref().is_some_and(|b| {
+                        b.session_id == turn.session_id && b.turn_id != turn.turn_id
+                    })
+                {
+                    settled.await;
+                } else {
+                    break Ok::<_, acp::AcpError>(task);
+                }
+            }
+        })
+        .await
+        .map_err(|_| acp::AcpError::Busy("previous task turn has not settled".into()))??;
+        if task.project_id != work.project_id || task.input.workspace_id != turn.workspace_id {
+            return Err(acp::AcpError::Conflict(
+                "task outside session workspace".into(),
+            ));
         }
+        let current = &task.current;
+        let followup = work.run_id == Some(current.id)
+            && current.review.is_none()
+            && current.status == Status::Succeeded
+            && current
+                .binding
+                .as_ref()
+                .is_some_and(|b| b.session_id == turn.session_id);
+        let fresh = work.run_id.is_none()
+            && matches!(current.status, Status::Planned | Status::AwaitingClaim);
+        if !fresh && !followup {
+            if turn.require_tracking {
+                return Err(acp::AcpError::Conflict(
+                    "task is no longer available for this turn".into(),
+                ));
+            }
+            return Ok(None);
+        }
+        let turn_id = turn.turn_id;
         let claim = self
             .store
-            .change(id, task.current.id, |task| {
-                task.claim_session(task.version, turn.session_id, turn.harness_id)?;
+            .register_turn(id, current.id, turn.prompt, |task| {
+                if followup {
+                    task.active()?;
+                    if task.current.status != Status::Succeeded
+                        || task.current.review.is_some()
+                        || task.current.harness_id.as_deref() != Some(turn.harness_id)
+                        || task.current.last_turn_id() != current.last_turn_id()
+                    {
+                        return Err(Error::Conflict("attempt or harness changed"));
+                    }
+                    task.current.finished_at = None;
+                    task.current.cancel_requested_at = None;
+                } else {
+                    task.claim_session(task.version, turn.session_id, turn.harness_id)?;
+                }
                 task.current.model = turn.model;
                 task.current.binding = Some(Binding {
                     session_id: turn.session_id.to_owned(),
-                    turn_id: turn.turn_id,
+                    turn_id,
                 });
                 task.current.status = Status::Running;
                 Ok(())
@@ -253,10 +304,11 @@ impl acp::WorkContextProvider for ControlPlane {
             .await;
         let run = match claim {
             Ok(task) => task.current.id,
-            Err(error) => {
-                tracing::debug!(%id, %error, "bound prompt remains context-only");
-                return None;
+            Err(error) if fresh && !turn.require_tracking => {
+                tracing::debug!(%id,%error,"bound prompt remains context-only");
+                return Ok(None);
             }
+            Err(error) => return Err(conflict(error)),
         };
         drop(_gate);
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -266,13 +318,13 @@ impl acp::WorkContextProvider for ControlPlane {
             async move {
                 tokio::select! {
                     _ = self.shutdown.cancelled() => {},
-                    result = self.settle_turn(id, run, rx) => if let Err(error) = result {
+                    result = self.settle_turn(id, run, turn_id, rx) => if let Err(error) = result {
                         tracing::warn!(%id, %run, %error, "could not settle interactive task");
                     }
                 }
             },
         );
-        Some((run, tx))
+        Ok(Some((run, tx)))
     }
 
     async fn prompt_context(
@@ -299,13 +351,23 @@ impl acp::WorkContextProvider for ControlPlane {
                 .is_some_and(|b| b.session_id == session)
         {
             let executing = matches!(run.status, Status::Dispatching | Status::Running);
-            if executing && let Some(snapshot) = &run.task_context {
+            let followup = run.turns.len() > 1;
+            if executing && followup {
+                data = self
+                    .store
+                    .turn_detail(task.id, run.id, run.last_turn_id()?)
+                    .await
+                    .ok()?
+                    .task_context?;
+            } else if executing && let Some(snapshot) = &run.task_context {
                 data = snapshot.clone();
             }
             data["run_id"] = serde_json::json!(id);
             data["run_status"] = serde_json::json!(run.status);
             data["attempt"] = serde_json::json!(run.attempt);
-            instruction = if executing && run.dispatch_root_id.is_some() {
+            instruction = if executing && followup {
+                "Continue this task using the user's new message. Do not replay the original assignment or dispatch child work. Respect inherited constraints and leave acceptance to the user."
+            } else if executing && run.dispatch_root_id.is_some() {
                 "Execute only the assigned task. Ancestors and child tasks are context. Do not duplicate or dispatch child work. Respect inherited constraints. Use task_get and task_checkpoint if available. Leave acceptance to the user."
             } else if executing {
                 "Work on this task. Respect ancestor constraints. Use task_get and task_checkpoint if available. Leave acceptance to the user."
