@@ -7,7 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps } from "@/features/acp";
-import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
+import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOrder, TaskOverview } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
 import { DiscussionBody, ReviseButton, TurnBody, turnLabel } from "./task-turn";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
@@ -95,6 +95,7 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
       <Icon className="explorer-icon" size={16} data-accepted={accepted} />
       {isTask && row.depth > 5 && <span className="explorer-count" title={t("level", { n: row.depth + 1 })}>{row.depth + 1}</span>}
       <span className="explorer-label">{row.name}</span>
+      {isTask && <TaskOrder task={task} blocker={row.orderBlocker} />}
       {!!row.pendingChildren && <span className="task-attention" title={t("pendingChildren", { n: row.pendingChildren })}>{row.pendingChildren}</span>}
       {row.count != null && <span className="explorer-count">{row.count}</span>}
     </span>

@@ -1,15 +1,27 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, Play, Plus, RotateCcw } from "lucide-react";
+import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, Hourglass, ListOrdered, Play, Plus, RotateCcw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { WorkReport } from "./work-report";
 import { Button } from "@/components/ui/button";
 import { openAcpSessionTab, useAcpSelector } from "@/features/acp";
-import { type TaskCommand, type TaskIndex, taskControls, date, reviewerName, workspaceName, type Data, type Navigate, type Open, type Task } from "./model";
+import { type TaskCommand, type TaskIndex, taskControls, taskStatus, date, reviewerName, workspaceName, type Data, type Navigate, type Open, type Task } from "./model";
 
 export function Status({ value }: { value: string }) {
   const { t } = useTranslation("work");
   return <span className="work-status" data-status={value}>{t("status." + value)}</span>;
+}
+
+export function TaskOrder({ task, blocker, compact }: { task: Task; blocker?: Task; compact?: boolean }) {
+  const { t } = useTranslation("work");
+  const waiting = blocker && task.status !== "done" && task.status !== "cancelled" && !task.archived_by;
+  if (!task.ordered && !waiting) return null;
+  const Icon = task.ordered ? ListOrdered : Hourglass;
+  const hint = waiting ? t("waitingPrevious", { title: blocker.title }) : t("orderedHint");
+  return <span className="work-order-tag" data-waiting={!!waiting} data-compact={!!compact} title={hint} aria-label={hint}>
+    <Icon size={compact ? 13 : 14} />
+    {!compact && t(task.ordered ? "ordered" : "inheritedOrder")}
+  </span>;
 }
 
 function TaskObjective({ text }: { text: string }) {
@@ -89,7 +101,7 @@ function TaskLink({ node, navigate }: { node: Task; navigate: Navigate }) {
   return <button key={node.id} className="work-row" onClick={() => navigate("tasks", node.id)}>
     <span className="min-w-0 flex-1 line-clamp-2">{node.title}</span>
     {node.progress.total > 0 && <small>{node.progress.done}/{node.progress.total}</small>}
-    <Status value={node.paused ? "paused" : node.status} /><ChevronRight size={14} />
+    <Status value={taskStatus(node)} /><ChevronRight size={14} />
   </button>;
 }
 
@@ -99,6 +111,8 @@ export function TaskOverview({ task, tree, data, navigate, commands }: {
 }) {
   const { t } = useTranslation("work");
   const parents = tree.ancestors(task);
+  const preceding = task.ordered && !tree.archived ? tree.predecessors(task.parent_id, task.id) : [];
+  const blocker = tree.orderBlocker(task);
   const run = task.current;
   const controls = taskControls(task, tree);
   const sessions = useAcpSelector(s => s.sessions);
@@ -108,13 +122,14 @@ export function TaskOverview({ task, tree, data, navigate, commands }: {
 
   return <div className="work-overview">
     <div className="work-meta">
-      <Status value={task.paused ? "paused" : task.status} />
+      <Status value={taskStatus(task)} />
       {parents.length > 0 && <div className="work-path">
         {parents.map(p => <button key={p.id} title={p.title} className="work-link min-w-0" onClick={() => navigate("tasks", p.id)}>
           <ChevronRight size={13} /><span className="truncate">{p.title}</span>
         </button>)}
       </div>}
       {task.priority !== 0 && <span><Flag size={13} />{t("priority")} {task.priority}</span>}
+      <span title={t(task.ordered ? "orderedHint" : "unorderedHint")}>{t("executionOrder")} · {t(task.ordered ? "ordered" : "unordered")}</span>
       {run?.scheduled_at && <span><CalendarClock size={13} />{date(run.scheduled_at)}</span>}
       <span className="work-workspace"><Folder size={13} />{workspaceName(data, task)}</span>
     </div>
@@ -133,11 +148,21 @@ export function TaskOverview({ task, tree, data, navigate, commands }: {
       <button className="work-link max-w-full" key={s.id} onClick={() => openAcpSessionTab(s.id)}>
         <ArrowUpRight size={13} /><span className="truncate">{s.title || t("session")}</span>
       </button>)}</div>}
+    {blocker && task.status !== "done" && task.status !== "cancelled" && !task.archived_by &&
+      <button className="work-link work-order-wait max-w-full justify-self-start" onClick={() => navigate("tasks", blocker.id)}>
+        <Hourglass size={13} />
+        <span className="line-clamp-2">{t("waitingPrevious", { title: blocker.title })}</span>
+        <ChevronRight size={14} />
+      </button>}
+    {!!preceding.length && <details className="work-dependencies">
+      <summary>{t("previousSiblings")} · {preceding.filter(t => t.status === "done").length}/{preceding.length}</summary>
+      {preceding.map(node => <TaskLink key={node.id} node={node} navigate={navigate} />)}
+    </details>}
     {!!task.depends_on.length && <details className="work-dependencies">
       <summary>{t("dependsOn")} · {task.depends_on.length}</summary>
       {task.depends_on.map(id => tree.all.get(id)).map(n => n && <TaskLink key={n.id} node={n} navigate={navigate} />)}
     </details>}
-    {!tree.ready(task) && <p className="work-note">{t("waitingDependencies")}</p>}
+    {task.depends_on.some(id => tree.all.get(id)?.status !== "done") && <p className="work-note">{t("waitingDependencies")}</p>}
   </div>;
 }
 

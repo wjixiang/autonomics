@@ -353,6 +353,9 @@ try {
   }));
   waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, updated_at: Date.now(), parent_id: branch.at(-1).id, status: "todo",
     progress: { total: 0, done: 0 }, current: { id: "attempt", attempt: 1, status: "awaiting_claim", harness_id: "fixture" } };
+  const predecessor = { ...waiting, id: "source", title: "Get source", current: undefined };
+  branch.push(predecessor);
+  Object.assign(waiting, { sort_order: 2, ordered: true, order_blocked_by: predecessor.id, status: "blocked" });
   const composerTask = page.locator('[data-acp-session="one"]').getByTestId("composer-task");
   const taskPicker = page.getByTestId("composer-task-picker");
   const taskDraft = page.locator('[data-acp-session="one"] [data-composer-input]');
@@ -365,6 +368,11 @@ try {
   assert.equal(sessions[0].work_context.task_id, "waiting");
   assert.equal(sessions[0].work_context.run_id, undefined);
   await composerTask.click();
+  await taskPicker.getByText("Waiting for “Get source” to finish").waitFor();
+  assert.equal(await taskPicker.getByRole("button", { name: "Claim and run" }).count(), 0);
+  predecessor.status = "done";
+  waiting.status = "todo";
+  delete waiting.order_blocked_by;
   await taskPicker.getByRole("button", { name: "Claim and run" }).waitFor();
   await taskPicker.getByRole("button", { name: "Assess sources", exact: true }).click();
   await composerTask.getByText("Assess sources").waitFor();

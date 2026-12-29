@@ -333,7 +333,9 @@ impl acp::WorkContextProvider for ControlPlane {
                 .await;
             match claim {
                 Ok(task) => task.current.id,
-                Err(error) if fresh && !turn.require_tracking => {
+                Err(error)
+                    if fresh && !turn.require_tracking && task.order_blocked_by.is_none() =>
+                {
                     tracing::debug!(%id,%error,"bound prompt remains context-only");
                     return Ok(None);
                 }

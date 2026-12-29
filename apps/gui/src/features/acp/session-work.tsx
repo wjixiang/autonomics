@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
-import { taskIndex, taskOptionLabel, unresolved, useWorkSnapshot } from "@/features/control-plane";
+import { taskIndex, taskOptionLabel, taskStatus, unresolved, useWorkSnapshot } from "@/features/control-plane";
 import { gatewayRequest } from "@/gateway";
 import { loadAcpSessionDetail, refreshAcpOverview } from "./acp-store";
 import type { SessionDetail } from "./acp-types";
@@ -23,6 +23,7 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
   const work = detail.work_context;
   const tasks = snapshot?.tasks ?? [];
   const bound = tree.all.get(work?.task_id ?? "");
+  const blocker = bound && !bound.archived_by && bound.status !== "done" && bound.status !== "cancelled" ? tree.orderBlocker(bound) : undefined;
   const locked = tasks.some(task => (unresolved(task) || task.current?.status === "queued") && task.current &&
     (task.current.claimed_session_id === detail.id || task.current.binding?.session_id === detail.id || task.current.id === work?.run_id));
   const disabled = busy || locked || detail.archived || !!detail.queued_prompts?.length ||
@@ -51,7 +52,7 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
   const canRevise = reviewed && !!bound && tree.expandable(bound) && tree.ready(bound)
     && !detail.queued_prompts?.some(item => item.task_intent === "revise" && item.task_target?.run_id === attempt.id);
   const target = work && bound && (continuing || reviewed || !work.run_id && canClaim(bound)) ? work : undefined;
-  return { tree, rows, bound, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing, reviewed, canRevise };
+  return { tree, rows, bound, blocker, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing, reviewed, canRevise };
 }
 
 export function SessionWork({ detail, busy, run }: Props) {
@@ -77,7 +78,8 @@ export function SessionWork({ detail, busy, run }: Props) {
       {rows.map(({task, depth}) => <option key={task.id} value={task.id}>{taskOptionLabel(task, depth)}</option>)}
     </select>
     {work && <div className="space-y-1">
-      <p className="break-words">{bound ? [...tree.ancestors(bound), bound].map(t => t.title).join(" / ") + " · " + t("status." + bound.status) : work.task_id}</p>
+      <p className="break-words">{bound ? [...tree.ancestors(bound), bound].map(t => t.title).join(" / ") + " · " + t("status." + taskStatus(bound)) : work.task_id}</p>
+      {state.blocker && <p className="work-order-wait">{t("waitingPrevious", { title: state.blocker.title })}</p>}
       {!locked && work.run_id && bound && !bound.archived_by &&
         <Button size="xs" variant="outline" disabled={disabled} onClick={() => update(() => bind(bound.id))}>{t("focusOnly")}</Button>}
     </div>}

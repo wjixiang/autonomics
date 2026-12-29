@@ -71,6 +71,8 @@ export type Task = {
   description: string;
   priority: number;
   sort_order: number;
+  ordered: boolean;
+  order_blocked_by?: string;
   depends_on: string[];
   constraints: string[];
   decisions: DecisionRecord[];
@@ -113,6 +115,7 @@ export function taskStatus(task: Task) {
   if (task.attention === "failure") return task.current?.status ?? "failed";
   if (task.paused) return "paused";
   const status = task.current?.status;
+  if (task.order_blocked_by && !status && task.status === "blocked") return "waiting_order";
   if (task.status === "in_review" && status === "succeeded" && !task.current?.review) return "review";
   return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
     ? status : task.status;
@@ -162,7 +165,16 @@ export function taskIndex(allTasks: Task[], archived = false) {
     }
     return result;
   }
-  const ready = (task: Task) => task.depends_on.every(id => all.get(id)?.status === "done");
+  const orderBlocker = (task: Task) => all.get((all.get(task.id) ?? task).order_blocked_by ?? "");
+  const predecessors = (parentId: string | null, taskId?: string) => {
+    const peers = children.get(parentId) ?? [];
+    const index = taskId ? peers.findIndex(task => task.id === taskId) : peers.length;
+    return peers.slice(0, Math.max(0, index));
+  };
+  const ready = (task: Task) => {
+    const latest = all.get(task.id) ?? task;
+    return !latest.order_blocked_by && latest.depends_on.every(id => all.get(id)?.status === "done");
+  };
   // In preorder each subtree is contiguous. Aggregate incoming link positions
   // and running descendants once for all rows, including collapsed branches.
   const order = rows();
@@ -221,7 +233,7 @@ export function taskIndex(allTasks: Task[], archived = false) {
   const archivedChild = (task: Task) => !!state.get(task.id)?.archivedChild;
   const pendingChildren = (task: Task) => (state.get(task.id)?.pending ?? 0) - Number(!!task.attention);
   const pendingCount = tasks.filter(task => task.attention).length;
-  return { pendingCount, pendingChildren, all, archived, archiveLocked, archivedChild, byId, children, ancestors, descendants, rows, ready, active, expandable, busy, planned, queued, branch, referenced };
+  return { pendingCount, pendingChildren, all, archived, archiveLocked, archivedChild, byId, children, ancestors, descendants, rows, ready, orderBlocker, predecessors, active, expandable, busy, planned, queued, branch, referenced };
 }
 export type TaskIndex = ReturnType<typeof taskIndex>;
 
@@ -241,7 +253,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   if (canFinish && task.status === "in_review") primary.push("complete");
   if (tree.planned(task)) primary.push("start");
   if (run?.status === "succeeded" && !run.review) primary.push("audit");
-  if (run?.status === "needs_confirmation" && active) primary.push("confirm");
+  if (run?.status === "needs_confirmation" && active && tree.ready(task)) primary.push("confirm");
   if (run?.status === "unknown") primary.push("reconcile");
   if (canRetry && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("retry");
   if (canContinue && run?.checkpoint && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("continue");

@@ -1129,6 +1129,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn order_tracks_live_siblings_without_rewriting_explicit_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let [a, b, c, d, child] = std::array::from_fn(|_| Uuid::new_v4());
+        let create = |id, body| store.create(id, serde_json::from_value(body).unwrap());
+        let command = |id, version, action| {
+            store.command(
+                id,
+                serde_json::from_value(json!({
+                    "reviewer":"user", "version":version, "action":action
+                }))
+                .unwrap(),
+            )
+        };
+        create(a, json!({"project_id":"p","title":"A"}))
+            .await
+            .unwrap();
+        create(b, json!({"project_id":"p","title":"B","ordered":true}))
+            .await
+            .unwrap();
+        create(c, json!({"project_id":"p","title":"C"}))
+            .await
+            .unwrap();
+        create(
+            d,
+            json!({"project_id":"p","title":"D","ordered":true,"depends_on":[c]}),
+        )
+        .await
+        .unwrap();
+        create(child, json!({"parent_id":d,"title":"Child"}))
+            .await
+            .unwrap();
+        assert_eq!(store.get(d).await.unwrap().order_blocked_by, Some(a));
+        assert_eq!(store.get(child).await.unwrap().order_blocked_by, Some(a));
+        assert!(command(b, 1, json!({"kind":"complete"})).await.is_err());
+        command(c, 1, json!({"kind":"complete"})).await.unwrap();
+        command(a, 1, json!({"kind":"archive"})).await.unwrap();
+        assert_eq!(store.get(d).await.unwrap().order_blocked_by, Some(b));
+        command(b, 1, json!({"kind":"complete"})).await.unwrap();
+        assert!(store.get(child).await.unwrap().order_blocked_by.is_none());
+        command(a, 2, json!({"kind":"restore"})).await.unwrap();
+        assert_eq!(store.get(b).await.unwrap().status, TaskStatus::Done);
+        assert_eq!(store.get(d).await.unwrap().order_blocked_by, Some(a));
+        command(a, 3, json!({"kind":"move","parent_id":null,"after_id":d}))
+            .await
+            .unwrap();
+        assert!(store.get(child).await.unwrap().order_blocked_by.is_none());
+        command(a, 4, json!({"kind":"move","parent_id":null,"before_id":d}))
+            .await
+            .unwrap();
+        assert_eq!(store.get(d).await.unwrap().order_blocked_by, Some(a));
+        let mut edit = json!({"kind":"edit","title":"Edited","description":"","priority":1,"constraints":[],"depends_on":[c]});
+        let preserved = command(d, 1, edit.clone()).await.unwrap();
+        assert!(preserved.ordered);
+        edit["ordered"] = json!(false);
+        command(d, 2, edit).await.unwrap();
+        drop(store);
+        let store = Store::open(dir.path()).await.unwrap();
+        let task = store.get(d).await.unwrap();
+        assert!(!task.ordered);
+        assert!(task.input.ordered);
+        assert_eq!(task.depends_on, [c]);
+        assert!(task.order_blocked_by.is_none());
+        assert!(store.get(child).await.unwrap().order_blocked_by.is_none());
+    }
+
+    #[tokio::test]
+    async fn ordering_rejects_cycles_through_a_later_branch_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let [a, b, child] = std::array::from_fn(|_| Uuid::new_v4());
+        for (id, body) in [
+            (a, json!({"project_id":"p","title":"First"})),
+            (b, json!({"project_id":"p","title":"Second","ordered":true})),
+            (child, json!({"parent_id":b,"title":"Child"})),
+        ] {
+            store
+                .create(id, serde_json::from_value(body).unwrap())
+                .await
+                .unwrap();
+        }
+        let command = |action| {
+            store.command(
+                a,
+                serde_json::from_value(json!({
+                    "version":1,"reviewer":"user","action":action
+                }))
+                .unwrap(),
+            )
+        };
+        for dependency in [b, child] {
+            let edit = json!({"kind":"edit","title":"Cycle","description":"","priority":0,"constraints":[],"depends_on":[dependency]});
+            assert!(matches!(command(edit).await, Err(Error::Conflict(_))));
+        }
+        let first = store.get(a).await.unwrap();
+        assert_eq!(first.title, "First");
+        assert_eq!(first.version, 1);
+        assert!(first.depends_on.is_empty());
+    }
+
+    #[tokio::test]
     async fn ready_queue_survives_restart_and_respects_priority_and_dependencies() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();

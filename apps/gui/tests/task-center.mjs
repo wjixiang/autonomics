@@ -72,6 +72,12 @@ try {
         task.progress = { total: children.length, done };
         if (!task.current && !["done", "cancelled"].includes(task.status)) task.status = !children.length ? "todo" :
           done === children.length ? "in_review" : "in_progress";
+        if (task.ordered) {
+          const preceding = tasks.filter(other => other.project_id === task.project_id && other.parent_id === task.parent_id
+            && other.sort_order < task.sort_order && !other.archived_by && other.status !== "done");
+          task.order_blocked_by = preceding[0]?.id;
+          if (task.order_blocked_by && !task.current) task.status = "blocked";
+        } else delete task.order_blocked_by;
       }
       return reply(tasks);
     }
@@ -1290,6 +1296,40 @@ try {
   await submit();
   const delivery = tasks.at(-1);
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+  await button(center.locator("header"), "新建任务").click();
+  await fill("title", "发布交付报告");
+  const orderMode = name => dialog.getByRole("radio", { name, exact: true });
+  assert.ok(await orderMode("无序").isChecked());
+  await dialog.locator("[name=mode]").selectOption("now");
+  await orderMode("有序").check();
+  const previousHint = "等待「" + delivery.title + "」完成";
+  await dialog.getByText(previousHint, { exact: true }).waitFor();
+  assert.equal(await dialog.locator("[name=mode]").inputValue(), "ready");
+  assert.ok(await dialog.locator('[name=mode] option[value=now]').isDisabled());
+  await dialog.locator("[name=mode]").selectOption("plan");
+  if (process.env.TASK_ORDER_FORM) await dialog.screenshot({ path: process.env.TASK_ORDER_FORM });
+  await submit();
+  const release = tasks.at(-1);
+  assert.equal(release.ordered, true);
+  assert.deepEqual(release.depends_on, []);
+  await taskRow(release).getByText("等待前序").waitFor();
+  await taskRow(release).getByTitle(previousHint).waitFor();
+  await dashboard.locator('[data-task-node="' + release.id + '"]').getByTitle(previousHint).waitFor();
+  await button(list, "派发「" + release.title + "」").click();
+  await dialog.getByText(previousHint, { exact: true }).waitFor();
+  await button(dialog, "返回").click();
+  await taskRow(release).dblclick();
+  await center.getByText("前序同级任务 · 0/1").waitFor();
+  await center.locator(".work-overview .work-meta").getByText("等待前序").waitFor();
+  await center.locator(".work-overview").getByRole("button", { name: previousHint, exact: true }).waitFor();
+  if (process.env.TASK_ORDER_TREE) await center.screenshot({ path: process.env.TASK_ORDER_TREE });
+  await taskAction(release, "编辑任务");
+  assert.ok(await orderMode("有序").isChecked());
+  await orderMode("无序").check();
+  await submit();
+  assert.equal(release.ordered, false);
+  await taskRow(release).getByText("待处理").waitFor();
+  assert.equal(await taskRow(release).locator(".work-order-tag").count(), 0);
   let deepest = delivery;
   for (let i = 1; i <= 15; i++) {
     await button(list, "为「" + deepest.title + "」添加子任务").click();

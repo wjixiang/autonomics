@@ -82,7 +82,11 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const decision = ["archive", "restore", "complete", "pause", "resume", "cancel"].includes(kind);
   const siblings = (tree.children.get(parentId || null) ?? []).filter(node => node.id !== task?.id);
   const [depIds, setDepIds] = useState(kind === "edit" ? task?.depends_on ?? [] : []);
-  const waiting = kind === "start" && task ? !tree.ready(task) : depIds.some(id => tree.all.get(id)?.status !== "done");
+  const [ordered, setOrdered] = useState(!creating && !!task?.ordered);
+  const preceding = ordered ? tree.predecessors(parentId || null, creating ? undefined : task?.id) : [];
+  const blocker = (parent && tree.orderBlocker(parent)) ?? preceding.find(node => node.status !== "done");
+  const waiting = kind === "start" && task ? !tree.ready(task) : !!blocker || depIds.some(id => tree.all.get(id)?.status !== "done");
+  const executionMode = waiting && mode === "now" ? "ready" : mode;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,7 +95,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     const text = (key: string) => String(form.get(key) ?? "").trim();
     const attributes = {
       title: text("title"), description: text("description"), constraints: lines(text("constraints")),
-      priority: Number(text("priority")), depends_on: depIds,
+      priority: Number(text("priority")), ordered, depends_on: depIds,
     };
     setError("");
     try {
@@ -101,7 +105,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         if (at !== null && (!Number.isFinite(at) || at <= Date.now())) throw new Error(t("future"));
         if (missingHarness || needsSetup) throw new Error(t("chooseValid"));
         const execution = mode === "plan" ? {} : {
-          harness_id: harnessId, await_claim: mode === "claim", when_ready: mode === "ready", scheduled_at: at,
+          harness_id: harnessId, await_claim: mode === "claim", when_ready: executionMode === "ready", scheduled_at: at,
         };
         if (creating) {
           await write("PUT", "/tasks/" + id, {
@@ -175,6 +179,18 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         {(creating || kind === "edit") && <>
           <label>{t("title")}<Input autoFocus required name="title" defaultValue={creating ? "" : task?.title} /></label>
           <label>{t("taskObjective")}<Textarea name="description" defaultValue={creating ? "" : task?.description} placeholder={t("taskExample")} /></label>
+          <fieldset className="work-order">
+            <legend>{t("executionOrder")}</legend>
+            <div>
+              {[false, true].map(value => <label key={String(value)}>
+                <input type="radio" name="ordered" value={String(value)} checked={ordered === value}
+                  onChange={() => setOrdered(value)} />
+                {t(value ? "ordered" : "unordered")}
+              </label>)}
+            </div>
+            <p className="work-note">{t(ordered ? "orderedHint" : "unorderedHint")}</p>
+            {blocker && <p className="work-order-wait">{t("waitingPrevious", { title: blocker.title })}</p>}
+          </fieldset>
           <details open={kind === "edit"}>
             <summary>{t("options")}</summary>
             <div className="mt-2 grid min-w-0 gap-3">
@@ -208,14 +224,14 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         </>}
         {launching && <>
           <div className="work-note">{t("workspace")} · {workspace?.name ?? workspaceId}</div>
-          <label>{t("execution")}<select name="mode" value={mode} onChange={e => setMode(e.target.value)}>
+          <label>{t("execution")}<select name="mode" value={executionMode} onChange={e => setMode(e.target.value)}>
             {creating && <option value="plan">{t("plan")}</option>}
             <option value="now" disabled={waiting}>{t("now")}</option>
             <option value="ready">{t("whenReady")}</option>
             <option value="schedule">{t("scheduleOnce")}</option>
             <option value="claim">{t("awaitClaim")}</option>
           </select></label>
-          {waiting && <p className="work-note">{t("waitingDependencies")}</p>}
+          {waiting && (!blocker || !creating) && <p className="work-note">{blocker ? t("waitingPrevious", { title: blocker.title }) : t("waitingDependencies")}</p>}
           {mode === "schedule" && <label>{t("localTime")} · {Intl.DateTimeFormat().resolvedOptions().timeZone}<Input name="time" type="datetime-local" required /></label>}
         </>}
         {(needsHarness || mode === "claim") && <>
@@ -252,7 +268,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-          <Button type="submit" variant={deleting || kind === "cancelRun" ? "destructive" : "default"} disabled={writing || !!stale || needsSetup || missingHarness || launching && waiting && mode === "now"}>{writing ? t("saving") : title}</Button>
+          <Button type="submit" variant={deleting || kind === "cancelRun" ? "destructive" : "default"} disabled={writing || !!stale || needsSetup || missingHarness}>{writing ? t("saving") : title}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

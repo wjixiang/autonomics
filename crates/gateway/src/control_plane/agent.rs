@@ -128,6 +128,7 @@ impl Scope {
         title: String,
         description: Option<String>,
         constraints: Option<Vec<String>>,
+        ordered: Option<bool>,
     ) -> Result<Value> {
         let worker = if let Some(owner) = self.worker {
             let task = self.task(owner).await?;
@@ -146,6 +147,7 @@ impl Scope {
             title,
             description: description.unwrap_or_default(),
             constraints: constraints.unwrap_or_default(),
+            ordered: ordered.unwrap_or_default(),
             ..Default::default()
         };
         let (task, _) = self.plane.store.create_scoped(id, input, worker).await?;
@@ -246,7 +248,7 @@ impl Request for GetTask {
 
 #[tool(
     name = "task_create",
-    description = "Plan a task without running it, on user request. Supply parent_id to add a child at any depth, reopening completed ancestors. Omit for a project root. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
+    description = "Plan a task without running it, on user request. Supply parent_id to add a child at any depth, reopening completed ancestors. Omit for a project root. Set ordered to wait for all previous unarchived siblings to finish. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
 )]
 #[serde(deny_unknown_fields)]
 struct CreateTask {
@@ -255,6 +257,7 @@ struct CreateTask {
     title: String,
     description: Option<String>,
     constraints: Option<Vec<String>>,
+    ordered: Option<bool>,
 }
 #[async_trait::async_trait]
 impl Request for CreateTask {
@@ -266,6 +269,7 @@ impl Request for CreateTask {
                 self.title,
                 self.description,
                 self.constraints,
+                self.ordered,
             )
             .await
     }
@@ -273,7 +277,7 @@ impl Request for CreateTask {
 
 #[tool(
     name = "task_update",
-    description = "On user request edit the title, description or priority of a task. Editing a completed task reopens it and its completed ancestors. Supply version from task_get."
+    description = "On user request edit the title, description, priority or ordered flag of a task. Ordered tasks wait for all previous unarchived siblings. Editing a completed task reopens it and its completed ancestors. Supply version from task_get."
 )]
 #[serde(deny_unknown_fields)]
 struct UpdateTask {
@@ -282,6 +286,7 @@ struct UpdateTask {
     title: Option<String>,
     description: Option<String>,
     priority: Option<i32>,
+    ordered: Option<bool>,
 }
 #[async_trait::async_trait]
 impl Request for UpdateTask {
@@ -291,6 +296,7 @@ impl Request for UpdateTask {
             title: self.title.unwrap_or(task.title),
             description: self.description.unwrap_or(task.description),
             priority: self.priority.unwrap_or(task.priority),
+            ordered: self.ordered,
             constraints: task.constraints,
             depends_on: task.depends_on,
         };

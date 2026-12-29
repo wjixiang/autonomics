@@ -74,6 +74,7 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode }: {
         </Button>}
       </div>
       {work && <p className="line-clamp-3 break-words px-1 text-muted-foreground" title={path}>{path}</p>}
+      {state.blocker && <p className="work-order-wait line-clamp-3 px-1">{t("waitingPrevious", { title: state.blocker.title })}</p>}
       {state.reviewed && !skip && <p className="px-1 text-muted-foreground">{t(revising ? "turnReviseHint" : "turnDiscussionHint")}</p>}
       {work && <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-accent">
         <input type="checkbox" checked={skip} onChange={e => { onMode(e.target.checked ? "skip" : undefined); setOpen(false); }} />

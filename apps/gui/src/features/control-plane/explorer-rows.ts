@@ -29,6 +29,7 @@ export type ExplorerRow = {
   name: string;
   progress?: Task["progress"];
   pendingChildren?: number;
+  orderBlocker?: Task;
   count?: number;
   initiallyOpen?: boolean;
 } & (
@@ -91,6 +92,7 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
     parents.push({ task, constraints: (parents.at(-1)?.constraints ?? 0) + task.constraints.length });
     rows.push({
       key: task.id, name: task.title, kind: "task", task, depth, pendingChildren: tree.pendingChildren(task), progress: task.progress,
+      orderBlocker: tree.orderBlocker(task),
       initiallyOpen: task.progress.total > 0 || (!sidebar && !rows.length),
     });
   }

@@ -2348,3 +2348,106 @@ async fn manual_revision_after_return_rechecks_workspace_and_uses_feedback_once(
     assert_eq!(wire.matches(feedback).count(), 1);
     assert_eq!(wire.matches("use the verified source").count(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ordered_siblings_gate_dispatch_claim_and_chat_until_reviewed() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let token = &daemon.token;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let url = |id: Uuid| format!("{base}/tasks/{id}");
+    let ok = |req| send(req, token, StatusCode::OK);
+    let conflict = |req| send(req, token, StatusCode::CONFLICT);
+    let [first, second, third, child] = std::array::from_fn(|_| Uuid::new_v4());
+    let plan = |title: &str, ordered: bool| json!({"title":title, "parent_id":input["parent_id"], "ordered":ordered});
+    ok(http.put(url(first)).json(&plan("Draft", false))).await;
+    ok(http
+        .put(url(second))
+        .json(&plan("Independent checks", false)))
+    .await;
+    let last = ok(http.put(url(third)).json(&plan("Release", true))).await;
+    assert_eq!(last["status"], "blocked");
+    assert_eq!(last["order_blocked_by"], json!(first));
+    assert_eq!(last["depends_on"], json!([]));
+    let sub = ok(http
+        .put(url(child))
+        .json(&json!({"parent_id":third,"title":"Prepare files"})))
+    .await;
+    assert_eq!(sub["ordered"], false);
+    assert_eq!(sub["order_blocked_by"], json!(first));
+    let start = |id| {
+        http.post(format!("{}/start", url(id))).json(&json!({
+            "version":1,"harness_id":input["harness_id"]
+        }))
+    };
+    conflict(start(third)).await;
+    conflict(start(child)).await;
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":input["harness_id"],"workspace_id":input["workspace_id"],"auto_start":false
+    })).unwrap()).await.unwrap().summary.id;
+    let chat = format!("{base}/acp/sessions/{session}");
+    http.put(format!("{chat}/work"))
+        .bearer_auth(token)
+        .json(&json!({"task_id":child}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    conflict(
+        http.post(format!("{chat}/claim"))
+            .json(&json!({"task_id":child,"version":1})),
+    )
+    .await;
+    conflict(
+        http.post(format!("{chat}/prompt"))
+            .json(&json!({"text":"do not run yet"})),
+    )
+    .await;
+    assert!(!daemon.acp.home_dir().join("submitted").exists());
+    assert!(ok(http.get(url(child))).await["current"].is_null());
+    // Queue the entire blocked branch. A ready, unordered sibling can go first.
+    let assignment = json!({"version":1,"harness_id":input["harness_id"]});
+    let reservation = ok(http.post(format!("{}/dispatch", url(third))).json(&json!({
+        "project_id":"p","scope":"subtree","tasks":{
+            (third.to_string()):assignment, (child.to_string()):assignment
+        }
+    })))
+    .await;
+    assert_eq!(reservation["queued"], json!([third, child]));
+    ok(start(second)).await;
+    let checked = wait(&daemon, &url(second), "succeeded").await;
+    let approve = |id, task: &Value| {
+        http.post(format!(
+            "{}/runs/{}/review",
+            url(id),
+            task["current"]["id"].as_str().unwrap()
+        ))
+        .json(&json!({"version":task["version"],"decision":"accept","note":"ok"}))
+    };
+    ok(approve(second, &checked)).await;
+    assert_eq!(
+        ok(http.get(url(third))).await["order_blocked_by"],
+        json!(first)
+    );
+    ok(start(first)).await;
+    let draft = wait(&daemon, &url(first), "succeeded").await;
+    assert_eq!(draft["status"], "in_review");
+    for id in [third, child] {
+        let blocked = ok(http.get(url(id))).await;
+        assert_eq!(blocked["current"]["status"], "queued");
+        assert_eq!(blocked["order_blocked_by"], json!(first));
+    }
+    ok(approve(first, &draft)).await;
+    for id in [third, child] {
+        let done = wait(&daemon, &url(id), "succeeded").await;
+        assert!(done["order_blocked_by"].is_null());
+        assert_eq!(done["current"]["attempt"], 1);
+        assert_eq!(
+            done["current"]["task_context"]["task"]["ordered"],
+            id == third
+        );
+    }
+    daemon.stop().await;
+}

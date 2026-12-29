@@ -129,12 +129,15 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
           <div className="dispatch-rows">
             {assignments.map(({ node, depth, eligible, options, choice, valid }) => {
               const indent = Math.min(6, depth - branch[0].depth);
+              const blocker = tree.orderBlocker(node);
               return <div className="dispatch-row" key={node.id} data-skipped={!eligible}>
                 <div className="dispatch-name" style={{ paddingInlineStart: indent * 12 }}>
                   {indent > 0 && <CornerDownRight size={13} />}
                   <div className="min-w-0">
                     <span className="line-clamp-2" title={node.title}>{node.title}</span>
-                    {eligible && !tree.ready(node) && <small>{t("dispatchWaiting")}</small>}
+                    {eligible && blocker && <small className="work-order-wait">{t("waitingPrevious", { title: blocker.title })}</small>}
+                    {eligible && !blocker && !tree.ready(node) && <small>{t("dispatchWaiting")}</small>}
+                    {eligible && node.ordered && tree.ready(node) && <small>{t("orderReady")}</small>}
                   </div>
                 </div>
                 {eligible ? <TaskHarnessPicker label={t("dispatchAgentFor", { title: node.title })} name={"target-" + node.id}

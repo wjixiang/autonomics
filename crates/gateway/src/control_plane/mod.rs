@@ -71,6 +71,8 @@ pub(crate) struct Input {
     constraints: Vec<String>,
     priority: i32,
     sort_order: Option<i64>,
+    /// Wait for all preceding unarchived siblings in this project.
+    ordered: bool,
     depends_on: Vec<Uuid>,
     workspace_id: String,
     harness_id: String,
@@ -133,6 +135,12 @@ pub(crate) struct Task {
     description: String,
     priority: i32,
     sort_order: i64,
+    #[serde(default)]
+    ordered: bool,
+    /// First unfinished predecessor of this task or its parent branch.
+    /// Recomputed from the current tree, never treated as an explicit link.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    order_blocked_by: Option<Uuid>,
     depends_on: Vec<Uuid>,
     constraints: Vec<String>,
     decisions: Vec<Record>,
@@ -351,6 +359,8 @@ impl Task {
             constraints: input.constraints.clone(),
             priority: input.priority,
             sort_order: input.sort_order.unwrap_or(time),
+            ordered: input.ordered,
+            order_blocked_by: None,
             depends_on: input.depends_on.clone(),
             decisions: vec![],
             archived_by: None,

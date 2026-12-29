@@ -62,6 +62,8 @@ pub(super) enum Action {
         description: String,
         constraints: Vec<String>,
         priority: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ordered: Option<bool>,
         depends_on: Vec<Uuid>,
     },
 }
@@ -210,6 +212,7 @@ impl Task {
             "title": self.title, "description": self.description, "status": self.status,
             "paused": self.paused, "version": self.version, "constraints": self.constraints,
             "priority": self.priority, "depends_on": self.depends_on,
+            "ordered": self.ordered, "order_blocked_by": self.order_blocked_by,
             "progress": self.progress, "run_id": run.map(|r| r.id), "run_status": run.map(|r| r.status)
         })
     }
@@ -303,6 +306,7 @@ impl Task {
                 description,
                 constraints,
                 priority,
+                ordered,
                 depends_on,
             } => {
                 if title.trim().is_empty() {
@@ -311,6 +315,9 @@ impl Task {
                 self.title = title.trim().to_owned();
                 self.description.clone_from(description);
                 self.priority = *priority;
+                if let Some(ordered) = ordered {
+                    self.ordered = *ordered;
+                }
                 self.constraints.clone_from(constraints);
                 self.depends_on.clone_from(depends_on);
             }
@@ -387,7 +394,7 @@ impl Tree {
         }
         nodes
     }
-    pub fn ready(&self, task: &Task) -> bool {
+    fn dependencies_met(&self, task: &Task) -> bool {
         task.depends_on.iter().all(|id| {
             self.nodes
                 .get(id)
@@ -395,18 +402,35 @@ impl Tree {
         })
     }
 
-    // Process children and dependencies before dependents. This rejects both
-    // ancestry cycles and cycles mixing dependency and containment edges.
+    pub fn ready(&self, task: &Task) -> bool {
+        task.order_blocked_by.is_none() && self.dependencies_met(task)
+    }
+
+    // A branch must be allowed to start before its children can start, but
+    // the children must finish before it can finish. Separate the two steps
+    // so dependencies on descendants of a later ordered sibling form a cycle.
     pub fn refresh(&mut self) -> Result<()> {
+        #[derive(Clone, Copy, Hash, PartialEq, Eq)]
+        enum Step {
+            Start(Uuid),
+            Finish(Uuid),
+        }
+        use Step::{Finish, Start};
         self.children.clear();
+        let mut roots: HashMap<&str, Vec<Uuid>> = HashMap::new();
         let mut counts = HashMap::new();
-        let mut after: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        let mut after: HashMap<Step, Vec<Step>> = HashMap::new();
+        let mut link = |from, to| {
+            counts.entry(from).or_insert(0usize);
+            *counts.entry(to).or_default() += 1;
+            after.entry(from).or_default().push(to);
+        };
         for t in self.nodes.values() {
-            counts.insert(t.id, t.depends_on.len());
+            link(Start(t.id), Finish(t.id));
             let mut seen = HashSet::new();
-            for link in t.depends_on.iter().chain(t.parent_id.iter()) {
-                let other = self.get(*link)?;
-                if !seen.insert(*link)
+            for id in t.depends_on.iter().chain(t.parent_id.iter()) {
+                let other = self.get(*id)?;
+                if !seen.insert(*id)
                     || t.project_id != other.project_id
                     || t.input.workspace_id != other.input.workspace_id
                 {
@@ -415,22 +439,70 @@ impl Tree {
             }
             if let Some(p) = t.parent_id {
                 self.children.entry(p).or_default().push(t.id);
+                link(Start(p), Start(t.id));
+                link(Finish(t.id), Finish(p));
+            } else {
+                roots.entry(&t.project_id).or_default().push(t.id);
             }
             for dep in &t.depends_on {
-                after.entry(*dep).or_default().push(t.id);
+                link(Finish(*dep), Finish(t.id));
             }
         }
-        for (p, children) in &mut self.children {
-            children.sort_by_key(|id| (self.nodes[id].sort_order, *id));
-            *counts.get_mut(p).ok_or(Error::Missing)? += children.len();
+        // The last ordered sibling already waits for the entire prefix before
+        // it. Keep only that sibling and the unordered tasks since it, so a
+        // long ordered list needs linear space and no persisted dependency IDs.
+        let mut preceding = HashMap::new();
+        for siblings in self.children.values_mut().chain(roots.values_mut()) {
+            siblings.sort_by_key(|id| (self.nodes[id].sort_order, *id));
+            let mut group = Vec::new();
+            for &id in siblings.iter() {
+                let task = &self.nodes[&id];
+                if task.archived_by.is_some() {
+                    continue;
+                }
+                if task.ordered && !group.is_empty() {
+                    for &previous in &group {
+                        link(Finish(previous), Start(id));
+                    }
+                    preceding.insert(id, std::mem::take(&mut group));
+                }
+                group.push(id);
+            }
         }
         let mut queue: Vec<_> = counts
             .iter()
-            .filter_map(|(id, n)| (*n == 0).then_some(*id))
+            .filter_map(|(&step, &n)| (n == 0).then_some(step))
             .collect();
         let mut visited = 0;
-        while let Some(id) = queue.pop() {
+        while let Some(step) = queue.pop() {
             visited += 1;
+            for next in after.get(&step).into_iter().flatten() {
+                let left = counts.get_mut(next).ok_or(Error::Missing)?;
+                *left -= 1;
+                if *left == 0 {
+                    queue.push(*next);
+                }
+            }
+            let id = match step {
+                Start(id) => {
+                    let inherited = self.nodes[&id]
+                        .parent_id
+                        .and_then(|p| self.nodes[&p].order_blocked_by);
+                    let blocker = inherited.or_else(|| {
+                        preceding.get(&id)?.iter().find_map(|prev| {
+                            let task = &self.nodes[prev];
+                            task.order_blocked_by
+                                .or_else(|| (task.status != TaskStatus::Done).then_some(*prev))
+                        })
+                    });
+                    self.nodes
+                        .get_mut(&id)
+                        .ok_or(Error::Missing)?
+                        .order_blocked_by = blocker;
+                    continue;
+                }
+                Finish(id) => id,
+            };
             let task = self.get(id)?;
             let children = self.children_of(id);
             let total = children.len();
@@ -439,12 +511,24 @@ impl Tree {
                 .filter(|id| self.nodes[id].status == TaskStatus::Done)
                 .count();
             let run = &task.current;
+            // Reordering gates future execution. Preserve the status of an
+            // active turn or a previously delivered result.
+            let waiting_for_order = task.order_blocked_by.is_some()
+                && matches!(
+                    run.status,
+                    Status::Planned
+                        | Status::Queued
+                        | Status::Scheduled
+                        | Status::AwaitingClaim
+                        | Status::NeedsConfirmation
+                );
             let status = if task.completed {
                 TaskStatus::Done
             } else if task.cancelled || run.status == Status::Cancelled {
                 TaskStatus::Cancelled
             } else if task.paused
-                || !self.ready(task)
+                || !self.dependencies_met(task)
+                || waiting_for_order
                 || matches!(
                     run.status,
                     Status::Unknown | Status::Abandoned | Status::Failed
@@ -465,22 +549,11 @@ impl Tree {
             } else {
                 TaskStatus::Todo
             };
-            for parent in task
-                .parent_id
-                .iter()
-                .chain(after.get(&id).into_iter().flatten())
-            {
-                let left = counts.get_mut(parent).ok_or(Error::Missing)?;
-                *left -= 1;
-                if *left == 0 {
-                    queue.push(*parent);
-                }
-            }
             let t = self.nodes.get_mut(&id).ok_or(Error::Missing)?;
             t.status = status;
             t.progress = Progress { total, done };
         }
-        if visited != self.nodes.len() {
+        if visited != counts.len() {
             return Err(Error::Conflict("task tree or dependency cycle"));
         }
         Ok(())
@@ -508,7 +581,12 @@ impl Tree {
 
     pub fn dispatchable(&self, t: &Task) -> Result<()> {
         self.require_path(t)?;
-        if t.paused || t.completed || t.cancelled || !self.ready(t) {
+        if t.order_blocked_by.is_some() {
+            return Err(Error::Conflict(
+                "waiting for previous sibling tasks to complete",
+            ));
+        }
+        if t.paused || t.completed || t.cancelled || !self.dependencies_met(t) {
             return Err(Error::Conflict(
                 "task paused, completed or waiting for dependencies",
             ));
@@ -718,5 +796,44 @@ impl Tree {
                 json!({"root_task_id":root,"assigned_task_id":task.id,"children":children});
         }
         Ok(context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordering_uses_project_and_current_parent_even_for_tied_positions() {
+        let mut tree = Tree::default();
+        let [other, first, child, next] = [1, 2, 3, 4].map(Uuid::from_u128);
+        for (id, project, parent) in [
+            (other, "other", None),
+            (first, "p", None),
+            (child, "p", Some(first)),
+            (next, "p", None),
+        ] {
+            let input = Input {
+                project_id: Some(project.into()),
+                workspace_id: project.into(),
+                parent_id: parent,
+                sort_order: Some(0),
+                ordered: true,
+                ..Default::default()
+            };
+            tree.insert_new(Task::new(id, input).unwrap()).unwrap();
+        }
+        tree.refresh().unwrap();
+        assert!(tree.dispatchable(&tree.nodes[&first]).is_ok());
+        assert!(tree.dispatchable(&tree.nodes[&child]).is_ok());
+        assert_eq!(tree.nodes[&next].order_blocked_by, Some(first));
+
+        let command = serde_json::from_value(json!({
+            "reviewer":"user", "version":1,
+            "action":{"kind":"move", "parent_id":first, "after_id":child}
+        }))
+        .unwrap();
+        tree.command(next, command).unwrap();
+        assert_eq!(tree.nodes[&next].order_blocked_by, Some(child));
     }
 }
