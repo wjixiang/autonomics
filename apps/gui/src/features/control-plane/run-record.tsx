@@ -90,9 +90,9 @@ export function RunPartBody({ run, part, inline }: { run: Run; part: RunPart; in
     </div>;
     case "dispatchedTask": return context && <>
       {context.ancestors?.length ? <small>{context.ancestors.map(p => p.title).join(" / ")}</small> : null}
-      <p className="font-medium">{context.task?.title ?? context.objective}</p>
+      <p className="font-medium">{context.task?.title}</p>
       {context.task?.description && <p className="whitespace-pre-wrap">{context.task.description}</p>}
-      <ul className="list-disc pl-5">{(context.task?.criteria ?? context.criteria)?.map(c =>
+      <ul className="list-disc pl-5">{context.task?.criteria?.map(c =>
         <li key={c.id}>{c.description} <small>v{c.revision}</small></li>)}</ul>
       {!!context.constraints?.length && <>
         <p>{t("constraints")}</p>

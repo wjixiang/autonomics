@@ -4,7 +4,6 @@ mod agent;
 pub(crate) mod api;
 mod dispatch;
 mod inbox;
-mod migration;
 mod projects;
 mod review;
 mod scheduler;
@@ -65,10 +64,8 @@ fn now() -> i64 {
 #[schema(as = ControlPlaneInput)]
 pub(crate) struct Input {
     project_id: Option<String>,
-    #[serde(alias = "goal_id")]
     parent_id: Option<Uuid>,
     title: String,
-    #[serde(alias = "objective")]
     description: String,
     constraints: Vec<String>,
     criteria: Vec<CriterionInput>,
@@ -87,7 +84,7 @@ pub(crate) struct Input {
 #[schema(as = ControlPlaneTask)]
 pub(crate) struct Task {
     id: Uuid,
-    project_id: Option<String>,
+    project_id: String,
     parent_id: Option<Uuid>,
     title: String,
     description: String,
@@ -171,7 +168,6 @@ struct Run {
     model: Option<String>,
     harness_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(alias = "goal_context")]
     task_context: Option<serde_json::Value>,
     #[serde(default)]
     scheduled_at: Option<i64>,
@@ -273,7 +269,7 @@ impl Run {
 }
 
 impl Task {
-    fn new(id: Uuid, input: Input) -> Self {
+    fn new(id: Uuid, input: Input) -> Result<Self> {
         let time = now();
         let current = if input.harness_id.is_empty() && !input.await_claim {
             Run::planned()
@@ -285,9 +281,12 @@ impl Task {
                 input.scheduled_at,
             )
         };
-        Self {
+        Ok(Self {
             id,
-            project_id: input.project_id.clone(),
+            project_id: input
+                .project_id
+                .clone()
+                .ok_or(Error::Invalid("project_id or parent_id is required"))?,
             parent_id: input.parent_id,
             title: input.title.clone(),
             description: input.description.clone(),
@@ -309,7 +308,7 @@ impl Task {
             updated_at: time,
             current,
             history: vec![],
-        }
+        })
     }
 
     fn retry(&mut self) -> Result<()> {

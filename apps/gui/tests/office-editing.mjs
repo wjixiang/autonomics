@@ -348,6 +348,31 @@ try {
   assert.equal(await editor.locator('[data-pa="1"]').innerText(), "Hello Word");
   const inlineXml = documentXml(await saveWord());
   assert.doesNotMatch(inlineXml, /世界|<w:(ins|del)\b|wr-break|Revision text/);
+  // Word stores some characters as elements inside a tracked run.
+  const replacements = zipSync({ [word]: strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:r><w:t>Study </w:t></w:r>
+      <w:del w:id="0" w:author="Reviewer"><w:r><w:delText>old</w:delText></w:r></w:del>
+      <w:ins w:id="1" w:author="Reviewer"><w:r><w:t>sleep</w:t><w:noBreakHyphen/><w:t>AF</w:t></w:r></w:ins>
+      <w:r><w:t> and </w:t></w:r>
+      <w:ins w:id="2" w:author="Reviewer"><w:r><w:t>pheno</w:t><w:softHyphen/><w:t>type</w:t></w:r></w:ins>
+      <w:ins w:id="3" w:author="Reviewer"><w:r><w:noBreakHyphen/></w:r></w:ins>
+    </w:p></w:body></w:document>`) });
+  await reopen(replacements);
+  await review.click();
+  await panel.getByRole("status", { name: "3 pending" }).waitFor();
+  assert.equal(await panel.locator("ins").textContent(), "sleep\u2011AF");
+  await panel.getByText("Accept remaining").click();
+  await panel.getByText("No pending changes").waitFor();
+  assert.equal(await editor.locator("[data-tc]").count(), 0);
+  assert.equal(await editor.locator('[data-pa="0"]').textContent(), "Study sleep\u2011AF and pheno\u00adtype\u2011");
+  await panel.getByRole("button", { name: "Undo" }).click();
+  await panel.getByRole("status", { name: "3 pending" }).waitFor();
+  await panel.getByText("Reject remaining").click();
+  await panel.getByText("No pending changes").waitFor();
+  await closeReview();
+  const rejectedXml = documentXml(await saveWord());
+  assert.match(rejectedXml, /old/);
+  assert.doesNotMatch(rejectedXml, /sleep|pheno|noBreakHyphen|<w:(ins|del)\b/);
   // Large review queues must not remount the editor or displace earlier
   // typing when the batch is undone. Inspect the document before saving.
   const paragraphs = Array.from({ length: 981 }, (_, i) =>

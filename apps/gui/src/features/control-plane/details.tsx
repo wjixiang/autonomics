@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type LucideIcon, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
+import { type LucideIcon, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, ListTree, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { CriteriaPanel } from "./criteria-panel";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -105,7 +105,7 @@ export function DecisionHistory({ task, navigate }: { task: Task; navigate: Navi
 }
 
 const commandIcons: Partial<Record<TaskCommand, LucideIcon>> = {
-  start: Play, newChild: Plus, accept: Check, retry: RotateCcw, complete: CircleCheck, continue: Play, confirm: Play,
+  start: Play, newTask: Plus, accept: Check, retry: RotateCcw, complete: CircleCheck, continue: Play, confirm: Play,
 };
 
 export function TaskActions({ task, open, controls }: { task: Task; open: Open; controls: ReturnType<typeof taskControls> }) {
@@ -114,9 +114,11 @@ export function TaskActions({ task, open, controls }: { task: Task; open: Open; 
   return <div className="work-actions">
     {primary.map((kind, i) => {
       const Icon = commandIcons[kind];
+      if (kind === "split") return <Button key={kind} size="sm" variant="outline" title={t(kind)} aria-label={t(kind)}
+        onClick={() => open({ kind, task })}><ListTree /><span className="split-label">{t(kind)}</span></Button>;
       return <Button key={kind} size="sm" variant={kind === "cancelRun" ? "destructive" : i === 0 ? "default" : "outline"}
         disabled={disabled(kind)} onClick={() => open({ kind, task })}>
-        {Icon && <Icon />}{t(kind === "cancelRun" && disabled(kind) ? "cancelling" : kind === "start" && task.current ? "dispatchChildren" : kind)}
+        {Icon && <Icon />}{t(controls.label(kind))}
       </Button>;
     })}
     <DropdownMenu>

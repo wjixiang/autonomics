@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bookmark, Braces, CheckCircle2, ClipboardCheck, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, FileText, Folder, FolderOpen,
+  Bookmark, Braces, CheckCircle2, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, FileText, ListChecks,
   History, Info, Play, Plus, ScrollText, Search, SquareTerminal, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,25 +9,25 @@ import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, resolveHarnessIconProps } from "@/features/acp";
 import { CriterionBody } from "./criteria-panel";
 import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
-import { explorerRows, filterRows, liveRun, type ExplorerRow, type RunPart } from "./explorer-rows";
+import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
 import { date, harnessName, taskControls, taskStatus, type Data, type Item, type Navigate, type Open, type Task, type TaskCommand, type TaskIndex } from "./model";
 import { TaskMenu, useTaskDrag } from "./task-tree";
 import "./task-explorer.css";
 
 type Props = {
-  projectId: string; tree: TaskIndex; data: Data; reveal?: { id: string };
+  projectId: string; tree: TaskIndex; data: Data; reveal?: { id: string; rowKey?: string };
   open: Open; navigate: Navigate; openItem: (item: Item) => void;
 };
 
-const files = { runs: SquareTerminal, constraints: ScrollText, history: History };
+const files = { group: ListChecks, runs: SquareTerminal, constraints: ScrollText, history: History };
 
 const runFiles = {
   runOutput: FileText, paths: Files, reviewRecord: ClipboardCheck, dispatchedTask: Braces,
   shared: Import, saved: Bookmark, runInfo: Info,
 } satisfies Record<RunPart, typeof FileText>;
 
-function Entry({ row, expanded, folder, data }: { row: ExplorerRow; expanded: boolean; folder: boolean; data: Data }) {
+function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; data: Data }) {
   const { t } = useTranslation("work");
   const { kind, task, progress } = row;
   if (kind === "attempt") {
@@ -49,15 +49,16 @@ function Entry({ row, expanded, folder, data }: { row: ExplorerRow; expanded: bo
     </>;
   }
   const check = row.kind === "criterion" ? row.check : undefined;
-  const accepted = check?.criterion.accepted_at_version != null;
+  const accepted = kind === "task" ? task.status === "done" : check?.criterion.accepted_at_version != null;
   const Icon = kind === "runPart" ? runFiles[row.part]
     : kind === "criterion" ? accepted ? CheckCircle2 : Circle
-    : kind === "group" || kind === "task" ? folder ? expanded ? FolderOpen : Folder : FileText : files[kind];
+    : kind === "task" ? accepted ? ClipboardCheck : ClipboardList : files[kind];
   const isTask = kind === "task";
   const label = t(isTask && task.progress.total ? "children" : "criteria");
   return <>
     <span className="explorer-name">
       <Icon className="explorer-icon" size={16} data-accepted={accepted} />
+      {isTask && row.depth > 5 && <span className="explorer-count" title={t("level", { n: row.depth + 1 })}>{row.depth + 1}</span>}
       {check && <span className="criterion-code">{check.code ?? String(check.number).padStart(2, "0")}</span>}
       <span className={check ? "criterion-text" : "explorer-label"}>{row.name}</span>
       {check?.metadata && !expanded && <span className="explorer-meta">{check.metadata}</span>}
@@ -78,19 +79,6 @@ function Entry({ row, expanded, folder, data }: { row: ExplorerRow; expanded: bo
       {isTask && <time dateTime={new Date(task.updated_at).toISOString()}>{date(task.updated_at)}</time>}
     </span>
   </>;
-}
-
-function visibleRows(rows: ExplorerRow[], folds: Map<string, boolean>, searching: boolean) {
-  const result = [];
-  let hiddenBelow = Infinity;
-  for (const [i, row] of rows.entries()) {
-    if (row.depth > hiddenBelow) continue;
-    const folder = rows[i + 1]?.depth > row.depth;
-    const expanded = folder && (folds.get(row.key) ?? (searching || row.initiallyOpen));
-    hiddenBelow = folder && !expanded ? row.depth : Infinity;
-    result.push({ row, folder, expanded: !!expanded });
-  }
-  return result;
 }
 
 export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, navigate }: Props) {
@@ -174,13 +162,24 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     lastReveal.current = reveal;
     search("", "");
     const next = new Map(folds);
-    for (const parent of [...tree.ancestors(task), task]) next.set(parent.id, true);
-    if (task.current) next.set(task.id + "/runs", true);
+    // A sidebar criterion can be inside a closed group. Follow its current
+    // ancestors in the full tree, falling back to its owner if it was removed.
+    const target = rows.findIndex(row => row.task.id === task.id && row.key === reveal.rowKey);
+    const index = target < 0 ? rows.findIndex(row => row.key === task.id) : target;
+    const row = rows[index];
+    if (!row) return;
+    for (let i = index, depth = row.depth; i >= 0 && depth >= 0; i--) {
+      if (rows[i].depth === depth) {
+        next.set(rows[i].key, true);
+        depth--;
+      }
+    }
+    if (row.kind === "task" && task.current) next.set(task.id + "/runs", true);
     saveFolds(next);
-    setCursor(task.id);
-    setOpened(null);
-    scrollTo.current = task.id;
-  }, [reveal, tree]);
+    setCursor(row.key);
+    setOpened(row.kind === "criterion" ? row.key : null);
+    scrollTo.current = row.key;
+  }, [reveal, rows, tree]);
   useLayoutEffect(() => {
     if (!scrollTo.current || current?.row.key !== scrollTo.current) return;
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -196,7 +195,6 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     select(row);
     if (row.kind === "task") {
       if (folder && !expanded) setFolder(row, true);
-      if (!folder) setInfo(current?.row.key === row.key ? !info : true);
     } else if (folder) setFolder(row, !expanded);
     else setOpened(openKey === row.key ? null : row.key);
   }
@@ -285,19 +283,19 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
             onClick={() => activate(index)} onKeyDown={event => keyDown(event, index)}
             onDoubleClick={isTask ? () => setInfo(true) : undefined}>
             {!isTask && <span className="explorer-caret" aria-hidden="true"><ChevronRight size={14} /></span>}
-            <Entry row={row} expanded={shown} folder={folder} data={data} />
+            <Entry row={row} expanded={shown} data={data} />
             {showActivity && task.current && <RunActivity task={task} run={task.current} />}
           </button>
           {kind === "attempt" && <RunSessionButton run={row.run} compact />}
           {controls && controls.primary.includes("start") && <button className="explorer-dispatch" title={dispatch} aria-label={dispatch}
             onClick={() => { select(row); command(task, "start"); }}><Play size={13} /></button>}
-          {controls && controls.primary.includes("newChild") && <button className="explorer-add" title={add} aria-label={add}
-            onClick={() => command(task, "newChild")}><Plus size={15} /></button>}
+          {controls && controls.primary.includes("newTask") && <button className="explorer-add" title={add} aria-label={add}
+            onClick={() => command(task, "newTask")}><Plus size={15} /></button>}
         </>;
         return <div key={key} className="explorer-entry" data-kind={kind} data-selected={chosen} data-open={shown}
           data-task-id={task.id} data-run-id={"run" in row ? row.run.id : undefined} data-part={kind === "runPart" ? row.part : undefined}
-          style={{ "--level": Math.min(depth, 10) } as CSSProperties}>
-          {controls ? <TaskMenu task={task} controls={controls} command={command} onOpen={() => {
+          style={{ "--level": depth } as CSSProperties}>
+          {controls ? <TaskMenu task={task} tree={tree} controls={controls} command={command} onNewRoot={() => open({ kind: "newTask" })} onOpen={() => {
             select(row);
             setInfo(true);
             if (folder) setFolder(row, true);

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { gatewayRequest, GatewayHttpError } from "@/gateway";
 import { ensureAcpLoaded, ensureAcpWorkspacesLoaded, refreshAcpOverview, refreshAcpWorkspaces, useAcpSelector, useAcpWorkspaces } from "@/features/acp";
-import { taskControls, taskIndex, type TaskCommand, date, itemKey, workspaceName, type Action, type Data, type Item, type Navigate, type Section } from "./model";
+import { taskControls, taskIndex, type TaskCommand, date, itemKey, workspaceName, type Action, type Data, type Item, type Section } from "./model";
 import { activeProjectId, useProjectIndex } from "@/app/workbench/workbench-store";
 import { useWorkSnapshot } from "./work-snapshot";
 import { ActionDialog } from "./action-dialog";
@@ -15,7 +15,8 @@ import "./task-center.css";
 
 const sections = { tasks: ListTree, inbox: Inbox };
 export type WorkRequest =
-  | { section: "tasks"; id?: string; action?: "create" }
+  | { section: "inbox" }
+  | { section: "tasks"; id?: string; rowKey?: string; action?: "create" }
   | { section: "tasks"; id: string; version: number; action: "command"; command: TaskCommand; destination?: string | null };
 
 export function TaskCenter({ active, onSetup, request, consume }: {
@@ -26,7 +27,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const [projectId] = useState(activeProjectId);
   const project = useProjectIndex().projects.find(p => p.id === projectId);
   const [section, setSection] = useState<Section>("tasks");
-  const [reveal, setReveal] = useState<{ id: string }>();
+  const [reveal, setReveal] = useState<{ id: string; rowKey?: string }>();
   const [selected, setSelected] = useState("");
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
@@ -83,10 +84,10 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const Icon = sections[section];
   const isDetail = chosen && selected === chosen.id;
   const error = loadError || workspaceError || harnessError;
-  const navigate: Navigate = (next, id = "") => {
+  const navigate = (next: Section, id = "", rowKey?: string) => {
     // Preserve the current position when recording evidence deep in a checklist.
     if (next === "tasks" && section === next && (action?.kind === "verify" || action?.kind === "revise")) return;
-    if (next === "tasks") setReveal(id ? { id } : undefined);
+    if (next === "tasks") setReveal(id ? { id, rowKey } : undefined);
     if (next !== section || !id || !visible.some(row => row.id === id)) {
       setQuery("");
       setFilter("");
@@ -97,7 +98,11 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   };
 
   function show(next: WorkRequest) {
-    navigate("tasks", next.id);
+    if (next.section === "inbox") {
+      navigate("inbox");
+      return;
+    }
+    navigate("tasks", next.id, "rowKey" in next ? next.rowKey : undefined);
     if (next.action === "create" && canCreate) setAction({ kind: "newTask" });
     if (next.action === "command") {
       const task = tree.byId.get(next.id);
@@ -114,7 +119,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   }, [active, request, snapshot, loadError, consume]);
 
   const openItem = (entry: Item) => navigate("inbox", itemKey(entry));
-  const scope = project ? [project.name, workspaces?.find(w => w.id === project.workspaceId)?.name ?? project.workspaceId ?? t("bindFirst")].join(" · ") : t("legacyWork");
+  const scope = project ? [project.name, workspaces?.find(w => w.id === project.workspaceId)?.name ?? project.workspaceId ?? t("bindFirst")].join(" · ") : t("projectWork");
   const singlePane = focused && !!isDetail;
   const toggle = t(singlePane ? "showList" : "hideList");
   const resetFilters = () => { setQuery(""); setFilter(""); };

@@ -26,7 +26,7 @@
     "settings": "Project settings",
     "bind": "Choose a project workspace",
     "fixed": "Each project has one exclusive workspace. You cannot change it after saving.",
-    "migrate": "Choose one permanent workspace. Other workspaces and their sessions stay available in the global workbench.",
+    "resolveWorkspace": "Choose one permanent workspace. Other workspaces and their sessions stay available in the global workbench.",
     "workspace": "Workspace",
     "choose": "Choose a workspace",
     "owner": "Used by {{name}}",

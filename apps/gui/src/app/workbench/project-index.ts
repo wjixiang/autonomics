@@ -4,11 +4,8 @@ export type Project = {
   id: string;
   name: string;
   archived?: boolean;
-  /** Preserve legacy links during catalog sync. Ownership lives on the task. */
-  goalIds?: string[];
-  taskIds?: string[];
   workspaceId?: string;
-  /** Legacy choices only. These do not grant access or reserve a workspace. */
+  /** Unresolved workspace conflicts. These do not grant access or reserve a workspace. */
   pendingWorkspaceIds?: string[];
 };
 
@@ -21,11 +18,7 @@ export type ProjectIndex = { active: string; projects: Project[]; collapsed: boo
 
 const KEY = "autonomics.projects.v1";
 
-export function parseProjects(items: (Project & { workspaceIds?: string[] })[]): Project[] {
-  const claims = new Map<string, number>();
-  for (const item of items) {
-    for (const id of resourceIds(item?.workspaceIds)) claims.set(id, (claims.get(id) ?? 0) + 1);
-  }
+export function parseProjects(items: Project[]): Project[] {
   const ids = new Set([GLOBAL_PROJECT]);
   return items.filter((item: Project) => {
     if (typeof item?.id !== "string" || !item.id.trim() || ids.has(item.id) ||
@@ -33,15 +26,12 @@ export function parseProjects(items: (Project & { workspaceIds?: string[] })[]):
     ids.add(item.id);
     return true;
   }).map(project => {
-    const candidates = resourceIds(project.pendingWorkspaceIds ?? project.workspaceIds);
-    const workspaceId = project.workspaceId || (project.workspaceIds && candidates.length === 1
-      && claims.get(candidates[0]) === 1 ? candidates[0] : undefined);
+    const candidates = resourceIds(project.pendingWorkspaceIds);
+    const { workspaceId } = project;
     return {
       id: project.id,
       name: project.name.trim(),
       archived: project.archived === true,
-      goalIds: resourceIds(project.goalIds),
-      taskIds: resourceIds(project.taskIds),
       ...(workspaceId ? { workspaceId } : { pendingWorkspaceIds: candidates }),
     };
   });
@@ -53,10 +43,7 @@ export function readProjectIndex(): ProjectIndex {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "null");
     if (!Array.isArray(raw?.projects)) return fallback;
     const projects = parseProjects(raw.projects);
-    // A v1 cache without a sync marker is a legacy import. Keep the original
-    // baseline while edits are pending so reloads can retry only those edits.
-    const base = Array.isArray(raw.pendingBase) ? parseProjects(raw.pendingBase)
-      : raw.synced ? projects : [];
+    const base = Array.isArray(raw.pendingBase) ? parseProjects(raw.pendingBase) : projects;
     const active = projects.some((item: Project) => item.id === raw.active && !item.archived)
       ? raw.active : GLOBAL_PROJECT;
     return { active, projects, base, collapsed: raw.collapsed === true };
@@ -69,7 +56,7 @@ export function saveProjectIndex(index: ProjectIndex) {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       active: index.active, collapsed: index.collapsed, projects: index.projects,
-      synced: true, pendingBase: index.base === index.projects ? undefined : index.base,
+      pendingBase: index.base === index.projects ? undefined : index.base,
     }));
   } catch {
     // Storage may be unavailable in private browsing.
@@ -108,17 +95,7 @@ export function mergeProjects(base: Project[], local: Project[], remote: Project
         occupied.add(project.workspaceId);
       }
     }
-    if (before) {
-      if (before.archived !== project.archived) next.archived = project.archived;
-      for (const key of ["goalIds", "taskIds"] as const) {
-        const old = new Set(before[key]);
-        const links = new Set(next[key]);
-        const wanted = new Set(project[key]);
-        for (const id of old) if (!wanted.has(id)) links.delete(id);
-        for (const id of wanted) if (!old.has(id)) links.add(id);
-        next[key] = [...links];
-      }
-    }
+    if (before && before.archived !== project.archived) next.archived = project.archived;
     if (!before || before.name !== project.name) {
       if (current) names.delete(current.name.toLowerCase());
       next.name = project.name;

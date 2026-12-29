@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ReviewDialog } from "./review-dialog";
+import { SplitDialog } from "./split-dialog";
+import { TaskHarnessPicker } from "./task-harness-picker";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +12,7 @@ import { newGatewayRequestId } from "@/gateway";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { CriterionFields, type CriterionDraft } from "./criterion-fields";
 import { CheckpointView } from "./run-record";
-import { fields, taskIndex, type Action, type Data, type Navigate, type Write } from "./model";
+import { fields, taskIndex, taskOptionLabel, type Action, type Data, type Navigate, type Write } from "./model";
 
 export type DialogContext = {
   data: Data;
@@ -34,6 +36,9 @@ export function ActionDialog(props: Props) {
     return <ReviewDialog {...props} task={action.task} kind={action.kind}
       criterion={action.kind === "verify" ? action.criterion : undefined} />;
   }
+  if (action.kind === "split") {
+    return <SplitDialog {...props} task={action.task} seed={action.seed} />;
+  }
   if (action.kind === "start") {
     return <DispatchDialog {...props} task={action.task} classic={<TaskActionDialog {...props} />} />;
   }
@@ -48,7 +53,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const task = "task" in action ? action.task : undefined;
   const criterion = "criterion" in action ? action.criterion : undefined;
   const deleting = kind === "deleteTask";
-  const creating = kind === "newTask" || kind === "newChild";
+  const creating = kind === "newTask";
   const launching = creating || kind === "start";
   const [children] = useState(() => deleting && task ? tree.descendants(task) : []);
   const [id] = useState(newGatewayRequestId);
@@ -67,18 +72,24 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     h.id === task?.current?.harness_id || h.id === task?.input.harness_id || task?.input.allowed_harness_ids.includes(h.id)));
   const harness = harnesses.find(h => h.id === harnessId);
   const needsHarness = kind === "continue" || launching && mode !== "plan" && mode !== "claim";
+  const missingHarness = !harness && (needsHarness || mode === "claim" && !!harnessId);
   const needsSetup = needsHarness && (!harnesses.length || !workspace);
-  const parents = task ? tree.ancestors(task) : [];
-  const inherited = task && (kind === "newChild" || kind === "continue") ? [...parents, task] : parents;
-  const excluded = new Set(task ? [task.id, ...parents.map(p => p.id)] : []);
-  const descendantIds = new Set(task ? tree.descendants(task).map(t => t.id) : []);
+  // The add button just preselects a parent in the same project task form.
+  const destination = creating ? task?.id
+    : "destination" in action && action.destination !== undefined ? action.destination : task?.parent_id;
+  const [parentId, setParentId] = useState(destination ?? "");
+  const parent = tree.byId.get(parentId);
+  const subject = creating ? parent : task;
+  const path = subject ? [...tree.ancestors(subject), subject] : [];
+  const inherited = creating || kind === "continue" ? path : path.slice(0, -1);
+  const excluded = new Set(path.map(p => p.id));
+  const descendantIds = new Set(task && (kind === "move" || deleting) ? tree.descendants(task).map(t => t.id) : []);
   const dependencies = tree.rows().filter(row => !excluded.has(row.task.id));
-  const stale = deleting && (children.length !== descendantIds.size ||
-    children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
+  const stale = creating ? !!parentId && (!parent || !tree.active(parent))
+    : deleting && (children.length !== descendantIds.size ||
+      children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
     || task && tree.byId.get(task.id)?.version !== task.version;
   const decision = ["revise", "complete", "addCriterion", "pause", "resume", "cancel"].includes(kind);
-  const destination = "destination" in action && action.destination !== undefined ? action.destination : task?.parent_id;
-  const [parentId, setParentId] = useState(destination ?? "");
   const siblings = (tree.children.get(parentId || null) ?? []).filter(node => node.id !== task?.id);
   const [depIds, setDepIds] = useState(kind === "edit" ? task?.depends_on ?? [] : []);
   const waiting = kind === "start" && task ? !tree.ready(task) : depIds.some(id => tree.byId.get(id)?.status !== "done");
@@ -98,14 +109,14 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         if (creating && (!project?.workspaceId || project.archived)) throw new Error(t("bindFirst"));
         const at = mode === "schedule" ? new Date(text("time")).getTime() : null;
         if (at !== null && (!Number.isFinite(at) || at <= Date.now())) throw new Error(t("future"));
-        if (needsHarness && (!harness || !workspace)) throw new Error(t("chooseValid"));
+        if (missingHarness || needsSetup) throw new Error(t("chooseValid"));
         const execution = mode === "plan" ? {} : {
           harness_id: harnessId, await_claim: mode === "claim", when_ready: mode === "ready", scheduled_at: at,
         };
         if (creating) {
           const criteria = draft.map(row => ({ ...row, description: row.description.trim() })).filter(row => row.description);
           await write("PUT", "/tasks/" + id, {
-            project_id: projectId, parent_id: task?.id ?? null, ...attributes, criteria,
+            project_id: projectId, parent_id: parentId || null, ...attributes, criteria,
             ...execution, allowed_harness_ids: form.getAll("allowed"),
           });
           navigate("tasks", id);
@@ -153,11 +164,28 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     }
   }
 
+  const parentPicker = (creating || kind === "move") && <label>{t("parent")}
+    <select name="parent_id" value={parentId} disabled={writing} onChange={event => {
+      const next = event.target.value;
+      setParentId(next);
+      const selected = tree.byId.get(next);
+      if (creating && selected) {
+        const ancestors = new Set([...tree.ancestors(selected), selected].map(node => node.id));
+        setDepIds(ids => ids.filter(id => !ancestors.has(id)));
+      }
+    }}>
+      <option value="">{t("root")}</option>
+      {tree.rows().filter(({ task: p }) => creating ? tree.active(p) :
+        p.id !== task?.id && !descendantIds.has(p.id) && (p.id === task?.parent_id || tree.active(p)))
+        .map(({ task: p, depth }) => <option key={p.id} value={p.id}>{taskOptionLabel(p, depth)}</option>)}
+    </select>
+  </label>;
+  const title = t(kind);
   return <Dialog open onOpenChange={open => { if (!open && !writing) dismiss(); }}>
     <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto" showCloseButton={!writing}>
-      <DialogHeader><DialogTitle>{t(kind)}</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       <form className="work-form" onSubmit={submit}>
-        {task && kind !== "edit" && <p className="work-subject">{criterion?.description ?? task.title}</p>}
+        {!creating && task && kind !== "edit" && <p className="work-subject">{criterion?.description ?? task.title}</p>}
         {deleting && <>
           <p>{t("deleteTaskHint", { count: children.length })}</p>
           {!!children.length && <ul className="max-h-48 list-disc overflow-auto pl-5">
@@ -166,6 +194,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           <p className="work-note">{t("deleteKeep")}</p>
         </>}
         {(creating || kind === "edit") && <>
+          {creating && parentPicker}
           <label>{t("title")}<Input autoFocus required name="title" defaultValue={creating ? "" : task?.title} /></label>
           <label>{t("taskObjective")}<Textarea name="description" defaultValue={creating ? "" : task?.description} placeholder={t("taskExample")} /></label>
           {creating && <CriterionFields criteria={draft} update={setDraft} />}
@@ -176,7 +205,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
               <label>{t("constraints")}<Textarea name="constraints" placeholder={t("optionalLines")} defaultValue={creating ? "" : task?.constraints.join("\n")} /></label>
               <label>{t("priority")}<Input name="priority" type="number" min="-2147483648" max="2147483647" defaultValue={creating ? 0 : task?.priority} /></label>
               {!!dependencies.length && <fieldset className="max-h-44 min-w-0 overflow-auto"><legend>{t("dependsOn")}</legend>
-                {dependencies.map(({task: dep, depth}) => <label key={dep.id} className="work-check" style={{ paddingInlineStart: depth * 10 }}>
+                {dependencies.map(({task: dep, depth}) => <label key={dep.id} className="work-check" style={{ paddingInlineStart: Math.min(depth, 7) * 10 }}>
                   <input type="checkbox" value={dep.id} checked={depIds.includes(dep.id)} onChange={e =>
                     setDepIds(e.target.checked ? [...depIds, dep.id] : depIds.filter(id => id !== dep.id))} />{dep.title}
                 </label>)}
@@ -185,11 +214,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           </details>
         </>}
         {kind === "move" && task && <>
-          <label>{t("parent")}<select name="parent_id" value={parentId} onChange={e => setParentId(e.target.value)}>
-            <option value="">{t("root")}</option>
-            {tree.rows().filter(({task: p}) => p.id !== task.id && !descendantIds.has(p.id) && (p.id === task.parent_id || tree.active(p)))
-              .map(({task: p, depth}) => <option key={p.id} value={p.id}>{"　".repeat(depth)}{p.title}</option>)}
-          </select></label>
+          {parentPicker}
           <label>{t("order")}<select key={parentId} name="sort_order" defaultValue={task.sort_order}>
             <option value={task.sort_order}>{t("retainOrder")}</option>
             {siblings.map((other, i) => {
@@ -215,10 +240,11 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           {mode === "schedule" && <label>{t("localTime")} · {Intl.DateTimeFormat().resolvedOptions().timeZone}<Input name="time" type="datetime-local" required /></label>}
         </>}
         {(needsHarness || mode === "claim") && <>
-          <label>{t("harness")}<select name="harness_id" value={harnessId} required={needsHarness} onChange={e => setHarnessId(e.target.value)}>
-            <option value="">{t(mode === "claim" ? "anyHarness" : "choose")}</option>
-            {harnesses.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
-          </select></label>
+          <label>{t("harness")}
+            <TaskHarnessPicker label={t("harness")} name="harness_id" workspace={workspace} harnesses={harnesses}
+              value={harnessId} onChange={setHarnessId} disabled={writing} allowAny={mode === "claim"}
+              invalid={!!harnessId && !harness} />
+          </label>
           {needsSetup && <div className="work-note">{t("setupHint")} <Button type="button" size="xs" variant="link" onClick={() => {dismiss(); onSetup();}}>{t("setup")}</Button></div>}
         </>}
         {creating && harnesses.length > 1 && <details>
@@ -251,7 +277,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-          <Button type="submit" variant={deleting || kind === "cancelRun" ? "destructive" : "default"} disabled={writing || !!stale || needsSetup || launching && waiting && mode === "now"}>{t(writing ? "saving" : kind)}</Button>
+          <Button type="submit" variant={deleting || kind === "cancelRun" ? "destructive" : "default"} disabled={writing || !!stale || needsSetup || missingHarness || launching && waiting && mode === "now"}>{writing ? t("saving") : title}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

@@ -131,7 +131,7 @@ try {
   await page.route('**/api/v1/events', () => new Promise(() => {}));
 
   await page.addInitScript(() => localStorage.setItem('autonomics.projects.v1', JSON.stringify({
-    active: 'study', projects: [{ id: 'study', name: 'Study', workspaceIds: ['ws-1'] }],
+    active: 'study', projects: [{ id: 'study', name: 'Study', workspaceId: 'ws-1' }],
   })));
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   await page.locator('main[data-workbench]').waitFor();

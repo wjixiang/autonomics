@@ -68,7 +68,6 @@ pub(super) enum Action {
     Pause,
     Resume,
     Cancel,
-    #[serde(alias = "close")]
     Complete,
     Revise {
         criterion_id: Uuid,
@@ -101,6 +100,26 @@ pub(super) enum Action {
         priority: i32,
         depends_on: Vec<Uuid>,
     },
+}
+
+/// A flat, parent-first outline avoids a JSON recursion limit. Splitting only
+/// creates ordinary planned tasks. It never starts an execution or moves work.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SplitRequest {
+    pub project_id: String,
+    pub version: u64,
+    pub tasks: Vec<SplitNode>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SplitNode {
+    pub id: Uuid,
+    pub parent_id: Uuid,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -471,6 +490,36 @@ impl Tree {
     pub fn children_of(&self, id: Uuid) -> &[Uuid] {
         self.children.get(&id).map_or(&[], Vec::as_slice)
     }
+    // Single creation and outline imports use the same order. Leave room
+    // between siblings so moving a task between them is possible immediately.
+    pub fn insert_new(&mut self, mut task: Task) -> Result<()> {
+        if task.input.sort_order.is_none() {
+            let last = match task.parent_id {
+                Some(parent) => self
+                    .children_of(parent)
+                    .last()
+                    .map(|id| self.nodes[id].sort_order),
+                None => self
+                    .nodes
+                    .values()
+                    .filter(|t| t.parent_id.is_none() && t.project_id == task.project_id)
+                    .map(|t| t.sort_order)
+                    .max(),
+            };
+            if let Some(order) = last {
+                let next = order
+                    .checked_add(1024)
+                    .ok_or(Error::Conflict("task sort order overflow"))?;
+                task.sort_order = task.sort_order.max(next);
+            }
+        }
+        if let Some(parent) = task.parent_id {
+            self.children.entry(parent).or_default().push(task.id);
+        }
+        self.nodes.insert(task.id, task);
+        Ok(())
+    }
+
     pub fn subtree(&self, id: Uuid) -> Vec<Uuid> {
         let mut nodes = vec![id];
         let mut i = 0;

@@ -19,6 +19,7 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/inbox/{id}/{run}/decision", post(decide_inbox))
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/tasks/{id}/actions", post(task_action))
+        .route("/tasks/{id}/split", post(split_task))
         .route("/tasks/{id}/start", post(start_task))
         .route("/tasks/{id}/dispatch", post(dispatch_tasks))
         .route("/tasks/{id}/runs/{run}/review", post(review_task))
@@ -66,9 +67,6 @@ pub(crate) async fn create_task(
     Path(id): Path<Uuid>,
     Json(input): Json<Input>,
 ) -> Result<Json<Task>> {
-    if input.project_id.is_none() && input.parent_id.is_none() {
-        return Err(Error::Invalid("project_id or parent_id is required"));
-    }
     Ok(Json(state.tasks.submit(id, input).await?))
 }
 
@@ -197,6 +195,16 @@ pub(crate) async fn task_action(
     let task = state.tasks.store.command(id, input).await?;
     state.tasks.schedule_changed.notify_one();
     Ok(Json(task))
+}
+
+#[utoipa::path(post, path="/api/v1/tasks/{id}/split", tag="tasks",
+    request_body = SplitRequest, responses((status = 200, body = Vec<Uuid>), (status = 400), (status = 409)))]
+pub(crate) async fn split_task(
+    State(state): State<GatewayState>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<SplitRequest>,
+) -> Result<Json<Vec<Uuid>>> {
+    Ok(Json(state.tasks.store.split(id, request).await?))
 }
 
 #[utoipa::path(post, path="/api/v1/tasks/{id}/dispatch", tag="tasks",
@@ -342,7 +350,7 @@ pub(crate) async fn decide_inbox(
 pub(crate) async fn list_projects(
     State(state): State<GatewayState>,
 ) -> Result<Json<ProjectCatalog>> {
-    Ok(Json(state.tasks.store.projects(&state.acp).await?))
+    Ok(Json(state.tasks.store.projects().await?))
 }
 
 #[utoipa::path(put, path = "/api/v1/projects", tag = "projects",

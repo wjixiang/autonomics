@@ -83,8 +83,8 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
   overflow: hidden;
 }
 .explorer-entry[data-kind=task] .explorer-node { min-height: 39px; font-weight: 500; }
-.explorer-entry[data-kind=task] .explorer-icon { color: var(--primary); fill: color-mix(in srgb, var(--primary) 14%, transparent); }
-.explorer-entry[data-kind=group] .explorer-icon { color: light-dark(#ab7018, #d4aa65); fill: currentColor; fill-opacity: 0.13; }
+.explorer-entry[data-kind=task] .explorer-icon { color: var(--primary); }
+.explorer-entry[data-kind=group] .explorer-icon { color: light-dark(#ab7018, #d4aa65); }
 .explorer-entry[data-kind=group] .explorer-label { font-weight: 500; }
 .explorer-entry[data-kind=criterion] .explorer-icon { width: 14px; }
 .explorer-entry[data-kind=criterion] .explorer-name { grid-column: 1 / 3; }
@@ -181,6 +181,7 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
   .explorer-body { padding-inline: 12px; }
   .explorer-commands { padding: 8px; gap: 6px; }
   .explorer-commands .work-actions { gap: 4px; }
+  .explorer-commands .work-actions .split-label { display: none; }
   .explorer-info { min-width: 24px; gap: 5px; }
   .explorer-commands .work-actions { flex-shrink: 0; max-width: calc(100% - 32px); }
   .explorer-commands .work-actions button { padding-inline: 7px; }

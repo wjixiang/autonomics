@@ -46,8 +46,12 @@ try {
     if (path === "/state") return reply({ last_seq: 0 });
     if (path === "/gateway/status") return reply({ running: true });
     if (path === "/acp/harnesses") return reply([
-      { id: "fixture", preset: "codex", name: "Codex", enabled: true, permission_mode: "ask", attach_mcp: false },
-      { id: "second", preset: "claude-code", name: "Claude Code", enabled: true, permission_mode: "ask", attach_mcp: false },
+      { id: "fixture", preset: "codex", name: "Codex", command: "codex-acp", enabled: true, permission_mode: "ask", attach_mcp: false },
+      { id: "second", preset: "claude-code", name: "Claude Code", command: "claude-agent-acp", enabled: true, permission_mode: "ask", attach_mcp: false },
+      ...[["opencode", "OpenCode"], ["antigravity", "Google Antigravity"], ["copilot", "GitHub Copilot"],
+        ["gemini", "Gemini CLI"], ["kimi", "Kimi CLI"], ["pi", "Pi ACP"], ["goose", "Goose"]]
+        .map(([id, name]) => ({ id, name, preset: id, command: id, enabled: true, permission_mode: "ask", attach_mcp: false })),
+      { id: "unavailable", name: "Disabled harness", enabled: false },
     ]);
     if (path === "/acp/workspaces") return reply([{ id: "ws", name: "Retrieval lab", root_path: "/lab" }, { id: "study", name: "ARE lab", root_path: "/study", default_harness_id: "fixture" }, { id: "other", name: "Other lab", root_path: "/other" }]);
     if (path === "/acp/sessions") return reply(sessions);
@@ -58,7 +62,7 @@ try {
         const children = tasks.filter(t => t.parent_id === task.id);
         const done = children.filter(t => t.status === "done").length;
         task.progress = { total: children.length, done };
-        if (!task.current && task.status !== "done") task.status = !children.length ? "todo" :
+        if (!task.current && !["done", "cancelled"].includes(task.status)) task.status = !children.length ? "todo" :
           done === children.length ? "in_review" : "in_progress";
       }
       return reply(tasks);
@@ -75,7 +79,7 @@ try {
       return route.fulfill({ status: 204 });
     }
     if (req.method() === "PUT" && path === "/tasks/" + id) {
-      const task = { ...input, id, input: { ...input, workspace_id: "ws" }, version: 1, updated_at: now, status: "todo",
+      const task = { ...input, id, input: { ...input, workspace_id: catalog.projects.find(p => p.id === input.project_id).workspaceId }, version: 1, updated_at: now, status: "todo",
         history: [], decisions: [], progress: { total: 0, done: 0 }, sort_order: tasks.length, paused: false,
         criteria: input.criteria.map(c => ({ ...c, revision: 1, accepted_at_version: null })) };
       if (input.await_claim || input.harness_id) task.current = { id: "run", attempt: 1, harness_id: input.harness_id,
@@ -98,6 +102,20 @@ try {
       node.status = "done";
       inbox.pop();
       return reply(node);
+    }
+    if (path === "/tasks/" + id + "/split") {
+      assert.equal(input.project_id, node.project_id);
+      assert.equal(input.version, node.version);
+      const included = new Set([id]);
+      for (const task of input.tasks) {
+        assert.ok(included.has(task.parent_id));
+        included.add(task.id);
+        tasks.push({ ...task, project_id: node.project_id, version: 1, updated_at: now, status: "todo",
+          input: { workspace_id: node.input.workspace_id, harness_id: "", allowed_harness_ids: [] },
+          history: [], decisions: [], progress: { total: 0, done: 0 }, sort_order: tasks.length, paused: false,
+          priority: 0, criteria: [], constraints: [], depends_on: [] });
+      }
+      return reply(input.tasks.map(task => task.id));
     }
     if (path === "/tasks/" + id + "/dispatch") {
       dispatches.push({ id, ...input });
@@ -137,6 +155,12 @@ try {
   const tab = name => button(center.locator("nav"), name).click();
   const detail = center.locator("article");
   const dialog = page.getByRole("dialog");
+  const picker = page.locator("[data-acp-harness-picker]:visible");
+  const pick = async (trigger, id) => {
+    await trigger.click();
+    await picker.locator('[data-acp-pick-harness="' + id + '"]').click();
+    await picker.waitFor({ state: "hidden" });
+  };
   const fill = (name, value) => dialog.locator('[name="' + name + '"]').fill(value);
   const submit = async () => {
     await dialog.locator('[type="submit"]').click();
@@ -147,7 +171,7 @@ try {
   };
   await page.goto(origin);
   await button(page, "Task center").click();
-  await center.getByText("Legacy work without a project").waitFor();
+  await center.locator("header").getByText("Project tasks").waitFor();
   assert.equal(await button(center, "New task").count(), 0);
   const sidebar = page.locator("[data-project-sidebar]");
   const createProject = async name => {
@@ -163,6 +187,13 @@ try {
   const list = center.getByRole("tree");
   const entries = list.getByRole("treeitem");
   const pane = sidebar.locator('[data-split-section="tasks"]');
+  const dashboard = pane.getByRole("tree");
+  const dashboardTasks = dashboard.locator('[data-kind="task"]');
+  const capturePane = async name => {
+    if (!process.env.TASK_CENTER_SCREENSHOTS) return;
+    await page.mouse.move(1, 1);
+    await pane.screenshot({ animations: "disabled", path: process.env.TASK_CENTER_SCREENSHOTS + "/" + name + ".png" });
+  };
   const menu = name => page.getByRole("menuitem", { name, exact: true });
   const more = async name => {
     await button(detail, "More").click();
@@ -181,10 +212,24 @@ try {
   assert.equal(root.current, undefined);
   assert.equal(root.parent_id, null);
   await button(detail, "Add subtask").click();
+  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), root.id);
+  await dialog.getByRole("heading", { name: "New task" }).waitFor();
   await fill("title", "Measure recall at 10");
   await fill("description", prompt);
   await dialog.locator('[name="mode"]').selectOption("schedule");
-  await dialog.locator('[name="harness_id"]').selectOption("fixture");
+  const harnessField = dialog.locator('[name="harness_id"]');
+  await harnessField.click();
+  await picker.getByText("Choose a harness for Retrieval lab").waitFor();
+  assert.equal(await picker.locator("[data-acp-pick-harness]").count(), 9);
+  assert.equal(await picker.getByText("Custom new session…").count(), 0);
+  await picker.locator("input").fill("CODEX-ACP");
+  assert.equal(await picker.locator("[data-acp-pick-harness]").count(), 1);
+  await picker.getByText("lab", { exact: true }).waitFor();
+  await picker.locator("input").press("ArrowDown");
+  await picker.locator('[data-acp-pick-harness="fixture"]:focus').press("Enter");
+  await picker.waitFor({ state: "hidden" });
+  assert.equal(await harnessField.getAttribute("value"), "fixture");
+  assert.equal(tasks.length, 1);
   await fill("time", "2035-02-01T09:00");
   await submit();
   const task = tasks[1];
@@ -198,7 +243,8 @@ try {
     request: { request_id: "read-file", session_id: "s", title: "Read scores", locations: [], created_at: now,
       options: [{ option_id: "once", kind: "allow_once", name: "Read once" }] } });
   await button(center, "Refresh").click();
-  await tab("Inbox");
+  await button(pane, "Inbox").getByText("1").waitFor();
+  await button(pane, "Inbox").click();
   await detail.getByText("Context sent to the agent · v1").click();
   await detail.locator(".work-run").getByText("Use the frozen validation split").waitFor();
   await screenshot("agent-context");
@@ -301,6 +347,8 @@ try {
     await page.waitForFunction(h => parseInt(document.documentElement.style.getPropertyValue("--app-height")) === h, height);
     await preview.locator("table").waitFor();
     await page.mouse.move(0, 0);
+    // Wait for the resized popup to settle even when screenshots are disabled.
+    await dialog.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
     await screenshot("review-" + width);
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1));
     const left = await documentPane.boundingBox();
@@ -392,6 +440,10 @@ try {
   await button(list, "Add subtask to " + group.title).click();
   await fill("title", "Repeat on the validation split");
   await dialog.locator('[name="mode"]').selectOption("claim");
+  await pick(harnessField, "second");
+  await harnessField.click();
+  await picker.getByText("Any harness").click();
+  assert.equal(await harnessField.getAttribute("value"), "");
   await submit();
   const waiting = tasks[4];
   assert.equal(waiting.input.await_claim, true);
@@ -402,6 +454,12 @@ try {
   await button(detail, "Task details").click();
   await button(detail, "Collapse all").click();
   assert.equal(await list.getByRole("treeitem").count(), 1);
+  const completedFilter = pane.locator(".task-totals button").filter({ hasText: "Done" });
+  await completedFilter.click();
+  assert.equal(await dashboardTasks.count(), 4); // Two completed tasks plus their ancestors.
+  assert.equal(await dashboard.getByText(waiting.title).count(), 0);
+  await completedFilter.click();
+  assert.equal(await dashboardTasks.count(), 5);
   await pane.getByText(leaf.title).click();
   await list.getByRole("treeitem", { selected: true }).getByText(leaf.title).waitFor();
   await entries.getByText(root.title).click();
@@ -423,6 +481,7 @@ try {
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
     await button(detail, "新建子任务").waitFor();
     await screenshot("task-tree-zh");
+    await capturePane("dashboard-tasks");
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
     tasks.forEach((task, i) => Object.assign(task, original[i]));
     await button(center, "Refresh").click();
@@ -468,10 +527,25 @@ try {
 
   await page.setViewportSize({ width: 1280, height: 760 });
   await pane.getByText(group.title).click({ button: "right" });
+  await menu("Add subtask").click();
+  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), group.id);
+  await button(dialog, "Back").click();
+  await entries.getByText(group.title).click({ button: "right" });
+  await menu("Add sibling task").click();
+  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), root.id);
+  await button(dialog, "Back").click();
+  await pane.getByText(group.title).click({ button: "right" });
+  await menu("Dispatch task").click();
+  assert.equal(await dialog.locator("[name=scope]").inputValue(), "subtree");
+  await button(dialog, "Back").click();
+  await pane.getByText(group.title).click({ button: "right" });
   await menu("Pause").click();
   await submit();
   await entries.getByText("Paused").waitFor();
-  await more("Resume");
+  await pane.getByText(group.title).click({ button: "right" });
+  assert.ok(await menu("Add subtask").isDisabled());
+  assert.ok(await menu("Dispatch task").isDisabled());
+  await menu("Resume").click();
   await submit();
   await more("Delete task");
   await dialog.getByText(new RegExp(leaf.title)).waitFor();
@@ -492,8 +566,11 @@ try {
   await fill("title", "Publish summary");
   await submit();
   await button(detail, "Dispatch task").click();
+  assert.equal(await dialog.locator("[name=scope]").inputValue(), "task");
+  await button(dialog, "Single-task options").click();
   await dialog.locator("[name=mode]").selectOption("ready");
-  await dialog.locator("[name=harness_id]").selectOption("fixture");
+  assert.ok(await dialog.locator('[type="submit"]').isDisabled());
+  await pick(harnessField, "fixture");
   await submit();
   await list.locator('[data-kind="task"] .explorer-status').getByText("Queued", { exact: true }).waitFor();
 
@@ -549,6 +626,25 @@ try {
   assert.equal(await summaries.count(), 6);
   assert.equal(await button(detail, "确认验收").count(), 0);
   assert.ok(await list.evaluate(fits));
+  const groupRows = dashboard.locator('[data-kind="group"][data-task-id="review"]');
+  const sideChecks = dashboard.locator('[data-kind="criterion"][data-task-id="review"]');
+  const sidePlan = dashboard.locator('[data-task-node="review"]');
+  assert.equal(await groupRows.count(), 7);
+  assert.equal(await sideChecks.count(), 0);
+  await sidePlan.getByText("0/60").waitFor();
+  await groupRows.first().getByText("0/6").waitFor();
+  assert.ok(await dashboard.evaluate(fits));
+  await capturePane("dashboard-checks");
+  await sidePlan.getByRole("treeitem").click({ button: "right" });
+  await menu("新建同级任务").waitFor();
+  await screenshot("task-menu-zh");
+  await menu("新建同级任务").click();
+  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), "");
+  await button(dialog, "返回").click();
+  await planRow.click({ button: "right" });
+  await menu("派发任务").click();
+  assert.equal(await dialog.locator("[name=scope]").inputValue(), "task");
+  await button(dialog, "返回").click();
   await planRow.press("ArrowRight");
   assert.equal(await headings.first().getAttribute("aria-selected"), "true");
   await headings.first().press("ArrowRight");
@@ -564,6 +660,17 @@ try {
     await search.blur();
     await center.screenshot({ animations: "disabled", path: process.env.TASK_CENTER_SCREENSHOTS + "/criteria-zh.png" });
   }
+  await button(detail, "拆为任务").click();
+  const splitPreview = dialog.locator("li[data-depth]");
+  await splitPreview.filter({ hasText: /S01/ }).waitFor();
+  assert.equal(await splitPreview.count(), 1);
+  await button(dialog, "返回").click();
+  await button(detail, "拆分任务").click();
+  await button(dialog, "从 60 条未验收条件生成大纲").click();
+  assert.equal(await splitPreview.count(), 67);
+  assert.equal(await splitPreview.nth(1).getAttribute("data-depth"), "1");
+  await button(dialog, "返回").click();
+  assert.equal(plan.criteria.length, 60);
   await s01.press("ArrowLeft");
   await s01.press("ArrowLeft");
   assert.equal(await headings.first().getAttribute("aria-selected"), "true");
@@ -573,6 +680,23 @@ try {
   await button(center, "刷新").click();
   await refreshed;
   assert.equal(await headings.first().getAttribute("aria-expanded"), "false");
+  const firstGroup = groupRows.first().getByRole("treeitem");
+  await firstGroup.press("ArrowRight");
+  assert.equal(await sideChecks.count(), 6);
+  await firstGroup.press("ArrowRight");
+  assert.equal(await sideChecks.first().getByRole("treeitem").getAttribute("aria-level"), "3");
+  assert.equal(await headings.first().getAttribute("aria-expanded"), "false");
+  await sideChecks.first().getByRole("treeitem").press("Enter");
+  await list.getByRole("treeitem", { selected: true }).getByText("S01").waitFor();
+  await detail.getByText(/baseline.json/).waitFor();
+  await capturePane("dashboard-open");
+  await button(pane, "全部折叠").click();
+  assert.equal(await groupRows.count(), 0);
+  assert.equal(await summaries.count(), 6);
+  await button(pane, "展开全部").click();
+  assert.equal(await sideChecks.count(), 60);
+  await button(pane, "全部折叠").click();
+  await sidePlan.getByRole("treeitem").press("ArrowRight");
   await button(detail, "全部折叠").click();
   assert.equal(await summaries.count(), 0);
   assert.equal(await list.getByRole("treeitem").count(), 2);
@@ -591,6 +715,8 @@ try {
   await fill("note", "已核对归档记录");
   await submit();
   assert.equal(criteria[58].accepted_at_version, 2);
+  await sidePlan.getByText("1/60").waitFor();
+  await groupRows.last().getByText("1/4").waitFor();
   assert.equal(criteria[0].accepted_at_version, null);
   assert.equal(await search.inputValue(), "review-index.csv");
   await button(detail, "清除搜索").click();
@@ -646,22 +772,55 @@ try {
   await button(detail, "全部折叠").click();
   await search.fill(bundle.title);
   await launch.click();
+  await button(dialog, "单任务派发选项").click();
+  await harnessField.click();
+  await picker.locator('[data-acp-pick-harness="fixture"][data-selected=true]').waitFor();
+  await screenshot("harness-single-zh");
+  await picker.locator('[data-acp-pick-harness="second"]').click();
+  await button(dialog, "返回").click();
+  assert.equal(dispatches.length, 0);
+  await launch.click();
   const scope = dialog.locator('[name="scope"]');
   const target = id => dialog.locator('[name="target-' + id + '"]');
   assert.equal(await scope.inputValue(), "subtree");
   assert.equal(await dialog.locator(".dispatch-row").count(), 6);
-  assert.equal(await target("bound").inputValue(), "session:linked:second");
+  assert.equal(await target("bound").getAttribute("value"), "session:linked:second");
   assert.equal(await target("paused").count(), 0);
   assert.equal(await target("reserved").count(), 0);
   await scope.selectOption("task");
   assert.equal(await dialog.locator(".dispatch-row").count(), 1);
   await scope.selectOption("subtree");
-  await target("part").selectOption("new:second");
+  await pick(target("part"), "second");
+  const defaults = dialog.locator('[name="default_harness_id"]');
+  await pick(defaults, "opencode");
+  await target("bundle").getByText("默认 · OpenCode").waitFor();
+  await target("part").getByText("Claude Code").waitFor();
+  assert.equal(await target("bound").getAttribute("value"), "session:linked:second");
+  await pick(defaults, "fixture");
+  await target("part").click();
+  await picker.locator('[data-acp-pick-harness="second"][data-selected=true]').waitFor();
+  await picker.getByText("默认 · Codex").click();
+  assert.equal(await target("part").getAttribute("value"), "default");
+  await pick(target("part"), "second");
   await dialog.getByText("等待前置任务完成").waitFor();
   await screenshot("dispatch-tree-zh");
+  await target("bound").click();
+  await picker.getByText("已绑定会话").waitFor();
+  await screenshot("harness-tree-zh");
+  await picker.locator("input").fill("missing-harness");
+  await picker.getByText("没有匹配的 Harness。").waitFor();
+  await picker.locator("input").press("Escape");
+  await picker.waitFor({ state: "hidden" });
+  await dialog.waitFor();
   await page.setViewportSize({ width: 390, height: 820 });
   assert.ok(await dialog.evaluate(fits));
   await screenshot("dispatch-mobile-zh");
+  await defaults.click();
+  await picker.getByText("为 ARE lab 选择执行器").waitFor();
+  assert.equal(await picker.locator("input").inputValue(), "");
+  await screenshot("harness-mobile-zh");
+  assert.ok(await picker.evaluate(fits));
+  await picker.locator('[data-acp-pick-harness="fixture"]').click();
   await page.setViewportSize({ width: 1280, height: 880 });
   // A stale child must stop the entire submission, including the parent.
   check.version++;
@@ -673,10 +832,13 @@ try {
   sessions.push({ ...linked, id: "also-linked", title: "第二个会话" });
   await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
   await launch.click();
-  assert.equal(await target("bound").inputValue(), "");
+  assert.equal(await target("bound").getAttribute("value"), "");
   assert.ok(await dialog.locator('[type="submit"]').isDisabled());
-  await target("bound").selectOption("session:linked:second");
-  await target("part").selectOption("new:second");
+  await target("bound").click();
+  await picker.locator("input").fill("接口复核");
+  assert.equal(await picker.locator("[data-pick-session]").count(), 1);
+  await picker.locator('[data-pick-session="linked"]').click();
+  await pick(target("part"), "second");
   await submit();
   assert.deepEqual(dispatches, [{
     id: bundle.id, project_id: plan.project_id, scope: "subtree", tasks: {
@@ -695,7 +857,7 @@ try {
   await button(center, "刷新").click();
   await button(detail, "派发子任务").click();
   assert.ok(await scope.isDisabled());
-  assert.equal(await dialog.locator(".dispatch-row select").count(), 1);
+  assert.equal(await dialog.locator(".dispatch-row .task-harness").count(), 1);
   await submit();
   assert.equal(dispatches[1].tasks.later.harness_id, "fixture");
   assert.deepEqual(dispatches[1].tasks.bundle, { version: 2 });
@@ -728,6 +890,8 @@ try {
   const command = "python verify_mapping.py --input schema.json --check-output";
   await event({ kind: "tool_call", session_id: linked.id, tool_call: { title: command, kind: "execute", status: "in_progress" } });
   await active.getByText(command).waitFor({ timeout: 1500 });
+  const sideLive = dashboard.locator('[data-task-node="bound"] .run-live');
+  await sideLive.getByText(command).waitFor({ timeout: 1500 });
   await sidebar.locator('[data-acp-session-row="linked"]').getByText(command).waitFor();
   assert.equal(await live.count(), 1);
   const runFolder = list.locator('[data-kind="runs"][data-task-id="bound"]').getByRole("treeitem");
@@ -750,6 +914,19 @@ try {
   assert.equal(await live.count(), 1);
   if (process.env.TASK_CENTER_SCREENSHOTS) await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
   await screenshot("run-tree-zh");
+  await sideLive.getByText(step).waitFor();
+  await sideLive.scrollIntoViewIfNeeded();
+  await capturePane("dashboard-live");
+  const sideBound = dashboard.locator('[data-task-node="bound"]').getByRole("treeitem");
+  await sideBound.press("ArrowRight");
+  await dashboard.locator('[data-kind="runs"][data-task-id="bound"]').getByRole("treeitem").click();
+  const sideAttempts = dashboard.locator('[data-kind="attempt"][data-task-id="bound"]');
+  assert.equal(await sideAttempts.count(), 2);
+  await sideAttempts.last().getByRole("treeitem").click();
+  await list.getByRole("treeitem", { selected: true }).getByText("第 1 次尝试").waitFor();
+  await sideAttempts.first().getByRole("treeitem").click();
+  await active.getByRole("treeitem", { selected: true }).waitFor();
+  await capturePane("dashboard-attempts");
   await page.setViewportSize({ width: 390, height: 820 });
   await active.scrollIntoViewIfNeeded();
   await list.locator('[data-kind="attempt"][data-run-id="previous"]').getByText("已退回修改").waitFor();
@@ -757,7 +934,7 @@ try {
   assert.ok(await list.evaluate(fits));
   await runPart("run-bound", "shared").getByRole("treeitem").click();
   await list.getByText("验证输出", { exact: true }).waitFor();
-  await list.locator('[data-kind="attempt"][data-run-id="previous"] .explorer-node').click();
+  assert.equal(await list.locator('[data-kind="attempt"][data-run-id="previous"] .explorer-node').getAttribute("aria-expanded"), "true");
   await runPart("previous", "saved").getByRole("treeitem").click();
   await runPart("previous", "saved").getByText("固定输入").waitFor();
   await page.setViewportSize({ width: 1280, height: 880 });
@@ -767,6 +944,7 @@ try {
   await active.getByText("读取输出文件").waitFor({ timeout: 1500 });
   await event({ kind: "permission_resolved", session_id: linked.id, request_id: "read" });
   await update({ archived: true });
+  await sideLive.waitFor({ state: "hidden" });
   await live.waitFor({ state: "hidden" });
   await update({});
   await active.getByText(step).waitFor();
@@ -782,14 +960,105 @@ try {
   await active.getByText(step).waitFor();
   bound.current.status = "succeeded";
   bound.status = "in_review";
-  await button(center, "刷新").click();
+  // Continuation is limited to the original harness and approved alternatives.
+  bound.current.review = previous.review;
+  bound.current.checkpoint = saved;
+  bound.input = { ...bound.input, harness_id: "second", allowed_harness_ids: ["fixture"] };
+  await button(center, "刷新").press("Enter");
   await live.waitFor({ state: "hidden" });
   await active.getByText("执行成功").waitFor();
+  await button(detail, "接续任务").click();
+  await harnessField.click();
+  await picker.locator('[data-acp-pick-harness="second"]').waitFor();
+  assert.equal(await picker.locator("[data-acp-pick-harness]").count(), 2);
+  await picker.locator('[data-acp-pick-harness="fixture"]').click();
+  await dialog.getByText(/同意与 Codex/).waitFor();
+  await button(dialog, "返回").click();
   await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
   await page.setViewportSize({ width: 1280, height: 760 });
   await createProject("Other");
   await center.locator(".work-empty").waitFor();
   assert.equal(await pane.getByText(root.title).count(), 0);
+
+  // A task at any depth can be split again, dispatched, or chosen as a parent.
+  await button(center.locator("header"), "New task").click();
+  await fill("title", "项目交付准备");
+  await submit();
+  const delivery = tasks.at(-1);
+  await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+  await button(detail, "拆分任务").click();
+  await fill("outline", "资料整理\n    跳过一级");
+  await dialog.getByRole("alert").filter({ hasText: /第 2 行/ }).waitFor();
+  assert.ok(await dialog.locator('[type="submit"]').isDisabled());
+  await fill("outline", [
+    "资料整理", "  核对数据来源", "  归档原始记录", "报告撰写", "  整理验证结果",
+    "    复查数值", "    检查单位", "  完成初稿", "最终复核",
+  ].join("\n"));
+  assert.equal(await splitPreview.count(), 9);
+  await button(dialog, "增加缩进").click();
+  assert.equal(await splitPreview.last().getAttribute("data-depth"), "1");
+  await button(dialog, "减少缩进").click();
+  assert.equal(await splitPreview.last().getAttribute("data-depth"), "0");
+  await dialog.locator("[name=outline]").press("Tab");
+  assert.equal(await splitPreview.last().getAttribute("data-depth"), "1");
+  await dialog.locator("[name=outline]").press("Shift+Tab");
+  assert.equal(await splitPreview.last().getAttribute("data-depth"), "0");
+  await page.mouse.move(1, 1);
+  await screenshot("split-zh");
+  await page.setViewportSize({ width: 390, height: 752 });
+  assert.ok(await dialog.evaluate(fits));
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await submit();
+  assert.equal(tasks.at(-1).parent_id, delivery.id);
+  const nestedLeaf = entries.filter({ hasText: "复查数值" });
+  await nestedLeaf.click();
+  assert.equal(await nestedLeaf.getAttribute("aria-level"), "4");
+  await page.mouse.move(1, 1);
+  await screenshot("tree-unified-zh");
+  await button(detail, "拆分任务").click();
+  await fill("outline", Array.from({ length: 12 }, (_, i) => "\t".repeat(i) + "核查步骤 " + (i + 1)).join("\n"));
+  await submit();
+  const deepest = tasks.at(-1);
+  const lastItem = list.locator('[data-kind="task"][data-task-id="' + deepest.id + '"]').getByRole("treeitem");
+  await lastItem.click();
+  assert.equal(await lastItem.getAttribute("aria-level"), "16");
+  const deepRow = dashboard.locator('[data-task-node="' + deepest.id + '"]');
+  assert.equal(await deepRow.getByRole("treeitem").getAttribute("aria-level"), "16");
+  assert.ok(await dashboard.evaluate(fits));
+  assert.ok(await list.evaluate(fits));
+  await button(detail, "派发任务").click();
+  assert.equal(await dialog.locator("[name=scope]").inputValue(), "task");
+  await button(dialog, "返回").click();
+  await button(detail, "新建子任务").click();
+  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), deepest.id);
+  await button(dialog, "返回").click();
+  await button(center.locator("header"), "新建任务").click();
+  await dialog.locator("[name=parent_id]").selectOption(deepest.id);
+  await fill("title", "逐项记录复核依据");
+  const originalCriterion = "【复核 · R1】校对｜检查引文出处【验收】原始记录可查。";
+  await button(dialog, "添加条件").click();
+  await fill("criteria", originalCriterion);
+  await submit();
+  assert.equal(tasks.at(-1).parent_id, deepest.id);
+  assert.equal(tasks.at(-1).input.workspace_id, "other");
+  await entries.getByText("逐项记录复核依据").waitFor();
+  const source = tasks.at(-1);
+  await button(detail, "拆分任务").click();
+  await button(dialog, "从 1 条未验收条件生成大纲").click();
+  assert.equal(await dialog.locator("[name=outline]").inputValue(), "R1 检查引文出处");
+  await submit();
+  const imported = tasks.at(-1);
+  assert.equal(imported.parent_id, source.id);
+  assert.equal(imported.description, originalCriterion);
+  assert.equal(source.criteria[0].description, originalCriterion);
+  assert.equal(source.criteria[0].accepted_at_version, null);
+  await entries.getByText(delivery.title).click();
+  await button(detail, "派发任务").click();
+  assert.equal(await dialog.locator("[name=scope]").inputValue(), "subtree");
+  assert.equal(await dialog.locator(".dispatch-row").count(), 24);
+  await dialog.locator('[name="target-' + imported.id + '"]').waitFor();
+  await button(dialog, "返回").click();
+  await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
   await button(sidebar, "Global workbench").click();
   await tab("Tasks");
   await center.locator(".work-empty").waitFor();

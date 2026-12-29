@@ -282,7 +282,7 @@ async function syncProjects() {
         } catch (error) {
           baseRevision = undefined;
           if (error instanceof GatewayHttpError && error.status === 409) continue;
-          // A legacy browser import or offline edit can reference a deleted
+          // An offline edit can reference a deleted
           // workspace. Reconcile against the gateway before retrying once.
           if (error instanceof GatewayHttpError && error.status === 400 && !available) {
             const workspaces: { id: string; archived?: boolean }[] = await gatewayRequest("GET", "/acp/workspaces");

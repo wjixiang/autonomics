@@ -927,53 +927,6 @@ impl AcpStorage {
         }
     }
 
-    /// Upgrade even archived bindings before accepting requests. Replaying this
-    /// after a crash between the two databases is safe.
-    pub(crate) async fn migrate_task_bindings(
-        &self,
-        roots: &std::collections::HashMap<String, String>,
-    ) -> Result<()> {
-        let conn = self.conn.lock().await;
-        let mut rows = conn.query(
-            "SELECT id,work_context_json FROM acp_sessions WHERE work_context_json LIKE '%goal_id%'",
-            (),
-        ).await.map_err(storage_err)?;
-        let mut updates = vec![];
-        while let Some(row) = rows.next().await.map_err(storage_err)? {
-            let mut value: Value =
-                serde_json::from_str(&col_text(&row, 1)?).map_err(storage_err)?;
-            if value.get("goal_id").is_none() {
-                continue;
-            }
-            if value["task_id"].is_null() {
-                let old = value["goal_id"].as_str().unwrap_or_default();
-                let Some(root) = roots.get(old) else {
-                    // A deleted goal must never rebind to an unrelated task
-                    // that happened to use the same ID in the old namespace.
-                    updates.push((None, col_text(&row, 0)?));
-                    continue;
-                };
-                value["task_id"] = Value::String(root.clone());
-            }
-            let work: crate::SessionWorkContext =
-                serde_json::from_value(value).map_err(storage_err)?;
-            updates.push((
-                Some(serde_json::to_string(&work).map_err(storage_err)?),
-                col_text(&row, 0)?,
-            ));
-        }
-        drop(rows);
-        for record in updates {
-            conn.execute(
-                "UPDATE acp_sessions SET work_context_json=?1 WHERE id=?2",
-                record,
-            )
-            .await
-            .map_err(storage_err)?;
-        }
-        Ok(())
-    }
-
     /// Called under the gateway work gate. Include archived sessions so restoring a
     /// chat cannot restore a deleted assignment. Replaying a deletion is harmless.
     pub(crate) async fn detach_deleted_work(
@@ -3477,16 +3430,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archived_focus_and_claimed_session_upgrade_independently() {
+    async fn deleting_task_detaches_only_its_archived_focus() {
         let store = AcpStorage::open_in_memory().await.unwrap();
-        let old = uuid::Uuid::new_v4();
+        let other = uuid::Uuid::new_v4();
         let root = uuid::Uuid::new_v4();
         let run = uuid::Uuid::new_v4();
         for (id, work, archived) in [
-            ("focus", json!({"project_id":"p","goal_id":old}), 1),
+            ("focus", json!({"project_id":"p","task_id":root}), 1),
             (
                 "claimed",
-                json!({"project_id":"p","goal_id":old,"task_id":old,"run_id":run}),
+                json!({"project_id":"p","task_id":other,"run_id":run}),
                 0,
             ),
         ] {
@@ -3495,22 +3448,6 @@ mod tests {
                  VALUES (?,'h','h','session','/tmp',?,?,1,1)",
                 (id,work.to_string(),archived),
             ).await.unwrap();
-        }
-        let ids = [(old.to_string(), root.to_string())].into_iter().collect();
-        for _ in 0..2 {
-            store.migrate_task_bindings(&ids).await.unwrap();
-            let focus = store.get_session("focus").await.unwrap().unwrap();
-            assert!(focus.archived);
-            assert_eq!(focus.work_context.unwrap().task_id, root);
-            let claim = store
-                .get_session("claimed")
-                .await
-                .unwrap()
-                .unwrap()
-                .work_context
-                .unwrap();
-            assert_eq!(claim.task_id, old);
-            assert_eq!(claim.run_id, Some(run));
         }
         store
             .detach_deleted_work(&[root].into_iter().collect())

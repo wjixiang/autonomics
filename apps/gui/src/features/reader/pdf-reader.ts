@@ -1657,7 +1657,7 @@ class ZoteroStylePdfReader {
       if (this.relayoutTimer !== null) window.clearTimeout(this.relayoutTimer);
       this.relayoutTimer = window.setTimeout(() => {
         this.relayoutTimer = null;
-        void this.refit();
+        this.refreshAfterResize();
       }, 120);
     });
     this.resizeObserver.observe(this.pageArea);
@@ -2494,11 +2494,15 @@ class ZoteroStylePdfReader {
       window.localStorage.setItem(READER_SIDEBAR_OPEN_KEY, open ? "1" : "0");
     }
     this.emitViewportChange();
-    window.setTimeout(() => {
-      if (this.destroyed || this.readingEnabled) return;
-      if (this.fitMode !== "custom") void this.refit();
-      else this.scheduleScrollRefresh();
-    }, 170);
+    window.setTimeout(() => this.refreshAfterResize(), 170);
+  }
+
+  private refreshAfterResize() {
+    // A queued refit would discard the wheel preview. Its commit will lay out
+    // the pages at the requested zoom using the latest container dimensions.
+    if (this.destroyed || this.readingEnabled || this.interactiveZoom) return;
+    if (this.fitMode === "custom") this.scheduleScrollRefresh();
+    else void this.refit();
   }
 
   // Mobile immersive mode: the chrome (top toolbar + bottom control bar) is

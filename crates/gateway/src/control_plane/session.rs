@@ -39,17 +39,9 @@ impl ControlPlane {
     }
 
     async fn task_work(&self, task: &Task, workspace: &str) -> Result<SessionWorkContext> {
-        let project_id = task
-            .project_id
-            .clone()
-            .ok_or(Error::Conflict("task has no project"))?;
+        let project_id = task.project_id.clone();
         if task.input.workspace_id != workspace
-            || self
-                .store
-                .projects(&self.acp)
-                .await?
-                .workspace(&project_id)?
-                != workspace
+            || self.store.projects().await?.workspace(&project_id)? != workspace
         {
             return Err(Error::Conflict("task outside session workspace"));
         }
@@ -179,9 +171,6 @@ impl ControlPlane {
         run_id: Uuid,
         input: &Input,
     ) -> Result<()> {
-        if input.project_id.is_none() {
-            return Ok(());
-        }
         let _gate = self.work_gate.lock().await;
         let task = self.store.get(task_id).await?;
         if task.current.id != run_id || task.current.status != Status::Preparing {

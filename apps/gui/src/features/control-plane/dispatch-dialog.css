@@ -14,8 +14,7 @@
 .dispatch-heading { background: var(--muted); color: var(--muted-foreground); font-size: 12px; }
 .dispatch-rows { overflow-y: auto; max-height: 38dvh; overscroll-behavior: contain; }
 .dispatch-row { border-top: 1px solid var(--border); min-height: 44px; }
-.dispatch-row select { text-overflow: ellipsis; font-size: 12px; }
-.dispatch-row select[aria-invalid=true] { border-color: var(--destructive); }
+.dispatch-row .task-harness { font-size: 12px; }
 .dispatch-row[data-skipped=true], .dispatch-name small { color: var(--muted-foreground); }
 .dispatch-name small, .dispatch-skip { font-size: 12px; }
 .dispatch-dialog .work-note { display: grid; gap: 5px; }

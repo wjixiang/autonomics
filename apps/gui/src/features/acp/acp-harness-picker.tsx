@@ -1,8 +1,8 @@
 import { activeProjectId, currentProject } from "@/app/workbench/workbench-store";
-import { useMemo, useState } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
-import { Plus, Search } from "lucide-react";
+import { Check, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -74,44 +74,74 @@ export function AcpHarnessPicker(props: {
   label: string;
 }) {
   const { t } = useTranslation("acp");
+  return <AcpHarnessMenu
+    harnesses={props.harnesses}
+    workspace={props.workspace}
+    heading={props.workspace ? t("picker.inWorkspace", { name: props.workspace.name }) : t("picker.pickHarness")}
+    creatingHarnessId={props.creatingHarnessId}
+    trigger={
+      <Button size="icon-xs" variant="ghost" aria-label={props.label} title={props.label} className={props.className}>
+        <Plus className={props.iconClassName ?? "size-3"} />
+      </Button>
+    }
+    onPick={harness => {
+      props.onCreatingChange?.(harness.id);
+      launchHarnessSession(harness, props.workspace)
+        .then(() => props.onLaunched?.())
+        .finally(() => props.onCreatingChange?.(null));
+    }}
+    onCustom={props.onCustom}
+  />;
+}
+
+type HarnessMenuProps = {
+  harnesses: HarnessConfig[];
+  workspace?: AcpWorkspace;
+  heading: string;
+  trigger: ReactElement;
+  disabled?: boolean;
+  selectedId?: string;
+  creatingHarnessId?: string | null;
+  onPick: (harness: HarnessConfig) => void;
+  onCustom?: () => void;
+  beforeHarnesses?: (query: string) => ReactNode;
+  groupLabel?: string;
+};
+
+/** The caller decides whether a choice starts a session or only updates a draft. */
+export function AcpHarnessMenu(props: HarnessMenuProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={props.trigger} disabled={props.disabled} />
+      <DropdownMenuContent align="start" className="w-64 p-0" data-acp-harness-picker={props.workspace?.id ?? ""}>
+        <HarnessChoices {...props} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+// Only build choices for an open popup. A dispatch form can have a picker
+// for every row, and reopening one should start with a fresh search.
+function HarnessChoices(props: HarnessMenuProps) {
+  const { t } = useTranslation("acp");
   const [query, setQuery] = useState("");
-  const enabled = props.harnesses.filter((h) => h.enabled);
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return enabled;
-    return enabled.filter(
-      (h) => h.name.toLowerCase().includes(needle) || h.command.toLowerCase().includes(needle),
-    );
-  }, [enabled, query]);
+  const enabled = props.harnesses.filter(h => h.enabled);
+  const searchable = enabled.length > FILTER_THRESHOLD;
+  const needle = searchable ? query.trim().toLowerCase() : "";
+  const visible = needle ? enabled.filter(h =>
+    h.name.toLowerCase().includes(needle) || h.command?.toLowerCase().includes(needle)
+  ) : enabled;
+  const extra = props.beforeHarnesses?.(needle);
 
   return (
-    <DropdownMenu onOpenChange={(open) => { if (!open) setQuery(""); }}>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={props.label}
-            title={props.label}
-            className={props.className}
-          />
-        }
-      >
-        <Plus className={props.iconClassName ?? "size-3"} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        className="w-64 p-0"
-        data-acp-harness-picker={props.workspace?.id ?? ""}
-      >
+    <>
+      <div className="sticky top-0 z-10 bg-popover">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="px-2 py-1.5">
-            {props.workspace
-              ? t("picker.inWorkspace", { name: props.workspace.name })
-              : t("picker.pickHarness")}
+            {props.heading}
           </DropdownMenuLabel>
         </DropdownMenuGroup>
-        {enabled.length > FILTER_THRESHOLD && (
+        {searchable && (
           <div className="relative px-1.5 pb-1">
             <Search
               aria-hidden
@@ -120,7 +150,9 @@ export function AcpHarnessPicker(props: {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                if (!["Escape", "Tab", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation();
+              }}
               placeholder={t("newSessionDialog.searchHarnesses")}
               aria-label={t("newSessionDialog.searchHarnesses")}
               className="h-7 pl-7 text-xs"
@@ -128,54 +160,57 @@ export function AcpHarnessPicker(props: {
             />
           </div>
         )}
-        {visible.length === 0 ? (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">
-            {enabled.length === 0 ? t("newSessionDialog.noEnabledHarness") : t("newSessionDialog.noHarnessMatch")}
-          </p>
-        ) : (
-          visible.map((harness) => {
-            const dir = quickLaunchDir(harness, props.workspace);
-            return (
-              <DropdownMenuItem
-                key={harness.id}
-                data-acp-pick-harness={harness.id}
-                disabled={props.creatingHarnessId === harness.id}
-                onClick={() => {
-                  props.onCreatingChange?.(harness.id);
-                  launchHarnessSession(harness, props.workspace)
-                    .then(() => props.onLaunched?.())
-                    .finally(() => props.onCreatingChange?.(null));
-                }}
-                className="py-1.5"
-              >
-                {props.creatingHarnessId === harness.id ? (
-                  <span className="size-3.5 animate-spin rounded-full border border-current border-t-transparent" />
-                ) : (
-                  <AcpAgentIcon
-                    preset={harness.preset}
-                    name={harness.name}
-                    variant="inline"
-                    size={14}
-                    custom={!harness.preset}
-                  />
-                )}
-                <span className="min-w-0 flex-1 truncate">{harness.name}</span>
-                {dir && (
-                  <span className="max-w-24 truncate font-mono text-[10px] text-muted-foreground" title={dir}>
-                    {leafName(dir) || dir}
-                  </span>
-                )}
-              </DropdownMenuItem>
-            );
-          })
-        )}
+      </div>
+      {extra}
+      {extra && visible.length > 0 && props.groupLabel && (
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{props.groupLabel}</DropdownMenuLabel>
+        </DropdownMenuGroup>
+      )}
+      {visible.length === 0 ? (
+        !extra && <p className="px-2 py-1.5 text-xs text-muted-foreground">
+          {enabled.length === 0 ? t("newSessionDialog.noEnabledHarness") : t("newSessionDialog.noHarnessMatch")}
+        </p>
+      ) : (
+        visible.map((harness) => {
+          const dir = quickLaunchDir(harness, props.workspace);
+          return (
+            <DropdownMenuItem
+              key={harness.id}
+              data-acp-pick-harness={harness.id}
+              disabled={props.creatingHarnessId === harness.id}
+              onClick={() => props.onPick(harness)}
+              data-selected={props.selectedId === harness.id || undefined}
+              className="py-1.5"
+            >
+              {props.creatingHarnessId === harness.id ? (
+                <span className="size-3.5 animate-spin rounded-full border border-current border-t-transparent" />
+              ) : (
+                <AcpAgentIcon
+                  preset={harness.preset}
+                  name={harness.name}
+                  variant="inline"
+                  size={14}
+                  custom={!harness.preset}
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate">{harness.name}</span>
+              {dir && (
+                <span className="max-w-24 truncate font-mono text-[10px] text-muted-foreground" title={dir}>
+                  {leafName(dir) || dir}
+                </span>
+              )}
+              {props.selectedId === harness.id && <Check className="size-3.5 text-primary" />}
+            </DropdownMenuItem>
+          );
+        })
+      )}
+      {props.onCustom && enabled.length > 0 && <>
         <DropdownMenuSeparator className="my-1" />
-        {enabled.length > 0 && (
-          <DropdownMenuItem onClick={props.onCustom} className="text-muted-foreground">
-            {t("picker.custom")}
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <DropdownMenuItem onClick={props.onCustom} className="text-muted-foreground">
+          {t("picker.custom")}
+        </DropdownMenuItem>
+      </>}
+    </>
   );
 }

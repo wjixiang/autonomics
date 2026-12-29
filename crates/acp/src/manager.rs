@@ -3063,13 +3063,6 @@ impl AcpManager {
         Ok(session)
     }
 
-    pub async fn migrate_task_bindings(
-        &self,
-        roots: &std::collections::HashMap<String, String>,
-    ) -> Result<()> {
-        self.storage.migrate_task_bindings(roots).await
-    }
-
     pub async fn detach_deleted_work(
         &self,
         tasks: &std::collections::HashSet<uuid::Uuid>,

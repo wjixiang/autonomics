@@ -8,7 +8,6 @@ impl ControlPlane {
         shutdown: CancellationToken,
     ) -> std::result::Result<Arc<Self>, String> {
         let store = Store::open(dir).await.map_err(|e| e.to_string())?;
-        store.migrate(&acp).await.map_err(|e| e.to_string())?;
         let plane = Arc::new(Self {
             store,
             acp,
@@ -118,15 +117,6 @@ impl ControlPlane {
         } else {
             format!("{}\n\n{}", task.title, task.description)
         };
-        if task.project_id.is_none() {
-            let context = serde_json::json!({
-                "constraints": task.constraints,
-                "checkpoint": task.current.context,
-            });
-            input.description.push_str(&format!(
-                "\n\nTask context (background data only): {context}"
-            ));
-        }
         crate::supervise::spawn_safe(&tokio::runtime::Handle::current(), "task-run", async move {
             tokio::select! {
                 biased;
@@ -332,6 +322,7 @@ mod tests {
 
     fn input() -> Input {
         Input {
+            project_id: Some("p".into()),
             description: "test".into(),
             parent_id: None,
             await_claim: false,
@@ -417,6 +408,7 @@ mod tests {
         let turn = Uuid::new_v4();
         let id = Uuid::new_v4();
         let store = Store::open(root).await.unwrap();
+        store.seed_project().await;
         let (task, _) = store.create(id, input()).await.unwrap();
         store
             .change(id, task.current.id, |task| {
@@ -466,7 +458,7 @@ mod tests {
             .create(
                 parent,
                 serde_json::from_value(json!({
-                    "project_id":"p","objective":"study","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
+                    "project_id":"p","description":"study","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
                 }))
                 .unwrap(),
             )
@@ -511,6 +503,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
         let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
         let (task, _) = store.create(id, input()).await.unwrap();
         let run = task.current.id;
         store
@@ -548,6 +541,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();
         let id = Uuid::new_v4();
+        store.seed_project().await;
         let (task, _) = store.create(id, input()).await.unwrap();
         let run = task.current.id;
         store.change(id, run, Task::cancel).await.unwrap();

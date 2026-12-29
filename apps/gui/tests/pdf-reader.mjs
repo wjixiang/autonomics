@@ -124,6 +124,30 @@ try {
       await page.waitForTimeout(200);
       await ready();
       assert.equal(await page.locator('[data-output=zoom]').textContent(), '100%');
+      if (dpr === 1 && rotation === 0) {
+        // A workbench resize queues a fit while the wheel gesture is still pending.
+        const wrapper = page.locator('.reader-page-wrapper');
+        const width = await wrapper.evaluate(el => el.getBoundingClientRect().width);
+        await page.evaluate(() => {
+          const area = document.querySelector('.reader-page-area');
+          const observer = new ResizeObserver(() => {
+            observer.disconnect();
+            area.dispatchEvent(new WheelEvent('wheel', {
+              bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100,
+            }));
+          });
+          observer.observe(area);
+          area.style.maxHeight = `${area.clientHeight - 10}px`;
+        });
+        // offsetWidth ignores the temporary CSS transform during the preview.
+        await page.waitForFunction(expected =>
+          Math.abs(document.querySelector('.reader-page-wrapper').offsetWidth - expected) < 1,
+          width * 1.1, { timeout: 3000 });
+        assert.equal(await page.locator('[data-output=zoom]').textContent(), '110%');
+        await page.locator('.reader-page-area').evaluate(area => area.style.removeProperty('max-height'));
+        await page.locator('[data-action=fit-width]').evaluate(button => button.click());
+        await ready();
+      }
       for (const [zoomed,underline] of [[false,false],[false,true],[true,false],[false,true]]) {
         if (zoomed) {
           await page.locator('[data-action=zoom-in]').evaluate(button => button.click());

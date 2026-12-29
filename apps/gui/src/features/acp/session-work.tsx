@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
-import { taskIndex, unresolved, useWorkSnapshot } from "@/features/control-plane";
+import { taskIndex, taskOptionLabel, unresolved, useWorkSnapshot } from "@/features/control-plane";
 import { gatewayRequest } from "@/gateway";
 import { loadAcpSessionDetail, refreshAcpOverview } from "./acp-store";
 import type { SessionDetail } from "./acp-types";
@@ -48,7 +48,7 @@ export function SessionWork({ detail, busy, run }: Props) {
     <select className={selectStyle} aria-label={t("focusTask")} disabled={disabled || !snapshot}
       value={work?.task_id ?? ""} onChange={e => update("work", { task_id: e.target.value || null })}>
       <option value="">{t("noFocus")}</option>
-      {rows.map(({task, depth}) => <option key={task.id} value={task.id}>{"　".repeat(depth)}{task.title}</option>)}
+      {rows.map(({task, depth}) => <option key={task.id} value={task.id}>{taskOptionLabel(task, depth)}</option>)}
     </select>
     {work && <div className="space-y-1">
       <p className="break-words">{bound ? [...tree.ancestors(bound), bound].map(t => t.title).join(" / ") + " · " + t("status." + bound.status) : work.task_id}</p>

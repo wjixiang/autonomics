@@ -34,7 +34,7 @@ export function ProjectDialog({ project, onClose, onSaved }: {
       <DialogContent className="sm:max-w-md" data-project-dialog="">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{t(previous.size ? "projects.migrate" : "projects.fixed")}</DialogDescription>
+          <DialogDescription>{t(previous.size ? "projects.resolveWorkspace" : "projects.fixed")}</DialogDescription>
         </DialogHeader>
         <form className="grid min-w-0 gap-4" onSubmit={event => {
           event.preventDefault();

@@ -30,7 +30,7 @@ async fn projects_survive_restart_and_reject_stale_or_invalid_replacements() {
         .unwrap();
     let id = &workspace["id"];
     let project = json!({"id":"alpha","name":"研究","archived":true,
-        "goalIds":["g"],"taskIds":["t"],"workspaceId":id});
+        "workspaceId":id});
     let saved = put(json!({"revision":0,"projects":[project]}))
         .await
         .unwrap()
@@ -86,7 +86,7 @@ async fn projects_survive_restart_and_reject_stale_or_invalid_replacements() {
         json!([project, {"id":"global","name":"Reserved"}]),
         json!([project, {"id":"other","name":"研究"}]),
         json!([project, {"id":"alpha","name":"Duplicate"}]),
-        json!([project, {"id":"other","name":"Links","goalIds":["g","g"]}]),
+        json!([project, {"id":"other","name":"Links","pendingWorkspaceIds":["g","g"]}]),
     ] {
         assert_eq!(
             put(json!({"revision":1,"projects":projects}))

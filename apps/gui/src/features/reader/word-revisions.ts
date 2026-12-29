@@ -82,7 +82,7 @@ function textMark(el: Element) {
   return ["ins", "del"].includes(el.localName) && !!child(el, "r") &&
     !!el.closest("*|p") && !el.parentElement?.closest("*|ins, *|del") &&
     !el.querySelector("*|ins, *|del, *|drawing, *|pict") &&
-    !!el.querySelector("*|t, *|delText");
+    !!el.querySelector("*|t, *|delText, *|noBreakHyphen, *|softHyphen, *|tab, *|ptab");
 }
 
 function groups(doc: Document) {
@@ -443,10 +443,16 @@ function originalParagraph(props: Element, current: Element): ParaDirty {
 function runText(run: Element) {
   return Array.from(run.children).map(el => {
     if (el.localName === "t" || el.localName === "delText") return el.textContent ?? "";
-    if (el.localName === "tab") return "\t";
+    if (el.localName === "noBreakHyphen") return "\u2011";
+    if (el.localName === "softHyphen") return "\u00ad";
+    if (el.localName === "tab" || el.localName === "ptab") return "\t";
     if (["br", "cr"].includes(el.localName)) return "\n";
     return ["drawing", "pict", "sym", "footnoteReference", "endnoteReference"].includes(el.localName) ? "\uFFFC" : "";
   }).join("");
+}
+
+function revisionText(mark?: Element) {
+  return mark && elements(mark, "r").map(runText).join("");
 }
 
 function revisionOffset(p: Element, anchor: Element, boundary: boolean) {
@@ -475,7 +481,7 @@ function liveChange(group: Element[], paragraph: number, bytes: Uint8Array): Liv
   const change: LiveChange = { paragraph, offset, length: 0 };
   if (isText) {
     change.revisionId = el.getAttributeNS(word, "id") ?? undefined;
-    change.text = group.flatMap(m => elements(m, "r")).map(runText).join("");
+    change.text = group.map(revisionText).join("");
     change.length = change.text.length;
   } else if (el.localName === "rPrChange") {
     change.length = runText(anchor).length;
@@ -581,8 +587,8 @@ export class WordRevisions {
         following: boundary ? p.nextElementSibling?.textContent?.slice(0, 40) : undefined,
         beforePicture: picture ? preview?.(deleted) : undefined,
         afterPicture: picture ? preview?.(inserted) : undefined,
-        from: text ? deleted?.textContent : picture ? imageDetails(deleted) : undefined,
-        to: text ? inserted?.textContent : picture ? imageDetails(inserted) : undefined,
+        from: text ? revisionText(deleted) : picture ? imageDetails(deleted) : undefined,
+        to: text ? revisionText(inserted) : picture ? imageDetails(inserted) : undefined,
         details: format ? formatDetails(el, zh) : [],
       };
     });

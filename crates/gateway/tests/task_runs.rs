@@ -78,9 +78,9 @@ async fn fixture(daemon: &TestGateway) -> Value {
     )
     .await;
     send(http.put(format!("{base}/tasks/{parent}")).json(&json!({
-        "project_id":"p","objective":"Research","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
+        "project_id":"p","description":"Research","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
     })), &daemon.token, StatusCode::OK).await;
-    json!({"objective":"prepare report","harness_id":harness.id,"workspace_id":workspace.id,"parent_id":parent})
+    json!({"description":"prepare report","harness_id":harness.id,"workspace_id":workspace.id,"parent_id":parent})
 }
 
 async fn wait(daemon: &TestGateway, url: &str, status: &str) -> Value {
@@ -129,6 +129,7 @@ async fn concurrent_put_runs_once_and_retains_result_without_session() {
         response.unwrap().error_for_status().unwrap();
     }
     let task = wait(&daemon, &url, "succeeded").await;
+    assert_eq!(task["project_id"], "p");
     assert_eq!(task["status"], "in_review");
     let run = &task["current"];
     assert_eq!(run["result"]["assistant_text"], "report");
@@ -143,7 +144,7 @@ async fn concurrent_put_runs_once_and_retains_result_without_session() {
     daemon.acp.delete_session(session).await.unwrap();
     assert_eq!(wait(&daemon, &url, "succeeded").await, task);
     let mut changed = input;
-    changed["objective"] = json!("other");
+    changed["description"] = json!("other");
     assert_eq!(
         http.put(&url)
             .bearer_auth(&daemon.token)
@@ -161,7 +162,7 @@ async fn concurrent_put_runs_once_and_retains_result_without_session() {
 async fn cancellation_targets_one_attempt_and_retry_keeps_history() {
     let daemon = start_test_gateway().await;
     let mut input = fixture(&daemon).await;
-    input["objective"] = json!("wait_for_cancel");
+    input["description"] = json!("wait_for_cancel");
     let base = format!("http://{}/api/v1/tasks", daemon.addr);
     let url = format!("{base}/{}", Uuid::new_v4());
     let http = Client::new();
@@ -213,7 +214,7 @@ async fn cancellation_targets_one_attempt_and_retry_keeps_history() {
 async fn unknown_outcome_requires_explicit_reconciliation() {
     let daemon = start_test_gateway().await;
     let mut input = fixture(&daemon).await;
-    input["objective"] = json!("unknown_reason");
+    input["description"] = json!("unknown_reason");
     let url = format!("http://{}/api/v1/tasks/{}", daemon.addr, Uuid::new_v4());
     let http = Client::new();
     http.put(&url)
@@ -323,7 +324,7 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     };
     let close = || json!({"kind":"complete"});
     let definition = json!({
-        "project_id":"p","objective":"verify report", "constraints":["preserve configuration"],
+        "project_id":"p","description":"verify report", "constraints":["preserve configuration"],
         "criteria":[{"id":criterion,"description":"report is reproducible"}]
     });
     let mut input = fixture(&daemon).await;
@@ -380,7 +381,7 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     };
     conflict(resume("not-allowed", true)).await;
     conflict(resume(&other.id, false)).await;
-    // Legacy clients may still pass a reviewer, but cannot choose the actor.
+    // The authenticated user takes precedence over a forged reviewer.
     let paused = ok(http.post(format!("{parent}/actions")).json(&json!({
         "version":1, "reviewer":"session:pretend", "action":{"kind":"pause"}
     })))
@@ -468,7 +469,7 @@ async fn pause_during_harness_startup_blocks_dispatch_until_explicit_retry() {
     input["parent_id"] = json!(parent_id);
     send(http.put(&task).json(&input), token, StatusCode::NOT_FOUND).await;
     ok(http.put(&parent).json(&json!({
-        "project_id":"p","objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
+        "project_id":"p","description":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
     })))
     .await;
     let probe = daemon.acp.home_dir();
@@ -517,7 +518,7 @@ async fn inbox_resolves_only_the_current_turn_and_request_and_read_is_not_accept
     let daemon = start_test_gateway().await;
     let http = Client::new();
     let mut input = fixture(&daemon).await;
-    input["objective"] = json!("ask_twice");
+    input["description"] = json!("ask_twice");
     let base = format!("http://{}/api/v1", daemon.addr);
     let id = Uuid::new_v4();
     let url = format!("{base}/tasks/{id}");
@@ -645,7 +646,7 @@ async fn one_shot_waits_for_workspace_and_cancelled_schedule_never_launches() {
     assert!(daemon.acp.list_sessions().await.unwrap().is_empty());
     let mut blocking = input.clone();
     blocking["scheduled_at"] = Value::Null;
-    blocking["objective"] = json!("wait_for_cancel");
+    blocking["description"] = json!("wait_for_cancel");
     let active = ok(http.put(&immediate).json(&blocking)).await;
     wait(&daemon, &immediate, "running").await;
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
@@ -727,7 +728,7 @@ async fn permission_from_previous_attempt_cannot_authorize_retry() {
     let id = Uuid::new_v4();
     let task = format!("{base}/tasks/{id}");
     let mut input = fixture(&daemon).await;
-    input["objective"] = json!("ask_twice");
+    input["description"] = json!("ask_twice");
     let ok = |request| send(request, &daemon.token, StatusCode::OK);
     ok(http.put(&task).json(&input)).await;
     let reply = |item: &Value, request: &Value, decision: Value| {
@@ -799,7 +800,7 @@ async fn project_owns_tree_and_supplies_the_only_task_workspace() {
     send(http.put(&url).json(&bad), token, StatusCode::CONFLICT).await;
     for project in [Value::Null, json!("unknown")] {
         send(http.put(format!("{base}/tasks/{}",Uuid::new_v4())).json(&json!({
-            "project_id":project,"objective":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
+            "project_id":project,"description":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
         })),token,StatusCode::BAD_REQUEST).await;
     }
     let task = ok(http.put(&url).json(&input)).await;
@@ -928,7 +929,7 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
             .iter()
             .any(|t| t["name"] == name)
     };
-    assert!(has("task_get") && !has("task_create") && !has("task_create_subtask"));
+    assert!(has("task_get") && !has("task_create"));
     let parent = Uuid::new_v4();
     let definition = json!({"task_id":parent,"title":"Release report","criteria":["Show baseline"],"constraints":["Offline only"]});
     assert_eq!(
@@ -972,7 +973,7 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     })),&daemon.token,StatusCode::OK).await;
     let foreign = Uuid::new_v4();
     send(http.put(format!("{base}/tasks/{foreign}")).json(&json!({
-        "project_id":"q","objective":"Foreign parent","criteria":[{"id":Uuid::new_v4(),"description":"foreign"}]
+        "project_id":"q","description":"Foreign parent","criteria":[{"id":Uuid::new_v4(),"description":"foreign"}]
     })), &daemon.token, StatusCode::OK).await;
     let overview = payload(call("task_list", json!({})).await);
     assert_eq!(overview["tasks"].as_array().unwrap().len(), 2);
@@ -983,13 +984,13 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     );
     let mut outside = create.clone();
     outside["parent_id"] = json!(foreign);
-    assert_eq!(call("task_create_subtask", outside).await["isError"], true);
+    assert_eq!(call("task_create", outside).await["isError"], true);
     let mut spoof = create.clone();
     spoof["workspace_id"] = json!("other");
-    assert_eq!(call("task_create_subtask", spoof).await["isError"], true);
-    let created = payload(call("task_create_subtask", create.clone()).await);
+    assert_eq!(call("task_create", spoof).await["isError"], true);
+    let created = payload(call("task_create", create.clone()).await);
     assert_eq!(
-        payload(call("task_create_subtask", create.clone()).await)["run_id"],
+        payload(call("task_create", create.clone()).await)["run_id"],
         created["run_id"]
     );
     assert!(created["run_id"].is_null());
@@ -1044,16 +1045,45 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     }
     let own = payload(report("task_get", json!({})).await);
     assert_eq!(own["task"]["task_id"], json!(id));
-    assert_eq!(report("task_create_subtask", create).await["isError"], true);
+    assert_eq!(report("task_create", create).await["isError"], true);
     let planned = payload(
         report(
-            "task_create_subtask",
+            "task_create",
             json!({"task_id":Uuid::new_v4(),"title":"Follow up"}),
         )
         .await,
     );
     assert_eq!(planned["parent_id"], json!(id));
     assert!(planned["run_id"].is_null());
+    let mut cursor = planned["task_id"].clone();
+    for _ in 0..3 {
+        let next = payload(
+            report(
+                "task_create",
+                json!({
+                    "task_id":Uuid::new_v4(), "parent_id":cursor, "title":"Plan another step"
+                }),
+            )
+            .await,
+        );
+        assert_eq!(next["parent_id"], cursor);
+        assert!(next["run_id"].is_null());
+        cursor = next["task_id"].clone();
+    }
+    // A worker can only plan below its live assignment, even through the
+    // unified create tool. Reusing that tool does not grant a project-wide read.
+    assert_eq!(
+        report(
+            "task_create",
+            json!({"task_id":Uuid::new_v4(), "parent_id":parent, "title":"Outside"})
+        )
+        .await["isError"],
+        true
+    );
+    assert_eq!(
+        report("task_get", json!({"task_id":cursor})).await["isError"],
+        true
+    );
     let progress = json!({"version":own["task"]["version"],"checkpoint":{"completed":["checked"]}});
     assert_eq!(
         call("task_checkpoint", progress.clone()).await["isError"],
@@ -1710,5 +1740,101 @@ async fn dispatch_single_then_only_new_descendants_without_replacing_attempts() 
         StatusCode::CONFLICT,
     )
     .await;
+    daemon.stop().await;
+}
+
+#[tokio::test]
+async fn split_any_task_atomically_into_an_arbitrarily_deep_plan() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let token = &daemon.token;
+    let http = Client::new();
+    let base = format!("http://{}/api/v1/tasks", daemon.addr);
+    let ok = |request| send(request, token, StatusCode::OK);
+    let root = input["parent_id"].as_str().unwrap();
+    let split = format!("{base}/{root}/split");
+    // More than the default JSON nesting limit, with a sibling at the top.
+    let mut parent = root.to_string();
+    let mut nodes = Vec::new();
+    for i in 0..150 {
+        let id = Uuid::new_v4().to_string();
+        nodes.push(json!({"id":id,"title":format!("Level {i}"),"parent_id":parent}));
+        parent = id;
+    }
+    let sibling = Uuid::new_v4();
+    nodes.push(json!({"id":sibling,"parent_id":root,"title":"Sibling"}));
+    let request = json!({"project_id":"p","version":1,"tasks":nodes});
+    let mut bad = request.clone();
+    bad["tasks"][150]["parent_id"] = json!(Uuid::new_v4());
+    send(http.post(&split).json(&bad), token, StatusCode::BAD_REQUEST).await;
+    assert_eq!(ok(http.get(&base)).await.as_array().unwrap().len(), 1);
+    for (field, value) in [("project_id", json!("q")), ("version", json!(2))] {
+        let mut stale = request.clone();
+        stale[field] = value;
+        send(http.post(&split).json(&stale), token, StatusCode::CONFLICT).await;
+    }
+    let mut duplicate = request.clone();
+    duplicate["tasks"][0]["id"] = json!(sibling);
+    send(
+        http.post(&split).json(&duplicate),
+        token,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let ids = ok(http.post(&split).json(&request)).await;
+    assert_eq!(ids.as_array().unwrap().len(), 151);
+    assert_eq!(ok(http.post(&split).json(&request)).await, ids);
+    let mut partial = request.clone();
+    partial["tasks"][150]["id"] = json!(Uuid::new_v4());
+    send(
+        http.post(&split).json(&partial),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let tasks = ok(http.get(&base)).await;
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 152);
+    assert!(tasks.iter().all(|t| t["current"].is_null()
+        && t["project_id"] == "p"
+        && t["input"]["workspace_id"] == input["workspace_id"]));
+    let direct: Vec<_> = tasks.iter().filter(|t| t["parent_id"] == root).collect();
+    assert_eq!(direct[0]["id"], ids[0]);
+    assert_eq!(direct[1]["id"], json!(sibling));
+    assert!(
+        direct[1]["sort_order"].as_i64().unwrap() - direct[0]["sort_order"].as_i64().unwrap() > 1
+    );
+    let top = ok(http.get(format!("{base}/{root}"))).await;
+    assert_eq!(top["progress"]["total"], 2);
+    assert_eq!(top["criteria"].as_array().unwrap().len(), 1);
+    // A leaf can be split in turn, and any newly created task can be edited,
+    // moved and assigned through the normal task endpoints.
+    let next = Uuid::new_v4();
+    let body = json!({"project_id":"p","version":1,"tasks":[{"id":next,"title":"Deepest","parent_id":parent}]});
+    ok(http.post(format!("{base}/{parent}/split")).json(&body)).await;
+    let actions = format!("{base}/{next}/actions");
+    ok(http.post(&actions).json(&json!({"version":1,"action":{
+        "kind":"edit","title":"Independent","description":"","priority":0,"depends_on":[],"constraints":[]
+    }}))).await;
+    send(
+        http.post(format!("{base}/{}/actions", ids[0].as_str().unwrap()))
+            .json(&json!({
+                "version":1,"action":{"kind":"move","parent_id":next,"sort_order":0}
+            })),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    ok(http.post(&actions).json(&json!({"version":2,"action":{
+        "kind":"move","parent_id":sibling,"sort_order":0
+    }})))
+    .await;
+    let queued = ok(http
+        .post(format!("{base}/{next}/start"))
+        .json(&json!({"version":3,"await_claim":true})))
+    .await;
+    assert_eq!(queued["current"]["status"], "awaiting_claim");
+    assert_eq!(queued["parent_id"], json!(sibling));
+    assert_eq!(queued["title"], "Independent");
     daemon.stop().await;
 }

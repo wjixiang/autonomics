@@ -99,7 +99,7 @@ impl Store {
         let mut conn = self.db.lock().await;
         let mut tree = store::load(&conn).await?;
         let task = tree.get(root)?;
-        if task.project_id.as_deref() != Some(request.project_id.as_str())
+        if task.project_id != request.project_id
             || workspace.is_some_and(|w| w != task.input.workspace_id)
         {
             return Err(Error::Conflict("dispatch outside project workspace"));

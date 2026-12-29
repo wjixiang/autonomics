@@ -19,6 +19,7 @@ const browser = await chromium.launch({
 const context = await browser.newContext({ baseURL: origin.origin, viewport: { width: 1280, height: 900 } });
 const page = await context.newPage();
 const center = page.getByTestId("task-center");
+const sidebarTasks = page.locator('[data-project-sidebar] [data-split-section="tasks"]');
 const detail = center.locator("article");
 const dialog = page.getByRole("dialog");
 const click = (root, name) => root.getByRole("button", { name, exact: true }).click();
@@ -50,6 +51,10 @@ async function openProject() {
   await click(sidebar, "Research");
   await click(sidebar, "Project tasks");
 }
+async function pickHarness(id) {
+  await click(dialog, "Harness");
+  await page.locator('[data-acp-harness-picker]:visible [data-acp-pick-harness="' + id + '"]').click();
+}
 async function execute() {
   const harness = await api("/acp/harnesses", {
     name: "Task center " + preset, preset, command: process.env.AUTONOMICS_LIVE_ACP_COMMAND || commands[preset],
@@ -76,7 +81,7 @@ async function execute() {
   await fill("title", "Compute the sum");
   await fill("description", "Calculate 46 + 37. If a numeric adjustment is present in the task checkpoint, add that adjustment too. Reply only with the required prefix and the sum. Do not use any tools.");
   await dialog.locator("[name=mode]").selectOption(scheduled ? "schedule" : "now");
-  await dialog.getByLabel(/^Harness/).selectOption(harness.id);
+  await pickHarness(harness.id);
   if (handoff) {
     await dialog.getByText("Allow other harnesses for continuation").click();
     await dialog.getByLabel("Review harness", { exact: true }).check();
@@ -101,8 +106,9 @@ async function execute() {
       await Promise.all([
         detail.locator('[data-kind="attempt"] .run-live').getByText(action, { exact: true }).waitFor(),
         page.locator("[data-acp-session-row]").getByText(action, { exact: true }).waitFor(),
+        sidebarTasks.locator(".run-live").getByText(action, { exact: true }).waitFor(),
       ]);
-      console.log("Activity matched the ACP sidebar", action);
+      console.log("Activity matched the ACP and task sidebars", action);
     }
   }
   const first = await verifyAttempt(harness.id, "ARE-CHECK-83");
@@ -115,7 +121,7 @@ async function execute() {
   await fill("decisions", "Numeric adjustment: 5");
   await submit();
   await click(detail, "Continue task");
-  await dialog.locator("select").selectOption(alternate.id);
+  await pickHarness(alternate.id);
   await dialog.getByText("Numeric adjustment: 5", { exact: true }).waitFor();
   await dialog.getByLabel(/Share this context/).check();
   await submit();
@@ -198,6 +204,35 @@ async function review() {
   assert.equal(accepted.current.review.evidence, snapshot);
 
   console.log("Verified inbox, review, evidence and closure after restart");
+
+  // Use the embedded GUI and the production split route, then reload from storage.
+  await click(center.locator("header"), "New task");
+  await fill("title", "Archive the verification");
+  await submit();
+  await click(detail, "Split task");
+  await fill("outline", "Prepare record\n  Confirm references\n    Collect links\nPublish record");
+  await submit();
+  const rowByTitle = title => detail.getByRole("treeitem").filter({ hasText: title });
+  await rowByTitle("Collect links").click();
+  await click(detail, "Split task");
+  await fill("outline", "Check source URLs");
+  await submit();
+  await openProject();
+  const last = rowByTitle("Check source URLs");
+  assert.equal(await last.getAttribute("aria-level"), "5");
+  const sideLeaf = sidebarTasks.getByRole("treeitem").filter({ hasText: "Check source URLs" });
+  assert.equal(await sideLeaf.getAttribute("aria-level"), "5");
+  await click(detail, "Collapse all");
+  await sideLeaf.click();
+  await detail.getByRole("treeitem", { selected: true }).getByText("Check source URLs").waitFor();
+  const saved = await api("/tasks");
+  const links = saved.find(t => t.title === "Collect links");
+  const urls = saved.find(t => t.title === "Check source URLs");
+  assert.equal(urls.parent_id, links.id);
+  assert.equal(urls.input.workspace_id, parent.input.workspace_id);
+  assert.equal(urls.current, undefined);
+  assert.equal((await api("/tasks/" + parent.id)).status, "done");
+  console.log("Verified repeated splits, persisted hierarchy and sidebar navigation after reload");
 }
 try {
   const login = await context.request.post("/api/session", { data: { token: process.env.AUTONOMICS_TASK_LIVE_TOKEN } });

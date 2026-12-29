@@ -41,6 +41,7 @@ try {
     { ...session("loose", "Unbound run"), workspace_id: null },
   ];
   let rootTask;
+  let branch;
   let waiting;
   const launches = [];
   const workspaces = [workspace];
@@ -59,14 +60,14 @@ try {
       if (conflict) {
         conflict = false;
         catalog.revision++;
-        catalog.projects.find(p => p.name === "Alpha").goalIds = ["concurrent"];
+        catalog.projects.push({ id: "remote", name: "Concurrent", pendingWorkspaceIds: [] });
       }
       if (revision !== catalog.revision) return route.fulfill({ status: 409, json: {} });
       if (projects.some(p => p.workspaceId === "gone")) return route.fulfill({ status: 400, json: {} });
       catalog = { revision: revision + 1, projects };
       return route.fulfill({ json: catalog });
     }
-    if (waiting && path === "/tasks") return route.fulfill({ json: [rootTask, waiting] });
+    if (waiting && path === "/tasks") return route.fulfill({ json: [rootTask, ...branch, waiting] });
     if (path === "/acp/sessions/one/work") {
       const { task_id } = request.postDataJSON();
       sessions[0].work_context = task_id ? { task_id, project_id: rootTask.project_id } : null;
@@ -274,6 +275,7 @@ try {
   assert.equal(launches.length, 0);
   await newInWorkspace.click();
   await picker.locator("input").fill("fixture");
+  await picker.locator("[data-acp-pick-harness]").nth(1).waitFor({ state: "detached" });
   assert.equal(await picker.locator("[data-acp-pick-harness]").count(), 1);
   await picker.locator('[data-acp-pick-harness="fixture"]').click();
   await picker.waitFor({ state: "hidden" });
@@ -316,18 +318,25 @@ try {
   await page.locator('[data-acp-session="one"]').waitFor();
   assert.equal(await button("Alpha").getAttribute("aria-current"), "true");
 
-  rootTask = { id: "root", parent_id: null, status: "in_progress", title: "Assess sources", criteria: [], decisions: [],
+  rootTask = { id: "root", parent_id: null, status: "in_progress", title: "Assess sources", criteria: [], decisions: [], history: [], constraints: [],
     depends_on: [], progress: { total: 1, done: 0 }, project_id: catalog.projects.find(p => p.workspaceId === "ws").id,
     input: { workspace_id: "ws" } };
-  waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, parent_id: rootTask.id, status: "todo",
-    progress: { total: 0, done: 0 }, current: { id: "attempt", status: "awaiting_claim", harness_id: "fixture" } };
+  // Binding the root must allow a claim several levels down its branch.
+  branch = Array.from({ length: 7 }, (_, i) => ({
+    ...rootTask, id: "part-" + i, parent_id: i ? "part-" + (i - 1) : rootTask.id, title: "Part " + (i + 1),
+  }));
+  waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, parent_id: branch.at(-1).id, status: "todo",
+    progress: { total: 0, done: 0 }, current: { id: "attempt", attempt: 1, status: "awaiting_claim", harness_id: "fixture" } };
   const inspector = page.locator("[data-acp-settings-sidebar]");
   const toggleSettings = page.getByRole("button", { name: "Toggle session settings" });
   if (!await inspector.isVisible()) await toggleSettings.click();
   await inspector.locator('[data-acp-settings-tab="settings"]').click();
   const taskSelect = inspector.getByRole("combobox", { name: "Session task", exact: true });
   await taskSelect.selectOption("root");
-  await inspector.getByLabel("Select a task to claim").selectOption("waiting");
+  assert.match(await taskSelect.locator('option[value="waiting"]').textContent(), /9 · Read abstract/);
+  const claimTask = inspector.getByLabel("Select a task to claim");
+  await claimTask.selectOption("waiting");
+  assert.match(await claimTask.locator("option:checked").textContent(), /Assess sources \/ Part 1 .* Part 7 \/ Read abstract/);
   await inspector.getByRole("button", { name: "Claim and run" }).click();
   await inspector.getByRole("button", { name: "Keep task context only" }).click();
   await inspector.getByRole("button", { name: "Keep task context only" }).waitFor({ state: "hidden" });
@@ -336,7 +345,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Session task"] option:checked')?.value === "");
   assert.equal(sessions[0].work_context, null);
   await toggleSettings.press("Enter");
-  rootTask = waiting = undefined;
+  rootTask = branch = waiting = undefined;
   const projectSession = linkedSession("one");
   assert.equal(await links.locator("[data-acp-workspace-row]").count(), 0);
   await projectSession.getByText("External fixture", { exact: true }).waitFor();
@@ -466,8 +475,7 @@ try {
   assert.equal(await sidebar.locator("[data-sidebar-workspace]").count(), 0);
   await sidebarTabs.getByRole("tab").first().click();
   workspaces.push({ ...workspace, id: "other", name: "Other repo", root_path: "/other" });
-  // A second browser profile has independent storage and a legacy project
-  // with the same name. Preserve its ID and links without replacing Alpha.
+  // Reconcile offline creations with a conflicting remote catalog.
   await page.waitForFunction(() => !JSON.parse(localStorage.getItem("autonomics.projects.v1")).pendingBase);
   const second = await browser.newPage();
   await second.route("**/api/session", route => route.fulfill({ json: {} }));
@@ -476,9 +484,10 @@ try {
     localStorage.setItem("autonomics.lang", "en");
     if (!localStorage.getItem("autonomics.projects.v1")) {
       localStorage.setItem("autonomics.projects.v1", JSON.stringify({
-        projects: [{ id: "legacy", name: "Alpha", taskIds: ["old"], sessionIds: ["obsolete"] },
-          { id: "multi", name: "Multi", workspaceIds: ["ws", "other"] },
-          { id: "missing", name: "Missing", workspaceIds: ["gone"] }],
+        pendingBase: [],
+        projects: [{ id: "local", name: "Alpha", workspaceId: "ws" },
+          { id: "multi", name: "Multi", workspaceId: "ws" },
+          { id: "missing", name: "Missing", workspaceId: "gone" }],
       }));
     }
   });
@@ -486,10 +495,8 @@ try {
   await second.goto(origin);
   const otherSidebar = second.locator("[data-project-sidebar]");
   await otherSidebar.getByRole("button", { name: "Alpha (2)", exact: true }).waitFor();
-  assert.deepEqual(catalog.projects.find(p => p.name === "Alpha").goalIds, ["concurrent"]);
-  const migrated = catalog.projects.find(p => p.id === "legacy");
-  assert.deepEqual(migrated.taskIds, ["old"]);
-  assert.equal("sessionIds" in migrated, false);
+  assert.equal(catalog.projects.find(p => p.id === "remote").name, "Concurrent");
+  assert.equal(catalog.projects.find(p => p.id === "local").name, "Alpha (2)");
   assert.deepEqual(catalog.projects.find(p => p.id === "missing").pendingWorkspaceIds, ["gone"]);
   await otherSidebar.getByRole("button", { name: "Alpha (2)", exact: true }).click();
   await second.locator("[data-project-dialog]").getByRole("button", { name: "Cancel" }).click();
@@ -513,16 +520,14 @@ try {
   await otherSidebar.getByText(/Project sync failed/).waitFor();
   await second.reload();
   await otherSidebar.getByText(/Project sync failed/).waitFor();
-  // The other client changed the same project while this one was offline.
+  // The other client changed another project while this one was offline.
   catalog.revision++;
-  const changed = catalog.projects.find(p => p.id === "multi");
-  changed.taskIds = ["remote"];
-  catalog.projects.find(p => p.id === "legacy").name = "Renamed remotely";
+  catalog.projects.find(p => p.id === "local").name = "Renamed remotely";
 
   offline = false;
   await second.evaluate(() => window.dispatchEvent(new Event("online")));
   await otherSidebar.getByText(/Project sync failed/).waitFor({ state: "hidden" });
-  assert.deepEqual(catalog.projects.find(p => p.id === "multi").taskIds, ["remote"]);
+  assert.equal(catalog.projects.find(p => p.id === "local").name, "Renamed remotely");
   assert.equal(catalog.projects.find(p => p.id === "multi").name, "Renamed offline");
   await otherSidebar.getByRole("button", { name: "Archive project" }).click();
   await otherSidebar.locator("summary").click();
@@ -538,7 +543,7 @@ try {
   await page.bringToFront();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await button("Renamed remotely").waitFor();
-  assert.equal(catalog.projects.filter(p => p.id === "legacy").length, 1);
+  assert.equal(catalog.projects.filter(p => p.id === "local").length, 1);
   assert.deepEqual(errors, []);
   console.log("PASS: project-workbench.mjs");
 } finally {

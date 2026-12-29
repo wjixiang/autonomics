@@ -50,7 +50,7 @@ export function runParts(run: Run): RunPart[] {
 }
 
 export function runPartName(run: Run, part: RunPart, t: TFunction<"work">) {
-  const version = run.task_context?.task?.version ?? run.task_context?.version;
+  const version = run.task_context?.task?.version;
   return t(part) + (part === "dispatchedTask" && version != null ? " · v" + version : "");
 }
 
@@ -73,7 +73,7 @@ export type ExplorerRow = {
 
 // Keep subtrees contiguous. A task's own files follow its child tasks, and
 // inherited constraints count once per ancestor, even if that branch is closed.
-export function explorerRows(tree: TaskIndex, t: TFunction<"work">) {
+export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = false) {
   const rows: ExplorerRow[] = [];
   const parents: { task: Task; constraints: number }[] = [];
   function finishTask() {
@@ -82,11 +82,12 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">) {
     const base = { task, depth };
     if (task.current) {
       const folder = task.id + "/runs";
-      rows.push({ ...base, kind: "runs", key: folder, name: t("runs"), count: task.history.length + 1, initiallyOpen: liveRun(task.current) });
+      rows.push({ ...base, kind: "runs", key: folder, name: t("runs"), count: task.history.length + 1, initiallyOpen: !sidebar && liveRun(task.current) });
       // Stable run IDs keep an expanded record attached to the same attempt after a retry.
       for (const run of [task.current, ...task.history.slice().reverse()]) {
         const key = folder + "/" + run.id;
         rows.push({ task, run, depth: depth + 1, kind: "attempt", key, name: t("attempt", { n: run.attempt }) });
+        if (sidebar) continue;
         for (const part of runParts(run)) {
           rows.push({
             task, run, part, depth: depth + 2, kind: "runPart", key: key + "/" + part,
@@ -98,16 +99,18 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">) {
     }
     const groups = groupCriteria(task.criteria);
     groups.forEach(({ name, rows: checks }, i) => {
-      if (name) rows.push({
-        ...base, kind: "group", key: task.id + "/group/" + checks[0].criterion.id, name,
+      const label = name || (sidebar ? t("criteria") : undefined);
+      if (label) rows.push({
+        ...base, kind: "group", key: task.id + "/group/" + checks[0].criterion.id, name: label,
         progress: { done: checks.filter(c => c.criterion.accepted_at_version != null).length, total: checks.length },
-        initiallyOpen: i === 0 && !task.parent_id && !task.progress.total,
+        initiallyOpen: !sidebar && i === 0 && !task.progress.total,
       });
       for (const check of checks) rows.push({
-        task, depth: depth + (name ? 1 : 0), kind: "criterion", key: task.id + "/check/" + check.criterion.id,
+        task, depth: depth + (label ? 1 : 0), kind: "criterion", key: task.id + "/check/" + check.criterion.id,
         name: check.summary, check,
       });
     });
+    if (sidebar) return;
     if (constraints) rows.push({ ...base, key: task.id + "/constraints", kind: "constraints", name: t("constraints"), count: constraints });
     if (task.decisions.length) rows.push({ ...base, key: task.id + "/history", kind: "history", name: t("history"), count: task.decisions.length });
   }
@@ -116,7 +119,7 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">) {
     parents.push({ task, constraints: (parents.at(-1)?.constraints ?? 0) + task.constraints.length });
     rows.push({
       key: task.id, name: task.title, kind: "task", task, depth, progress: taskProgress(task),
-      initiallyOpen: !rows.length || task.progress.total > 0,
+      initiallyOpen: task.progress.total > 0 || (sidebar ? !depth && !!task.criteria.length : !rows.length),
     });
   }
   while (parents.length) finishTask();
@@ -158,4 +161,17 @@ export function filterRows(rows: ExplorerRow[], query: string, filter: string, t
     path.push(key);
   }
   return { rows: rows.filter(row => include.has(row.key)), firstMatch };
+}
+
+export function visibleRows(rows: ExplorerRow[], folds: Map<string, boolean>, searching: boolean) {
+  const result = [];
+  let hiddenBelow = Infinity;
+  for (const [i, row] of rows.entries()) {
+    if (row.depth > hiddenBelow) continue;
+    const folder = rows[i + 1]?.depth > row.depth;
+    const expanded = folder && (folds.get(row.key) ?? (searching || row.initiallyOpen));
+    hiddenBelow = folder && !expanded ? row.depth : Infinity;
+    result.push({ row, folder, expanded: !!expanded });
+  }
+  return result;
 }

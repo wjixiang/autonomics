@@ -26,7 +26,7 @@ impl ControlPlane {
         let Some(workspace) = access.workspace_id else {
             return vec![];
         };
-        let Ok(projects) = self.store.projects(&self.acp).await else {
+        let Ok(projects) = self.store.projects().await else {
             return vec![];
         };
         let Some((project, name)) = projects.owner(&workspace) else {
@@ -63,12 +63,11 @@ impl ControlPlane {
         let mut tools = vec![
             scope.register::<GetTask>(McpTier::ReadOnly),
             scope.register::<ListTasks>(McpTier::ReadOnly),
-            scope.register::<CreateSubtask>(McpTier::Curate),
+            scope.register::<CreateTask>(McpTier::Curate),
         ];
         if worker.is_some() {
             tools.push(scope.register::<ReportProgress>(McpTier::Curate));
         } else {
-            tools.push(scope.register::<CreateTask>(McpTier::Curate));
             tools.push(scope.register::<UpdateTask>(McpTier::Curate));
             tools.push(scope.register::<ClaimTask>(McpTier::Full));
             tools.push(scope.register::<SubmitTask>(McpTier::Full));
@@ -97,7 +96,7 @@ impl Scope {
 
     async fn task(&self, id: Uuid) -> Result<Task> {
         let task = self.plane.store.get(id).await?;
-        if task.project_id.as_deref() != Some(&self.project)
+        if task.project_id != self.project
             || task.input.workspace_id != self.workspace
             || self.worker.is_some_and(|own| {
                 own != id
@@ -130,16 +129,20 @@ impl Scope {
         constraints: Option<Vec<String>>,
         criteria: Option<Vec<String>>,
     ) -> Result<Value> {
-        if let Some(parent) = parent {
-            let task = self.task(parent).await?;
-            if self.worker.is_some() {
-                self.require_turn(&task).await?;
+        let worker = if let Some(owner) = self.worker {
+            let task = self.task(owner).await?;
+            self.require_turn(&task).await?;
+            Some((owner, task.current.id))
+        } else {
+            if let Some(parent) = parent {
+                self.task(parent).await?;
             }
-        }
+            None
+        };
         let input = Input {
             project_id: Some(self.project.clone()),
             workspace_id: self.workspace.clone(),
-            parent_id: parent,
+            parent_id: parent.or(self.worker),
             title,
             description: description.unwrap_or_default(),
             constraints: constraints.unwrap_or_default(),
@@ -154,7 +157,8 @@ impl Scope {
                 .collect(),
             ..Default::default()
         };
-        Ok(self.plane.submit(id, input).await?.overview())
+        let (task, _) = self.plane.store.create_scoped(id, input, worker).await?;
+        Ok(task.overview())
     }
 
     async fn require_turn(&self, task: &Task) -> Result<()> {
@@ -251,11 +255,12 @@ impl Request for GetTask {
 
 #[tool(
     name = "task_create",
-    description = "Plan a root task without running it, on user request. Generate and reuse a task UUID for retries."
+    description = "Plan a task without running it, on user request. Supply parent_id to split any task at any depth. Omit for a project root. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
 )]
 #[serde(deny_unknown_fields)]
 struct CreateTask {
     task_id: String,
+    parent_id: Option<String>,
     title: String,
     description: Option<String>,
     constraints: Option<Vec<String>>,
@@ -267,37 +272,7 @@ impl Request for CreateTask {
         scope
             .plan(
                 uuid(&self.task_id)?,
-                None,
-                self.title,
-                self.description,
-                self.constraints,
-                self.criteria,
-            )
-            .await
-    }
-}
-
-#[tool(
-    name = "task_create_subtask",
-    description = "Plan a child under parent_id or the focused task, on user request. Supply a fresh task UUID and reuse it for retries. Does not run it."
-)]
-#[serde(deny_unknown_fields)]
-struct CreateSubtask {
-    task_id: String,
-    parent_id: Option<String>,
-    title: String,
-    description: Option<String>,
-    constraints: Option<Vec<String>>,
-    criteria: Option<Vec<String>>,
-}
-#[async_trait::async_trait]
-impl Request for CreateSubtask {
-    async fn execute(self, scope: &Scope) -> Result<Value> {
-        let parent = scope.key(self.parent_id.as_deref())?;
-        scope
-            .plan(
-                uuid(&self.task_id)?,
-                Some(parent),
+                self.parent_id.as_deref().map(uuid).transpose()?,
                 self.title,
                 self.description,
                 self.constraints,

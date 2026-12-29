@@ -38,7 +38,7 @@ export type Run = {
     task?: Pick<Task, "title" | "description" | "version" | "criteria">;
     ancestors?: { title: string }[];
     completed_children?: { task_id: string; title: string; summary: string }[];
-    objective?: string; version?: number; criteria?: Criterion[]; constraints: string[];
+    constraints: string[];
   };
   context: Checkpoint | null;
   review: { decision: string; reviewer: string; at: number; note: string; evidence: string | null; evidence_sha256: string | null } | null;
@@ -47,7 +47,7 @@ export type Task = {
   id: string;
   version: number;
   updated_at: number;
-  project_id: string | null;
+  project_id: string;
   parent_id: string | null;
   title: string;
   description: string;
@@ -79,12 +79,12 @@ export type Data = {
   workspaces: AcpWorkspace[];
   harnesses: HarnessConfig[];
 };
-export type TaskCommand = "newChild" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
+export type TaskCommand = "newTask" | "split" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
   | "addCriterion" | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "accept" | "return" | "checkpoint" | "continue";
 export type Action =
   | { kind: "newTask" }
   | { kind: "revise" | "verify"; task: Task; criterion: Criterion }
-  | { kind: TaskCommand; task: Task; destination?: string | null };
+  | { kind: TaskCommand; task: Task; destination?: string | null; seed?: Criterion };
 export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
 export const itemKey = (item: Item) => [item.task_id, item.run_id, item.kind, item.request?.request_id].join("/");
@@ -102,6 +102,11 @@ export function taskStatus(task: Task) {
   const status = task.current?.status;
   return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
     ? status : task.status;
+}
+
+export function taskOptionLabel(task: Task, depth: number) {
+  const prefix = depth > 6 ? "… " + (depth + 1) + " · " : "";
+  return "　".repeat(Math.min(depth, 6)) + prefix + task.title;
 }
 
 export function taskProgress(task: Task) {
@@ -209,18 +214,18 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept")
     && task.criteria.every(c => c.accepted_at_version != null);
   if (canFinish && task.status === "in_review") primary.push("complete");
-  if (task.project_id && tree.planned(task)) primary.push("start");
+  if (tree.planned(task)) primary.push("start");
   if (run?.status === "succeeded" && !run.review) primary.push("accept", "return");
   if (run?.status === "needs_confirmation" && active) primary.push("confirm");
   if (run?.status === "unknown") primary.push("reconcile");
   if (canRetry && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("retry");
   if (canContinue && run?.checkpoint && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("continue");
-  if (active && task.project_id) primary.push("newChild");
+  if (active) primary.push("newTask", "split");
   if (canFinish && task.status !== "in_review") primary.push("complete");
   if (run && run.review?.decision !== "accept" && !final) more.push("checkpoint");
   if (!busy && !final && !task.criteria.some(c => c.accepted_at_version != null) && run?.review?.decision !== "accept") more.push("edit");
   const parent = tree.byId.get(task.parent_id ?? "");
-  if (!busy && !tree.queued(task) && task.project_id && parent?.status !== "done" &&
+  if (!busy && !tree.queued(task) && parent?.status !== "done" &&
     !parent?.decisions.some(event => event.action.task_id === task.id)) more.push("move");
   if (!final && task.status !== "cancelled") {
     if (active) more.push("addCriterion");
@@ -230,5 +235,8 @@ export function taskControls(task: Task, tree: TaskIndex) {
   if (run && ["awaiting_claim", "scheduled", "queued", "needs_confirmation", "preparing", "running", "dispatching"].includes(run.status)) primary.push("cancelRun");
   more.push("deleteTask");
   const disabled = (kind: TaskCommand) => kind === "deleteTask" ? !!deleteBlock : kind === "cancelRun" && !!run?.cancel_requested_at;
-  return { primary, more, disabled, canContinue, deleteBlock, active };
+  const label = (kind: TaskCommand) => kind === "newTask" ? "newChild"
+    : kind === "start" && run ? "dispatchChildren"
+    : kind === "cancelRun" && disabled(kind) ? "cancelling" : kind;
+  return { primary, more, disabled, label, canContinue, deleteBlock, active };
 }

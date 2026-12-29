@@ -15,7 +15,7 @@ export { AcpDashboard } from "./acp-dashboard";
 export { AcpSidebar, AcpSidebarSessionRow, NewAcpSessionDialog } from "./acp-sidebar";
 export { useAcpWorkspaceActions } from "./acp-workspace-actions";
 export { AcpWorkspaceTree } from "./acp-workspace-tree";
-export { AcpHarnessPicker } from "./acp-harness-picker";
+export { AcpHarnessMenu, AcpHarnessPicker } from "./acp-harness-picker";
 export { AcpHarnessesView } from "./acp-harnesses-view";
 export { AcpMcpPanel } from "./acp-mcp-panel";
 export { AcpSkillBrowser } from "./acp-skill-browser";

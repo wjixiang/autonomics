@@ -21,7 +21,7 @@ function createFeed(projectId: string) {
         gatewayRequest("GET", path + scope, undefined, { signal: controller.signal })));
       if (controller.signal.aborted) return;
       // The lists are separate reads. Never present a decision against a different attempt.
-      const owned = (tasks as Task[]).filter(task => (task.project_id ?? "global") === projectId);
+      const owned = (tasks as Task[]).filter(task => task.project_id === projectId);
       const current = new Map(owned.map(task => [task.id, task]));
       const valid = inbox.filter((entry: Item) => {
         const task = current.get(entry.task_id);
