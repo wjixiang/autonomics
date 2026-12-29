@@ -224,6 +224,10 @@ if [[ -f "$temporary_dir/autonomics-embed-worker" ]]; then
   mkdir -p "$install_dir/embedding-licenses"
   cp -R "$temporary_dir/embedding-licenses/." "$install_dir/embedding-licenses/"
   mv -f "$staging_dir/autonomics-embed-worker" "$install_dir/autonomics-embed-worker"
+  if [[ -f "$temporary_dir/autonomics-embed-worker-gpu" ]]; then
+    install -m 0755 "$temporary_dir/autonomics-embed-worker-gpu" "$staging_dir/autonomics-embed-worker-gpu"
+    mv -f "$staging_dir/autonomics-embed-worker-gpu" "$install_dir/autonomics-embed-worker-gpu"
+  fi
 fi
 if [[ -d "$staging_dir/zotero-extractor" ]]; then
   mkdir -p "$install_dir/zotero-extractor"

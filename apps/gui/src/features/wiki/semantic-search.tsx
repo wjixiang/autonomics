@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { openConfigEditor } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { gatewayRequest } from "@/gateway";
@@ -9,7 +10,7 @@ import { openWikiCell, openWikiEntry } from "./wiki-state";
 const endpoint = "/wiki/search/semantic/v2";
 type Selection = { include_md: boolean; include_notes: boolean; profile: { id: string; version: string } };
 type Slot = { generation: string; selection: Selection };
-type Status = {
+export type WikiIndexStatus = {
   phase: string; enabled: boolean; authorized: boolean; revision: number;
   target?: Slot; active?: Slot; rollback?: Slot; pending_entries: number;
   indexed_chunks: number; total_entries: number; last_error?: string;
@@ -45,7 +46,7 @@ export async function revealHit(hit: WikiHit, title: string, stale: string) {
   else openWikiEntry(entry.id, { title: entry.title });
 }
 
-function Settings({ status, close }: { status: Status; close: () => void }) {
+export function WikiIndexSettings({ status, close }: { status: WikiIndexStatus; close: () => void }) {
   const { t } = useTranslation("wiki");
   const selection = (status.target ?? status.active)?.selection;
   const [md, setMd] = useState(selection?.include_md ?? true);
@@ -104,8 +105,7 @@ function Settings({ status, close }: { status: Status; close: () => void }) {
           {status.phase === "failed" && action("retry")}
           {action(status.target ? "cancel_build" : "rebuild")}
           {status.rollback && action("rollback")}
-          {action("disable")}
-        </> : <>{action("resume")}{action("purge")}</>)}
+        </> : action("purge"))}
       </div>}
       {status.last_error && <p className="text-sm text-destructive">{status.last_error}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -117,15 +117,13 @@ export function WikiSemanticControls({ hybrid, change, refresh }: {
   hybrid: boolean; change: (enabled: boolean) => void; refresh: (key: string) => void;
 }) {
   const { t } = useTranslation("wiki");
-  const [status, setStatus] = useState<Status>();
-  const [open, setOpen] = useState(false);
-  const [epoch, setEpoch] = useState(0);
+  const [status, setStatus] = useState<WikiIndexStatus>();
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
     async function poll() {
       try {
-        const s: Status = await gatewayRequest("GET", endpoint, undefined, { signal: controller.signal });
+        const s: WikiIndexStatus = await gatewayRequest("GET", endpoint, undefined, { signal: controller.signal });
         if (controller.signal.aborted || !s?.phase) return;
         setStatus(s);
         if (!s.enabled || !s.authorized) change(false);
@@ -138,17 +136,16 @@ export function WikiSemanticControls({ hybrid, change, refresh }: {
     }
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [epoch, change, refresh]);
+  }, [change, refresh]);
   if (!status) return null;
   return <div className="mt-1 space-y-1 text-xs">
     <div className="flex flex-wrap items-center gap-1">
-      <Button size="xs" variant="secondary" onClick={() => setOpen(true)}>{t("semantic.settings")}</Button>
+      <Button size="xs" variant="secondary" onClick={() => openConfigEditor("embedding")} title={t("system:indexStatus.open")}>{t("semantic.settings")}</Button>
       {status.enabled && status.authorized && <label className="flex items-center gap-1">
         <input type="checkbox" checked={hybrid} onChange={e => change(e.target.checked)} />{t("semantic.hybrid")}
       </label>}
     </div>
     <p role="status" className="text-muted-foreground">{t("semantic." + status.phase)}
       {status.enabled && " · " + t("semantic.progress", { chunks: status.indexed_chunks, pending: status.pending_entries })}</p>
-    {open && <Settings status={status} close={() => { setOpen(false); setEpoch(n => n + 1); }} />}
   </div>;
 }

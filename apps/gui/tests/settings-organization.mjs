@@ -45,13 +45,65 @@ try {
   });
 
   const settingWrites = [];
+  const profile = { id: "managed.harrier-oss-v1-0.6b", version: "v1" };
+  const slot = { selection: { profile } };
+  const indexWrites = [];
+  const externalRequests = [];
+  let wikiIndex = { revision: 0, authorized: false, enabled: false, phase: "unbound", total_entries: 0, pending_entries: 0, indexed_chunks: 0 };
+  let bibIndex = null;
   await page.route(`${origin}/api/session`, (route) => route.fulfill({ json: {} }));
   await page.route("**/api/v1/**", (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api/v1", "");
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return route.fulfill({ json: { last_seq: 1 } });
+    if (path === "/embedding/catalog") return route.fulfill({ json: { builtin_default: profile } });
+    if (path === "/embedding/runtime") return route.fulfill({ json: { installed: true, worker_available: true, device_preference: "auto", gpu_worker_available: true, active_device: "gpu", pid: 42 } });
+    if (path === "/embedding/profiles") return route.fulfill({ json: { default_profile: profile } });
+    if (path === "/bib/search/semantic/v2/plan") {
+      assert.deepEqual(req.postDataJSON(), { profile, include_annotations: false, include_fulltext: false, keep_legacy: false });
+      return route.fulfill({ json: { plan_id: "bib-preview", revision: 0, target: slot,
+        documents: 500, estimated_chunks: 763, vector_bytes: 3125248, available_bytes: 10485760 } });
+    }
+    if (path === "/wiki/search/semantic/v2/plan") {
+      assert.deepEqual(req.postDataJSON(), { profile, include_md: true, include_notes: true });
+      return route.fulfill({ json: { plan_id: "preview", target: slot, revision: 0, entries: 216, estimated_chunks: 982, vector_bytes: 4022272 } });
+    }
+    if (path === "/wiki/search/semantic/v2" && req.method() === "PUT") {
+      assert.equal(req.headers()["if-match"], '"0"');
+      assert.deepEqual(req.postDataJSON(), { plan_id: "preview" });
+      wikiIndex = { phase: "ready", revision: 1, authorized: true, enabled: true, active: slot,
+        total_entries: 216, pending_entries: 0, indexed_chunks: 982 };
+      return route.fulfill({ json: wikiIndex });
+    }
+    if (path === "/wiki/search/semantic/v2/maintenance" || path === "/bib/search/semantic/v2/maintenance") {
+      const library = path.split("/")[1];
+      const index = library === "wiki" ? wikiIndex : bibIndex;
+      assert.equal(req.method(), "POST");
+      assert.equal(req.headers()["if-match"], JSON.stringify(String(index.revision)));
+      const { action } = req.postDataJSON();
+      indexWrites.push([library, action]);
+      index.enabled = action === "resume";
+      index.phase = index.enabled ? "ready" : "disabled";
+      index.revision++;
+      return route.fulfill({ json: index });
+    }
+    if (path === "/wiki/search/semantic/v2") {
+      assert.equal(req.method(), "GET");
+      return route.fulfill({ json: wikiIndex });
+    }
+    if (path === "/bib/search/semantic/v2") {
+      assert.equal(req.method(), "GET");
+      return bibIndex ? route.fulfill({ json: bibIndex }) : route.fulfill({ status: 503, json: { error: "Offline" } });
+    }
     if (path === "/embedding-config") {
+      externalRequests.push(req.method());
+      if (req.method() === "PUT") {
+        const { config } = req.postDataJSON();
+        assert.equal(config.model, "my-embedding");
+        assert.equal(config.enabled, false);
+        return route.fulfill({ json: config });
+      }
       return route.fulfill({
         json: {
           enabled: true,
@@ -234,6 +286,110 @@ try {
   await shell.getByLabel("Language").click();
   await page.getByRole("option", { name: "中文", exact: true }).click();
   await shell.getByText("选项", { exact: true }).waitFor();
+
+  // Loading the overview is read-only. Initial indexing requires explicit confirmation.
+  await search.fill("索引情况");
+  await shell.locator("[data-settings-search-results]").getByRole("button", { name: /本地索引管理/ }).click();
+  const overview = shell.locator('[data-setting-id="embedding-index"]');
+  const builtinTab = shell.getByRole("tab", { name: "内置模型", exact: true });
+  const externalTab = shell.getByRole("tab", { name: "外部服务", exact: true });
+  const externalModel = shell.getByRole("textbox", { name: "模型", exact: true });
+  const harrier = shell.getByText("Harrier OSS v1 0.6B", { exact: true });
+  await harrier.waitFor();
+  assert.equal(await builtinTab.getAttribute("aria-selected"), "true");
+  assert.equal(await externalModel.count(), 0);
+  assert.deepEqual(externalRequests, []);
+  await overview.getByText("未配置", { exact: true }).waitFor();
+  await overview.getByText("读取失败", { exact: true }).waitFor();
+  assert.equal(await overview.getByText("词条总数").count(), 0);
+  await overview.getByRole("switch", { name: "启用 Wiki 索引" }).click();
+  await page.getByRole("button", { name: "预览建库", exact: true }).click();
+  const confirmIndex = page.getByRole("button", { name: "确认建库", exact: true });
+  await confirmIndex.waitFor();
+  assert.equal(wikiIndex.enabled, false);
+  await confirmIndex.click();
+  await overview.getByText("982").waitFor();
+  bibIndex = { enabled: true, authorized: true, revision: 4, phase: "indexing", target: slot, progress: { processed_articles: 125, target_articles: 500 } };
+  await overview.getByRole("button", { name: "刷新索引状态" }).click();
+  await overview.getByText("982").waitFor();
+  await overview.getByText("正在建库").waitFor();
+  assert.equal(await overview.getByRole("progressbar").getAttribute("value"), "125");
+  if (process.env.INDEX_SCREENSHOT) await shell.screenshot({ path: process.env.INDEX_SCREENSHOT });
+  bibIndex = { enabled: true, authorized: true, revision: 4, phase: "ready", active: slot, generation: "live", indexed_chunks: 763 };
+  await overview.getByText("763").waitFor();
+  assert.equal(await overview.getByRole("progressbar").count(), 0);
+
+  // Switching configuration panels never changes a library or submits the service form.
+  await externalTab.click();
+  await externalModel.waitFor();
+  await overview.waitFor({ state: "detached" });
+  assert.equal(await harrier.count(), 0);
+  assert.equal(await externalModel.inputValue(), "qwen3-embedding:0.6b");
+  if (process.env.EXTERNAL_SCREENSHOT) await shell.screenshot({ path: process.env.EXTERNAL_SCREENSHOT });
+  await externalModel.fill("my-embedding");
+  await shell.getByRole("switch", { name: "启用外部嵌入服务" }).click();
+  await builtinTab.click();
+  await harrier.waitFor();
+  assert.equal(await externalModel.count(), 0);
+  await search.fill("Ollama");
+  await shell.locator("[data-settings-search-results]").getByRole("button", { name: /外部嵌入服务/ }).click();
+  await externalModel.waitFor();
+  assert.equal(await externalTab.getAttribute("aria-selected"), "true");
+  assert.equal(await externalModel.inputValue(), "my-embedding");
+  assert.deepEqual(externalRequests, ["GET"]);
+  assert.deepEqual(indexWrites, []);
+  await shell.getByRole("button", { name: "保存", exact: true }).click();
+  await shell.getByRole("button", { name: "保存", exact: true }).waitFor();
+  assert.deepEqual(externalRequests, ["GET", "PUT"]);
+  await search.fill("索引情况");
+  await shell.locator("[data-settings-search-results]").getByRole("button", { name: /本地索引管理/ }).click();
+  await overview.waitFor();
+  assert.equal(await builtinTab.getAttribute("aria-selected"), "true");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await overview.getByText("763").waitFor();
+  assert(await overview.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await externalTab.click();
+  await externalModel.waitFor();
+  assert(await externalTab.evaluate(element => element.closest('[role="tablist"]').scrollWidth <= element.closest('[role="tabpanel"]').clientWidth));
+  await builtinTab.click();
+  await overview.waitFor();
+  await page.setViewportSize({ width: 1280, height: 760 });
+
+  for (const [library, name] of [["wiki", "启用 Wiki 索引"], ["bib", "启用文献库索引"]]) {
+    const card = overview.locator(`[data-index-library="${library}"]`);
+    const toggle = card.getByRole("switch", { name });
+    await toggle.waitFor();
+    assert(await toggle.isChecked());
+    await toggle.click();
+    await card.getByText("已停用", { exact: true }).waitFor();
+    assert.equal(await toggle.isChecked(), false);
+    await toggle.click();
+    await card.getByText(library === "wiki" ? "就绪" : "已就绪", { exact: true }).waitFor();
+    assert(await toggle.isChecked());
+    await card.getByRole("button", { name: "配置索引" }).click();
+    await page.getByRole("dialog").waitFor();
+    assert.equal(await page.getByRole("dialog").getByRole("switch").count(), 0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+  }
+  assert.deepEqual(indexWrites, [["wiki", "disable"], ["wiki", "resume"], ["bib", "disable"], ["bib", "resume"]]);
+
+  bibIndex = { phase: "unbound", authorized: false, enabled: false, revision: 0, indexed_chunks: 0 };
+  const bibCard = overview.locator('[data-index-library="bib"]');
+  await overview.getByRole("button", { name: "刷新索引状态" }).click();
+  await bibCard.getByText("未配置", { exact: true }).waitFor();
+  const bibSwitch = bibCard.getByRole("switch", { name: "启用文献库索引" });
+  await bibSwitch.click();
+  await page.getByRole("button", { name: "预览建库计划" }).click();
+  await page.getByRole("button", { name: "确认并建库" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal(await bibSwitch.isChecked(), false);
+
+  assert.equal(await shell.getByRole("tab", { name: "文献库", exact: true }).count(), 0);
+  await shell.getByRole("tab", { name: "Wiki 知识库", exact: true }).click();
+  assert.equal(await shell.getByRole("switch", { name: "启用 Wiki 索引" }).count(), 0);
 
   // 5. ACP Harnesses, MCP Servers, and Skills mount as independent sidebar tabs inside Settings.
   await shell.getByRole("tab", { name: "ACP Harness" }).click();

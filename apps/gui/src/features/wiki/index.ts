@@ -46,3 +46,4 @@ export { WikiCellTab } from "./wiki-cell-tab";
 export { searchWikiCells, type WikiCellHit } from "./wiki-api";
 export { openWikiCell, registerWikiCellOpener } from "./wiki-state";
 export { wikiPages, rebuildLinks, appendEvidence, returnToSource } from "./evidence-links";
+export { WikiIndexSettings, type WikiIndexStatus } from "./semantic-search";

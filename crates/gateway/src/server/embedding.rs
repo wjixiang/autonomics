@@ -108,7 +108,7 @@ pub(crate) async fn set_default_embedding_profile(
 
 use crate::proto::{EmbeddingProbe, EmbeddingRuntimeStatus, InstallJob};
 use axum::extract::Path;
-use runtime::embedding_runtime::NativeRuntime;
+use runtime::embedding_runtime::{DeviceSettings, NativeRuntime};
 use std::sync::Arc;
 
 fn managed(state: &GatewayState) -> GatewayResult<&Arc<NativeRuntime>> {
@@ -135,6 +135,18 @@ pub(crate) async fn embedding_runtime(
     State(state): State<GatewayState>,
 ) -> GatewayResult<Json<EmbeddingRuntimeStatus>> {
     Ok(Json(managed(&state)?.status()))
+}
+
+#[utoipa::path(put,path="/api/v1/embedding/runtime",tag="embedding",request_body=DeviceSettings,responses((status=200,body=EmbeddingRuntimeStatus)))]
+pub(crate) async fn set_embedding_device(
+    State(state): State<GatewayState>,
+    Json(settings): Json<DeviceSettings>,
+) -> GatewayResult<Json<EmbeddingRuntimeStatus>> {
+    let host = managed(&state)?;
+    host.set_device(settings.device_preference)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(host.status()))
 }
 
 #[utoipa::path(post,path="/api/v1/embedding/installations",tag="embedding",request_body=ProfileRef,responses((status=202,body=InstallJob)))]
@@ -198,7 +210,10 @@ pub(crate) async fn probe_embedding(
     let elapsed_ms = host.probe(&profile).await.map_err(runtime_error)?;
     Ok(Json(EmbeddingProbe {
         profile: pin,
-        device: "cpu".into(),
+        device: host
+            .status()
+            .active_device
+            .unwrap_or_else(|| "unknown".into()),
         dimensions: state.infra.embeddings.catalog().presets[0].dimensions,
         elapsed_ms,
     }))

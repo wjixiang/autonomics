@@ -31,6 +31,7 @@ def unpack(archive, root):
     suffix = ".exe" if os.name == "nt" else ""
     cli = "autonomics" + suffix
     worker = "autonomics-embed-worker" + suffix
+    gpu = "autonomics-embed-worker-gpu" + suffix
     compressed = zipfile.is_zipfile(archive)
     with zipfile.ZipFile(archive) if compressed else tarfile.open(archive) as package:
         for item in package.infolist() if compressed else package:
@@ -42,7 +43,7 @@ def unpack(archive, root):
                 (compressed or item.isfile())
                 and ".." not in Path(name).parts
                 and root in path.resolve().parents
-                and (name in (cli, worker) or name.startswith("embedding-licenses/"))
+                and (name in (cli, worker, gpu) or name.startswith("embedding-licenses/"))
                 and not name.endswith((".gguf", "tokenizer.json")),
                 "archive_layout",
             )
@@ -52,6 +53,8 @@ def unpack(archive, root):
                 path.open("xb") as dst,
             ):
                 shutil.copyfileobj(src, dst)
+    if (root / gpu).is_file():
+        (root / gpu).chmod(0o755)
     for name in (cli, worker):
         (root / name).chmod(0o755)
     for name in ("harrier", "llama.cpp"):

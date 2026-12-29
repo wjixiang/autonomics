@@ -13,6 +13,7 @@ pub(super) struct Worker {
     tokenizer: Tokenizer,
     serial: u32,
     pub threads: u32,
+    pub gpu: bool,
 }
 
 impl Worker {
@@ -20,7 +21,7 @@ impl Worker {
         self.child.id()
     }
 
-    pub async fn open(exe: &Path, dir: &Path, threads: u32) -> Result<Self> {
+    pub async fn open(exe: &Path, dir: &Path, threads: u32, gpu: bool) -> Result<Self> {
         let path = dir.join(TOKENIZER);
         let tokenizer = tokio::task::spawn_blocking(move || Tokenizer::from_file(path))
             .await
@@ -48,8 +49,10 @@ impl Worker {
             tokenizer,
             serial: 0,
             threads,
+            gpu,
         };
-        if worker.read(7).await? != [1, 13729, 1024, 512, 4, 1024, 151643] {
+        let protocol = if gpu { 2 } else { 1 };
+        if worker.read(7).await? != [protocol, 13729, 1024, 512, 4, 1024, 151643] {
             return Err("worker_incompatible");
         }
         Ok(worker)

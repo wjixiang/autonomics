@@ -77,6 +77,22 @@ jobs:
           cmake -S crates/embedding-runtime/native -B target/embed-worker -DCMAKE_BUILD_TYPE=Release
           cmake --build target/embed-worker --config Release --target autonomics-embed-worker --parallel 3
           cmake --install target/embed-worker --config Release --prefix target/embed-dist --component worker
+      - name: Install Vulkan development headers (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev
+      - name: Install Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install vulkan-sdk -y --no-progress
+          "VULKAN_SDK=$([Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine'))" >> $env:GITHUB_ENV
+      - name: Build GPU companion (Vulkan or Metal)
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: '3'
+        run: |
+          cmake -S crates/embedding-runtime/native -B target/embed-gpu -DCMAKE_BUILD_TYPE=Release -DAUTONOMICS_EMBED_GPU=ON
+          cmake --build target/embed-gpu --config Release --target autonomics-embed-worker-gpu --parallel 3
+          cmake --install target/embed-gpu --config Release --prefix target/embed-dist --component worker
       - name: Package release binary
         run: |
           set -euo pipefail
@@ -87,11 +103,11 @@ jobs:
             cp "target/$TARGET/release/autonomics.exe" dist/autonomics.exe
             dist/autonomics.exe --help >/dev/null
             # shellcheck disable=SC2016
-            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/autonomics.exe,dist/autonomics-embed-worker.exe,dist/embedding-licenses -DestinationPath "dist/autonomics-$env:TARGET.zip"'
+            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/autonomics.exe,dist/autonomics-embed-worker.exe,dist/autonomics-embed-worker-gpu.exe,dist/embedding-licenses -DestinationPath "dist/autonomics-$env:TARGET.zip"'
           else
             cp "target/$TARGET/release/autonomics" dist/autonomics
             dist/autonomics --help >/dev/null
-            tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics autonomics-embed-worker embedding-licenses
+            tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics autonomics-embed-worker autonomics-embed-worker-gpu embedding-licenses
           fi
         env:
           TARGET: ${{ matrix.target }}

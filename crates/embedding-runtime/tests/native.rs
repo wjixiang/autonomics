@@ -122,8 +122,45 @@ async fn offline_lifecycle() {
             .await
             .is_err()
     );
+    let device = host.status().active_device.unwrap();
+    println!(
+        "automatic device {device}, fallback {:?}",
+        host.status().gpu_fallback
+    );
+    if let Ok(expected) = std::env::var("HARRIER_EXPECT_DEVICE") {
+        assert_eq!(device, expected);
+    }
+    #[cfg(unix)]
+    if device == "gpu" {
+        // Terminate only this test's isolated companion and retry the same query.
+        assert!(
+            std::process::Command::new("kill")
+                .arg("-KILL")
+                .arg(pid.to_string())
+                .status()
+                .unwrap()
+                .success()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        host.probe(&profile).await.unwrap();
+        let fallback = host.status();
+        assert_eq!(fallback.active_device.as_deref(), Some("cpu"));
+        assert!(fallback.gpu_fallback.is_some());
+        assert_eq!(fallback.device_preference, DevicePreference::Auto);
+    }
+    host.set_device(DevicePreference::Cpu).await.unwrap();
+    assert_eq!(host.status().pid, None);
+    let cpu = provider
+        .embed(&EmbeddingInput::new("cpu", "single cell RNA sequencing"))
+        .await
+        .unwrap();
+    assert_eq!(host.status().active_device.as_deref(), Some("cpu"));
+    let cosine: f32 = v.vector.iter().zip(&cpu.vector).map(|(x, y)| x * y).sum();
+    println!("CPU vs auto cosine {cosine}");
+    assert!(cosine > 0.99);
     #[cfg(unix)]
     {
+        let pid = host.status().pid.unwrap();
         assert!(
             std::process::Command::new("kill")
                 .arg("-KILL")
@@ -265,4 +302,18 @@ async fn corrupted_or_oversized_frames_fail_closed() {
             .unwrap();
         assert!(!status.success());
     }
+}
+
+#[tokio::test]
+async fn device_preference_survives_restart_without_starting_inference() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = || NativeRuntime::new(tmp.path().to_owned(), tmp.path().join("cpu-worker"), None);
+    let host = open();
+    assert_eq!(host.status().device_preference, DevicePreference::Auto);
+    host.set_device(DevicePreference::Cpu).await.unwrap();
+    assert_eq!(open().status().device_preference, DevicePreference::Cpu);
+    host.set_device(DevicePreference::Auto).await.unwrap();
+    assert_eq!(open().status().device_preference, DevicePreference::Auto);
+    assert!(host.status().pid.is_none());
+    assert!(!host.status().gpu_worker_available);
 }

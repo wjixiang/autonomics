@@ -1,6 +1,7 @@
 // Private stdin/stdout protocol. All supported targets are little endian.
 // Frames start with the payload length in 32-bit words.
 #include "llama.h"
+#include "ggml-backend.h"
 #ifdef __linux__
 #include "ggml-cpu.h"
 #include <sched.h>
@@ -65,7 +66,18 @@ int main(int argc, char **argv) {
     if (threads < 1 || threads > 8) return 2;
     llama_backend_init();
     auto mp = llama_model_default_params();
+#ifdef AUTONOMICS_EMBED_GPU
+    auto *device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+    if (!device) device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
+    if (!device) return 20;
+    ggml_backend_dev_t devices[] = { device, nullptr };
+    mp.devices = devices;
+    mp.n_gpu_layers = -1;
+    constexpr uint32_t protocol = 2;
+#else
     mp.n_gpu_layers = 0;
+    constexpr uint32_t protocol = 1;
+#endif
     auto *model = llama_model_load_from_file(argv[1], mp);
     if (!model || llama_model_n_embd_out(model) != 1024) return 3;
     auto *vocab = llama_model_get_vocab(model);
@@ -91,7 +103,7 @@ int main(int argc, char **argv) {
     llama_attach_threadpool(ctx, pool, pool);
 #endif
     auto batch = llama_batch_ext_init(ctx);
-    if (!batch || !send_frame({1, 13729, 1024, 512, 4, 1024, 151643})) return 6;
+    if (!batch || !send_frame({protocol, 13729, 1024, 512, 4, 1024, 151643})) return 6;
     uint32_t size;
     while (fread(&size, 4, 1, stdin)) {
         if (size < 5 || size > 1034) return 7;

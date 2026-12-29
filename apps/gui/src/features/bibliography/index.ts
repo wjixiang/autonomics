@@ -17,3 +17,4 @@ export { watchLibraryChanges } from "./library-changes";
 // Keep citeproc and CSL assets out of the workbench's initial bundle.
 export const loadWordCitations = () => import("./writing/linked-word");
 export type { Cluster, Packet, RecordItem } from "./writing/model";
+export { BibIndexSettings, type BibIndexStatus } from "./managed-semantic";

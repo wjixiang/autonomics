@@ -38,7 +38,7 @@ try {
         assert.equal(req.postDataJSON().plan_id, "preview");
         committed = true;
       }
-      return json(committed ? { revision: 2, enabled: true, authorized: true, phase: "ready", pending_entries: 0, indexed_chunks: 2 } : { revision: 0, phase: "unbound" });
+      return json(committed ? { total_entries: 1, revision: 2, enabled: true, authorized: true, phase: "ready", pending_entries: 0, indexed_chunks: 2 } : { total_entries: 0, revision: 0, phase: "unbound" });
     }
     if (path === "/wiki/search/v2") {
       const q = req.postDataJSON();
@@ -60,6 +60,8 @@ try {
   });
   const button = name => page.getByRole("button", { name });
   await button("Local index").click();
+  await page.evaluate(async () => (await import("/tests/managed-embedding-mount.tsx")).mountRequestedIndexSettings());
+  await page.locator('[data-index-library="wiki"]').getByRole("switch").click();
   await page.getByRole("checkbox", { name: "Notes" }).uncheck();
   await button("Preview").click();
   await button("Confirm and build").waitFor();

@@ -1024,6 +1024,7 @@ function mergeSessionDetail(
     ...(existingNewer
       ? {
           status: existing.status,
+          work_context: existing.work_context,
           live: existing.live,
           last_error: existing.last_error,
           updated_at: existing.updated_at,
@@ -1939,6 +1940,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
 function extractSummary(detail: SessionDetail): SessionSummary {
   return {
     research_task: detail.research_task,
+    work_context: detail.work_context,
     id: detail.id,
     harness_id: detail.harness_id,
     harness_name: detail.harness_name,

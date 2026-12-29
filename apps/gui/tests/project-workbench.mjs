@@ -327,12 +327,41 @@ try {
   }));
   waiting = { ...rootTask, id: "waiting", title: "Read abstract", version: 2, parent_id: branch.at(-1).id, status: "todo",
     progress: { total: 0, done: 0 }, current: { id: "attempt", attempt: 1, status: "awaiting_claim", harness_id: "fixture" } };
+  const composerTask = page.locator('[data-acp-session="one"]').getByTestId("composer-task");
+  const taskPicker = page.getByTestId("composer-task-picker");
+  const taskDraft = page.locator('[data-acp-session="one"] [data-composer-input]');
+  await taskDraft.click();
+  await taskDraft.pressSequentially("Keep my draft");
+  await composerTask.click();
+  await taskPicker.getByRole("searchbox").fill("abstract");
+  await taskPicker.getByRole("button", { name: "Read abstract", exact: true }).click();
+  await composerTask.getByText("Read abstract").waitFor();
+  assert.equal(sessions[0].work_context.task_id, "waiting");
+  assert.equal(sessions[0].work_context.run_id, undefined);
+  await composerTask.click();
+  await taskPicker.getByRole("button", { name: "Claim and run" }).waitFor();
+  await taskPicker.getByRole("button", { name: "Assess sources", exact: true }).click();
+  await composerTask.getByText("Assess sources").waitFor();
+  await composerTask.getByText("0/1").waitFor();
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
+  await taskPicker.waitFor({ state: "hidden" });
+  if (process.env.TASK_COMPOSER_SHOT) {
+    await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_COMPOSER_SHOT });
+  }
+  await composerTask.click();
+  await taskPicker.getByRole("button", { name: "Unbind task" }).click();
+  await page.getByRole("button", { name: "Bind task", exact: true }).waitFor();
+  await taskDraft.click();
+  await taskDraft.press("ControlOrMeta+a");
+  await taskDraft.press("Backspace");
+  assert.equal(sessions[0].work_context, null);
   const inspector = page.locator("[data-acp-settings-sidebar]");
   const toggleSettings = page.getByRole("button", { name: "Toggle session settings" });
   if (!await inspector.isVisible()) await toggleSettings.click();
   await inspector.locator('[data-acp-settings-tab="settings"]').click();
   const taskSelect = inspector.getByRole("combobox", { name: "Session task", exact: true });
   await taskSelect.selectOption("root");
+  await composerTask.getByText("Assess sources").waitFor();
   assert.match(await taskSelect.locator('option[value="waiting"]').textContent(), /9 · Read abstract/);
   const claimTask = inspector.getByLabel("Select a task to claim");
   await claimTask.selectOption("waiting");
@@ -341,6 +370,7 @@ try {
   await inspector.getByRole("button", { name: "Keep task context only" }).click();
   await inspector.getByRole("button", { name: "Keep task context only" }).waitFor({ state: "hidden" });
   assert.equal(await taskSelect.inputValue(), "waiting");
+  await composerTask.getByText("Read abstract").waitFor();
   await taskSelect.selectOption("");
   await page.waitForFunction(() => document.querySelector('[aria-label="Session task"] option:checked')?.value === "");
   assert.equal(sessions[0].work_context, null);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { openConfigEditor } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
 import { gatewayRequest } from "@/gateway";
 import { SearchDialog } from "./search-dialog";
@@ -10,7 +11,7 @@ type Slot = {
   id: string;
   selection: { profile: Pin; include_annotations: boolean; include_fulltext: boolean };
 };
-type Status = {
+export type BibIndexStatus = {
   revision: number;
   phase: string;
   enabled: boolean;
@@ -36,8 +37,8 @@ type Plan = {
   legacy_origin: string | null;
 };
 
-function Settings({ status, onClose, onChange }: {
-  status: Status;
+export function BibIndexSettings({ status, onClose, onChange }: {
+  status: BibIndexStatus;
   onClose: () => void;
   onChange: () => void;
 }) {
@@ -111,9 +112,8 @@ function Settings({ status, onClose, onChange }: {
         {status.phase === "failed" && action("retry")}
         {status.target ? action("cancel_build") : action("rebuild")}
         {(status.rollback || status.rollback_origin) && action("rollback")}
-        {action("disable")}
       </div>}
-      {status.revision > 0 && !status.enabled && !plan && <div className="flex gap-2">{action("resume")}{action("purge")}</div>}
+      {status.revision > 0 && !status.enabled && !plan && <div className="flex gap-2">{action("purge")}</div>}
       {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     </div>
   </SearchDialog>;
@@ -123,10 +123,8 @@ export function ManagedSemantic({ children, onReady, onInvalidate, onKeyword }: 
   children: ReactNode; onReady: () => void; onInvalidate: () => void; onKeyword: () => void;
 }) {
   const { t } = useTranslation("bibliography");
-  const [status, setStatus] = useState<Status>();
-  const [open, setOpen] = useState(false);
-  const [refresh, setRefresh] = useState(0);
-  const previous = useRef<Status | undefined>(undefined);
+  const [status, setStatus] = useState<BibIndexStatus>();
+  const previous = useRef<BibIndexStatus | undefined>(undefined);
   const callbacks = useRef({ onReady, onInvalidate });
   callbacks.current = { onReady, onInvalidate };
   useEffect(() => {
@@ -134,7 +132,7 @@ export function ManagedSemantic({ children, onReady, onInvalidate, onKeyword }: 
     let timer: number;
     async function poll() {
       try {
-        const next: Status = await gatewayRequest("GET", endpoint, undefined, { signal: controller.signal });
+        const next: BibIndexStatus = await gatewayRequest("GET", endpoint, undefined, { signal: controller.signal });
         if (controller.signal.aborted || typeof next?.revision !== "number") return;
         const old = previous.current;
         previous.current = next;
@@ -149,12 +147,12 @@ export function ManagedSemantic({ children, onReady, onInvalidate, onKeyword }: 
     }
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [refresh]);
+  }, []);
   if (!status) return children;
   return <>
     <section className="space-y-1 border-b p-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" variant="secondary" onClick={() => setOpen(true)}>{t("managed.title")}</Button>
+        <Button size="xs" variant="secondary" onClick={() => openConfigEditor("embedding")} title={t("system:indexStatus.open")}>{t("managed.title")}</Button>
         <span role="status">{t(`managed.${status.phase}`)}</span>
         {!!status.revision && <Button size="xs" variant="ghost" onClick={onKeyword}>{t("semantic.useKeywordSearch")}</Button>}
       </div>
@@ -163,7 +161,6 @@ export function ManagedSemantic({ children, onReady, onInvalidate, onKeyword }: 
       {status.progress?.target_articles && <progress className="w-full" value={status.progress.processed_articles} max={status.progress.target_articles} />}
       {status.last_error && <p role="alert" className="text-destructive">{status.last_error}</p>}
     </section>
-    {open && <Settings status={status} onClose={() => setOpen(false)} onChange={() => setRefresh(n => n + 1)} />}
     {!status.revision && children}
   </>;
 }

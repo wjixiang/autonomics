@@ -34,7 +34,10 @@ pub fn api_router(state: GatewayState) -> Router {
         // ── hydration ──
         .route("/state", get(hydration::get_state))
         .route("/events", get(events::get_events))
-        .route("/embedding/runtime", get(embedding::embedding_runtime))
+        .route(
+            "/embedding/runtime",
+            get(embedding::embedding_runtime).put(embedding::set_embedding_device),
+        )
         .route(
             "/embedding/runtime/unload",
             post(embedding::unload_embedding),

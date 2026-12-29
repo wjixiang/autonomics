@@ -15,6 +15,7 @@ import {
 import type { ChatItem, PromptFileMention, QueuedMessage } from "@/types";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
+import { ComposerTask } from "./composer-task";
 import { acpExternalApps } from "./acp-workspace-external";
 import { openAcpWorkspaceFileOnDesktop, type AcpFileOpenAction } from "@/gateway";
 import {
@@ -883,8 +884,15 @@ export function AcpSessionBody({
     ),
     [detail.id, permissions, questions, showComposer],
   );
+  const [bindingSession, setBindingSession] = useState<string>();
+  const binding = bindingSession === detail.id;
+  const taskControl = <ComposerTask key={detail.id} detail={detail} busy={!!rewindDisabledReason || archiving}
+    saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (
     <AgentComposer
+      headerControl={detail.work_context ? taskControl : undefined}
+      toolbarControl={!detail.work_context ? taskControl : undefined}
+      sendDisabled={binding}
       contextAttachments={basket?.resources.filter(item => !inFlightAttachments.current.has(item))}
       onRemoveContext={basket?.remove}
       onPasteContext={basket?.addMany}
@@ -994,7 +1002,7 @@ export function AcpSessionBody({
       }
       onDraftChange={setDraft}
       onSend={(textOverride, mentions) => void handleSend(textOverride, undefined, mentions)}
-      onSchedule={harnessStarting || stoppingSessionId === detail.id
+      onSchedule={binding || harnessStarting || stoppingSessionId === detail.id
         ? undefined : (scheduledAt, mentions) => void handleSend(undefined, scheduledAt, mentions)}
       onCancel={() =>
         void cancelAcpTurn(detail.id).catch((cause) => reportAcpSessionError(detail.id, cause))

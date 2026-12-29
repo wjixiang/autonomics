@@ -110,6 +110,8 @@ export type PermissionOption = {
 export type AgentComposerProps = {
   activeAgent: string;
   contextControl?: ReactNode;
+  headerControl?: ReactNode;
+  toolbarControl?: ReactNode;
   /** Context-window usage for the ring beside the model pill. Omit or pass
    *  null to hide it (no response yet, or no known window). */
   contextUsage?: ContextUsageSummary | null;
@@ -259,7 +261,7 @@ export function AgentComposer(props: AgentComposerProps) {
     <Shield className="size-3.5" />;
   const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
   const showToolbar = (isMobile && imagePaste) || showModelSettings || showPermission || showCompact || props.contextUsage ||
-    props.contextControl || props.slashCommands?.length || props.onSlashOpen;
+    props.toolbarControl || props.contextControl || props.slashCommands?.length || props.onSlashOpen;
   const effortItems: EffortOption[] = (props.effortOptions ?? EFFORT_OPTIONS).map((option) => {
     const labelKey = option.value === "default"
       ? "effort.default"
@@ -1178,6 +1180,7 @@ export function AgentComposer(props: AgentComposerProps) {
           editorRef.current?.focus();
         }}
       >
+        {props.headerControl}
         {pasting && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("image.reading")}</p>}
         <AttachmentPreviews chips={chips} preview={preview} setPreview={setPreview}
           remove={item => editorRef.current?.removeAttachment(item)} />
@@ -1278,6 +1281,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 contextControl={props.contextControl}
               />
             ) : props.contextControl}
+            {props.toolbarControl}
             {showPermission && <DropdownMenu>
               <DropdownMenuTrigger
                 type="button"

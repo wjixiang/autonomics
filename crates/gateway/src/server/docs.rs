@@ -51,6 +51,7 @@ use crate::proto::*;
 
 
         embedding::embedding_runtime,
+        embedding::set_embedding_device,
         embedding::unload_embedding,
         embedding::install_embedding,
         embedding::remove_embedding,

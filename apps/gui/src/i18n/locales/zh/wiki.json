@@ -8,7 +8,7 @@
     "indexed": "已索引",
     "reindex": "重新索引当前词条",
     "refresh": "刷新",
-    "setup": "请在 Wiki 侧栏的「本地索引」中配置或启用索引。",
+    "setup": "请在「设置 → 语义嵌入 → 本地索引管理」中启用 Wiki 索引。",
     "library": "全库状态",
     "done": "当前词条已重新索引。",
     "view": "查看分块（{{total}}） · 有效向量 {{valid}} / {{total}}",

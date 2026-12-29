@@ -40,6 +40,35 @@ async fn managed_runtime_is_lazy_and_requires_pinned_installation() {
     let client = host.client();
     let status = client.embedding_runtime().await.unwrap();
     assert!(!status.installed && status.pid.is_none() && status.job.is_none());
+    let url = format!("http://{}/api/v1/embedding/runtime", host.addr);
+    let http = reqwest::Client::new();
+    let change = || {
+        http.put(&url)
+            .json(&serde_json::json!({"device_preference":"cpu"}))
+    };
+    assert_eq!(change().send().await.unwrap().status(), 401);
+    let updated: serde_json::Value = change()
+        .bearer_auth(&host.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated["device_preference"], "cpu");
+    assert!(updated["active_device"].is_null());
+    assert_eq!(
+        http.put(&url)
+            .bearer_auth(&host.token)
+            .json(&serde_json::json!({"device_preference":"invalid"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        422
+    );
     let mut pin = client.embedding_catalog().await.unwrap().builtin_default;
     assert_eq!(
         client.probe_embedding(&pin).await.unwrap_err().status(),

@@ -7,7 +7,7 @@ mod native;
 mod worker;
 pub use catalog::*;
 pub use install::InstallJob;
-pub use native::{NativeRuntime, RuntimeStatus};
+pub use native::{DevicePreference, DeviceSettings, NativeRuntime, RuntimeStatus};
 use std::sync::Arc;
 
 use async_trait::async_trait;

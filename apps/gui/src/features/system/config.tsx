@@ -1,9 +1,11 @@
+import { EmbeddingIndexStatus } from "./embedding-index-status";
 import { ManagedEmbedding } from "./managed-embedding";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { gatewayRequest } from "@/gateway";
 import {
   BookOpen,
+  Box,
   Code2,
   Database,
   Globe,
@@ -32,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { areAgentSoundsEnabled, setAgentSoundsEnabled, soundEvents } from "@/lib/agent-sound";
 import { AgentSoundSettings } from "./agent-sound-settings";
 import { cn } from "@/lib/utils";
@@ -89,6 +92,8 @@ function normalizeSettingsTab(tab?: string): SettingsTabId {
     case "acp-skills":
     case "acp-usage":
       return tab;
+    case "bib":
+      return "embedding";
     case "wiki-preferences":
       return "wiki";
     case "external":
@@ -133,20 +138,18 @@ export function ConfigView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pendingFocusRef = useRef<string | null>(null);
 
-  const [embedding, setEmbedding] = useState<EmbeddingConfig>({
-    enabled: true,
-    base_url: "http://127.0.0.1:11434",
-    model: "qwen3-embedding:0.6b",
-    batch_size: 32,
-    timeout_secs: 30,
-  });
+  const [embeddingPanel, setEmbeddingPanel] = useState<"builtin" | "external">("builtin");
+  const [embedding, setEmbedding] = useState<EmbeddingConfig | null>(null);
   const [embeddingSaving, setEmbeddingSaving] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (requestedTab) {
-      setActiveTab(normalizeSettingsTab(requestedTab));
+      const tab = normalizeSettingsTab(requestedTab);
+      setActiveTab(tab);
+      // Wiki and bibliography shortcuts target the built-in index controls.
+      if (tab === "embedding") setEmbeddingPanel("builtin");
       setSearchQuery("");
     }
   }, [requestedTab, requestedTabNonce]);
@@ -165,8 +168,10 @@ export function ConfigView({
   }, []);
 
   useEffect(() => {
-    if (activeTab === "embedding") void loadEmbedding();
-  }, [activeTab, loadEmbedding]);
+    if (activeTab === "embedding" && embeddingPanel === "external" && !embedding && !loading && !error) {
+      void loadEmbedding();
+    }
+  }, [activeTab, embeddingPanel, embedding, loading, error, loadEmbedding]);
 
   // Scroll to a targeted setting after jumping from search, or reset to top on tab switch.
   useEffect(() => {
@@ -191,10 +196,10 @@ export function ConfigView({
     viewportRef.current?.scrollTo({ top: 0 });
   }, [activeTab, searchQuery]);
 
-  const saveEmbedding = async () => {
+  const saveEmbedding = async (config: EmbeddingConfig) => {
     setEmbeddingSaving(true);
     try {
-      const response = await gatewayRequest("PUT", "/embedding-config", { config: embedding });
+      const response = await gatewayRequest("PUT", "/embedding-config", { config });
       setEmbedding(response);
       toast.success(t("config.embeddingSaved"));
     } catch (cause) {
@@ -417,13 +422,33 @@ export function ConfigView({
         targetId: "monaco-editor",
       },
       {
+        id: "embedding.index",
+        tab: "embedding",
+        tabLabel: t("config.tabs.embedding"),
+        sectionLabel: t("indexStatus.title"),
+        title: t("indexStatus.title"),
+        description: t("indexStatus.description"),
+        keywords: "wiki bibliography semantic index status progress embedding chunks enable disable 知识库 文献库 语言嵌入 索引情况 建库进度 分块 启用 Wiki 索引 启用文献库索引 停用",
+        targetId: "embedding-index",
+      },
+      {
+        id: "embedding.device",
+        tab: "embedding",
+        tabLabel: t("config.tabs.embedding"),
+        sectionLabel: t("indexStatus.title"),
+        title: t("indexStatus.device"),
+        description: t("indexStatus.deviceHint"),
+        keywords: "GPU CPU Vulkan Metal Harrier built-in model inference acceleration 内置模型 硬件加速 推理设备 显卡",
+        targetId: "embedding-device",
+      },
+      {
         id: "embedding.service",
         tab: "embedding",
         tabLabel: t("config.tabs.embedding"),
         sectionLabel: t("config.embeddingModel"),
         title: t("config.embeddingModel"),
         description: t("config.embeddingHint"),
-        keywords: "embedding semantic search vector ollama base url batch timeout 嵌入 语义搜索 向量",
+        keywords: "embedding semantic search vector external service ollama openai base url batch timeout 外部服务 嵌入 语义搜索 向量",
         targetId: "embedding-enabled",
       },
       {
@@ -696,6 +721,9 @@ export function ConfigView({
 
   const handleSelectSearchEntry = useCallback((entry: SettingsSearchEntry) => {
     pendingFocusRef.current = entry.targetId ?? null;
+    if (entry.tab === "embedding") {
+      setEmbeddingPanel(entry.id === "embedding.service" ? "external" : "builtin");
+    }
     setActiveTab(normalizeSettingsTab(entry.tab));
     setSearchQuery("");
   }, []);
@@ -723,27 +751,6 @@ export function ConfigView({
       viewportRef={viewportRef}
       wide={isWideTab}
     >
-      {loading && activeTab === "embedding" && !searching && (
-        <SettingsCard>
-          <div className="px-5 py-4 text-sm text-muted-foreground" role="status">
-            {t("config.loading")}
-          </div>
-        </SettingsCard>
-      )}
-
-      {error && activeTab === "embedding" && !searching && (
-        <SettingsCard>
-          <SettingsRow
-            title={t("config.loadFailed", { error })}
-            className="text-destructive"
-          >
-            <Button size="sm" variant="outline" onClick={() => void loadEmbedding()}>
-              {t("config.tryAgain")}
-            </Button>
-          </SettingsRow>
-        </SettingsCard>
-      )}
-
       {searching && (
         <SettingsSearchResults
           query={searchQuery}
@@ -1108,102 +1115,137 @@ export function ConfigView({
         </>
       )}
 
-      {!loading && !error && !searching && activeTab === "embedding" && (
-        <form
-          className="space-y-6"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveEmbedding();
+      {!searching && activeTab === "embedding" && (
+        <Tabs
+          className="gap-5"
+          value={embeddingPanel}
+          onValueChange={value => {
+            if (value === "builtin" || value === "external") setEmbeddingPanel(value);
           }}
         >
-          <ManagedEmbedding />
-          <SettingsCard>
-            <SettingsRow
-              id="embedding-enabled"
-              highlighted={highlightedId === "embedding-enabled"}
-              inlineOnMobile
-              title={t("config.embeddingModel")}
-              badge={
-                <Badge variant={embedding.enabled ? "secondary" : "outline"}>
-                  {embedding.enabled ? t("config.enabled") : t("config.disabled")}
-                </Badge>
-              }
-              description={t("config.embeddingHint")}
-            >
-              <Switch
-                aria-label={t("config.enabledLabel")}
-                checked={embedding.enabled}
-                onCheckedChange={(checked) =>
-                  setEmbedding({ ...embedding, enabled: Boolean(checked) })
-                }
-              />
-            </SettingsRow>
-          </SettingsCard>
+          <TabsList aria-label={t("config.tabs.embedding")} className="w-full sm:w-fit">
+            <TabsTrigger value="builtin" className="px-4">
+              <Box /> {t("config.embeddingBuiltin")}
+            </TabsTrigger>
+            <TabsTrigger value="external" className="px-4">
+              <Globe /> {t("config.embeddingExternal")}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="builtin" className="space-y-6">
+            <EmbeddingIndexStatus highlighted={highlightedId === "embedding-index"} />
+            <ManagedEmbedding />
+          </TabsContent>
+          <TabsContent value="external">
+            {error ? (
+              <SettingsCard>
+                <SettingsRow title={t("config.loadFailed", { error })} className="text-destructive">
+                  <Button size="sm" variant="outline" onClick={() => void loadEmbedding()}>
+                    {t("config.tryAgain")}
+                  </Button>
+                </SettingsRow>
+              </SettingsCard>
+            ) : loading || !embedding ? (
+              <div className="px-5 py-4 text-sm text-muted-foreground" role="status">
+                {t("config.loading")}
+              </div>
+            ) : (
+              <form
+                className="space-y-6"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void saveEmbedding(embedding);
+                }}
+              >
+                <SettingsCard>
+                  <SettingsRow
+                    id="embedding-enabled"
+                    highlighted={highlightedId === "embedding-enabled"}
+                    inlineOnMobile
+                    title={t("config.embeddingModel")}
+                    badge={
+                      <Badge variant={embedding.enabled ? "secondary" : "outline"}>
+                        {embedding.enabled ? t("config.enabled") : t("config.disabled")}
+                      </Badge>
+                    }
+                    description={t("config.embeddingHint")}
+                  >
+                    <Switch
+                      aria-label={t("config.enabledLabel")}
+                      checked={embedding.enabled}
+                      onCheckedChange={(checked) =>
+                        setEmbedding({ ...embedding, enabled: Boolean(checked) })
+                      }
+                    />
+                  </SettingsRow>
+                </SettingsCard>
 
-          <SettingsSection heading={t("config.embeddingServiceSection")}>
-            <SettingsCard>
-              <SettingsRow
-                title={t("config.baseUrl")}
-                description={t("config.embeddingBaseUrlHint")}
-              >
-                <Input
-                  aria-label={t("config.baseUrl")}
-                  className="w-full sm:w-72"
-                  value={embedding.base_url}
-                  onChange={(event) => setEmbedding({ ...embedding, base_url: event.target.value })}
-                />
-              </SettingsRow>
-              <SettingsRow title={t("config.model")} description={t("config.embeddingModelNameHint")}>
-                <Input
-                  aria-label={t("config.model")}
-                  className="w-full sm:w-72"
-                  value={embedding.model}
-                  onChange={(event) => setEmbedding({ ...embedding, model: event.target.value })}
-                />
-              </SettingsRow>
-              <SettingsRow title={t("config.batchSize")} description={t("config.batchSizeHint")}>
-                <Input
-                  aria-label={t("config.batchSize")}
-                  className="w-28"
-                  type="number"
-                  min={1}
-                  value={embedding.batch_size}
-                  onChange={(event) =>
-                    setEmbedding({ ...embedding, batch_size: Number(event.target.value) })
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                title={t("config.timeoutSeconds")}
-                description={t("config.timeoutSecondsHint")}
-              >
-                <Input
-                  aria-label={t("config.timeoutSeconds")}
-                  className="w-28"
-                  type="number"
-                  min={1}
-                  value={embedding.timeout_secs}
-                  onChange={(event) =>
-                    setEmbedding({ ...embedding, timeout_secs: Number(event.target.value) })
-                  }
-                />
-              </SettingsRow>
-              <SettingsCardFooter>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void loadEmbedding()}
-                >
-                  {t("config.reload")}
-                </Button>
-                <Button type="submit" size="sm" disabled={embeddingSaving}>
-                  {embeddingSaving ? t("config.saving") : t("config.save")}
-                </Button>
-              </SettingsCardFooter>
-            </SettingsCard>
-          </SettingsSection>
-        </form>
+                <SettingsSection heading={t("config.embeddingServiceSection")}>
+                  <SettingsCard>
+                    <SettingsRow
+                      title={t("config.baseUrl")}
+                      description={t("config.embeddingBaseUrlHint")}
+                    >
+                      <Input
+                        aria-label={t("config.baseUrl")}
+                        className="w-full sm:w-72"
+                        value={embedding.base_url}
+                        onChange={(event) => setEmbedding({ ...embedding, base_url: event.target.value })}
+                      />
+                    </SettingsRow>
+                    <SettingsRow title={t("config.model")} description={t("config.embeddingModelNameHint")}>
+                      <Input
+                        aria-label={t("config.model")}
+                        className="w-full sm:w-72"
+                        value={embedding.model}
+                        onChange={(event) => setEmbedding({ ...embedding, model: event.target.value })}
+                      />
+                    </SettingsRow>
+                    <SettingsRow title={t("config.batchSize")} description={t("config.batchSizeHint")}>
+                      <Input
+                        aria-label={t("config.batchSize")}
+                        className="w-28"
+                        type="number"
+                        min={1}
+                        value={embedding.batch_size}
+                        onChange={(event) =>
+                          setEmbedding({ ...embedding, batch_size: Number(event.target.value) })
+                        }
+                      />
+                    </SettingsRow>
+                    <SettingsRow
+                      title={t("config.timeoutSeconds")}
+                      description={t("config.timeoutSecondsHint")}
+                    >
+                      <Input
+                        aria-label={t("config.timeoutSeconds")}
+                        className="w-28"
+                        type="number"
+                        min={1}
+                        value={embedding.timeout_secs}
+                        onChange={(event) =>
+                          setEmbedding({ ...embedding, timeout_secs: Number(event.target.value) })
+                        }
+                      />
+                    </SettingsRow>
+                    <SettingsCardFooter>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void loadEmbedding()}
+                      >
+                        {t("config.reload")}
+                      </Button>
+                      <Button type="submit" size="sm" disabled={embeddingSaving}>
+                        {embeddingSaving ? t("config.saving") : t("config.save")}
+                      </Button>
+                    </SettingsCardFooter>
+                  </SettingsCard>
+                </SettingsSection>
+              </form>
+            )}
+          </TabsContent>
+        </Tabs>
       )}
 
       {!searching && activeTab === "acp" && (

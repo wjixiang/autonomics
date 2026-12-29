@@ -56,7 +56,7 @@ try {
   });
   await page.getByRole("button", { name: "属性、关联与历史" }).click();
   await page.getByText("嵌入索引", { exact: true }).click();
-  await page.getByText(/请在 Wiki/).waitFor();
+  await page.getByText(/请在「设置 → 语义嵌入/).waitFor();
   phase = "ready";
   await page.getByText("刷新").click();
   await page.getByText(/查看分块/).click();

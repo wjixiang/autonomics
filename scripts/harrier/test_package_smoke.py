@@ -32,6 +32,12 @@ class PackageTest(unittest.TestCase):
     def test_zip(self):
         self.assertTrue(unpack(self.archive(), self.root).exists())
 
+    def test_gpu_companion(self):
+        name = "autonomics-embed-worker-gpu" + self.suffix
+        self.files.append(name)
+        unpack(self.archive(), self.root)
+        self.assertTrue(os.access(self.root / name, os.X_OK))
+
     def test_missing_license(self):
         self.files.pop()
         with self.assertRaisesRegex(RuntimeError, "missing_license"):

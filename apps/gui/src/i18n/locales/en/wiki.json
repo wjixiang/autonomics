@@ -8,7 +8,7 @@
     "indexed": "Indexed",
     "reindex": "Reindex this entry",
     "refresh": "Refresh",
-    "setup": "Configure or enable the local index in the Wiki sidebar.",
+    "setup": "Enable the Wiki index under Settings → Embedding → Local index management.",
     "library": "Library status",
     "done": "Entry reindexed.",
     "view": "View chunks ({{total}}) · Valid vectors {{valid}} / {{total}}",

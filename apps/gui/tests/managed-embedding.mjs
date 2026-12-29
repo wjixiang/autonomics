@@ -14,17 +14,25 @@ try {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const pin = { id: "local", version: "v1" };
-  const state = { installed: false, install_allowed: false, worker_available: true };
+  const state = { device_preference: "auto", gpu_worker_available: true, installed: false, install_allowed: false, worker_available: true };
   const writes = [];
   await page.route(origin + "/", r => r.fulfill({ contentType: "text/html", body: '<html lang="en"><body></body></html>' }));
   await page.route("**/api/v1/embedding/**", async r => {
     const req = r.request();
     const path = new URL(req.url()).pathname.split("/embedding/")[1];
-    if (req.method() === "POST") {
+    if (req.method() === "PUT") {
+      assert.equal(path, "runtime");
+      writes.push([path, req.postDataJSON()]);
+      state.device_preference = req.postDataJSON().device_preference;
+      state.pid = null;
+      state.active_device = null;
+      state.gpu_fallback = null;
+    } else if (req.method() === "POST") {
       writes.push([path, req.postDataJSON()]);
       if (path === "installations") {
         state.job = { job_id: "job", phase: "downloading", bytes: 1, total: 2, error: null };
       } else if (path === "profiles/local/probe") {
+        state.active_device = "gpu";
         state.pid = 42;
         state.batches = 1;
         return r.fulfill({ json: { elapsed_ms: 123 } });
@@ -68,12 +76,26 @@ try {
   await button("Run self-test").click();
   await button("Unload").waitFor();
   await page.getByText(/PID 42/).waitFor();
+  await page.getByText("Using GPU").waitFor();
+  const device = page.getByRole("combobox", { name: "Harrier inference device" });
+  await device.click();
+  await page.getByRole("option", { name: "CPU only" }).click();
+  await device.getByText("CPU only").waitFor();
+  assert.equal(state.pid, null);
+  await device.click();
+  await page.getByRole("option", { name: "Auto (prefer GPU)" }).click();
+  await device.getByText("Auto (prefer GPU)").waitFor();
+  Object.assign(state, { pid: 43, active_device: "cpu", gpu_fallback: "worker_exited" });
+  await button("Refresh").click();
+  await page.getByText(/Using CPU instead/).waitFor();
   await button("Clear model").click();
   await button("Confirm clear").click();
   await button("Install model").waitFor();
   assert.deepEqual(writes, [
     ["installations", pin],
     ["profiles/local/probe", pin],
+    ["runtime", { device_preference: "cpu" }],
+    ["runtime", { device_preference: "auto" }],
     ["runtime/unload", pin],
     ["DELETE:installations/local", pin],
   ]);

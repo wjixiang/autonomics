@@ -120,6 +120,8 @@ try {
   await page.getByRole('combobox', { name: 'Search mode' }).click();
   await page.getByRole('option', { name: /Topic/ }).click();
   await page.getByRole('button', { name: 'Local Harrier search' }).click();
+  await page.evaluate(async () => (await import("/tests/managed-embedding-mount.tsx")).mountRequestedIndexSettings());
+  await page.locator('[data-index-library="bib"]').getByRole("switch").click();
   await page.getByRole('checkbox', { name: 'Include annotations' }).check();
   await page.getByRole('button', { name: 'Preview indexing' }).click();
   await page.getByText(/Confirmation stops requests to http/).waitFor();

@@ -1,6 +1,6 @@
 # Harrier 本地运行时
 
-Gateway 持有一个按需启动的 CPU worker。安装模型不会启用任何库的语义索引。旧 Ollama 设置继续独立工作。
+Gateway 按需启动一个推理进程，默认优先使用 GPU。安装模型不会启用任何库的语义索引。旧 Ollama 设置继续独立工作。
 
 ## 构建
 
@@ -15,7 +15,22 @@ cargo build --locked -p autonomics
 cp target/pr3/dist/bin/autonomics-embed-worker* target/debug/
 ```
 
-网关只运行自身可执行文件同目录下的 `autonomics-embed-worker`（Windows 带 `.exe`）。模型目录不能提供代码。x86_64 需要 AVX2、F16C、FMA、BMI2 和 SSE4.2。安装包包含 worker 和许可文件，模型单独提供。
+GPU 组件独立构建，缺少显卡驱动或 Vulkan 加载器时，CPU 组件仍可启动。Linux 和 Windows 构建需要 Vulkan 开发文件，macOS 使用 Metal。Vulkan 构建还会下载固定版本的 Shaderc 及其依赖，可通过 `GGML_VULKAN_SHADERC_SOURCE_DIR` 指定本地完整源码。
+
+```sh
+cmake -S crates/embedding-runtime/native -B target/embed-gpu -DCMAKE_BUILD_TYPE=Release -DAUTONOMICS_EMBED_GPU=ON
+cmake --build target/embed-gpu --config Release --target autonomics-embed-worker-gpu --parallel 4
+cmake --install target/embed-gpu --prefix target/pr3/dist --component worker --config Release
+cp target/pr3/dist/bin/autonomics-embed-worker-gpu* target/debug/
+```
+
+网关只运行自身可执行文件同目录下的 `autonomics-embed-worker` 和 `autonomics-embed-worker-gpu`（Windows 带 `.exe`）。模型目录不能提供代码。x86_64 需要 AVX2、F16C、FMA、BMI2 和 SSE4.2。安装包包含 worker 和许可文件，模型单独提供。
+
+## 设备选择和索引管理
+
+在「设置 → 语义嵌入」中分别管理 Wiki 和文献库的索引。在 Harrier 卡片选择「自动（优先 GPU）」或「仅使用 CPU」。切换设备会等待当前批次完成并释放旧进程，下一批请求按新设置加载。设备偏好存入网关状态目录的 `embeddings/device.json`，不改变模型版本、库授权或索引。安装自检使用 CPU。点击「运行自检」可以检查当前设备。
+
+`PUT /api/v1/embedding/runtime` 接收 `{"device_preference":"auto"}` 或 `{"device_preference":"cpu"}`。同一路径的 GET 返回设备偏好、GPU 组件是否存在（`gpu_worker_available`）、当前设备（`active_device`，空闲卸载后为空）和最近的回退原因（`gpu_fallback`）。自动模式下，GPU 组件加载失败或推理出错会改用 CPU 重试一次，后续批次复用 CPU 进程。卸载后再次加载时会重新尝试 GPU。
 
 ## 安装和操作
 
@@ -39,14 +54,14 @@ autonomics embedding uninstall
 
 父进程使用 tokenizers 0.22.2 和固定 tokenizer.json，最长 512 token，包含末尾 151643，超长直接报错。领域入口负责渲染指令。子进程环境不继承应用凭据。小端二进制帧以 u32 字数开头，握手包含协议号、构建号、维度、单条长度、序列数、总长度与 EOT。请求和响应核对请求号、数量和批内序号。超时由父进程控制。子进程清空 KV 并分别指定各序列的位置，最后有效 token 的输出经 L2 归一化后返回。
 
-查询队列 16，建库队列 8，连续 8 个查询后优先调度一个待处理建库批次。每个请求批次最多 4 条，按 1024 token 总量再分批。加载上限 120 秒，查询 15 秒，建库 60 秒。取消等待会跳过尚未执行的请求，在途响应由调度器读完后丢弃。连续三次运行故障后暂停 30 秒。默认空闲 300 秒卸载。状态只返回进程号、计数、错误类别和安装进度，不返回输入或向量。
+查询队列 16，建库队列 8，连续 8 个查询后优先调度一个待处理建库批次。每个请求批次最多 4 条，按 1024 token 总量再分批。CPU 加载上限 120 秒，GPU 加载上限 45 秒，查询 15 秒，建库 60 秒。取消等待会跳过尚未执行的请求，在途响应由调度器读完后丢弃。连续三次运行故障后暂停 30 秒。默认空闲 300 秒卸载。状态返回设备信息、进程号、计数、错误类别和安装进度，不返回输入或向量。
 
 ## 离线集成测试
 
 将上述两份输入放入 `target/pr3/package/`，将构建的 worker 放在 `target/pr3/worker/`。测试使用独立临时状态目录，不操作用户安装。
 
 ```sh
-HARRIER_TEST_DIR="$PWD/target/pr3" cargo test --locked -p embedding-runtime -- --include-ignored --nocapture
+HARRIER_TEST_DIR="$PWD/target/pr3" cargo test --locked -p embedding-runtime -- --include-ignored --skip huggingface_download_lifecycle --nocapture
 cargo test --locked -p gateway --test embedding_profiles
 ```
 

@@ -124,7 +124,12 @@ try {
         $replaceWorker = !(Test-Path -LiteralPath $installedWorker -PathType Leaf) -or
             (Get-FileHash -LiteralPath $worker).Hash -ne (Get-FileHash -LiteralPath $installedWorker).Hash
     }
-    if (!$replaceWorker -and $alreadyInstalled -and (Get-FileHash -LiteralPath $binary).Hash -eq (Get-FileHash -LiteralPath $candidate).Hash) {
+    $gpuWorker = Join-Path $staging 'autonomics-embed-worker-gpu.exe'
+    $installedGpu = Join-Path $installDir 'autonomics-embed-worker-gpu.exe'
+    $replaceGpu = (Test-Path -LiteralPath $gpuWorker -PathType Leaf) -and (
+        !(Test-Path -LiteralPath $installedGpu -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $gpuWorker).Hash -ne (Get-FileHash -LiteralPath $installedGpu).Hash)
+    if (!$replaceGpu -and !$replaceWorker -and $alreadyInstalled -and (Get-FileHash -LiteralPath $binary).Hash -eq (Get-FileHash -LiteralPath $candidate).Hash) {
         Write-Output "Already installed autonomics $version at $binary"
     } else {
         $restart = $false
@@ -138,6 +143,9 @@ try {
             }
         }
         try {
+            if ($replaceGpu) {
+                [IO.File]::Copy($gpuWorker, $installedGpu, $true)
+            }
             if ($replaceWorker) {
                 [IO.File]::Copy($worker, $installedWorker, $true)
             }

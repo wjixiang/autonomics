@@ -245,7 +245,7 @@ impl NativeRuntime {
     async fn smoke(&self, job: &Job, dir: &Path) -> Result<()> {
         job.phase("testing")?;
         timeout(LOAD, async {
-            let mut worker = Worker::open(&self.paths.exe, dir, 8).await?;
+            let mut worker = Worker::open(&self.paths.exe, dir, 8, false).await?;
             let result = worker.smoke().await;
             worker.close().await;
             result

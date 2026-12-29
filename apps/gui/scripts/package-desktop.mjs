@@ -103,6 +103,14 @@ try {
     await cp(worker, stagedWorker);
     if (process.platform !== "win32") await chmod(stagedWorker, 0o755);
     extraResource.push(stagedWorker);
+    const gpuName = workerName.replace("embed-worker", "embed-worker-gpu");
+    const gpu = path.join(path.dirname(backend), gpuName);
+    if (existsSync(gpu)) {
+      const stagedGpu = path.join(resourceStaging, gpuName);
+      await cp(gpu, stagedGpu);
+      if (process.platform !== "win32") await chmod(stagedGpu, 0o755);
+      extraResource.push(stagedGpu);
+    }
     const licenses = path.join(path.dirname(backend), "embedding-licenses");
     if (existsSync(licenses)) extraResource.push(licenses);
   }

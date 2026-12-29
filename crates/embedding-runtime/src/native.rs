@@ -1,4 +1,4 @@
-//! Lazy, CPU-only managed Harrier runtime. Only trusted host code selects paths.
+//! Lazy, GPU-preferred managed Harrier runtime. Only trusted host code selects paths.
 use crate::{
     EmbeddingPreset, EmbeddingProfile, ManagedDriver, ProfileSettings, catalog::harrier,
     install::Job, worker::Worker,
@@ -28,8 +28,29 @@ pub(super) const TOKENIZER: &str = "tokenizer.json";
 pub(super) const TOKEN_BYTES: u64 = 11_423_705;
 pub(super) const LOAD: Duration = Duration::from_secs(120);
 
+/// Host execution policy, independent of model identity and library grants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DevicePreference {
+    #[default]
+    Auto,
+    Cpu,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceSettings {
+    pub device_preference: DevicePreference,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
 pub struct RuntimeStatus {
+    #[serde(default)]
+    pub device_preference: DevicePreference,
+    #[serde(default)]
+    pub gpu_worker_available: bool,
+    pub active_device: Option<String>,
+    pub gpu_fallback: Option<String>,
     pub installed: bool,
     pub install_allowed: bool,
     pub platform: String,
@@ -50,6 +71,27 @@ pub(super) struct Paths {
 }
 
 impl Paths {
+    fn gpu_exe(&self) -> PathBuf {
+        self.exe.with_file_name(format!(
+            "autonomics-embed-worker-gpu{}",
+            std::env::consts::EXE_SUFFIX
+        ))
+    }
+    fn save_device(&self, preference: DevicePreference) -> Result<()> {
+        let tmp = self
+            .root
+            .join(format!("device-{}.tmp", uuid::Uuid::new_v4()));
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(&self.root)?;
+            std::fs::write(&tmp, serde_json::to_vec(&preference)?)?;
+            std::fs::rename(&tmp, self.root.join("device.json"))
+        };
+        write().map_err(|_| {
+            let _ = std::fs::remove_file(tmp);
+            "storage_unavailable"
+        })
+    }
+
     pub fn artifact(&self) -> PathBuf {
         self.root.join("artifacts").join(&self.model.weights_sha256)
     }
@@ -196,6 +238,10 @@ impl NativeRuntime {
         runtime
     }
     pub fn new(root: PathBuf, exe: PathBuf, mirror: Option<String>) -> Self {
+        let device_preference = std::fs::read(root.join("device.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         Self {
             rollout_open: true,
             paths: Arc::new(Paths {
@@ -206,7 +252,10 @@ impl NativeRuntime {
             }),
             libraries: vec![],
             job: Mutex::default(),
-            stats: Arc::default(),
+            stats: Arc::new(Mutex::new(RuntimeStatus {
+                device_preference,
+                ..Default::default()
+            })),
             queues: OnceLock::new(),
             tokenizer: Default::default(),
         }
@@ -221,6 +270,7 @@ impl NativeRuntime {
         let mut status = self.stats.lock().unwrap().clone();
         status.installed = self.paths.installed();
         status.worker_available = self.paths.available();
+        status.gpu_worker_available = status.worker_available && self.paths.gpu_exe().is_file();
         status.install_allowed = status.worker_available && self.rollout_open;
         status.platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
         status.download_configured = self.paths.mirror.is_some();
@@ -235,6 +285,18 @@ impl NativeRuntime {
             Queues { query, index }
         })
     }
+    pub async fn set_device(&self, preference: DevicePreference) -> Result<()> {
+        let (done, rx) = oneshot::channel();
+        self.queues()
+            .query
+            .try_send(Message::Device(preference, done))
+            .map_err(|_| "queue_busy")?;
+        timeout(LOAD, rx)
+            .await
+            .map_err(|_| "worker_timeout")?
+            .map_err(|_| "worker_closed")?
+    }
+
     pub async fn unload(&self) -> Result<()> {
         if let Some(queues) = self.queues.get() {
             let (done, rx) = oneshot::channel();
@@ -330,6 +392,7 @@ struct Queues {
     index: mpsc::Sender<Message>,
 }
 enum Message {
+    Device(DevicePreference, oneshot::Sender<Result<()>>),
     Stop(oneshot::Sender<()>),
     Batch {
         settings: ProfileSettings,
@@ -402,14 +465,19 @@ struct Session {
     _lease: File,
 }
 impl Session {
-    async fn open(paths: &Paths, threads: u32) -> Result<Self> {
+    async fn open(paths: &Paths, threads: u32, gpu: bool) -> Result<Self> {
         let lease = paths.lease()?;
         if !paths.installed() {
             return Err("model_missing");
         }
         let dir = paths.artifact();
         crate::install::verify(&dir, &paths.model).await?;
-        let worker = Worker::open(&paths.exe, &dir, threads).await?;
+        let exe = if gpu {
+            paths.gpu_exe()
+        } else {
+            paths.exe.clone()
+        };
+        let worker = Worker::open(&exe, &dir, threads, gpu).await?;
         Ok(Self {
             worker,
             _lease: lease,
@@ -440,7 +508,9 @@ async fn close(session: &mut Option<Session>, stats: &Mutex<RuntimeStatus>) {
     if let Some(s) = session.take() {
         s.worker.close().await;
     }
-    stats.lock().unwrap().pid = None;
+    let mut st = stats.lock().unwrap();
+    st.pid = None;
+    st.active_device = None;
 }
 
 async fn serve(
@@ -476,6 +546,20 @@ async fn serve(
             Ok(Some(m)) => m,
         };
         let (settings, texts, purpose, reply) = match msg {
+            Message::Device(preference, done) => {
+                // Serialize changes with batches so in-flight requests can finish.
+                let saved = paths.save_device(preference);
+                if saved.is_ok() {
+                    close(&mut session, &stats).await;
+                    let mut st = stats.lock().unwrap();
+                    st.device_preference = preference;
+                    st.gpu_fallback = None;
+                    failures = 0;
+                    retry = Instant::now();
+                }
+                let _ = done.send(saved);
+                continue;
+            }
             Message::Stop(done) => {
                 close(&mut session, &stats).await;
                 let _ = done.send(());
@@ -501,32 +585,59 @@ async fn serve(
             burst.saturating_add(1)
         };
         idle = Duration::from_secs(settings.idle_timeout_secs.into());
-        let result = async {
-            if session
-                .as_ref()
-                .is_some_and(|s| s.worker.threads != settings.cpu_threads)
-            {
-                close(&mut session, &stats).await;
-            }
-            if session.is_none() {
-                let s = timeout(LOAD, Session::open(&paths, settings.cpu_threads))
-                    .await
-                    .map_err(|_| "load_timeout")??;
-                stats.lock().unwrap().pid = s.worker.pid();
-                session = Some(s);
-            }
-            if reply.is_closed() {
-                return Err("cancelled");
-            }
-            let budget = if purpose == Purpose::Query { 15 } else { 60 };
-            timeout(
-                Duration::from_secs(budget),
-                session.as_mut().unwrap().infer(&texts),
-            )
-            .await
-            .map_err(|_| "inference_timeout")?
+        if session
+            .as_ref()
+            .is_some_and(|s| s.worker.threads != settings.cpu_threads)
+        {
+            close(&mut session, &stats).await;
         }
-        .await;
+        let mut gpu = session.as_ref().map_or_else(
+            || {
+                stats.lock().unwrap().device_preference == DevicePreference::Auto
+                    && paths.gpu_exe().is_file()
+            },
+            |s| s.worker.gpu,
+        );
+        let result = loop {
+            let attempt = async {
+                if session.is_none() {
+                    let deadline = if gpu { Duration::from_secs(45) } else { LOAD };
+                    let s = timeout(deadline, Session::open(&paths, settings.cpu_threads, gpu))
+                        .await
+                        .map_err(|_| "load_timeout")??;
+                    let mut st = stats.lock().unwrap();
+                    st.pid = s.worker.pid();
+                    st.active_device = Some(if gpu { "gpu" } else { "cpu" }.into());
+                    if gpu {
+                        st.gpu_fallback = None;
+                    }
+                    session = Some(s);
+                }
+                if reply.is_closed() {
+                    return Err("cancelled");
+                }
+                let budget = if purpose == Purpose::Query { 15 } else { 60 };
+                timeout(
+                    Duration::from_secs(budget),
+                    session.as_mut().unwrap().infer(&texts),
+                )
+                .await
+                .map_err(|_| "inference_timeout")?
+            }
+            .await;
+            match attempt {
+                Err(
+                    "empty_input" | "input_too_long" | "missing_eot" | "cancelled" | "model_busy"
+                    | "model_missing",
+                ) => break attempt,
+                Err(e) if gpu && !reply.is_closed() => {
+                    close(&mut session, &stats).await;
+                    stats.lock().unwrap().gpu_fallback = Some(e.into());
+                    gpu = false;
+                }
+                _ => break attempt,
+            }
+        };
         match &result {
             Ok(_) => {
                 failures = 0;

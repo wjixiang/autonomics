@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { gatewayRequest } from "@/gateway";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,10 @@ type Job = {
   error: string | null;
 };
 type Status = {
+  device_preference?: "auto" | "cpu";
+  gpu_worker_available?: boolean;
+  active_device?: "gpu" | "cpu" | null;
+  gpu_fallback?: string | null;
   installed: boolean;
   install_allowed?: boolean;
   platform?: string;
@@ -193,17 +198,20 @@ export function ManagedEmbedding() {
   const pending = Boolean(job && PENDING_PHASES.has(job.phase));
 
   useEffect(() => {
-    if (!pending && !status?.pid) return;
+    if (!pending && !status?.installed) return;
     const timer = window.setInterval(() => void refresh(), pending ? 600 : 5000);
     return () => window.clearInterval(timer);
-  }, [pending, status?.pid, refresh]);
+  }, [pending, status?.installed, refresh]);
 
-  const run = async (path: string, method = "POST") => {
+  const run = async (path: string, method = "POST", body: unknown = pin) => {
     setBusy(true);
     setError("");
     try {
-      const result = await gatewayRequest(method, "/embedding/" + path, pin);
-      if (path === "installations") {
+      const result = await gatewayRequest(method, "/embedding/" + path, body);
+      if (path === "runtime") {
+        setStatus(result);
+        setLastProbeMs(null);
+      } else if (path === "installations") {
         setDismissedJobId(null);
         setConfirmRemove(false);
       } else if (path.endsWith("/probe")) {
@@ -281,7 +289,7 @@ export function ManagedEmbedding() {
         badge={
           <>
             <Badge variant="secondary">
-              {preset?.quantization ?? "Q8_0"} · CPU · 651 MB
+              {preset?.quantization ?? "Q8_0"} · 651 MB
             </Badge>
             {status && (
               <Badge
@@ -373,6 +381,40 @@ export function ManagedEmbedding() {
           {t("config.nativeRefresh")}
         </Button>
       </SettingsRow>
+
+      {status?.device_preference && (
+        <SettingsRow
+          id="embedding-device"
+          title={t("indexStatus.device")}
+          badge={status.active_device && <Badge variant="secondary">
+            {t("indexStatus.activeDevice", { device: status.active_device.toUpperCase() })}
+          </Badge>}
+          description={<>
+            {t("indexStatus.deviceHint")}
+            {status.device_preference === "auto" && !status.gpu_worker_available && (
+              <span className="block">{t("indexStatus.noGpuWorker")}</span>
+            )}
+            {status.device_preference === "auto" && status.gpu_fallback && (
+              <span role="status" className="block text-amber-700 dark:text-amber-400">
+                {t("indexStatus.fallback", { reason: status.gpu_fallback })}
+              </span>
+            )}
+          </>}
+        >
+          <Select value={status.device_preference} disabled={busy || pending}
+            onValueChange={value => {
+              if (value && value !== status.device_preference) void run("runtime", "PUT", { device_preference: value });
+            }}>
+            <SelectTrigger className="w-full sm:w-48" aria-label={t("indexStatus.device")}>
+              <SelectValue>{t(status.device_preference === "auto" ? "indexStatus.auto" : "indexStatus.cpu")}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">{t("indexStatus.auto")}</SelectItem>
+              <SelectItem value="cpu">{t("indexStatus.cpu")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+      )}
 
       {showJobPanel && job && (
         <div className="space-y-3 bg-muted/20 px-4 py-3.5 sm:px-5" role="status" aria-live="polite">
