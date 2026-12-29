@@ -94,6 +94,9 @@ pub(crate) struct Task {
     constraints: Vec<String>,
     criteria: Vec<Criterion>,
     decisions: Vec<Record>,
+    /// Root of the archive operation, preserving independently archived branches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archived_by: Option<Uuid>,
     paused: bool,
     completed: bool,
     // An accepted leaf that gained new work needs explicit completion, even if
@@ -300,6 +303,7 @@ impl Task {
             depends_on: input.depends_on.clone(),
             criteria: input.criteria.iter().map(Criterion::from).collect(),
             decisions: vec![],
+            archived_by: None,
             paused: false,
             completed: false,
             reopened: false,

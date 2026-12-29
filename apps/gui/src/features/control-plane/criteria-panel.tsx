@@ -23,9 +23,6 @@ export function CriterionBody({ task, active, open, row, id }: Props & { row: Cr
     </div>}
     <div className="work-actions">
       <small className="mr-auto">{t(accepted ? "verified" : "unverified")} · v{criterion.revision}</small>
-      {active && !accepted && <Button variant="ghost" size="xs" onClick={() => open({ kind: "split", task, seed: criterion })}>
-        <Plus />{t("makeTask")}
-      </Button>}
       {active && <Button variant="ghost" size="xs" onClick={() => open({ kind: "revise", task, criterion })}>
         <Pencil />{t("revise")}
       </Button>}

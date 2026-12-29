@@ -32,6 +32,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { areAgentSoundsEnabled, setAgentSoundsEnabled, soundEvents } from "@/lib/agent-sound";
+import { AgentSoundSettings } from "./agent-sound-settings";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/hooks/use-theme";
 import { setThemeMode, type ThemeMode } from "@/lib/theme";
@@ -125,6 +127,7 @@ export function ConfigView({
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
     normalizeSettingsTab(requestedTab ?? initialTab),
   );
+  const [soundsEnabled, setSoundsEnabled] = useState(areAgentSoundsEnabled);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -213,6 +216,26 @@ export function ConfigView({
         keywords: "language locale english chinese i18n 语言 中文 英文",
         targetId: "language",
       },
+      {
+        id: "general.agentSoundsEnabled",
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.agentSounds"),
+        title: t("config.agentSoundsEnabled"),
+        description: t("config.agentSoundsEnabledHint"),
+        keywords: "agent notification audio sound mute enable disable 通知音频 提示音 开关 静音",
+        targetId: "agent-sounds-enabled",
+      },
+      ...soundEvents.map((event): SettingsSearchEntry => ({
+        id: `general.${event}Sound`,
+        tab: "general",
+        tabLabel: t("config.tabs.general"),
+        sectionLabel: t("config.agentSounds"),
+        title: t(`config.${event}Sound`),
+        description: t(`config.${event}SoundHint`),
+        keywords: "agent notification sound volume tone custom audio 提示音 音量 静音 通知 音色 自定义 音效 音频",
+        targetId: `${event}-sound`,
+      })),
       {
         id: "general.reload",
         tab: "general",
@@ -782,6 +805,35 @@ export function ConfigView({
               </Button>
             </SettingsRow>
           </SettingsCard>
+
+          <SettingsSection heading={t("config.agentSounds")} description={t("config.customSoundHint")}>
+            <SettingsCard>
+              <SettingsRow
+                id="agent-sounds-enabled"
+                highlighted={highlightedId === "agent-sounds-enabled"}
+                inlineOnMobile
+                title={t("config.agentSoundsEnabled")}
+                description={t("config.agentSoundsEnabledHint")}
+              >
+                <Switch
+                  aria-label={t("config.agentSoundsEnabled")}
+                  checked={soundsEnabled}
+                  onCheckedChange={(checked) => {
+                    setAgentSoundsEnabled(checked);
+                    setSoundsEnabled(checked);
+                  }}
+                />
+              </SettingsRow>
+              {soundEvents.map((event) => (
+                <AgentSoundSettings
+                  key={event}
+                  event={event}
+                  enabled={soundsEnabled}
+                  highlighted={highlightedId === `${event}-sound`}
+                />
+              ))}
+            </SettingsCard>
+          </SettingsSection>
 
           <SettingsSection heading={t("config.workspaceSection")}>
             <SettingsCard>

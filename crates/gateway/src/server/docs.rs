@@ -29,7 +29,6 @@ use crate::proto::*;
         tasks::confirm_schedule,
         tasks::task_action,
         tasks::start_task,
-        tasks::split_task,
         tasks::dispatch_tasks,
         tasks::review_task,
         tasks::save_checkpoint,

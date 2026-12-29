@@ -39,7 +39,6 @@
 }
 .wr-page .wr-target {
   background: #178cda16;
-  box-shadow: -3px 0 #1683d5;
 }
 ::highlight(word-selection) { background: #198ae537; }
 

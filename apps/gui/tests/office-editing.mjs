@@ -59,6 +59,7 @@ try {
     { extension, bytes: Array.from(fixtures[extension]), writable });
   await open("docx", false);
   await page.getByText("Hello Word").waitFor();
+  assert.equal(await page.locator(".ms-bar").count(), 0);
   assert.equal(await page.getByRole("button", { name: /^(Save|Edit)$/ }).count(), 0);
   const change = "修改 & <ok>";
   for (const extension of ["docx", "pptx", "xlsx"]) {
@@ -412,6 +413,44 @@ try {
   await editor.click();
   await page.keyboard.press("Control+z");
   await page.waitForFunction(() => document.querySelector('[data-pa="0"]')?.textContent === "Intro");
+  const draft = ["Abstract", "中文 test", "Results", "Figure 1. Samples", "TODO", "References", "Smith 2025"];
+  await page.setViewportSize({ width: 1180, height: 760 });
+  await reopen(zipSync({ [word]: strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    draft.map(line => "<w:p><w:r><w:t>" + line + "</w:t></w:r></w:p>").join("") + "</w:body></w:document>") }));
+  const writing = page.getByRole("complementary", { name: "Manuscript navigation" });
+  const tool = name => page.getByRole("button", { name, exact: true });
+  await tool("Manuscript").click();
+  await writing.getByText("Abstract").waitFor();
+  const counts = writing.locator(".ms-stats strong");
+  assert.deepEqual(await counts.allTextContents(), ["9", "12"]);
+  await writing.getByText("Captions 1").click();
+  await writing.getByText("Figure 1. Samples").waitFor();
+  await writing.getByText("Checks 1").click();
+  await writing.getByText("TODO").waitFor();
+  await editor.locator('[data-pa="1"]').click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" group");
+  await counts.first().filter({ hasText: /^10$/ }).waitFor();
+  await editor.locator('[data-pa="3"]').click();
+  await page.keyboard.press("End");
+  await tool("Symbols").click();
+  await page.locator(".ms-palette").getByText("β", { exact: true }).click();
+  await editor.getByText("Figure 1. Samplesβ").waitFor();
+  await page.keyboard.press("Control+z");
+  await editor.getByText("Figure 1. Samples", { exact: true }).waitFor();
+  await page.keyboard.press("Control+y");
+  await editor.getByText("Figure 1. Samplesβ").waitFor();
+  await tool("Focus").click();
+  await page.locator(".de-ebar-host").waitFor({ state: "hidden" });
+  await tool("Exit focus").waitFor();
+  await page.keyboard.press("Escape");
+  await tool("Focus").waitFor();
+  assert.match(documentXml(await saveWord()), /Samplesβ/);
+  await page.setViewportSize({ width: 570, height: 700 });
+  await tool("Manuscript").click();
+  await writing.getByText("Results").click();
+  await writing.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => getSelection()?.anchorNode?.parentElement?.closest("[data-pa]")?.dataset.pa === "2");
   console.log("Office editing passed");
 } finally {
   await browser?.close();

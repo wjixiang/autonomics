@@ -1,7 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ReviewDialog } from "./review-dialog";
-import { SplitDialog } from "./split-dialog";
 import { TaskHarnessPicker } from "./task-harness-picker";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Button } from "@/components/ui/button";
@@ -36,9 +35,6 @@ export function ActionDialog(props: Props) {
     return <ReviewDialog {...props} task={action.task} kind={action.kind}
       criterion={action.kind === "verify" ? action.criterion : undefined} />;
   }
-  if (action.kind === "split") {
-    return <SplitDialog {...props} task={action.task} seed={action.seed} />;
-  }
   if (action.kind === "start") {
     return <DispatchDialog {...props} task={action.task} classic={<TaskActionDialog {...props} />} />;
   }
@@ -49,7 +45,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const { t } = useTranslation("work");
   const { kind } = action;
   // Hold the reviewed revision while the list is refreshed in the background.
-  const tree = useMemo(() => taskIndex(data.tasks), [data.tasks]);
+  const tree = useMemo(() => taskIndex(data.tasks, kind === "restore"), [data.tasks, kind]);
   const task = "task" in action ? action.task : undefined;
   const criterion = "criterion" in action ? action.criterion : undefined;
   const deleting = kind === "deleteTask";
@@ -75,8 +71,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const missingHarness = !harness && (needsHarness || mode === "claim" && !!harnessId);
   const needsSetup = needsHarness && (!harnesses.length || !workspace);
   // The add button just preselects a parent in the same project task form.
-  const destination = creating ? task?.id
-    : "destination" in action && action.destination !== undefined ? action.destination : task?.parent_id;
+  const destination = creating ? task?.id : task?.parent_id;
   const [parentId, setParentId] = useState(destination ?? "");
   const parent = tree.byId.get(parentId);
   const subject = creating ? parent : task;
@@ -89,10 +84,10 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     : deleting && (children.length !== descendantIds.size ||
       children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
     || task && tree.byId.get(task.id)?.version !== task.version;
-  const decision = ["revise", "complete", "addCriterion", "pause", "resume", "cancel"].includes(kind);
+  const decision = ["archive", "restore", "revise", "complete", "addCriterion", "pause", "resume", "cancel"].includes(kind);
   const siblings = (tree.children.get(parentId || null) ?? []).filter(node => node.id !== task?.id);
   const [depIds, setDepIds] = useState(kind === "edit" ? task?.depends_on ?? [] : []);
-  const waiting = kind === "start" && task ? !tree.ready(task) : depIds.some(id => tree.byId.get(id)?.status !== "done");
+  const waiting = kind === "start" && task ? !tree.ready(task) : depIds.some(id => tree.all.get(id)?.status !== "done");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -132,14 +127,18 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
       } else if (task && (decision || kind === "edit" || kind === "move")) {
         let command: object = { kind };
         if (kind === "edit") command = { kind, ...attributes };
-        if (kind === "move") command = { kind, parent_id: text("parent_id") || null, sort_order: Number(text("sort_order")) };
+        if (kind === "move") {
+          const position = text("sort_order");
+          command = { kind, parent_id: text("parent_id") || null,
+            ...(position === "retain" ? { sort_order: task.sort_order } : position === "last" ? {} : { before_id: position }) };
+        }
         if (kind === "addCriterion" || kind === "revise") command = {
           kind: kind === "revise" ? kind : "add_criterion", criterion_id: criterion?.id ?? id, description: text("description"),
         };
         await write("POST", "/tasks/" + task.id + "/actions", {
           version: task.version, action: command,
         });
-        navigate("tasks", task.id);
+        navigate("tasks", kind === "archive" ? task.parent_id ?? undefined : task.id);
       } else if (task?.current) {
         const version = task.version;
         const path = "/tasks/" + task.id + "/runs/" + task.current.id;
@@ -189,6 +188,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
       <form className="work-form" onSubmit={submit}>
         {reopen?.status === "done" && <p className="work-note">{t("reopenHint")}</p>}
         {!creating && task && kind !== "edit" && <p className="work-subject">{criterion?.description ?? task.title}</p>}
+        {(kind === "archive" || kind === "restore") && <p className="work-note">{t(kind === "archive" ? "archiveHint" : "restoreHint")}</p>}
         {deleting && <>
           <p>{t("deleteTaskHint", { count: children.length })}</p>
           {!!children.length && <ul className="max-h-48 list-disc overflow-auto pl-5">
@@ -218,15 +218,10 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         </>}
         {kind === "move" && task && <>
           {parentPicker}
-          <label>{t("order")}<select key={parentId} name="sort_order" defaultValue={task.sort_order}>
-            <option value={task.sort_order}>{t("retainOrder")}</option>
-            {siblings.map((other, i) => {
-              const prev = siblings[i - 1];
-              if (prev && other.sort_order - prev.sort_order < 2) return null;
-              const pos = prev ? Math.floor((other.sort_order + prev.sort_order) / 2) : other.sort_order - 1024;
-              return <option key={other.id} value={pos}>{t("before", { title: other.title })}</option>;
-            })}
-            {!!siblings.length && <option value={siblings[siblings.length - 1].sort_order + 1024}>{t("last")}</option>}
+          <label>{t("order")}<select key={parentId} name="sort_order" defaultValue="retain">
+            <option value="retain">{t("retainOrder")}</option>
+            {siblings.map(other => <option key={other.id} value={other.id}>{t("before", { title: other.title })}</option>)}
+            {!!siblings.length && <option value="last">{t("last")}</option>}
           </select></label>
           <p className="work-note">{t("moveHint")}</p>
         </>}

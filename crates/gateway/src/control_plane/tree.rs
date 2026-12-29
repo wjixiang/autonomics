@@ -65,6 +65,8 @@ pub(crate) struct Command {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[schema(as = TaskAction)]
 pub(super) enum Action {
+    Archive,
+    Restore,
     Pause,
     Resume,
     Cancel,
@@ -91,7 +93,12 @@ pub(super) enum Action {
     Move {
         #[serde(deserialize_with = "Deserialize::deserialize")]
         parent_id: Option<Uuid>,
-        sort_order: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sort_order: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before_id: Option<Uuid>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after_id: Option<Uuid>,
     },
     Edit {
         title: String,
@@ -100,26 +107,6 @@ pub(super) enum Action {
         priority: i32,
         depends_on: Vec<Uuid>,
     },
-}
-
-/// A flat, parent-first outline avoids a JSON recursion limit. Splitting only
-/// creates ordinary planned tasks. It never starts an execution or moves work.
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SplitRequest {
-    pub project_id: String,
-    pub version: u64,
-    pub tasks: Vec<SplitNode>,
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SplitNode {
-    pub id: Uuid,
-    pub parent_id: Uuid,
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -219,7 +206,15 @@ impl Task {
             .any(|r| matches!(r.action, Action::Accept { task_id, .. } if task_id == id))
     }
 
+    pub(super) fn require_unarchived(&self) -> Result<()> {
+        if self.archived_by.is_some() {
+            return Err(Error::Conflict("restore the archived task first"));
+        }
+        Ok(())
+    }
+
     pub(super) fn active(&self) -> Result<()> {
+        self.require_unarchived()?;
         if self.paused || matches!(self.status, TaskStatus::Done | TaskStatus::Cancelled) {
             return Err(Error::Conflict("task is paused, cancelled or complete"));
         }
@@ -305,8 +300,10 @@ impl Task {
         let version = self.version + 1;
         let mut evidence_sha256 = None;
         let mut criterion_revision = None;
+        let archival = matches!(command.action, Action::Archive | Action::Restore);
         let done = self.status == TaskStatus::Done;
         if done
+            && !archival
             && !matches!(
                 command.action,
                 Action::Move { .. }
@@ -318,6 +315,7 @@ impl Task {
             return Err(Error::Conflict("task is already complete"));
         }
         match &command.action {
+            Action::Archive | Action::Restore => {}
             Action::Pause => {
                 self.active()?;
                 self.paused = true;
@@ -424,6 +422,7 @@ impl Task {
             Action::Move {
                 parent_id,
                 sort_order,
+                ..
             } => {
                 if *parent_id != self.parent_id {
                     if let Some(old) = self.parent_id {
@@ -442,7 +441,7 @@ impl Task {
                     }
                     self.parent_id = *parent_id;
                 }
-                self.sort_order = *sort_order;
+                self.sort_order = sort_order.ok_or(Error::Invalid("unresolved task position"))?;
             }
             Action::Edit {
                 title,
@@ -461,11 +460,13 @@ impl Task {
                 self.depends_on.clone_from(depends_on);
             }
         }
-        if done && !matches!(command.action, Action::Move { .. }) {
+        if done && !archival && !matches!(command.action, Action::Move { .. }) {
             self.reopen();
         }
-        self.review_read = false;
-        self.current.read_items.clear();
+        if !archival {
+            self.review_read = false;
+            self.current.read_items.clear();
+        }
         self.bump();
         self.decisions.push(Record {
             version,
@@ -502,7 +503,7 @@ impl Tree {
     pub fn children_of(&self, id: Uuid) -> &[Uuid] {
         self.children.get(&id).map_or(&[], Vec::as_slice)
     }
-    // Single creation and outline imports use the same order. Leave room
+    // Leave room
     // between siblings so moving a task between them is possible immediately.
     pub fn insert_new(&mut self, mut task: Task) -> Result<()> {
         if task.input.sort_order.is_none() {
@@ -653,6 +654,7 @@ impl Tree {
     }
 
     pub fn require_path(&self, t: &Task) -> Result<()> {
+        t.require_unarchived()?;
         for p in self.ancestors(t)? {
             p.active()?;
         }
@@ -686,8 +688,70 @@ impl Tree {
         Ok(changed)
     }
 
-    pub fn command(&mut self, id: Uuid, command: Command) -> Result<Vec<Uuid>> {
-        self.get(id)?.check_version(command.version)?;
+    // Resolve the drop against the locked snapshot, including hidden siblings.
+    fn insertion_order(
+        &mut self,
+        id: Uuid,
+        parent: Option<Uuid>,
+        before: Option<Uuid>,
+        after: Option<Uuid>,
+        changed: &mut Vec<Uuid>,
+    ) -> Result<i64> {
+        let project = &self.get(id)?.project_id;
+        let mut siblings: Vec<_> = self
+            .nodes
+            .values()
+            .filter(|t| t.id != id && t.parent_id == parent && &t.project_id == project)
+            .map(|t| (t.sort_order, t.id))
+            .collect();
+        siblings.sort_unstable();
+        let index = if let Some(anchor) = before.or(after) {
+            siblings
+                .iter()
+                .position(|(_, key)| *key == anchor)
+                .ok_or(Error::Conflict("target task is no longer a sibling"))?
+                + usize::from(after.is_some())
+        } else {
+            siblings.len()
+        };
+        let (left, right) = siblings.split_at(index);
+        let order = match (left.last(), right.first()) {
+            (Some((a, _)), Some((b, _))) => Some(a.midpoint(*b)).filter(|v| a < v && v < b),
+            (None, Some((b, _))) => b.checked_sub(1024),
+            (Some((a, _)), None) => a.checked_add(1024),
+            (None, None) => Some(0),
+        };
+        if let Some(order) = order {
+            return Ok(order);
+        }
+        // Dense or duplicate ranks. Preserve sibling order and leave a gap
+        // for the moved node. Persist all ranks in the same transaction.
+        for (i, (old, key)) in siblings.into_iter().enumerate() {
+            let rank = (i + usize::from(i >= index)) as i64 * 1024;
+            if old != rank {
+                let sibling = self.nodes.get_mut(&key).ok_or(Error::Missing)?;
+                sibling.sort_order = rank;
+                sibling.bump();
+                changed.push(key);
+            }
+        }
+        Ok(index as i64 * 1024)
+    }
+
+    pub fn command(&mut self, id: Uuid, mut command: Command) -> Result<Vec<Uuid>> {
+        let task = self.get(id)?;
+        task.check_version(command.version)?;
+        if matches!(command.action, Action::Restore) {
+            if task.archived_by != Some(id)
+                || task
+                    .parent_id
+                    .is_some_and(|p| self.nodes[&p].archived_by.is_some())
+            {
+                return Err(Error::Conflict("restore the archived parent first"));
+            }
+        } else {
+            task.require_unarchived()?;
+        }
         if matches!(command.action, Action::Move { .. } | Action::Edit { .. })
             && self
                 .subtree(id)
@@ -718,6 +782,55 @@ impl Tree {
             }
             _ => Vec::new(),
         };
+        if let Action::Move {
+            parent_id,
+            sort_order,
+            before_id,
+            after_id,
+        } = &mut command.action
+        {
+            if (before_id.is_some() && after_id.is_some())
+                || (sort_order.is_some() && (before_id.is_some() || after_id.is_some()))
+            {
+                return Err(Error::Invalid("choose only one task position"));
+            }
+            if sort_order.is_none() {
+                *sort_order = Some(self.insertion_order(
+                    id,
+                    *parent_id,
+                    before_id.take(),
+                    after_id.take(),
+                    &mut changed,
+                )?);
+            }
+        }
+        if matches!(command.action, Action::Archive | Action::Restore) {
+            let restore = matches!(command.action, Action::Restore);
+            let from = restore.then_some(id);
+            let to = (!restore).then_some(id);
+            for key in self.subtree(id) {
+                let node = self.nodes.get_mut(&key).ok_or(Error::Missing)?;
+                if node.archived_by != from {
+                    continue;
+                }
+                let status = node.current.status;
+                if status.occupies_workspace()
+                    || matches!(
+                        status,
+                        Status::Scheduled | Status::Queued | Status::NeedsConfirmation
+                    )
+                {
+                    return Err(Error::Conflict(
+                        "resolve active or scheduled runs before archiving",
+                    ));
+                }
+                node.archived_by = to;
+                if key != id {
+                    node.bump();
+                    changed.push(key);
+                }
+            }
+        }
         let mut node = self.take(id)?;
         node.apply(command, self)?;
         self.nodes.insert(id, node);
@@ -738,7 +851,7 @@ impl Tree {
             .children_of(task.id)
             .iter()
             .map(|id| &self.nodes[id])
-            .filter(|child| child.status == TaskStatus::Done)
+            .filter(|child| child.archived_by.is_none() && child.status == TaskStatus::Done)
             .map(Task::completed_summary)
             .collect();
         let mut context = json!({
@@ -752,6 +865,7 @@ impl Tree {
             let children: Vec<_> = self
                 .children_of(task.id)
                 .iter()
+                .filter(|id| self.nodes[id].archived_by.is_none())
                 .map(|id| {
                     let child = &self.nodes[id];
                     json!({"task_id": id, "title": child.title, "status": child.status})

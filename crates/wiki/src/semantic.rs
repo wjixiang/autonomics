@@ -20,8 +20,10 @@ use turso::{
     transaction::{Transaction, TransactionBehavior},
 };
 mod chunks;
+mod entry;
 mod query;
 mod worker;
+pub use entry::{EntryIndex, IndexedChunk};
 pub use query::{Evidence, Fallback, Hit, Mode, Page, Search};
 
 pub(crate) const SCHEMA:&str="
@@ -311,6 +313,38 @@ impl Host {
         }
         Ok(p.provider)
     }
+    fn last_error(&self, revision: i64) -> Option<String> {
+        self.error
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(v, _)| *v == revision)
+            .map(|(_, e)| e.clone())
+    }
+    fn phase(
+        &self,
+        b: &Binding,
+        authorized: bool,
+        pending: bool,
+    ) -> (&'static str, Option<String>) {
+        let last_error = self.last_error(b.revision);
+        let phase = if !authorized {
+            "confirmation_required"
+        } else if !b.enabled {
+            "disabled"
+        } else if b.paused {
+            "paused"
+        } else if last_error.is_some() {
+            "failed"
+        } else if b.target.is_some() {
+            "indexing"
+        } else if pending {
+            "catching_up"
+        } else {
+            "ready"
+        };
+        (phase, last_error)
+    }
     async fn status(&self) -> Result<Status> {
         let c = self.conn().await?;
         let tx = Transaction::new_unchecked(&c, TransactionBehavior::Deferred).await?;
@@ -337,28 +371,7 @@ impl Host {
                 .await?;
             out.total_entries = rows.next().await?.ok_or(Error::Stale)?.get(0)?;
             drop(rows);
-            out.last_error = self
-                .error
-                .lock()
-                .unwrap()
-                .as_ref()
-                .filter(|(v, _)| *v == revision)
-                .map(|(_, e)| e.clone());
-            out.phase = if !out.authorized {
-                "confirmation_required"
-            } else if !b.enabled {
-                "disabled"
-            } else if b.paused {
-                "paused"
-            } else if out.last_error.is_some() {
-                "failed"
-            } else if b.target.is_some() {
-                "indexing"
-            } else if out.pending_entries > 0 {
-                "catching_up"
-            } else {
-                "ready"
-            };
+            (out.phase, out.last_error) = self.phase(&b, out.authorized, out.pending_entries > 0);
             out.active = b.active;
             out.target = b.target;
             out.rollback = b.rollback;

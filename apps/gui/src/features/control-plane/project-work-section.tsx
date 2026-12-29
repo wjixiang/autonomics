@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { taskIndex } from "./model";
-import { ChevronsDownUp, ChevronsUpDown, Inbox, Plus } from "lucide-react";
+import { Archive, ChevronsDownUp, ChevronsUpDown, Inbox, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "@/app/workbench/project-index";
 import { openEditor, patchEditorState } from "@/app/workbench/workbench-store";
@@ -38,6 +38,8 @@ export function ProjectWorkSection({ project, height, collapsed, onToggle, stack
       {dashboard.canFold && !collapsed && <button aria-label={foldLabel} title={foldLabel} onClick={dashboard.toggleAll}>
         <FoldIcon size={14} />
       </button>}
+      {snapshot?.tasks.some(task => task.archived_by) && <button title={t("archives")} aria-label={t("archives")}
+        onClick={() => show({ section: "archives" })}><Archive size={14} /></button>}
       <button title={t("inbox")} aria-label={t("inbox")} onClick={() => show({ section: "inbox" })}>
         <Inbox size={14} />{unread > 0 && <span title={t("unread")}>{unread}</span>}
       </button>

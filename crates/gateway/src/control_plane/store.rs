@@ -72,6 +72,7 @@ impl Store {
         let subtree = tree.subtree(id);
         for &key in &subtree {
             let node = tree.get(key)?;
+            node.require_unarchived()?;
             if node.current.status.occupies_workspace() {
                 return Err(Error::Conflict("subtree has an unresolved run"));
             }
@@ -357,64 +358,6 @@ impl Store {
         Ok((tree.take(id)?, true))
     }
 
-    pub(super) async fn split(&self, root: Uuid, request: SplitRequest) -> Result<Vec<Uuid>> {
-        if request.tasks.is_empty() {
-            return Err(Error::Invalid("provide at least one task"));
-        }
-        let mut conn = self.db.lock().await;
-        let mut tree = load(&conn).await?;
-        let parent = tree.get(root)?;
-        if parent.project_id != request.project_id {
-            return Err(Error::Conflict("split outside the selected project"));
-        }
-        project_access(&conn, parent).await?;
-        let workspace = parent.input.workspace_id.clone();
-        let mut ids = Vec::with_capacity(request.tasks.len());
-        let mut seen = std::collections::HashSet::from([root]);
-        let mut replayed = 0;
-        for node in request.tasks {
-            if !seen.contains(&node.parent_id)
-                || !seen.insert(node.id)
-                || node.title.trim().is_empty()
-            {
-                return Err(Error::Invalid(
-                    "provide unique tasks in parent-first order under the selected task",
-                ));
-            }
-            let mut input = Input {
-                project_id: Some(request.project_id.clone()),
-                workspace_id: workspace.clone(),
-                parent_id: Some(node.parent_id),
-                title: node.title,
-                description: node.description,
-                ..Input::default()
-            };
-            input.normalize()?;
-            ids.push(node.id);
-            if let Some(existing) = tree.nodes.get(&node.id) {
-                if existing.input != input || existing.parent_id != input.parent_id {
-                    return Err(Error::Conflict("task ID already used for different work"));
-                }
-                replayed += 1;
-                continue;
-            }
-            ensure_unused(&conn, node.id).await?;
-            tree.insert_new(Task::new(node.id, input)?)?;
-        }
-        if replayed == ids.len() {
-            return Ok(ids);
-        }
-        if replayed != 0 {
-            return Err(Error::Conflict("cannot partially replay a split"));
-        }
-        tree.get(root)?.check_version(request.version)?;
-        let mut changed = tree.reopen_path(Some(root))?;
-        tree.refresh()?;
-        changed.extend_from_slice(&ids);
-        save_changes(&mut conn, &tree, &changed).await?;
-        Ok(ids)
-    }
-
     pub(super) async fn change(
         &self,
         id: Uuid,
@@ -425,6 +368,7 @@ impl Store {
         let conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         let mut task = tree.take(id)?;
+        task.require_unarchived()?;
         if task.current.id != run {
             return Err(Error::Conflict("stale run ID"));
         }
@@ -743,20 +687,19 @@ mod tests {
             store.command(id, complete(1)).await.unwrap();
         }
         let child = Uuid::new_v4();
-        let request = |version| {
-            serde_json::from_value(json!({"version":version,"project_id":"p",
-            "tasks":[{"id":child,"parent_id":leaf,"title":"Next"}]}))
-            .unwrap()
-        };
-        assert!(store.split(leaf, request(1)).await.is_err());
         let invalid =
             serde_json::from_value(json!({"title":"Cycle","parent_id":leaf,"depends_on":[root]}))
                 .unwrap();
         assert!(store.create(child, invalid).await.is_err());
         assert_eq!(store.get(root).await.unwrap().status, TaskStatus::Done);
         assert_eq!(store.get(leaf).await.unwrap().version, 2);
-        assert_eq!(store.split(leaf, request(2)).await.unwrap(), vec![child]);
-        assert_eq!(store.split(leaf, request(2)).await.unwrap(), vec![child]);
+        let input = Input {
+            title: "Next".into(),
+            parent_id: Some(leaf),
+            ..Input::default()
+        };
+        assert!(store.create(child, input.clone()).await.unwrap().1);
+        assert!(!store.create(child, input).await.unwrap().1);
         drop(store);
         let store = Store::open(dir.path()).await.unwrap();
         let parent = store.get(root).await.unwrap();
@@ -777,6 +720,107 @@ mod tests {
             store.get(leaf).await.unwrap().status,
             TaskStatus::InProgress
         );
+    }
+
+    #[tokio::test]
+    async fn archive_preserves_nested_archives_and_blocks_mutations_across_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let [root, branch, leaf] = std::array::from_fn(|_| Uuid::new_v4());
+        let input = |parent: Option<Uuid>| {
+            serde_json::from_value(json!({
+                "title":"Plan","project_id":"p","parent_id":parent
+            }))
+            .unwrap()
+        };
+        for (id, parent) in [(root, None), (branch, Some(root)), (leaf, Some(branch))] {
+            store.create(id, input(parent)).await.unwrap();
+        }
+        let cmd = |version, kind: &str| {
+            serde_json::from_value(json!({
+                "version":version, "reviewer":"user", "action":{"kind":kind}
+            }))
+            .unwrap()
+        };
+        store.command(leaf, cmd(1, "complete")).await.unwrap();
+        store.command(leaf, cmd(2, "archive")).await.unwrap();
+        store.command(root, cmd(1, "archive")).await.unwrap();
+        drop(store);
+        let store = Store::open(dir.path()).await.unwrap();
+        assert_eq!(store.get(branch).await.unwrap().archived_by, Some(root));
+        assert!(store.command(branch, cmd(2, "pause")).await.is_err());
+        assert!(store.command(leaf, cmd(3, "restore")).await.is_err());
+        assert!(
+            store
+                .create(Uuid::new_v4(), input(Some(branch)))
+                .await
+                .is_err()
+        );
+        store.command(root, cmd(2, "restore")).await.unwrap();
+        assert_eq!(store.get(branch).await.unwrap().archived_by, None);
+        assert_eq!(store.get(leaf).await.unwrap().archived_by, Some(leaf));
+        let restored = store.command(leaf, cmd(3, "restore")).await.unwrap();
+        assert_eq!(restored.status, TaskStatus::Done);
+        assert_eq!(restored.parent_id, Some(branch));
+        assert_eq!(restored.decisions.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn moves_resolve_dense_sibling_order_and_preserve_subtrees() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.seed_project().await;
+        let [root, a, b, c, leaf] = std::array::from_fn(|_| Uuid::new_v4());
+        for (id, parent, rank) in [
+            (root, None, 1),
+            (a, Some(root), 1),
+            (b, Some(root), 2),
+            (c, None, 3),
+            (leaf, Some(c), 1),
+        ] {
+            store
+                .create(
+                    id,
+                    serde_json::from_value(json!({"project_id":"p", "parent_id":parent,
+                "title":"Task", "sort_order":rank}))
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        let cmd = |version, parent: Option<Uuid>, before: Option<Uuid>, after: Option<Uuid>| {
+            serde_json::from_value(json!({"version":version,"reviewer":"user","action":{
+                "kind":"move","parent_id":parent,"before_id":before,"after_id":after}}))
+            .unwrap()
+        };
+        store
+            .command(c, cmd(1, Some(root), Some(b), None))
+            .await
+            .unwrap();
+        let tree = store.tree().await.unwrap();
+        assert_eq!(tree.children_of(root), &[a, c, b]);
+        assert_eq!(tree.children_of(c), &[leaf]);
+        assert!(
+            store
+                .command(c, cmd(2, Some(root), Some(leaf), None))
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .command(c, cmd(2, Some(leaf), None, None))
+                .await
+                .is_err()
+        );
+        store
+            .command(c, cmd(2, Some(root), None, Some(b)))
+            .await
+            .unwrap();
+        assert_eq!(store.tree().await.unwrap().children_of(root), &[a, b, c]);
+        let moved = store.command(c, cmd(3, None, None, None)).await.unwrap();
+        assert_eq!(moved.parent_id, None);
+        assert!(moved.sort_order > store.get(root).await.unwrap().sort_order);
     }
 
     #[tokio::test]

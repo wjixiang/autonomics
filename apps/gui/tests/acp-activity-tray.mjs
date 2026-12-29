@@ -291,6 +291,12 @@ try {
 
   await page.addInitScript(() => {
     localStorage.setItem('autonomics.lang', 'en');
+    window.soundCount = 0;
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      window.soundCount++;
+      return start.apply(this, args);
+    };
   });
 
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
@@ -379,6 +385,8 @@ try {
   await unreadCardA.waitFor({ state: 'visible' });
   assert.match(await unreadCardA.textContent(), /Algorithm A reached 0\.94 AUROC/);
 
+  assert.equal(await page.evaluate(() => window.soundCount), 1);
+
   // 5. Mark read clears unread count without opening the ACP tab.
   await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
   await page.waitForFunction(() => {
@@ -386,6 +394,62 @@ try {
     return el?.getAttribute('data-unread-count') === '0';
   });
 
+  const finish = (turn_id, stop_reason) => sendAcp({
+    kind: 'turn_finished', session_id: sessionA.id, turn_id, stop_reason, error: null,
+  });
+  finish('turn-a-1', 'end_turn');
+  finish('turn-a-2', 'cancelled');
+  finish('turn-a-3', 'error');
+  await unreadCardA.waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => window.soundCount), 2);
+  await page.evaluate(() => localStorage.setItem('autonomics.completionSound', 'off'));
+  await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
+  await unreadCardA.waitFor({ state: 'hidden' });
+  finish('turn-a-4', 'end_turn');
+  await unreadCardA.waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => window.soundCount), 2);
+  const request = (request_id, question) => sendAcp({
+    kind: 'permission_requested', session_id: sessionB.id,
+    permission: { ...permB, request_id, question },
+  });
+  request('new-permission');
+  request('new-permission');
+  request('new-question', { fields: [
+    { key: 'input', label: 'Which file?', kind: 'string', choices: [], required: true },
+  ] });
+  await page.waitForFunction(() => window.soundCount >= 4);
+  assert.equal(await page.evaluate(() => window.soundCount), 4);
+  await page.evaluate(() => {
+    localStorage.setItem('autonomics.attentionSound', 'off');
+    localStorage.setItem('autonomics.failureSound', 'off');
+    localStorage.setItem('autonomics.completionSound', 'low');
+  });
+  await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
+  await unreadCardA.waitFor({ state: 'hidden' });
+  request('muted-permission');
+  finish('turn-a-5', 'error');
+  await unreadCardA.waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => window.soundCount), 4);
+  await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
+  await unreadCardA.waitFor({ state: 'hidden' });
+  finish('turn-a-6', 'end_turn');
+  await unreadCardA.waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => window.soundCount), 5);
+  await page.evaluate(() => {
+    localStorage.removeItem('autonomics.attentionSound');
+    localStorage.removeItem('autonomics.failureSound');
+    localStorage.setItem('autonomics.agentSoundsEnabled', 'false');
+  });
+  await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
+  await unreadCardA.waitFor({ state: 'hidden' });
+  request('globally-muted-permission');
+  finish('turn-a-7', 'error');
+  await unreadCardA.waitFor({ state: 'visible' });
+  await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
+  await unreadCardA.waitFor({ state: 'hidden' });
+  finish('turn-a-8', 'end_turn');
+  await unreadCardA.waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => window.soundCount), 5);
   assert.deepEqual(pageErrors, []);
   console.log('PASS: acp-activity-tray');
 } finally {

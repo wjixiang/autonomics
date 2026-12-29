@@ -4,6 +4,7 @@ import { Eye, FileCheck2, FilePenLine, Save } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import WordWriting from "./word-writing";
 import WordReview from "./word-review";
 import { WordSession } from "./word-revisions";
 
@@ -214,6 +215,8 @@ export default function OfficeViewer({ bytes, filename, extension, editing, fall
           onSave={editing ? save : undefined}
           onError={cause => setError(cause.message)} />
       </div>
+      {wordEditing && !reviewing && word.current && <WordWriting session={word.current} zh={zh}
+        controller={controller} outline={outline} dirty={dirty} saving={saving} />}
       {reviewing && <WordReview items={items} viewer={viewer} zh={zh} onDecide={decide}
         onHistory={reviewHistory} canUndo={canUndo} canRedo={canRedo} onClose={() => setReviewing(false)} />}
     </div>

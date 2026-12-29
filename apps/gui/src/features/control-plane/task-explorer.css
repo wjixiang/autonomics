@@ -75,8 +75,8 @@
 .explorer-entry[data-selected=true] button.explorer-session { color: var(--primary); }
 .explorer-dispatch:hover { background: var(--work-tint); }
 button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover { background: var(--accent); color: var(--primary); }
-.explorer-name, .explorer-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.explorer-name svg, .explorer-info svg { flex: none; color: var(--muted-foreground); }
+.explorer-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.explorer-name svg { flex: none; color: var(--muted-foreground); }
 .explorer-label, .explorer-name .criterion-text, .explorer-meta, .explorer-date, .explorer-status {
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -134,22 +134,9 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
 }
 .explorer-body .criterion-body { padding: 10px 0 0; grid-template-columns: minmax(0, 1fr); }
 .task-explorer small { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.explorer-selection { background: var(--sidebar); border-top: 1px solid var(--border); max-height: 45%; overflow-y: auto; }
-.explorer-commands {
-  background: var(--sidebar);
-  position: sticky;
-  top: 0;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
-}
-.explorer-info { color: var(--muted-foreground); flex: 1; text-align: left; font-size: 12px; height: 28px; }
-.explorer-info:hover, .explorer-info[aria-expanded=true], .explorer-info:hover svg { color: var(--primary); }
-.explorer-commands .work-actions { gap: 6px; }
-.explorer-selection .work-overview { padding: 6px 18px 16px; }
-.explorer-selection .work-overview h1 { font-size: 15px; }
-.explorer-selection .work-objective p { font-size: 13px; }
+.explorer-body .work-overview { padding: 12px 0 0; }
+.explorer-body .work-overview h1 { font-size: 15px; }
+.explorer-body .work-objective p { font-size: 13px; }
 @media (hover: hover) {
   .explorer-entry[data-selected=false] .explorer-line:not(:hover,:focus-within) :is(.explorer-add,.explorer-dispatch) { opacity: 0; }
 }
@@ -179,10 +166,4 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
   .explorer-entry[data-kind=criterion] .explorer-name { flex: 1; }
   .explorer-entry[data-kind=criterion] .explorer-status, .explorer-progress .work-progress { display: none; }
   .explorer-body { padding-inline: 12px; }
-  .explorer-commands { padding: 8px; gap: 6px; }
-  .explorer-commands .work-actions { gap: 4px; }
-  .explorer-commands .work-actions .split-label { display: none; }
-  .explorer-info { min-width: 24px; gap: 5px; }
-  .explorer-commands .work-actions { flex-shrink: 0; max-width: calc(100% - 32px); }
-  .explorer-commands .work-actions button { padding-inline: 7px; }
 }

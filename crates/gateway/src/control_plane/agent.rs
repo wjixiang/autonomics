@@ -96,6 +96,7 @@ impl Scope {
 
     async fn task(&self, id: Uuid) -> Result<Task> {
         let task = self.plane.store.get(id).await?;
+        task.require_unarchived()?;
         if task.project_id != self.project
             || task.input.workspace_id != self.workspace
             || self.worker.is_some_and(|own| {
@@ -227,7 +228,7 @@ impl Request for ListTasks {
         };
         Ok(
             json!({"project_id":scope.project,"project_name":scope.name,"focus":scope.focus,
-            "tasks":tasks.iter().filter(|t|parent.is_none()||t.parent_id==parent).map(Task::overview).collect::<Vec<_>>()}),
+            "tasks":tasks.iter().filter(|t| t.archived_by.is_none() && (parent.is_none()||t.parent_id==parent)).map(Task::overview).collect::<Vec<_>>()}),
         )
     }
 }
@@ -255,7 +256,7 @@ impl Request for GetTask {
 
 #[tool(
     name = "task_create",
-    description = "Plan a task without running it, on user request. Supply parent_id to split any task at any depth, reopening completed ancestors. Omit for a project root. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
+    description = "Plan a task without running it, on user request. Supply parent_id to add a child at any depth, reopening completed ancestors. Omit for a project root. Workers are confined to their assigned branch and default to their own task. Reuse the new task UUID for retries."
 )]
 #[serde(deny_unknown_fields)]
 struct CreateTask {

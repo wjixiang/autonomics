@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bookmark, Braces, CheckCircle2, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, FileText, ListChecks,
+  ArchiveRestore, Bookmark, Braces, CheckCircle2, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, FileText, ListChecks,
   History, Info, Play, Plus, ScrollText, Search, SquareTerminal, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -84,7 +84,7 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
 export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, navigate }: Props) {
   const { t } = useTranslation("work");
   const list = useRef<HTMLDivElement>(null);
-  const storageKey = "autonomics.tasks.explorer." + projectId;
+  const storageKey = (tree.archived ? "autonomics.tasks.archives." : "autonomics.tasks.explorer.") + projectId;
   const [folds, setFolds] = useState<Map<string, boolean>>(() => {
     try { return new Map(JSON.parse(localStorage.getItem(storageKey) ?? "[]")); }
     catch { return new Map(); }
@@ -107,10 +107,9 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     ?? visible.find(v => v.row.key === firstMatch) ?? visible[0];
   const selected = current?.row.task;
   const openKey = opened === undefined && checks.length === 1 ? checks[0].key : opened;
-  const statuses = new Set(data.tasks.map(taskStatus));
+  const statuses = new Set([...tree.byId.values()].map(taskStatus));
   if (filter && !["unverified", "verified"].includes(filter)) statuses.add(filter);
-  const command = (task: Task, kind: TaskCommand, destination?: string | null) => open({ kind, task, destination });
-  const { dragSource, dropZone, root } = useTaskDrag(tree, command);
+  const command = (task: Task, kind: TaskCommand) => open({ kind, task });
 
   function saveFolds(next: Map<string, boolean>) {
     setFolds(next);
@@ -135,6 +134,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     if (searching) setSearchFolds(next);
     else saveFolds(next);
     if (!expanded) {
+      setInfo(false);
       setOpened(null);
       selectKey(selected ? (tree.ancestors(selected)[0] ?? selected).id : "");
       if (list.current) list.current.scrollTop = 0;
@@ -155,6 +155,16 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
   // A background refresh must never reopen it or reset the reader's scroll.
   const lastReveal = useRef<Props["reveal"]>(undefined);
   const scrollTo = useRef("");
+  const { dragSource, dropZone, root } = useTaskDrag(tree, projectId, (task, parent) => {
+    if (parent && !folderState.get(parent.id)) {
+      const next = new Map(folderState).set(parent.id, true);
+      if (searching) setSearchFolds(next);
+      else saveFolds(next);
+    }
+    setInfo(false);
+    selectKey(task.id);
+    scrollTo.current = task.id;
+  });
   useLayoutEffect(() => {
     if (!reveal || reveal === lastReveal.current) return;
     const task = tree.byId.get(reveal.id);
@@ -188,7 +198,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
 
   function select(row: ExplorerRow) {
     selectKey(row.key);
-    if (row.task !== selected) setInfo(false);
+    if (row.kind !== "task" || row.task !== selected) setInfo(false);
   }
   function activate(index: number) {
     const { row, folder, expanded } = visible[index];
@@ -202,6 +212,10 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     const { row, folder, expanded } = visible[index];
     let next = index;
     switch (event.key) {
+      case " ":
+        if (row.kind !== "task") return;
+        setInfo(!info);
+        break;
       case "Enter":
         if (row.kind !== "task" || !folder) return;
         setFolder(row, !expanded);
@@ -217,9 +231,9 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
         else setInfo(true);
         break;
       case "ArrowLeft":
-        if (folder && expanded) setFolder(row, false);
+        if (row.kind === "task" && info) setInfo(false);
+        else if (folder && expanded) setFolder(row, false);
         else if (openKey === row.key) setOpened(null);
-        else if (row.kind === "task" && info) setInfo(false);
         else if (row.depth) while (next && visible[next].row.depth >= row.depth) next--;
         break;
       default: return;
@@ -281,12 +295,14 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
             title={row.kind === "criterion" ? row.check.criterion.description : row.name}
             {...(controls && dragSource(task, controls.more.includes("move")))}
             onClick={() => activate(index)} onKeyDown={event => keyDown(event, index)}
-            onDoubleClick={isTask ? () => setInfo(true) : undefined}>
+            onDoubleClick={isTask ? () => setInfo(!info) : undefined}>
             {!isTask && <span className="explorer-caret" aria-hidden="true"><ChevronRight size={14} /></span>}
             <Entry row={row} expanded={shown} data={data} />
             {showActivity && task.current && <RunActivity task={task} run={task.current} />}
           </button>
           {kind === "attempt" && <RunSessionButton run={row.run} compact />}
+          {controls && controls.primary.includes("restore") && <button className="explorer-add" title={t("restore")} aria-label={t("restore")}
+            onClick={() => command(task, "restore")}><ArchiveRestore size={15} /></button>}
           {controls && controls.primary.includes("start") && <button className="explorer-dispatch" title={dispatch} aria-label={dispatch}
             onClick={() => { select(row); command(task, "start"); }}><Play size={13} /></button>}
           {controls && controls.primary.includes("newTask") && <button className="explorer-add" title={add} aria-label={add}
@@ -303,7 +319,11 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
             <ContextMenuTrigger className="explorer-line" data-task-node={task.id} onContextMenu={() => select(row)}
               {...dropZone(task)}>{content}</ContextMenuTrigger>
           </TaskMenu> : <div className="explorer-line">{content}</div>}
-          {shown && !folder && <div className="explorer-body">
+          {controls && chosen && info && <section className="explorer-body" aria-label={t("taskDetails")}>
+            <TaskOverview task={task} data={data} tree={tree} navigate={navigate} openItem={openItem}
+              commands={<TaskActions task={task} open={open} controls={controls} />} />
+          </section>}
+          {shown && !folder && !isTask && <div className="explorer-body">
             {row.kind === "criterion" && <CriterionBody task={task} row={row.check} open={open} active={tree.expandable(task)} />}
             {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
             {kind === "runPart" && <div className="work-run"><RunPartBody run={row.run} part={row.part} inline /></div>}
@@ -313,15 +333,5 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
       })}
       {root}
     </div>
-    {selected && <footer className="explorer-selection">
-      <div className="explorer-commands">
-        <button className="explorer-info" title={t("taskDetails")} aria-label={t("taskDetails")} aria-expanded={info}
-          onClick={() => setInfo(!info)}>
-          <Info size={15} /><span className="truncate">{selected.title}</span>
-        </button>
-        <TaskActions task={selected} open={open} controls={taskControls(selected, tree)} />
-      </div>
-      {info && <TaskOverview key={selected.id} task={selected} data={data} tree={tree} navigate={navigate} openItem={openItem} />}
-    </footer>}
   </article>;
 }

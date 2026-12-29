@@ -18,14 +18,14 @@ function createFeed(projectId: string) {
     loading = controller;
     try {
       const [tasks, inbox] = await Promise.all(["/tasks", "/inbox"].map(path =>
-        gatewayRequest("GET", path + scope, undefined, { signal: controller.signal })));
+        gatewayRequest("GET", path + scope + (path === "/tasks" ? "&include_archived=true" : ""), undefined, { signal: controller.signal })));
       if (controller.signal.aborted) return;
       // The lists are separate reads. Never present a decision against a different attempt.
       const owned = (tasks as Task[]).filter(task => task.project_id === projectId);
       const current = new Map(owned.map(task => [task.id, task]));
       const valid = inbox.filter((entry: Item) => {
         const task = current.get(entry.task_id);
-        return task?.version === entry.version && (task.current?.id ?? task.id) === entry.run_id;
+        return !task?.archived_by && task?.version === entry.version && (task.current?.id ?? task.id) === entry.run_id;
       });
       state = { snapshot: { tasks: owned, inbox: valid }, loadError: "" };
     } catch (cause) {

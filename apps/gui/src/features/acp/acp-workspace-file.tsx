@@ -1,6 +1,7 @@
 import { acpFileLocation } from "./acp-file-context";
 import type { SourceRange } from "@/features/context";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { unzipSync } from "fflate";
 import { Loader2, Pencil, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,21 @@ const MonacoTextEditor = lazy(() => loadMonacoTextEditor().then(module => ({ def
 type MonacoViewState = Parameters<NonNullable<ComponentProps<typeof MonacoTextEditor>["viewStateRef"]>["current"] extends infer T ? (value: T) => void : never>[0];
 
 const FILE_VIEW_LIMIT = 32 * 1024 * 1024;
+
+// A writer may truncate the file before streaming a new DOCX. Inspect the
+// ZIP directory at the end without decompressing the document or its media.
+function hasWordDirectory(bytes: Uint8Array) {
+  let found = false;
+  try {
+    unzipSync(bytes, { filter(entry) {
+      if (entry.name === "word/document.xml" && entry.originalSize > 0) found = true;
+      return false;
+    } });
+    return found;
+  } catch {
+    return false;
+  }
+}
 
 function editableText(bytes: Uint8Array) {
   try {
@@ -119,6 +135,7 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
   const [editingTableText, setEditingTableText] = useState(false);
   const showEditor = classified.kind === "text" || editingTableText;
   const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof fetchAcpWorkspaceFileBytes>> | null>(null);
+  const isWord = classified.extension === "docx";
   const [loadError, setLoadError] = useState("");
   const [revision, setRevision] = useState(0);
   useEffect(() => subscribeAcpWorkspaceFiles(workspaceId, (paths) => {
@@ -180,7 +197,25 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     const draftAtStart = draftRef.current;
     const shouldApply = () => !controller.signal.aborted &&
       !savingRef.current && !viewerDirtyRef.current && draftRef.current === draftAtStart;
-    void fetchAcpWorkspaceFileBytes(workspaceId, path, limit, controller.signal).then((result) => {
+    let timer: number | undefined;
+    const retryDelays = [250, 500, 1000, 2000];
+    const read = async (attempt = 0) => {
+      if (!shouldApply()) return;
+      let result;
+      try {
+        result = await fetchAcpWorkspaceFileBytes(workspaceId, path, limit, controller.signal);
+        if (isWord && !result.tooLarge && !hasWordDirectory(result.bytes)) {
+          throw new Error(t("workspace.wordIncomplete"));
+        }
+      } catch (error) {
+        if (!shouldApply()) return;
+        if (isWord && attempt < retryDelays.length) {
+          timer = window.setTimeout(() => void read(attempt + 1), retryDelays[attempt]);
+        } else {
+          setLoadError(error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
       if (!shouldApply()) return;
       const content = showEditor && !result.tooLarge ? editableText(result.bytes) : null;
       setLoaded((previous) => previous &&
@@ -194,11 +229,15 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
       setOriginal(content?.original ?? "");
       setSavedText(content?.text ?? "");
       updateDraft(content?.text ?? "");
-    }).catch((error: unknown) => {
-      if (shouldApply()) setLoadError(String(error));
-    });
-    return () => controller.abort();
-  }, [revision, refreshBlocked, classified.kind, delimited, showEditor, path, workspaceId]);
+    };
+    // Open immediately, but coalesce watcher events while Word is writing.
+    if (isWord && revision > 0) timer = window.setTimeout(() => void read(), 300);
+    else void read();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [revision, refreshBlocked, classified.kind, isWord, delimited, showEditor, path, workspaceId, t]);
 
   const save = async () => {
     const submittedDraft = draftRef.current;
@@ -289,14 +328,15 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     </header>
   );
   const showImage = classified.kind === "image" && !loadError && loaded && !loaded.tooLarge;
-  const showOffice = !loadError && loaded && !loaded.tooLarge &&
+  const keepWord = isWord && loaded && !loaded.tooLarge;
+  const showOffice = (!loadError || keepWord) && loaded && !loaded.tooLarge &&
     (classified.kind === "office" || (editingSheet && writable && classified.extension === "xlsx"));
   let body;
   if (classified.kind === "file") {
     body = languageCheck?.path === path ? fallback : loading;
   } else if (delimited && !showEditor) {
     body = <DelimitedFileViewer filename={path} openSource={openSource} scrollStateRef={delimitedScrollRef} />;
-  } else if (loadError) {
+  } else if (loadError && !keepWord) {
     body = <div className="space-y-3 p-4">
       <p role="alert" className="text-destructive">{loadError}</p>
       <Button variant="secondary" onClick={() => setRevision((value) => value + 1)}>{t("workspace.reload")}</Button>
@@ -383,6 +423,12 @@ export function AcpWorkspaceFile({ workspaceId, path, writable, position, source
     >
       {!showImage && !showOffice && renderHeader()}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
+      {keepWord && loadError && <div role="alert" className="flex items-center justify-between gap-2 border-t px-4 py-2 text-sm">
+        <span>{t("workspace.wordRefreshFailed", { error: loadError })}</span>
+        <Button variant="secondary" size="sm" disabled={refreshBlocked} onClick={() => setRevision(value => value + 1)}>
+          {t("workspace.reload")}
+        </Button>
+      </div>}
       {saveError && <p role="alert" className="border-t px-4 py-2 text-destructive">{saveError}</p>}
     </section>
   );

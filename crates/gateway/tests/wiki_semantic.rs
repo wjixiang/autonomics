@@ -52,5 +52,54 @@ async fn wiki_v2_uses_gateway_auth_without_changing_legacy_routes() {
         .await
         .unwrap();
     assert_eq!(stale.status(), 409);
+    let entry: serde_json::Value = http
+        .post(format!("http://{}/api/v1/wiki/entries", host.addr))
+        .bearer_auth(&host.token)
+        .json(&serde_json::json!({"title":"Index test","content":"Text"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let endpoint = format!(
+        "{root}/semantic/v2/entries/{}",
+        entry["id"].as_str().unwrap()
+    );
+    assert_eq!(http.get(&endpoint).send().await.unwrap().status(), 401);
+    assert_eq!(http.post(&endpoint).send().await.unwrap().status(), 401);
+    let view: serde_json::Value = http
+        .get(&endpoint)
+        .bearer_auth(&host.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(view["phase"], "unbound");
+    assert_eq!(
+        http.post(&endpoint)
+            .bearer_auth(&host.token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        428
+    );
+    assert_eq!(
+        http.post(&endpoint)
+            .bearer_auth(&host.token)
+            .header("If-Match", "0")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
     host.stop().await;
 }

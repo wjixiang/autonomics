@@ -19,7 +19,6 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/inbox/{id}/{run}/decision", post(decide_inbox))
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/tasks/{id}/actions", post(task_action))
-        .route("/tasks/{id}/split", post(split_task))
         .route("/tasks/{id}/start", post(start_task))
         .route("/tasks/{id}/dispatch", post(dispatch_tasks))
         .route("/tasks/{id}/runs/{run}/review", post(review_task))
@@ -79,6 +78,8 @@ pub(crate) struct ProjectFilter {
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct TaskFilter {
+    #[serde(default)]
+    include_archived: bool,
     project_id: Option<String>,
     parent_id: Option<Uuid>,
 }
@@ -97,6 +98,9 @@ pub(crate) async fn list_tasks(
         .store
         .scoped_tasks(filter.project_id.as_deref())
         .await?;
+    if !filter.include_archived {
+        tasks.retain(|task| task.archived_by.is_none());
+    }
     if let Some(id) = filter.parent_id {
         tasks.retain(|task| task.parent_id == Some(id));
     }
@@ -195,16 +199,6 @@ pub(crate) async fn task_action(
     let task = state.tasks.store.command(id, input).await?;
     state.tasks.schedule_changed.notify_one();
     Ok(Json(task))
-}
-
-#[utoipa::path(post, path="/api/v1/tasks/{id}/split", tag="tasks",
-    request_body = SplitRequest, responses((status = 200, body = Vec<Uuid>), (status = 400), (status = 409)))]
-pub(crate) async fn split_task(
-    State(state): State<GatewayState>,
-    Path(id): Path<Uuid>,
-    Json(request): Json<SplitRequest>,
-) -> Result<Json<Vec<Uuid>>> {
-    Ok(Json(state.tasks.store.split(id, request).await?))
 }
 
 #[utoipa::path(post, path="/api/v1/tasks/{id}/dispatch", tag="tasks",

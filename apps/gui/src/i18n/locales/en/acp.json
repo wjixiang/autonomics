@@ -1022,6 +1022,8 @@
     "saveFile": "Save",
     "fileUnsaved": "Unsaved changes",
     "fileEditConflict": "The file changed on disk. Your draft is still here. Copy your changes before reopening the file.",
+    "wordIncomplete": "The Word file is incomplete or invalid.",
+    "wordRefreshFailed": "Refresh failed. Showing the last loaded version. {{error}}",
     "fileTooLarge": "This file is too large for this view.",
     "fileEditUnsupported": "Editing requires UTF-8 text with consistent line endings and no null bytes.",
     "fileDiscardPrompt": "Discard unsaved changes?",

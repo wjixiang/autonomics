@@ -1022,6 +1022,8 @@
     "saveFile": "保存",
     "fileUnsaved": "有未保存的更改",
     "fileEditConflict": "磁盘上的文件已发生变化。草稿仍在编辑器里，请复制改动后再重新打开文件。",
+    "wordIncomplete": "Word 文件不完整或格式无效。",
+    "wordRefreshFailed": "刷新失败，仍显示上次加载的版本。{{error}}",
     "fileTooLarge": "文件过大，无法在此视图中打开。",
     "fileEditUnsupported": "编辑仅支持换行格式一致且不含空字节的 UTF-8 文本。",
     "fileDiscardPrompt": "要放弃未保存的更改吗？",

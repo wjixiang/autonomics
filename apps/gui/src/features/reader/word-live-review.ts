@@ -7,7 +7,10 @@ type Entry = { group?: Entry[]; revision?: (undo: boolean) => void };
 // The pinned engine exposes these commands on DocxEditor. The Vite adapter
 // attaches the live instance to its client, never to a global or another tab.
 interface Editor {
-  input: { commandSelection: Selection | null; formatting: boolean };
+  insertText(text: string): void;
+  subscribeState(listener: () => void): () => void;
+  readonly writes: number;
+  input: { sel(): Selection | null; isComposing: boolean; commandSelection: Selection | null; formatting: boolean };
   history: Entry[];
   future: Entry[];
   onHistory?: (undo: boolean, redo: boolean) => void;
@@ -25,8 +28,8 @@ interface Editor {
 
 const bound = new WeakSet<Editor>();
 function editorFor(client: DocumentClient) {
-  const editor = (client as DocumentClient & { wordEditor?: Editor }).wordEditor;
-  if (!editor || client.closed) throw Error("Word editor unavailable");
+  const editor = manuscriptEditor(client);
+  if (!editor) throw Error("Word editor unavailable");
   if (!bound.has(editor)) {
     // Structural marks live outside the engine. Move their metadata together
     // with the matching native entry, including toolbar and keyboard undo.
@@ -45,6 +48,11 @@ function editorFor(client: DocumentClient) {
     bound.add(editor);
   }
   return editor;
+}
+
+export function manuscriptEditor(client?: DocumentClient) {
+  if (!client || client.closed) return;
+  return (client as DocumentClient & { wordEditor?: Editor }).wordEditor;
 }
 
 export function paragraphAddresses(client: DocumentClient) {

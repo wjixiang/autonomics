@@ -6,7 +6,7 @@ enum Change {
 }
 
 impl WikiHandle {
-    fn managed(&self) -> Result<&Managed> {
+    pub(super) fn managed(&self) -> Result<&Managed> {
         self.semantic.as_deref().ok_or_else(|| {
             unavailable("managed Wiki requires a persistent library and host resolver")
         })

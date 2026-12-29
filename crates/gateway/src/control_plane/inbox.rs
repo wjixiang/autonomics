@@ -128,6 +128,9 @@ impl ControlPlane {
     pub(super) async fn inbox(&self, project: Option<&str>) -> Result<Vec<InboxItem>> {
         let mut items = vec![];
         for task in self.store.scoped_tasks(project).await? {
+            if task.archived_by.is_some() {
+                continue;
+            }
             items.extend(self.items(&task).await);
         }
         items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));

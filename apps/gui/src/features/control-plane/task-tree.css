@@ -131,3 +131,17 @@
   .task-branch[data-kind=group] .work-progress { display: none; }
   .task-branch[data-kind=group] .task-tree-count { flex: none; }
 }
+
+:is(.task-branch, .explorer-line) [draggable=true] { cursor: grab; }
+:is(.task-branch, .explorer-line)[data-insert]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: var(--offset, var(--indent));
+  right: 3px;
+  height: 2px;
+  background: var(--primary);
+  border-radius: 1px;
+}
+[data-task-node][data-insert=before]::after { top: 0; }
+[data-task-node][data-insert=after]::after { bottom: 0; }

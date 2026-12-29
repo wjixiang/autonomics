@@ -411,3 +411,38 @@ async fn concurrent_edit_invalidates_the_old_batch() {
         "fresh marker"
     );
 }
+
+#[tokio::test]
+async fn inspect_and_requeue_one_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = Arc::new(Driver::default());
+    let h = open(tmp.path().join("wiki.db").to_str().unwrap(), d.clone()).await;
+    let id = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    h.create_entry_with_cells(
+        entry(id, "甲"),
+        vec![cell("md", "中文 marker"), cell("note", "批注")],
+    )
+    .await
+    .unwrap();
+    h.create_entry(entry(other, "乙")).await.unwrap();
+    assert_eq!(h.entry_index(id).await.unwrap().phase, "unbound");
+    assert!(h.reindex_entry(id, 0).await.is_err());
+    enable(&h).await;
+    let s = ready(&h).await;
+    let view = h.entry_index(id).await.unwrap();
+    assert_eq!(view.chunks.len(), 3);
+    assert!(view.chunks.iter().all(|x| x.valid_vector));
+    assert_eq!(view.chunks[0].text.as_deref(), Some("甲"));
+    assert_eq!(view.chunks[1].text.as_deref(), Some("中文 marker"));
+    assert_eq!(view.chunks[2].text.as_deref(), Some("批注"));
+    assert!(h.reindex_entry(id, s.revision - 1).await.is_err());
+    assert!(h.reindex_entry(Uuid::new_v4(), s.revision).await.is_err());
+    h.reindex_entry(id, s.revision).await.unwrap();
+    assert!(!h.entry_index(other).await.unwrap().pending);
+    ready(&h).await;
+    assert_eq!(h.entry_index(id).await.unwrap().chunks.len(), 3);
+    d.approvals.lock().unwrap().clear();
+    assert!(h.entry_index(id).await.unwrap().chunks.is_empty());
+    assert!(h.reindex_entry(id, s.revision).await.is_err());
+}

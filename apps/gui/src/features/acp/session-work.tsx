@@ -23,7 +23,7 @@ export function SessionWork({ detail, busy, run }: Props) {
   const tasks = snapshot?.tasks ?? [];
   const tree = taskIndex(tasks);
   const rows = tree.rows();
-  const bound = tree.byId.get(work?.task_id ?? "");
+  const bound = tree.all.get(work?.task_id ?? "");
   const locked = tasks.some(task => (unresolved(task) || task.current?.status === "queued") && task.current &&
     (task.current.claimed_session_id === detail.id || task.current.binding?.session_id === detail.id || task.current.id === work?.run_id));
   const disabled = busy || locked || detail.archived || !!detail.queued_prompts?.length ||
@@ -48,11 +48,12 @@ export function SessionWork({ detail, busy, run }: Props) {
     <select className={selectStyle} aria-label={t("focusTask")} disabled={disabled || !snapshot}
       value={work?.task_id ?? ""} onChange={e => update("work", { task_id: e.target.value || null })}>
       <option value="">{t("noFocus")}</option>
+      {bound?.archived_by && <option disabled value={bound.id}>{bound.title} · {t("archives")}</option>}
       {rows.map(({task, depth}) => <option key={task.id} value={task.id}>{taskOptionLabel(task, depth)}</option>)}
     </select>
     {work && <div className="space-y-1">
       <p className="break-words">{bound ? [...tree.ancestors(bound), bound].map(t => t.title).join(" / ") + " · " + t("status." + bound.status) : work.task_id}</p>
-      {!locked && work.run_id && bound &&
+      {!locked && work.run_id && bound && !bound.archived_by &&
         <Button size="xs" variant="outline" disabled={disabled} onClick={() => update("work", { task_id: bound.id })}>{t("focusOnly")}</Button>}
     </div>}
     {!locked && snapshot && (choices.length ? <>

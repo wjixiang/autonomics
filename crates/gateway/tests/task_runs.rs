@@ -1639,6 +1639,35 @@ async fn dispatch_subtree_validates_snapshot_and_routes_each_task_once() {
         "parent_id":root,"title":"Manual claim","await_claim":true
     })))
     .await;
+    let archived = Uuid::new_v4();
+    ok(http
+        .put(url(archived))
+        .json(&json!({"parent_id":root,"title":"Archived branch"})))
+    .await;
+    ok(http
+        .post(format!("{}/actions", url(archived)))
+        .json(&json!({
+            "version":1,"action":{"kind":"archive"}
+        })))
+    .await;
+    for include in [false, true] {
+        let tasks = ok(http.get(format!(
+            "{base}/tasks?project_id=p&include_archived={include}"
+        )))
+        .await;
+        assert_eq!(
+            tasks
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["id"] == json!(archived)),
+            include
+        );
+    }
+    assert_eq!(
+        focus(json!(archived)).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
     let request = json!({
         "project_id":"p","scope":"subtree","tasks":{
             (root.to_string()):{"version":1,"harness_id":harness},
@@ -1677,6 +1706,15 @@ async fn dispatch_subtree_validates_snapshot_and_routes_each_task_once() {
     }
 
     let result = ok(dispatch(&request)).await;
+    assert!(ok(http.get(url(archived))).await.get("current").is_none());
+    send(
+        http.post(format!("{}/actions", url(root))).json(&json!({
+            "version":2,"action":{"kind":"archive"}
+        })),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
     assert_eq!(result["queued"], json!([root, child, leaf]));
     assert_eq!(result["skipped"].as_array().unwrap().len(), 3);
     send(dispatch(&request), token, StatusCode::CONFLICT).await;
@@ -1806,7 +1844,7 @@ async fn dispatch_single_then_only_new_descendants_without_replacing_attempts() 
 }
 
 #[tokio::test]
-async fn split_any_task_atomically_into_an_arbitrarily_deep_plan() {
+async fn create_and_move_tasks_in_an_arbitrarily_deep_plan() {
     let daemon = start_test_gateway().await;
     let input = fixture(&daemon).await;
     let token = &daemon.token;
@@ -1814,46 +1852,21 @@ async fn split_any_task_atomically_into_an_arbitrarily_deep_plan() {
     let base = format!("http://{}/api/v1/tasks", daemon.addr);
     let ok = |request| send(request, token, StatusCode::OK);
     let root = input["parent_id"].as_str().unwrap();
-    let split = format!("{base}/{root}/split");
-    // More than the default JSON nesting limit, with a sibling at the top.
-    let mut parent = root.to_string();
-    let mut nodes = Vec::new();
+    let create = |id: Uuid, parent: &str, title: &str| {
+        http.put(format!("{base}/{id}"))
+            .json(&json!({"parent_id":parent,"title":title}))
+    };
+    // Each request attaches one node, independent of the depth of its parent.
+    let mut parent = root.to_owned();
+    let mut ids = Vec::new();
     for i in 0..150 {
-        let id = Uuid::new_v4().to_string();
-        nodes.push(json!({"id":id,"title":format!("Level {i}"),"parent_id":parent}));
-        parent = id;
+        let id = Uuid::new_v4();
+        ok(create(id, &parent, &format!("Level {i}"))).await;
+        parent = id.to_string();
+        ids.push(parent.clone());
     }
     let sibling = Uuid::new_v4();
-    nodes.push(json!({"id":sibling,"parent_id":root,"title":"Sibling"}));
-    let request = json!({"project_id":"p","version":1,"tasks":nodes});
-    let mut bad = request.clone();
-    bad["tasks"][150]["parent_id"] = json!(Uuid::new_v4());
-    send(http.post(&split).json(&bad), token, StatusCode::BAD_REQUEST).await;
-    assert_eq!(ok(http.get(&base)).await.as_array().unwrap().len(), 1);
-    for (field, value) in [("project_id", json!("q")), ("version", json!(2))] {
-        let mut stale = request.clone();
-        stale[field] = value;
-        send(http.post(&split).json(&stale), token, StatusCode::CONFLICT).await;
-    }
-    let mut duplicate = request.clone();
-    duplicate["tasks"][0]["id"] = json!(sibling);
-    send(
-        http.post(&split).json(&duplicate),
-        token,
-        StatusCode::BAD_REQUEST,
-    )
-    .await;
-    let ids = ok(http.post(&split).json(&request)).await;
-    assert_eq!(ids.as_array().unwrap().len(), 151);
-    assert_eq!(ok(http.post(&split).json(&request)).await, ids);
-    let mut partial = request.clone();
-    partial["tasks"][150]["id"] = json!(Uuid::new_v4());
-    send(
-        http.post(&split).json(&partial),
-        token,
-        StatusCode::CONFLICT,
-    )
-    .await;
+    ok(create(sibling, root, "Sibling")).await;
     let tasks = ok(http.get(&base)).await;
     let tasks = tasks.as_array().unwrap();
     assert_eq!(tasks.len(), 152);
@@ -1869,17 +1882,14 @@ async fn split_any_task_atomically_into_an_arbitrarily_deep_plan() {
     let top = ok(http.get(format!("{base}/{root}"))).await;
     assert_eq!(top["progress"]["total"], 2);
     assert_eq!(top["criteria"].as_array().unwrap().len(), 1);
-    // A leaf can be split in turn, and any newly created task can be edited,
-    // moved and assigned through the normal task endpoints.
     let next = Uuid::new_v4();
-    let body = json!({"project_id":"p","version":1,"tasks":[{"id":next,"title":"Deepest","parent_id":parent}]});
-    ok(http.post(format!("{base}/{parent}/split")).json(&body)).await;
+    ok(create(next, &parent, "Deepest")).await;
     let actions = format!("{base}/{next}/actions");
     ok(http.post(&actions).json(&json!({"version":1,"action":{
         "kind":"edit","title":"Independent","description":"","priority":0,"depends_on":[],"constraints":[]
     }}))).await;
     send(
-        http.post(format!("{base}/{}/actions", ids[0].as_str().unwrap()))
+        http.post(format!("{base}/{}/actions", ids[0]))
             .json(&json!({
                 "version":1,"action":{"kind":"move","parent_id":next,"sort_order":0}
             })),

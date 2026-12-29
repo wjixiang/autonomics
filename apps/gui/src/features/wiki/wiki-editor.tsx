@@ -12,6 +12,7 @@ import { ChevronDown, ChevronRight, Loader2, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { EntryIndexPanel } from "./entry-index";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ReadingView } from "./reading-view";
@@ -222,6 +223,9 @@ function SidePanel({
   return (
     <div className="text-sm" aria-label={t("surface.panelAria")}>
       <LinksTab entry={entry} onNavigate={onNavigate} />
+      <DetailSection title={t("entryIndex.title")}>
+        <EntryIndexPanel key={entry.id + ":" + entry.mtime} entryId={entry.id} />
+      </DetailSection>
       <DetailSection title={t("surface.history")}><HistoryTab entry={entry} /></DetailSection>
     </div>
   );

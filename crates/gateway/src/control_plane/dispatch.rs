@@ -133,7 +133,11 @@ impl Store {
         }
         let ids = match request.scope {
             DispatchScope::Task => vec![root],
-            DispatchScope::Subtree => tree.subtree(root),
+            DispatchScope::Subtree => tree
+                .subtree(root)
+                .into_iter()
+                .filter(|id| tree.nodes[id].archived_by.is_none())
+                .collect(),
         };
         let mut queued = vec![];
         let mut skipped = vec![];

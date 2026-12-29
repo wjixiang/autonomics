@@ -1,4 +1,22 @@
 {
+  "entryIndex": {
+    "title": "嵌入索引",
+    "loading": "读取中…",
+    "pending": "等待索引更新",
+    "empty": "未找到分块",
+    "incomplete": "索引不完整",
+    "indexed": "已索引",
+    "reindex": "重新索引当前词条",
+    "refresh": "刷新",
+    "setup": "请在 Wiki 侧栏的「本地索引」中配置或启用索引。",
+    "library": "全库状态",
+    "done": "当前词条已重新索引。",
+    "view": "查看分块（{{total}}） · 有效向量 {{valid}} / {{total}}",
+    "cell": "卡片 {{number}}",
+    "bytes": "字节 {{start}}–{{end}}",
+    "invalid": "向量缺失或损坏",
+    "hint": "仅处理已保存的内容，复用校验通过的向量。"
+  },
   "semantic": {
     "settings": "本地索引",
     "hybrid": "混合检索",

@@ -6,6 +6,7 @@
  * and live SSE `acp` frames — completely separate from internal agent runtime state.
  */
 
+import { playAgentSound } from "@/lib/agent-sound";
 import type { PromptFileMention } from "@/types";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import i18next from "i18next";
@@ -386,6 +387,7 @@ function notifyAcpTurnCompleted(
     peakConcurrentRuns = 0;
   }
 
+  void playAgentSound(failed ? "failure" : "completion");
   if (failed) {
     toast.error(i18next.t("acp:session.taskFailedToast", { title }), {
       id: toastId,
@@ -443,6 +445,7 @@ function notifyAcpAttentionRequested(
     if (oldest !== undefined) notifiedPermissionIds.delete(oldest);
   }
 
+  void playAgentSound("attention");
   const session =
     state.details[sessionId] ?? state.sessions.find((item) => item.id === sessionId);
   if (openers?.isSessionActive?.(sessionId)) return;

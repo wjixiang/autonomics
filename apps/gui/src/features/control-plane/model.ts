@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import type { AcpWorkspace, HarnessConfig, PendingPermission } from "@/features/acp";
 
-export type Section = "tasks" | "inbox";
+export type Section = "tasks" | "inbox" | "archives";
 export type Criterion = {
   id: string;
   description: string;
@@ -50,6 +50,7 @@ export type Task = {
   updated_at: number;
   project_id: string;
   parent_id: string | null;
+  archived_by?: string;
   title: string;
   description: string;
   priority: number;
@@ -80,12 +81,12 @@ export type Data = {
   workspaces: AcpWorkspace[];
   harnesses: HarnessConfig[];
 };
-export type TaskCommand = "newTask" | "split" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
+export type TaskCommand = "archive" | "restore" | "newTask" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
   | "addCriterion" | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "audit" | "checkpoint" | "continue";
 export type Action =
   | { kind: "newTask" }
   | { kind: "revise" | "verify"; task: Task; criterion: Criterion }
-  | { kind: TaskCommand; task: Task; destination?: string | null; seed?: Criterion };
+  | { kind: TaskCommand; task: Task };
 export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
 export const itemKey = (item: Item) => [item.task_id, item.run_id, item.kind, item.request?.request_id].join("/");
@@ -115,21 +116,25 @@ export function taskProgress(task: Task) {
     : { done: task.criteria.filter(c => c.accepted_at_version != null).length, total: task.criteria.length };
 }
 
-export function taskIndex(tasks: Task[]) {
+export function taskIndex(allTasks: Task[], archived = false) {
+  const all = new Map(allTasks.map(task => [task.id, task]));
+  const tasks = allTasks.filter(task => !!task.archived_by === archived);
+  const archivedParents = new Set(allTasks.filter(t => t.archived_by).map(t => t.parent_id));
   const byId = new Map(tasks.map(task => [task.id, task]));
   const children = new Map<string | null, Task[]>();
   for (const task of tasks) {
-    const list = children.get(task.parent_id) ?? [];
+    const parent = task.parent_id && byId.has(task.parent_id) ? task.parent_id : null;
+    const list = children.get(parent) ?? [];
     list.push(task);
-    children.set(task.parent_id, list);
+    children.set(parent, list);
   }
   for (const list of children.values()) list.sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
   function ancestors(task: Task) {
     const path: Task[] = [];
-    let current = byId.get(task.parent_id ?? "");
-    while (current && path.length < tasks.length) {
+    let current = all.get(task.parent_id ?? "");
+    while (current && path.length < all.size) {
       path.push(current);
-      current = byId.get(current.parent_id ?? "");
+      current = all.get(current.parent_id ?? "");
     }
     return path.reverse();
   }
@@ -150,13 +155,15 @@ export function taskIndex(tasks: Task[]) {
     }
     return result;
   }
-  const ready = (task: Task) => task.depends_on.every(id => byId.get(id)?.status === "done");
+  const ready = (task: Task) => task.depends_on.every(id => all.get(id)?.status === "done");
   // In preorder each subtree is contiguous. Aggregate incoming link positions
   // and running descendants once for all rows, including collapsed branches.
   const order = rows();
   const state = new Map(order.map(({ task }, i) => [task.id, {
-    start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: openTask(task),
-    expandable: !task.paused && task.status !== "cancelled",
+    start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: !archived && openTask(task),
+    archivedChild: archivedParents.has(task.id),
+    archiveLocked: ["queued", "scheduled", "needs_confirmation"].includes(task.current?.status ?? ""),
+    expandable: !archived && !task.paused && task.status !== "cancelled",
     queued: task.current?.status === "queued" && !!task.current.dispatch_root_id, planned: false,
   }]));
   for (const { task } of order) {
@@ -183,6 +190,8 @@ export function taskIndex(tasks: Task[]) {
       parent.minRef = Math.min(parent.minRef, entry.minRef);
       parent.maxRef = Math.max(parent.maxRef, entry.maxRef);
       parent.busy ||= entry.busy;
+      parent.archiveLocked ||= entry.archiveLocked;
+      parent.archivedChild ||= entry.archivedChild;
       parent.planned ||= entry.planned;
       parent.queued ||= entry.queued;
     }
@@ -200,7 +209,9 @@ export function taskIndex(tasks: Task[]) {
     const entry = state.get(task.id);
     return entry && (entry.minRef < entry.start || entry.maxRef > entry.end);
   };
-  return { byId, children, ancestors, descendants, rows, ready, active, expandable, busy, planned, queued, branch, referenced };
+  const archiveLocked = (task: Task) => !!state.get(task.id)?.archiveLocked || busy(task);
+  const archivedChild = (task: Task) => !!state.get(task.id)?.archivedChild;
+  return { all, archived, archiveLocked, archivedChild, byId, children, ancestors, descendants, rows, ready, active, expandable, busy, planned, queued, branch, referenced };
 }
 export type TaskIndex = ReturnType<typeof taskIndex>;
 
@@ -213,7 +224,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const canRetry = !!run && ["failed", "cancelled", "abandoned"].includes(run.status);
   const canContinue = canRetry || run?.review?.decision === "return";
   const busy = tree.busy(task);
-  const deleteBlock = tree.referenced(task) ? "deleteReferenced" : busy ? "deleteRunning" : undefined;
+  const deleteBlock = tree.referenced(task) ? "deleteReferenced" : busy ? "deleteRunning" : tree.archivedChild(task) ? "deleteArchived" : undefined;
   const primary: TaskCommand[] = [];
   const more: TaskCommand[] = [];
   const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept")
@@ -225,7 +236,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   if (run?.status === "unknown") primary.push("reconcile");
   if (canRetry && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("retry");
   if (canContinue && run?.checkpoint && !task.paused && tree.ready(task) && tree.ancestors(task).every(openTask)) primary.push("continue");
-  if (expandable) primary.push("newTask", "split");
+  if (expandable) primary.push("newTask");
   if (canFinish && task.status !== "in_review") primary.push("complete");
   if (run && run.review?.decision !== "accept" && !final) more.push("checkpoint");
   if (!busy && expandable) more.push("edit");
@@ -238,10 +249,16 @@ export function taskControls(task: Task, tree: TaskIndex) {
     if (!run && resolved) more.push("cancel");
   }
   if (run && ["awaiting_claim", "scheduled", "queued", "needs_confirmation", "preparing", "running", "dispatching"].includes(run.status)) primary.push("cancelRun");
-  more.push("deleteTask");
-  const disabled = (kind: TaskCommand) => kind === "deleteTask" ? !!deleteBlock : kind === "cancelRun" && !!run?.cancel_requested_at;
+  more.push("archive", "deleteTask");
+  const disabled = (kind: TaskCommand) => kind === "archive" ? tree.archiveLocked(task)
+    : kind === "deleteTask" ? !!deleteBlock : kind === "cancelRun" && !!run?.cancel_requested_at;
   const label = (kind: TaskCommand) => kind === "newTask" ? "newChild"
     : kind === "start" && run ? "dispatchChildren"
     : kind === "cancelRun" && disabled(kind) ? "cancelling" : kind;
+  if (task.archived_by) {
+    const canRestore = task.archived_by === task.id && !parent;
+    return { primary: canRestore ? ["restore" as const] : [], more: [] as TaskCommand[],
+      disabled, label, canContinue: false, deleteBlock: undefined, active, expandable };
+  }
   return { primary, more, disabled, label, canContinue, deleteBlock, active, expandable };
 }

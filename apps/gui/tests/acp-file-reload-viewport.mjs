@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { strToU8, zipSync } from 'fflate';
 import * as XLSX from 'xlsx';
 
 function multiPagePdf(pageTexts) {
@@ -160,6 +161,11 @@ try {
   let latePdfBytes = Buffer.from('corrupt-initial-pdf');
   let lateTextReady = false;
   let csvText = makeCsv('CSV_V1');
+  const makeWord = text => Buffer.from(zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`),
+  }));
+  let wordBytes = makeWord('WORD_V1');
+  let wordReads = 0;
   let xlsxBytes = makeWorkbook('XLSX_V1');
   let textContent = makeText('TXT_V1');
   let textFailOnce = false;
@@ -217,6 +223,7 @@ try {
         fileEntry('notes.txt', textContent.length),
         fileEntry('report.pdf', pdfBytes.length),
         fileEntry('results.csv', csvText.length),
+        fileEntry('paper.docx', wordBytes.length),
         fileEntry('workbook.xlsx', xlsxBytes.length),
         fileEntry('plot.png', 4096),
         fileEntry('late.pdf', latePdfBytes.length),
@@ -235,6 +242,10 @@ try {
     }
     if (path === '/acp/workspaces/ws-1/file' && method === 'GET') {
       const filename = url.searchParams.get('path');
+      if (filename === 'paper.docx') {
+        wordReads++;
+        return route.fulfill({ contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', body: wordBytes });
+      }
       if (filename === 'notes.txt') {
         if (textFailOnce) {
           textFailOnce = false;
@@ -281,6 +292,32 @@ try {
   await filesTree.locator('[data-file-row="report.pdf"]').waitFor();
   const workspaceTabName = await page.locator('[data-editor-tabs-scroll]').getByRole('tab', { selected: true }).getAttribute('aria-label');
   const workspaceTab = page.locator('[data-editor-tabs-scroll]').getByRole('tab', { name: workspaceTabName, exact: true });
+
+  // A writer can leave a partial ZIP on disk and send no further notification.
+  await filesTree.locator('[data-file-row="paper.docx"]').click();
+  const wordView = page.getByRole('region', { name: 'paper.docx', exact: true });
+  await wordView.getByText('WORD_V1').waitFor();
+  wordBytes = makeWord('WORD_V2').subarray(0, -22);
+  wordReads = 0;
+  const partial = page.waitForResponse(response => response.url().includes('/file?path=paper.docx'));
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) window.emitWorkspaceFileChanges(['paper.docx']);
+  });
+  await partial;
+  wordBytes = makeWord('WORD_V2');
+  await wordView.getByText('WORD_V2').waitFor();
+  assert.equal(wordReads, 2);
+  assert.equal(await wordView.getByRole('alert').count(), 0);
+
+  wordBytes = Buffer.alloc(0);
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['paper.docx']));
+  await wordView.getByRole('alert').filter({ hasText: 'last loaded version' }).waitFor();
+  assert.ok(await wordView.getByText('WORD_V2').isVisible());
+  wordBytes = makeWord('WORD_V3');
+  await wordView.getByRole('alert').getByRole('button').click();
+  await wordView.getByText('WORD_V3').waitFor();
+  assert.equal(await wordView.getByRole('alert').count(), 0);
+  await workspaceTab.click();
 
   // 1. PDF viewer: scroll, zoom, active sidebar pane survive live reload and transient corrupt PDF recovery.
   await filesTree.locator('[data-file-row="report.pdf"]').click();

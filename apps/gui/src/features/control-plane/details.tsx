@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, ListTree, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
+import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
 import { Tabs } from "@base-ui/react/tabs";
 import { CriteriaPanel } from "./criteria-panel";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -108,14 +108,15 @@ const commandIcons: Partial<Record<TaskCommand, LucideIcon>> = {
   start: Play, newTask: Plus, audit: ClipboardCheck, retry: RotateCcw, complete: CircleCheck, continue: Play, confirm: Play,
 };
 
-export function TaskActions({ task, open, controls }: { task: Task; open: Open; controls: ReturnType<typeof taskControls> }) {
+export function TaskActions({ task, open, controls, showAddChild = false }: { showAddChild?: boolean; task: Task; open: Open; controls: ReturnType<typeof taskControls> }) {
   const { t } = useTranslation("work");
   const { primary, more, disabled, deleteBlock } = controls;
+  if (task.archived_by) return primary.includes("restore")
+    ? <Button size="sm" variant="outline" onClick={() => open({ kind: "restore", task })}>{t("restore")}</Button>
+    : <span className="text-xs text-muted-foreground">{t("restoreParent")}</span>;
   return <div className="work-actions">
-    {primary.map((kind, i) => {
+    {primary.filter(kind => showAddChild || kind !== "newTask").map((kind, i) => {
       const Icon = commandIcons[kind];
-      if (kind === "split") return <Button key={kind} size="sm" variant="outline" title={t(kind)} aria-label={t(kind)}
-        onClick={() => open({ kind, task })}><ListTree /><span className="split-label">{t(kind)}</span></Button>;
       return <Button key={kind} size="sm" variant={kind === "cancelRun" ? "destructive" : i === 0 ? "default" : "outline"}
         disabled={disabled(kind)} onClick={() => open({ kind, task })}>
         {Icon && <Icon />}{t(controls.label(kind))}
@@ -190,7 +191,7 @@ export function TaskOverview({ task, tree, data, openItem, navigate, commands, i
       </button>)}</div>}
     {!!task.depends_on.length && <details className="work-dependencies">
       <summary>{t("dependsOn")} · {task.depends_on.length}</summary>
-      {task.depends_on.map(id => tree.byId.get(id)).map(n => n && <TaskLink key={n.id} node={n} navigate={navigate} />)}
+      {task.depends_on.map(id => tree.all.get(id)).map(n => n && <TaskLink key={n.id} node={n} navigate={navigate} />)}
     </details>}
     {!tree.ready(task) && <p className="work-note">{t("waitingDependencies")}</p>}
   </div>;
@@ -265,7 +266,7 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
   return <article>
     {navigation}
     <TaskOverview task={task} data={data} tree={tree} openItem={openItem} navigate={navigate}
-      commands={<TaskActions task={task} open={open} controls={controls} />}
+      commands={<TaskActions showAddChild task={task} open={open} controls={controls} />}
       inboxControls={item && <InboxControls item={item} write={write} writing={writing} />} />
     {section ? <Tabs.Root className="work-sections" value={section} ref={tabs}
       onValueChange={key => {

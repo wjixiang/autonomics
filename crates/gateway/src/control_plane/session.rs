@@ -43,6 +43,7 @@ impl ControlPlane {
     }
 
     async fn task_work(&self, task: &Task, workspace: &str) -> Result<SessionWorkContext> {
+        task.require_unarchived()?;
         let project_id = task.project_id.clone();
         if task.input.workspace_id != workspace
             || self.store.projects().await?.workspace(&project_id)? != workspace

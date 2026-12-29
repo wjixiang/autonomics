@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  type LucideIcon, Ban, Check, ChevronRight, Circle, CircleCheck, ClipboardCheck, ClipboardList, CornerDownRight,
+  type LucideIcon, Archive, ArchiveRestore, Ban, Check, ChevronRight, Circle, CircleCheck, ClipboardCheck, ClipboardList, CornerDownRight,
   ListChecks, ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2,
 } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -11,6 +11,9 @@ import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow } from
 import { RunActivity, RunSessionButton } from "./run-record";
 import { taskControls, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
 import type { WorkRequest } from "./task-center";
+import { toast } from "sonner";
+import { gatewayRequest, GatewayHttpError } from "@/gateway";
+import { useWorkSnapshot } from "./work-snapshot";
 import "./task-tree.css";
 
 const transfer = "application/x-autonomics-task";
@@ -21,10 +24,10 @@ type Props = {
   show: (request: WorkRequest) => void;
 };
 
-type Command = (task: Task, kind: TaskCommand, destination?: string | null) => void;
+type Command = (task: Task, kind: TaskCommand) => void;
 
 const menuIcons: Record<TaskCommand, LucideIcon> = {
-  newTask: CornerDownRight, split: ListTree, start: Play, edit: Pencil, move: Move, addCriterion: ListChecks,
+  archive: Archive, restore: ArchiveRestore, newTask: CornerDownRight, start: Play, edit: Pencil, move: Move, addCriterion: ListChecks,
   pause: Pause, resume: Play, complete: CircleCheck, cancel: Ban, deleteTask: Trash2, cancelRun: Square,
   retry: RotateCcw, confirm: Check, reconcile: SearchCheck, audit: ClipboardCheck,
   checkpoint: Save, continue: Play,
@@ -38,7 +41,7 @@ export function TaskMenu({ task, tree, controls, onOpen, onNewRoot, command, chi
   const parent = tree.byId.get(task.parent_id ?? "");
   const canAddSibling = !task.parent_id || !!parent && tree.expandable(parent);
   const available = [...controls.primary, ...controls.more];
-  const other = available.filter(kind => !["newTask", "split", "start", "cancel", "cancelRun", "deleteTask"].includes(kind));
+  const other = available.filter(kind => !["newTask", "start", "cancel", "cancelRun", "deleteTask"].includes(kind));
   const danger = available.filter(kind => ["cancel", "cancelRun", "deleteTask"].includes(kind));
   const hint = !controls.expandable ? "menuInactive" : !controls.active ? "reopenHint"
     : !available.includes("start") ? "menuAssigned" : undefined;
@@ -56,61 +59,115 @@ export function TaskMenu({ task, tree, controls, onOpen, onNewRoot, command, chi
     {children}
     <ContextMenuContent className="w-48 max-h-(--available-height)">
       <ContextMenuItem onClick={onOpen}><ClipboardList />{t("openTask")}</ContextMenuItem>
-      <ContextMenuSeparator />
-      {item("newTask")}
-      <ContextMenuItem disabled={!canAddSibling} onClick={() => parent ? command(parent, "newTask") : onNewRoot()}>
-        <Plus />{t("newSibling")}
-      </ContextMenuItem>
-      {item("split")}
-      {item("start")}
-      {hint && <p className="px-2 py-1 text-xs text-muted-foreground">{t(hint)}</p>}
-      {other.length > 0 && <ContextMenuSeparator />}
-      {other.map(kind => item(kind))}
-      <ContextMenuSeparator />
-      {danger.map(kind => item(kind, true))}
+      {task.archived_by ? (available.includes("restore") ? item("restore") :
+        <p className="px-2 py-1 text-xs text-muted-foreground">{t("restoreParent")}</p>) : <>
+        <ContextMenuSeparator />
+        {item("newTask")}
+        <ContextMenuItem disabled={!canAddSibling} onClick={() => parent ? command(parent, "newTask") : onNewRoot()}>
+          <Plus />{t("newSibling")}
+        </ContextMenuItem>
+        {item("start")}
+        {hint && <p className="px-2 py-1 text-xs text-muted-foreground">{t(hint)}</p>}
+        {other.length > 0 && <ContextMenuSeparator />}
+        {other.map(kind => item(kind))}
+        <ContextMenuSeparator />
+        {danger.map(kind => item(kind, true))}
+        {controls.disabled("archive") && <p className="px-2 py-1 text-xs text-muted-foreground">{t("archiveLocked")}</p>}
+      </>}
     </ContextMenuContent>
   </ContextMenu>;
 }
 
-export function useTaskDrag(tree: TaskIndex, command: Command) {
+type Placement = "before" | "after" | "inside";
+
+export function useTaskDrag(tree: TaskIndex, projectId: string, moved: (task: Task, parent?: Task) => void) {
   const { t } = useTranslation("work");
-  const [drag, setDrag] = useState<string>();
+  const { refresh } = useWorkSnapshot(projectId, false);
+  const [drag, setDrag] = useState<Task>();
   const [target, setTarget] = useState<string>();
-  const moving = drag && tree.byId.get(drag);
-  const excluded = new Set(moving ? [moving, ...tree.descendants(moving)].map(n => n.id) : []);
-  function dropZone(parent?: Task) {
-    const dest = parent?.id ?? null;
-    const allowed = moving && moving.parent_id !== dest && (!parent || (!excluded.has(parent.id) && tree.expandable(parent)));
+  const [saving, setSaving] = useState(false);
+  const excluded = useMemo(() => new Set(drag ? [drag, ...tree.descendants(drag)].map(n => n.id) : []), [drag, tree]);
+
+  function reset() {
+    setDrag(undefined);
+    setTarget(undefined);
+  }
+
+  async function move(task: Task, parent: Task | undefined, placement: Placement, anchor?: Task) {
+    setSaving(true);
+    try {
+      await gatewayRequest("POST", "/tasks/" + task.id + "/actions", {
+        version: task.version,
+        action: { kind: "move", parent_id: parent?.id ?? null,
+          before_id: placement === "before" ? anchor?.id : undefined,
+          after_id: placement === "after" ? anchor?.id : undefined },
+      });
+      await refresh(true);
+      moved(task, parent);
+    } catch (error) {
+      toast.error(error instanceof GatewayHttpError && error.status === 409
+        ? t("conflict") + " " + error.message : String(error));
+      await refresh(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function dropZone(anchor?: Task) {
+    const key = anchor?.id ?? "root";
+    function resolve(event: DragEvent) {
+      if (!drag || excluded.has(key)) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const fraction = (event.clientY - rect.top) / rect.height;
+      const placement: Placement = !anchor ? "inside" : fraction < 0.28 ? "before" : fraction > 0.72 ? "after" : "inside";
+      const parent = placement === "inside" ? anchor : tree.byId.get(anchor?.parent_id ?? "");
+      const dest = parent?.id ?? null;
+      if (dest !== drag.parent_id && parent && !tree.expandable(parent)) return;
+      if (dest === drag.parent_id) {
+        const siblings = tree.children.get(dest) ?? [];
+        const index = siblings.findIndex(task => task.id === drag.id);
+        if (placement === "inside" ? index === siblings.length - 1
+          : siblings[index + (placement === "before" ? 1 : -1)]?.id === key) return;
+      }
+      return { placement, parent };
+    }
     return {
-      "data-target": !!allowed && target === (dest ?? "root"),
+      "data-target": target === key + ":inside",
+      "data-insert": target === key + ":before" ? "before" : target === key + ":after" ? "after" : undefined,
       onDragOver(event: DragEvent) {
-        if (!allowed) return;
+        const drop = resolve(event);
+        if (!drop) return setTarget(undefined);
         event.preventDefault();
+        event.stopPropagation();
         event.dataTransfer.dropEffect = "move";
-        setTarget(dest ?? "root");
+        setTarget(key + ":" + drop.placement);
       },
-      onDragLeave() { setTarget(undefined); },
+      onDragLeave(event: DragEvent) {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setTarget(prev => prev?.startsWith(key + ":") ? undefined : prev);
+      },
       onDrop(event: DragEvent) {
-        if (!allowed || !moving || event.dataTransfer.getData(transfer) !== moving.id) return;
+        const drop = resolve(event);
+        if (!drop || !drag || event.dataTransfer.getData(transfer) !== drag.id) return;
         event.preventDefault();
-        setDrag(undefined);
-        setTarget(undefined);
-        command(moving, "move", dest);
+        event.stopPropagation();
+        reset();
+        void move(drag, drop.parent, drop.placement, anchor);
       },
     };
   }
   function dragSource(task: Task, draggable: boolean) {
     return {
-      draggable,
+      draggable: draggable && !saving,
       onDragStart(event: DragEvent) {
         event.dataTransfer.setData(transfer, task.id);
         event.dataTransfer.effectAllowed = "move";
-        setDrag(task.id);
+        setDrag(task);
       },
-      onDragEnd() { setDrag(undefined); setTarget(undefined); },
+      onDragEnd: reset,
     };
   }
-  const root = moving && <div className="task-drop-root" {...dropZone()}><ListTree size={14} />{t("root")}</div>;
+  const root = drag && <div className="task-drop-root" {...dropZone()}><ListTree size={14} />{t("root")}</div>;
   return { dropZone, dragSource, root };
 }
 
@@ -171,7 +228,7 @@ export function useTaskDashboard(projectId: string, tree: TaskIndex) {
     for (const node of [...tree.ancestors(task), task]) next.set(node.id, true);
     save(next, false);
   }
-  return { items, summaries, counts, active, select, expand, reveal, canFold, anyOpen, toggleAll };
+  return { projectId, items, summaries, counts, active, select, expand, reveal, canFold, anyOpen, toggleAll };
 }
 
 function Progress({ progress, label }: { progress: Task["progress"]; label: string }) {
@@ -236,11 +293,13 @@ export function TaskTree({ dashboard, tree, show }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState("");
   const tabStop = items.some(item => item.row.key === focus) ? focus : items[0]?.row.key;
-  const command: Command = (task, kind, destination) => {
-    if (kind === "newTask" || kind === "split") dashboard.reveal(task);
-    show({ section: "tasks", id: task.id, action: "command", version: task.version, command: kind, destination });
+  const command: Command = (task, kind) => {
+    if (kind === "newTask") dashboard.reveal(task);
+    show({ section: "tasks", id: task.id, action: "command", version: task.version, command: kind });
   };
-  const { dragSource, dropZone, root } = useTaskDrag(tree, command);
+  const { dragSource, dropZone, root } = useTaskDrag(tree, dashboard.projectId, (_, parent) => {
+    if (parent) dashboard.expand(parent.id, true);
+  });
 
   function keyDown(event: KeyboardEvent, index: number) {
     const { row, folder, expanded } = items[index];

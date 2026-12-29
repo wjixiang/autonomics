@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, Folder, Inbox, ListTree, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Archive, ArrowLeft, ChevronDown, ChevronRight, ChevronUp, Folder, Inbox, ListTree, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { gatewayRequest, GatewayHttpError } from "@/gateway";
@@ -13,11 +13,11 @@ import { TaskExplorer } from "./task-explorer";
 import { TaskDetail, Status } from "./details";
 import "./task-center.css";
 
-const sections = { tasks: ListTree, inbox: Inbox };
+const sections = { tasks: ListTree, inbox: Inbox, archives: Archive };
 export type WorkRequest =
-  | { section: "inbox" }
+  | { section: "inbox" | "archives" }
   | { section: "tasks"; id?: string; rowKey?: string; action?: "create" }
-  | { section: "tasks"; id: string; version: number; action: "command"; command: TaskCommand; destination?: string | null };
+  | { section: "tasks"; id: string; version: number; action: "command"; command: TaskCommand };
 
 export function TaskCenter({ active, onSetup, request, consume }: {
   active: boolean; onSetup: () => void; request?: WorkRequest | null; consume: () => void;
@@ -47,7 +47,9 @@ export function TaskCenter({ active, onSetup, request, consume }: {
     void ensureAcpWorkspacesLoaded();
   }, [active]);
 
-  const tree = useMemo(() => taskIndex(data.tasks), [data.tasks]);
+  const archived = section === "archives";
+  const tree = useMemo(() => taskIndex(data.tasks, archived), [data.tasks, archived]);
+  const archiveCount = data.tasks.filter(t => t.archived_by).length;
   async function write(method: string, path: string, body?: unknown) {
     if (writingRef.current) throw new Error(t("saving"));
     writingRef.current = true;
@@ -79,7 +81,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const chosen = visible[index];
   const item = section === "inbox" ? data.inbox.find(i => itemKey(i) === chosen?.id) : undefined;
   const task = item && tree.byId.get(item.task_id);
-  const empty = section === "tasks" ? !data.tasks.length : !rows.length;
+  const empty = section === "inbox" ? !rows.length : !tree.byId.size;
   const unread = data.inbox.filter(i => !i.read).length;
   const Icon = sections[section];
   const isDetail = chosen && selected === chosen.id;
@@ -87,7 +89,8 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const navigate = (next: Section, id = "", rowKey?: string) => {
     // Preserve the current position when recording evidence deep in a checklist.
     if (next === "tasks" && section === next && (action?.kind === "verify" || action?.kind === "revise")) return;
-    if (next === "tasks") setReveal(id ? { id, rowKey } : undefined);
+    if (next === "tasks" && id && tree.all.get(id)?.archived_by && action?.kind !== "restore") next = "archives";
+    if (next !== "inbox") setReveal(id ? { id, rowKey } : undefined);
     if (next !== section || !id || !visible.some(row => row.id === id)) {
       setQuery("");
       setFilter("");
@@ -98,18 +101,19 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   };
 
   function show(next: WorkRequest) {
-    if (next.section === "inbox") {
-      navigate("inbox");
+    if (next.section !== "tasks") {
+      navigate(next.section);
       return;
     }
     navigate("tasks", next.id, "rowKey" in next ? next.rowKey : undefined);
     if (next.action === "create" && canCreate) setAction({ kind: "newTask" });
     if (next.action === "command") {
-      const task = tree.byId.get(next.id);
-      const controls = task && taskControls(task, tree);
+      const activeTree = archived ? taskIndex(data.tasks) : tree;
+      const task = activeTree.byId.get(next.id);
+      const controls = task && taskControls(task, activeTree);
       if (!task || task.version !== next.version || !controls || controls.disabled(next.command)
         || ![...controls.primary, ...controls.more].includes(next.command)) return toast.error(t("stale"));
-      setAction({ kind: next.command, task, destination: next.destination });
+      setAction({ kind: next.command, task });
     }
   }
   useEffect(() => {
@@ -134,7 +138,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
       <nav aria-label={t("hub")}>
         {(Object.keys(sections) as Section[]).map(key => {
           const Tab = sections[key];
-          const count = key === "inbox" ? unread : data.tasks.length;
+          const count = key === "inbox" ? unread : key === "archives" ? archiveCount : data.tasks.length - archiveCount;
           return <button key={key} aria-label={t(key)} aria-pressed={section === key} onClick={() => navigate(key)}>
             <Tab size={15} />{t(key)}{count > 0 && <span className={key === "inbox" ? "work-unread" : ""}>{count}</span>}
           </button>;
@@ -146,7 +150,7 @@ export function TaskCenter({ active, onSetup, request, consume }: {
         void refreshAcpOverview({ silent: true });
         void refreshAcpWorkspaces();
       }}><RefreshCw /></Button>
-      {canCreate && <Button className="work-new" size="sm" variant="outline" aria-label={t("newTask")} title={t("newTask")}
+      {canCreate && !archived && <Button className="work-new" size="sm" variant="outline" aria-label={t("newTask")} title={t("newTask")}
         onClick={() => setAction({ kind: "newTask" })}><Plus /><span>{t("newTask")}</span></Button>}
     </header>
     {error && <p role="alert" className="border-b p-3 text-xs text-destructive">{error}</p>}
@@ -154,11 +158,11 @@ export function TaskCenter({ active, onSetup, request, consume }: {
       : empty ? <div className="work-empty">
         <span><Icon size={28} /></span>
         <h2>{t("empty." + section)}</h2><p>{canCreate ? t("hint." + section) : t(project ? "bindFirst" : "selectProject")}</p>
-        {section === "inbox"
+        {section !== "tasks"
           ? <Button variant="outline" onClick={() => navigate("tasks")}>{t("seeTasks")}<ChevronRight /></Button>
           : canCreate && <Button variant="outline" onClick={() => setAction({ kind: "newTask" })}><Plus />{t("newTask")}</Button>}
       </div>
-      : section === "tasks" ? <TaskExplorer tree={tree} projectId={projectId} data={data} reveal={reveal}
+      : section !== "inbox" ? <TaskExplorer key={section} tree={tree} projectId={projectId} data={data} reveal={reveal}
           open={setAction} navigate={navigate} openItem={openItem} />
       : <div className="work-split" data-detail={!!isDetail} data-focus={singlePane}>
         <aside>

@@ -200,7 +200,7 @@ export function ProjectSidebar({ onSelect }: { onSelect?: () => void }) {
                     title={t("projects.delete")} aria-label={t("projects.delete")} onClick={async () => {
                     if (!window.confirm(t("projects.confirmDelete", { name: project.name }))) return;
                     try {
-                      const tasks = await gatewayRequest("GET", "/tasks?project_id=" + encodeURIComponent(project.id));
+                      const tasks = await gatewayRequest("GET", "/tasks?include_archived=true&project_id=" + encodeURIComponent(project.id));
                       if (tasks.length) toast.error(t("projects.hasTasks"));
                       else deleteArchivedProject(project.id);
                     } catch (error) {

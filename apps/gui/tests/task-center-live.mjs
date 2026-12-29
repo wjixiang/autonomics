@@ -23,6 +23,10 @@ const sidebarTasks = page.locator('[data-project-sidebar] [data-split-section="t
 const detail = center.locator("article");
 const dialog = page.getByRole("dialog");
 const click = (root, name) => root.getByRole("button", { name, exact: true }).click();
+const taskAction = async (id, name) => {
+  await detail.locator('[data-task-node="' + id + '"]').getByRole("treeitem").click({ button: "right" });
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
 const fill = (name, text) => dialog.locator('[name="' + name + '"]').fill(text);
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
@@ -77,7 +81,7 @@ async function execute() {
   await dialog.getByText("Constraints, priority and dependencies").click();
   await fill("constraints", "Use the prefix ARE-CHECK- immediately before the numeric answer.");
   await submit();
-  await click(detail, "Add subtask");
+  await click(detail, "Add subtask to Verify the arithmetic control");
   await fill("title", "Compute the sum");
   await fill("description", "Calculate 46 + 37. If a numeric adjustment is present in the task checkpoint, add that adjustment too. Reply only with the required prefix and the sum. Do not use any tools.");
   await dialog.locator("[name=mode]").selectOption(scheduled ? "schedule" : "now");
@@ -113,16 +117,15 @@ async function execute() {
   }
   const first = await verifyAttempt(harness.id, "ARE-CHECK-83");
   if (!handoff) return;
-  await click(detail, "Audit result");
+  await taskAction(first.id, "Audit result");
   await dialog.getByRole("radio", { name: "Request changes" }).check();
   await dialog.locator("[name=redispatch]").uncheck();
   await fill("note", "Include the adjustment");
   await submit();
-  await click(detail, "More");
-  await page.getByRole("menuitem", { name: "Save checkpoint" }).click();
+  await taskAction(first.id, "Save checkpoint");
   await fill("decisions", "Numeric adjustment: 5");
   await submit();
-  await click(detail, "Continue task");
+  await taskAction(first.id, "Continue task");
   await pickHarness(alternate.id);
   await dialog.getByText("Numeric adjustment: 5", { exact: true }).waitFor();
   await dialog.getByLabel(/Share this context/).check();
@@ -188,7 +191,7 @@ async function review() {
   await dialog.locator("select").selectOption(task.current.id);
   await fill("note", "Prefix and sum match");
   await submit();
-  await click(detail, "Complete task");
+  await taskAction(task.parent_id, "Complete task");
   await submit();
   await detail.locator(".explorer-status").getByText("Done", { exact: true }).first().waitFor();
   assert.deepEqual(await api("/inbox"), []);
@@ -208,18 +211,18 @@ async function review() {
 
   console.log("Verified inbox, review, evidence and closure after restart");
 
-  // Use the embedded GUI and the production split route, then reload from storage.
+  // Use the embedded GUI and the task creation route, then reload from storage.
   await click(center.locator("header"), "New task");
   await fill("title", "Archive the verification");
   await submit();
-  await click(detail, "Split task");
-  await fill("outline", "Prepare record\n  Confirm references\n    Collect links\nPublish record");
-  await submit();
   const rowByTitle = title => detail.getByRole("treeitem").filter({ hasText: title });
-  await rowByTitle("Collect links").click();
-  await click(detail, "Split task");
-  await fill("outline", "Check source URLs");
-  await submit();
+  let parentTitle = "Archive the verification";
+  for (const title of ["Prepare record", "Confirm references", "Collect links", "Check source URLs"]) {
+    await click(detail, "Add subtask to " + parentTitle);
+    await fill("title", title);
+    await submit();
+    parentTitle = title;
+  }
   await openProject();
   const last = rowByTitle("Check source URLs");
   assert.equal(await last.getAttribute("aria-level"), "5");
@@ -235,7 +238,7 @@ async function review() {
   assert.equal(urls.input.workspace_id, parent.input.workspace_id);
   assert.equal(urls.current, undefined);
   assert.equal((await api("/tasks/" + parent.id)).status, "done");
-  console.log("Verified repeated splits, persisted hierarchy and sidebar navigation after reload");
+  console.log("Verified nested task creation, persisted hierarchy and sidebar navigation after reload");
 }
 try {
   const login = await context.request.post("/api/session", { data: { token: process.env.AUTONOMICS_TASK_LIVE_TOKEN } });

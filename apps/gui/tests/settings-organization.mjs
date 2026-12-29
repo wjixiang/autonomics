@@ -98,6 +98,103 @@ try {
   }
   assert.equal(await shell.getByRole("tab", { name: "General" }).getAttribute("aria-selected"), "true");
 
+  const sound = shell.getByLabel("Agent completion sound");
+  const preview = shell.locator('[data-setting-id="completion-sound"]').getByRole("button", { name: "Preview" });
+  assert.match(await sound.innerText(), /Medium/);
+  await sound.click();
+  await page.getByRole("option", { name: "Off", exact: true }).click();
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  assert.equal(await preview.isDisabled(), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem("autonomics.completionSound")), "off");
+  await sound.click();
+  await page.getByRole("option", { name: "Low", exact: true }).click();
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await page.evaluate(() => {
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      this.addEventListener("ended", () => { window.previewEnded = true; });
+      return start.apply(this, args);
+    };
+  });
+  const completion = shell.locator('[data-setting-id="completion-sound"]');
+  const failure = shell.locator('[data-setting-id="failure-sound"]');
+  const attention = shell.locator('[data-setting-id="attention-sound"]');
+  const tone = completion.getByLabel("Sound tone");
+  assert.match(await failure.getByLabel("Sound tone").innerText(), /Drop/);
+  assert.match(await attention.getByLabel("Sound tone").innerText(), /Rise/);
+  await failure.getByLabel("Agent failure sound").click();
+  await page.getByRole("option", { name: "Off", exact: true }).click();
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await attention.getByLabel("Sound tone").click();
+  await page.getByRole("option", { name: "Knock", exact: true }).click();
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await tone.click();
+  for (const name of ["Ping", "Drop", "Knock", "Rise"]) {
+    await page.getByRole("option", { name, exact: true }).waitFor();
+  }
+  await page.getByRole("option", { name: "Drop", exact: true }).click();
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await preview.click();
+  await page.waitForFunction(() => window.previewEnded);
+  assert.equal(await page.evaluate(() => localStorage.getItem("autonomics.completionTone")), "drop");
+
+  // A 100 ms mono PCM WAV for testing decoding and local persistence.
+  const wav = Buffer.alloc(844, 128);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32);
+  wav.writeUInt16LE(8, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(800, 40);
+  const fileInput = completion.locator('input[type="file"][accept="audio/*"]');
+  await fileInput.setInputFiles({ name: "local.wav", mimeType: "audio/wav", buffer: wav });
+  await shell.getByText("local.wav", { exact: true }).waitFor();
+  assert.match(await tone.innerText(), /Custom/);
+  await fileInput.setInputFiles({ name: "broken.wav", mimeType: "audio/wav", buffer: Buffer.from("invalid") });
+  await page.getByText(/Choose a playable audio file/).first().waitFor();
+  await failure.locator('input[type="file"]').setInputFiles({ name: "failure.wav", mimeType: "audio/wav", buffer: wav });
+  await failure.getByText("failure.wav").waitFor();
+  const notifications = shell.getByRole("switch", { name: "Enable notification sounds" });
+  assert.equal(await notifications.isChecked(), true);
+  await notifications.click();
+  assert.equal(await preview.isDisabled(), true);
+  assert.equal(await attention.getByRole("button", { name: "Preview" }).isDisabled(), true);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator("main[data-workbench]").waitFor();
+  if (!(await shell.isVisible())) {
+    await page.locator("nav").first().getByRole("button", { name: "Settings", exact: true }).click();
+  }
+  assert.equal(await notifications.isChecked(), false);
+  assert.equal(await preview.isDisabled(), true);
+  await notifications.click();
+  assert.match(await sound.innerText(), /Low/);
+
+  await shell.getByText("local.wav", { exact: true }).waitFor();
+  assert.match(await tone.innerText(), /Custom/);
+  await page.evaluate(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      this.addEventListener("ended", () => { window.customEnded = true; });
+      return start.apply(this, args);
+    };
+  });
+  await preview.click();
+  await page.waitForFunction(() => window.customEnded);
+  await completion.getByRole("button", { name: "Remove", exact: true }).click();
+  await completion.getByRole("button", { name: "Choose audio" }).waitFor();
+  assert.match(await failure.getByLabel("Agent failure sound").innerText(), /Off/);
+  assert.equal(await failure.getByRole("button", { name: "Preview" }).isDisabled(), true);
+  await failure.getByText("failure.wav").waitFor();
+  assert.match(await failure.getByLabel("Sound tone").innerText(), /Custom/);
+  assert.match(await attention.getByLabel("Sound tone").innerText(), /Knock/);
+  assert.match(await tone.innerText(), /Ping/);
+
   // 2. Appearance page: theme switching + display switches.
   await shell.getByRole("tab", { name: "Appearance" }).click();
   assert.equal(await shell.getByRole("tab", { name: "Appearance" }).getAttribute("aria-selected"), "true");

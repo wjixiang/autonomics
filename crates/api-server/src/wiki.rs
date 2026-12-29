@@ -244,6 +244,10 @@ pub fn router(handle: Arc<WikiHandle>) -> Router {
             "/search/semantic/v2",
             get(semantic_status).put(semantic_commit),
         )
+        .route(
+            "/search/semantic/v2/entries/{id}",
+            get(entry_index).post(reindex_entry),
+        )
         .route("/search/semantic/v2/plan", post(semantic_plan))
         .route(
             "/search/semantic/v2/maintenance",
@@ -554,6 +558,7 @@ async fn search_post(
 fn semantic_error(e: wiki::storage::error::Error) -> ApiErr {
     use wiki::storage::error::Error;
     let status = match &e {
+        Error::NotFound(_) => StatusCode::NOT_FOUND,
         Error::InvalidCellBody(_) => StatusCode::BAD_REQUEST,
         Error::Stale => StatusCode::CONFLICT,
         Error::Unknown(msg) if msg == "authorization_required" => StatusCode::FORBIDDEN,
@@ -601,6 +606,31 @@ async fn semantic_status(State(h): State<Arc<WikiHandle>>) -> ApiResult {
         h.semantic_status().await.map_err(semantic_error)?
     )))
 }
+#[utoipa::path(get,path="/api/v1/wiki/search/semantic/v2/entries/{id}",tag="wiki-search",operation_id="wiki_entry_index",
+    summary="Inspect indexed source chunks and vector integrity for one entry",
+    params(("id"=String,Path)),responses((status=200,body=wiki::semantic::EntryIndex),(status=404,description="Entry not found")))]
+async fn entry_index(State(h): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
+    Ok(Json(json!(
+        h.entry_index(parse_uuid(&id, "entry")?)
+            .await
+            .map_err(semantic_error)?
+    )))
+}
+
+#[utoipa::path(post,path="/api/v1/wiki/search/semantic/v2/entries/{id}",tag="wiki-search",operation_id="wiki_reindex_entry",
+    summary="Queue a saved entry for reindexing",
+    params(("id"=String,Path),("If-Match"=String,Header)),responses((status=202,body=Value),(status=409,description="Index changed or unavailable")))]
+async fn reindex_entry(
+    State(h): State<Arc<WikiHandle>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    h.reindex_entry(parse_uuid(&id, "entry")?, expected_revision(&headers)?)
+        .await
+        .map_err(semantic_error)?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"queued":true}))))
+}
+
 #[utoipa::path(post,path="/api/v1/wiki/search/semantic/v2/plan",tag="wiki-search",operation_id="wiki_semantic_plan",
     summary="Preview a local Wiki index without running inference",request_body=wiki::semantic::Selection,responses((status=200,body=wiki::semantic::Plan)))]
 async fn semantic_plan(

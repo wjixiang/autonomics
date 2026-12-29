@@ -299,6 +299,8 @@ pub(crate) struct DetachResponse {
         crate::wiki::search_get,
         crate::wiki::search_v2,
         crate::wiki::semantic_status,
+        crate::wiki::entry_index,
+        crate::wiki::reindex_entry,
         crate::wiki::semantic_commit,
         crate::wiki::semantic_plan,
         crate::wiki::semantic_maintenance,
