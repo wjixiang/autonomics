@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { taskStatus, type Run, type TaskTurn, type Task, type TaskIndex } from "./model";
+import { taskStatus, type Run, type TaskDiscussion, type TaskTurn, type Task, type TaskIndex } from "./model";
 
 export type RunPart = "runOutput" | "paths" | "reviewRecord" | "dispatchedTask" | "shared" | "saved" | "runInfo";
 
@@ -32,7 +32,8 @@ export type ExplorerRow = {
   count?: number;
   initiallyOpen?: boolean;
 } & (
-  | { kind: "task" | "constraints" | "runs" | "history" }
+  | { kind: "task" | "constraints" | "runs" | "history" | "discussions" }
+  | { kind: "discussion"; run: Run; discussion: TaskDiscussion }
   | { kind: "turn"; run: Run; turn: TaskTurn; index: number }
   | { kind: "attempt"; run: Run }
   | { kind: "runPart"; run: Run; part: RunPart }
@@ -70,6 +71,18 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
       }
     }
     if (sidebar) return;
+    if (task.current && task.discussions?.length) {
+      const folder = task.id + "/discussions";
+      const runs = new Map([task.current, ...task.history].map(run => [run.id, run]));
+      rows.push({ ...base, kind: "discussions", key: folder, name: t("turnDiscussion"), count: task.discussions.length,
+        initiallyOpen: task.discussions.some(item => item.status === "running") });
+      for (const discussion of task.discussions) {
+        const run = runs.get(discussion.run_id);
+        if (!run || run.binding?.session_id !== discussion.session_id) continue;
+        rows.push({ task, run, discussion, depth: depth + 1, kind: "discussion", key: folder + "/" + discussion.turn_id,
+          name: discussion.prompt_preview || t("turnDiscussion") });
+      }
+    }
     if (constraints) rows.push({ ...base, key: task.id + "/constraints", kind: "constraints", name: t("constraints"), count: constraints });
     if (task.decisions.length) rows.push({ ...base, key: task.id + "/history", kind: "history", name: t("history"), count: task.decisions.length });
   }

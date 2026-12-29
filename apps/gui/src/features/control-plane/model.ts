@@ -14,13 +14,18 @@ export const fields = ["completed", "pending", "decisions", "verification", "art
 export type Checkpoint = Record<typeof fields[number], string[]>;
 export type TaskTurn = {
   turn_id: string;
-  origin?: "dispatch" | "chat";
+  origin?: "dispatch" | "chat" | "revision";
   prompt_preview: string;
   model: string | null;
   started_at: number;
   finished_at: number | null;
   status: string;
   files: number;
+};
+export type TaskDiscussion = Omit<TaskTurn, "origin" | "files"> & {
+  run_id: string;
+  session_id: string;
+  reply_preview: string;
 };
 export type TaskTurnDetail = {
   prompt: string;
@@ -75,6 +80,7 @@ export type Task = {
   status: "todo" | "in_progress" | "blocked" | "in_review" | "done" | "cancelled";
   current?: Run;
   history: Run[];
+  discussions?: TaskDiscussion[];
   attention?: "permission" | "question" | "review" | "changes_requested" | "failure" | "missed_schedule" | "reconciliation";
 };
 export type Data = {

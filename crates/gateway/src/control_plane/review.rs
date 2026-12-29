@@ -168,18 +168,9 @@ impl ControlPlane {
             .store
             .change(id, run, |task| {
                 task.review(input)?;
-                let mut next = Run::new(task.current.attempt + 1);
-                next.status = Status::Queued;
-                next.claimed_session_id = Some(session.id);
-                next.harness_id = Some(session.harness_id);
-                next.dispatch_root_id = Some(id);
-                next.context = task
-                    .current
-                    .checkpoint
-                    .clone()
-                    .or_else(|| task.current.context.clone());
-                task.history
-                    .push(std::mem::replace(&mut task.current, next));
+                task.begin_revision(&session.id, &session.harness_id)?;
+                task.current.status = Status::Queued;
+                task.current.dispatch_root_id = Some(id);
                 Ok(())
             })
             .await?;
@@ -189,6 +180,44 @@ impl ControlPlane {
 }
 
 impl Task {
+    pub(super) fn require_reviewed_session(&self, session: &str, harness: &str) -> Result<()> {
+        self.require_unarchived()?;
+        if self.cancelled
+            || self.current.status != Status::Succeeded
+            || self.current.review.is_none()
+            || self
+                .current
+                .binding
+                .as_ref()
+                .is_none_or(|b| b.session_id != session)
+            || self
+                .current
+                .harness_id
+                .as_deref()
+                .is_some_and(|h| h != harness)
+        {
+            return Err(Error::Conflict("reviewed attempt or session changed"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn begin_revision(&mut self, session: &str, harness: &str) -> Result<()> {
+        self.require_reviewed_session(session, harness)?;
+        let mut next = Run::new(self.current.attempt + 1);
+        next.claimed_session_id = Some(session.to_owned());
+        next.harness_id = Some(harness.to_owned());
+        next.context = self
+            .current
+            .checkpoint
+            .clone()
+            .or_else(|| self.current.context.clone());
+        self.history
+            .push(std::mem::replace(&mut self.current, next));
+        self.completed = false;
+        self.reopened = false;
+        Ok(())
+    }
+
     // A manual handoff must never inherit private feedback meant for another session.
     pub(super) fn revision_request(&self) -> Option<(Uuid, &str)> {
         let previous = self.history.last()?;

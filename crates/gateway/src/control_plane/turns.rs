@@ -3,6 +3,21 @@
 use super::*;
 use turso::Connection;
 
+/// Discussion does not participate in execution, review or workspace ownership.
+/// Full messages remain in the source ACP session.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(super) struct TaskDiscussion {
+    pub run_id: Uuid,
+    pub session_id: String,
+    pub turn_id: Uuid,
+    pub prompt_preview: String,
+    pub reply_preview: String,
+    pub model: Option<String>,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub status: Status,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub(super) struct TaskTurn {
     pub turn_id: Uuid,
@@ -21,6 +36,7 @@ pub(super) struct TaskTurn {
 pub(super) enum TurnOrigin {
     Dispatch,
     Chat,
+    Revision,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -103,6 +119,58 @@ pub(super) async fn read_turn(
 }
 
 impl Store {
+    pub(super) async fn start_discussion(
+        &self,
+        id: Uuid,
+        run_id: Uuid,
+        turn: &acp::InteractiveWorkTurn<'_>,
+    ) -> Result<()> {
+        let conn = self.db.lock().await;
+        let mut task = store::load(&conn).await?.take(id)?;
+        store::project_access(&conn, &task).await?;
+        task.require_reviewed_session(turn.session_id, turn.harness_id)?;
+        if task.current.id != run_id
+            || task.input.workspace_id != turn.workspace_id
+            || task.discussions.iter().any(|d| d.turn_id == turn.turn_id)
+        {
+            return Err(Error::Conflict("stale or duplicate discussion"));
+        }
+        task.discussions.push(TaskDiscussion {
+            run_id,
+            session_id: turn.session_id.to_owned(),
+            turn_id: turn.turn_id,
+            prompt_preview: turn.prompt.chars().take(160).collect(),
+            reply_preview: String::new(),
+            model: turn.model.clone(),
+            started_at: now(),
+            finished_at: None,
+            status: Status::Running,
+        });
+        // Do not invalidate edits, update the task's timestamp or change its version.
+        store::save(&conn, &task).await
+    }
+
+    pub(super) async fn finish_discussion(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        turn: Uuid,
+        result: ExecutionResult,
+    ) -> Result<()> {
+        let conn = self.db.lock().await;
+        // A queued revision may already have moved this run into history.
+        let mut task = store::load(&conn).await?.take(id)?;
+        let item = task
+            .discussions
+            .iter_mut()
+            .find(|d| d.run_id == run && d.turn_id == turn && d.status == Status::Running)
+            .ok_or(Error::Conflict("stale discussion outcome"))?;
+        item.status = result.status();
+        item.reply_preview = result.assistant_text.chars().take(360).collect();
+        item.finished_at = Some(now());
+        store::save(&conn, &task).await
+    }
+
     pub(super) async fn turn_detail(
         &self,
         task: Uuid,
@@ -120,6 +188,7 @@ impl Store {
         id: Uuid,
         run_id: Uuid,
         prompt: &str,
+        origin: TurnOrigin,
         bind: impl FnOnce(&mut Task) -> Result<()>,
     ) -> Result<Task> {
         let mut conn = self.db.lock().await;
@@ -130,14 +199,17 @@ impl Store {
         }
         store::project_access(&conn, &task).await?;
         task.require_unarchived()?;
-        tree.dispatchable(&task)?;
-        let tx = conn.transaction().await?;
-        let origin = if task.current.status == Status::Preparing {
-            TurnOrigin::Dispatch
+        let revise = matches!(origin, TurnOrigin::Revision);
+        if revise != task.current.review.is_some() {
+            return Err(Error::Conflict("task review changed before execution"));
+        }
+        let reopened = if revise {
+            tree.reopen_path(task.parent_id)?
         } else {
-            TurnOrigin::Chat
+            Vec::new()
         };
-        let followup = task.current.status == Status::Succeeded;
+        let tx = conn.transaction().await?;
+        let followup = !revise && task.current.status == Status::Succeeded;
         if followup && task.current.turns.is_empty() {
             let old = &mut task.current;
             let turn = old
@@ -165,7 +237,14 @@ impl Store {
             old.turns.push(turn);
         }
         bind(&mut task)?;
+        tree.dispatchable(&task)?;
+        if revise {
+            task.status = TaskStatus::InProgress;
+        }
         let mut context = tree.context(&task)?;
+        if revise {
+            context["resumed_from"] = serde_json::json!(run_id);
+        }
         if !followup && let Some((previous, note)) = task.revision_request() {
             context["revision"] = serde_json::json!({"run_id":previous,"note":note});
         }
@@ -201,6 +280,9 @@ impl Store {
         tree.refresh()?;
         let task = tree.take(id)?;
         store::save(&tx, &task).await?;
+        for ancestor in reopened {
+            store::save(&tx, tree.get(ancestor)?).await?;
+        }
         tx.commit().await?;
         Ok(task)
     }

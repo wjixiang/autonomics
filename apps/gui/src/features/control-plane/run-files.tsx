@@ -4,7 +4,6 @@ import { gatewayRequestOptional } from "@/gateway";
 import { Button } from "@/components/ui/button";
 import { acpHistoryMessages, fetchAcpTurnToolEvents, useAcpFileLinks, useAcpWorkspaces } from "@/features/acp";
 import { computeTurnDiffs, formatChangedFilePath, TurnDiffCard, TurnFileList, type TurnDiffSummary } from "@/features/agent";
-import type { Run } from "./model";
 import { ReportEditorId } from "./work-report";
 
 // The run's locations also include reads. Match both sides of renames and all
@@ -40,17 +39,18 @@ async function loadEdits(task: string, run: string, turn: string, workspace: str
   }));
 }
 
-export function RunFiles({ taskId, workspaceId, run }: { taskId: string; workspaceId: string; run: Run }) {
+export function RunFiles({ taskId, workspaceId, runId, sessionId, turnId, paths, expandFirstFile }: {
+  taskId: string; workspaceId: string; runId: string;
+  sessionId?: string; turnId?: string; paths: string[]; expandFirstFile?: boolean;
+}) {
   const { t } = useTranslation("work");
   const workspaceRoot = useAcpWorkspaces().workspaces?.find(w => w.id === workspaceId)?.root_path ?? "";
   const { openMessageFileLink, canOpenFile } = useAcpFileLinks(workspaceId, workspaceRoot, useContext(ReportEditorId));
-  const session = run.binding?.session_id;
-  const turn = run.result?.diff_turn_id ?? run.binding?.turn_id;
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<TurnDiffSummary | "unavailable" | "error" | null>();
 
   useEffect(() => {
-    if (!turn) {
+    if (!turnId) {
       setResult("unavailable");
       return;
     }
@@ -58,7 +58,7 @@ export function RunFiles({ taskId, workspaceId, run }: { taskId: string; workspa
     setResult(undefined);
     // Only the bound turn can describe this run. The current Git diff may
     // include unrelated edits or no longer include this attempt's changes.
-    void loadEdits(taskId, run.id, turn, workspaceId, session, controller.signal)
+    void loadEdits(taskId, runId, turnId, workspaceId, sessionId, controller.signal)
       .then(events => {
         if (controller.signal.aborted) return;
         if (!events) return setResult("unavailable");
@@ -67,15 +67,15 @@ export function RunFiles({ taskId, workspaceId, run }: { taskId: string; workspa
       })
       .catch(() => { if (!controller.signal.aborted) setResult("error"); });
     return () => controller.abort();
-  }, [taskId, run.id, workspaceId, workspaceRoot, session, turn, retry]);
+  }, [taskId, runId, workspaceId, workspaceRoot, sessionId, turnId, retry]);
 
   if (result === undefined) return <p className="work-note" role="status">{t("loading")}</p>;
   const diff = typeof result === "string" ? null : result;
-  const files = otherFiles(run.result?.touched_paths ?? [], diff, workspaceRoot);
+  const files = otherFiles(paths, diff, workspaceRoot);
   const actions = { workspaceRoot, onOpenFile: openMessageFileLink, canOpenFile };
   const list = <TurnFileList files={files} {...actions} />;
   return <>
-    {diff && <TurnDiffCard diff={diff} {...actions} />}
+    {diff && <TurnDiffCard diff={diff} expandFirstFile={expandFirstFile} {...actions} />}
     {diff && files.length > 0 && <details className="rounded-lg border border-border/70 px-3 py-1 text-xs text-muted-foreground">
       <summary>{t("otherFiles", { count: files.length })}</summary>
       {list}

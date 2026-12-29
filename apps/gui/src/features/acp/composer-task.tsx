@@ -8,9 +8,9 @@ import { taskStatus } from "@/features/control-plane";
 import type { SessionDetail } from "./acp-types";
 import { useSessionWork } from "./session-work";
 
-export function ComposerTask({ detail, busy, saving, onSaving, skip, onSkip }: {
-  skip: boolean;
-  onSkip: (value: boolean) => void;
+export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode }: {
+  mode?: "skip" | "revise";
+  onMode: (mode?: "skip" | "revise") => void;
   detail: SessionDetail;
   busy: boolean;
   saving: boolean;
@@ -28,6 +28,9 @@ export function ComposerTask({ detail, busy, saving, onSaving, skip, onSkip }: {
   const needle = query.trim().toLowerCase();
   const matches = !open ? [] : needle ? rows.filter(({ task }) => task.title.toLowerCase().includes(needle)) : rows;
   const Icon = saving ? LoaderCircle : ClipboardList;
+  const skip = mode === "skip";
+  const revising = mode === "revise";
+  const reviseLabel = t(bound?.current?.review?.decision === "return" ? "turnReviseReturned" : "turnRevise");
 
   async function save(action: () => Promise<void>) {
     if (disabled) return;
@@ -42,19 +45,22 @@ export function ComposerTask({ detail, busy, saving, onSaving, skip, onSkip }: {
     }
   }
 
-  return <Popover open={open} onOpenChange={next => { setOpen(next); if (next) setQuery(""); }}>
+  const picker = <Popover open={open} onOpenChange={next => { setOpen(next); if (next) setQuery(""); }}>
     <PopoverTrigger type="button" data-composer-popover="" data-testid="composer-task"
       title={label} aria-label={label}
       className={work
-        ? "mx-2 mt-2 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-lg bg-primary/8 px-2 py-1 text-xs text-foreground hover:bg-primary/15"
+        ? "flex min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-primary/8 px-2 py-1 text-xs text-foreground hover:bg-primary/15"
         : "flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-accent-foreground pointer-coarse:size-11"}>
       <Icon className={saving ? "size-3.5 shrink-0 animate-spin" : "size-3.5 shrink-0"} />
       {work && <>
         <span className="truncate font-medium">{bound?.title ?? (snapshot ? work.task_id : t("loading"))}</span>
         {skip ? <span className="shrink-0 text-amber-500">{t("turnSkipped")}</span>
+          : state.reviewed && bound?.current ? <span className="shrink-0 text-primary">
+            {t("attempt", { n: bound.current.attempt + Number(revising) })} · {revising ? reviseLabel : t("turnDiscussion")}
+          </span>
           : state.continuing && bound?.current ? <span className="shrink-0 text-primary">{t("attempt", { n: bound.current.attempt })} · {t("turnContinue")}</span>
           : snapshot && !state.target && <span className="shrink-0 text-muted-foreground">{t("turnContext")}</span>}
-        {status && <span className="shrink-0 text-muted-foreground">{status}</span>}
+        {status && !revising && <span className="shrink-0 text-muted-foreground">{status}</span>}
         {bound && bound.progress.total > 0 && <span className="shrink-0 tabular-nums">{bound.progress.done}/{bound.progress.total}</span>}
         <ChevronDown className="size-3 shrink-0" />
       </>}
@@ -68,8 +74,9 @@ export function ComposerTask({ detail, busy, saving, onSaving, skip, onSkip }: {
         </Button>}
       </div>
       {work && <p className="line-clamp-3 break-words px-1 text-muted-foreground" title={path}>{path}</p>}
+      {state.reviewed && !skip && <p className="px-1 text-muted-foreground">{t(revising ? "turnReviseHint" : "turnDiscussionHint")}</p>}
       {work && <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-accent">
-        <input type="checkbox" checked={skip} onChange={e => { onSkip(e.target.checked); setOpen(false); }} />
+        <input type="checkbox" checked={skip} onChange={e => { onMode(e.target.checked ? "skip" : undefined); setOpen(false); }} />
         {t("turnSkip")}
       </label>}
       {disabled && !saving && !detail.archived && <p className="px-1 text-muted-foreground">{t("bindingBusy")}</p>}
@@ -107,4 +114,15 @@ export function ComposerTask({ detail, busy, saving, onSaving, skip, onSkip }: {
       {!snapshot && !loadError && <p className="px-1 text-muted-foreground">{t("loading")}</p>}
     </PopoverContent>
   </Popover>;
+  if (!work) return picker;
+  return <div className="mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
+    {picker}
+    {!skip && (state.canRevise || revising) && <Button data-testid="composer-revise" type="button" variant="outline" size="xs"
+      title={t(revising ? "turnDiscussionHint" : "turnReviseHint")} onClick={() => onMode(revising ? undefined : "revise")}>
+      {revising ? t("turnBackToDiscussion") : reviseLabel}
+    </Button>}
+    {revising && <p role="status" className="w-full px-1 text-xs text-muted-foreground">
+      {t(state.canRevise ? "turnReviseHint" : "turnReviseUnavailable")}
+    </p>}
+  </div>;
 }

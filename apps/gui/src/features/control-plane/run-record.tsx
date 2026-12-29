@@ -82,7 +82,8 @@ export function RunPartBody({ taskId, workspaceId, run, part, inline }: { taskId
           <p className="work-note">{t(run.status === "succeeded" && !review ? "missingEvidence" : "noRunOutput")}</p>}
       </>;
     }
-    case "paths": return <RunFiles key={run.id} taskId={taskId} workspaceId={workspaceId} run={run} />;
+    case "paths": return <RunFiles key={run.id} taskId={taskId} workspaceId={workspaceId} runId={run.id}
+      sessionId={run.binding?.session_id} turnId={result?.diff_turn_id ?? run.binding?.turn_id} paths={result?.touched_paths ?? []} />;
     case "reviewRecord": return review && <div className="work-panel">
       <p><b>{t(review.decision === "accept" ? "accepted" : "returned")}</b> · {reviewerName(review.reviewer, t)} <small>{date(review.at)}</small></p>
       {!!review.source_turn_ids?.length && !!run.turns?.length && <p className="work-note">

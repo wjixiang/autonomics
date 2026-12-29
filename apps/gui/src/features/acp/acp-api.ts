@@ -209,11 +209,11 @@ export function fetchAcpSession(id: string): Promise<SessionDetail> {
   return gatewayRequest("GET", `/acp/sessions/${encodeURIComponent(id)}`);
 }
 
-/** Fetch just one attempt's tool events, including updates split across pages. */
-export async function fetchAcpTurnToolEvents(
-  workspaceId: string, sessionId: string, turnId: string, signal: AbortSignal,
+/** Fetch only the requested kinds from one turn, including updates split across pages. */
+async function fetchTurnEvents(
+  workspaceId: string, sessionId: string, turnId: string, signal: AbortSignal, kinds: string[],
 ): Promise<StoredSessionEvent[] | null> {
-  const query = new URLSearchParams({ turn_id: turnId, kinds: "tool_call", limit: "200" });
+  const query = new URLSearchParams({ turn_id: turnId, kinds: kinds.join(","), limit: "200" });
   const pages: StoredSessionEvent[][] = [];
   let before = Infinity;
   for (;;) {
@@ -222,13 +222,26 @@ export async function fetchAcpTurnToolEvents(
     }>(`/acp/sessions/${encodeURIComponent(sessionId)}/events?${query}`, signal);
     if (!page || page.session_id !== sessionId || page.workspace_id !== workspaceId) return null;
     pages.push(page.events.filter(event =>
-      event.session_id === sessionId && event.turn_id === turnId && event.kind === "tool_call"));
+      event.session_id === sessionId && event.turn_id === turnId && kinds.includes(event.kind)));
     if (!page.skipped_older_events) return pages.reverse().flat();
     const first = page.events[0]?.seq;
     if (!(first < before)) throw new Error("ACP event pagination did not advance");
     before = first;
     query.set("before_seq", String(first));
   }
+}
+
+export function fetchAcpTurnToolEvents(workspaceId: string, sessionId: string, turnId: string, signal: AbortSignal) {
+  return fetchTurnEvents(workspaceId, sessionId, turnId, signal, ["tool_call"]);
+}
+
+export async function fetchAcpTurnMessages(workspaceId: string, sessionId: string, turnId: string, signal: AbortSignal) {
+  const events = await fetchTurnEvents(workspaceId, sessionId, turnId, signal, ["user_prompt", "assistant_message"]);
+  const prompt = events?.find(event => event.kind === "user_prompt")?.payload?.text;
+  if (!events || typeof prompt !== "string") return null;
+  const reply = events.filter(event => event.kind === "assistant_message" && typeof event.payload?.text === "string")
+    .map(event => event.payload.text).join("\n\n");
+  return { prompt, reply };
 }
 
 export function updateAcpSession(id: string, req: UpdateSessionRequest): Promise<SessionSummary> {

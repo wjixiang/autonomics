@@ -28,7 +28,7 @@
   padding: 0 46px 0 var(--review-pad);
   border-bottom: 1px solid var(--border);
 }
-.review-title h2, .review-toolbar h3, .review-toolbar, .review-run, .review-footer > div {
+.review-title h2, .review-toolbar, .review-run, .review-footer > div {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -38,6 +38,7 @@
 .review-document {
   grid-area: document;
   display: grid;
+  gap: 0;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--review-bar) minmax(0, 1fr);
   min-width: 0;
@@ -53,15 +54,46 @@
   background: var(--popover);
   color: var(--muted-foreground);
 }
-.review-toolbar h3 { margin-right: auto; color: var(--foreground); font-size: 14px; font-weight: 500; }
-.review-toolbar h3 svg { color: var(--muted-foreground); }
-.review-preview, .review-fields, .review-editor {
+.review-toolbar [data-slot="tabs-list"] {
+  margin-right: auto;
+  height: 100%;
+  padding: 0;
+  gap: 16px;
+}
+.review-toolbar [data-slot="tabs-trigger"] {
+  height: 100%;
+  padding-inline: 2px;
+  border: 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.review-toolbar [data-slot="tabs-trigger"]:hover { color: var(--foreground); }
+.review-toolbar [data-slot="tabs-trigger"][data-active] { color: var(--primary); }
+.review-toolbar [data-slot="tabs-trigger"]::after { bottom: -1px; background: currentColor; }
+@container (max-width: 450px) {
+  .review-toolbar { padding-inline: 10px; gap: 2px; }
+  .review-toolbar [data-slot="tabs-list"] { gap: 10px; }
+  .review-toolbar [data-slot="button"] > span { display: none; }
+}
+@container (max-width: 320px) {
+  .review-toolbar [data-slot="tabs-trigger"] svg { display: none; }
+}
+.review-preview, .review-changes, .review-fields, .review-editor {
   min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
-.review-preview:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px; }
+.review-preview:focus-visible, .review-changes:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px; }
+.review-changes { padding: var(--review-pad); }
+.review-changes > * + * { margin-top: 12px; }
+.review-changes > section + section { margin-top: 20px; }
+.review-changes [data-slot="turn-diff-code"] {
+  max-height: min(52dvh, 520px);
+  font-size: 12px;
+  line-height: 20px;
+  user-select: text;
+}
 .review-preview .work-report-body {
   border: none;
   padding: clamp(16px, 4cqw, 36px);

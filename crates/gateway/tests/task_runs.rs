@@ -2146,3 +2146,205 @@ async fn resume_stopped_task_session_and_protect_the_review_boundary() {
     let after = send(http.get(&url), token, StatusCode::OK).await;
     assert_eq!(after["current"], accepted["current"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn discussions_and_queued_revision_preserve_the_audit_and_reopen_only_at_execution() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let token = &daemon.token;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let parent = format!("{base}/tasks/{}", input["parent_id"].as_str().unwrap());
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    let ok = |req| send(req, token, StatusCode::OK);
+    ok(http.put(&url).json(&input)).await;
+    let first = wait(&daemon, &url, "succeeded").await;
+    let session = first["current"]["binding"]["session_id"].as_str().unwrap();
+    let run = first["current"]["id"].as_str().unwrap();
+    let target = json!({"project_id":"p","task_id":id,"run_id":run});
+    let prompt = format!("{base}/acp/sessions/{session}/prompt");
+    let post = |body: Value| send(http.post(&prompt).json(&body), token, StatusCode::ACCEPTED);
+    let approved = ok(http.post(format!("{url}/runs/{run}/review")).json(&json!({
+        "version":first["version"], "decision":"accept", "note":"approved", "evidence":"frozen v1"
+    })))
+    .await;
+    assert_eq!(approved["status"], "done");
+    let root = ok(http.get(&parent)).await;
+    let completed = ok(http.post(format!("{parent}/actions")).json(&json!({
+        "version":root["version"], "action":{"kind":"complete"}
+    })))
+    .await;
+    assert_eq!(completed["status"], "done");
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while daemon.acp.get_session(session).await.unwrap().summary.live {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let delayed = post(
+        json!({"text":"not yet","task_target":target,"task_intent":"revise",
+        "scheduled_at":4102444800000_i64}),
+    )
+    .await;
+    daemon
+        .acp
+        .delete_queued_prompt(session, delayed["turn_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(ok(http.get(&url)).await, approved);
+    // Neither a revision without an explicit target nor a stale submission can reopen the task.
+    send(
+        http.post(&prompt)
+            .json(&json!({"text":"oops","task_intent":"revise"})),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    let question = post(json!({"text":"multi_begin explain v1"})).await;
+    let pending = ok(http.get(&url)).await;
+    assert_eq!(pending["discussions"][0]["status"], "running");
+    assert_eq!(pending["discussions"][0]["turn_id"], question["turn_id"]);
+    assert_eq!(pending["status"], "done");
+    assert_eq!(pending["version"], approved["version"]);
+    assert_eq!(pending["current"], approved["current"]);
+    assert!(pending["attention"].is_null());
+    post(json!({"text":"unrelated", "skip_task":true})).await;
+    let next =
+        post(json!({"text":"more details", "task_target":target,"task_intent":"discussion"})).await;
+    let change = json!({"text":"deliver v2", "task_target":target,"task_intent":"revise"});
+    let revision = post(change.clone()).await;
+    assert_eq!(revision["queued"], true);
+    let queue = daemon
+        .acp
+        .get_session(session)
+        .await
+        .unwrap()
+        .queued_prompts;
+    assert_eq!(
+        queue.last().unwrap().task_intent,
+        Some(acp::TaskPromptIntent::Revise)
+    );
+    assert_eq!(ok(http.get(&parent)).await, completed);
+    assert_eq!(ok(http.get(&url)).await, pending);
+    std::fs::write(daemon.acp.home_dir().join("release"), "").unwrap();
+    let updated = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let task = ok(http.get(&url)).await;
+            if task["current"]["attempt"] == 2
+                && task["current"]["status"] == "succeeded"
+                && task["discussions"][1]["status"] == "succeeded"
+            {
+                break task;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let discussions = updated["discussions"].as_array().unwrap();
+    assert_eq!(discussions.len(), 2);
+    assert_eq!(discussions[0]["reply_preview"], "report-3");
+    assert_eq!(discussions[1]["reply_preview"], "report-5");
+    assert_eq!(discussions[1]["turn_id"], next["turn_id"]);
+    assert_eq!(discussions[1]["run_id"], run);
+    assert_eq!(updated["history"], json!([approved["current"]]));
+    assert_eq!(updated["status"], "in_review");
+    let current = &updated["current"];
+    assert_eq!(current["binding"]["session_id"], session);
+    assert_eq!(current["binding"]["turn_id"], revision["turn_id"]);
+    assert_eq!(current["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(current["turns"][0]["origin"], "revision");
+    assert_eq!(current["task_context"]["resumed_from"], run);
+    assert_eq!(current["result"]["assistant_text"], "report-6");
+    assert!(current["review"].is_null());
+    assert!(current["dispatch_root_id"].is_null());
+    let root = ok(http.get(&parent)).await;
+    assert_eq!(root["status"], "in_progress");
+    assert_eq!(root["progress"], json!({"done":0,"total":1}));
+    assert!(!root["completed"].as_bool().unwrap());
+    let detail = daemon.acp.get_session(session).await.unwrap();
+    assert_eq!(
+        detail
+            .summary
+            .work_context
+            .unwrap()
+            .run_id
+            .unwrap()
+            .to_string(),
+        current["id"]
+    );
+    send(
+        http.post(&prompt).json(&change),
+        token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let wire = std::fs::read_to_string(daemon.acp.home_dir().join("multi")).unwrap();
+    assert_eq!(wire.lines().count(), 4);
+    assert!(
+        wire.lines()
+            .next()
+            .unwrap()
+            .contains("Post-review discussion only")
+    );
+    assert!(!wire.lines().nth(1).unwrap().contains(run));
+    assert_eq!(wire.matches("deliver v2").count(), 1);
+    daemon.acp.delete_session(session).await.unwrap();
+    assert_eq!(ok(http.get(&url)).await, updated);
+}
+
+#[tokio::test]
+async fn manual_revision_after_return_rechecks_workspace_and_uses_feedback_once() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let token = &daemon.token;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    let ok = |req| send(req, token, StatusCode::OK);
+    ok(http.put(&url).json(&input)).await;
+    let first = wait(&daemon, &url, "succeeded").await;
+    let session = first["current"]["binding"]["session_id"].as_str().unwrap();
+    let run = first["current"]["id"].as_str().unwrap();
+    let feedback = "rewrite table 71";
+    let returned = ok(http.post(format!("{url}/runs/{run}/review")).json(&json!({
+        "version":first["version"], "decision":"return","note":feedback
+    })))
+    .await;
+    let busy = format!("{base}/tasks/{}", Uuid::new_v4());
+    let mut other = input.clone();
+    other["description"] = json!("wait_for_cancel");
+    ok(http.put(&busy).json(&other)).await;
+    let active = wait(&daemon, &busy, "running").await;
+    let prompt = || {
+        http.post(format!("{base}/acp/sessions/{session}/prompt"))
+            .json(&json!({
+                "text":"use the verified source", "task_intent":"revise",
+                "task_target":{"project_id":"p","task_id":id,"run_id":run}
+            }))
+    };
+    send(prompt(), token, StatusCode::CONFLICT).await;
+    assert_eq!(ok(http.get(&url)).await, returned);
+    ok(http.post(format!(
+        "{busy}/runs/{}/cancel",
+        active["current"]["id"].as_str().unwrap()
+    )))
+    .await;
+    wait(&daemon, &busy, "cancelled").await;
+    send(prompt(), token, StatusCode::ACCEPTED).await;
+    let revised = wait(&daemon, &url, "succeeded").await;
+    assert_eq!(revised["history"], json!([returned["current"]]));
+    assert_eq!(revised["current"]["attempt"], 2);
+    assert_eq!(
+        revised["current"]["task_context"]["revision"]["note"],
+        feedback
+    );
+    let wire = std::fs::read_to_string(daemon.acp.home_dir().join("last-prompt")).unwrap();
+    assert_eq!(wire.matches(feedback).count(), 1);
+    assert_eq!(wire.matches("use the verified source").count(), 1);
+}

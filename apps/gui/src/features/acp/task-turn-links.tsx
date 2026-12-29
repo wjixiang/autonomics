@@ -24,18 +24,30 @@ export function useTaskTurnLinks(
     }
     const links = new Map<number, ReactNode>();
     for (const task of snapshot.tasks) {
+      function reveal(rowKey: string) {
+        const id = openEditor({ kind: "task-center" });
+        patchEditorState(id, { section: task.archived_by ? "archives" : "tasks", id: task.id, rowKey });
+      }
+      for (const item of task.discussions ?? []) {
+        if (item.session_id !== sessionId) continue;
+        const anchor = anchors.get(item.turn_id);
+        const run = [task.current, ...task.history].find(run => run?.id === item.run_id);
+        if (anchor == null || !run) continue;
+        links.set(anchor, <div data-task-discussion={item.turn_id} className="min-w-0 text-xs text-muted-foreground">
+          <button type="button" title={t("turnOpen")} className="max-w-full truncate hover:text-primary"
+            onClick={() => reveal(task.id + "/discussions/" + item.turn_id)}>
+            {task.title} · {t("attempt", { n: run.attempt })} · {t("turnDiscussion")} ↗
+          </button>
+        </div>);
+      }
       for (const run of [task.current, ...task.history]) {
         if (!run?.turns || run.binding?.session_id !== sessionId) continue;
         run.turns.forEach((turn, index) => {
           const anchor = anchors.get(turn.turn_id);
           if (anchor == null) return;
           const rowKey = task.id + "/runs/" + run.id + "/turn/" + turn.turn_id;
-          function reveal() {
-            const id = openEditor({ kind: "task-center" });
-            patchEditorState(id, { section: "tasks", id: task.id, rowKey });
-          }
           links.set(anchor, <div data-task-turn={turn.turn_id} className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <button type="button" title={t("turnOpen")} onClick={reveal} className="max-w-full truncate hover:text-primary">
+            <button type="button" title={t("turnOpen")} onClick={() => reveal(rowKey)} className="max-w-full truncate hover:text-primary">
               {task.title} · {t("attempt", { n: run.attempt })} · {t("turnNumber", { n: index + 1 })} ↗
             </button>
             <span className="text-primary">{turnLabel(run, turn.turn_id, t)}</span>

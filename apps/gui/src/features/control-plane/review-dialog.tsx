@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, Check, ClipboardCheck, Eye, FileText, LoaderCircle, Pencil, RotateCcw, Sparkles, Undo2 } from "lucide-react";
+import { Bot, Check, ClipboardCheck, Eye, FileDiff, FileText, LoaderCircle, Pencil, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { completeAcp } from "@/features/acp";
 import { fetchTurn } from "./task-turn";
 import { auditPrompt } from "./audit-prompt";
 import type { DialogContext } from "./action-dialog";
+import { RunFiles } from "./run-files";
 import { useSessionAvailable } from "./run-record";
-import { date, harnessName, type Task } from "./model";
+import { date, harnessName, type Run, type Task } from "./model";
 import { CopyReportButton, ReportBody } from "./work-report";
 import "./review-dialog.css";
 
@@ -17,33 +19,84 @@ type Props = DialogContext & {
   task: Task;
 };
 
-function ReviewDocument({ workspaceId, label, text, edit, writing, children }: {
+type TurnResults = Record<string, Run["result"]>;
+
+function ReviewChanges({ task, sources, results }: {
+  task: Task; sources: string[]; results: TurnResults;
+}) {
+  const { t } = useTranslation("work");
+  const run = task.current;
+  if (!run) return null;
+  const turns = run.turns ?? [];
+  const shared = {
+    taskId: task.id, workspaceId: task.input.workspace_id, runId: run.id,
+    sessionId: run.binding?.session_id, expandFirstFile: true,
+  };
+  if (!turns.length) {
+    const paths = run.result?.touched_paths ?? [];
+    if (!run.result?.diff_turn_id && !paths.length) return <p className="work-note">{t("noDiff")}</p>;
+    return <RunFiles {...shared} turnId={run.result?.diff_turn_id ?? run.binding?.turn_id} paths={paths} />;
+  }
+  if (!sources.length) return <p className="work-note">{t("turnChoose")}</p>;
+  // The session binding follows the latest turn, which may not be a review source.
+  return turns.map((turn, index) => {
+    if (!sources.includes(turn.turn_id)) return null;
+    const result = results[turn.turn_id];
+    if (result === undefined) return null;
+    const paths = result?.touched_paths ?? [];
+    return <section className="work-run" key={turn.turn_id}>
+      {turns.length > 1 && <h4 className="flex min-w-0 items-center gap-2 text-[13px] font-medium">
+        <span className="shrink-0">{t("turnNumber", { n: index + 1 })}</span>
+        <span className="truncate font-normal text-muted-foreground" title={turn.prompt_preview}>{turn.prompt_preview}</span>
+      </h4>}
+      {turn.files || paths.length || result?.diff_turn_id
+        ? <RunFiles {...shared} turnId={turn.turn_id} paths={paths} />
+        : <p className="work-note">{t("noDiff")}</p>}
+    </section>;
+  });
+}
+
+function ReviewDocument({ workspaceId, label, text, edit, writing, changes, children }: {
   children?: ReactNode;
+  changes: ReactNode;
   workspaceId: string;
   label: string; text: string; edit?: (value: string) => void; writing: boolean;
 }) {
   const { t } = useTranslation("work");
   const [editing, setEditing] = useState(() => !text.trim());
   const [raw, setRaw] = useState(false);
+  // Mount diffs on first use, then preserve expanded files and both scroll positions.
+  const [tab, setTab] = useState<"report" | "changes">();
   const source = edit ? editing : raw;
-  return <section className="review-document" aria-label={label}>
+  const sourceAction = t(source ? "showReport" : edit ? "editSource" : "showSource");
+  return <Tabs className="review-document" value={tab ?? "report"}
+    onValueChange={value => setTab(value === "changes" ? "changes" : "report")}>
     <div className="review-toolbar">
-      <h3><FileText size={15} />{label}</h3>
-      <Button size="xs" variant="ghost" onClick={() => edit ? setEditing(!editing) : setRaw(!raw)}>
-        {source ? <Eye /> : edit ? <Pencil /> : <FileText />}
-        {t(source ? "showReport" : edit ? "editSource" : "showSource")}
-      </Button>
-      <CopyReportButton text={text} />
+      <TabsList variant="line" aria-label={t("audit")}>
+        <TabsTrigger value="report"><FileText />{label}</TabsTrigger>
+        <TabsTrigger value="changes"><FileDiff />{t("fileChanges")}</TabsTrigger>
+      </TabsList>
+      {tab !== "changes" && <>
+        <Button size="xs" variant="ghost" aria-label={sourceAction} title={sourceAction}
+          onClick={() => edit ? setEditing(!editing) : setRaw(!raw)}>
+          {source ? <Eye /> : edit ? <Pencil /> : <FileText />}
+          <span>{sourceAction}</span>
+        </Button>
+        <CopyReportButton text={text} />
+      </>}
     </div>
     {children}
-    {source && edit
-      ? <Textarea className="review-editor" name="evidence" aria-label={label} value={text}
+    <TabsContent value="report" keepMounted className="review-preview data-[hidden]:hidden">
+      {source && edit
+        ? <Textarea className="review-editor" name="evidence" aria-label={label} value={text}
           placeholder={t("writeEvidence")} spellCheck={false} disabled={writing} onChange={e => edit(e.target.value)} />
-      : <div className="review-preview" tabIndex={0} role="region" aria-label={t("showReport")}>
-          {text.trim() ? <ReportBody workspaceId={workspaceId} text={text} source={source} />
-            : <p className="work-note p-4">{t(edit ? "emptyEvidence" : "noRunOutput")}</p>}
-        </div>}
-  </section>;
+        : text.trim() ? <ReportBody workspaceId={workspaceId} text={text} source={source} />
+          : <p className="work-note p-4">{t(edit ? "emptyEvidence" : "noRunOutput")}</p>}
+    </TabsContent>
+    <TabsContent value="changes" keepMounted={tab !== undefined} className="review-changes data-[hidden]:hidden">
+      {changes}
+    </TabsContent>
+  </Tabs>;
 }
 
 export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: Props) {
@@ -55,14 +108,14 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
   const candidate = run?.candidate_turn_id ?? latest?.turn_id;
   const candidateIndex = turns.findIndex(turn => turn.turn_id === candidate);
   const [sources, setSources] = useState<string[]>(() => candidate ? [candidate] : []);
-  const [replies, setReplies] = useState<Record<string, string>>(() => candidate
-    ? { [candidate]: run?.result?.assistant_text ?? "" } : {});
+  const [results, setResults] = useState<TurnResults>(() => candidate ? { [candidate]: run?.result ?? null } : {});
   const [sourceError, setSourceError] = useState("");
-  const loading = sources.some(id => replies[id] === undefined);
+  const loading = sources.some(id => results[id] === undefined);
   const unavailable = loading || (!!turns.length && !sources.length);
   const original = turns.length ? sources.map(id => {
     const heading = sources.length < 2 ? "" : "## " + t("turnNumber", { n: turns.findIndex(turn => turn.turn_id === id) + 1 }) + "\n\n";
-    return replies[id]?.trim() ? heading + replies[id] : "";
+    const reply = results[id]?.assistant_text;
+    return reply?.trim() ? heading + reply : "";
   }).filter(Boolean).join("\n\n") : run?.result?.assistant_text ?? "";
   const [edited, setEdited] = useState<string>();
   const draft = edited ?? original;
@@ -70,17 +123,17 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
   useEffect(() => {
     if (!run || !loading) return;
     const controller = new AbortController();
-    const missing = sources.filter(id => replies[id] === undefined);
+    const missing = sources.filter(id => results[id] === undefined);
     void Promise.all(missing.map(async id => {
       const detail = await fetchTurn(task.id, run.id, id, controller.signal);
-      return [id, detail.result?.assistant_text ?? ""] as const;
+      return [id, detail.result ?? null] as const;
     })).then(entries => {
-      if (!controller.signal.aborted) setReplies(prev => ({ ...prev, ...Object.fromEntries(entries) }));
+      if (!controller.signal.aborted) setResults(prev => ({ ...prev, ...Object.fromEntries(entries) }));
     }).catch(reason => {
       if (!controller.signal.aborted) setSourceError(String(reason));
     });
     return () => controller.abort();
-  }, [task.id, run, sources, replies, loading]);
+  }, [task.id, run, sources, results, loading]);
   const [error, setError] = useState("");
   const stale = data.tasks.find(node => node.id === task.id)?.version !== task.version;
   const [decision, setDecision] = useState<"accept" | "return">();
@@ -189,6 +242,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
           <DialogTitle><ClipboardCheck size={17} />{title}</DialogTitle>
         </DialogHeader>
         <ReviewDocument workspaceId={task.input.workspace_id} label={t(!editable ? "runOutput" : "evidence")}
+          changes={<ReviewChanges task={task} sources={sources} results={results} />}
           text={unavailable ? "" : evidence}
           edit={editable ? editEvidence : undefined} writing={writing || unavailable}>
           {turns.length > 1 && <fieldset className="review-turns" disabled={writing || stale}>

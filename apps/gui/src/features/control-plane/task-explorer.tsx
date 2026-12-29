@@ -2,14 +2,14 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ke
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle, ArchiveRestore, Bookmark, Braces, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileText,
-  History, Info, Play, Plus, ScrollText, Search, SquareTerminal, X,
+  History, Info, MessagesSquare, Play, Plus, ScrollText, Search, SquareTerminal, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps } from "@/features/acp";
 import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
-import { TurnBody, turnLabel } from "./task-turn";
+import { DiscussionBody, ReviseButton, TurnBody, turnLabel } from "./task-turn";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
 import { date, harnessName, taskControls, pendingSession, taskStatus, type Data, type Navigate, type Open, type Task, type TaskCommand, type TaskIndex } from "./model";
 import { TaskMenu, useTaskDrag } from "./task-tree";
@@ -20,7 +20,7 @@ type Props = {
   open: Open; navigate: Navigate;
 };
 
-const files = { runs: SquareTerminal, constraints: ScrollText, history: History };
+const files = { runs: SquareTerminal, discussions: MessagesSquare, constraints: ScrollText, history: History };
 
 const runFiles = {
   runOutput: FileText, paths: Files, reviewRecord: ClipboardCheck, dispatchedTask: Braces,
@@ -30,6 +30,23 @@ const runFiles = {
 function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; data: Data }) {
   const { t } = useTranslation("work");
   const { kind, task, progress } = row;
+  if (kind === "discussion") {
+    const { discussion, run } = row;
+    const time = discussion.finished_at ?? discussion.started_at;
+    return <>
+      <span className="explorer-name">
+        <span className="explorer-count">{t("attempt", { n: run.attempt })}</span>
+        <span className="explorer-label">{row.name}</span>
+      </span>
+      <span className="explorer-progress" />
+      <span className="explorer-status">
+        {discussion.status === "succeeded" || discussion.status === "running"
+          ? <span className="work-status" data-status={discussion.status}>{t(discussion.status === "succeeded" ? "discussionAnswered" : "discussionPending")}</span>
+          : <Status value={discussion.status} />}
+      </span>
+      <time className="explorer-date" dateTime={new Date(time).toISOString()}>{date(time)}</time>
+    </>;
+  }
   if (kind === "turn") {
     const { turn, run, index } = row;
     const time = turn.finished_at ?? turn.started_at;
@@ -205,7 +222,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
     if (row.kind === "task" && task.current) next.set(task.id + "/runs", true);
     saveFolds(next);
     setCursor(row.key);
-    setOpened(row.kind === "turn" ? row.key : null);
+    setOpened(row.kind === "turn" || row.kind === "discussion" ? row.key : null);
     scrollTo.current = row.key;
   }, [reveal, rows, tree]);
   useLayoutEffect(() => {
@@ -324,7 +341,8 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
             <Entry row={row} expanded={shown} data={data} />
             {showActivity && task.current && <RunActivity task={task} run={task.current} />}
           </button>
-          {(kind === "attempt" || kind === "turn") && <RunSessionButton run={row.run} turnId={kind === "turn" ? row.turn.turn_id : undefined} compact />}
+          {(kind === "attempt" || kind === "turn" || kind === "discussion") && <RunSessionButton run={row.run}
+            turnId={kind === "turn" ? row.turn.turn_id : kind === "discussion" ? row.discussion.turn_id : undefined} compact />}
           {controls && controls.primary.includes("restore") && <button className="explorer-add" title={t("restore")} aria-label={t("restore")}
             onClick={() => command(task, "restore")}><ArchiveRestore size={15} /></button>}
           {controls && controls.primary.includes("start") && <button className="explorer-dispatch" title={dispatch} aria-label={dispatch}
@@ -333,7 +351,8 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
             onClick={() => command(task, "newTask")}><Plus size={15} /></button>}
         </>;
         return <div key={key} className="explorer-entry" data-kind={kind} data-selected={chosen} data-open={shown}
-          data-task-id={task.id} data-run-id={"run" in row ? row.run.id : undefined} data-turn-id={kind === "turn" ? row.turn.turn_id : undefined}
+          data-task-id={task.id} data-run-id={"run" in row ? row.run.id : undefined}
+          data-turn-id={kind === "turn" ? row.turn.turn_id : kind === "discussion" ? row.discussion.turn_id : undefined}
           data-part={kind === "runPart" ? row.part : kind === "turn" ? "runOutput" : undefined}
           style={{ "--level": depth } as CSSProperties}>
           {controls ? <TaskMenu task={task} tree={tree} controls={controls} command={command} onNewRoot={() => open({ kind: "newTask" })} onOpen={() => {
@@ -351,6 +370,10 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
           {shown && !folder && !isTask && <div className="explorer-body">
             {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
             {kind === "turn" && <TurnBody task={task} run={row.run} turn={row.turn} />}
+            {kind === "discussion" && <DiscussionBody task={task} discussion={row.discussion} run={row.run}
+              canRevise={tree.expandable(task) && tree.ready(task)} />}
+            {kind === "runPart" && row.part === "reviewRecord" && tree.expandable(task) && tree.ready(task)
+              && <ReviseButton task={task} run={row.run} />}
             {kind === "runPart" && <div className="work-run"><RunPartBody taskId={task.id} workspaceId={task.input.workspace_id} run={row.run} part={row.part} inline /></div>}
             {kind === "history" && <DecisionHistory task={task} navigate={navigate} />}
           </div>}

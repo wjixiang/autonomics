@@ -342,6 +342,8 @@ try {
   // The same renderer is used for review, including code copying and safe markup.
   const documentPane = dialog.locator(".review-document");
   const preview = documentPane.locator(".review-preview");
+  const reviewTab = name => documentPane.getByRole("tab", { name, exact: true });
+  const changes = documentPane.locator(".review-changes");
   const reviewFields = dialog.locator(".review-fields");
   const confirmReview = dialog.locator('[type="submit"]');
   const generateNote = button(dialog, "Generate note");
@@ -363,6 +365,11 @@ try {
   await preview.locator("table").waitFor();
   assert.equal(await dialog.locator("[name=evidence]").count(), 0);
   await button(dialog, "View source").click();
+  assert.equal(await preview.locator("pre").textContent(), task.current.result.assistant_text);
+  await reviewTab("File changes").click();
+  await changes.getByText(/Original session unavailable/).waitFor();
+  await changes.locator('[data-turn-diff-file="reports/recall.csv"]').waitFor();
+  await reviewTab("Run result").click();
   assert.equal(await preview.locator("pre").textContent(), task.current.result.assistant_text);
   await generateNote.click();
   await page.waitForFunction(() => document.querySelector('[name=note]')?.value === "Please check the sample size.");
@@ -475,6 +482,15 @@ try {
   ].join("\r\n");
   await button(center, "Refresh").click();
   await taskRow(task).getByText(task.title).waitFor();
+  let reviewDiffRequests = 0;
+  await page.route("**/tasks/" + task.id + "/runs/run/turns/turn/diff", route => {
+    reviewDiffRequests++;
+    return route.fulfill({ json: { edits: [
+      { kind: "edit", content: [{ type: "diff", path: "/lab/reports/recall.csv",
+        oldText: "metric,score\nRecall@10,0.72\nqueries,500", newText: "metric,score\nRecall@10,0.81\nqueries,500" }] },
+      { title: "edit_file", rawInput: { path: "reports/analysis.py", old_string: "limit = 5", new_string: "limit = 10" } },
+    ] } });
+  }, { times: 1 });
   await taskAction(task, "Audit result");
   await dialog.getByRole("radio", { name: "Approve" }).check();
   await preview.locator("h1").filter({ hasText: "检索质量评估报告" }).waitFor();
@@ -506,6 +522,20 @@ try {
     assert.ok(footer.y + footer.height <= height && footer.x + footer.width <= width, JSON.stringify({footer, width, height}));
   };
   await reviewSize(1280, 820);
+  assert.equal(reviewDiffRequests, 0);
+  await reviewTab("文件变更").click();
+  const reviewFile = changes.locator('[data-turn-diff-file="reports/recall.csv"]');
+  await reviewFile.getByText("Recall@10,0.81", { exact: true }).waitFor();
+  assert.match(await reviewFile.innerText(), /\+1 -1/);
+  const analysisFile = changes.locator('[data-turn-diff-file="reports/analysis.py"]');
+  const analysisToggle = analysisFile.locator('[data-slot="turn-diff-toggle"]');
+  assert.equal(await analysisToggle.getAttribute("aria-expanded"), "false");
+  await analysisToggle.click();
+  await analysisFile.getByText("limit = 10", { exact: true }).waitFor();
+  assert.ok(await preview.isHidden());
+  assert.match(await auditNote.inputValue(), /500/);
+  await screenshot("review-diff");
+  await reviewTab("证据快照").click();
   await reviewSize(720, 856);
   const footer = await confirmReview.boundingBox();
   await preview.evaluate(el => { el.scrollTop = el.scrollHeight; });
@@ -513,6 +543,12 @@ try {
   assert.deepEqual(await confirmReview.boundingBox(), footer);
   await preview.evaluate(el => { el.scrollTop = 0; });
   await reviewSize(390, 820);
+  await reviewTab("文件变更").click();
+  await reviewFile.getByText("Recall@10,0.72", { exact: true }).waitFor();
+  assert.equal(await analysisToggle.getAttribute("aria-expanded"), "true");
+  assert.ok(await changes.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await screenshot("review-diff-mobile");
+  await reviewTab("证据快照").click();
   await page.evaluate(() => { window.copiedReport = ""; });
   await preview.locator("[data-copy-code]").click();
   assert.match(await page.evaluate(() => window.copiedReport), /^python evaluate/);
@@ -521,6 +557,12 @@ try {
   await button(dialog, "Edit Markdown").click();
   assert.ok(await dialog.locator("[name=evidence]").evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight > 450));
   await fill("evidence", "  # Revised report\n\n**Verified**\n");
+  await reviewTab("File changes").click();
+  await reviewFile.locator('[data-slot="turn-diff-edit"] button').click();
+  assert.match(await page.evaluate(() => window.copiedReport), /-Recall@10,0.72\n\+Recall@10,0.81/);
+  assert.equal(reviewDiffRequests, 1);
+  await reviewTab("Evidence snapshot").click();
+  assert.equal(await dialog.locator("[name=evidence]").inputValue(), "  # Revised report\n\n**Verified**\n");
   await button(dialog, "Preview").click();
   await preview.locator("strong").filter({ hasText: "Verified" }).waitFor();
   await button(dialog, "Edit Markdown").click();
@@ -1120,6 +1162,11 @@ try {
   // An embedded patch may not have ACP locations. Resolve this turn alone,
   // even though the candidate and the latest session turn are both different.
   replies[2].diff_turn_id = "step-2";
+  replies[1].touched_paths = ["notes.md"];
+  turns[1].files = 1;
+  await page.route(runUrl + "/turns/step-1/diff", route => route.fulfill({ json: { edits: [
+    { kind: "edit", content: [{ type: "diff", path: "notes.md", oldText: "Draft", newText: "Explanation" }] },
+  ] } }));
   await page.route(runUrl + "/turns/step-2/diff", route => route.fulfill({ json: { edits: [
     { title: "apply_patch", rawInput: { patch: "*** Begin Patch\n*** Add File: fields.csv\n+revised,42\n*** End Patch" } },
   ] } }));
@@ -1149,7 +1196,25 @@ try {
   assert.equal(await choices.nth(2).isChecked(), true);
   await dialog.getByRole("radio", { name: "Approve" }).check();
   await auditNote.fill("For the revision only");
+  await reviewTab("File changes").click();
+  await changes.locator('[data-turn-diff="t:step-2"] [data-turn-diff-file="fields.csv"]').waitFor();
+  assert.equal(await changes.locator("[data-turn-diff]").count(), 1);
   await choices.nth(1).check();
+  await changes.locator('[data-turn-diff="t:step-1"] [data-turn-diff-file="notes.md"]').waitFor();
+  assert.deepEqual(await changes.locator("[data-turn-diff]").evaluateAll(nodes => nodes.map(el => el.dataset.turnDiff)),
+    ["t:step-1", "t:step-2"]);
+  await choices.nth(1).uncheck();
+  assert.equal(await changes.locator('[data-turn-diff="t:step-1"]').count(), 0);
+  assert.equal(await auditNote.inputValue(), "For the revision only");
+  await choices.nth(2).uncheck();
+  assert.ok(await confirmReview.isDisabled());
+  assert.equal(await changes.locator("[data-turn-diff]").count(), 0);
+  await choices.nth(0).check();
+  await changes.getByText(/No file changes were recorded/).waitFor();
+  await choices.nth(0).uncheck();
+  await choices.nth(2).check();
+  await choices.nth(1).check();
+  await reviewTab("Evidence snapshot").click();
   await preview.locator("strong").getByText("Explanation").waitFor();
   assert.equal(await auditNote.inputValue(), "");
   await choices.nth(1).uncheck();
@@ -1178,6 +1243,43 @@ try {
   });
   await submit();
   await revised.getByText("Accepted").waitFor();
+  // Discussion stays outside the audit sources, even when later attempts use the same session.
+  const question = { session_id: linked.id, run_id: bound.current.id, turn_id: "question", model: "sonnet",
+    started_at: now, finished_at: now, status: "succeeded", prompt_preview: "如何解释字段映射？", reply_preview: "字段映射摘要" };
+  bound.discussions = [{ ...question, run_id: previous.id, turn_id: "lost", prompt_preview: "上一版的字段如何校验？" }, question];
+  await page.route("**/acp/sessions/linked/events?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get("turn_id") !== "question") return route.fulfill({ status: 404, json: {} });
+    assert.equal(query.get("kinds"), "user_prompt,assistant_message");
+    const source = { turn_id: "question", session_id: linked.id };
+    return route.fulfill({ json: { session_id: linked.id, workspace_id: linked.workspace_id, events: [
+      { ...source, kind: "user_prompt", payload: { text: "如何解释字段映射？" } },
+      { ...source, kind: "assistant_message", payload: { text: "用 **字段对照表** 核对输入和输出。" } },
+      { ...source, turn_id: "other", kind: "assistant_message", payload: { text: "Unrelated message" } },
+    ], skipped_older_events: 0 } });
+  });
+  await button(center, "Refresh").click();
+  const discussions = list.locator('[data-task-id="bound"][data-kind="discussions"]');
+  await discussions.getByRole("treeitem").click();
+  const historical = list.locator('[data-turn-id="lost"]');
+  await historical.getByRole("treeitem").click();
+  await historical.getByText(/Original conversation unavailable/).waitFor();
+  await historical.getByText("字段映射摘要").waitFor();
+  assert.equal(await historical.getByRole("button", { name: "Continue editing" }).count(), 0);
+  const discussion = list.locator('[data-turn-id="question"]');
+  await discussion.getByRole("treeitem").click();
+  await discussion.locator("strong").getByText("字段对照表").waitFor();
+  assert.equal(await discussion.getByText("Unrelated message").count(), 0);
+  assert.equal(await discussion.getByRole("button", { name: "Use as result" }).count(), 0);
+  await button(discussion, "Open session").waitFor();
+  await button(discussion, "Continue editing").waitFor();
+  if (process.env.TASK_DISCUSSION_SHOT) {
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+    await discussion.getByRole("button", { name: "继续修改" }).waitFor();
+    await discussion.scrollIntoViewIfNeeded();
+    await center.screenshot({ path: process.env.TASK_DISCUSSION_SHOT });
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+  }
   await createProject("Other");
   await center.locator(".work-empty").waitFor();
   assert.equal(await pane.getByText(root.title).count(), 0);

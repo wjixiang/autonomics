@@ -210,15 +210,17 @@ type TurnFile = TurnDiffFile | { path: string };
 
 function TurnDiffFileRow({
   file,
+  defaultOpen = false,
   workspaceRoot,
   onOpenFile,
 }: {
   file: TurnFile;
+  defaultOpen?: boolean;
   workspaceRoot?: string | null;
   onOpenFile?: (path: string) => void;
 }) {
   const { t } = useTranslation("agent");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const { displayPath, name, dir } = formatChangedFilePath(file.path, workspaceRoot);
   const change = "edits" in file ? file : undefined;
   const canOpen = Boolean(onOpenFile && !change?.deleted);
@@ -314,29 +316,32 @@ function TurnDiffFileRow({
   );
 }
 
-type TurnFileActions = {
+type TurnFileOptions = {
   workspaceRoot?: string | null;
   onOpenFile?: (path: string) => void;
   canOpenFile?: (path: string) => boolean;
+  expandFirstFile?: boolean;
 };
 
 // Location-only rows use the same file controls without claiming an edit.
 export function TurnFileList({
   files,
+  expandFirstFile,
   workspaceRoot,
   onOpenFile,
   canOpenFile,
-}: TurnFileActions & { files: readonly TurnFile[] }) {
+}: TurnFileOptions & { files: readonly TurnFile[] }) {
   const { t } = useTranslation("agent");
   const [showAll, setShowAll] = useState(false);
   const visibleFiles = showAll ? files : files.slice(0, MAX_VISIBLE_FILES);
   const hiddenCount = files.length - visibleFiles.length;
   return (
     <div className="space-y-0.5 pt-1">
-      {visibleFiles.map((file) => (
+      {visibleFiles.map((file, index) => (
         <TurnDiffFileRow
           key={file.path}
           file={file}
+          defaultOpen={expandFirstFile && index === 0}
           workspaceRoot={workspaceRoot}
           onOpenFile={canOpenFile && !canOpenFile(file.path) ? undefined : onOpenFile}
         />
@@ -357,6 +362,7 @@ export function TurnFileList({
 
 export const TurnDiffCard = memo(function TurnDiffCard({
   diff,
+  expandFirstFile,
   workspaceRoot,
   onOpenFile,
   canOpenFile,
@@ -364,7 +370,7 @@ export const TurnDiffCard = memo(function TurnDiffCard({
   defaultOpen = true,
   onOpenChange,
   onToggleTurnDiff,
-}: TurnFileActions & {
+}: TurnFileOptions & {
   diff: TurnDiffSummary;
   open?: boolean;
   defaultOpen?: boolean;
@@ -418,7 +424,8 @@ export const TurnDiffCard = memo(function TurnDiffCard({
         data-slot="turn-diff-body"
         className="h-(--collapsible-panel-height) min-w-0 overflow-hidden transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0"
       >
-        <TurnFileList files={diff.files} workspaceRoot={workspaceRoot} onOpenFile={onOpenFile} canOpenFile={canOpenFile} />
+        <TurnFileList files={diff.files} expandFirstFile={expandFirstFile} workspaceRoot={workspaceRoot}
+          onOpenFile={onOpenFile} canOpenFile={canOpenFile} />
       </CollapsibleContent>
     </Collapsible>
   );

@@ -88,6 +88,7 @@ export type AcpUnreadCompletion = {
 
 export type AcpStoreState = {
   turnFocus?: { sessionId: string; turnId: string };
+  revisionFocus?: { sessionId: string; runId: string };
   revision: number;
   mcpRevision: number;
   skillsRevision: number;
@@ -898,7 +899,12 @@ export function consumeTurnFocus(focus: AcpStoreState["turnFocus"]) {
   if (focus && state.turnFocus === focus) emit({ turnFocus: undefined });
 }
 
-export function openAcpSessionTab(sessionId: string, title?: string, options?: { fromActivity?: boolean; turnId?: string }): void {
+export function consumeRevisionFocus(focus: AcpStoreState["revisionFocus"]) {
+  if (focus && state.revisionFocus === focus) emit({ revisionFocus: undefined });
+}
+
+export function openAcpSessionTab(sessionId: string, title?: string, options?: { fromActivity?: boolean; turnId?: string; reviseRunId?: string }): void {
+  if (options?.reviseRunId || state.revisionFocus) emit({ revisionFocus: options?.reviseRunId ? { sessionId, runId: options.reviseRunId } : undefined });
   if (options?.turnId || state.turnFocus) emit({ turnFocus: options?.turnId ? { sessionId, turnId: options.turnId } : undefined });
   markAcpSessionRead(sessionId);
   const source = state.sessions.find(session => session.id === sessionId) ?? state.details[sessionId];

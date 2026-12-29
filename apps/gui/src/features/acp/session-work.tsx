@@ -43,10 +43,15 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
     task_id: task.id, run_id: task.current?.id, version: task.version,
   });
   const attempt = bound?.current;
-  const continuing = !!(work?.run_id && attempt?.id === work.run_id && attempt.binding?.session_id === detail.id
-    && !attempt.review && ["dispatching", "running", "succeeded"].includes(attempt.status));
-  const target = work && bound && (continuing || !work.run_id && canClaim(bound)) ? work : undefined;
-  return { tree, rows, bound, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing };
+  const sameAttempt = !!(work?.run_id && work.project_id === project.id && attempt?.id === work.run_id
+    && attempt.binding?.session_id === detail.id && (!attempt.harness_id || attempt.harness_id === detail.harness_id)
+    && !bound?.archived_by && bound?.status !== "cancelled");
+  const continuing = sameAttempt && !attempt.review && ["dispatching", "running", "succeeded"].includes(attempt.status);
+  const reviewed = sameAttempt && !!attempt.review && attempt.status === "succeeded" && !detail.archived;
+  const canRevise = reviewed && !!bound && tree.expandable(bound) && tree.ready(bound)
+    && !detail.queued_prompts?.some(item => item.task_intent === "revise" && item.task_target?.run_id === attempt.id);
+  const target = work && bound && (continuing || reviewed || !work.run_id && canClaim(bound)) ? work : undefined;
+  return { tree, rows, bound, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing, reviewed, canRevise };
 }
 
 export function SessionWork({ detail, busy, run }: Props) {

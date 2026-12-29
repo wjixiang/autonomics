@@ -159,6 +159,8 @@ pub(crate) struct Task {
     #[serde(default = "Run::planned", skip_serializing_if = "Run::is_planned")]
     current: Run,
     history: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    discussions: Vec<TaskDiscussion>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -365,6 +367,7 @@ impl Task {
             updated_at: time,
             current,
             history: vec![],
+            discussions: vec![],
         })
     }
 

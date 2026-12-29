@@ -66,6 +66,7 @@ import {
   steerAcpQueuedPrompt,
   submitAcpPrompt,
   consumeTurnFocus,
+  consumeRevisionFocus,
   updateAcpQueuedPrompt,
   useAcpSelector,
   useAcpSessionStream,
@@ -74,7 +75,7 @@ import { searchAcpWorkspaceFiles } from "./acp-workspace-api";
 import { isFileLink } from "@/lib/file-links";
 import { resolveAcpFileLink } from "./acp-file-links";
 import { PermissionModeIcon } from "./acp-permission-icon";
-import type { PermissionMode, SessionDetail } from "./acp-types";
+import type { PermissionMode, PromptTaskOptions, SessionDetail } from "./acp-types";
 
 /** Namespace prefix for the composer's model pill (`provider:model`). */
 const NOOP = () => {};
@@ -235,6 +236,7 @@ export function AcpSessionBody({
   headerActions?: ReactNode;
 }) {
   const { t } = useTranslation(["acp", "agent"]);
+  const { t: workText } = useTranslation("work");
   const runtime = useWorkbenchRuntime();
   const harnesses = useAcpSelector((snap) => snap.harnesses);
   const localErrors = useAcpSelector((snap) => snap.localErrors[detail.id]);
@@ -257,10 +259,16 @@ export function AcpSessionBody({
 
   const [draft, setDraft] = useState("");
   const work = useSessionWork(detail, false, !!detail.work_context);
-  const skipKey = detail.id + "/" + detail.work_context?.task_id;
-  const [skipFor, setSkipFor] = useState<string>();
-  const skipTask = !!detail.work_context && skipFor === skipKey;
-  useEffect(() => setSkipFor(undefined), [skipKey]);
+  const scope = detail.id + "/" + detail.work_context?.task_id + "/" + detail.work_context?.run_id;
+  const [choice, setChoice] = useState<{ scope: string; mode: "skip" | "revise" }>();
+  const mode = choice?.scope === scope ? choice.mode : undefined;
+  const revisionFocus = useAcpSelector(s => s.revisionFocus?.sessionId === detail.id ? s.revisionFocus : undefined);
+  useEffect(() => setChoice(undefined), [scope]);
+  useEffect(() => {
+    if (!showComposer || !revisionFocus || !work?.snapshot) return;
+    consumeRevisionFocus(revisionFocus);
+    if (work.canRevise && work.target?.run_id === revisionFocus.runId) setChoice({ scope, mode: "revise" });
+  }, [revisionFocus, scope, showComposer, work?.canRevise, work?.target, work?.snapshot]);
   const [startingSessionId, setStartingSessionId] = useState<string>();
   const sessionStarts = useRef(new Map<string, Promise<void>>());
   const [stoppingSessionId, setStoppingSessionId] = useState<string>();
@@ -566,7 +574,10 @@ export function AcpSessionBody({
         status: "queued",
         mutable: true,
         scheduledAt: item.scheduled_at,
-        taskLabel: item.task_target ? work?.tree.all.get(item.task_target.task_id)?.title ?? item.task_target.task_id : undefined,
+        taskLabel: item.task_target ? [
+          work?.tree.all.get(item.task_target.task_id)?.title ?? item.task_target.task_id,
+          item.task_intent && workText(item.task_intent === "revise" ? "turnRevise" : "turnDiscussion"),
+        ].filter(Boolean).join(" · ") : undefined,
       }));
     const serverIds = new Set(serverQueued.map((item) => String(item.id)));
     const localPending: QueuedMessage[] = (pendingPrompts ?? [])
@@ -581,7 +592,7 @@ export function AcpSessionBody({
         scheduledAt: item.scheduledAt,
       }));
     return [...serverQueued, ...localPending];
-  }, [detail.events, detail.queued_prompts, pendingPrompts, work?.tree]);
+  }, [detail.events, detail.queued_prompts, pendingPrompts, work?.tree, workText]);
 
   const handleEditQueued = useCallback(
     async (turnId: string, text: string) => {
@@ -640,12 +651,16 @@ export function AcpSessionBody({
     assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
-      if (skipTask) setSkipFor(undefined);
-      const taskOptions = skipTask ? { skip_task: true } : work?.target ? { task_target: work.target } : undefined;
+      if (mode) setChoice(undefined);
+      if (mode === "revise" && !work?.canRevise) throw new Error(workText("turnReviseUnavailable"));
+      const taskOptions: PromptTaskOptions | undefined = mode === "skip" ? { skip_task: true } : work?.target ? {
+        task_target: work.target,
+        task_intent: work.reviewed ? mode === "revise" ? "revise" : "discussion" : undefined,
+      } : undefined;
       await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions, taskOptions);
       basket?.clearSent(assigned);
     } catch (cause) {
-      if (skipTask) setSkipFor(skipKey);
+      if (mode) setChoice({ scope, mode });
       // A failed POST keeps the request, images included, for retry.
       setDraft((current) =>
         current.trim() ? restoreFailedContextDraft(current, sent) : sent,
@@ -858,7 +873,7 @@ export function AcpSessionBody({
   const [bindingSession, setBindingSession] = useState<string>();
   const binding = bindingSession === detail.id;
   const taskControl = <ComposerTask key={detail.id} detail={detail} busy={!!rewindDisabledReason || archiving}
-    skip={skipTask} onSkip={value => setSkipFor(value ? skipKey : undefined)}
+    mode={mode} onMode={next => setChoice(next && { scope, mode: next })}
     saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (
     <AgentComposer

@@ -418,18 +418,73 @@ try {
   await composerTask.click();
   await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).check();
   await composerTask.getByText("Outside task").waitFor();
-  for (const text of ["Unrelated question", "Continue the original work"]) {
+  async function sendTaskMessage(text) {
     await taskDraft.click();
     await taskDraft.pressSequentially(text);
     const sent = page.waitForResponse(response => response.url().endsWith("/one/prompt"));
     await page.locator('[data-acp-session="one"]').getByRole("button", { name: "Send", exact: true }).click();
     await sent;
+  }
+  for (const text of ["Unrelated question", "Continue the original work"]) {
+    await sendTaskMessage(text);
     await composerTask.getByText(/Continue task/).waitFor();
   }
   assert.equal(sentPrompts[0].skip_task, true);
   assert.equal(sentPrompts[0].task_target, undefined);
   assert.deepEqual(sentPrompts[1].task_target, sessions[0].work_context);
   assert.equal(sentPrompts[1].skip_task, undefined);
+  waiting.status = "done";
+  waiting.current.review = { decision: "accept", source_turn_ids: ["draft"], note: "OK", at: Date.now(), reviewer: "user:local" };
+  const refreshWork = () => page.evaluate(async project => {
+    (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(project);
+  }, waiting.project_id);
+  await refreshWork();
+  const revise = page.locator('[data-acp-session="one"]').getByTestId("composer-revise");
+  await composerTask.getByText(/Follow-up discussion/).waitFor();
+  await revise.click();
+  await composerTask.getByText(/Run 2 · Continue editing/).waitFor();
+  assert.equal(sentPrompts.length, 2);
+  await revise.click();
+  await sendTaskMessage("What did we agree on?");
+  assert.equal(sentPrompts[2].task_intent, "discussion");
+  assert.deepEqual(sentPrompts[2].task_target, sessions[0].work_context);
+  const discussion = { run_id: "attempt", session_id: "one", turn_id: "discussion", status: "succeeded",
+    prompt_preview: "What did we agree on?", reply_preview: "We agreed.", started_at: Date.now(), finished_at: Date.now() };
+  waiting.discussions = [discussion];
+  sessions[0].events.push(...["user_prompt", "assistant_message", "turn_end"].map((kind, i) => ({
+    kind, session_id: "one", turn_id: "discussion", seq: 7 + i, created_at: Date.now(),
+    payload: i === 2 ? { stop_reason: "end_turn" } : { text: i ? discussion.reply_preview : discussion.prompt_preview },
+  })));
+  await page.route("**/acp/sessions/one/events?*", route => route.fulfill({ json: {
+    session_id: "one", workspace_id: "ws", events: sessions[0].events.slice(-3), skipped_older_events: 0,
+  } }));
+  await refreshWork();
+  await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).loadAcpSessionDetail("one"));
+  await page.locator('[data-task-discussion="discussion"]').getByRole("button", { name: /Follow-up discussion/ }).click();
+  const discussionEntry = page.locator('.explorer-entry[data-turn-id="discussion"]');
+  await discussionEntry.locator(".work-report").getByText("We agreed.").waitFor();
+  assert.equal(await discussionEntry.getByRole("treeitem").getAttribute("aria-selected"), "true");
+  await discussionEntry.getByRole("button", { name: "Continue editing" }).click();
+  await composerTask.getByText(/Run 2 · Continue editing/).waitFor();
+  if (process.env.TASK_REVISION_SHOT) {
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+    await composerTask.getByText(/继续修改/).waitFor();
+    await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_REVISION_SHOT });
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+    await composerTask.getByText(/Run 2 · Continue editing/).waitFor();
+  }
+  await sendTaskMessage("Revise it once");
+  assert.equal(sentPrompts[3].task_intent, "revise");
+  assert.deepEqual(sentPrompts[3].task_target, sessions[0].work_context);
+  waiting.status = "blocked";
+  waiting.current.review.decision = "return";
+  await refreshWork();
+  await revise.getByText("Address feedback").waitFor();
+  await revise.click();
+  await composerTask.getByText(/Address feedback/).waitFor();
+  await revise.click();
+  await composerTask.getByText(/Follow-up discussion/).waitFor();
+  if (await inspector.isVisible()) await toggleSettings.press("Enter");
   await toggleSettings.press("Enter");
   await inspector.locator('[data-acp-settings-tab="settings"]').click();
   await inspector.getByRole("button", { name: "Keep task context only" }).click();

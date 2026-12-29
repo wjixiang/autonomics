@@ -137,10 +137,21 @@ pub struct SessionWorkContext {
     pub run_id: Option<uuid::Uuid>,
 }
 
+/// Explicit choice for an already reviewed attempt. Never infer a revision
+/// from the user's message or from its position in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum TaskPromptIntent {
+    Discussion,
+    Revise,
+}
+
 /// A user prompt already reserved by ACP. The task system must never resend it.
 pub struct InteractiveWorkTurn<'a> {
     pub prompt: &'a str,
     pub require_tracking: bool,
+    pub intent: Option<TaskPromptIntent>,
     pub session_id: &'a str,
     pub workspace_id: &'a str,
     pub harness_id: &'a str,
@@ -1084,6 +1095,8 @@ pub struct StoredSessionEvent {
 pub struct QueuedPrompt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_target: Option<SessionWorkContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_intent: Option<TaskPromptIntent>,
     pub id: String,
     pub text: String,
     pub created_at: i64,
@@ -1253,6 +1266,9 @@ pub struct PromptRequest {
     /// Require this assignment at execution, including after queueing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_target: Option<SessionWorkContext>,
+    /// A post-review action requires an exact task_target including its run ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_intent: Option<TaskPromptIntent>,
     /// Display metadata only. Never sent to the harness or used for file access.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_mentions: Vec<PromptFileMention>,

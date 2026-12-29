@@ -502,10 +502,12 @@ export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 export type PromptTaskOptions = {
   skip_task?: boolean;
   task_target?: NonNullable<SessionSummary["work_context"]>;
+  task_intent?: "discussion" | "revise";
 };
 
 export type QueuedPrompt = {
   task_target?: SessionSummary["work_context"];
+  task_intent?: PromptTaskOptions["task_intent"];
   id: string;
   text: string;
   created_at: number;

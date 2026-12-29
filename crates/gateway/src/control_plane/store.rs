@@ -738,7 +738,7 @@ mod tests {
         let run = task.current.id;
         let turn = Uuid::new_v4();
         store
-            .register_turn(child, run, "Child", |task| {
+            .register_turn(child, run, "Child", TurnOrigin::Chat, |task| {
                 task.current.binding = Some(Binding {
                     session_id: "session".into(),
                     turn_id: turn,

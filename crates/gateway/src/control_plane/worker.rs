@@ -36,7 +36,29 @@ impl ControlPlane {
     }
 
     async fn recover(&self) -> Result<()> {
-        for task in self.store.list(true).await? {
+        for task in self.store.list(false).await? {
+            for item in task
+                .discussions
+                .iter()
+                .filter(|d| d.status == Status::Running)
+            {
+                let binding = Binding {
+                    session_id: item.session_id.clone(),
+                    turn_id: item.turn_id,
+                };
+                let result = match self.acp.get_session(&binding.session_id).await {
+                    Ok(detail)
+                        if detail.summary.workspace_id.as_ref()
+                            == Some(&task.input.workspace_id) =>
+                    {
+                        recover_result(&binding, &detail.events)
+                    }
+                    _ => ExecutionResult::error("original discussion session unavailable"),
+                };
+                self.store
+                    .finish_discussion(task.id, item.run_id, item.turn_id, result)
+                    .await?;
+            }
             let run = &task.current;
             // Recovery runs before the HTTP server accepts requests. A task
             // paused before shutdown must not even start a new ACP process.
@@ -159,14 +181,10 @@ impl ControlPlane {
         });
     }
 
-    pub(super) async fn settle_turn(
-        &self,
-        id: Uuid,
-        run: Uuid,
-        turn: Uuid,
+    async fn receive_outcome(
         outcome: tokio::sync::oneshot::Receiver<acp::TurnOutcome>,
-    ) -> Result<()> {
-        let (result, snapshot) = match outcome.await {
+    ) -> (ExecutionResult, Option<acp::TurnDiffSnapshot>) {
+        match outcome.await {
             Ok(outcome) => (
                 ExecutionResult {
                     stop_reason: Some(outcome.stop_reason),
@@ -179,7 +197,28 @@ impl ControlPlane {
                 Some(outcome.diff_snapshot),
             ),
             Err(_) => (ExecutionResult::error("ACP outcome channel closed"), None),
-        };
+        }
+    }
+
+    pub(super) async fn settle_discussion(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        turn: Uuid,
+        outcome: tokio::sync::oneshot::Receiver<acp::TurnOutcome>,
+    ) -> Result<()> {
+        let (result, _) = Self::receive_outcome(outcome).await;
+        self.store.finish_discussion(id, run, turn, result).await
+    }
+
+    pub(super) async fn settle_turn(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        turn: Uuid,
+        outcome: tokio::sync::oneshot::Receiver<acp::TurnOutcome>,
+    ) -> Result<()> {
+        let (result, snapshot) = Self::receive_outcome(outcome).await;
         let saved = self
             .store
             .finish_turn(id, run, turn, result, snapshot)
@@ -268,7 +307,7 @@ impl ControlPlane {
         // after it must never cause a second submission, even without a reply.
         let dispatch = self
             .store
-            .register_turn(id, run, &input.description, |task| {
+            .register_turn(id, run, &input.description, TurnOrigin::Dispatch, |task| {
                 if task.current.status != Status::Preparing {
                     return Err(Error::Conflict("run is no longer preparing"));
                 }
@@ -559,6 +598,55 @@ mod tests {
         assert_eq!(result.assistant_text, "recovered report");
         assert_eq!(result.touched_paths, ["result.md"]);
         assert_eq!(result.diff_turn_id, Some(turn));
+        // A later restart may have only an unfinished discussion on a closed task.
+        // Recover its matching reply without promoting it into the reviewed attempt.
+        let approved = plane
+            .store
+            .change(id, task.current.id, |task| {
+                task.review(serde_json::from_value(json!({
+                "version": task.version, "reviewer":"user", "decision":"accept", "note":"checked"
+            }))?)
+            })
+            .await
+            .unwrap();
+        let question = Uuid::new_v4();
+        let message = acp::InteractiveWorkTurn {
+            session_id: &session,
+            workspace_id: &approved.input.workspace_id,
+            harness_id: approved.current.harness_id.as_deref().unwrap(),
+            turn_id: question,
+            model: None,
+            prompt: "explain the report",
+            require_tracking: true,
+            intent: Some(acp::TaskPromptIntent::Discussion),
+        };
+        plane
+            .store
+            .start_discussion(id, task.current.id, &message)
+            .await
+            .unwrap();
+        assert!(plane.store.list(true).await.unwrap().is_empty());
+        drop(plane);
+        let storage = acp::AcpStorage::open(&root.join("acp.db")).await.unwrap();
+        for (kind, data) in [
+            ("assistant_message", json!({"text":"explanation only"})),
+            ("turn_end", json!({"stop_reason":"end_turn"})),
+        ] {
+            storage
+                .append_event(&session, Some(&question.to_string()), kind, &data)
+                .await
+                .unwrap();
+        }
+        drop(storage);
+        let plane = ControlPlane::open(root, manager(root).await, CancellationToken::new())
+            .await
+            .unwrap();
+        let closed = plane.store.get(id).await.unwrap();
+        assert_eq!(closed.status, TaskStatus::Done);
+        assert_eq!(closed.version, approved.version);
+        assert_eq!(json!(closed.current), json!(approved.current));
+        assert_eq!(closed.discussions[0].status, Status::Succeeded);
+        assert_eq!(closed.discussions[0].reply_preview, "explanation only");
         plane.acp.delete_session(&session).await.unwrap();
         for (run, t, content) in [
             (prior_id, previous, "earlier"),
@@ -667,7 +755,7 @@ mod tests {
         let id = Uuid::new_v4();
         let run = store.create(id, input()).await.unwrap().0.current.id;
         let register = |turn_id| {
-            store.register_turn(id, run, "message", move |task| {
+            store.register_turn(id, run, "message", TurnOrigin::Chat, move |task| {
                 task.current.binding = Some(Binding {
                     session_id: "missing".into(),
                     turn_id,

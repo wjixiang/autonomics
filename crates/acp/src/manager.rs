@@ -274,6 +274,7 @@ fn same_target(expected: &crate::SessionWorkContext, actual: &crate::SessionWork
 struct QueuedTurn {
     work: Option<crate::SessionWorkContext>,
     require_tracking: bool,
+    task_intent: Option<crate::TaskPromptIntent>,
     turn_id: String,
     text: String,
     created_at: i64,
@@ -482,6 +483,7 @@ impl LiveSessionState {
             .iter()
             .map(|entry| QueuedPrompt {
                 task_target: entry.task_target().cloned(),
+                task_intent: entry.task_target().and(entry.task_intent),
                 id: entry.turn_id.clone(),
                 text: entry.text.clone(),
                 created_at: entry.created_at,
@@ -3554,6 +3556,7 @@ impl AcpManager {
                 model,
                 prompt: &entry.text,
                 require_tracking: entry.require_tracking,
+                intent: entry.task_intent,
             };
             if let Some((run, tx)) = provider.clone().track_prompt(&work, turn).await? {
                 let mut state = live.state.lock().await;
@@ -3845,9 +3848,17 @@ impl AcpManager {
             attachments,
             skip_task,
             task_target,
+            task_intent,
             file_mentions,
             ..
         } = request;
+        if task_intent.is_some()
+            && (skip_task || task_target.as_ref().and_then(|t| t.run_id).is_none())
+        {
+            return Err(AcpError::Conflict(
+                "a post-review action requires the original task and run".into(),
+            ));
+        }
         let trimmed = text.trim();
         if trimmed.is_empty() && attachments.is_empty() {
             return Err(AcpError::InvalidConfig(
@@ -3949,6 +3960,7 @@ impl AcpManager {
         let entry = QueuedTurn {
             work,
             require_tracking: task_target.is_some(),
+            task_intent,
             turn_id: turn_id.clone(),
             text,
             created_at: now_ms(),
