@@ -35,7 +35,7 @@ try {
         state.active_device = "gpu";
         state.pid = 42;
         state.batches = 1;
-        return r.fulfill({ json: { elapsed_ms: 123 } });
+        return r.fulfill({ json: { elapsed_ms: 123, device: state.active_device } });
       } else if (path === "runtime/unload") {
         state.pid = null;
       }
@@ -77,15 +77,25 @@ try {
   await button("Unload").waitFor();
   await page.getByText(/PID 42/).waitFor();
   await page.getByText("Using GPU").waitFor();
+  await page.getByText("GPU · Self-test passed in 123 ms").waitFor();
   const device = page.getByRole("combobox", { name: "Harrier inference device" });
   await device.click();
   await page.getByRole("option", { name: "CPU only" }).click();
   await device.getByText("CPU only").waitFor();
   assert.equal(state.pid, null);
+  assert.equal(await page.getByText(/Self-test passed in/).count(), 0);
+  state.gpu_worker_available = false;
+  await button("Refresh").click();
+  assert.equal(await page.getByText(/GPU worker is missing/).count(), 0);
   await device.click();
   await page.getByRole("option", { name: "Auto (prefer GPU)" }).click();
   await device.getByText("Auto (prefer GPU)").waitFor();
-  Object.assign(state, { pid: 43, active_device: "cpu", gpu_fallback: "worker_exited" });
+  Object.assign(state, { pid: 43, active_device: "cpu", gpu_fallback: "gpu_worker_missing" });
+  await button("Refresh").click();
+  await page.getByText("Using CPU", { exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: /GPU worker is missing/ }).waitFor();
+  assert.equal(await page.getByText(/gpu_worker_missing/).count(), 0);
+  Object.assign(state, { gpu_worker_available: true, gpu_fallback: "worker_exited" });
   await button("Refresh").click();
   await page.getByText(/Using CPU instead/).waitFor();
   await button("Clear model").click();

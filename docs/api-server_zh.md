@@ -17,6 +17,34 @@ gateway daemon 启动时会启动 HTTP API 后端。该后端不是独立的文�
 
 新增业务模块时，在该 crate 中实现独立 `Router`，再挂载到 `api_server::server::api_router` 的 `/api/v1/<module>` 下。不要在各业务模块内自行启动 `TcpListener`。
 
+## ACP 一次性文本生成
+
+`POST /api/v1/acp/complete` 接收一次完整的文本请求，同步返回 JSON。适合生成提交消息或审阅意见草稿。调用方需在 `prompt` 中提供所需的差异、证据或其他上下文，并自行决定如何使用结果。
+
+```json
+{"prompt":"根据以下变更拟一行中文提交消息，仅输出标题。\n新增搜索框的清除按钮。"}
+```
+
+```json
+{"harness_id":"example-id","text":"为搜索框添加清除按钮","stop_reason":"end_turn"}
+```
+
+可选字段 `harness_id` 指定已启用的 Harness。省略时使用 `runtime.acp.default_harness_id`，未配置时仅在恰好有一个可用 Harness 时自动选择。指定或配置的 Harness 失效时请求失败，避免将内容发给其他提供方。
+
+前端通过 ACP 模块调用，Rust 客户端使用 `GatewayClient::acp_complete`。
+
+```ts
+import { completeAcp } from "@/features/acp";
+
+const result = await completeAcp(prompt, { signal });
+if (result.stop_reason === "end_turn") setDraft(result.text);
+```
+
+- `max_tokens` 表示回复被截断。不要自动采用不完整的草稿。
+- 每次调用启动独立进程，使用临时工作目录。网关不保存会话或消息，不加载历史、工作区或任务，不注入 MCP 服务，拒绝客户端权限请求，检测到工具调用时中止。临时目录不提供操作系统级沙箱，外部 Harness 和模型服务仍可能保留日志。只使用可信的 Harness。
+- 输入上限 512 KiB，输出上限 128 KiB。生成阶段最多 120 秒，含进程准备和清理的执行时限为 150 秒。每个网关进程最多同时执行 4 个请求。
+- 参数错误或未能确定唯一 Harness 返回 400，找不到 Harness 返回 404，超过并发限制返回 429，进程或协议失败返回 502，超时返回 504。
+
 ## 文献 API
 
 | 方法 | 路径 | 功能 |

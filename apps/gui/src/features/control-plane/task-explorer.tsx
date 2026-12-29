@@ -1,13 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ArchiveRestore, Bookmark, Braces, CheckCircle2, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, FileText, ListChecks,
+  ArchiveRestore, Bookmark, Braces, ClipboardCheck, ClipboardList, Files, Import, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileText,
   History, Info, Play, Plus, ScrollText, Search, SquareTerminal, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, resolveHarnessIconProps } from "@/features/acp";
-import { CriterionBody } from "./criteria-panel";
 import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOverview } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
@@ -20,7 +19,7 @@ type Props = {
   open: Open; navigate: Navigate; openItem: (item: Item) => void;
 };
 
-const files = { group: ListChecks, runs: SquareTerminal, constraints: ScrollText, history: History };
+const files = { runs: SquareTerminal, constraints: ScrollText, history: History };
 
 const runFiles = {
   runOutput: FileText, paths: Files, reviewRecord: ClipboardCheck, dispatchedTask: Braces,
@@ -48,20 +47,16 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
       <time className="explorer-date" dateTime={new Date(time).toISOString()}>{date(time)}</time>
     </>;
   }
-  const check = row.kind === "criterion" ? row.check : undefined;
-  const accepted = kind === "task" ? task.status === "done" : check?.criterion.accepted_at_version != null;
+  const accepted = kind === "task" && task.status === "done";
   const Icon = kind === "runPart" ? runFiles[row.part]
-    : kind === "criterion" ? accepted ? CheckCircle2 : Circle
     : kind === "task" ? accepted ? ClipboardCheck : ClipboardList : files[kind];
   const isTask = kind === "task";
-  const label = t(isTask && task.progress.total ? "children" : "criteria");
+  const label = t("children");
   return <>
     <span className="explorer-name">
       <Icon className="explorer-icon" size={16} data-accepted={accepted} />
       {isTask && row.depth > 5 && <span className="explorer-count" title={t("level", { n: row.depth + 1 })}>{row.depth + 1}</span>}
-      {check && <span className="criterion-code">{check.code ?? String(check.number).padStart(2, "0")}</span>}
-      <span className={check ? "criterion-text" : "explorer-label"}>{row.name}</span>
-      {check?.metadata && !expanded && <span className="explorer-meta">{check.metadata}</span>}
+      <span className="explorer-label">{row.name}</span>
       {row.count != null && <span className="explorer-count">{row.count}</span>}
     </span>
     <span className="explorer-progress">
@@ -73,7 +68,6 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
     <span className="explorer-status">
       {isTask && <Status value={taskStatus(task)} />}
       {kind === "runs" && !expanded && task.current && <Status value={task.current.status} />}
-      {check && <span className="explorer-check" data-accepted={accepted}>{t(accepted ? "verified" : "unverified")}</span>}
     </span>
     <span className="explorer-date">
       {isTask && <time dateTime={new Date(task.updated_at).toISOString()}>{date(task.updated_at)}</time>}
@@ -101,14 +95,13 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
   const { rows: filtered, firstMatch } = useMemo(() => filterRows(rows, query, filter, t), [rows, query, filter, t]);
   const folderState = searching ? searchFolds : folds;
   const visible = useMemo(() => visibleRows(filtered, folderState, searching), [filtered, folderState, searching]);
-  const checks = searching ? filtered.filter(r => r.kind === "criterion") : [];
   // Ancestors provide context. Actions belong to a matching row until the user picks another one.
   const current = visible.find(v => v.row.key === (searching ? searchCursor : cursor))
     ?? visible.find(v => v.row.key === firstMatch) ?? visible[0];
   const selected = current?.row.task;
-  const openKey = opened === undefined && checks.length === 1 ? checks[0].key : opened;
+  const openKey = opened;
   const statuses = new Set([...tree.byId.values()].map(taskStatus));
-  if (filter && !["unverified", "verified"].includes(filter)) statuses.add(filter);
+  if (filter) statuses.add(filter);
   const command = (task: Task, kind: TaskCommand) => open({ kind, task });
 
   function saveFolds(next: Map<string, boolean>) {
@@ -172,8 +165,6 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     lastReveal.current = reveal;
     search("", "");
     const next = new Map(folds);
-    // A sidebar criterion can be inside a closed group. Follow its current
-    // ancestors in the full tree, falling back to its owner if it was removed.
     const target = rows.findIndex(row => row.task.id === task.id && row.key === reveal.rowKey);
     const index = target < 0 ? rows.findIndex(row => row.key === task.id) : target;
     const row = rows[index];
@@ -187,7 +178,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
     if (row.kind === "task" && task.current) next.set(task.id + "/runs", true);
     saveFolds(next);
     setCursor(row.key);
-    setOpened(row.kind === "criterion" ? row.key : null);
+    setOpened(null);
     scrollTo.current = row.key;
   }, [reveal, rows, tree]);
   useLayoutEffect(() => {
@@ -257,10 +248,6 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
         <optgroup label={t("taskStatus")}>
           {[...statuses].map(status => <option key={status} value={status}>{t("status." + status)}</option>)}
         </optgroup>
-        <optgroup label={t("criterionStatus")}>
-          <option value="unverified">{t("unverified")}</option>
-          <option value="verified">{t("verified")}</option>
-        </optgroup>
       </select>
       <Button size="icon-sm" variant="ghost" title={t("expandAll")} aria-label={t("expandAll")} onClick={() => expandAll(true)}><ChevronsUpDown /></Button>
       <Button size="icon-sm" variant="ghost" title={t("collapseAll")} aria-label={t("collapseAll")} onClick={() => expandAll(false)}><ChevronsDownUp /></Button>
@@ -292,7 +279,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
             : isTask && <span className="explorer-caret" />}
           <button className="explorer-node" role="treeitem" tabIndex={chosen ? 0 : -1} aria-level={depth + 1}
             aria-selected={chosen} aria-expanded={folder || !isTask ? shown : undefined}
-            title={row.kind === "criterion" ? row.check.criterion.description : row.name}
+            title={row.name}
             {...(controls && dragSource(task, controls.more.includes("move")))}
             onClick={() => activate(index)} onKeyDown={event => keyDown(event, index)}
             onDoubleClick={isTask ? () => setInfo(!info) : undefined}>
@@ -324,7 +311,6 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, openItem, na
               commands={<TaskActions task={task} open={open} controls={controls} />} />
           </section>}
           {shown && !folder && !isTask && <div className="explorer-body">
-            {row.kind === "criterion" && <CriterionBody task={task} row={row.check} open={open} active={tree.expandable(task)} />}
             {kind === "constraints" && <TaskConstraints task={task} tree={tree} navigate={navigate} />}
             {kind === "runPart" && <div className="work-run"><RunPartBody run={row.run} part={row.part} inline /></div>}
             {kind === "history" && <DecisionHistory task={task} navigate={navigate} />}

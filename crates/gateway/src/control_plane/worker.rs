@@ -458,7 +458,7 @@ mod tests {
             .create(
                 parent,
                 serde_json::from_value(json!({
-                    "project_id":"p","description":"study","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
+                    "project_id":"p","description":"study"
                 }))
                 .unwrap(),
             )

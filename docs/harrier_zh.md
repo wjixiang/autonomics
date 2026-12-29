@@ -5,7 +5,7 @@
 ## 安装与自检
 
 1. 打开系统设置中的 **Harrier OSS v1 0.6B**。先确认平台已开放安装且原生推理进程可用。x86_64 处理器需要 AVX2、BMI2、FMA、F16C 和 SSE4.2。若缺少进程，请重新安装同版本的完整应用包。若显示暂停新安装，可以继续使用已有模型和关键词检索。
-2. 模型为可选的 CPU Q8_0 包，约 651 MB。安装时需额外留出暂存文件、下载副本和索引空间。默认会通过 HTTPS 自动从固定修订的 Hugging Face 公共仓库 `wjixiang/harrier-oss-v1-0.6b-gguf` 下载（支持通过 `HF_ENDPOINT` 指定 Hugging Face 镜像站，或设置 `HF_HUB_OFFLINE=1` 关闭自动下载）。管理员也可在启动网关前设置 `AUTONOMICS_EMBEDDING_MIRROR` 覆盖下载地址；离线安装时，可将同版本的 `harrier-q8_0.gguf` 与 `tokenizer.json` 放入网关状态目录的 `embeddings/inbox/`（该目录存在时优先使用本地文件）。所有来源的文件都会与内置摘要严格校验，原始 Transformers 权重无法直接使用。
+2. 模型为可选的 Q8_0 包，约 651 MB。安装时需额外留出暂存文件、下载副本和索引空间。默认会通过 HTTPS 自动从固定修订的 Hugging Face 公共仓库 `wjixiang/harrier-oss-v1-0.6b-gguf` 下载（支持通过 `HF_ENDPOINT` 指定 Hugging Face 镜像站，或设置 `HF_HUB_OFFLINE=1` 关闭自动下载）。管理员也可在启动网关前设置 `AUTONOMICS_EMBEDDING_MIRROR` 覆盖下载地址；离线安装时，可将同版本的 `harrier-q8_0.gguf` 与 `tokenizer.json` 放入网关状态目录的 `embeddings/inbox/`（该目录存在时优先使用本地文件）。所有来源的文件都会与内置摘要严格校验，原始 Transformers 权重无法直接使用。
 3. 点击安装，等待就绪后运行自检。网关会校验大小、SHA-256 和实际推理结果。失败时检查文件、剩余磁盘和进程版本。安装成功后可移走 inbox 的副本，检索无需联网或启动 Ollama。
 
 运行中的网关也支持以下命令。安装为异步操作，状态就绪后再自检。
@@ -16,6 +16,12 @@ autonomics embedding install
 autonomics embedding status
 autonomics embedding probe
 ```
+
+## 确认推理设备
+
+在 **设置 → 语义嵌入 → 内置模型** 中选择「自动（优先 GPU）」或「仅使用 CPU」。点击「运行自检」可查看本次实际使用的设备。也可运行 `autonomics embedding status` 查看 `active_device`，空闲卸载后该字段为空。GPU 推理时，分词和写入索引仍会使用 CPU。
+
+若 `gpu_fallback` 为 `gpu_worker_missing`，请安装完整应用包，或在正在使用的网关旁[构建并安装两个推理组件](../crates/embedding-runtime/README.md)。自动模式会在下一批尝试 GPU。若显卡驱动或推理出错，修复后可依次运行 `autonomics embedding unload` 和 `autonomics embedding probe` 重新检测。切换设备无需重建索引。
 
 ## 分别启用
 

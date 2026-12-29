@@ -34,6 +34,7 @@ try {
   const prompt = "Compare ranked search results against the baseline";
   await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
   await page.route("**/api/session", route => route.fulfill({ json: {} }));
+  let defaultHarnessId = "second";
   await page.route("**/api/v1/**", route => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace("/api/v1", "");
@@ -45,6 +46,7 @@ try {
     if (path === "/events") return new Promise(() => {});
     if (path === "/state") return reply({ last_seq: 0 });
     if (path === "/gateway/status") return reply({ running: true });
+    if (path === "/config/runtime.acp") return reply({ values: { default_harness_id: defaultHarnessId } });
     if (path === "/acp/harnesses") return reply([
       { id: "fixture", preset: "codex", name: "Codex", command: "codex-acp", enabled: true, permission_mode: "ask", attach_mcp: false },
       { id: "second", preset: "claude-code", name: "Claude Code", command: "claude-agent-acp", enabled: true, permission_mode: "ask", attach_mcp: false },
@@ -80,8 +82,8 @@ try {
     }
     if (req.method() === "PUT" && path === "/tasks/" + id) {
       const task = { ...input, id, input: { ...input, workspace_id: catalog.projects.find(p => p.id === input.project_id).workspaceId }, version: 1, updated_at: now, status: "todo",
-        history: [], decisions: [], progress: { total: 0, done: 0 }, sort_order: tasks.length, paused: false,
-        criteria: input.criteria.map(c => ({ ...c, revision: 1, accepted_at_version: null })) };
+        history: [], decisions: [], progress: { total: 0, done: 0 }, sort_order: tasks.length, paused: false };
+      assert.ok(!("criteria" in input));
       if (input.await_claim || input.harness_id) task.current = { id: "run", attempt: 1, harness_id: input.harness_id,
         status: input.await_claim ? "awaiting_claim" : input.scheduled_at ? "scheduled" : "preparing", created_at: now, scheduled_at: input.scheduled_at };
       let parent = tasks.find(t => t.id === task.parent_id);
@@ -152,7 +154,6 @@ try {
           : (siblings.at(-1)?.sort_order ?? 0) + 1);
       }
       if (action.kind === "pause" || action.kind === "resume") node.paused = action.kind === "pause";
-      if (action.kind === "accept" || action.kind === "verify") node.criteria.find(c => c.id === action.criterion_id).accepted_at_version = node.version;
       if (action.kind === "complete") node.status = "done";
       return reply(node);
     }
@@ -211,8 +212,6 @@ try {
   await button(center.locator("header"), "New task").click();
   await fill("title", objective);
   await fill("description", "Check the reference dataset, compare the new model, and record a reproducible result.");
-  await button(dialog, "Add criterion").click();
-  await fill("criteria", "The benchmark can be reproduced");
   await dialog.getByText("Constraints, priority and dependencies").click();
   await fill("constraints", "Use the frozen validation split");
   await submit();
@@ -228,6 +227,7 @@ try {
   await fill("description", prompt);
   await dialog.locator('[name="mode"]').selectOption("schedule");
   const harnessField = dialog.locator('[name="harness_id"]');
+  assert.equal(await harnessField.getAttribute("value"), "second");
   await harnessField.click();
   await picker.getByText("Choose a harness for Retrieval lab").waitFor();
   assert.equal(await picker.locator("[data-acp-pick-harness]").count(), 9);
@@ -248,7 +248,7 @@ try {
   task.status = "in_progress";
   task.current.status = "running";
   task.current.task_context = { ancestors: [{ title: root.title }], constraints: root.constraints };
-  task.current.task_context.task = { title: task.title, version: 1, description: prompt, criteria: [] };
+  task.current.task_context.task = { title: task.title, version: 1, description: prompt };
   inbox.push({ task_id: task.id, run_id: "run", version: 1, kind: "permission", read: false, updated_at: now,
     request: { request_id: "read-file", session_id: "s", title: "Read scores", locations: [], created_at: now,
       options: [{ option_id: "once", kind: "allow_once", name: "Read once" }] } });
@@ -324,6 +324,18 @@ try {
   const preview = documentPane.locator(".review-preview");
   const reviewFields = dialog.locator(".review-fields");
   const confirmReview = dialog.locator('[type="submit"]');
+  const generateNote = button(dialog, "Generate note");
+  const auditNote = dialog.locator("[name=note]");
+  const auditRequests = [];
+  let stopReason = "end_turn";
+  await page.route("**/api/v1/acp/complete", route => {
+    const body = route.request().postDataJSON();
+    assert.deepEqual(Object.keys(body), ["prompt"]);
+    const context = JSON.parse(body.prompt.split("\n").at(-1));
+    auditRequests.push(context);
+    return route.fulfill({ json: { harness_id: "second", stop_reason: stopReason,
+      text: context.decision === "return" ? "Please check the sample size." : "The revised report is verified." } });
+  });
   await button(detail, "Audit result").click();
   assert.equal(await confirmReview.isDisabled(), true);
   await dialog.getByRole("radio", { name: "Request changes" }).check();
@@ -332,7 +344,13 @@ try {
   assert.equal(await dialog.locator("[name=evidence]").count(), 0);
   await button(dialog, "View source").click();
   assert.equal(await preview.locator("pre").textContent(), task.current.result.assistant_text);
-  await fill("note", "Please check the sample size.");
+  await generateNote.click();
+  await page.waitForFunction(() => document.querySelector('[name=note]')?.value === "Please check the sample size.");
+  assert.equal(auditRequests[0].decision, "return");
+  assert.equal(auditRequests[0].description, prompt);
+  assert.match(auditRequests[0].constraints, /frozen validation split/);
+  assert.equal(auditRequests[0].evidence, task.current.result.assistant_text);
+  assert.equal(task.status, "in_review");
   await page.route("**/tasks/*/runs/run/review", route => {
     const request = route.request().postDataJSON();
     assert.equal(request.decision, "return");
@@ -440,6 +458,33 @@ try {
   await dialog.getByRole("radio", { name: "Approve" }).check();
   assert.match(await dialog.locator("[name=note]").inputValue(), /500/);
   assert.equal(await dialog.locator("[name=evidence]").inputValue(), "  # Revised report\n\n**Verified**\n");
+  await generateNote.click();
+  await button(dialog, "Keep original").waitFor();
+  assert.equal(auditRequests.at(-1).evidence, "  # Revised report\n\n**Verified**\n");
+  assert.equal(auditRequests.at(-1).decision, "accept");
+  assert.match(await auditNote.inputValue(), /500/);
+  await button(dialog, "Keep original").click();
+  stopReason = "max_tokens";
+  await generateNote.click();
+  await dialog.getByRole("alert").filter({ hasText: "truncated" }).waitFor();
+  assert.match(await auditNote.inputValue(), /500/);
+  stopReason = "end_turn";
+  await generateNote.click();
+  await button(dialog, "Use generated note").click();
+  assert.equal(await auditNote.inputValue(), "The revised report is verified.");
+  let releaseAudit;
+  const held = new Promise(resolve => { releaseAudit = resolve; });
+  await page.route("**/api/v1/acp/complete", async route => {
+    await held;
+    await route.fulfill({ json: { text: "Late reply", stop_reason: "end_turn" } });
+  }, { times: 1 });
+  await Promise.all([page.waitForRequest("**/api/v1/acp/complete"), generateNote.click()]);
+  assert.ok(await confirmReview.isDisabled());
+  await fill("note", "My final assessment");
+  releaseAudit();
+  await generateNote.waitFor();
+  assert.equal(await auditNote.inputValue(), "My final assessment");
+  assert.equal(await button(dialog, "Use generated note").count(), 0);
   await fill("evidence", "   ");
   await confirmReview.click();
   await dialog.getByRole("alert").waitFor();
@@ -468,30 +513,14 @@ try {
   await runPart("run", "runInfo").getByRole("treeitem").click();
   await list.getByText("turn", { exact: true }).waitFor();
   await entries.getByText(root.title).click();
-  await entries.getByText("The benchmark can be reproduced").click();
-  await button(detail, "Confirm criterion").click();
-  assert.equal(await dialog.locator("[name=reviewer]").count(), 0);
-  await fill("evidence", "Manual draft");
-  await dialog.locator("select").selectOption("run");
-  await preview.locator("table").waitFor();
-  assert.equal(await button(dialog, "Edit Markdown").count(), 0);
-  await dialog.locator("select").selectOption("");
-  assert.equal(await dialog.locator("[name=evidence]").inputValue(), "Manual draft");
-  await dialog.locator("select").selectOption("run");
-  await fill("note", "Verified against the reference corpus");
-  await submit();
-  assert.equal(root.decisions[0].action.task_id, task.id);
   await taskRow(root).click({ button: "right" });
   await menu("Complete task").waitFor();
   await page.keyboard.press("Escape");
   await button(pane, "Add subtask to " + root.title).click();
   await fill("title", "Check reproducibility");
-  await button(dialog, "Add criterion").click();
-  await fill("criteria", "Validate the inputs\nRepeat the evaluation");
   await submit();
   const group = tasks[2];
   assert.equal(group.parent_id, root.id);
-  assert.equal(group.criteria.length, 2);
   await button(list, "Add subtask to " + group.title).click();
   await fill("title", "Verify dataset version");
   await submit();
@@ -537,14 +566,17 @@ try {
     const titles = ["评估参考语料库的检索质量", "测量前十条结果的召回率", "核查结果的可复现性", "核对数据集版本", "在验证集上重复评估"];
     tasks.forEach((task, i) => { task.title = titles[i]; });
     root.description = "固定参考数据集，对比基线和新模型的检索结果，记录可复现的评估步骤。";
-    root.criteria[0].description = "能在相同数据集上复现报告中的指标";
-    root.decisions[0].action.note = "已核对参考语料库和查询条件";
     await button(center, "Refresh").click();
     await entries.getByText(titles[0]).waitFor();
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
     await button(detail, "全部折叠").waitFor();
     await screenshot("task-tree-zh");
     await capturePane("dashboard-tasks");
+    await taskRow(group).click({ button: "right" });
+    await menu("新建子任务").waitFor();
+    assert.equal(await menu("添加条件").count(), 0);
+    await screenshot("task-menu-zh");
+    await page.keyboard.press("Escape");
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
     tasks.forEach((task, i) => Object.assign(task, original[i]));
     await button(center, "Refresh").click();
@@ -686,6 +718,13 @@ try {
   await submit();
   await button(list, "Dispatch “Publish summary”").click();
   assert.equal(await dialog.locator("[name=scope]").inputValue(), "task");
+  assert.equal(await dialog.locator("[name=default_harness_id]").getAttribute("value"), "second");
+  await button(dialog, "Single-task options").click();
+  assert.equal(await harnessField.getAttribute("value"), "second");
+  await button(dialog, "Back").click();
+  defaultHarnessId = "unavailable";
+  await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
+  await button(list, "Dispatch “Publish summary”").click();
   await button(dialog, "Single-task options").click();
   await dialog.locator("[name=mode]").selectOption("ready");
   assert.ok(await dialog.locator('[type="submit"]').isDisabled());
@@ -696,34 +735,15 @@ try {
   // A narrow workbench pane can still be on a desktop. Use its width, independent of the outer window.
   assert.equal(await button(center, "Hide list").count(), 0);
   await list.getByRole("treeitem", { selected: true }).getByText("Publish summary").waitFor();
+  defaultHarnessId = "second";
   await createProject("ARE");
-  const checks = [
-    ["编辑", "核对工作树、编译入口、现有图件、模型脚本及工程病表。", "baseline.json 已生成。43 份材料和两个仓库版本可追踪，未重做历史分析。已归档于 docs/are-five-figures/baseline.json。"],
-    ["作者", "确定一篇论文，写下架构、经验迁移、设计增量三项主张及各自的反证。", "claims.md 每项各列一个判定依据、一种否定结果和最低可保留结论。"],
-    ["编辑", "逐项核查公开数据和供者映射，标注保留、移入扩展数据和转入方法的内容。", "migration.csv 列出编号、源文件、引用、补充表和图注。"],
-    ["作者", "梳理两类基础模型的评价边界和适用场景。", "所有核心术语均有定义和对应的原始出处。"],
-    ["复核", "检查主图、补充图与原始数据的对应关系。", "每幅图都有可复现的数据来源和版本。"],
-    ["编辑", "统一图例、配色、坐标轴和缩写。", "图表和正文中的标签一致。"],
-    ["作者", "整理验证集、对照组及其纳入和排除标准。", "数据清单与方法部分一致。"],
-    ["复核", "核查独立重复的数量、统计方法与异常值记录。", "所有结果均标明样本量及相应的统计方法。"],
-    ["编辑", "归档本阶段的评审意见和修改明细。", "所有未解决的问题均有追踪记录。"],
-    ["复核", "确认阶段材料清单并冻结版本。", "保存索引和可复现的版本标识。"],
-  ];
-  const labels = ["P0 证据范围", "P1 模型接口", "P2 数据核验", "P3 经验迁移", "P4 结果解释", "P5 图件复核", "P6 手稿交付"];
-  const criteria = Array.from({ length: 60 }, (_, i) => {
-    const [owner, summary, proof] = checks[i % checks.length];
-    const code = "S" + String(i + 1).padStart(2, "0");
-    const depends = i === 0 ? "无前置" : "前置 S" + String(i).padStart(2, "0");
-    return { id: "check-" + i, revision: 1, accepted_at_version: null,
-      description: "【" + labels[Math.floor((i + 4) / 10)] + " · " + code + "】" + owner + " · " + depends + "｜" + summary + "【验收】" + proof + (i === 58 ? " 参见 review-index.csv" : "") };
-  });
   const plan = { ...root, project_id: catalog.projects.find(p => p.name === "ARE").id, input: { workspace_id: "study" },
     id: "review", status: "todo", version: 1, decisions: [], description: "", sort_order: 1,
     title: "ARE 单篇手稿执行计划 · P0–P6｜智能体与生物医学基础模型双向解释、经验迁移和血管移植物验证",
-    criteria, constraints: Array.from({ length: 10 }, (_, i) => "约束 " + (i + 1)) };
+    constraints: Array.from({ length: 10 }, (_, i) => "约束 " + (i + 1)) };
   const plainText = "保留普通文本及换行\n" + "Long_unbroken_file_name".repeat(12);
   tasks.push({ ...plan, id: "plain", title: "汇总图件", sort_order: 2, decisions: [],
-    criteria: [{ ...criteria[0], description: plainText }], constraints: [] }, plan);
+    description: plainText, constraints: [] }, plan);
   await button(center, "Refresh").click();
   await entries.getByText(plan.title).waitFor();
   await tab("Tasks");
@@ -734,131 +754,21 @@ try {
   assert.equal((await center.boundingBox()).width, 720);
   assert.ok(await list.isVisible());
   assert.equal(await center.locator(".work-detail").count(), 0);
-  const summaries = list.locator('[data-kind="criterion"] .explorer-node');
-  const headings = list.locator('[data-kind="group"] .explorer-node');
   const search = detail.getByRole("textbox", { name: "搜索" });
-  const filter = detail.getByLabel("按状态筛选");
   const fits = el => el.scrollWidth <= el.clientWidth;
   const planRow = list.getByRole("treeitem").filter({ hasText: plan.title });
-  await search.waitFor();
-  assert.equal(await headings.count(), 7);
-  assert.equal(await summaries.count(), 6);
-  assert.equal(await button(detail, "确认验收").count(), 0);
-  assert.ok(await list.evaluate(fits));
-  const groupRows = dashboard.locator('[data-kind="group"][data-task-id="review"]');
-  const sideChecks = dashboard.locator('[data-kind="criterion"][data-task-id="review"]');
-  const sidePlan = dashboard.locator('[data-task-node="review"]');
-  assert.equal(await groupRows.count(), 7);
-  assert.equal(await sideChecks.count(), 0);
-  await sidePlan.getByText("0/60").waitFor();
-  await groupRows.first().getByText("0/6").waitFor();
-  assert.ok(await dashboard.evaluate(fits));
-  await capturePane("dashboard-checks");
-  await sidePlan.getByRole("treeitem").click({ button: "right" });
-  await menu("新建同级任务").waitFor();
-  await screenshot("task-menu-zh");
-  await menu("新建同级任务").click();
-  assert.equal(await dialog.locator("[name=parent_id]").inputValue(), "");
-  await button(dialog, "返回").click();
-  await planRow.click({ button: "right" });
-  await menu("派发任务").click();
-  assert.equal(await dialog.locator("[name=scope]").inputValue(), "task");
-  await button(dialog, "返回").click();
-  await planRow.press("ArrowRight");
-  assert.equal(await headings.first().getAttribute("aria-selected"), "true");
-  await headings.first().press("ArrowRight");
-  const s01 = summaries.filter({ hasText: "S01" }).first();
-  assert.equal(await s01.getAttribute("aria-selected"), "true");
-  await s01.press("Enter");
-  await detail.getByText(/baseline.json/).waitFor();
-  assert.equal(await button(detail, "确认验收").count(), 1);
-  if (process.env.TASK_CENTER_SCREENSHOTS) {
-    await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
-    await page.mouse.move(1, 1);
-    await search.focus();
-    await search.blur();
-    await center.screenshot({ animations: "disabled", path: process.env.TASK_CENTER_SCREENSHOTS + "/criteria-zh.png" });
-  }
-  assert.equal(await button(detail, "拆为任务").count(), 0);
-  assert.equal(plan.criteria.length, 60);
-  await s01.press("ArrowLeft");
-  await s01.press("ArrowLeft");
-  assert.equal(await headings.first().getAttribute("aria-selected"), "true");
-  await headings.first().click();
-  assert.equal(await summaries.count(), 0);
-  const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === "/api/v1/tasks");
-  await button(center, "刷新").click();
-  await refreshed;
-  assert.equal(await headings.first().getAttribute("aria-expanded"), "false");
-  const firstGroup = groupRows.first().getByRole("treeitem");
-  await firstGroup.press("ArrowRight");
-  assert.equal(await sideChecks.count(), 6);
-  await firstGroup.press("ArrowRight");
-  assert.equal(await sideChecks.first().getByRole("treeitem").getAttribute("aria-level"), "3");
-  assert.equal(await headings.first().getAttribute("aria-expanded"), "false");
-  await sideChecks.first().getByRole("treeitem").press("Enter");
-  await list.getByRole("treeitem", { selected: true }).getByText("S01").waitFor();
-  await detail.getByText(/baseline.json/).waitFor();
-  await capturePane("dashboard-open");
-  await button(pane, "全部折叠").click();
-  assert.equal(await groupRows.count(), 0);
-  assert.equal(await summaries.count(), 6);
-  await button(pane, "展开全部").click();
-  assert.equal(await sideChecks.count(), 60);
-  await button(pane, "全部折叠").click();
-  await sidePlan.getByRole("treeitem").press("ArrowRight");
-  await button(detail, "全部折叠").click();
-  assert.equal(await summaries.count(), 0);
-  assert.equal(await list.getByRole("treeitem").count(), 2);
-  await button(detail, "展开全部").click();
-  assert.equal(await summaries.count(), 61);
-  await summaries.last().scrollIntoViewIfNeeded();
-  await search.fill("review-index.csv");
-  await list.getByRole("treeitem", { selected: true }).getByText("S59", { exact: true }).waitFor();
-  await detail.locator(".criterion-requirement").filter({ hasText: "review-index.csv" }).waitFor();
-  assert.equal(await summaries.count(), 1);
-  await button(detail, "修改条件").click();
-  assert.equal(await dialog.locator("[name=description]").inputValue(), criteria[58].description);
-  await button(dialog, "返回").click();
-  await button(detail, "确认验收").click();
-  await fill("evidence", "review-index.csv");
-  await fill("note", "已核对归档记录");
-  await submit();
-  assert.equal(criteria[58].accepted_at_version, 2);
-  await sidePlan.getByText("1/60").waitFor();
-  await groupRows.last().getByText("1/4").waitFor();
-  assert.equal(criteria[0].accepted_at_version, null);
-  assert.equal(await search.inputValue(), "review-index.csv");
-  await button(detail, "清除搜索").click();
-  await filter.selectOption("verified");
-  assert.equal(await summaries.count(), 1);
-  await detail.getByText("已核对归档记录").waitFor();
-  await detail.getByText(/本地用户/).waitFor();
-  await filter.selectOption("");
-  await list.locator('[data-kind="constraints"] .explorer-node').click();
-  assert.equal(await detail.locator(".work-constraints li").count(), 10);
-  await list.locator('[data-kind="history"] .explorer-node').click();
-  await list.locator(".work-event").getByText(/已核对归档记录/).waitFor();
-  await filter.selectOption("unverified");
-  assert.equal(await summaries.count(), 60);
-  await search.fill("S01");
-  await list.getByRole("treeitem", { selected: true }).getByText("S01", { exact: true }).waitFor();
-  await page.setViewportSize({ width: 390, height: 820 });
-  assert.equal(await summaries.count(), 1);
-  await detail.getByText(/baseline.json/).waitFor();
-  assert.ok(await list.evaluate(fits));
-  await screenshot("criteria-mobile");
   await search.fill("Long_unbroken");
-  assert.equal(await detail.locator(".criterion-text").textContent(), plainText);
+  await entries.getByText("汇总图件").waitFor();
+  assert.equal(await list.locator('[data-kind="criterion"]').count(), 0);
   assert.ok(await list.evaluate(fits));
-  await search.fill("no-matching-condition");
+  await search.fill("no-matching-task");
   await button(detail, "重置筛选").click();
   await planRow.waitFor();
   assert.ok(await list.evaluate(fits));
   await center.evaluate(el => { el.style.maxWidth = ""; });
   // A branch is independent of which folders the user expanded or searched.
   const addNode = (id, parent_id, title, extra = {}) => {
-    const node = { ...plan, title, id, parent_id, version: 1, decisions: [], criteria: [], constraints: [],
+    const node = { ...plan, title, id, parent_id, version: 1, decisions: [], constraints: [],
       sort_order: tasks.length, ...extra };
     tasks.push(node);
     return node;
@@ -941,6 +851,7 @@ try {
   // An ambiguous binding must not silently pick a conversation.
   sessions.push({ ...linked, id: "also-linked", title: "第二个会话" });
   await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).refreshAcpOverview());
+  await search.fill(bundle.title);
   await launch.click();
   assert.equal(await target("bound").getAttribute("value"), "");
   assert.ok(await dialog.locator('[type="submit"]').isDisabled());
@@ -976,7 +887,7 @@ try {
   // The first attempt used the same session, but only the current turn is live.
   const binding = { session_id: linked.id, turn_id: "turn-2" };
   const saved = { completed: ["固定输入"], pending: ["验证输出"], decisions: [], verification: [], artifacts: [] };
-  const sent = { task: { title: bound.title, description: "", criteria: [], version: 2 }, constraints: [] };
+  const sent = { task: { title: bound.title, description: "", version: 2 }, constraints: [] };
   const previous = { ...bound.current, id: "previous", binding: { ...binding, turn_id: "turn-1" }, model: "sonnet",
     status: "succeeded", finished_at: now - 60000, created_at: now - 120000, checkpoint: saved,
     result: { assistant_text: "已核对输入字段。", touched_paths: ["schema.json"] },
@@ -1120,16 +1031,12 @@ try {
   await button(center.locator("header"), "新建任务").click();
   await dialog.locator("[name=parent_id]").selectOption(deepest.id);
   await fill("title", "逐项记录复核依据");
-  const originalCriterion = "【复核 · R1】校对｜检查引文出处【验收】原始记录可查。";
-  await button(dialog, "添加条件").click();
-  await fill("criteria", originalCriterion);
+  assert.equal(await button(dialog, "添加条件").count(), 0);
   await submit();
   assert.equal(tasks.at(-1).parent_id, deepest.id);
   assert.equal(tasks.at(-1).input.workspace_id, "other");
   await entries.getByText("逐项记录复核依据").waitFor();
   const source = tasks.at(-1);
-  assert.equal(source.criteria[0].description, originalCriterion);
-  assert.equal(source.criteria[0].accepted_at_version, null);
   await entries.getByText(delivery.title).click();
   await button(list, "派发「" + delivery.title + "」").click();
   assert.equal(await dialog.locator("[name=scope]").inputValue(), "subtree");

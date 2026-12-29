@@ -5,6 +5,25 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Single text-only ACP turn, independent of any saved session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct CompletionRequest {
+    pub prompt: String,
+    /// Omit to use the gateway's configured default harness.
+    pub harness_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct CompletionResponse {
+    pub harness_id: String,
+    pub text: String,
+    /// "end_turn" for a complete reply or "max_tokens" for truncated text.
+    pub stop_reason: String,
+}
+
 /// How an ACP session handles `session/request_permission` requests from
 /// the external harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

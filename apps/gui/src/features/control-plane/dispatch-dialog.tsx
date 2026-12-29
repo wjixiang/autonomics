@@ -4,7 +4,7 @@ import { CornerDownRight, ClipboardList, Play } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useAcpSelector, type SessionSummary } from "@/features/acp";
+import { resolveDefaultHarness, useAcpSelector, type SessionSummary } from "@/features/acp";
 import { TaskHarnessPicker } from "./task-harness-picker";
 import type { DialogContext } from "./action-dialog";
 import { taskIndex, taskStatus, type Task } from "./model";
@@ -41,8 +41,9 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
   const workspace = data.workspaces.find(w => !w.archived && w.id === task.input.workspace_id);
   const harnesses = data.harnesses.filter(h => h.enabled);
   const enabled = new Set(harnesses.map(h => h.id));
-  const [fallback, setFallback] = useState(() => harnesses.find(h => h.id === workspace?.default_harness_id)?.id
-    ?? (harnesses.length === 1 ? harnesses[0].id : ""));
+  const defaultHarnessId = useAcpSelector(s => s.defaultHarnessId);
+  const [fallback, setFallback] = useState(() =>
+    resolveDefaultHarness(harnesses, workspace?.default_harness_id, defaultHarnessId)?.id ?? "");
   // Freeze both the reviewed tree and the suggested destinations. Polling
   // cannot add tasks or silently switch an existing conversation to a new one.
   const [branch] = useState(() => tree.branch(task).map(({ task: node, depth }) => {

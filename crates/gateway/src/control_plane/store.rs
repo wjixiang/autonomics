@@ -13,7 +13,38 @@ pub(super) struct Store {
 }
 
 fn decode(row: turso::Row) -> Result<Task> {
-    Ok(serde_json::from_str(&row.get::<String>(0)?)?)
+    decode_snapshot(&row.get::<String>(0)?)
+}
+
+// Only persisted snapshots can contain the retired checklist. Preserve the
+// latest text without creating work or modifying dispatched run snapshots.
+fn decode_snapshot(raw: &str) -> Result<Task> {
+    if !raw.contains("\"criteria\"") {
+        return Ok(serde_json::from_str(raw)?);
+    }
+    let mut snapshot: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(input) = snapshot["input"].as_object_mut() {
+        input.remove("criteria");
+    }
+    let items = snapshot["criteria"].take();
+    let mut task: Task = serde_json::from_value(snapshot)?;
+    if let Some(items) = items.as_array() {
+        for item in items {
+            if let Some(text) = item["description"].as_str() {
+                if !task.description.is_empty() {
+                    task.description.push_str("\n\n");
+                }
+                task.description
+                    .push_str(if item["accepted_at_version"].is_number() {
+                        "- [x] "
+                    } else {
+                        "- [ ] "
+                    });
+                task.description.push_str(text);
+            }
+        }
+    }
+    Ok(task)
 }
 
 pub(super) struct Removal {
@@ -672,6 +703,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn retired_checklists_are_notes_and_history_only() {
+        let mut snapshot = json!(
+            Task::new(
+                Uuid::new_v4(),
+                Input {
+                    project_id: Some("p".into()),
+                    title: "Study".into(),
+                    description: "Outline".into(),
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+        );
+        snapshot["input"]["criteria"] = json!([]);
+        snapshot["criteria"] = json!([
+            {"description":"Original evidence","accepted_at_version":2},
+            {"description":"Open question","accepted_at_version":null}
+        ]);
+        snapshot["decisions"] = json!([{"at":1,"version":2,"reviewer":"user","criterion_revision":1,"evidence_sha256":null,
+            "action":{"kind":"verify","evidence":"original proof","note":"reviewed"}}]);
+        let task = decode_snapshot(&snapshot.to_string()).unwrap();
+        assert_eq!(
+            task.description,
+            "Outline\n\n- [x] Original evidence\n\n- [ ] Open question"
+        );
+        let value = json!(task);
+        assert!(value.get("criteria").is_none() && value["input"].get("criteria").is_none());
+        assert_eq!(value["decisions"], snapshot["decisions"]);
+        assert_eq!(json!(decode_snapshot(&value.to_string()).unwrap()), value);
+        assert!(serde_json::from_value::<Input>(snapshot["input"].clone()).is_err());
+        assert!(
+            serde_json::from_value::<Command>(json!({"version":1,"action":{"kind":"verify"}}))
+                .is_err()
+        );
+    }
+
     #[tokio::test]
     async fn tasks_require_a_project_or_parent() {
         let dir = tempfile::tempdir().unwrap();
@@ -688,18 +756,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reopen_preserves_checkpoint_and_acceptance_and_rejects_cross_parent_evidence() {
+    async fn reopen_preserves_checkpoint_and_review() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();
         let parent = Uuid::new_v4();
         let other = Uuid::new_v4();
-        let criterion = Uuid::new_v4();
         let task_id = Uuid::new_v4();
         store.seed_project().await;
         for id in [parent, other] {
-            let input = serde_json::from_value(json!({"project_id":"p","description":"study",
-                "criteria":[{"id":criterion,"description":"report"}]}))
-            .unwrap();
+            let input =
+                serde_json::from_value(json!({"project_id":"p","description":"study"})).unwrap();
             store.create(id, input).await.unwrap();
         }
         let (task, _) = store
@@ -736,18 +802,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let accept = || {
-            serde_json::from_value(json!({
-                "version":1,"reviewer":"user","action":{"kind":"accept","criterion_id":criterion,
-                "task_id":task_id,"run_id":run,"note":"verified"}
-            }))
-            .unwrap()
-        };
-        assert!(matches!(
-            store.command(other, accept()).await,
-            Err(Error::Conflict(_))
-        ));
-        let decision = store.command(parent, accept()).await.unwrap();
+        let decision = store.get(parent).await.unwrap();
         drop(store);
         let reopened = Store::open(dir.path()).await.unwrap();
         assert_eq!(json!(reopened.get(task_id).await.unwrap()), json!(accepted));
@@ -926,7 +981,6 @@ mod tests {
         let store = Store::open(dir.path()).await.unwrap();
         store.seed_project().await;
         let [root, branch, leaf, dependent, other] = std::array::from_fn(|_| Uuid::new_v4());
-        let criterion = Uuid::new_v4();
         for (id, input) in [
             (
                 root,
@@ -936,10 +990,7 @@ mod tests {
                 branch,
                 json!({"parent_id":root,"title":"Group","constraints":["two"]}),
             ),
-            (
-                leaf,
-                json!({"parent_id":branch,"title":"Do","criteria":[{"id":criterion,"description":"proof"}]}),
-            ),
+            (leaf, json!({"parent_id":branch,"title":"Do"})),
             (
                 dependent,
                 json!({"project_id":"p","title":"Next","depends_on":[branch]}),
@@ -994,9 +1045,8 @@ mod tests {
             .command(root, cmd(2, json!({"kind":"resume"})))
             .await
             .unwrap();
-        store.command(leaf,cmd(1,json!({"kind":"verify","criterion_id":criterion,"evidence":"log","note":"verified"}))).await.unwrap();
         store
-            .command(leaf, cmd(2, json!({"kind":"complete"})))
+            .command(leaf, cmd(1, json!({"kind":"complete"})))
             .await
             .unwrap();
         let tree = store.tree().await.unwrap();
@@ -1005,7 +1055,7 @@ mod tests {
         assert_eq!(group.progress.done, 1);
         assert_eq!(
             tree.context(group).unwrap()["completed_children"][0]["summary"],
-            "log"
+            ""
         );
         assert_eq!(
             tree.context(group).unwrap()["completed_children"][0]["title"],
@@ -1024,7 +1074,7 @@ mod tests {
         let remove = || Removal {
             id: other,
             version: 1,
-            tasks: [(leaf, 3), (branch, 3)].into_iter().collect(),
+            tasks: [(leaf, 2), (branch, 3)].into_iter().collect(),
         };
         assert!(store.remove(remove()).await.is_err());
         store

@@ -107,14 +107,10 @@
 .task-node-heading .work-status, .task-branch[data-kind=attempt] .work-status { margin-left: auto; }
 .task-clipboard { color: var(--primary); }
 .task-node [data-done=true] { color: var(--complete); }
-.task-node .task-checklist { color: light-dark(#996413, #d4aa65); }
 .task-node-metrics { padding-left: 20px; gap: 9px; }
 .task-tree-count { color: var(--muted-foreground); font-size: 10.5px; gap: 7px; flex: 1; }
 .task-tree-count .work-progress { height: 3px; }
 .task-tree-count[data-complete=true] .work-progress span { background: var(--complete); }
-.task-branch[data-kind=group] .task-node { color: inherit; }
-.task-branch[data-kind=group] .task-tree-count { flex: 0 0 30%; margin-left: auto; }
-.task-branch[data-kind=criterion] .truncate { color: var(--sidebar-foreground); }
 .task-branch[data-kind=attempt] .explorer-session { flex: none; color: var(--muted-foreground); }
 .task-node .run-live { font-size: 11px; gap: 6px; padding: 0 0 0 20px; }
 .task-quick-actions { align-self: flex-start; margin-top: 3px; }
@@ -128,8 +124,6 @@
 @container task-panel (max-width: 235px) {
   .task-totals button { padding-inline: 1px; }
   .task-branch { --step: 10px; }
-  .task-branch[data-kind=group] .work-progress { display: none; }
-  .task-branch[data-kind=group] .task-tree-count { flex: none; }
 }
 
 :is(.task-branch, .explorer-line) [draggable=true] { cursor: grab; }

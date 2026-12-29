@@ -9,7 +9,8 @@
 // arrow lists the other ways to commit. A merge, rebase or cherry-pick that
 // stopped half way turns the button into "Continue" and adds an abort.
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, CloudUpload, RefreshCw } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { ChevronDown, CloudUpload, LoaderCircle, RefreshCw, Sparkles, Square } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +29,8 @@ import {
   syncAcpGit,
   undoAcpGitCommit,
 } from "./git-api";
-import { GitConfirmDialog } from "./git-dialogs";
+import { draftCommitMessage } from "./git-commit-message";
+import { GitConfirmDialog, gitErrorText } from "./git-dialogs";
 import type { GitRepository } from "./use-git-repository";
 
 /** `all` takes the whole working tree, `staged` only the index. */
@@ -61,9 +63,13 @@ export function AcpGitCommitBox(props: {
   );
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => {
-    setMessage(loadDraft(workspaceId));
-  }, [workspaceId]);
+  const { i18n } = useTranslation("acp");
+  const [generation, setGeneration] = useState<AbortController | null>(null);
+  const [suggestion, setSuggestion] = useState("");
+
+  // Repository refreshes can replace the status object even when nothing changed.
+  const snapshot = generation ? JSON.stringify(repo.status) : "";
+  useEffect(() => () => generation?.abort(), [generation, repo.busy, snapshot]);
 
   // The draft survives leaving the tab, like VS Code's commit input.
   useEffect(() => {
@@ -79,7 +85,35 @@ export function AcpGitCommitBox(props: {
   const branch = info?.branch ?? null;
   const hasUpstream = Boolean(repo.status?.upstream);
   const behind = info?.behind ?? 0;
-  const disabled = repo.busy !== null;
+  const disabled = repo.busy !== null || !!generation;
+  const canGenerate = props.hasChanges && !progress && !repo.busy &&
+    !repo.status?.files.some(file => file.status === "conflicted");
+  const generateLabel = t(generation ? "workspace.git.cancelGenerate" : "workspace.git.generateMessage");
+
+  const generate = async (scope: "all" | "staged") => {
+    if (!canGenerate || generation || !repo.status) return;
+    const controller = new AbortController();
+    setGeneration(controller);
+    try {
+      const draft = await draftCommitMessage(workspaceId, repo.status, scope,
+        i18n.resolvedLanguage ?? i18n.language, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!draft) {
+        toast.error(t("workspace.git.incompleteMessage"));
+      } else if (message.trim()) {
+        setSuggestion(draft);
+      } else {
+        setMessage(draft);
+        inputRef.current?.focus();
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        toast.error(t("workspace.git.generateFailed"), { description: gitErrorText(cause) });
+      }
+    } finally {
+      setGeneration(null);
+    }
+  };
 
   const commitNow = async (kind: CommitKind, after: CommitAfter) => {
     if (!message.trim()) {
@@ -194,22 +228,45 @@ export function AcpGitCommitBox(props: {
           </Button>
         </div>
       ) : null}
-      <Textarea
-        ref={inputRef}
-        data-testid="acp-git-commit-input"
-        value={message}
-        rows={3}
-        placeholder={placeholder}
-        aria-label={t("workspace.git.commitMessage")}
-        disabled={progress !== null}
-        className="min-h-[52px] max-h-44 resize-none text-xs"
-        onChange={(event) => setMessage(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
-          event.preventDefault();
-          if (action.enabled) action.run();
-        }}
-      />
+      <div className="relative">
+        <Textarea
+          ref={inputRef}
+          data-testid="acp-git-commit-input"
+          value={message}
+          rows={3}
+          placeholder={placeholder}
+          aria-label={t("workspace.git.commitMessage")}
+          disabled={progress !== null}
+          className="pr-9 min-h-[52px] max-h-44 resize-none text-xs"
+          onChange={(event) => {
+            generation?.abort();
+            setMessage(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault();
+            if (action.enabled) action.run();
+          }}
+        />
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          data-testid="acp-git-generate"
+          title={generateLabel}
+          aria-label={generateLabel}
+          disabled={!generation && !canGenerate}
+          className="group/generate absolute right-1.5 top-1.5 text-muted-foreground hover:text-primary"
+          onClick={() => generation ? generation.abort() : void generate("all")}
+        >
+          {generation ? (
+            <>
+              <LoaderCircle className="size-3.5 motion-safe:animate-spin group-hover/generate:hidden" />
+              <Square className="hidden size-3 fill-current group-hover/generate:block" />
+            </>
+          ) : <Sparkles className="size-3.5" />}
+        </Button>
+      </div>
       <div className="flex items-stretch gap-px">
         <Button
           type="button"
@@ -246,6 +303,12 @@ export function AcpGitCommitBox(props: {
                       }
           />
           <DropdownMenuContent align="end" className="min-w-52" data-testid="acp-git-commit-options">
+            <DropdownMenuItem disabled={disabled || !canGenerate || !props.hasStaged}
+              data-testid="acp-git-generate-staged" onClick={() => void generate("staged")}>
+              <Sparkles className="size-3.5" />
+              {t("workspace.git.generateStaged")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem disabled={disabled} onClick={() => void commitOrAsk("all", "none")}>
               {t("workspace.git.commit")}
             </DropdownMenuItem>
@@ -293,6 +356,15 @@ export function AcpGitCommitBox(props: {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <GitConfirmDialog
+        open={!!suggestion}
+        onOpenChange={open => { if (!open) setSuggestion(""); }}
+        title={t("workspace.git.replaceMessage")}
+        description={<span className="block max-h-64 overflow-auto whitespace-pre-wrap break-words">{suggestion}</span>}
+        actionLabel={t("workspace.git.useMessage")}
+        tone="default"
+        onConfirm={async () => { setMessage(suggestion); }}
+      />
       <GitConfirmDialog
         open={askStageAll !== null}
         onOpenChange={(open) => {

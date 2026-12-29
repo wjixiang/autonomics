@@ -91,6 +91,10 @@ try {
 
   const historyRequests = [];
   const gitCalls = [];
+  const completions = [];
+  let releaseCompletion;
+  let delayCompletion = false;
+  let truncateCompletion = false;
   const commitDiffRequests = [];
   let progress = null;
   let bulkGitChanges = false;
@@ -101,6 +105,12 @@ try {
     const path = url.pathname.replace('/api/v1', '');
     const method = req.method();
 
+    if (path === '/acp/complete') {
+      assert.equal(method, 'POST');
+      completions.push(req.postDataJSON());
+      if (delayCompletion) await new Promise(resolve => { releaseCompletion = resolve; });
+      return route.fulfill({ json: { harness_id: 'test', text: 'Update analysis', stop_reason: truncateCompletion ? 'max_tokens' : 'end_turn' } });
+    }
     if (path === '/events') return;
     if (path === '/state') {
       return route.fulfill({
@@ -341,7 +351,7 @@ try {
     gitPanel.locator(`[data-acp-git-section="${id}"] > [data-git-measure^="header"]`).evaluate((el) => el.getBoundingClientRect().height);
   const until = async (check, what) => {
     for (let i = 0; i < 100; i += 1) {
-      if (check()) return;
+      if (await check()) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.fail(`timed out waiting for ${what}; calls: ${JSON.stringify(gitCalls)}`);
@@ -368,6 +378,44 @@ try {
   await gitPanel.getByTestId('acp-git-commit-input').waitFor();
   assert.equal((await commitButton.textContent()).trim(), 'Commit');
   assert.match(await gitPanel.getByTestId('acp-git-commit-input').getAttribute('placeholder'), /main/);
+  const generate = gitPanel.getByTestId('acp-git-generate');
+  const messageBox = gitPanel.getByTestId('acp-git-commit-input');
+  await generate.click();
+  await until(async () => await messageBox.inputValue() === 'Update analysis', 'generated draft');
+  assert.deepEqual(Object.keys(completions[0]), ['prompt']);
+  assert.match(completions[0].prompt, /notes\/new.txt/);
+  assert.match(completions[0].prompt, /new line/);
+  await messageBox.fill('Manual draft');
+  await gitPanel.getByTestId('acp-git-commit-menu').click();
+  await page.getByTestId('acp-git-generate-staged').click();
+  await page.getByTestId('acp-git-confirm').getByText('Update analysis').waitFor();
+  assert.equal(await messageBox.inputValue(), 'Manual draft');
+  assert.match(completions[1].prompt, /staged line/);
+  assert.doesNotMatch(completions[1].prompt, /notes\/new.txt|new line/);
+  await page.getByTestId('acp-git-confirm-action').click();
+  await until(async () => await messageBox.inputValue() === 'Update analysis', 'accepted draft');
+  delayCompletion = true;
+  await generate.click();
+  await until(() => !!releaseCompletion, 'pending generation');
+  assert.equal(await commitButton.isDisabled(), true);
+  await generate.click();
+  releaseCompletion();
+  await until(async () => await commitButton.isEnabled(), 'cancel via generation button');
+  assert.equal(await messageBox.inputValue(), 'Update analysis');
+  releaseCompletion = undefined;
+  await generate.click();
+  await until(() => !!releaseCompletion, 'second pending generation');
+  await messageBox.fill('Keep my edit');
+  releaseCompletion();
+  delayCompletion = false;
+  await until(async () => await commitButton.isEnabled(), 'cancel generation on edit');
+  assert.equal(await messageBox.inputValue(), 'Keep my edit');
+  truncateCompletion = true;
+  await generate.click();
+  await page.getByText(/generated message was empty or truncated/).first().waitFor();
+  assert.equal(await messageBox.inputValue(), 'Keep my edit');
+  assert.equal(gitCalls.length, 0);
+  truncateCompletion = false;
   await gitPanel.getByTestId('acp-git-commit-input').fill('Analyze cohort');
   await gitPanel.getByTestId('acp-git-commit-input').press('Control+Enter');
   await until(() => gitCalls.some((call) => call.path.endsWith('/git/commit')), 'the commit');
@@ -737,6 +785,7 @@ try {
   await page.locator('[data-acp-session="s2"]').waitFor();
   await fileScroll.waitFor();
   await gitTab.click();
+  await fileScroll.waitFor({ state: "hidden" });
   assert.equal(await studyToggle.getAttribute('aria-expanded'), 'false');
   await studyToggle.click();
   await gitPanel.waitFor();

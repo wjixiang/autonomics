@@ -95,6 +95,7 @@ export type AcpStoreState = {
   presets: HarnessPreset[];
   harnesses: HarnessConfig[];
   lspAccess: LspAccess;
+  defaultHarnessId: string;
   defaultPermissionMode: PermissionMode;
   archivesLoaded: boolean;
   sessions: SessionSummary[];
@@ -123,6 +124,7 @@ let state: AcpStoreState = {
   presets: [],
   harnesses: [],
   lspAccess: "editor",
+  defaultHarnessId: "",
   defaultPermissionMode: "ask",
   archivesLoaded: false,
   sessions: [],
@@ -945,7 +947,11 @@ export async function refreshAcpOverview(options: { silent?: boolean } = {}): Pr
         error: null,
         presets: Array.isArray(presets) ? presets : [],
         harnesses: Array.isArray(harnesses) ? harnesses : [],
-        ...(acpConfig ? { lspAccess: acpConfig.lsp_access, defaultPermissionMode: acpConfig.default_permission_mode } : {}),
+        ...(acpConfig ? {
+          lspAccess: acpConfig.lsp_access,
+          defaultPermissionMode: acpConfig.default_permission_mode,
+          defaultHarnessId: acpConfig.default_harness_id,
+        } : {}),
         sessions: nextSessions,
         archivesLoaded: includeArchived,
       });
@@ -985,6 +991,11 @@ export function ensureAcpLoaded(options: { includeArchived?: boolean } = {}): vo
 export async function updateLspAccess(access: LspAccess): Promise<void> {
   const updated = await updateRuntimeAcpConfig({ lsp_access: access });
   emit({ lspAccess: updated.lsp_access });
+}
+
+export async function updateAcpDefaultHarness(id: string): Promise<void> {
+  const updated = await updateRuntimeAcpConfig({ default_harness_id: id });
+  emit({ defaultHarnessId: updated.default_harness_id });
 }
 
 export async function updateAcpDefaultPermissionMode(

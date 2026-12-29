@@ -61,7 +61,7 @@ pub(crate) struct ContinueInput {
     confirm_share: bool,
 }
 
-pub(super) fn digest(text: &str) -> String {
+fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
@@ -199,20 +199,6 @@ impl Task {
             evidence_sha256,
         });
         Ok(())
-    }
-
-    pub(super) fn accepted_digest(&self) -> Result<String> {
-        if let Some(review) = &self.current.review
-            && matches!(review.decision, Decision::Accept)
-            && let Some(snapshot) = &review.evidence
-            && let Some(hash) = &review.evidence_sha256
-            && digest(snapshot) == *hash
-        {
-            return Ok(hash.clone());
-        }
-        Err(Error::Conflict(
-            "accepted task evidence is missing or has changed",
-        ))
     }
 
     pub(super) fn continue_run(&mut self, request: ContinueInput) -> Result<()> {

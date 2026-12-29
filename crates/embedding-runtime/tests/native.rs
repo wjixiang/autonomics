@@ -56,10 +56,14 @@ async fn offline_lifecycle() {
     for f in ["tokenizer.json", "harrier-q8_0.gguf"] {
         std::fs::hard_link(assets.join("package").join(f), inbox.join(f)).unwrap();
     }
-    let exe = assets.join("worker").join(format!(
-        "autonomics-embed-worker{}",
-        std::env::consts::EXE_SUFFIX
-    ));
+    // Start with just the CPU binary next to the test gateway, like an
+    // incomplete local release build. Never move the installed workers.
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let name = format!("autonomics-embed-worker{suffix}");
+    let exe = bin.join(&name);
+    std::fs::hard_link(assets.join("worker").join(name), &exe).unwrap();
     let manager = EmbeddingManager::new(Arc::new(ConfigStore::open_in_memory().unwrap()))
         .with_native(NativeRuntime::new(tmp.path().to_owned(), exe, None));
     let host = manager.native().unwrap();
@@ -93,6 +97,16 @@ async fn offline_lifecycle() {
     let a = EmbeddingInput::new("en", "single cell RNA sequencing");
     let b = EmbeddingInput::new("zh", "单细胞 RNA-seq");
     let c = EmbeddingInput::new("other", "The price of gold fell on the exchange.");
+    let gpu = format!("autonomics-embed-worker-gpu{suffix}");
+    let companion = assets.join("worker").join(&gpu);
+    if companion.is_file() {
+        host.probe(&profile).await.unwrap();
+        let initial = host.status();
+        assert_eq!(initial.active_device.as_deref(), Some("cpu"));
+        assert_eq!(initial.gpu_fallback.as_deref(), Some("gpu_worker_missing"));
+        assert!(!initial.gpu_worker_available);
+        std::fs::hard_link(companion, bin.join(gpu)).unwrap();
+    }
     let now = Instant::now();
     let v = provider.embed(&a).await.unwrap();
     println!("cold {:?}", now.elapsed());
@@ -123,6 +137,9 @@ async fn offline_lifecycle() {
             .is_err()
     );
     let device = host.status().active_device.unwrap();
+    if device == "gpu" {
+        assert!(host.status().gpu_fallback.is_none());
+    }
     println!(
         "automatic device {device}, fallback {:?}",
         host.status().gpu_fallback
@@ -147,6 +164,8 @@ async fn offline_lifecycle() {
         assert_eq!(fallback.active_device.as_deref(), Some("cpu"));
         assert!(fallback.gpu_fallback.is_some());
         assert_eq!(fallback.device_preference, DevicePreference::Auto);
+        host.probe(&profile).await.unwrap();
+        assert_eq!(host.status().pid, fallback.pid);
     }
     host.set_device(DevicePreference::Cpu).await.unwrap();
     assert_eq!(host.status().pid, None);
@@ -155,6 +174,7 @@ async fn offline_lifecycle() {
         .await
         .unwrap();
     assert_eq!(host.status().active_device.as_deref(), Some("cpu"));
+    assert!(host.status().gpu_fallback.is_none());
     let cosine: f32 = v.vector.iter().zip(&cpu.vector).map(|(x, y)| x * y).sum();
     println!("CPU vs auto cosine {cosine}");
     assert!(cosine > 0.99);

@@ -44,6 +44,7 @@ try {
   });
 
   const now = Date.now();
+  let defaultHarnessId = '';
   let defaultPermissionMode = 'ask';
   let harnesses = [
     {
@@ -81,6 +82,11 @@ try {
       updated_at: now,
     },
   ];
+  // Exercise the same searchable menu as the new-session picker.
+  for (let i = 0; i < 8; i++) {
+    harnesses.push({ ...harnesses[0], id: 'extra-' + i, name: 'Extra ' + i,
+      preset: null, command: 'extra-' + i, enabled: i !== 7 });
+  }
   let workspaces = [
     {
       id: 'ws-inherit',
@@ -159,13 +165,14 @@ try {
         json: {
           namespace: 'runtime.acp',
           restart_required: false,
-          values: { default_permission_mode: defaultPermissionMode },
+          values: { default_harness_id: defaultHarnessId, default_permission_mode: defaultPermissionMode },
           sources: { default_permission_mode: { source: 'db' } },
         },
       });
     }
     if (path === '/config/runtime.acp' && method === 'PUT') {
       const body = req.postDataJSON();
+      if ('default_harness_id' in body) defaultHarnessId = body.default_harness_id;
       if (body.default_permission_mode) defaultPermissionMode = body.default_permission_mode;
       calls.push({ method, path, body });
       return route.fulfill({
@@ -303,6 +310,24 @@ try {
     calls.find((c) => c.method === 'PUT' && c.path === '/config/runtime.acp')?.body?.default_permission_mode,
     'auto_allow_all',
   );
+
+  const defaultHarness = acpBlock.getByRole('button', { name: 'Default ACP harness' });
+  await defaultHarness.click();
+  const picker = page.locator('[data-acp-harness-picker]:visible');
+  await picker.locator('input').waitFor();
+  assert.equal(await picker.locator('[data-acp-pick-harness]').count(), 9);
+  await picker.locator('input').fill('codex-acp');
+  assert.equal(await picker.locator('[data-acp-pick-harness]').count(), 1);
+  await picker.locator('[data-acp-pick-harness="h-override"]').click();
+  await defaultHarness.filter({ hasText: 'Codex Override' }).waitFor();
+  assert.equal(defaultHarnessId, 'h-override');
+  await defaultHarness.click();
+  await picker.locator('[data-acp-pick-harness="h-override"][data-selected=true]').waitFor();
+  await picker.getByRole('menuitem', { name: 'Automatic' }).click();
+  assert.ok(!calls.some(c => c.path === '/acp/sessions' && c.method === 'POST'));
+  await defaultHarness.filter({ hasText: 'Automatic' }).waitFor();
+  assert.equal(defaultHarnessId, '');
+  assert.equal(defaultPermissionMode, 'auto_allow_all');
 
   // 2. Switch Codex Override harness to Follow global default -> saves permission_mode: null.
   await acpBlock.getByRole('button', { name: /Codex Override.*Default permissions · Auto-allow workspace/ }).click();

@@ -77,18 +77,13 @@
 button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover { background: var(--accent); color: var(--primary); }
 .explorer-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .explorer-name svg { flex: none; color: var(--muted-foreground); }
-.explorer-label, .explorer-name .criterion-text, .explorer-meta, .explorer-date, .explorer-status {
+.explorer-label, .explorer-meta, .explorer-date, .explorer-status {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
 .explorer-entry[data-kind=task] .explorer-node { min-height: 39px; font-weight: 500; }
 .explorer-entry[data-kind=task] .explorer-icon { color: var(--primary); }
-.explorer-entry[data-kind=group] .explorer-icon { color: light-dark(#ab7018, #d4aa65); }
-.explorer-entry[data-kind=group] .explorer-label { font-weight: 500; }
-.explorer-entry[data-kind=criterion] .explorer-icon { width: 14px; }
-.explorer-entry[data-kind=criterion] .explorer-name { grid-column: 1 / 3; }
-.explorer-entry[data-kind=criterion] .explorer-progress { display: none; }
 .explorer-meta { max-width: 31%; color: var(--muted-foreground); font-size: 11.5px; flex: none; }
 .explorer-entry[data-kind=attempt] .explorer-label { flex: none; font-weight: 500; }
 .explorer-entry[data-kind=attempt] .explorer-meta { max-width: none; flex: 0 1 auto; font-size: 12px; }
@@ -110,29 +105,23 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
 }
 .explorer-entry .explorer-node:focus-visible { outline: 0; }
 .explorer-line:has(.explorer-node:focus-visible) { outline: 1px solid var(--primary); outline-offset: -1px; }
-.explorer-entry .criterion-code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.explorer-entry[data-kind=criterion][data-open=true] .criterion-text { white-space: pre-wrap; }
-.explorer-entry[data-kind=criterion][data-open=true] .explorer-name { align-items: baseline; }
-.explorer-entry[data-kind=criterion][data-open=true] .explorer-icon { align-self: start; margin-top: 3px; }
 .explorer-entry[data-kind=task] .explorer-label {
   white-space: normal;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.explorer-count, .explorer-progress, .explorer-check, .explorer-date { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
+.explorer-count, .explorer-progress, .explorer-date { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
 .explorer-count { font-size: 11px; background: var(--muted); border-radius: 4px; padding-inline: 5px; }
 .explorer-progress > span { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
 .explorer-progress .work-progress { max-width: 56px; height: 4px; }
 .explorer-status { display: flex; align-items: center; }
-.explorer-check { margin-left: 12px; }
-.explorer-name .explorer-icon[data-accepted=true], .explorer-check[data-accepted=true] { color: light-dark(#13744d, #66dba4); }
+.explorer-name .explorer-icon[data-accepted=true] { color: light-dark(#13744d, #66dba4); }
 .explorer-body {
   padding: 1px 20px 14px min(calc(var(--gutter) + var(--indent) + 46px), 13cqw);
   background: color-mix(in srgb, var(--muted) 38%, transparent);
   border-bottom: 1px solid var(--border);
 }
-.explorer-body .criterion-body { padding: 10px 0 0; grid-template-columns: minmax(0, 1fr); }
 .task-explorer small { color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
 .explorer-body .work-overview { padding: 12px 0 0; }
 .explorer-body .work-overview h1 { font-size: 15px; }
@@ -153,8 +142,8 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
   .explorer-dispatch { display: none; }
   .explorer-node, .explorer-columns { gap: 6px; }
   .explorer-name { gap: 6px; }
-  .explorer-progress, .explorer-check, .explorer-meta { display: none; }
-  .explorer-entry[data-kind=group] .explorer-progress, .explorer-entry[data-kind=task] .explorer-progress:has(> span) { display: block; }
+  .explorer-progress, .explorer-meta { display: none; }
+  .explorer-entry[data-kind=task] .explorer-progress:has(> span) { display: block; }
   .explorer-entry[data-kind=task] .explorer-progress:has(> span) ~ .explorer-status { grid-column: 2; margin-top: -6px; }
   .explorer-entry[data-kind=task] .explorer-name:has(+ .explorer-progress > span) { grid-row: 1 / 3; }
   .explorer-entry[data-kind=attempt] .explorer-node { row-gap: 1px; }
@@ -162,8 +151,6 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
   .explorer-entry[data-kind=attempt] .explorer-name:has(+ .explorer-progress:not(:empty)) { grid-row: 1 / 3; }
   .explorer-entry[data-kind=attempt] .explorer-name { display: grid; grid-template-columns: 15px minmax(0, 1fr); row-gap: 1px; }
   .explorer-entry[data-kind=attempt] .explorer-meta { display: block; grid-column: 2; font-size: 11px; }
-  .explorer-entry[data-kind=criterion] .explorer-node, .explorer-entry[data-kind=criterion] .explorer-name { display: flex; }
-  .explorer-entry[data-kind=criterion] .explorer-name { flex: 1; }
-  .explorer-entry[data-kind=criterion] .explorer-status, .explorer-progress .work-progress { display: none; }
+  .explorer-progress .work-progress { display: none; }
   .explorer-body { padding-inline: 12px; }
 }

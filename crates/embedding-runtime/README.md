@@ -4,24 +4,23 @@ Gateway 按需启动一个推理进程，默认优先使用 GPU。安装模型�
 
 ## 构建
 
-发布工作流使用独立 CMake 目标。开发时在仓库根目录运行以下命令。首次配置会获取固定 SHA-256 的 llama.cpp 源码。离线构建可传入 `-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=/absolute/path/to/verified/source` 指定已验证的源码。
+Cargo 构建网关，CMake 单独构建原生推理组件。网关只从自身可执行文件所在目录加载组件。在仓库根目录运行以下命令，为实际使用的网关同时安装 CPU 和 GPU 组件。使用调试版时，去掉 `--release` 并将脚本参数改为 `target/debug/autonomics`。Windows 使用 Bash 和带 `.exe` 的路径。
+
+```sh
+npm --prefix apps/gui run build:gateway
+cargo build --release --locked -p autonomics
+bash scripts/harrier/build-workers.sh target/release/autonomics
+```
+
+首次配置会获取固定 SHA-256 的 llama.cpp 源码。脚本接受额外的 CMake 参数，可传入 `-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=/absolute/path/to/verified/source` 指定已验证的源码。Linux 和 Windows 构建需要 Vulkan 开发文件，macOS 使用 Metal。Vulkan 构建还会下载固定版本的 Shaderc 及其依赖，可通过 `GGML_VULKAN_SHADERC_SOURCE_DIR` 指定本地完整源码。
+
+仅需 CPU 时可以单独构建。下例保留了离线测试使用的目录结构。
 
 ```sh
 cmake -S crates/embedding-runtime/native -B target/pr3/worker -DCMAKE_BUILD_TYPE=Release
 cmake --build target/pr3/worker --config Release --target autonomics-embed-worker --parallel 4
 cmake --install target/pr3/worker --prefix target/pr3/dist --component worker --config Release
-npm --prefix apps/gui run build:gateway
-cargo build --locked -p autonomics
-cp target/pr3/dist/bin/autonomics-embed-worker* target/debug/
-```
-
-GPU 组件独立构建，缺少显卡驱动或 Vulkan 加载器时，CPU 组件仍可启动。Linux 和 Windows 构建需要 Vulkan 开发文件，macOS 使用 Metal。Vulkan 构建还会下载固定版本的 Shaderc 及其依赖，可通过 `GGML_VULKAN_SHADERC_SOURCE_DIR` 指定本地完整源码。
-
-```sh
-cmake -S crates/embedding-runtime/native -B target/embed-gpu -DCMAKE_BUILD_TYPE=Release -DAUTONOMICS_EMBED_GPU=ON
-cmake --build target/embed-gpu --config Release --target autonomics-embed-worker-gpu --parallel 4
-cmake --install target/embed-gpu --prefix target/pr3/dist --component worker --config Release
-cp target/pr3/dist/bin/autonomics-embed-worker-gpu* target/debug/
+cp target/pr3/dist/bin/autonomics-embed-worker target/debug/
 ```
 
 网关只运行自身可执行文件同目录下的 `autonomics-embed-worker` 和 `autonomics-embed-worker-gpu`（Windows 带 `.exe`）。模型目录不能提供代码。x86_64 需要 AVX2、F16C、FMA、BMI2 和 SSE4.2。安装包包含 worker 和许可文件，模型单独提供。
@@ -30,7 +29,9 @@ cp target/pr3/dist/bin/autonomics-embed-worker-gpu* target/debug/
 
 在「设置 → 语义嵌入」中分别管理 Wiki 和文献库的索引。在 Harrier 卡片选择「自动（优先 GPU）」或「仅使用 CPU」。切换设备会等待当前批次完成并释放旧进程，下一批请求按新设置加载。设备偏好存入网关状态目录的 `embeddings/device.json`，不改变模型版本、库授权或索引。安装自检使用 CPU。点击「运行自检」可以检查当前设备。
 
-`PUT /api/v1/embedding/runtime` 接收 `{"device_preference":"auto"}` 或 `{"device_preference":"cpu"}`。同一路径的 GET 返回设备偏好、GPU 组件是否存在（`gpu_worker_available`）、当前设备（`active_device`，空闲卸载后为空）和最近的回退原因（`gpu_fallback`）。自动模式下，GPU 组件加载失败或推理出错会改用 CPU 重试一次，后续批次复用 CPU 进程。卸载后再次加载时会重新尝试 GPU。
+`PUT /api/v1/embedding/runtime` 接收 `{"device_preference":"auto"}` 或 `{"device_preference":"cpu"}`。同一路径的 GET 返回设备偏好、GPU 组件是否存在（`gpu_worker_available`）、当前设备（`active_device`，空闲卸载后为空）和最近的回退原因（`gpu_fallback`）。
+
+自动模式下，缺少 GPU 组件时会记录 `gpu_worker_missing` 并使用 CPU。补齐组件后下一批自动尝试 GPU。若 GPU 组件加载失败或推理出错，当前批次改用 CPU 重试一次，后续批次复用 CPU 进程。卸载后再次加载时会重新尝试 GPU。GPU 推理使用一个 ggml 主机线程，CPU 推理仍使用配置中的 `cpu_threads`。
 
 ## 安装和操作
 

@@ -61,6 +61,12 @@ import {
 
 type DisplaySettings = StateSnapshot["display_settings"];
 
+const embeddingTabClass = cn(
+  "h-full min-w-0 gap-2 rounded-none border-0 px-2 focus-visible:ring-inset",
+  "data-active:font-semibold data-active:text-primary dark:data-active:text-primary data-active:hover:text-primary dark:data-active:hover:text-primary",
+  "after:rounded-full after:bg-primary group-data-horizontal/tabs:after:bottom-[-1px]",
+);
+
 type SettingsTabId =
   | "general"
   | "external-resources"
@@ -539,6 +545,16 @@ export function ConfigView({
         title: t("config.tabs.acpHarnesses"),
         description: t("config.acpHint"),
         keywords: "acp harness external agent claude codex registry probe 外部 agent",
+      },
+      {
+        id: "acp.defaultHarness",
+        tab: "acp",
+        tabLabel: t("config.tabs.acpHarnesses"),
+        sectionLabel: t("config.tabs.acpHarnesses"),
+        title: t("config.acpDefaultHarness"),
+        description: t("config.acpDefaultHarnessHint"),
+        keywords: "acp default harness task dispatch 默认 任务 派发",
+        targetId: "acp-default-harness",
       },
       {
         id: "acp.defaultPermissionMode",
@@ -1123,12 +1139,16 @@ export function ConfigView({
             if (value === "builtin" || value === "external") setEmbeddingPanel(value);
           }}
         >
-          <TabsList aria-label={t("config.tabs.embedding")} className="w-full sm:w-fit">
-            <TabsTrigger value="builtin" className="px-4">
-              <Box /> {t("config.embeddingBuiltin")}
+          <TabsList
+            aria-label={t("config.tabs.embedding")}
+            variant="line"
+            className="w-full gap-0 border-b border-border p-0 group-data-horizontal/tabs:h-10"
+          >
+            <TabsTrigger value="builtin" className={embeddingTabClass}>
+              <Box aria-hidden /> {t("config.embeddingBuiltin")}
             </TabsTrigger>
-            <TabsTrigger value="external" className="px-4">
-              <Globe /> {t("config.embeddingExternal")}
+            <TabsTrigger value="external" className={embeddingTabClass}>
+              <Globe aria-hidden /> {t("config.embeddingExternal")}
             </TabsTrigger>
           </TabsList>
           <TabsContent value="builtin" className="space-y-6">

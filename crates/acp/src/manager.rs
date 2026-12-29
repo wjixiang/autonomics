@@ -57,6 +57,7 @@ use crate::registry::AcpRegistryClient;
 use crate::runners::RunnerManager;
 use crate::skills::discovery::{SkillScanRequest, scan_skills_with, scanned_commands};
 use crate::skills::install::library;
+mod completion;
 mod distillation;
 mod mcp_install;
 mod side_question;

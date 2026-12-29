@@ -38,6 +38,7 @@ try {
       if(path==='/bib/maintenance/attachments')return reply({files:[],tags:[],pending:[]});
       if(path==='/bib/articles')return reply({articles,total:3});
       if(path==='/bib/search/cancel')return reply({},202);
+      if(path==='/bib/search/semantic/v2')return reply({revision:0,phase:'unbound',enabled:false});
       if(path==='/bib/search/semantic/maintenance') {
         if(maintenance?.request_id===body.request_id)return reply({maintenance,status:status()},202);
         assert.equal(body.expected_configuration_generation,configGeneration);assert.match(body.request_id,/^[0-9a-f-]{36}$/);
@@ -132,8 +133,9 @@ try {
     await page.getByText('2 candidate articles',{exact:true}).waitFor();
     assert.equal((await page.getByLabel('Articles in library').textContent()).trim(),'3','library count must not display the candidate pool size');
     await page.getByRole('button',{name:'Rebuild topic index',exact:true}).click();
-    await page.getByLabel('Topic index progress').waitFor();
+    await page.getByLabel('Topic index progress').getByText('Measuring…').waitFor();
     await page.getByLabel('Topic maintenance state').filter({hasText:'rebuild · complete'}).waitFor();
+    assert.equal(await page.locator('[data-index-timing]').count(),0);
     await page.getByRole('button',{name:'Repair topic index',exact:true}).click();
     await page.getByLabel('Topic index progress').waitFor();
     await page.getByRole('button',{name:'Pause indexing',exact:true}).click();

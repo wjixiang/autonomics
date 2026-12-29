@@ -4,32 +4,6 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CriterionInput {
-    pub id: Uuid,
-    pub description: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-pub(super) struct Criterion {
-    id: Uuid,
-    description: String,
-    revision: u64,
-    accepted_at_version: Option<u64>,
-}
-
-impl From<&CriterionInput> for Criterion {
-    fn from(c: &CriterionInput) -> Self {
-        Self {
-            id: c.id,
-            description: c.description.clone(),
-            revision: 1,
-            accepted_at_version: None,
-        }
-    }
-}
-
 #[derive(Debug, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[schema(as = TaskProgress)]
 pub(super) struct Progress {
@@ -43,7 +17,9 @@ pub(super) struct Record {
     version: u64,
     at: i64,
     reviewer: String,
-    action: Action,
+    // Historical decisions remain readable after a command is retired.
+    action: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
     criterion_revision: Option<u64>,
     evidence_sha256: Option<String>,
 }
@@ -71,25 +47,6 @@ pub(super) enum Action {
     Resume,
     Cancel,
     Complete,
-    Revise {
-        criterion_id: Uuid,
-        description: String,
-    },
-    AddCriterion {
-        criterion_id: Uuid,
-        description: String,
-    },
-    Accept {
-        criterion_id: Uuid,
-        task_id: Uuid,
-        run_id: Uuid,
-        note: String,
-    },
-    Verify {
-        criterion_id: Uuid,
-        evidence: String,
-        note: String,
-    },
     Move {
         #[serde(deserialize_with = "Deserialize::deserialize")]
         parent_id: Option<Uuid>,
@@ -179,21 +136,14 @@ impl Input {
                 .collect();
         }
         self.title = self.title.trim().to_owned();
-        let mut ids = HashSet::new();
         if self.title.is_empty()
             || self.workspace_id.trim() != self.workspace_id
             || self
                 .allowed_harness_ids
                 .iter()
                 .any(|id| id.is_empty() || id.trim() != id)
-            || self
-                .criteria
-                .iter()
-                .any(|c| c.description.trim().is_empty() || !ids.insert(c.id))
         {
-            return Err(Error::Invalid(
-                "provide a title, valid harness names and unique nonempty criteria",
-            ));
+            return Err(Error::Invalid("provide a title and valid harness names"));
         }
         Ok(())
     }
@@ -203,7 +153,7 @@ impl Task {
     pub(super) fn references(&self, id: Uuid) -> bool {
         self.decisions
             .iter()
-            .any(|r| matches!(r.action, Action::Accept { task_id, .. } if task_id == id))
+            .any(|r| r.action["task_id"] == json!(id))
     }
 
     pub(super) fn require_unarchived(&self) -> Result<()> {
@@ -261,7 +211,7 @@ impl Task {
             "task_id": self.id, "parent_id": self.parent_id, "project_id": self.project_id,
             "title": self.title, "description": self.description, "status": self.status,
             "paused": self.paused, "version": self.version, "constraints": self.constraints,
-            "criteria": self.criteria, "priority": self.priority, "depends_on": self.depends_on,
+            "priority": self.priority, "depends_on": self.depends_on,
             "progress": self.progress, "run_id": run.map(|r| r.id), "run_status": run.map(|r| r.status)
         })
     }
@@ -272,19 +222,7 @@ impl Task {
             .review
             .as_ref()
             .and_then(|r| r.evidence.as_deref());
-        let manual = self.decisions.iter().rev().find_map(|record| {
-            if self
-                .criteria
-                .iter()
-                .any(|c| c.accepted_at_version == Some(record.version))
-                && let Action::Verify { evidence, .. } = &record.action
-            {
-                return Some(evidence.as_str());
-            }
-            None
-        });
         let summary = accepted
-            .or(manual)
             .unwrap_or_default()
             .chars()
             .take(1200)
@@ -298,19 +236,9 @@ impl Task {
             return Err(Error::Invalid("reviewer is required"));
         }
         let version = self.version + 1;
-        let mut evidence_sha256 = None;
-        let mut criterion_revision = None;
         let archival = matches!(command.action, Action::Archive | Action::Restore);
         let done = self.status == TaskStatus::Done;
-        if done
-            && !archival
-            && !matches!(
-                command.action,
-                Action::Move { .. }
-                    | Action::Edit { .. }
-                    | Action::AddCriterion { .. }
-                    | Action::Revise { .. }
-            )
+        if done && !archival && !matches!(command.action, Action::Move { .. } | Action::Edit { .. })
         {
             return Err(Error::Conflict("task is already complete"));
         }
@@ -337,87 +265,16 @@ impl Task {
             }
             Action::Complete => {
                 self.active()?;
-                if self
-                    .criteria
-                    .iter()
-                    .any(|c| c.accepted_at_version.is_none())
-                    || self.progress.total != self.progress.done
+                if self.progress.total != self.progress.done
                     || (!self.current.is_planned() && !self.current.accepted())
                     || !tree.ready(self)
                 {
                     return Err(Error::Conflict(
-                        "outstanding children, dependencies, result or criteria",
+                        "outstanding children, dependencies or result",
                     ));
                 }
                 self.completed = true;
                 self.reopened = false;
-            }
-            Action::AddCriterion {
-                criterion_id,
-                description,
-            } => {
-                if description.trim().is_empty()
-                    || self.criteria.iter().any(|c| c.id == *criterion_id)
-                {
-                    return Err(Error::Invalid("provide a unique nonempty criterion"));
-                }
-                self.criteria.push(Criterion::from(&CriterionInput {
-                    id: *criterion_id,
-                    description: description.clone(),
-                }));
-                criterion_revision = Some(1);
-            }
-            Action::Revise {
-                criterion_id,
-                description,
-            } => {
-                let c = self.criterion(*criterion_id)?;
-                if description.trim().is_empty() || *description == c.description {
-                    return Err(Error::Invalid("provide a changed description"));
-                }
-                c.description.clone_from(description);
-                c.revision += 1;
-                c.accepted_at_version = None;
-                criterion_revision = Some(c.revision);
-            }
-            Action::Verify {
-                criterion_id, note, ..
-            }
-            | Action::Accept {
-                criterion_id, note, ..
-            } => {
-                if note.trim().is_empty() {
-                    return Err(Error::Invalid("explain the evidence"));
-                }
-                evidence_sha256 = Some(match &command.action {
-                    Action::Accept {
-                        task_id, run_id, ..
-                    } => {
-                        let source = if *task_id == self.id {
-                            &*self
-                        } else {
-                            tree.get(*task_id)?
-                        };
-                        if (source.id != self.id && source.parent_id != Some(self.id))
-                            || source.current.id != *run_id
-                        {
-                            return Err(Error::Conflict(
-                                "use an accepted run of this task or a direct child",
-                            ));
-                        }
-                        source.accepted_digest()?
-                    }
-                    Action::Verify { evidence, .. } if !evidence.trim().is_empty() => {
-                        digest(evidence)
-                    }
-                    _ => return Err(Error::Invalid("provide evidence")),
-                });
-                let c = self.criterion(*criterion_id)?;
-                if c.accepted_at_version.is_some() {
-                    return Err(Error::Conflict("criterion already confirmed"));
-                }
-                c.accepted_at_version = Some(version);
-                criterion_revision = Some(c.revision);
             }
             Action::Move {
                 parent_id,
@@ -472,17 +329,11 @@ impl Task {
             version,
             at: self.updated_at,
             reviewer: command.reviewer,
-            action: command.action,
-            criterion_revision,
-            evidence_sha256,
+            action: serde_json::to_value(command.action)?,
+            criterion_revision: None,
+            evidence_sha256: None,
         });
         Ok(())
-    }
-    fn criterion(&mut self, id: Uuid) -> Result<&mut Criterion> {
-        self.criteria
-            .iter_mut()
-            .find(|c| c.id == id)
-            .ok_or(Error::Conflict("unknown criterion"))
     }
 }
 
@@ -613,7 +464,7 @@ impl Tree {
                 TaskStatus::InReview
             } else if total > 0 && done < total {
                 TaskStatus::InProgress
-            } else if run.accepted() && !task.reopened && total == 0 && task.criteria.is_empty() {
+            } else if run.accepted() && !task.reopened && total == 0 {
                 TaskStatus::Done
             } else if run.accepted() || total > 0 && run.is_planned() {
                 TaskStatus::InReview
@@ -775,9 +626,7 @@ impl Tree {
             Action::Move { parent_id, .. } if *parent_id != task.parent_id => {
                 self.reopen_path(*parent_id)?
             }
-            Action::Edit { .. } | Action::Revise { .. } | Action::AddCriterion { .. }
-                if task.status == TaskStatus::Done =>
-            {
+            Action::Edit { .. } if task.status == TaskStatus::Done => {
                 self.reopen_path(task.parent_id)?
             }
             _ => Vec::new(),

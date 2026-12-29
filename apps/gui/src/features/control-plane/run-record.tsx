@@ -93,8 +93,6 @@ export function RunPartBody({ run, part, inline }: { run: Run; part: RunPart; in
       <p className="font-medium">{context.task?.title}</p>
       {context.task?.description && <p className="whitespace-pre-wrap">{context.task.description}</p>}
       {context.revision && <p className="whitespace-pre-wrap"><b>{t("feedback")}</b> · {context.revision.note}</p>}
-      <ul className="list-disc pl-5">{context.task?.criteria?.map(c =>
-        <li key={c.id}>{c.description} <small>v{c.revision}</small></li>)}</ul>
       {!!context.constraints?.length && <>
         <p>{t("constraints")}</p>
         <ul className="list-disc pl-5">{context.constraints.map((line, i) => <li key={i}>{line}</li>)}</ul>

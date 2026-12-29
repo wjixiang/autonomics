@@ -62,8 +62,8 @@ int main(int argc, char **argv) {
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     if (argc != 3) return 2;
-    const int threads = std::atoi(argv[2]);
-    if (threads < 1 || threads > 8) return 2;
+    const int cpu_threads = std::atoi(argv[2]);
+    if (cpu_threads < 1 || cpu_threads > 8) return 2;
     llama_backend_init();
     auto mp = llama_model_default_params();
 #ifdef AUTONOMICS_EMBED_GPU
@@ -73,9 +73,13 @@ int main(int argc, char **argv) {
     ggml_backend_dev_t devices[] = { device, nullptr };
     mp.devices = devices;
     mp.n_gpu_layers = -1;
+    // With the layers offloaded, a single ggml host thread is enough for
+    // input preparation. Avoid a CPU pool synchronizing on small operations.
+    constexpr int threads = 1;
     constexpr uint32_t protocol = 2;
 #else
     mp.n_gpu_layers = 0;
+    const int threads = cpu_threads;
     constexpr uint32_t protocol = 1;
 #endif
     auto *model = llama_model_load_from_file(argv[1], mp);

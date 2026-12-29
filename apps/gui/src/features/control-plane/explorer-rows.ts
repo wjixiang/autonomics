@@ -1,39 +1,5 @@
 import type { TFunction } from "i18next";
-import { taskProgress, taskStatus, type Criterion, type Run, type Task, type TaskIndex } from "./model";
-
-export type CriterionRow = {
-  criterion: Criterion;
-  number: number;
-  code?: string;
-  summary: string;
-  metadata?: string;
-  requirement?: string;
-};
-type Group = { name?: string; rows: CriterionRow[] };
-
-// A structured label can carry a shared phase and an item code. Only split
-// explicit markers for display. Always pass the original text to the editor.
-export function groupCriteria(criteria: Criterion[]) {
-  const groups: Group[] = [];
-  criteria.forEach((criterion, index) => {
-    const text = criterion.description.trim();
-    const label = text.match(/^(?:【([^】\n]+)】|\[([^\]\n]+)\])\s*(?=\S)/);
-    const tag = (label?.[1] ?? label?.[2])?.match(/^(.+?)\s*·\s*([\w.-]+)$/);
-    const name = tag?.[1].trim();
-    const body = tag && label ? text.slice(label[0].length) : text;
-    const parts = body.match(/^([\s\S]+?)\s*(?:【验收(?:条件|标准)?】|\[Acceptance\])\s*([\s\S]+)$/i);
-    const instruction = parts?.[1] ?? body;
-    const prefix = tag && instruction.match(/^([^｜|\n]{1,64})[｜|]\s*(\S[\s\S]*)$/);
-    const row: CriterionRow = {
-      criterion, number: index + 1, code: tag?.[2], summary: prefix?.[2] ?? instruction,
-      metadata: prefix?.[1].trim(), requirement: parts?.[2],
-    };
-    const last = groups.at(-1);
-    if (last && name === last.name) last.rows.push(row);
-    else groups.push({ name, rows: [row] });
-  });
-  return groups;
-}
+import { taskStatus, type Run, type Task, type TaskIndex } from "./model";
 
 export type RunPart = "runOutput" | "paths" | "reviewRecord" | "dispatchedTask" | "shared" | "saved" | "runInfo";
 
@@ -65,8 +31,7 @@ export type ExplorerRow = {
   count?: number;
   initiallyOpen?: boolean;
 } & (
-  | { kind: "task" | "group" | "constraints" | "runs" | "history" }
-  | { kind: "criterion"; check: CriterionRow }
+  | { kind: "task" | "constraints" | "runs" | "history" }
   | { kind: "attempt"; run: Run }
   | { kind: "runPart"; run: Run; part: RunPart }
 );
@@ -97,19 +62,6 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
         }
       }
     }
-    const groups = groupCriteria(task.criteria);
-    groups.forEach(({ name, rows: checks }, i) => {
-      const label = name || (sidebar ? t("criteria") : undefined);
-      if (label) rows.push({
-        ...base, kind: "group", key: task.id + "/group/" + checks[0].criterion.id, name: label,
-        progress: { done: checks.filter(c => c.criterion.accepted_at_version != null).length, total: checks.length },
-        initiallyOpen: !sidebar && i === 0 && !task.progress.total,
-      });
-      for (const check of checks) rows.push({
-        task, depth: depth + (label ? 1 : 0), kind: "criterion", key: task.id + "/check/" + check.criterion.id,
-        name: check.summary, check,
-      });
-    });
     if (sidebar) return;
     if (constraints) rows.push({ ...base, key: task.id + "/constraints", kind: "constraints", name: t("constraints"), count: constraints });
     if (task.decisions.length) rows.push({ ...base, key: task.id + "/history", kind: "history", name: t("history"), count: task.decisions.length });
@@ -118,8 +70,8 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
     while (parents.length > depth) finishTask();
     parents.push({ task, constraints: (parents.at(-1)?.constraints ?? 0) + task.constraints.length });
     rows.push({
-      key: task.id, name: task.title, kind: "task", task, depth, progress: taskProgress(task),
-      initiallyOpen: task.progress.total > 0 || (sidebar ? !depth && !!task.criteria.length : !rows.length),
+      key: task.id, name: task.title, kind: "task", task, depth, progress: task.progress,
+      initiallyOpen: task.progress.total > 0 || (!sidebar && !rows.length),
     });
   }
   while (parents.length) finishTask();
@@ -129,8 +81,6 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
 export function filterRows(rows: ExplorerRow[], query: string, filter: string, t: TFunction<"work">) {
   const term = query.trim().toLocaleLowerCase();
   if (!term && !filter) return { rows, firstMatch: undefined };
-  const byCheck = filter === "verified" || filter === "unverified";
-  const exactCode = term && rows.some(row => row.kind === "criterion" && row.check.code?.toLocaleLowerCase() === term);
   const include = new Set<string>();
   const path: string[] = [];
   const matchedTasks = new Set<string>();
@@ -140,20 +90,13 @@ export function filterRows(rows: ExplorerRow[], query: string, filter: string, t
     path.length = depth;
     if (row.kind === "task") {
       const status = taskStatus(task);
-      if (!byCheck && !exactCode && (!filter || filter === status)
+      if ((!filter || filter === status)
         && (!term || [task.title, task.description, t("status." + status)].some(text => text.toLocaleLowerCase().includes(term)))) {
         matchedTasks.add(task.id);
       }
     }
     // Sections follow their owner in the flat list, potentially after other tasks.
-    let match = matchedTasks.has(task.id);
-    if (!match && row.kind === "criterion" && (!filter || byCheck || filter === taskStatus(task))) {
-      const { criterion, code, number } = row.check;
-      match = (!byCheck || (filter === "verified") === (criterion.accepted_at_version != null))
-        && (exactCode ? code?.toLocaleLowerCase() === term
-          : !term || criterion.description.toLocaleLowerCase().includes(term) || String(number) === term);
-    }
-    if (match) {
+    if (matchedTasks.has(task.id)) {
       firstMatch ??= key;
       include.add(key);
       for (let i = depth - 1; i >= 0 && !include.has(path[i]); i--) include.add(path[i]);

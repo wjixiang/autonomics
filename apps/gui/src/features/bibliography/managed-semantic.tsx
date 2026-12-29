@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { openConfigEditor } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
+import { IndexProgress } from "@/features/embedding";
 import { gatewayRequest } from "@/gateway";
+import type { SemanticProgress } from "./bib-search-model";
 import { SearchDialog } from "./search-dialog";
 
 const endpoint = "/bib/search/semantic/v2";
@@ -24,7 +26,7 @@ export type BibIndexStatus = {
   indexed_chunks: number;
   generation: string | null;
   last_error: string | null;
-  progress: { processed_articles: number; target_articles: number | null } | null;
+  progress: SemanticProgress | null;
 };
 type Plan = {
   plan_id: string;
@@ -158,7 +160,7 @@ export function ManagedSemantic({ children, onReady, onInvalidate, onKeyword }: 
       </div>
       {status.active && <p>{status.active.selection.profile.id} · {t("semantic.indexedChunks", { count: status.indexed_chunks.toLocaleString() })}</p>}
       {status.using_legacy && <p>{t("managed.retained", { origin: status.rollback_origin })}</p>}
-      {status.progress?.target_articles && <progress className="w-full" value={status.progress.processed_articles} max={status.progress.target_articles} />}
+      <IndexProgress status={status} />
       {status.last_error && <p role="alert" className="text-destructive">{status.last_error}</p>}
     </section>
     {!status.revision && children}

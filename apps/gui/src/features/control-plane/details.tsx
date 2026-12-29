@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, GitBranch, Mail, MailOpen, Play, Plus, RotateCcw } from "lucide-react";
 import { Tabs } from "@base-ui/react/tabs";
-import { CriteriaPanel } from "./criteria-panel";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { liveRun, runPartName, runParts } from "./explorer-rows";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
@@ -92,9 +91,9 @@ export function DecisionHistory({ task, navigate }: { task: Task; navigate: Navi
   return <div className="work-events">
     {[...task.decisions].reverse().map(record => {
       const change = record.action;
-      const description = change.description ?? task.criteria.find(c => c.id === change.criterion_id)?.description;
+      const description = change.description;
       return <div className="work-event" key={record.version}>
-        <b>{t(change.kind === "accept" ? "verify" : change.kind === "add_criterion" ? "addCriterion" : change.kind)}</b> · {reviewerName(record.reviewer, t)} <small>{date(record.at)}</small>
+        <b>{t(record.criterion_revision ? "historicalCheck" : change.kind)}</b> · {reviewerName(record.reviewer, t)} <small>{date(record.at)}</small>
         {description && <p>{description} {record.criterion_revision && " · v" + record.criterion_revision}</p>}
         {change.task_id ? <button className="work-link" onClick={() => navigate("tasks", change.task_id)}>{change.note}<ArrowUpRight size={13} /></button> : change.note}
         {change.evidence && <WorkReport text={change.evidence} evidence initialOpen={false} />}
@@ -226,7 +225,7 @@ function TaskAttempts({ task, data }: { task: Task; data: Data }) {
   </>;
 }
 
-type DetailSection = "children" | "criteria" | "constraints" | "runs" | "history";
+type DetailSection = "children" | "constraints" | "runs" | "history";
 
 export function TaskDetail({ task, tree, data, item, openItem, open, navigate, write, writing, navigation }: DetailProps & {
   task: Task; tree: TaskIndex; item?: Item; openItem: (item: Item) => void; write: Write; writing: boolean; navigation: ReactNode;
@@ -239,17 +238,14 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
   const run = task.current;
   const controls = taskControls(task, tree);
   const { done, total } = task.progress;
-  const verified = task.criteria.filter(c => c.accepted_at_version != null).length;
   const available: { key: DetailSection; count: number | string }[] = [];
   if (total) available.push({ key: "children", count: done + " / " + total });
-  if (task.criteria.length) available.push({ key: "criteria", count: verified + " / " + task.criteria.length });
   if (constraints) available.push({ key: "constraints", count: constraints });
   if (run) available.push({ key: "runs", count: 1 + task.history.length });
   if (task.decisions.length) available.push({ key: "history", count: task.decisions.length });
 
-  // Prioritize the current attempt during execution and the checklist at handoff.
   const initial = run && (run.review?.decision !== "accept" || task.status === "done") ? "runs"
-    : done === total && verified < task.criteria.length ? "criteria" : available[0]?.key;
+    : available[0]?.key;
   const [choice, setChoice] = useState<{ key: DetailSection; run?: string }>();
   const section = choice && choice.run === run?.id && available.some(a => a.key === choice.key) ? choice.key : initial;
   const tabs = useRef<HTMLDivElement>(null);
@@ -286,9 +282,6 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
         </div>
         {children.map(node => <TaskLink key={node.id} node={node} navigate={navigate} />)}
       </Tabs.Panel>}
-      {!!task.criteria.length && <Tabs.Panel value="criteria" keepMounted>
-        <CriteriaPanel task={task} open={open} active={controls.expandable} revealSections={revealSections} />
-      </Tabs.Panel>}
       {!!constraints && <Tabs.Panel value="constraints">
         <TaskConstraints task={task} tree={tree} navigate={navigate} />
       </Tabs.Panel>}
@@ -298,7 +291,6 @@ export function TaskDetail({ task, tree, data, item, openItem, open, navigate, w
       {!!task.decisions.length && <Tabs.Panel value="history"><DecisionHistory task={task} navigate={navigate} /></Tabs.Panel>}
     </Tabs.Root> : controls.expandable && <div className="work-actions work-plan-options">
       {controls.more.includes("edit") && <Button variant="ghost" size="sm" onClick={() => open({ kind: "edit", task })}>{t("edit")}</Button>}
-      <Button variant="ghost" size="sm" onClick={() => open({ kind: "addCriterion", task })}><Plus />{t("addCriterion")}</Button>
     </div>}
   </article>;
 }

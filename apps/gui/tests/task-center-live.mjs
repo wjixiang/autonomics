@@ -76,8 +76,6 @@ async function execute() {
   await openProject();
   await click(center.locator("header"), "New task");
   await fill("title", "Verify the arithmetic control");
-  await click(dialog, "Add criterion");
-  await fill("criteria", "The final answer is " + expected);
   await dialog.getByText("Constraints, priority and dependencies").click();
   await fill("constraints", "Use the prefix ARE-CHECK- immediately before the numeric answer.");
   await submit();
@@ -186,11 +184,7 @@ async function review() {
   await submit();
   const [review] = await api("/inbox");
   assert.equal(review.task_id, task.parent_id);
-  await click(center.locator("nav"), "Inbox");
-  await click(detail, "Confirm criterion");
-  await dialog.locator("select").selectOption(task.current.id);
-  await fill("note", "Prefix and sum match");
-  await submit();
+  await click(center.locator("nav"), "Tasks");
   await taskAction(task.parent_id, "Complete task");
   await submit();
   await detail.locator(".explorer-status").getByText("Done", { exact: true }).first().waitFor();
@@ -202,11 +196,9 @@ async function review() {
   assert.equal(accepted.status, "done");
   assert.equal(accepted.current.id, task.current.id);
   assert.equal(accepted.history.length, handoff ? 1 : 0);
-  assert.equal(parent.decisions[0].action.run_id, task.current.id);
+  assert.ok(accepted.current.review.evidence_sha256);
   assert.equal(accepted.current.review.reviewer, "user:local");
   assert.ok(parent.decisions.every(record => record.reviewer === "user:local"));
-  assert.ok(parent.decisions[0].evidence_sha256);
-  assert.equal(parent.decisions[0].evidence_sha256, accepted.current.review.evidence_sha256);
   assert.equal(accepted.current.review.evidence, snapshot);
 
   console.log("Verified inbox, review, evidence and closure after restart");

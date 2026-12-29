@@ -318,7 +318,7 @@ try {
   await page.locator('[data-acp-session="one"]').waitFor();
   assert.equal(await button("Alpha").getAttribute("aria-current"), "true");
 
-  rootTask = { id: "root", parent_id: null, status: "in_progress", title: "Assess sources", criteria: [], decisions: [], history: [], constraints: [],
+  rootTask = { id: "root", parent_id: null, status: "in_progress", title: "Assess sources", decisions: [], history: [], constraints: [],
     depends_on: [], progress: { total: 1, done: 0 }, project_id: catalog.projects.find(p => p.workspaceId === "ws").id,
     input: { workspace_id: "ws" } };
   // Binding the root must allow a claim several levels down its branch.

@@ -10,7 +10,7 @@ if (!i18next.hasResourceBundle("en", "acp")) {
 }
 
 export { AcpAgentIcon, resolveHarnessIconProps } from "./acp-agent-icon";
-export { createAcpSession } from "./acp-api";
+export { completeAcp, createAcpSession, type AcpCompletion } from "./acp-api";
 export { AcpDashboard } from "./acp-dashboard";
 export { AcpSidebar, AcpSidebarSessionRow, NewAcpSessionDialog } from "./acp-sidebar";
 export { useAcpWorkspaceActions } from "./acp-workspace-actions";
@@ -103,7 +103,7 @@ export type {
   WikiDistillationRecord,
 } from "./acp-types";
 
-export { resolveEffectivePermissionMode } from "./acp-types";
+export { resolveDefaultHarness, resolveEffectivePermissionMode } from "./acp-types";
 export { acpFileLocation, acpFileReference } from "./acp-file-context";
 export { AcpWorkspaceFile } from "./acp-workspace-file";
 export { registerAcpWorkspaceFileOpener, type AcpWorkspaceFileSpec } from "./acp-workspace-file-opener";

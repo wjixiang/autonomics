@@ -4,6 +4,7 @@ import { gatewayRequest, newGatewayRequestId } from "@/gateway";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { IndexTiming } from "@/features/embedding";
 import { ManagedSemantic } from "./managed-semantic";
 import { SearchDialog } from "./search-dialog";
 import type { SearchRecall, SemanticConfig, SemanticStatus, SemanticMaintenanceAction, SemanticLimits } from "./bib-search-model";
@@ -159,6 +160,11 @@ function LegacyControls({ onReady, onInvalidate, onKeyword }: { onReady: () => v
       <p>{t(`semantic.stage_${progress.stage}`, { defaultValue: t("semantic.phaseIndexing") })}</p>
       <p>{t("semantic.progressStats", { processed: progress.processed_articles.toLocaleString(), target: progress.target_articles?.toLocaleString() ?? t("semantic.unknownTarget"), chunks: progress.processed_chunks.toLocaleString(), newVectors: progress.embedded_chunks.toLocaleString(), cached: progress.cached_chunks.toLocaleString() })}</p>
       {Boolean(progress.target_articles) && <progress aria-label={t("semantic.progressArticleAria")} className="h-2 w-full" max={progress.target_articles!} value={Math.min(progress.processed_articles,progress.target_articles!)} />}
+      {status.phase === "indexing" && progress.stage === "embedding" && progress.target_articles != null &&
+        progress.processed_articles < progress.target_articles && <IndexTiming
+          key={[status.configuration_generation, progress.target_revision, progress.target_articles].join("/")}
+          snapshot={progress} done={progress.processed_articles} total={progress.target_articles}
+        />}
     </div>}
     {status?.maintenance && <p aria-label={t("semantic.maintenanceAria")} className="text-muted-foreground">{t("semantic.maintenanceState", { action: status.maintenance.action, state: status.maintenance.state })}</p>}
     {status?.last_error && <p role={status.phase === "ready" ? "status" : "alert"} className={status.phase === "ready" ? "text-amber-700 dark:text-amber-400" : "text-destructive"}>{status.phase === "ready" ? t("semantic.searchReadyPrefix") : ""}{status.last_error}</p>}

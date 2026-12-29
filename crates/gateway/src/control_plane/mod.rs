@@ -68,7 +68,6 @@ pub(crate) struct Input {
     title: String,
     description: String,
     constraints: Vec<String>,
-    criteria: Vec<CriterionInput>,
     priority: i32,
     sort_order: Option<i64>,
     depends_on: Vec<Uuid>,
@@ -92,7 +91,6 @@ pub(crate) struct Task {
     sort_order: i64,
     depends_on: Vec<Uuid>,
     constraints: Vec<String>,
-    criteria: Vec<Criterion>,
     decisions: Vec<Record>,
     /// Root of the archive operation, preserving independently archived branches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,7 +299,6 @@ impl Task {
             priority: input.priority,
             sort_order: input.sort_order.unwrap_or(time),
             depends_on: input.depends_on.clone(),
-            criteria: input.criteria.iter().map(Criterion::from).collect(),
             decisions: vec![],
             archived_by: None,
             paused: false,

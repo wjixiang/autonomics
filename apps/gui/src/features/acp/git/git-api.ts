@@ -129,8 +129,9 @@ export function fetchAcpGitFileDiff(
   id: string,
   path: string,
   side: AcpGitDiffSide,
+  signal?: AbortSignal,
 ): Promise<AcpGitStatus & { diff?: string | null } | null> {
-  return gatewayRequest("GET", `${base(id)}/diff${query({ path, side })}`);
+  return gatewayRequest("GET", `${base(id)}/diff${query({ path, side })}`, undefined, { signal });
 }
 
 export function fetchAcpGitRefs(id: string): Promise<AcpGitRefs> {

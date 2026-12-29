@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { SettingsCard, SettingsCardFooter, SettingsRow } from "./settings-layout";
 
 type Pin = { id: string; version: string };
+type Probe = { ms: number; device?: string };
 type Preset = {
   dimensions?: number;
   max_input_tokens?: number;
@@ -126,7 +127,7 @@ export function ManagedEmbedding() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [lastProbeMs, setLastProbeMs] = useState<number | null>(null);
+  const [lastProbe, setLastProbe] = useState<Probe | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
   const [speedBps, setSpeedBps] = useState<number | null>(null);
@@ -173,7 +174,7 @@ export function ManagedEmbedding() {
       }
       if (!next.installed) {
         setConfirmRemove(false);
-        setLastProbeMs(null);
+        setLastProbe(null);
       }
     } catch (e) {
       setError(String(e));
@@ -203,6 +204,11 @@ export function ManagedEmbedding() {
     return () => window.clearInterval(timer);
   }, [pending, status?.installed, refresh]);
 
+  const formatProbe = ({ ms, device }: Probe) => {
+    const message = t("config.nativeProbeOk", { ms });
+    return device === "cpu" || device === "gpu" ? `${device.toUpperCase()} · ${message}` : message;
+  };
+
   const run = async (path: string, method = "POST", body: unknown = pin) => {
     setBusy(true);
     setError("");
@@ -210,14 +216,14 @@ export function ManagedEmbedding() {
       const result = await gatewayRequest(method, "/embedding/" + path, body);
       if (path === "runtime") {
         setStatus(result);
-        setLastProbeMs(null);
+        setLastProbe(null);
       } else if (path === "installations") {
         setDismissedJobId(null);
         setConfirmRemove(false);
       } else if (path.endsWith("/probe")) {
-        const ms = typeof result?.elapsed_ms === "number" ? result.elapsed_ms : null;
-        setLastProbeMs(ms);
-        toast.success(t("config.nativeProbeOk", { ms: ms ?? 0 }));
+        const probe = { ms: result.elapsed_ms, device: result.device };
+        setLastProbe(probe);
+        toast.success(formatProbe(probe));
       } else if (path === "runtime/unload") {
         toast.success(t("config.nativeUnloaded"));
       }
@@ -241,7 +247,7 @@ export function ManagedEmbedding() {
       }
       await gatewayRequest("DELETE", `/embedding/installations/${pin.id}`, pin);
       setConfirmRemove(false);
-      setLastProbeMs(null);
+      setLastProbe(null);
       setDismissedJobId(null);
       toast.success(t("config.nativeRemoved"));
     } catch (e) {
@@ -263,6 +269,14 @@ export function ManagedEmbedding() {
   const showJobPanel = Boolean(job && (pending || dismissedJobId !== job.job_id));
   const rawProblem = error || (!showJobPanel ? job?.error : null) || status?.last_error;
   const problem = rawProblem ? formatError(rawProblem) : null;
+  const gpuWarning = (() => {
+    if (status?.device_preference !== "auto" || !status.worker_available || status.active_device === "gpu") return null;
+    if (status.gpu_worker_available === false) return t("indexStatus.noGpuWorker");
+    if (status.gpu_fallback && status.gpu_fallback !== "gpu_worker_missing") {
+      return t("indexStatus.fallback", { reason: status.gpu_fallback });
+    }
+    return null;
+  })();
 
   const guidance = (() => {
     if (!status) return null;
@@ -389,17 +403,12 @@ export function ManagedEmbedding() {
           badge={status.active_device && <Badge variant="secondary">
             {t("indexStatus.activeDevice", { device: status.active_device.toUpperCase() })}
           </Badge>}
-          description={<>
-            {t("indexStatus.deviceHint")}
-            {status.device_preference === "auto" && !status.gpu_worker_available && (
-              <span className="block">{t("indexStatus.noGpuWorker")}</span>
-            )}
-            {status.device_preference === "auto" && status.gpu_fallback && (
-              <span role="status" className="block text-amber-700 dark:text-amber-400">
-                {t("indexStatus.fallback", { reason: status.gpu_fallback })}
-              </span>
-            )}
-          </>}
+          description={gpuWarning ? (
+            <span role="status" className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              {gpuWarning}
+            </span>
+          ) : t("indexStatus.deviceHint")}
         >
           <Select value={status.device_preference} disabled={busy || pending}
             onValueChange={value => {
@@ -590,8 +599,8 @@ export function ManagedEmbedding() {
               })}
             </div>
             <div className="text-[11px] text-muted-foreground">
-              {lastProbeMs !== null
-                ? t("config.nativeProbeOk", { ms: lastProbeMs })
+              {lastProbe
+                ? formatProbe(lastProbe)
                 : `${preset?.license ?? "MIT"} · cosine`}
             </div>
           </div>

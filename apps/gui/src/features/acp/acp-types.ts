@@ -5,7 +5,17 @@ export type PermissionModeChoice = "inherit" | PermissionMode;
 export type RuntimeAcpConfig = {
   lsp_access: LspAccess;
   default_permission_mode: PermissionMode;
+  default_harness_id: string;
 };
+
+export function resolveDefaultHarness(
+  enabled: HarnessConfig[],
+  workspaceHarnessId: string | null | undefined,
+  globalId: string,
+) {
+  return enabled.find(h => h.id === workspaceHarnessId) ?? enabled.find(h => h.id === globalId)
+    ?? (enabled.length === 1 ? enabled[0] : undefined);
+}
 
 /** Resolve effective launch permission: workspace override > harness override > global default. */
 export function resolveEffectivePermissionMode(

@@ -2,18 +2,12 @@ import type { TFunction } from "i18next";
 import type { AcpWorkspace, HarnessConfig, PendingPermission } from "@/features/acp";
 
 export type Section = "tasks" | "inbox" | "archives";
-export type Criterion = {
-  id: string;
-  description: string;
-  revision: number;
-  accepted_at_version: number | null;
-};
 type DecisionRecord = {
   version: number;
   at: number;
   reviewer: string;
-  action: { kind: string; criterion_id?: string; task_id?: string; run_id?: string; note?: string; description?: string; evidence?: string };
-  criterion_revision: number | null;
+  action: { kind: string; task_id?: string; run_id?: string; note?: string; description?: string; evidence?: string };
+  criterion_revision?: number | null;
   evidence_sha256: string | null;
 };
 export const fields = ["completed", "pending", "decisions", "verification", "artifacts"] as const;
@@ -36,7 +30,7 @@ export type Run = {
   scheduled_at: number | null;
   task_context?: {
     revision?: { run_id: string; note: string };
-    task?: Pick<Task, "title" | "description" | "version" | "criteria">;
+    task?: Pick<Task, "title" | "description" | "version">;
     ancestors?: { title: string }[];
     completed_children?: { task_id: string; title: string; summary: string }[];
     constraints: string[];
@@ -57,7 +51,6 @@ export type Task = {
   sort_order: number;
   depends_on: string[];
   constraints: string[];
-  criteria: Criterion[];
   decisions: DecisionRecord[];
   paused: boolean;
   progress: { done: number; total: number };
@@ -82,10 +75,9 @@ export type Data = {
   harnesses: HarnessConfig[];
 };
 export type TaskCommand = "archive" | "restore" | "newTask" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
-  | "addCriterion" | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "audit" | "checkpoint" | "continue";
+  | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "audit" | "checkpoint" | "continue";
 export type Action =
   | { kind: "newTask" }
-  | { kind: "revise" | "verify"; task: Task; criterion: Criterion }
   | { kind: TaskCommand; task: Task };
 export type Navigate = (section: Section, id?: string) => void;
 export type Open = (action: Action) => void;
@@ -109,11 +101,6 @@ export function taskStatus(task: Task) {
 export function taskOptionLabel(task: Task, depth: number) {
   const prefix = depth > 6 ? "… " + (depth + 1) + " · " : "";
   return "　".repeat(Math.min(depth, 6)) + prefix + task.title;
-}
-
-export function taskProgress(task: Task) {
-  return task.progress.total ? task.progress
-    : { done: task.criteria.filter(c => c.accepted_at_version != null).length, total: task.criteria.length };
 }
 
 export function taskIndex(allTasks: Task[], archived = false) {
@@ -227,8 +214,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const deleteBlock = tree.referenced(task) ? "deleteReferenced" : busy ? "deleteRunning" : tree.archivedChild(task) ? "deleteArchived" : undefined;
   const primary: TaskCommand[] = [];
   const more: TaskCommand[] = [];
-  const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept")
-    && task.criteria.every(c => c.accepted_at_version != null);
+  const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept");
   if (canFinish && task.status === "in_review") primary.push("complete");
   if (tree.planned(task)) primary.push("start");
   if (run?.status === "succeeded" && !run.review) primary.push("audit");
@@ -243,7 +229,6 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const parent = tree.byId.get(task.parent_id ?? "");
   if (!busy && !tree.queued(task) && parent?.status !== "done" &&
     !parent?.decisions.some(event => event.action.task_id === task.id)) more.push("move");
-  if (expandable) more.push("addCriterion");
   if (!final && task.status !== "cancelled") {
     more.push(task.paused ? "resume" : "pause");
     if (!run && resolved) more.push("cancel");

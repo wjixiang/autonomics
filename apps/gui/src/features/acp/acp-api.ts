@@ -306,6 +306,20 @@ export function rewindAcpSession(
   return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(id)}/rewind`, req);
 }
 
+export type AcpCompletion = {
+  harness_id: string;
+  text: string;
+  stop_reason: "end_turn" | "max_tokens";
+};
+
+/** One text-only turn without chat history. Check stop_reason before using a draft. */
+export function completeAcp(
+  prompt: string,
+  options: { harnessId?: string; signal?: AbortSignal } = {},
+): Promise<AcpCompletion> {
+  return gatewayRequest("POST", "/acp/complete", { prompt, harness_id: options.harnessId }, { signal: options.signal });
+}
+
 export function askAcpSideQuestion(
   sessionId: string, question: string, signal: AbortSignal,
 ): Promise<{ answer: string }> {
@@ -447,7 +461,11 @@ export async function fetchRuntimeAcpConfig(): Promise<RuntimeAcpConfig> {
   const mode: PermissionMode =
     raw === "auto_allow_workspace" || raw === "auto_allow_all" ? raw : "ask";
   const access = section?.values?.lsp_access ?? "editor";
-  return { default_permission_mode: mode, lsp_access: access === "editor" || access === "editor_and_agent" ? access : "disabled" };
+  return {
+    default_harness_id: String(section?.values?.default_harness_id ?? ""),
+    default_permission_mode: mode,
+    lsp_access: access === "editor" || access === "editor_and_agent" ? access : "disabled",
+  };
 }
 
 export async function updateRuntimeAcpConfig(

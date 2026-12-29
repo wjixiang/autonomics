@@ -27,6 +27,7 @@ pub(super) const WEIGHTS: &str = "harrier-q8_0.gguf";
 pub(super) const TOKENIZER: &str = "tokenizer.json";
 pub(super) const TOKEN_BYTES: u64 = 11_423_705;
 pub(super) const LOAD: Duration = Duration::from_secs(120);
+const GPU_WORKER_MISSING: &str = "gpu_worker_missing";
 
 /// Host execution policy, independent of model identity and library grants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -585,19 +586,29 @@ async fn serve(
             burst.saturating_add(1)
         };
         idle = Duration::from_secs(settings.idle_timeout_secs.into());
-        if session
-            .as_ref()
-            .is_some_and(|s| s.worker.threads != settings.cpu_threads)
-        {
+        // A CPU session may stay busy for hours during indexing. Pick up a
+        // newly installed companion between batches, but don't keep retrying
+        // a GPU that actually failed to load or run.
+        let (auto, missing) = {
+            let st = stats.lock().unwrap();
+            (
+                st.device_preference == DevicePreference::Auto,
+                st.gpu_fallback.as_deref() == Some(GPU_WORKER_MISSING),
+            )
+        };
+        if session.as_ref().is_some_and(|s| {
+            !s.worker.gpu
+                && (s.worker.threads != settings.cpu_threads
+                    || (auto && missing && paths.gpu_exe().is_file()))
+        }) {
             close(&mut session, &stats).await;
         }
-        let mut gpu = session.as_ref().map_or_else(
-            || {
-                stats.lock().unwrap().device_preference == DevicePreference::Auto
-                    && paths.gpu_exe().is_file()
-            },
-            |s| s.worker.gpu,
-        );
+        let mut gpu = session
+            .as_ref()
+            .map_or_else(|| auto && paths.gpu_exe().is_file(), |s| s.worker.gpu);
+        if session.is_none() && auto && !gpu {
+            stats.lock().unwrap().gpu_fallback = Some(GPU_WORKER_MISSING.into());
+        }
         let result = loop {
             let attempt = async {
                 if session.is_none() {

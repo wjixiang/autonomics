@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Globe,
+  Layers,
   MoreHorizontal,
   Play,
   Plus,
@@ -53,12 +54,14 @@ import {
   restoreAcpBinaryDeployment,
   updateAcpHarness,
 } from "./acp-api";
+import { AcpHarnessMenu } from "./acp-harness-picker";
 import { AcpAgentIcon } from "./acp-agent-icon";
 import { NewAcpSessionDialog } from "./acp-sidebar";
 import {
   ensureAcpLoaded,
   getAcpState,
   refreshAcpOverview,
+  updateAcpDefaultHarness,
   updateAcpDefaultPermissionMode,
   useAcpState,
 } from "./acp-store";
@@ -1043,6 +1046,23 @@ export function AcpHarnessesView({
 }) {
   const { t } = useTranslation("acp");
   const acp = useAcpState();
+  const [savingHarness, setSavingHarness] = useState(false);
+  const defaultHarness = acp.harnesses.find(h => h.enabled && h.id === acp.defaultHarnessId);
+  const defaultLabel = defaultHarness?.name ??
+    t(acp.defaultHarnessId ? "harnesses.defaultUnavailable" : "harnesses.defaultAutomatic");
+
+  async function changeDefaultHarness(value: string) {
+    if (value === acp.defaultHarnessId) return;
+    setSavingHarness(true);
+    try {
+      await updateAcpDefaultHarness(value);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavingHarness(false);
+    }
+  }
+
   const [savingGlobalPerm, setSavingGlobalPerm] = useState(false);
 
   const globalPermissionItems: { value: PermissionMode; label: string }[] = [
@@ -1600,6 +1620,50 @@ export function AcpHarnessesView({
           <p className="text-xs text-muted-foreground">{t("harnesses.subtitle")}</p>
         </div>
       )}
+
+      <section
+        data-setting-id="acp-default-harness"
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10",
+          highlightedId === "acp-default-harness" && "bg-primary/8 ring-primary/40",
+        )}
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <h3 className="text-sm font-medium">{t("system:config.acpDefaultHarness")}</h3>
+          <p className="text-xs text-muted-foreground">{t("system:config.acpDefaultHarnessHint")}</p>
+        </div>
+        <AcpHarnessMenu
+          harnesses={acp.harnesses}
+          heading={t("system:config.acpDefaultHarness")}
+          selectedId={acp.defaultHarnessId}
+          disabled={savingHarness || !acp.loaded}
+          trigger={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-w-44 max-w-64"
+              aria-label={t("system:config.acpDefaultHarness")}
+              title={defaultLabel}
+            >
+              {defaultHarness ? (
+                <AcpAgentIcon preset={defaultHarness.preset} name={defaultHarness.name}
+                  variant="inline" size={14} custom={!defaultHarness.preset} />
+              ) : <Layers className="size-3.5 text-muted-foreground" />}
+              <span className="min-w-0 flex-1 truncate text-left">{defaultLabel}</span>
+              <ChevronDown className="size-3.5 text-muted-foreground" />
+            </Button>
+          }
+          beforeHarnesses={query => !query && (
+            <DropdownMenuItem onClick={() => void changeDefaultHarness("")} className="py-1.5">
+              <Layers />
+              <span className="flex-1">{t("harnesses.defaultAutomatic")}</span>
+              {!acp.defaultHarnessId && <Check className="size-3.5 text-primary" />}
+            </DropdownMenuItem>
+          )}
+          onPick={harness => void changeDefaultHarness(harness.id)}
+        />
+      </section>
 
       {/* Global default launch permission policy */}
       <section

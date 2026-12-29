@@ -128,7 +128,6 @@ impl Scope {
         title: String,
         description: Option<String>,
         constraints: Option<Vec<String>>,
-        criteria: Option<Vec<String>>,
     ) -> Result<Value> {
         let worker = if let Some(owner) = self.worker {
             let task = self.task(owner).await?;
@@ -147,15 +146,6 @@ impl Scope {
             title,
             description: description.unwrap_or_default(),
             constraints: constraints.unwrap_or_default(),
-            criteria: criteria
-                .unwrap_or_default()
-                .into_iter()
-                .enumerate()
-                .map(|(i, description)| CriterionInput {
-                    id: Uuid::from_u128(id.as_u128() ^ (i as u128 + 1)),
-                    description,
-                })
-                .collect(),
             ..Default::default()
         };
         let (task, _) = self.plane.store.create_scoped(id, input, worker).await?;
@@ -265,7 +255,6 @@ struct CreateTask {
     title: String,
     description: Option<String>,
     constraints: Option<Vec<String>>,
-    criteria: Option<Vec<String>>,
 }
 #[async_trait::async_trait]
 impl Request for CreateTask {
@@ -277,7 +266,6 @@ impl Request for CreateTask {
                 self.title,
                 self.description,
                 self.constraints,
-                self.criteria,
             )
             .await
     }

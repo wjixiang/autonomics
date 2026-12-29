@@ -330,6 +330,7 @@ export function AcpWorkspaceGit(props: {
 
           <AcpGitTitleActions workspaceId={workspaceId} repo={repo} />
           <AcpGitCommitBox
+            key={workspaceId}
             workspaceId={workspaceId}
             repo={repo}
             hasChanges={hasChanges}

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { openConfigEditor } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IndexProgress } from "@/features/embedding";
 import { gatewayRequest } from "@/gateway";
 import { getCells, getEntry } from "./wiki-api";
 import { openWikiCell, openWikiEntry } from "./wiki-state";
@@ -147,5 +148,6 @@ export function WikiSemanticControls({ hybrid, change, refresh }: {
     </div>
     <p role="status" className="text-muted-foreground">{t("semantic." + status.phase)}
       {status.enabled && " · " + t("semantic.progress", { chunks: status.indexed_chunks, pending: status.pending_entries })}</p>
+    <IndexProgress status={status} />
   </div>;
 }

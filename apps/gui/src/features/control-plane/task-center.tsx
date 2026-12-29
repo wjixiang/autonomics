@@ -87,8 +87,6 @@ export function TaskCenter({ active, onSetup, request, consume }: {
   const isDetail = chosen && selected === chosen.id;
   const error = loadError || workspaceError || harnessError;
   const navigate = (next: Section, id = "", rowKey?: string) => {
-    // Preserve the current position when recording evidence deep in a checklist.
-    if (next === "tasks" && section === next && (action?.kind === "verify" || action?.kind === "revise")) return;
     if (next === "tasks" && id && tree.all.get(id)?.archived_by && action?.kind !== "restore") next = "archives";
     if (next !== "inbox") setReveal(id ? { id, rowKey } : undefined);
     if (next !== section || !id || !visible.some(row => row.id === id)) {

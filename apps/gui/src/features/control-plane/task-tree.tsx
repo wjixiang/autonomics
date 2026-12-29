@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  type LucideIcon, Archive, ArchiveRestore, Ban, Check, ChevronRight, Circle, CircleCheck, ClipboardCheck, ClipboardList, CornerDownRight,
-  ListChecks, ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2,
+  type LucideIcon, Archive, ArchiveRestore, Ban, Check, ChevronRight, CircleCheck, ClipboardCheck, ClipboardList, CornerDownRight,
+  ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2,
 } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, resolveHarnessIconProps, useAcpSelector } from "@/features/acp";
@@ -27,7 +27,7 @@ type Props = {
 type Command = (task: Task, kind: TaskCommand) => void;
 
 const menuIcons: Record<TaskCommand, LucideIcon> = {
-  archive: Archive, restore: ArchiveRestore, newTask: CornerDownRight, start: Play, edit: Pencil, move: Move, addCriterion: ListChecks,
+  archive: Archive, restore: ArchiveRestore, newTask: CornerDownRight, start: Play, edit: Pencil, move: Move,
   pause: Pause, resume: Play, complete: CircleCheck, cancel: Ban, deleteTask: Trash2, cancelRun: Square,
   retry: RotateCcw, confirm: Check, reconcile: SearchCheck, audit: ClipboardCheck,
   checkpoint: Save, continue: Play,
@@ -256,20 +256,6 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
   const { task, kind, progress } = row;
   if (kind === "attempt") return <Attempt row={row} />;
   if (kind === "runs") return <><SquareTerminal size={14} /><span>{row.name}</span><small>{row.count}</small></>;
-  if (kind === "criterion") {
-    const verified = row.check.criterion.accepted_at_version != null;
-    const Icon = verified ? CircleCheck : Circle;
-    return <>
-      <Icon size={13} data-done={verified} aria-label={t(verified ? "verified" : "unverified")} />
-      <small>{row.check.code ?? String(row.check.number).padStart(2, "0")}</small>
-      <span className="truncate">{row.name}</span>
-    </>;
-  }
-  if (kind === "group") return <>
-    <ListChecks className="task-checklist" size={14} />
-    <span className="truncate">{row.name}</span>
-    {progress && <Progress progress={progress} label={t("criteria")} />}
-  </>;
   const Icon = task.status === "done" ? ClipboardCheck : ClipboardList;
   const status = taskStatus(task);
   return <>
@@ -281,7 +267,7 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
     </span>
     {!!progress?.total && <span className="task-node-metrics">
       <Status value={status} />
-      <Progress progress={progress} label={t(task.progress.total ? "children" : "criteria")} />
+      <Progress progress={progress} label={t("children")} />
     </span>}
     {task.current && liveRun(task.current) && <RunActivity task={task} run={task.current} />}
   </>;
@@ -338,7 +324,7 @@ export function TaskTree({ dashboard, tree, show }: Props) {
         const controls = isTask && taskControls(task, tree);
         const toggle = () => expand(key, !expanded);
         const onOpen = () => show({ section: "tasks", id: task.id, rowKey: key });
-        const title = row.kind === "criterion" ? row.check.criterion.description : name;
+        const title = name;
         const attrs = {
           className: "task-branch", "data-kind": kind, "data-task-id": task.id,
           style: { "--depth": depth } as CSSProperties,

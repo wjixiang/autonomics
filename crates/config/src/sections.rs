@@ -599,6 +599,9 @@ impl Section for WikiDistillationConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeAcpConfig {
+    /// Preferred harness in the GUI when the workspace has no default.
+    /// An empty ID leaves the choice automatic.
+    pub default_harness_id: String,
     pub lsp_access: String,
     /// Global default permission mode for newly created ACP sessions when
     /// neither the session request, workspace, nor harness overrides it:
@@ -609,6 +612,7 @@ pub struct RuntimeAcpConfig {
 impl Default for RuntimeAcpConfig {
     fn default() -> Self {
         Self {
+            default_harness_id: String::new(),
             lsp_access: "editor".to_string(),
             default_permission_mode: "ask".to_string(),
         }
@@ -620,6 +624,7 @@ impl Section for RuntimeAcpConfig {
         namespace: "runtime.acp",
         restart_required: false,
         fields: &[
+            field("default_harness_id", None, Kind::Str),
             field("lsp_access", None, Kind::Str),
             field(
                 "default_permission_mode",
@@ -1100,6 +1105,14 @@ mod tests {
     #[test]
     fn runtime_acp_defaults_validation_and_env_override() {
         assert_eq!(RuntimeAcpConfig::default().lsp_access, "editor");
+        for id in ["codex", ""] {
+            let parsed = validate::<RuntimeAcpConfig>(&db(&[(
+                "default_harness_id",
+                Value::String(id.into()),
+            )]))
+            .unwrap();
+            assert_eq!(parsed.default_harness_id, id);
+        }
         let _guard = env_lock();
         let r = resolve::<RuntimeAcpConfig>(None, None);
         assert_eq!(

@@ -17,6 +17,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/acp/presets", get(list_presets))
         .route("/acp/registry", get(list_registry))
         .route("/acp/registry/{id}/deploy", post(deploy_registry_harness))
+        .route("/acp/complete", post(complete))
         .route("/acp/probe", post(probe_draft))
         .route("/acp/harnesses", get(list_harnesses).post(create_harness))
         .route("/acp/harnesses/discover", post(discover_harnesses))
@@ -724,6 +725,56 @@ pub(crate) async fn start_session(
 ) -> GatewayResult<Json<acp::SessionDetail>> {
     let detail = state.acp.start_session(&id).await.map_err(map_err)?;
     Ok(Json(detail))
+}
+
+/// Generate one text reply without saving an ACP session or loading conversation history.
+#[utoipa::path(
+    post,
+    path = "/api/v1/acp/complete",
+    tag = "acp",
+    request_body = acp::CompletionRequest,
+    responses(
+        (status = 200, body = acp::CompletionResponse),
+        (status = 400, description = "Invalid input or no unambiguous enabled harness"),
+        (status = 404, description = "Harness not found"),
+        (status = 429, description = "Too many concurrent completions"),
+        (status = 502, description = "Harness or protocol failure"),
+        (status = 504, description = "Completion timed out")
+    )
+)]
+pub(crate) async fn complete(
+    State(state): State<GatewayState>,
+    Json(req): Json<acp::CompletionRequest>,
+) -> GatewayResult<Json<acp::CompletionResponse>> {
+    // Each request launches a new harness process. Avoid an unbounded process queue.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _slot = SLOTS.try_acquire().map_err(|_| {
+        GatewayError::Status(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many concurrent ACP completions".into(),
+        )
+    })?;
+    let id = match req.harness_id {
+        Some(id) if id.trim().is_empty() => {
+            return Err(GatewayError::Message("harness_id must not be blank".into()));
+        }
+        Some(id) => Some(id),
+        None => {
+            let cfg = state
+                .config
+                .section_typed::<autonomics_config::RuntimeAcpConfig>()
+                .map_err(|e| {
+                    GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+                })?;
+            (!cfg.default_harness_id.is_empty()).then_some(cfg.default_harness_id)
+        }
+    };
+    state
+        .acp
+        .complete(id.as_deref(), &req.prompt)
+        .await
+        .map(Json)
+        .map_err(map_err)
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

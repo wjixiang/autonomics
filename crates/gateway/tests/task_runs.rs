@@ -78,9 +78,14 @@ async fn fixture(daemon: &TestGateway) -> Value {
         StatusCode::OK,
     )
     .await;
-    send(http.put(format!("{base}/tasks/{parent}")).json(&json!({
-        "project_id":"p","description":"Research","criteria":[{"id":Uuid::new_v4(),"description":"report"}]
-    })), &daemon.token, StatusCode::OK).await;
+    send(
+        http.put(format!("{base}/tasks/{parent}")).json(&json!({
+            "project_id":"p","description":"Research"
+        })),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
     json!({"description":"prepare report","harness_id":harness.id,"workspace_id":workspace.id,"parent_id":parent})
 }
 
@@ -347,13 +352,12 @@ async fn send(request: reqwest::RequestBuilder, token: &str, expected: StatusCod
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
+async fn parent_review_and_handoff_survive_session_deletion() {
     let daemon = start_test_gateway().await;
     let http = Client::new();
     let token = &daemon.token;
     let base = format!("http://{}/api/v1", daemon.addr);
     let parent_id = Uuid::new_v4();
-    let criterion = Uuid::new_v4();
     let parent = format!("{base}/tasks/{parent_id}");
     let task_id = Uuid::new_v4();
     let task = format!("{base}/tasks/{task_id}");
@@ -365,8 +369,7 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     };
     let close = || json!({"kind":"complete"});
     let definition = json!({
-        "project_id":"p","description":"verify report", "constraints":["preserve configuration"],
-        "criteria":[{"id":criterion,"description":"report is reproducible"}]
+        "project_id":"p","description":"verify report", "constraints":["preserve configuration"]
     });
     let mut input = fixture(&daemon).await;
     ok(http.put(&parent).json(&definition)).await;
@@ -395,11 +398,6 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     let first = wait(&daemon, &task, "succeeded").await;
     let first_id = first["current"]["id"].as_str().unwrap();
     let run = format!("{task}/runs/{first_id}");
-    let accept = |run_id: &str| {
-        json!({"kind":"accept","criterion_id":criterion,"task_id":task_id,
-        "run_id":run_id,"note":"verified the split"})
-    };
-    conflict(command(1, accept(first_id))).await;
     conflict(command(1, close())).await;
     let returned = ok(http.post(format!("{run}/review")).json(&json!({
         "version":first["version"],"decision":"return","reviewer":"session:pretend","note":"private review"
@@ -448,36 +446,13 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     send(review(Value::Null), token, StatusCode::BAD_REQUEST).await;
     let accepted = ok(review(json!("split manifest v2"))).await;
     assert_eq!(accepted["status"], "done");
-    conflict(command(3, accept(first_id))).await;
-    let verified = ok(command(3, accept(second_id))).await;
-    assert_eq!(verified["status"], "in_review");
     assert_eq!(accepted["current"]["review"]["reviewer"], "user:local");
-    assert_eq!(verified["decisions"][2]["reviewer"], "user:local");
-    conflict(
-        http.delete(&task)
-            .json(&json!({"version":accepted["version"]})),
-    )
-    .await;
-    assert_eq!(
-        verified["decisions"][2]["evidence_sha256"],
-        accepted["current"]["review"]["evidence_sha256"]
-    );
+    assert!(accepted["current"]["review"]["evidence_sha256"].is_string());
     for session in daemon.acp.list_sessions().await.unwrap() {
         daemon.acp.delete_session(&session.id).await.unwrap();
     }
-    let revised = ok(command(
-        4,
-        json!({"kind":"revise","criterion_id":criterion,"description":"verify manifest v2"}),
-    ))
-    .await;
-    assert_eq!(revised["criteria"][0]["revision"], 2);
-    assert!(revised["criteria"][0]["accepted_at_version"].is_null());
-    conflict(command(5, close())).await;
-    ok(command(5, accept(second_id))).await;
-    let closed = ok(command(6, close())).await;
+    let closed = ok(command(3, close())).await;
     assert_eq!(closed["status"], "done");
-    assert_eq!(closed["decisions"][2]["criterion_revision"], 1);
-    assert_eq!(closed["decisions"][4]["criterion_revision"], 2);
     assert_eq!(ok(http.get(&parent)).await, closed);
     assert_eq!(ok(http.put(&parent).json(&definition)).await, closed);
     assert_eq!(
@@ -494,11 +469,11 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
     assert_eq!(expanded["current"]["review"], accepted["current"]["review"]);
     assert_eq!(expanded["progress"], json!({"total":1,"done":0}));
     let reopened = ok(http.get(&parent)).await;
-    assert_eq!(reopened["version"], 8);
+    assert_eq!(reopened["version"], 5);
     assert_eq!(reopened["status"], "in_progress");
     assert_eq!(reopened["decisions"], closed["decisions"]);
     assert_eq!(reopened["progress"]["done"], 0);
-    conflict(command(8, close())).await;
+    conflict(command(5, close())).await;
     ok(http
         .post(format!("{followup}/actions"))
         .json(&json!({"version":1,"action":close()})))
@@ -509,7 +484,7 @@ async fn parent_review_handoff_and_revised_criteria_survive_session_deletion() {
         .post(format!("{task}/actions"))
         .json(&json!({"version":ready["version"],"action":close()})))
     .await;
-    assert_eq!(ok(command(8, close())).await["status"], "done");
+    assert_eq!(ok(command(5, close())).await["status"], "done");
     daemon.stop().await;
 }
 
@@ -531,7 +506,7 @@ async fn pause_during_harness_startup_blocks_dispatch_until_explicit_retry() {
     input["parent_id"] = json!(parent_id);
     send(http.put(&task).json(&input), token, StatusCode::NOT_FOUND).await;
     ok(http.put(&parent).json(&json!({
-        "project_id":"p","description":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
+        "project_id":"p","description":"test"
     })))
     .await;
     let probe = daemon.acp.home_dir();
@@ -861,9 +836,15 @@ async fn project_owns_tree_and_supplies_the_only_task_workspace() {
     bad["workspace_id"] = json!("foreign");
     send(http.put(&url).json(&bad), token, StatusCode::CONFLICT).await;
     for project in [Value::Null, json!("unknown")] {
-        send(http.put(format!("{base}/tasks/{}",Uuid::new_v4())).json(&json!({
-            "project_id":project,"description":"test","criteria":[{"id":Uuid::new_v4(),"description":"check"}]
-        })),token,StatusCode::BAD_REQUEST).await;
+        send(
+            http.put(format!("{base}/tasks/{}", Uuid::new_v4()))
+                .json(&json!({
+                    "project_id":project,"description":"test"
+                })),
+            token,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
     }
     let task = ok(http.put(&url).json(&input)).await;
     assert_eq!(task["input"]["workspace_id"], ws);
@@ -993,7 +974,7 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     };
     assert!(has("task_get") && !has("task_create"));
     let parent = Uuid::new_v4();
-    let definition = json!({"task_id":parent,"title":"Release report","criteria":["Show baseline"],"constraints":["Offline only"]});
+    let definition = json!({"task_id":parent,"title":"Release report","description":"Show baseline","constraints":["Offline only"]});
     assert_eq!(
         call("task_create", definition.clone()).await["isError"],
         true
@@ -1034,9 +1015,14 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
             {"id":"q","name":"Other","workspaceId":other.id}]
     })),&daemon.token,StatusCode::OK).await;
     let foreign = Uuid::new_v4();
-    send(http.put(format!("{base}/tasks/{foreign}")).json(&json!({
-        "project_id":"q","description":"Foreign parent","criteria":[{"id":Uuid::new_v4(),"description":"foreign"}]
-    })), &daemon.token, StatusCode::OK).await;
+    send(
+        http.put(format!("{base}/tasks/{foreign}")).json(&json!({
+            "project_id":"q","description":"Foreign parent"
+        })),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
     let overview = payload(call("task_list", json!({})).await);
     assert_eq!(overview["tasks"].as_array().unwrap().len(), 2);
     assert!(!overview.to_string().contains("Foreign parent"));
@@ -1106,6 +1092,7 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
         assert!(captured.contains(expected), "{captured}");
     }
     let own = payload(report("task_get", json!({})).await);
+    assert!(own["task"].get("criteria").is_none());
     assert_eq!(own["task"]["task_id"], json!(id));
     assert_eq!(report("task_create", create).await["isError"], true);
     let planned = payload(
@@ -1881,7 +1868,7 @@ async fn create_and_move_tasks_in_an_arbitrarily_deep_plan() {
     );
     let top = ok(http.get(format!("{base}/{root}"))).await;
     assert_eq!(top["progress"]["total"], 2);
-    assert_eq!(top["criteria"].as_array().unwrap().len(), 1);
+    assert!(top.get("criteria").is_none());
     let next = Uuid::new_v4();
     ok(create(next, &parent, "Deepest")).await;
     let actions = format!("{base}/{next}/actions");

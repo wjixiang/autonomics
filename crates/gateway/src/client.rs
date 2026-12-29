@@ -144,6 +144,7 @@ impl GatewayClient {
         // A cold probe verifies the complete model before the first inference.
         if (path.starts_with("/embedding/profiles/") && path.ends_with("/probe"))
             || path == "/embedding/runtime/unload"
+            || path == "/acp/complete"
             || path == "/wiki/search/v2"
         {
             builder = builder.timeout(Duration::from_secs(185));
@@ -524,6 +525,14 @@ impl GatewayClient {
             )
             .await?;
         Ok(response.results)
+    }
+
+    pub async fn acp_complete(
+        &self,
+        req: &acp::CompletionRequest,
+    ) -> Result<acp::CompletionResponse> {
+        self.request(reqwest::Method::POST, "/acp/complete", Some(req))
+            .await
     }
 
     pub async fn acp_presets(&self) -> Result<Vec<acp::HarnessPreset>> {

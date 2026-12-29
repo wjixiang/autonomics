@@ -47,6 +47,7 @@ Auto-injected non-sensitive environment variables in standard ACP sessions:
 
 | Method | Path | Status | Request Body / Notes |
 | --- | --- | --- | --- |
+| `POST` | `/api/v1/acp/complete` | `200` | One text turn with `{prompt, harness_id?}`. Uses the global default or sole enabled harness if unspecified. Returns `{text, harness_id, stop_reason}`. Treat `max_tokens` as truncated. No saved session, workspace context or gateway tools. |
 | `GET` | `/api/v1/acp/sessions` | `200` | List `SessionSummary[]`. Optional query params: `include_archived` (`bool`, default `false`), `workspace_id` (filter to one workspace), `include_worktrees` (`bool`, default `false`; expands `workspace_id` to its parent and sibling/child Git worktrees), `status` (`stopped`\|`starting`\|`idle`\|`running`\|`waiting_permission`\|`error`), `exclude_session_id` (omit your own `AUTONOMICS_SESSION_ID`). |
 | `POST` | `/api/v1/acp/sessions` | `201` | Create `SessionDetail`. Body: `CreateAcpSessionRequest` (`harness_id` UUID required unless `workspace_id` has `default_harness_id`). |
 | `GET` | `/api/v1/acp/sessions/{id}` | `200` | Full `SessionDetail`: summary + `config_options`, `modes`, `models`, `available_commands`, `plan`, `usage`, `pending_permissions`, `queued_prompts`, `stderr`, `events`. |

@@ -309,18 +309,83 @@ try {
   assert.equal(wikiIndex.enabled, false);
   await confirmIndex.click();
   await overview.getByText("982").waitFor();
-  bibIndex = { enabled: true, authorized: true, revision: 4, phase: "indexing", target: slot, progress: { processed_articles: 125, target_articles: 500 } };
-  await overview.getByRole("button", { name: "刷新索引状态" }).click();
-  await overview.getByText("982").waitFor();
-  await overview.getByText("正在建库").waitFor();
-  assert.equal(await overview.getByRole("progressbar").getAttribute("value"), "125");
+  const readyWiki = wikiIndex;
+  wikiIndex = { ...readyWiki, phase: "indexing", target: slot, active: null,
+    total_entries: 21027, pending_entries: 20182, indexed_chunks: 20534 };
+  bibIndex = { enabled: true, authorized: true, revision: 4, phase: "indexing", target: slot,
+    progress: { stage: "embedding", processed_articles: 1792, target_articles: 8808,
+      processed_chunks: 14242, embedded_chunks: 11810, cached_chunks: 2432 } };
+  const refreshIndex = overview.getByRole("button", { name: "刷新索引状态" });
+  await refreshIndex.click();
+  const wikiProgress = overview.getByRole("progressbar", { name: "已处理词条" });
+  const bibProgress = overview.getByRole("progressbar", { name: "已处理文献" });
+  const timing = overview.locator("[data-index-timing]");
+  await timing.filter({ hasText: "测速中…" }).nth(1).waitFor();
+  // The next automatic poll sees wiki entries advance and a partial batch of a long article.
+  Object.assign(wikiIndex, { pending_entries: 20173, indexed_chunks: 20594 });
+  Object.assign(bibIndex.progress, { processed_chunks: 14290, embedded_chunks: 11858 });
+  await timing.filter({ hasText: /分块\/秒/ }).nth(1).waitFor();
+  for (const row of await timing.allTextContents()) {
+    assert.match(row, /[1-9]\d*(\.\d+)? 分块\/秒/);
+    assert.match(row, /预计剩余\s*\d+(小时|分钟|秒)/);
+  }
+  await overview.getByText("4.1%", { exact: true }).waitFor();
+  await overview.getByText("20.3%", { exact: true }).waitFor();
+  assert.equal(await wikiProgress.getAttribute("aria-valuenow"), "854");
+  assert.equal(await wikiProgress.getAttribute("aria-valuemax"), "21027");
+  assert.equal(await bibProgress.getAttribute("aria-valuenow"), "1792");
+  assert.equal(await bibProgress.getAttribute("aria-valuemax"), "8808");
+  for (const count of ["20,594", "11,858", "2,432"]) await overview.getByText(count).waitFor();
+  assert.equal(await overview.getByText("可检索分块").count(), 0);
+  const tabs = shell.getByRole("tablist", { name: "语义嵌入" });
+  for (const width of [1280, 820, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await tabs.waitFor();
+    const list = await tabs.boundingBox();
+    assert(Math.abs(list.width - (await overview.boundingBox()).width) < 2);
+    for (const tab of [builtinTab, externalTab]) {
+      assert(Math.abs((await tab.boundingBox()).width - list.width / 2) < 2);
+    }
+    assert(await overview.evaluate(element => element.scrollWidth <= element.clientWidth));
+    if (width === 1280) {
+      assert.equal((await wikiProgress.boundingBox()).y, (await bibProgress.boundingBox()).y);
+    }
+    if (width === 820 && process.env.INDEX_NARROW_SCREENSHOT) {
+      const panel = await overview.boundingBox();
+      await page.screenshot({
+        path: process.env.INDEX_NARROW_SCREENSHOT,
+        clip: { x: list.x - 16, y: list.y - 12, width: list.width + 32, height: panel.y + panel.height - list.y + 28 },
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 760 });
   if (process.env.INDEX_SCREENSHOT) await shell.screenshot({ path: process.env.INDEX_SCREENSHOT });
+  wikiIndex = { ...wikiIndex, phase: "catching_up", pending_entries: 1 };
+  bibIndex.progress = { stage: "planning", processed_articles: 0, target_articles: null };
+  await refreshIndex.click();
+  await overview.getByText(">99.9%", { exact: true }).waitFor();
+  await overview.getByText("正在准备索引…").waitFor();
+  assert.equal(await timing.count(), 1);
+  assert.match(await timing.textContent(), /测速中…/);
+  assert.equal(await bibProgress.getAttribute("aria-valuenow"), null);
+  wikiIndex = readyWiki;
+  bibIndex.progress = { stage: "publishing", processed_articles: 500, target_articles: 500 };
+  await refreshIndex.click();
+  await overview.getByText("正在发布索引…").waitFor();
+  await wikiProgress.waitFor({ state: "detached" });
+  assert.equal(await timing.count(), 0);
+  // A transient poll failure keeps the previous progress and retries.
+  bibIndex = null;
+  await overview.getByText("读取失败", { exact: true }).waitFor();
+  assert.equal(await bibProgress.getAttribute("aria-valuenow"), "500");
   bibIndex = { enabled: true, authorized: true, revision: 4, phase: "ready", active: slot, generation: "live", indexed_chunks: 763 };
   await overview.getByText("763").waitFor();
   assert.equal(await overview.getByRole("progressbar").count(), 0);
 
   // Switching configuration panels never changes a library or submits the service form.
-  await externalTab.click();
+  await builtinTab.press("ArrowRight");
+  assert(await externalTab.evaluate(element => document.activeElement === element));
+  await page.keyboard.press("Enter");
   await externalModel.waitFor();
   await overview.waitFor({ state: "detached" });
   assert.equal(await harrier.count(), 0);

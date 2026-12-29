@@ -100,6 +100,7 @@ use crate::proto::*;
         acp_routes::fork_session,
         acp_routes::distill_session,
         acp_routes::list_session_distillations,
+        acp_routes::complete,
         acp_routes::answer_side_question,
         acp_routes::handoff_session,
         acp_routes::check_rewind_checkpoint,

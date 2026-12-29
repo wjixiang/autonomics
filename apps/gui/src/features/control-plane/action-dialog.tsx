@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { resolveDefaultHarness, useAcpSelector } from "@/features/acp";
 import { ReviewDialog } from "./review-dialog";
 import { TaskHarnessPicker } from "./task-harness-picker";
 import { DispatchDialog } from "./dispatch-dialog";
@@ -9,7 +10,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { newGatewayRequestId } from "@/gateway";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
-import { CriterionFields, type CriterionDraft } from "./criterion-fields";
 import { CheckpointView } from "./run-record";
 import { fields, taskIndex, taskOptionLabel, type Action, type Data, type Navigate, type Write } from "./model";
 
@@ -31,9 +31,8 @@ const lines = (value: string) => value.split("\n").map(line => line.trim()).filt
 
 export function ActionDialog(props: Props) {
   const { action } = props;
-  if (action.kind === "audit" || action.kind === "verify") {
-    return <ReviewDialog {...props} task={action.task} kind={action.kind}
-      criterion={action.kind === "verify" ? action.criterion : undefined} />;
+  if (action.kind === "audit") {
+    return <ReviewDialog {...props} task={action.task} />;
   }
   if (action.kind === "start") {
     return <DispatchDialog {...props} task={action.task} classic={<TaskActionDialog {...props} />} />;
@@ -47,25 +46,22 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   // Hold the reviewed revision while the list is refreshed in the background.
   const tree = useMemo(() => taskIndex(data.tasks, kind === "restore"), [data.tasks, kind]);
   const task = "task" in action ? action.task : undefined;
-  const criterion = "criterion" in action ? action.criterion : undefined;
   const deleting = kind === "deleteTask";
   const creating = kind === "newTask";
   const launching = creating || kind === "start";
   const [children] = useState(() => deleting && task ? tree.descendants(task) : []);
   const [id] = useState(newGatewayRequestId);
-  const [draft, setDraft] = useState<CriterionDraft[]>([]);
   const [error, setError] = useState("");
   const project = useProjectIndex().projects.find(p => p.id === projectId);
   const workspaceId = task?.input.workspace_id ?? project?.workspaceId;
   const workspace = data.workspaces.find(w => !w.archived && w.id === workspaceId);
-  const [harnessId, setHarnessId] = useState(() => {
-    const enabled = data.harnesses.filter(h => h.enabled);
-    if (kind !== "start") return "";
-    return enabled.find(h => h.id === workspace?.default_harness_id)?.id ?? (enabled.length === 1 ? enabled[0].id : "");
-  });
+  const defaultHarnessId = useAcpSelector(s => s.defaultHarnessId);
+  const [selectedHarness, setHarnessId] = useState<string>();
   const [mode, setMode] = useState(creating ? "plan" : kind === "start" && task && !tree.ready(task) ? "ready" : "now");
   const harnesses = data.harnesses.filter(h => h.enabled && (kind !== "continue" ||
     h.id === task?.current?.harness_id || h.id === task?.input.harness_id || task?.input.allowed_harness_ids.includes(h.id)));
+  const harnessId = selectedHarness ?? (launching && mode !== "claim"
+    ? resolveDefaultHarness(harnesses, workspace?.default_harness_id, defaultHarnessId)?.id ?? "" : "");
   const harness = harnesses.find(h => h.id === harnessId);
   const needsHarness = kind === "continue" || launching && mode !== "plan" && mode !== "claim";
   const missingHarness = !harness && (needsHarness || mode === "claim" && !!harnessId);
@@ -84,7 +80,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     : deleting && (children.length !== descendantIds.size ||
       children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
     || task && tree.byId.get(task.id)?.version !== task.version;
-  const decision = ["archive", "restore", "revise", "complete", "addCriterion", "pause", "resume", "cancel"].includes(kind);
+  const decision = ["archive", "restore", "complete", "pause", "resume", "cancel"].includes(kind);
   const siblings = (tree.children.get(parentId || null) ?? []).filter(node => node.id !== task?.id);
   const [depIds, setDepIds] = useState(kind === "edit" ? task?.depends_on ?? [] : []);
   const waiting = kind === "start" && task ? !tree.ready(task) : depIds.some(id => tree.all.get(id)?.status !== "done");
@@ -109,9 +105,8 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           harness_id: harnessId, await_claim: mode === "claim", when_ready: mode === "ready", scheduled_at: at,
         };
         if (creating) {
-          const criteria = draft.map(row => ({ ...row, description: row.description.trim() })).filter(row => row.description);
           await write("PUT", "/tasks/" + id, {
-            project_id: projectId, parent_id: parentId || null, ...attributes, criteria,
+            project_id: projectId, parent_id: parentId || null, ...attributes,
             ...execution, allowed_harness_ids: form.getAll("allowed"),
           });
           navigate("tasks", id);
@@ -132,9 +127,6 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           command = { kind, parent_id: text("parent_id") || null,
             ...(position === "retain" ? { sort_order: task.sort_order } : position === "last" ? {} : { before_id: position }) };
         }
-        if (kind === "addCriterion" || kind === "revise") command = {
-          kind: kind === "revise" ? kind : "add_criterion", criterion_id: criterion?.id ?? id, description: text("description"),
-        };
         await write("POST", "/tasks/" + task.id + "/actions", {
           version: task.version, action: command,
         });
@@ -180,14 +172,14 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
     </select>
   </label>;
   const reopen = creating || kind === "move" && parentId !== task?.parent_id ? parent
-    : ["edit", "revise", "addCriterion"].includes(kind) ? task : undefined;
+    : kind === "edit" ? task : undefined;
   const title = t(kind);
   return <Dialog open onOpenChange={open => { if (!open && !writing) dismiss(); }}>
     <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto" showCloseButton={!writing}>
       <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       <form className="work-form" onSubmit={submit}>
         {reopen?.status === "done" && <p className="work-note">{t("reopenHint")}</p>}
-        {!creating && task && kind !== "edit" && <p className="work-subject">{criterion?.description ?? task.title}</p>}
+        {!creating && task && kind !== "edit" && <p className="work-subject">{task.title}</p>}
         {(kind === "archive" || kind === "restore") && <p className="work-note">{t(kind === "archive" ? "archiveHint" : "restoreHint")}</p>}
         {deleting && <>
           <p>{t("deleteTaskHint", { count: children.length })}</p>
@@ -200,7 +192,6 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           {creating && parentPicker}
           <label>{t("title")}<Input autoFocus required name="title" defaultValue={creating ? "" : task?.title} /></label>
           <label>{t("taskObjective")}<Textarea name="description" defaultValue={creating ? "" : task?.description} placeholder={t("taskExample")} /></label>
-          {creating && <CriterionFields criteria={draft} update={setDraft} />}
           <details open={kind === "edit"}>
             <summary>{t("options")}</summary>
             <div className="mt-2 grid min-w-0 gap-3">
@@ -250,10 +241,6 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
           <p className="work-note">{t("alternateHint")}</p>
           {harnesses.filter(h => mode === "plan" || h.id !== harnessId).map(h => <label className="work-check" key={h.id}><input type="checkbox" name="allowed" value={h.id} />{h.name}</label>)}
         </details>}
-        {(kind === "revise" || kind === "addCriterion") && <>
-          <label>{t("description")}<Textarea name="description" required defaultValue={criterion?.description} /></label>
-          {kind === "revise" && <p className="work-note">{t("reviseHint")}</p>}
-        </>}
         {kind === "reconcile" && <label>{t("note")}<Textarea required name="note" /></label>}
         {kind === "reconcile" && <label className="work-check"><input type="checkbox" name="stopped" required />{t("stopped")}</label>}
         {kind === "checkpoint" && <>

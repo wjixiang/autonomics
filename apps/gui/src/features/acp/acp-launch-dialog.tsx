@@ -36,6 +36,7 @@ import {
 } from "./acp-store";
 import { leafName } from "@/features/agent";
 import {
+  resolveDefaultHarness,
   resolveEffectivePermissionMode,
   type HarnessConfig,
   type McpAccessMode,
@@ -143,6 +144,13 @@ export function NewAcpSessionDialog(props: {
     setMcpChoice(target.attach_mcp ? "inherit" : "off");
   };
 
+  function initialHarness(id?: string | null) {
+    const workspace = workspaces.find(w => w.id === id && !w.archived);
+    return enabledHarnesses.find(h => h.id === props.initialHarnessId)
+      ?? resolveDefaultHarness(enabledHarnesses, workspace?.default_harness_id, acp.defaultHarnessId)
+      ?? enabledHarnesses[0];
+  }
+
   // Fields reset per open, not per store change: a slow harness load must not
   // wipe a prompt that is already typed.
   useEffect(() => {
@@ -163,9 +171,7 @@ export function NewAcpSessionDialog(props: {
       setPanel(initial ? "cwd" : null);
       setRailQuery("");
       setWorkspaceId(initial);
-      const chosen =
-        enabledHarnesses.find((h) => h.id === props.initialHarnessId) ??
-        enabledHarnesses[0];
+      const chosen = initialHarness(initial);
       if (chosen) applyHarness(chosen);
       else setHarnessId("");
     }
@@ -176,10 +182,7 @@ export function NewAcpSessionDialog(props: {
   useEffect(() => {
     if (!props.open || enabledHarnesses.length === 0) return;
     if (enabledHarnesses.some((h) => h.id === harnessId)) return;
-    applyHarness(
-      enabledHarnesses.find((h) => h.id === props.initialHarnessId) ??
-        enabledHarnesses[0],
-    );
+    applyHarness(initialHarness(workspaceId));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open, enabledHarnesses, props.initialHarnessId, harnessId]);
 
