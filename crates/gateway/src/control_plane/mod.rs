@@ -39,10 +39,32 @@ pub(crate) struct ControlPlane {
     shutdown: CancellationToken,
     // Serialize project binding with workspace archive/delete across the two stores.
     pub(crate) project_binding: tokio::sync::Mutex<()>,
+    pub(crate) draining: tokio::sync::RwLock<bool>,
     work_gate: tokio::sync::Mutex<()>,
     jobs: std::sync::Mutex<std::collections::HashSet<(Uuid, Uuid)>>,
     turn_settled: tokio::sync::Notify,
     schedule_changed: Arc<tokio::sync::Notify>,
+}
+
+impl ControlPlane {
+    pub(crate) async fn set_draining(&self, enabled: bool) {
+        *self.draining.write().await = enabled;
+        self.schedule_changed.notify_one();
+    }
+
+    pub(crate) async fn pending_work(&self) -> Result<usize> {
+        let active = self
+            .store
+            .list(false)
+            .await?
+            .into_iter()
+            .filter(|t| {
+                t.current.status.is_unresolved()
+                    || t.discussions.iter().any(|d| d.status == Status::Running)
+            })
+            .count();
+        Ok(active + self.jobs.lock().unwrap().len())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -60,7 +60,7 @@ fn serve_parses_bare_and_actions() {
 
 #[test]
 fn serve_daemon_flag_is_gone() {
-    // Daemon mode is the only mode now — the flag was removed.
+    // The old --daemon flag remains unsupported.
     let error = parse(&["serve", "--daemon"]).unwrap_err();
     assert!(
         error.to_string().to_lowercase().contains("unexpected"),

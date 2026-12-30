@@ -13,6 +13,7 @@ impl ControlPlane {
             acp,
             shutdown,
             project_binding: Default::default(),
+            draining: Default::default(),
             work_gate: Default::default(),
             jobs: Default::default(),
             turn_settled: Default::default(),

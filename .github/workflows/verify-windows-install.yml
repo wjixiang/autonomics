@@ -40,7 +40,6 @@ jobs:
               throw "Missing installed file $item"
             }
           }
-          Remove-Item Env:SCIFLEET_VERSION
           $binary = Join-Path $env:SCIFLEET_INSTALL_DIR 'scifleet.exe'
           $hash = (Get-FileHash -LiteralPath $binary).Hash
           $stream = [IO.File]::Open($binary, [IO.FileMode]::Append)

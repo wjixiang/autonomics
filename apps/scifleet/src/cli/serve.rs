@@ -8,7 +8,7 @@
 //!   the daemon.
 //!
 //! Logs always live under the state dir (`logs/scifleet-gateway.log`);
-//! there is no foreground mode. While starting up, the daemon mirrors
+//! use --foreground for service managers. While starting up, the daemon mirrors
 //! its INFO-level log to stderr, which the launcher captures and prints
 //! back when startup fails — so a dead daemon explains itself instead
 //! of just reporting an exit code.
@@ -17,6 +17,9 @@ use clap::Subcommand;
 
 #[derive(Debug, clap::Args)]
 pub struct ServeArgs {
+    /// Run in the current process under a service manager.
+    #[arg(long)]
+    pub foreground: bool,
     #[command(subcommand)]
     pub action: Option<ServeAction>,
 }

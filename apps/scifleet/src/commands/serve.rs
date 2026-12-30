@@ -1,7 +1,7 @@
 //! `scifleet serve` implementation — thin CLI shell over
 //! `gateway::run_daemon` / `gateway::manager`.
 //!
-//! The daemon always runs detached: the CLI re-executes itself as a
+//! By default the CLI re-executes itself as a detached
 //! child (own process group, stdin/stdout closed), waits until the
 //! child's gateway is bound, prints its status, and exits — the daemon
 //! outlives the terminal that spawned it. Until the gateway is bound
@@ -9,7 +9,8 @@
 //! mirrored there, so a startup death reports the daemon's own
 //! diagnostics instead of a bare exit code. The daemon's file log lives
 //! under the absolute state dir; the gateway server points stdio at
-//! /dev/null as soon as it is ready.
+//! /dev/null as soon as it is ready. With --foreground the launcher
+//! stays in process and retains stdio for the service manager.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +44,10 @@ const DAEMON_READY_TIMEOUT: Duration = Duration::from_secs(300);
 pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
     // The daemon child (re-exec'd below) runs the real daemon in this
     // process; the launcher spawn-waits and returns.
-    if args.action.is_none() && std::env::var_os(DAEMON_CHILD_ENV).is_none() {
+    if args.foreground && args.action.is_some() {
+        color_eyre::eyre::bail!("--foreground cannot be combined with a service action");
+    }
+    if !args.foreground && args.action.is_none() && std::env::var_os(DAEMON_CHILD_ENV).is_none() {
         return spawn_detached_and_wait();
     }
     if matches!(args.action, Some(ServeAction::Restart)) {
@@ -83,7 +87,7 @@ pub fn run_serve(args: ServeArgs) -> color_eyre::Result<()> {
                 // run the daemon until shutdown.
                 let mut config = gateway::RuntimeConfig::default();
                 stabilize_daemon_cwd(&mut config)?;
-                run_daemon_child(config).await
+                run_daemon_child(config, args.foreground).await
             }
             Some(ServeAction::Restart) => unreachable!("handled before daemon runtime"),
         }
@@ -364,7 +368,10 @@ fn format_startup_tail(text: &str) -> String {
     out
 }
 
-async fn run_daemon_child(config: gateway::RuntimeConfig) -> color_eyre::Result<()> {
+async fn run_daemon_child(
+    config: gateway::RuntimeConfig,
+    foreground: bool,
+) -> color_eyre::Result<()> {
     init_gateway_logging(&config.state_dir)?;
 
     // Startup diagnostic gate — the same offline checks as the bare
@@ -382,16 +389,21 @@ async fn run_daemon_child(config: gateway::RuntimeConfig) -> color_eyre::Result<
         std::process::exit(1);
     }
 
-    // No Ctrl+C handler: the daemon child runs in its own process group
-    // with no controlling terminal — only `scifleet serve stop`
-    // (SIGTERM → the shutdown token) stops it.
     let shutdown = CancellationToken::new();
+    if foreground {
+        let signal = shutdown.clone();
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                signal.cancel();
+            }
+        });
+    }
 
     let opts = DaemonOptions {
         addr: config.gateway.bind_addr.clone(),
         config,
         env_token: gateway::daemon::env_token(),
-        detach_stdio_on_ready: true,
+        detach_stdio_on_ready: !foreground,
     };
 
     // Startup failures are mirrored to stderr — which the launcher

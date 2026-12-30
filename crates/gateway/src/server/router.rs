@@ -25,6 +25,14 @@ pub fn api_router(state: GatewayState) -> Router {
     router
         .merge(acp::routes())
         .merge(crate::control_plane::routes())
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            lifecycle::admit_work,
+        ))
+        .route(
+            "/gateway/drain",
+            get(lifecycle::drain_status).put(lifecycle::drain),
+        )
         .merge(datalake::routes())
         .merge(resources::routes())
         // ── daemon lifecycle ──
@@ -138,6 +146,7 @@ pub fn router_with_bib(
             auth.clone(),
             bearer_or_session,
         ));
+    let readiness = state.clone();
     let api = api_router(state).layer(axum::middleware::from_fn_with_state(
         auth.clone(),
         bearer_or_session,
@@ -194,7 +203,12 @@ pub fn router_with_bib(
         .nest("/api/v1/bib", bib)
         .nest("/api/v1/wiki", wiki_router)
         .nest("/api/v1", api)
-        .merge(gui::router())
+        .merge(
+            gui::router().route_layer(axum::middleware::from_fn_with_state(
+                readiness,
+                lifecycle::check_ready,
+            )),
+        )
         .route("/api/health", get(health))
         .route("/api/v1", get(lifecycle::api_index))
 }

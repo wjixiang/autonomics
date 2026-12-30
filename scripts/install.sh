@@ -11,13 +11,16 @@ die() {
 
 mode=
 update=false
+rollback=false
+stage=false
 for option in "$@"; do
   case "$option" in
     --help|-h)
-      printf 'Usage: install.sh [--server | --desktop] [--update]\n'
+      printf 'Usage: install.sh [--server | --desktop] [--update | --stage | --rollback]\n'
       printf 'Server mode installs the command-line gateway and is the default.\n'
       printf 'Desktop mode installs the app with a bundled gateway.\n'
       printf 'Set SCIFLEET_VERSION to choose a release tag. Use --update for an existing installation.\n'
+      printf 'On Unix servers --stage prepares a managed activation and --rollback restores a compatible previous release.\n'
       exit 0
       ;;
     --server|--desktop)
@@ -25,6 +28,8 @@ for option in "$@"; do
       mode=${option#--}
       ;;
     --update) update=true ;;
+    --rollback) rollback=true ;;
+    --stage) stage=true; update=true ;;
     *) die "unknown argument: $option" ;;
   esac
 done
@@ -61,6 +66,7 @@ case "$target" in
 esac
 
 if [[ "$mode" == desktop ]]; then
+  if $stage; then die "staging requires server mode"; fi
   asset="scifleet-desktop-$target.tar.gz"
   if [[ "$os" == apple-darwin ]]; then
     install_dir=${SCIFLEET_INSTALL_DIR:-"$HOME/Applications"}
@@ -95,7 +101,7 @@ fi
 download=(curl --proto '=https' --proto-redir '=https' --fail --location
   --retry 3 --retry-delay 2 --silent --show-error)
 release_repo=$repo
-if [[ "$version" == latest ]]; then
+if [[ "$version" == latest ]] && ! $rollback && [[ -z "${SCIFLEET_PACKAGE_DIR:-}" ]]; then
   release_url=$("${download[@]}" --output /dev/null --write-out '%{url_effective}' \
     "https://github.com/$repo/releases/latest") || die "could not resolve the latest release"
   release_pattern="^https://github[.]com/($repo_pattern)/releases/tag/([A-Za-z0-9._-]+)$"
@@ -109,7 +115,7 @@ release_base="https://github.com/$release_repo/releases/download/$version"
 temporary_dir=$(mktemp -d "${TMPDIR:-/tmp}/scifleet-install.XXXXXX")
 staging_dir=
 entry_staging_dir=
-desktop_lock=
+install_lock=
 cleanup() {
   rm -rf "$temporary_dir"
   if [[ -n "$staging_dir" ]]; then
@@ -118,14 +124,56 @@ cleanup() {
   if [[ -n "$entry_staging_dir" ]]; then
     rm -rf "$entry_staging_dir"
   fi
-  if [[ -n "$desktop_lock" ]]; then
-    rmdir "$desktop_lock"
+  if [[ -n "$install_lock" ]]; then
+    rmdir "$install_lock"
   fi
 }
 trap cleanup EXIT
 
-"${download[@]}" "$release_base/SHA256SUMS" -o "$temporary_dir/SHA256SUMS"
-"${download[@]}" "$release_base/$asset" -o "$temporary_dir/$asset"
+replace_link() {
+  ln -s "$1" "$staging_dir/link"
+  if [[ "$os" == apple-darwin ]]; then
+    mv -fh "$staging_dir/link" "$2"
+  else
+    mv -fT "$staging_dir/link" "$2"
+  fi
+}
+
+if [[ "$mode" == server ]]; then
+  mkdir -p "$install_dir"
+  install_dir=$(cd "$install_dir" && pwd -P)
+  mkdir "$install_dir/.scifleet-server-lock" 2>/dev/null || die "server installation locked"
+  install_lock="$install_dir/.scifleet-server-lock"
+  staging_dir=$(mktemp -d "$install_dir/.scifleet-install.XXXXXX")
+  [[ ! -d "$install_dir/scifleet" ]] || die "installation path is a directory"
+  releases="$install_dir/.scifleet-releases"
+  mkdir -p "$releases"
+  current="$install_dir/.scifleet-current"
+  previous="$install_dir/.scifleet-previous"
+  if $rollback; then
+    ! $update || die "choose update or rollback"
+    [[ -L "$current" && -L "$previous" && -x "$previous/scifleet" ]] || die "no previous server"
+    if ! grep -Eq '^[0-9]+$' "$current/storage-epoch" || ! cmp -s "$current/storage-epoch" "$previous/storage-epoch"; then
+      die "unknown or incompatible storage epochs"
+    fi
+    "$previous/scifleet" --help >/dev/null
+    old=$(readlink "$current")
+    replace_link "$(readlink "$previous")" "$current"
+    replace_link "$old" "$previous"
+    echo "Restored previous server files. Restart after draining work."
+    exit 0
+  fi
+elif $rollback; then
+  die "rollback applies to server installations"
+fi
+
+if [[ -n "${SCIFLEET_PACKAGE_DIR:-}" ]]; then
+  [[ "$version" != latest ]] || die "local packages require SCIFLEET_VERSION"
+  cp "$SCIFLEET_PACKAGE_DIR/SHA256SUMS" "$SCIFLEET_PACKAGE_DIR/$asset" "$temporary_dir/"
+else
+  "${download[@]}" "$release_base/SHA256SUMS" -o "$temporary_dir/SHA256SUMS"
+  "${download[@]}" "$release_base/$asset" -o "$temporary_dir/$asset"
+fi
 
 expected_checksum=$(awk -v file="$asset" '{gsub(/^\*/, "", $2)} $2 == file {print $1}' "$temporary_dir/SHA256SUMS")
 actual_checksum=$("${checksum_command[@]}" "$temporary_dir/$asset" | awk '{print $1}')
@@ -138,7 +186,7 @@ install_desktop() {
   install_dir=$(cd "$install_dir" && pwd -P)
   local lock_path="$install_dir/.scifleet-desktop-lock"
   mkdir "$lock_path" 2>/dev/null || die "another desktop installation is using $install_dir"
-  desktop_lock=$lock_path
+  install_lock=$lock_path
   local launcher="$install_dir/$launcher_name"
   if [[ -e "$launcher" && ! -L "$launcher" ]]; then
     die "desktop launcher already exists at $launcher"
@@ -201,42 +249,44 @@ if [[ "$mode" == desktop ]]; then
   exit 0
 fi
 
-tar -xzf "$temporary_dir/$asset" -C "$temporary_dir"
-[[ -f "$temporary_dir/scifleet" ]] || die "archive does not contain scifleet"
-
-mkdir -p "$install_dir"
-[[ ! -d "$install_dir/scifleet" ]] || die "installation path is a directory: $install_dir/scifleet"
-staging_dir=$(mktemp -d "$install_dir/.scifleet-install.XXXXXX")
-install -m 0755 "$temporary_dir/scifleet" "$staging_dir/scifleet"
-# Older release archives include a separate PDF extraction runtime.
-if [[ -d "$temporary_dir/zotero-extractor" ]]; then
-  mv "$temporary_dir/zotero-extractor" "$staging_dir/zotero-extractor"
+candidate="$staging_dir/release"
+mkdir "$candidate"
+tar -xzf "$temporary_dir/$asset" -C "$candidate"
+[[ -f "$candidate/scifleet" ]] || die "archive does not contain scifleet"
+chmod 755 "$candidate/scifleet"
+"$candidate/scifleet" --help >/dev/null || die "cannot execute server"
+if [[ -f "$candidate/scifleet-embed-worker" ]]; then
+  [[ -d "$candidate/embedding-licenses" ]] || die "missing embedding licenses"
 fi
-
-if ! "$staging_dir/scifleet" --help >/dev/null; then
-  die "the $version binary cannot run on this system"
+if [[ -e "$candidate/storage-epoch" ]]; then
+  [[ -x "$candidate/scifleet-embed-worker" && -x "$candidate/scifleet-embed-worker-gpu" ]] ||
+    die "incomplete worker set"
 fi
-
-# Repair an incomplete installation even when the CLI itself is unchanged.
-if [[ -f "$temporary_dir/scifleet-embed-worker" ]]; then
-  [[ -d "$temporary_dir/embedding-licenses" ]] || die "missing embedding licenses"
-  install -m 0755 "$temporary_dir/scifleet-embed-worker" "$staging_dir/scifleet-embed-worker"
-  mkdir -p "$install_dir/embedding-licenses"
-  cp -R "$temporary_dir/embedding-licenses/." "$install_dir/embedding-licenses/"
-  mv -f "$staging_dir/scifleet-embed-worker" "$install_dir/scifleet-embed-worker"
-  if [[ -f "$temporary_dir/scifleet-embed-worker-gpu" ]]; then
-    install -m 0755 "$temporary_dir/scifleet-embed-worker-gpu" "$staging_dir/scifleet-embed-worker-gpu"
-    mv -f "$staging_dir/scifleet-embed-worker-gpu" "$install_dir/scifleet-embed-worker-gpu"
-  fi
+# Keep installed releases immutable, including when repairing a corrupted copy.
+release_dir="$releases/$version-$actual_checksum"
+if [[ -d "$release_dir" ]] && ! diff -qr "$candidate" "$release_dir" >/dev/null; then
+  release_dir=$(mktemp -d "$releases/$version-repair.XXXXXX")
+  rmdir "$release_dir"
 fi
-if [[ -d "$staging_dir/zotero-extractor" ]]; then
-  mkdir -p "$install_dir/zotero-extractor"
-  cp -R "$staging_dir/zotero-extractor/." "$install_dir/zotero-extractor/"
-elif [[ -x "$install_dir/scifleet" ]] && cmp -s "$staging_dir/scifleet" "$install_dir/scifleet"; then
-  printf 'Already installed scifleet %s at %s\n' "$version" "$install_dir/scifleet"
+if [[ ! -d "$release_dir" ]]; then mv "$candidate" "$release_dir"; fi
+if $stage; then
+  [[ -L "$current" && -x "$current/scifleet" ]] || die "staging requires a versioned installation"
+  replace_link "$release_dir" "$install_dir/.scifleet-candidate"
+  echo "Staged $version. The running server and current link are unchanged."
   exit 0
 fi
-mv -f "$staging_dir/scifleet" "$install_dir/scifleet"
+if [[ -L "$current" && "$(readlink "$current")" != "$release_dir" ]]; then
+  replace_link "$(readlink "$current")" "$previous"
+fi
+# Existing flat installations may have a real license directory. Leave it
+# intact. The executable resolves its workers and licenses in its own release.
+if [[ ! -L "$current" ]]; then replace_link "$release_dir" "$current"; fi
+for name in scifleet-embed-worker scifleet-embed-worker-gpu embedding-licenses zotero-extractor scifleet; do
+  if [[ -e "$release_dir/$name" && ( ! -d "$install_dir/$name" || -L "$install_dir/$name" ) ]]; then
+    replace_link ".scifleet-current/$name" "$install_dir/$name"
+  fi
+done
+replace_link "$release_dir" "$current"
 
 printf 'Installed scifleet %s to %s\n' "$version" "$install_dir/scifleet"
 if [[ ":$PATH:" != *":$install_dir:"* ]]; then

@@ -1,0 +1,16 @@
+[Unit]
+Description=SciFleet user gateway
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/scifleet/service.env
+ExecStart=%h/.local/bin/scifleet serve --foreground
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+KillMode=mixed
+UMask=0077
+
+[Install]
+WantedBy=default.target

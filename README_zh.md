@@ -343,6 +343,8 @@ SciFleet 通过 Agent Client Protocol（ACP）接入智能体，内置 [37 个�
 
 ### 服务器安装
 
+[服务器部署和回滚](docs/deployment_zh.md)介绍独立更新工作台、systemd 托管和受控升级。
+
 在 Linux 或 macOS 上运行：
 
 ```bash

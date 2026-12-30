@@ -26,6 +26,35 @@ mod fonts {
 /// `POST /api/session`, so the daemon's bearer token never appears in
 /// the HTML, in a JS global, or in the browser's devtools.
 pub fn router() -> Router {
+    external::router(embedded())
+}
+
+mod external;
+
+fn hashed(path: &str) -> bool {
+    let Some(name) = path.strip_prefix("/assets/") else {
+        return false;
+    };
+    let Some((base, _)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let bytes = base.as_bytes();
+    bytes.len() > 9
+        && bytes[bytes.len() - 9] == b'-'
+        && bytes[bytes.len() - 8..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn cache_policy(path: &str) -> &'static str {
+    if hashed(path) {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
+fn embedded() -> Router {
     Router::new()
         .route("/", get(gui_index))
         .route("/assets/{*path}", get(gui_asset))
@@ -34,8 +63,8 @@ pub fn router() -> Router {
         .route("/excalidraw/fonts/{*path}", get(excalidraw_font))
 }
 
-async fn gui_index() -> Html<&'static str> {
-    Html(GUI_INDEX)
+async fn gui_index() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-cache")], Html(GUI_INDEX))
 }
 
 async fn gui_asset(Path(path): Path<String>) -> axum::response::Response {
@@ -47,7 +76,10 @@ async fn gui_asset(Path(path): Path<String>) -> axum::response::Response {
     (
         [
             (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "no-cache"),
+            (
+                header::CACHE_CONTROL,
+                cache_policy(&format!("/assets/{path}")),
+            ),
         ],
         bytes,
     )

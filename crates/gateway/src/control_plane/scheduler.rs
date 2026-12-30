@@ -118,6 +118,10 @@ impl ControlPlane {
     }
 
     async fn tick(self: &Arc<Self>) -> Result<Duration> {
+        let draining = self.draining.read().await;
+        if *draining {
+            return Ok(Duration::from_secs(30));
+        }
         self.launch_jobs().await?;
         let at = now();
         for (id, run) in self.store.due(at, false).await? {

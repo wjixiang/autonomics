@@ -34,3 +34,68 @@ pub(crate) async fn api_index() -> Json<serde_json::Value> {
         "openapi_url": "/api/v1/api-docs/openapi.json",
     }))
 }
+
+use axum::{
+    extract::Request,
+    http::StatusCode,
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+
+pub(super) async fn check_ready(
+    State(state): State<GatewayState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.uri().path() == "/api/ready"
+        && (state.shutdown.is_cancelled()
+            || state.addr.load().is_none()
+            || *state.tasks.draining.read().await)
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    next.run(req).await
+}
+
+pub(super) async fn admit_work(
+    State(state): State<GatewayState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    if req.method().is_safe()
+        || path.ends_with("/stop")
+        || path.ends_with("/cancel")
+        || path.contains("/permissions/")
+    {
+        return next.run(req).await;
+    }
+    let draining = state.tasks.draining.read().await;
+    if *draining {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    next.run(req).await
+}
+
+pub(super) async fn drain(
+    State(state): State<GatewayState>,
+    Json(enabled): Json<bool>,
+) -> Response {
+    state.tasks.set_draining(enabled).await;
+    drain_status(State(state)).await
+}
+
+pub(super) async fn drain_status(State(state): State<GatewayState>) -> Response {
+    let draining = *state.tasks.draining.read().await;
+    let Ok(work) = state.tasks.pending_work().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let sessions = state.acp.active_session_ids().await.len();
+    Json(json!({
+        "draining": draining,
+        "pending_work": work,
+        "live_sessions": sessions,
+        "idle": draining && work == 0 && sessions == 0
+    }))
+    .into_response()
+}

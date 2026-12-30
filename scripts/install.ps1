@@ -53,6 +53,10 @@ $staging = Join-Path $installDir ".scifleet-install-$([Guid]::NewGuid())"
 [void][IO.Directory]::CreateDirectory($staging)
 try {
     foreach ($file in @('SHA256SUMS', $asset)) {
+        if ($env:SCIFLEET_PACKAGE_DIR) {
+            Copy-Item -LiteralPath (Join-Path $env:SCIFLEET_PACKAGE_DIR $file) -Destination $staging
+            continue
+        }
         Write-Verbose "Downloading '$file' for $version."
         & curl.exe @curlOptions "$releaseBase/$file" --output (Join-Path $staging $file)
         if ($LASTEXITCODE -ne 0) { throw "Could not download '$file' for $version." }

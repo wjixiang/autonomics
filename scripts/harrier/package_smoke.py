@@ -43,7 +43,7 @@ def unpack(archive, root):
                 (compressed or item.isfile())
                 and ".." not in Path(name).parts
                 and root in path.resolve().parents
-                and (name in (cli, worker, gpu) or name.startswith("embedding-licenses/"))
+                and (name in (cli, worker, gpu, "storage-epoch") or name.startswith("embedding-licenses/"))
                 and not name.endswith((".gguf", "tokenizer.json")),
                 "archive_layout",
             )

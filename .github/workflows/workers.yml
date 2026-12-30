@@ -1,0 +1,62 @@
+name: Native embedding workers
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - crates/embedding-runtime/native/**
+      - scripts/harrier/MODEL-LICENSE.txt
+      - .github/workflows/workers.yml
+
+permissions:
+  contents: read
+
+jobs:
+  workers:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        kind: [cpu, gpu]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: target/embed-dist
+          key: native-v1-${{ steps.image.outputs.version }}-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.kind }}-${{ hashFiles('crates/embedding-runtime/native/**', 'scripts/harrier/MODEL-LICENSE.txt', '.github/workflows/workers.yml') }}
+      - name: Build pinned CPU embedding sidecar
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.kind == 'cpu'
+        run: |
+          cmake -S crates/embedding-runtime/native -B target/embed-worker -DCMAKE_BUILD_TYPE=Release
+          cmake --build target/embed-worker --config Release --target scifleet-embed-worker --parallel 3
+          cmake --install target/embed-worker --config Release --prefix target/embed-dist --component worker
+      - name: Install Vulkan development headers (Linux)
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.kind == 'gpu' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev
+      - name: Install Vulkan SDK (Windows)
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.kind == 'gpu' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install vulkan-sdk -y --no-progress
+          "VULKAN_SDK=$([Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine'))" >> $env:GITHUB_ENV
+      - name: Build GPU companion (Vulkan or Metal)
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.kind == 'gpu'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: '3'
+        run: |
+          cmake -S crates/embedding-runtime/native -B target/embed-gpu -DCMAKE_BUILD_TYPE=Release -DSCIFLEET_EMBED_GPU=ON
+          cmake --build target/embed-gpu --config Release --target scifleet-embed-worker-gpu --parallel 3
+          cmake --install target/embed-gpu --config Release --prefix target/embed-dist --component worker
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: worker-${{ matrix.os }}-${{ matrix.kind }}
+          path: target/embed-dist/
+          if-no-files-found: error

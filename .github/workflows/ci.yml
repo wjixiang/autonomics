@@ -16,10 +16,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # The repo's .cargo/config.toml pins a host-local target dir (/mnt/disk2/target)
-  # that does not exist on CI runners. A plain relative path overrides it (env
-  # takes precedence over config) and needs no `runner` context, which isn't
-  # available in `env:` blocks.
   CARGO_TARGET_DIR: target
 
 jobs:
@@ -70,52 +66,29 @@ jobs:
       - run: cargo test --locked -p embedding-runtime
       - run: cargo test --locked -p wiki -p bib-base --test managed_semantic
 
-  # test:
-  #   name: test
-  #   runs-on: ubuntu-latest
-  #   env:
-  #     # Full debug info makes the largest workspace test binaries multiple GB.
-  #     # Line tables keep useful CI backtraces while avoiding the runner's
-  #     # linker-time disk and memory ceiling.
-  #     CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  #     CARGO_PROFILE_TEST_DEBUG: line-tables-only
-  #     # Limit the number of test binaries linked concurrently.
-  #     CARGO_BUILD_JOBS: "2"
-  #     # Rust 1.96 uses rust-lld by default on Linux. It has crashed in LLVM's
-  #     # parallel linker path on GitHub-hosted runners while linking the large
-  #     # TUI test binary. Use the system GNU linker instead. RUSTFLAGS replaces
-  #     # build.rustflags from .cargo/config.toml, so keep target-cpu explicit.
-  #     RUSTFLAGS: "-C target-cpu=generic -C linker-features=-lld"
-  #   steps:
-  #     - uses: actions/checkout@v7.0.1
-  #     - uses: dtolnay/rust-toolchain@1.96
-  #     - uses: Swatinem/rust-cache@v2.9.3
-  #     - uses: actions/setup-node@v7.2.0
-  #       with:
-  #         node-version: '24'
-  #         cache: npm
-  #         cache-dependency-path: apps/gui/package-lock.json
-  #     - name: Build GUI bundle and sync into gateway
-  #       run: |
-  #         npm ci --prefix apps/gui
-  #         npm --prefix apps/gui run build:gateway
-  #     - name: Check runner resources before tests
-  #       run: |
-  #         set -euo pipefail
-  #         df -h / /home/runner/work
-  #         free -h
-  #         du -sh target "${CARGO_HOME:-$HOME/.cargo}/registry" 2>/dev/null || true
-  #     # Runs all non-#[ignore] tests. Live-network tests are #[ignore]d and/or
-  #     # env-gated, so this stays green without external credentials.
-  #     - name: Run workspace tests
-  #       run: cargo test -p scifleet --locked
-  #     - name: Check runner resources after tests
-  #       if: ${{ !cancelled() }}
-  #       run: |
-  #         set -euo pipefail
-  #         df -h / /home/runner/work
-  #         free -h
-  #         du -sh target "${CARGO_HOME:-$HOME/.cargo}/registry" 2>/dev/null || true
+  deployment:
+    name: Gateway deployment regression
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      RUSTFLAGS: '-C target-cpu=generic -C linker-features=-lld'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@1.96
+      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+      - run: npm ci --prefix apps/gui
+      - run: npm --prefix apps/gui run build:gateway
+      - run: cargo build --locked -p scifleet
+      - run: SCIFLEET_TEST_BINARY="$PWD/target/debug/scifleet" python3 scripts/test_deploy.py
+      - run: cargo test --locked -p gateway --lib server::gui
+      - run: cargo test --locked -p scifleet --bin scifleet serve_
 
   reader:
     name: Zotero structured extraction and PDF reader
