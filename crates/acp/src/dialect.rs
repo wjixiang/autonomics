@@ -493,7 +493,7 @@ fn is_command_name_run(rest: &str) -> bool {
     run > 0
 }
 
-/// Neutralize the slash commands in context Autonomics adds to a prompt, for
+/// Neutralize the slash commands in context SciFleet adds to a prompt, for
 /// a harness that runs a `/name` from message text (agy).
 ///
 /// A zero-width space after the slash names no command and agy drops it

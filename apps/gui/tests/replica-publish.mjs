@@ -4,9 +4,9 @@ import { chromium } from "playwright";
 
 export async function publish(base, dir, request) {
   const target = new URL(base);
-  process.env.AUTONOMICS_STATE_DIR = dir;
-  process.env.AUTONOMICS_HTTP_API_ADDR = target.host;
-  process.env.AUTONOMICS_HTTP_API_TOKEN = "synthetic";
+  process.env.SCIFLEET_STATE_DIR = dir;
+  process.env.SCIFLEET_HTTP_API_ADDR = target.host;
+  process.env.SCIFLEET_HTTP_API_TOKEN = "synthetic";
   const server = await createServer({
     server: { host: "127.0.0.1", port: 14599, strictPort: true },
     logLevel: "error",

@@ -20,7 +20,7 @@ type Props = {
   onDropArticle?: (id:string, collection:string)=>void;
   onAction: (action: CollectionAction) => Promise<void>;
 };
-const storageKey = "autonomics.collections.expanded.v1";
+const storageKey = "scifleet.collections.expanded.v1";
 function readExpanded(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(storageKey) ?? "[]")); } catch { return new Set(); }
 }
@@ -118,13 +118,13 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
   }
   async function drop(event: React.DragEvent, parentId: string | null) {
     event.preventDefault(); event.stopPropagation();
-    const id = event.dataTransfer.getData("application/x-autonomics-collection");
+    const id = event.dataTransfer.getData("application/x-scifleet-collection");
     if (id && !collectionDescendants(collections, id).has(parentId ?? "")) {
       try { await action({ method: "PATCH", path: `/bib/collections/${encodeURIComponent(id)}`, body: { parent_id: parentId } });
         if (parentId) setExpanded(prev => new Set([...prev, parentId]));
       } catch { /* error is visible */ }
     }
-    const articleId = event.dataTransfer.getData("application/x-autonomics-article");
+    const articleId = event.dataTransfer.getData("application/x-scifleet-article");
     if (articleId && parentId && onDropArticle) return onDropArticle(articleId,parentId);
     if (articleId && parentId) try { await action({ method: "POST", path: `/bib/collections/${encodeURIComponent(parentId)}/articles`, body: { article_id: articleId } }); } catch { /* error is visible */ }
   }
@@ -183,7 +183,7 @@ export function CollectionTree({ collections, selected, total, onSelect, onActio
               if (["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End", "F2", "Delete"].includes(e.key)) e.preventDefault();
               if (target) focus(target);
             }}
-            draggable={!c.deleted} onDragStart={e => { e.dataTransfer.setData("application/x-autonomics-collection", c.id); e.dataTransfer.effectAllowed = "move"; }}
+            draggable={!c.deleted} onDragStart={e => { e.dataTransfer.setData("application/x-scifleet-collection", c.id); e.dataTransfer.effectAllowed = "move"; }}
             onDragOver={e => { if (!c.deleted) e.preventDefault(); }} onDrop={e => { if (!c.deleted) void drop(e, c.id); }}>
             <button type="button" tabIndex={-1} aria-label={t("collectionTree.toggleAria", { action: expanded.has(c.id) ? t("collectionTree.collapse") : t("collectionTree.expand"), name: c.name })} className="flex size-5 shrink-0 items-center justify-center" onClick={e => { e.stopPropagation(); if (hasChildren) toggle(c.id); }}>{hasChildren ? expanded.has(c.id) ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" /> : null}</button>
             {c.deleted ? <Trash2 className="size-3.5 shrink-0" /> : <Folder className="size-3.5 shrink-0" />}<span className="truncate" title={collectionPath(collections, c.id)}>{c.name}</span><span className="ml-auto text-muted-foreground">{c.direct_article_count ?? c.article_ids?.length ?? 0}</span>

@@ -84,7 +84,7 @@ impl RunnerManager {
             Err(error) => return Err(state_error(error)),
         };
         let http = reqwest::Client::builder()
-            .user_agent(concat!("autonomics-acp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("scifleet-acp/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
             .build()

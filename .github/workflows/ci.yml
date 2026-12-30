@@ -108,7 +108,7 @@ jobs:
   #     # Runs all non-#[ignore] tests. Live-network tests are #[ignore]d and/or
   #     # env-gated, so this stays green without external credentials.
   #     - name: Run workspace tests
-  #       run: cargo test -p autonomics --locked
+  #       run: cargo test -p scifleet --locked
   #     - name: Check runner resources after tests
   #       if: ${{ !cancelled() }}
   #       run: |

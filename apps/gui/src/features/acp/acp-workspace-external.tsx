@@ -15,7 +15,7 @@ export const acpExternalApps = [
 type OpenTarget = { workspaceId: string; path?: string };
 
 export function hasAcpDesktopFileActions() {
-  return Boolean(window.autonomicsDesktop?.openAcpWorkspaceFile);
+  return Boolean(window.scifleetDesktop?.openAcpWorkspaceFile);
 }
 
 function useExternalActions({ workspaceId, path }: OpenTarget) {

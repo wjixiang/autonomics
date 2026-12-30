@@ -11,7 +11,7 @@
 //!   binary is not installed globally.
 //! - Per-harness ACP permission-mode wire mapping (`PermissionWireMap`) so
 //!   server-enforced modes (Copilot `allow_all`, Droid autonomy, Goose, Kimi,
-//!   Qwen, Devin, CodeBuddy, Hermes, Antigravity) stay aligned with Autonomics's
+//!   Qwen, Devin, CodeBuddy, Hermes, Antigravity) stay aligned with SciFleet's
 //!   permission policy.
 
 use std::collections::BTreeMap;
@@ -891,13 +891,13 @@ pub fn preset_to_harness_input(preset: &HarnessPreset, use_fallback: bool) -> Ha
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct McpPresetPolicy {
     /// Its ACP server ignores a session's MCP servers: its sessions start
-    /// without Autonomics's, and are told why.
+    /// without SciFleet's, and are told why.
     pub bot_tools_off: Option<&'static str>,
     /// It rejects a stdio server whose `command` is not an absolute path, so
-    /// the path Autonomics finds is sent and one nothing finds is left out.
+    /// the path SciFleet finds is sent and one nothing finds is left out.
     pub absolute_mcp_commands: bool,
     /// Its terminal CLI reads only its own MCP file; once the user allows it,
-    /// Autonomics keeps its servers there and sends them to ACP sessions
+    /// SciFleet keeps its servers there and sends them to ACP sessions
     /// directly instead (the synced file bridges stay silent).
     pub direct_bridged_mcp: bool,
 }
@@ -905,17 +905,17 @@ pub struct McpPresetPolicy {
 pub fn mcp_policy(preset: &str) -> McpPresetPolicy {
     let (bot_tools_off, absolute_mcp_commands, direct_bridged_mcp) = match preset {
         "cline" => (
-            Some("Cline doesn't load the tools Autonomics passes to its chats"),
+            Some("Cline doesn't load the tools SciFleet passes to its chats"),
             false,
             false,
         ),
         "devin" => (
-            Some("Devin doesn't load the tools Autonomics passes to its chats"),
+            Some("Devin doesn't load the tools SciFleet passes to its chats"),
             false,
             false,
         ),
         "aug" => (
-            Some("Auggie doesn't load the tools Autonomics passes to its chats"),
+            Some("Auggie doesn't load the tools SciFleet passes to its chats"),
             false,
             false,
         ),

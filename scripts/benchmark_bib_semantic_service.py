@@ -50,7 +50,7 @@ def main():
             assert self.path == "/api/tags"
             with lock:
                 counters["tag_requests"] += 1
-            self.reply({"models": [{"name": "autonomics-embedding:" + "a" * 64, "digest": "a" * 64}]})
+            self.reply({"models": [{"name": "scifleet-embedding:" + "a" * 64, "digest": "a" * 64}]})
 
         def do_POST(self):
             assert self.path == "/api/embed"

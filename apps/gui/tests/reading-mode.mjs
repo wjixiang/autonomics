@@ -136,7 +136,7 @@ try {
   await page.mouse.move(10, 10);
   await page.waitForTimeout(300);
   assert.ok(await inspector.isVisible(), 'Clicked Hover Card stays pinned after leaving it');
-  await page.screenshot({ path: '/tmp/autonomics-annotation-popup.png' });
+  await page.screenshot({ path: '/tmp/scifleet-annotation-popup.png' });
   await inspector.getByRole('textbox', { name: 'Annotation comment' }).fill('A comment separate from the source quote');
   await page.waitForFunction(() => document.querySelector('.reader-annotation-save-status').textContent === 'Saved');
   assert.equal(annotations[0].comment, 'A comment separate from the source quote');
@@ -198,7 +198,7 @@ try {
       covers: rects.every(rect => box.left <= rect.left && box.right >= rect.right && box.top <= rect.top && box.bottom >= rect.bottom) };
   });
   assert.ok(multiline.lines > 1 && multiline.covers, 'Selected border must enclose all highlighted lines');
-  await page.screenshot({ path: '/tmp/autonomics-multiline-annotation.png' });
+  await page.screenshot({ path: '/tmp/scifleet-multiline-annotation.png' });
   // Destructive actions are explicit options, never a plain highlight click.
   await inspector.getByRole('button', { name: 'Annotation options' }).click();
   await inspector.getByRole('button', { name: 'Delete annotation', exact: true }).click();
@@ -214,7 +214,7 @@ try {
   await page.locator('[data-appearance-theme=light]').click();
   await page.locator('[data-appearance=close]').click();
   await page.waitForSelector('.reader-reflow-highlight');
-  await page.screenshot({ path: '/tmp/autonomics-reading-mode.png' });
+  await page.screenshot({ path: '/tmp/scifleet-reading-mode.png' });
   await page.locator('[data-action=reading-mode]').click();
   await page.waitForFunction(() => !document.querySelector('.reader-page-area').hidden && !document.querySelector('[data-action=reading-mode]').disabled);
   // Returning to PDF mode changes the viewport and schedules a debounced refit.
@@ -240,7 +240,7 @@ try {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await page.waitForFunction(() => {
-    const saved = JSON.parse(localStorage.getItem('autonomics.pdf.readingLocation.reading-test') ?? 'null');
+    const saved = JSON.parse(localStorage.getItem('scifleet.pdf.readingLocation.reading-test') ?? 'null');
     return document.querySelector('[data-input=page]').value === '2' && saved?.page === 2 && saved.anchor;
   });
   await page.evaluate(() => window.reader.close());
@@ -250,7 +250,7 @@ try {
   assert.equal(await page.locator('.reader-reflow-article').evaluate(element => getComputedStyle(element).fontSize), '18px');
   await page.setViewportSize({ width: 1400, height: 1000 });
   // A failed conversion leaves the original PDF usable, and a later retry works.
-  await page.evaluate(() => { window.reader.close(); localStorage.removeItem('autonomics.pdf.readingLocation.reading-test'); });
+  await page.evaluate(() => { window.reader.close(); localStorage.removeItem('scifleet.pdf.readingLocation.reading-test'); });
   fail = true;
   await open();
   const failedConversion = page.waitForResponse(response => response.url().endsWith('/fulltext/structured') && response.status() === 503);
@@ -346,7 +346,7 @@ try {
   assert.ok(afterPan.left > beforePan.left || afterPan.top > beforePan.top, 'Dragging pans the enlarged image');
   await preview.getByRole('button', { name: 'Fit to window' }).click();
   assert.ok(await imageViewport.evaluate(element => element.scrollWidth <= element.clientWidth + 1 && element.scrollHeight <= element.clientHeight + 1));
-  await page.screenshot({ path: '/tmp/autonomics-reading-image-preview.png' });
+  await page.screenshot({ path: '/tmp/scifleet-reading-image-preview.png' });
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.reader-image-preview').count(), 0);
   assert.equal(await page.locator('.reader-reflow').evaluate(element => element.scrollTop), readingScroll);

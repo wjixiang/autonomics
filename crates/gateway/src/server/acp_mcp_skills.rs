@@ -296,7 +296,7 @@ async fn import_mcp_paste(
     tag = "acp",
     request_body = acp::McpInstallRequest,
     responses(
-        (status = 201, description = "Started interactive ACP session to install MCP server(s) into Autonomics", body = acp::McpInstallStarted),
+        (status = 201, description = "Started interactive ACP session to install MCP server(s) into SciFleet", body = acp::McpInstallStarted),
         (status = 400, description = "Invalid prompt, preferred server name, or disabled harness"),
         (status = 404, description = "Harness not found")
     )
@@ -926,7 +926,7 @@ pub(crate) async fn apply_bulk_skill_adoption(
     get,
     path = "/api/v1/acp/skills/system",
     tag = "acp",
-    responses((status = 200, description = "Skills shipped with Autonomics ARE", body = [SystemSkill]))
+    responses((status = 200, description = "Skills shipped with SciFleet", body = [SystemSkill]))
 )]
 pub(crate) async fn list_system_skills() -> Json<&'static [SystemSkill]> {
     Json(SYSTEM_SKILLS)

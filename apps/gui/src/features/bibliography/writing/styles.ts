@@ -18,7 +18,7 @@ export type Style = {
   xml: string;
 };
 export const bundled = { apa, vancouver, gb7714, authorDate };
-const storageKey = "autonomics.csl.v1";
+const storageKey = "scifleet.csl.v1";
 
 export function parseStyle(xml: string): Style {
   if (xml.length > 1024 * 1024 || /<!DOCTYPE|<!ENTITY/i.test(xml))

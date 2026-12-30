@@ -1,4 +1,4 @@
-//! Built-in standing instructions for the Autonomics Wiki knowledge base.
+//! Built-in standing instructions for the SciFleet Wiki knowledge base.
 //!
 //! Every ACP session receives a concise, access- and permission-aware Wiki
 //! guide through the harness's native standing-instructions channel (or the
@@ -10,14 +10,14 @@ use crate::types::McpAccessMode;
 /// instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WikiInstructionContext<'a> {
-    /// Whether the built-in Autonomics Research MCP server is attached and
+    /// Whether the built-in SciFleet Research MCP server is attached and
     /// loadable by the harness for this session.
     pub mcp_attached: bool,
     /// Effective Wiki access tier for this session (citation-verification
     /// sessions are always clamped to `ReadOnly`).
     pub access_mode: McpAccessMode,
     /// Resolved Daemon HTTP API base URL (e.g. `http://127.0.0.1:8765`),
-    /// matching `AUTONOMICS_API_BASE_URL` in the child environment when set.
+    /// matching `SCIFLEET_API_BASE_URL` in the child environment when set.
     pub api_base_url: Option<&'a str>,
     /// Optional Wiki entry ID bound to this session or its workspace.
     pub wiki_entry_id: Option<&'a str>,
@@ -26,7 +26,7 @@ pub struct WikiInstructionContext<'a> {
 }
 
 /// Build the standing instruction section describing how to access, consult,
-/// and manage the Autonomics Wiki knowledge base under `ctx`.
+/// and manage the SciFleet Wiki knowledge base under `ctx`.
 pub fn wiki_system_instruction(ctx: &WikiInstructionContext<'_>) -> String {
     let effective_access = if ctx.citation_verification {
         McpAccessMode::ReadOnly
@@ -40,9 +40,9 @@ pub fn wiki_system_instruction(ctx: &WikiInstructionContext<'_>) -> String {
         .filter(|url| !url.is_empty());
 
     let mut lines: Vec<String> = vec![
-        "## Autonomics Wiki knowledge base".to_string(),
+        "## SciFleet Wiki knowledge base".to_string(),
         String::new(),
-        "Autonomics provides a persistent local Wiki knowledge base for domain concepts, research notes, architecture, pitfalls, and verified findings.".to_string(),
+        "SciFleet provides a persistent local Wiki knowledge base for domain concepts, research notes, architecture, pitfalls, and verified findings.".to_string(),
     ];
 
     if let Some(entry_id) = bound_entry {
@@ -53,16 +53,16 @@ pub fn wiki_system_instruction(ctx: &WikiInstructionContext<'_>) -> String {
 
     // Access routing (MCP vs Daemon HTTP API).
     let api_location = match api_base {
-        Some(url) => format!("`{url}/api/v1/wiki/*` (env `AUTONOMICS_API_BASE_URL`)"),
-        None => "`/api/v1/wiki/*` via `AUTONOMICS_API_BASE_URL` (or `<state_dir>/gateway.addr`, default `http://127.0.0.1:8765`)".to_string(),
+        Some(url) => format!("`{url}/api/v1/wiki/*` (env `SCIFLEET_API_BASE_URL`)"),
+        None => "`/api/v1/wiki/*` via `SCIFLEET_API_BASE_URL` (or `<state_dir>/gateway.addr`, default `http://127.0.0.1:8765`)".to_string(),
     };
     if ctx.mcp_attached {
         lines.push(format!(
-            "- Access routing: Prefer the attached Autonomics Research MCP `wiki_*` tools. If MCP tools are unavailable or filtered by your harness, fall back to the local Daemon HTTP API at {api_location} with proxy bypassed (`NO_PROXY=127.0.0.1,localhost,::1` / `curl --noproxy '*'`); on `401`, read `AUTONOMICS_HTTP_API_TOKEN` or `<state_dir>/gateway.token` and pass `Authorization: Bearer <token>` without ever printing or logging the token."
+            "- Access routing: Prefer the attached SciFleet Research MCP `wiki_*` tools. If MCP tools are unavailable or filtered by your harness, fall back to the local Daemon HTTP API at {api_location} with proxy bypassed (`NO_PROXY=127.0.0.1,localhost,::1` / `curl --noproxy '*'`); on `401`, read `SCIFLEET_HTTP_API_TOKEN` or `<state_dir>/gateway.token` and pass `Authorization: Bearer <token>` without ever printing or logging the token."
         ));
     } else {
         lines.push(format!(
-            "- Access routing: Research MCP is not attached for this session. Use the local Autonomics Daemon HTTP API directly at {api_location}, bypassing proxies (`NO_PROXY=127.0.0.1,localhost,::1` / `curl --noproxy '*'`). Verify connectivity via `GET /api/health`; on `401`, read `AUTONOMICS_HTTP_API_TOKEN` or `<state_dir>/gateway.token` and pass `Authorization: Bearer <token>` without ever printing or logging the token. Check `GET /api/v1/api-docs/openapi.json` or the `autonomics-wiki` skill for exact schemas."
+            "- Access routing: Research MCP is not attached for this session. Use the local SciFleet Daemon HTTP API directly at {api_location}, bypassing proxies (`NO_PROXY=127.0.0.1,localhost,::1` / `curl --noproxy '*'`). Verify connectivity via `GET /api/health`; on `401`, read `SCIFLEET_HTTP_API_TOKEN` or `<state_dir>/gateway.token` and pass `Authorization: Bearer <token>` without ever printing or logging the token. Check `GET /api/v1/api-docs/openapi.json` or the `scifleet-wiki` skill for exact schemas."
         ));
     }
 
@@ -144,7 +144,7 @@ mod tests {
             wiki_entry_id: Some("entry-123"),
             citation_verification: false,
         });
-        assert!(text.starts_with("## Autonomics Wiki knowledge base"));
+        assert!(text.starts_with("## SciFleet Wiki knowledge base"));
         assert!(text.contains("Bound Wiki entry: `entry-123`"));
         assert!(text.contains("Research MCP `wiki_*` tools"));
         assert!(text.contains("`http://127.0.0.1:8765/api/v1/wiki/*`"));
@@ -167,7 +167,7 @@ mod tests {
         });
         assert!(!text.contains("Bound Wiki entry:"));
         assert!(text.contains("Research MCP is not attached"));
-        assert!(text.contains("AUTONOMICS_API_BASE_URL"));
+        assert!(text.contains("SCIFLEET_API_BASE_URL"));
         assert!(text.contains("Access level: `read_only`"));
         assert!(text.contains("Do NOT create, edit, or delete"));
         assert!(!text.contains("- Management:"));

@@ -16,7 +16,7 @@ import vm from "node:vm";
 const require = createRequire(import.meta.url);
 const { COMMANDS, startAgentBrowser } = require("../electron/agent-browser/index.cjs");
 
-const stateDir = await mkdtemp(join(tmpdir(), "autonomics-agent-bridge-"));
+const stateDir = await mkdtemp(join(tmpdir(), "scifleet-agent-bridge-"));
 const descriptor = join(stateDir, "electron-browser.json");
 const agent = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
 const agentB = "acp:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";

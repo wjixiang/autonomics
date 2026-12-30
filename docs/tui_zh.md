@@ -5,18 +5,18 @@
 在终端中打开本地文献库，可浏览文献集合、检索文献并查看详情和笔记。
 
 ```bash
-autonomics bib tui
-autonomics bib --db /path/to/bib.db tui
+scifleet bib tui
+scifleet bib --db /path/to/bib.db tui
 ```
 
-桌面或网页工作台提供 ACP 对话。无头执行可使用 `autonomics run --harness <HARNESS>`。
+桌面或网页工作台提供 ACP 对话。无头执行可使用 `scifleet run --harness <HARNESS>`。
 
 ## `bib` 子命令
 
-本地文献库管理。所有子命令默认走 runtime 配置的文献库路径（`AUTONOMICS_BIB_DB` → `~/.autonomics/bib.db`，与 daemon 一致），可用 `--db <PATH>` 显式覆盖。
+本地文献库管理。所有子命令默认走 runtime 配置的文献库路径（`SCIFLEET_BIB_DB` → `~/.scifleet/bib.db`，与 daemon 一致），可用 `--db <PATH>` 显式覆盖。
 
 ```
-autonomics bib [OPTIONS] <ACTION>
+scifleet bib [OPTIONS] <ACTION>
 
 Actions:
   upload    上传 PDF（或其他文档）作为文章全文
@@ -29,7 +29,7 @@ Actions:
 ### `upload` — 上传全文
 
 ```bash
-autonomics bib upload \
+scifleet bib upload \
   --pdf <PATH> \
   --article-id <ID> \
   [--collection-id <CID>]
@@ -45,7 +45,7 @@ PDF 使用 Zotero SDT；HTML/TXT 使用 `SimpleExtractor`。
 ### `requests` — 待处理全文请求
 
 ```bash
-autonomics bib requests [--collection-id <CID>]
+scifleet bib requests [--collection-id <CID>]
 ```
 
 列出所有 `fetch_status = fulltext_requested` 的文章。输出包含文章 ID、标题、
@@ -54,7 +54,7 @@ DOI、年份、所属集合及备注。
 ### `info` — 文章详情
 
 ```bash
-autonomics bib info --article-id <ID>
+scifleet bib info --article-id <ID>
 ```
 
 打印文章的书目元数据（标题、期刊、年份、DOI），以及——若已上传全文——其格式、
@@ -63,7 +63,7 @@ autonomics bib info --article-id <ID>
 ### `list` — 搜索 / 列出文献库
 
 ```bash
-autonomics bib list [--query <关键词>] [--limit <N>]
+scifleet bib list [--query <关键词>] [--limit <N>]
 ```
 
 `--query` 匹配标题和摘要。默认上限 50 条（最大 500）。
@@ -71,7 +71,7 @@ autonomics bib list [--query <关键词>] [--limit <N>]
 ### `export` — 引用导出
 
 ```bash
-autonomics bib export \
+scifleet bib export \
   --format <bibtex|ris|markdown|csl_json> \
   [--collection-id <CID>] \
   [--output <PATH>] \

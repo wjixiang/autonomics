@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use autonomics_config::{ExternalResourcesConfig, RuntimeGatewayConfig};
 use bib_base::BibHttpOptions;
+use scifleet_config::{ExternalResourcesConfig, RuntimeGatewayConfig};
 
 use super::builder::RuntimeConfigBuilder;
 use super::defaults::*;
@@ -85,13 +85,13 @@ impl Default for RuntimeConfig {
 
 fn default_wiki_db_path() -> PathBuf {
     std::env::home_dir()
-        .map(|home| home.join(DEFAULT_STATE_DIR).join(DEFAULT_WIKI_DB))
+        .map(|home| scifleet_config::default_state_dir(&home).join(DEFAULT_WIKI_DB))
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WIKI_DB))
 }
 
 fn default_acp_db_path() -> PathBuf {
     std::env::home_dir()
-        .map(|home| home.join(DEFAULT_STATE_DIR).join(DEFAULT_ACP_DB))
+        .map(|home| scifleet_config::default_state_dir(&home).join(DEFAULT_ACP_DB))
         .unwrap_or_else(|| PathBuf::from(DEFAULT_ACP_DB))
 }
 
@@ -110,9 +110,9 @@ impl RuntimeConfig {
             .and_then(|b| b.data_dir.clone())
             .or_else(|| env_path(ENV_DATA_DIR))
             .unwrap_or_else(|| {
-                // Default: $HOME/.autonomics/data (absolute, independent of CWD).
+                // Default: $HOME/.scifleet/data (absolute, independent of CWD).
                 std::env::home_dir()
-                    .map(|home| home.join(DEFAULT_DATA_DIR))
+                    .map(|home| scifleet_config::default_state_dir(&home).join("data"))
                     .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR))
             });
 
@@ -120,9 +120,9 @@ impl RuntimeConfig {
             .and_then(|b| b.state_dir.clone())
             .or_else(|| env_path(ENV_STATE_DIR))
             .unwrap_or_else(|| {
-                // Default: ~/.autonomics (absolute, independent of CWD).
+                // Default: ~/.scifleet (absolute, independent of CWD).
                 std::env::home_dir()
-                    .map(|home| home.join(DEFAULT_STATE_DIR))
+                    .map(|home| scifleet_config::default_state_dir(&home))
                     .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_DIR))
             });
 
@@ -144,7 +144,7 @@ impl RuntimeConfig {
         // non-secret settings rather than blocking every front-end.
         // The daemon and the model store still fail hard on it.
         let config_db = open_config_db(&app_db_path);
-        let section = |namespace: &str| -> Option<autonomics_config::Resolved> {
+        let section = |namespace: &str| -> Option<scifleet_config::Resolved> {
             config_db
                 .as_ref()
                 .and_then(|store| store.resolve(namespace, None).ok())
@@ -152,7 +152,7 @@ impl RuntimeConfig {
         let http = section("runtime.http");
         let gateway = section("runtime.gateway");
         let external_resources: ExternalResourcesConfig = section("external.resources")
-            .unwrap_or_else(|| autonomics_config::resolve::<ExternalResourcesConfig>(None, None))
+            .unwrap_or_else(|| scifleet_config::resolve::<ExternalResourcesConfig>(None, None))
             .typed()
             .unwrap_or_default();
 
@@ -185,18 +185,18 @@ impl RuntimeConfig {
             embedding: base.and_then(|b| b.embedding.clone()).unwrap_or_default(),
             bib_http: resolve_bib_http(base, http.as_ref()),
             gateway: gateway
-                .unwrap_or_else(|| autonomics_config::resolve::<RuntimeGatewayConfig>(None, None))
+                .unwrap_or_else(|| scifleet_config::resolve::<RuntimeGatewayConfig>(None, None))
                 .typed()
                 .unwrap_or_default(),
             external_resources,
         }
     }
 }
-fn open_config_db(app_db_path: &std::path::Path) -> Option<autonomics_config::ConfigStore> {
+fn open_config_db(app_db_path: &std::path::Path) -> Option<scifleet_config::ConfigStore> {
     if !app_db_path.exists() {
         return None;
     }
-    match autonomics_config::ConfigStore::open_existing_readonly(app_db_path) {
+    match scifleet_config::ConfigStore::open_existing_readonly(app_db_path) {
         Ok(Some(store)) => Some(store),
         Ok(None) => None,
         Err(error) => {
@@ -218,7 +218,7 @@ fn open_config_db(app_db_path: &std::path::Path) -> Option<autonomics_config::Co
 /// [`BibHttpOptions::apply_to`]).
 fn resolve_bib_http(
     base: Option<&RuntimeConfigBuilder>,
-    http: Option<&autonomics_config::Resolved>,
+    http: Option<&scifleet_config::Resolved>,
 ) -> BibHttpOptions {
     let overlay = base.and_then(|b| b.bib_http.clone());
     // Only a field the environment or the database actually sets is
@@ -227,7 +227,7 @@ fn resolve_bib_http(
         http.filter(|r| {
             r.origins
                 .get(name)
-                .is_some_and(|o| o.source != autonomics_config::ConfigSource::Default)
+                .is_some_and(|o| o.source != scifleet_config::ConfigSource::Default)
         })
         .and_then(|r| r.values.get(name).cloned())
     };

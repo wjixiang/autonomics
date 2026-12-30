@@ -28,5 +28,5 @@ for i, name in enumerate(("APA", "Vancouver", "GB numeric", "GB author-date")):
         print(name, "citation and bibliography text passed")
 with ZipFile(root / "submission.docx") as static:
     assert all("customXml" not in n for n in static.namelist())
-    assert all(b"Autonomics:" not in static.read(n) for n in static.namelist())
+    assert all(b"SciFleet:" not in static.read(n) for n in static.namelist())
 assert plain(root / "submission.docx") == plain(root / "0.docx")

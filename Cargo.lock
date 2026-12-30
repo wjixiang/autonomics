@@ -622,101 +622,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "autonomics"
-version = "0.2.2"
-dependencies = [
- "acp",
- "autonomics-config",
- "autonomics-tui",
- "bib-base",
- "chrono",
- "clap",
- "color-eyre",
- "crossterm",
- "gateway",
- "headless",
- "i18n",
- "ratatui",
- "reqwest",
- "runtime",
- "serde",
- "serde_json",
- "tempfile",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "autonomics-config"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "getrandom 0.3.4",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "turso",
- "utoipa",
- "zeroize",
-]
-
-[[package]]
-name = "autonomics-executor"
-version = "0.1.0"
-dependencies = [
- "axum",
- "libc",
- "remote-execution-protocol",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "uuid",
-]
-
-[[package]]
-name = "autonomics-lsp"
-version = "0.1.0"
-dependencies = [
- "async-lsp",
- "futures",
- "local-fs",
- "pulldown-cmark",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "utoipa",
- "which 8.0.7",
-]
-
-[[package]]
-name = "autonomics-tui"
-version = "0.1.0"
-dependencies = [
- "bib-base",
- "crossterm",
- "i18n",
- "ratatui",
-]
-
-[[package]]
 name = "aws-lc-rs"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1956,9 +1861,9 @@ name = "embedding-runtime"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "autonomics-config",
  "fs4",
  "reqwest",
+ "scifleet-config",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2425,8 +2330,6 @@ dependencies = [
  "api-server",
  "arc-swap",
  "async-trait",
- "autonomics-config",
- "autonomics-lsp",
  "axum",
  "base64 0.22.1",
  "bib-base",
@@ -2445,6 +2348,8 @@ dependencies = [
  "research-tools",
  "runtime",
  "schemars",
+ "scifleet-config",
+ "scifleet-lsp",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5367,7 +5272,6 @@ version = "0.1.0"
 dependencies = [
  "acp",
  "async-trait",
- "autonomics-config",
  "bib-base",
  "data-lake",
  "embedding-runtime",
@@ -5377,6 +5281,7 @@ dependencies = [
  "reqwest",
  "research-tools",
  "schemars",
+ "scifleet-config",
  "serde",
  "serde_json",
  "tempfile",
@@ -5679,6 +5584,101 @@ dependencies = [
  "quote",
  "serde_derive_internals",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "scifleet"
+version = "0.2.2"
+dependencies = [
+ "acp",
+ "bib-base",
+ "chrono",
+ "clap",
+ "color-eyre",
+ "crossterm",
+ "gateway",
+ "headless",
+ "i18n",
+ "ratatui",
+ "reqwest",
+ "runtime",
+ "scifleet-config",
+ "scifleet-tui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "scifleet-config"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "turso",
+ "utoipa",
+ "zeroize",
+]
+
+[[package]]
+name = "scifleet-executor"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "libc",
+ "remote-execution-protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "uuid",
+]
+
+[[package]]
+name = "scifleet-lsp"
+version = "0.1.0"
+dependencies = [
+ "async-lsp",
+ "futures",
+ "local-fs",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "utoipa",
+ "which 8.0.7",
+]
+
+[[package]]
+name = "scifleet-tui"
+version = "0.1.0"
+dependencies = [
+ "bib-base",
+ "crossterm",
+ "i18n",
+ "ratatui",
 ]
 
 [[package]]

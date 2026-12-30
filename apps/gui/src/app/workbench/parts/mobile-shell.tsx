@@ -138,7 +138,7 @@ export function MobileAppBar(props: { onOpenTabs: () => void; onMore: () => void
         </div>
         <button type="button" onClick={props.onOpenTabs} aria-label={t("mobile.openTabs")} title={info?.name}
           className="flex h-11 min-w-0 max-w-[calc(100vw-12.5rem)] flex-col items-center justify-center rounded-xl px-1 active:bg-accent">
-          <span className="block max-w-full truncate text-[15px] font-semibold">{info?.title ?? "Autonomics ARE"}</span>
+          <span className="block max-w-full truncate text-[15px] font-semibold">{info?.title ?? "SciFleet"}</span>
           {harness && <span className="max-w-full truncate text-[11px] text-muted-foreground">{harness}{status && ` · ${t(`acp:status.${status}`)}`}</span>}
         </button>
         <div className="flex flex-1 items-center justify-end">

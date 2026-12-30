@@ -1,4 +1,4 @@
-export const WIKI_DEMO_MIME = "application/vnd.autonomics.demo+tsx";
+export const WIKI_DEMO_MIME = "application/vnd.scifleet.demo+tsx";
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const reference = new RegExp(`^wiki-demo://(${uuid})/(${uuid})$`, "i");
 

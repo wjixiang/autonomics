@@ -6,7 +6,7 @@ use super::npm;
 use acp::deployment::{BinaryArtifact, write_selection};
 use acp::{AcpError, AcpManager};
 use arc_swap::ArcSwap;
-use autonomics_lsp::{Launch, LspService, ProgramSource, ServerStatus};
+use scifleet_lsp::{Launch, LspService, ProgramSource, ServerStatus};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;

@@ -20,7 +20,7 @@ pub enum ConfigSource {
     Cli,
 }
 
-/// How a field's string form (env var, `autonomics config set`) is parsed.
+/// How a field's string form (env var, `scifleet config set`) is parsed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Str,
@@ -105,7 +105,7 @@ impl SectionSpec {
     pub fn overriding_env(&self, field: &str) -> Option<&'static str> {
         let spec = self.field(field)?;
         spec.env
-            .filter(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()))
+            .filter(|var| crate::env_var(var).is_some_and(|v| !v.is_empty()))
     }
 }
 
@@ -137,7 +137,7 @@ pub struct RuntimeHttpConfig {
 impl Default for RuntimeHttpConfig {
     fn default() -> Self {
         Self {
-            user_agent: "autonomics-bib-base".to_string(),
+            user_agent: "scifleet-bib-base".to_string(),
             connect_timeout_secs: 10,
             request_timeout_secs: 60,
             proxy_url: None,
@@ -151,18 +151,18 @@ impl Section for RuntimeHttpConfig {
         namespace: "runtime.http",
         restart_required: true,
         fields: &[
-            field("user_agent", Some("AUTONOMICS_HTTP_USER_AGENT"), Kind::Str),
+            field("user_agent", Some("SCIFLEET_HTTP_USER_AGENT"), Kind::Str),
             field(
                 "connect_timeout_secs",
-                Some("AUTONOMICS_HTTP_CONNECT_TIMEOUT_SECS"),
+                Some("SCIFLEET_HTTP_CONNECT_TIMEOUT_SECS"),
                 Kind::U64,
             ),
             field(
                 "request_timeout_secs",
-                Some("AUTONOMICS_HTTP_REQUEST_TIMEOUT_SECS"),
+                Some("SCIFLEET_HTTP_REQUEST_TIMEOUT_SECS"),
                 Kind::U64,
             ),
-            field("proxy_url", Some("AUTONOMICS_HTTP_PROXY"), Kind::Str),
+            field("proxy_url", Some("SCIFLEET_HTTP_PROXY"), Kind::Str),
             field("accept_invalid_certs", None, Kind::Bool),
         ],
     };
@@ -198,7 +198,7 @@ impl Section for RuntimeGatewayConfig {
         restart_required: true,
         fields: &[field(
             "bind_addr",
-            Some("AUTONOMICS_HTTP_API_ADDR"),
+            Some("SCIFLEET_HTTP_API_ADDR"),
             Kind::Str,
         )],
     };
@@ -411,7 +411,7 @@ pub struct RuntimeMcpConfig {
     /// caller's access mode permits writes.
     pub enable_bib_write: bool,
     /// Expose host-managed MCP registry tools (`host_mcp_*`) on the built-in
-    /// MCP server so agents can inspect, add, probe, and manage Autonomics
+    /// MCP server so agents can inspect, add, probe, and manage SciFleet
     /// hosted MCP servers. Disabled by default.
     pub enable_host_mcp_write: bool,
     /// Maximum JSON-RPC request body size in MiB (1..=128, default 64 to
@@ -442,26 +442,26 @@ impl Section for RuntimeMcpConfig {
         namespace: "runtime.mcp",
         restart_required: false,
         fields: &[
-            field("access_mode", Some("AUTONOMICS_MCP_ACCESS_MODE"), Kind::Str),
+            field("access_mode", Some("SCIFLEET_MCP_ACCESS_MODE"), Kind::Str),
             field(
                 "enable_wiki_write",
-                Some("AUTONOMICS_MCP_ENABLE_WIKI_WRITE"),
+                Some("SCIFLEET_MCP_ENABLE_WIKI_WRITE"),
                 Kind::Bool,
             ),
             field(
                 "enable_bib_write",
-                Some("AUTONOMICS_MCP_ENABLE_BIB_WRITE"),
+                Some("SCIFLEET_MCP_ENABLE_BIB_WRITE"),
                 Kind::Bool,
             ),
             field(
                 "enable_host_mcp_write",
-                Some("AUTONOMICS_MCP_ENABLE_HOST_MCP_WRITE"),
+                Some("SCIFLEET_MCP_ENABLE_HOST_MCP_WRITE"),
                 Kind::Bool,
             ),
             field("recommend_skills", None, Kind::Bool),
             field("recommend_wiki", None, Kind::Bool),
             field("show_recommendation_status", None, Kind::Bool),
-            field("max_body_mb", Some("AUTONOMICS_MCP_MAX_BODY_MB"), Kind::U64),
+            field("max_body_mb", Some("SCIFLEET_MCP_MAX_BODY_MB"), Kind::U64),
         ],
     };
 
@@ -548,14 +548,10 @@ impl Section for WikiDistillationConfig {
         namespace: "wiki.distillation",
         restart_required: false,
         fields: &[
-            field(
-                "enabled",
-                Some("AUTONOMICS_WIKI_DISTILL_ENABLED"),
-                Kind::Bool,
-            ),
+            field("enabled", Some("SCIFLEET_WIKI_DISTILL_ENABLED"), Kind::Bool),
             field(
                 "idle_threshold_secs",
-                Some("AUTONOMICS_WIKI_DISTILL_IDLE_SECS"),
+                Some("SCIFLEET_WIKI_DISTILL_IDLE_SECS"),
                 Kind::U64,
             ),
             field("min_turns_since_last", None, Kind::U64),
@@ -628,7 +624,7 @@ impl Section for RuntimeAcpConfig {
             field("lsp_access", None, Kind::Str),
             field(
                 "default_permission_mode",
-                Some("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE"),
+                Some("SCIFLEET_ACP_DEFAULT_PERMISSION_MODE"),
                 Kind::Str,
             ),
         ],
@@ -766,7 +762,7 @@ pub fn resolve<T: Section>(
             }
         }
         if let Some(var) = field.env {
-            if let Some(raw) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            if let Some(raw) = crate::env_var(var).filter(|v| !v.is_empty()) {
                 // The OpenAI callback listener used to treat any set value
                 // as its address; keep accepting plain host names.
                 if let Ok(parsed) = field.kind.parse(&raw.to_string_lossy()) {
@@ -909,15 +905,15 @@ mod tests {
     fn env_beats_db_and_is_traced_to_its_variable() {
         let _guard = env_lock();
         let stored = db(&[("proxy_url", Value::String("http://db:1".into()))]);
-        unsafe { std::env::set_var("AUTONOMICS_HTTP_PROXY", "http://env:3") };
+        unsafe { std::env::set_var("SCIFLEET_HTTP_PROXY", "http://env:3") };
         let r = resolve::<RuntimeHttpConfig>(Some(&stored), None);
-        unsafe { std::env::remove_var("AUTONOMICS_HTTP_PROXY") };
+        unsafe { std::env::remove_var("SCIFLEET_HTTP_PROXY") };
         assert_eq!(r.values["proxy_url"], "http://env:3");
         assert_eq!(
             r.origins["proxy_url"],
             FieldOrigin {
                 source: ConfigSource::Env,
-                env: Some("AUTONOMICS_HTTP_PROXY".into())
+                env: Some("SCIFLEET_HTTP_PROXY".into())
             }
         );
     }
@@ -926,9 +922,9 @@ mod tests {
     fn malformed_env_value_falls_through_to_db() {
         let _guard = env_lock();
         let stored = db(&[("connect_timeout_secs", Value::from(7u64))]);
-        unsafe { std::env::set_var("AUTONOMICS_HTTP_CONNECT_TIMEOUT_SECS", "soon") };
+        unsafe { std::env::set_var("SCIFLEET_HTTP_CONNECT_TIMEOUT_SECS", "soon") };
         let r = resolve::<RuntimeHttpConfig>(Some(&stored), None);
-        unsafe { std::env::remove_var("AUTONOMICS_HTTP_CONNECT_TIMEOUT_SECS") };
+        unsafe { std::env::remove_var("SCIFLEET_HTTP_CONNECT_TIMEOUT_SECS") };
         assert_eq!(r.values["connect_timeout_secs"], 7);
         assert_eq!(r.origins["connect_timeout_secs"].source, ConfigSource::Db);
     }
@@ -1145,9 +1141,9 @@ mod tests {
             "default_permission_mode",
             Value::String("auto_allow_workspace".into()),
         )]);
-        unsafe { std::env::set_var("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE", "auto_allow_all") };
+        unsafe { std::env::set_var("SCIFLEET_ACP_DEFAULT_PERMISSION_MODE", "auto_allow_all") };
         let overridden = resolve::<RuntimeAcpConfig>(Some(&stored), None);
-        unsafe { std::env::remove_var("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE") };
+        unsafe { std::env::remove_var("SCIFLEET_ACP_DEFAULT_PERMISSION_MODE") };
         assert_eq!(
             overridden.values["default_permission_mode"],
             "auto_allow_all"
@@ -1156,7 +1152,7 @@ mod tests {
             overridden.origins["default_permission_mode"],
             FieldOrigin {
                 source: ConfigSource::Env,
-                env: Some("AUTONOMICS_ACP_DEFAULT_PERMISSION_MODE".into()),
+                env: Some("SCIFLEET_ACP_DEFAULT_PERMISSION_MODE".into()),
             }
         );
     }

@@ -44,7 +44,7 @@ def main():
 
         def do_GET(self):
             assert self.path == "/api/tags"
-            self.reply({"models": [{"name": "autonomics-embedding:" + "a" * 64, "digest": "a" * 64}]})
+            self.reply({"models": [{"name": "scifleet-embedding:" + "a" * 64, "digest": "a" * 64}]})
 
         def do_POST(self):
             assert self.path == "/api/embed"

@@ -45,7 +45,7 @@ node tests/bibliography-workflow.mjs
 
 ```bash
 # 仓库根目录
-cargo check -p autonomics-gui --locked
+cargo check -p scifleet-gui --locked
 cargo test -p bib-base --test reliability --test library_transfer --locked
 cargo test -p api-server --test bib_reliability --locked
 node --test apps/bib-connector/tests/*.test.mjs

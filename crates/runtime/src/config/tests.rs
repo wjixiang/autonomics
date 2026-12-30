@@ -52,7 +52,7 @@ fn bib_http_defaults_to_all_none() {
 #[test]
 fn bib_http_builder_overrides() {
     let opts = BibHttpOptions {
-        user_agent: Some("autonomics-test/0.1".into()),
+        user_agent: Some("scifleet-test/0.1".into()),
         connect_timeout: Some(std::time::Duration::from_secs(3)),
         request_timeout: Some(std::time::Duration::from_secs(20)),
         proxy_url: Some("http://proxy.test:3128".into()),

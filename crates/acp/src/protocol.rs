@@ -33,7 +33,7 @@ pub struct SessionSetupOutcome {
 }
 
 /// Wire write required to keep a harness's server-enforced permission selector
-/// aligned with Autonomics's [`PermissionMode`].
+/// aligned with SciFleet's [`PermissionMode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermissionWireWrite {
     ConfigOption { config_id: String, value: String },
@@ -84,8 +84,8 @@ pub fn build_initialize_params() -> Value {
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {
-            "name": "autonomics",
-            "title": "Autonomics ARE",
+            "name": "scifleet",
+            "title": "SciFleet",
             "version": env!("CARGO_PKG_VERSION"),
         }
     })
@@ -143,7 +143,7 @@ pub(crate) fn session_prompt_suggestion(update: &Value) -> Option<Option<String>
 pub fn build_http_mcp_server(url: &str, bearer_token: &str) -> Value {
     json!({
         "type": "http",
-        "name": "autonomics",
+        "name": "scifleet",
         "url": url,
         "headers": [
             {
@@ -496,7 +496,7 @@ pub fn parse_models(value: &Value) -> Option<SessionModelsState> {
 }
 
 /// Resolve whether the harness advertises a wire-level config option or mode
-/// corresponding to Autonomics's `permission_mode` for `preset`.
+/// corresponding to SciFleet's `permission_mode` for `preset`.
 pub fn resolve_permission_wire_write(
     preset: Option<&str>,
     mode: PermissionMode,

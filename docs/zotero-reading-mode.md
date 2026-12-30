@@ -9,7 +9,7 @@ pages in both modes; the outline in Reading Mode comes from the SDT catalog.
 
 ## Extraction and rendering
 
-Autonomics extracts PDFs with the Rust backend and stores their text,
+SciFleet extracts PDFs with the Rust backend and stores their text,
 figure links, and glyph coordinates as SDT. The GUI uses the vendored Zotero
 Reader renderer and position mapper for semantic reflow and selection.
 The pinned Zotero document worker supplies reference data for compatibility

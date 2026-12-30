@@ -5,9 +5,9 @@
 //! Decided on the host that runs the harness: the servers on for its harness
 //! and workspace from the host's list, beside the ones the harness's own config
 //! already names (which win a shared name), and — when the session asks for
-//! it — Autonomics's research MCP. A server with saved values, a sign-in, or a
-//! command Autonomics runs once for every session reaches the harness only as
-//! Autonomics's loopback relay address plus a token that opens exactly what
+//! it — SciFleet's research MCP. A server with saved values, a sign-in, or a
+//! command SciFleet runs once for every session reaches the harness only as
+//! SciFleet's loopback relay address plus a token that opens exactly what
 //! this session was given: no saved value ever reaches the harness's argv,
 //! environment or config.
 
@@ -40,11 +40,11 @@ use crate::storage::HostMcpRecord;
 /// What a session's launch was given, as its harness sees it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionMcpDelivery {
-    /// Sent on `session/new`: Autonomics's beside the harness's own.
+    /// Sent on `session/new`: SciFleet's beside the harness's own.
     pub servers: Vec<McpServerSpec>,
     /// Names of the host-list servers the session got, as the list spells them.
     pub delivered_names: Vec<String>,
-    /// Autonomics's servers as the harness is given them, by name (scoped for
+    /// SciFleet's servers as the harness is given them, by name (scoped for
     /// Antigravity): what its saved MCP set is compared with.
     pub orca_server_names: Vec<String>,
     /// Host-list servers the harness's own config already had, which run instead.
@@ -58,7 +58,7 @@ pub struct SessionMcpDelivery {
     pub token: Option<String>,
     /// Why the harness takes none of the servers passed to a session.
     pub tools_off: Option<String>,
-    /// Keyed digest of Autonomics's servers; `None` when the harness's own
+    /// Keyed digest of SciFleet's servers; `None` when the harness's own
     /// could not be read, so no launch compares an unknown set.
     pub tools_key: Option<String>,
     /// What the list was when this launch read it.
@@ -76,7 +76,7 @@ pub struct LaunchedMcp {
     /// Which host-list servers the session got; `None` when its harness
     /// ignores a session's servers, so no edit is its.
     pub delivered: Option<BTreeSet<String>>,
-    /// Host-list servers this harness reaches through Autonomics's entries in
+    /// Host-list servers this harness reaches through SciFleet's entries in
     /// its own MCP file.
     pub bridged: Vec<String>,
     /// Host-list servers switched off or tool-limited in the harness's own file.
@@ -106,7 +106,7 @@ pub struct DeliveryContext<'a> {
     pub workspace_key: Option<&'a str>,
     /// The launched CLI's version; `None` when it could not be read.
     pub version: Option<&'a str>,
-    /// Whether the session also gets Autonomics's research MCP.
+    /// Whether the session also gets SciFleet's research MCP.
     pub research: bool,
     pub remote: bool,
     pub session_id: &'a str,
@@ -114,11 +114,11 @@ pub struct DeliveryContext<'a> {
 
 /// The environment variable that names the relay token, for a harness that
 /// expands `${VAR}` in a server's headers.
-pub const MCP_TOKEN_ENV: &str = "AUTONOMICS_MCP_TOKEN";
+pub const MCP_TOKEN_ENV: &str = "SCIFLEET_MCP_TOKEN";
 
-/// Tells a harness whose MCP file Autonomics keeps that its file's bridges are
-/// not needed: this process gets Autonomics's servers directly.
-pub const DIRECT_MCP_AGENT_ENV: &str = "AUTONOMICS_ACP_DIRECT_MCP_AGENT";
+/// Tells a harness whose MCP file SciFleet keeps that its file's bridges are
+/// not needed: this process gets SciFleet's servers directly.
+pub const DIRECT_MCP_AGENT_ENV: &str = "SCIFLEET_ACP_DIRECT_MCP_AGENT";
 
 /// Harnesses that expand `${VAR}` in a server's headers, so their servers name only the variable.
 const ENV_REFERENCING_HARNESS: &[&str] = &["claude-code", "pi"];
@@ -141,7 +141,7 @@ pub fn relay_origin() -> String {
         .unwrap_or_default()
 }
 
-/// Marks a host-list server as one Autonomics runs once for every session.
+/// Marks a host-list server as one SciFleet runs once for every session.
 fn shared_id(record: &HostMcpRecord) -> Option<&str> {
     (record.shared_process && record.transport == McpTransport::Stdio).then_some(record.id.as_str())
 }
@@ -282,7 +282,7 @@ pub async fn deliver(
     // A loader that needs the harness's version reads nothing without it.
     let own_read = own_mcp_loader_for(ctx.preset).is_none() || ctx.version.is_some();
     // What the harness's own config files name here, readable entries or not:
-    // a name they already use is taken; a host-list server Autonomics's own
+    // a name they already use is taken; a host-list server SciFleet's own
     // bridge entries in its files already serve is not given a second time;
     // one disabled or tool-limited there is left out with its switches intact.
     let config = agent_own_mcp_config(
@@ -339,7 +339,7 @@ pub async fn deliver(
                 None => plain.push(record.clone()),
             }
         } else if config.bridged.contains(name) {
-            // Bridged host servers reach the harness through Autonomics's entries in
+            // Bridged host servers reach the harness through SciFleet's entries in
             // its own file: they count as delivered, but are not sent again.
             delivered.insert(name.clone());
             bridged.push(name.clone());
@@ -351,19 +351,19 @@ pub async fn deliver(
             }
         }
     }
-    // The research MCP is one of Autonomics's servers too. Freehand rejects
+    // The research MCP is one of SciFleet's servers too. Freehand rejects
     // any ACP `mcpServers` entry that shadows a global name in its own
-    // `config.json`, so leave `"autonomics"` shadowed if the user defined one there.
+    // `config.json`, so leave `"scifleet"` shadowed if the user defined one there.
     let research_shadowed = ctx.research
         && !ignores
         && ctx.preset == "freehand"
-        && config.names.iter().any(|name| name == "autonomics");
+        && config.names.iter().any(|name| name == "scifleet");
     if research_shadowed {
-        shadowed.push("autonomics".to_string());
+        shadowed.push("scifleet".to_string());
     }
     let research = ctx.research && !ignores && !research_shadowed;
     // A server with saved values or a sign-in goes through the relay, and so
-    // does a command server Autonomics runs once for every session.
+    // does a command server SciFleet runs once for every session.
     let remote = ctx.remote && !ignores && !config.names.iter().any(|name| name == BUILTIN_REMOTE);
     let through_relay = research
         || remote
@@ -384,7 +384,7 @@ pub async fn deliver(
         let mut targets = Vec::new();
         if research {
             targets.push((
-                "autonomics",
+                "scifleet",
                 relay_builtin_url(&origin, BUILTIN_RESEARCH, normalize),
                 RelayTarget::Builtin(BUILTIN_RESEARCH.to_string()),
             ));
@@ -438,7 +438,7 @@ pub async fn deliver(
         }
         env.extend(loopback_no_proxy(ctx.env));
     }
-    // A server with nothing of Autonomics's in it is sent as it is.
+    // A server with nothing of SciFleet's in it is sent as it is.
     servers.extend(
         plain
             .iter()
@@ -446,7 +446,7 @@ pub async fn deliver(
             .map(spec_of),
     );
     // Scoped for a harness whose chats share one server process, and its stdio
-    // servers started through Autonomics's own bridge.
+    // servers started through SciFleet's own bridge.
     let launcher = host.instance().launcher;
     let shim = launcher.as_ref().is_some_and(|launcher| {
         launcher.extension().is_some_and(|extension| {
@@ -458,7 +458,7 @@ pub async fn deliver(
         wrap_antigravity_servers(ctx.preset, &servers, "host", launcher.as_deref(), shim);
     // For a harness that refuses a stdio `command` that is not an absolute
     // path (ACP calls it a path): the path as the PATH its server gets finds
-    // it, then Autonomics's known install dirs; one nothing finds is left out
+    // it, then SciFleet's known install dirs; one nothing finds is left out
     // with a warning, so the session still starts without that tool.
     if policy.absolute_mcp_commands {
         orca.retain_mut(|server| match server {
@@ -501,7 +501,7 @@ pub async fn deliver(
     } else {
         None
     };
-    // The harness's own beside Autonomics's, Autonomics's winning a shared name.
+    // The harness's own beside SciFleet's, SciFleet's winning a shared name.
     let own_kept: Vec<McpServerSpec> = own
         .into_iter()
         .filter(|server| !orca_names.contains(server.name()))
@@ -540,7 +540,7 @@ pub async fn deliver(
 
 /// The absolute path of a stdio server's `command`: `~/` from the home folder,
 /// a path with a separator relative to `base`, a bare name on the `PATH` the
-/// server gets (relative entries from `base`), then Autonomics's known install
+/// server gets (relative entries from `base`), then SciFleet's known install
 /// folders for `preset`.
 fn resolve_command(
     command: &str,
@@ -594,7 +594,7 @@ fn resolve_command(
     is_executable(&resolved).then_some(resolved)
 }
 
-/// A host-list server as the harness is given it, with nothing of Autonomics's in it.
+/// A host-list server as the harness is given it, with nothing of SciFleet's in it.
 fn spec_of(record: &HostMcpRecord) -> McpServerSpec {
     match record.definition() {
         HostServerDef::Http { name, url, .. } => McpServerSpec::Url {
@@ -624,7 +624,7 @@ fn spec_of(record: &HostMcpRecord) -> McpServerSpec {
     }
 }
 
-/// The host-list servers a running session got that Autonomics has since removed
+/// The host-list servers a running session got that SciFleet has since removed
 /// or changed, by name: the session keeps the launch's copy until it restarts.
 /// Compared only once per list epoch; a list that cannot be read now is
 /// compared again on the next poll.
@@ -764,7 +764,7 @@ pub async fn session_view(
         None => McpDrift::default(),
     };
     let mut rows: Vec<SessionMcpServerRow> = Vec::new();
-    // Autonomics's rows: none for a harness that takes none of its servers.
+    // SciFleet's rows: none for a harness that takes none of its servers.
     if policy.bot_tools_off.is_none() {
         let taken: HashSet<&String> = config.names.iter().chain(omp_names.iter()).collect();
         let mut suppressed: BTreeMap<String, McpServerStatus> = launched
@@ -791,7 +791,7 @@ pub async fn session_view(
             .unwrap_or_default();
         // A running harness has what it launched with; before it runs, what its
         // next launch gets: those its own config leaves to it, and those
-        // bridged to it through Autonomics's entries in its own file.
+        // bridged to it through SciFleet's entries in its own file.
         let mut names: Vec<String> = match launched
             .filter(|_| running)
             .and_then(|launched| launched.delivered.as_ref())
@@ -862,7 +862,7 @@ pub async fn session_view(
             rows.push(SessionMcpServerRow {
                 name: name.clone(),
                 status,
-                source: Some("autonomics".into()),
+                source: Some("scifleet".into()),
                 tool_count: None,
                 error: None,
                 can_sign_in: false,
@@ -875,11 +875,11 @@ pub async fn session_view(
             });
         }
     }
-    // The harness's own, one row per file entry; Autonomics's own bridges
-    // show under Autonomics.
+    // The harness's own, one row per file entry; SciFleet's own bridges
+    // show under SciFleet.
     let claude = McpConfigAgent::for_preset(ctx.preset) == Some(McpConfigAgent::Claude);
     for entry in &config.entries {
-        if config.autonomics_owned.contains(&entry.name) {
+        if config.scifleet_owned.contains(&entry.name) {
             continue;
         }
         // Claude keeps a folder's own servers in its user file: it calls them local.
@@ -1203,19 +1203,19 @@ mod tests {
         else {
             panic!("{:?}", delivery.servers);
         };
-        assert_eq!(name, "autonomics");
+        assert_eq!(name, "scifleet");
         assert_eq!(url, &relay_builtin_url(ORIGIN, BUILTIN_RESEARCH, false));
         // Claude expands `${VAR}` in a server's headers.
-        assert_eq!(headers[0].value, "Bearer ${AUTONOMICS_MCP_TOKEN}");
+        assert_eq!(headers[0].value, "Bearer ${SCIFLEET_MCP_TOKEN}");
         let token = delivery.token.clone().unwrap();
-        assert_eq!(delivery.env["AUTONOMICS_MCP_TOKEN"], token);
+        assert_eq!(delivery.env["SCIFLEET_MCP_TOKEN"], token);
         assert!(
             rig.relay
                 .grants
                 .allows(&token, &RelayTarget::Builtin(BUILTIN_RESEARCH.to_string()))
                 .await
         );
-        assert_eq!(delivery.orca_server_names, vec!["autonomics".to_string()]);
+        assert_eq!(delivery.orca_server_names, vec!["scifleet".to_string()]);
         assert!(
             delivery.delivered_names.is_empty(),
             "the research MCP is not the host list's"
@@ -1228,7 +1228,7 @@ mod tests {
             panic!();
         };
         assert!(url.ends_with("?normalize=array-items"));
-        assert!(delivery.servers[0].name().starts_with("autonomics_"));
+        assert!(delivery.servers[0].name().starts_with("scifleet_"));
         assert_eq!(delivery.env[DIRECT_MCP_AGENT_ENV], "antigravity");
         assert!(delivery.env_remove.is_empty());
     }
@@ -1342,7 +1342,7 @@ mod tests {
         assert!(delivery.servers.is_empty(), "not even the research MCP");
         assert_eq!(
             delivery.tools_off.as_deref(),
-            Some("Cline doesn't load the tools Autonomics passes to its chats")
+            Some("Cline doesn't load the tools SciFleet passes to its chats")
         );
         assert!(delivery.token.is_none());
         assert!(delivery.env.is_empty());
@@ -1364,7 +1364,7 @@ mod tests {
         assert!(view.servers.is_empty());
         assert_eq!(
             view.ignores_session_mcp.as_deref(),
-            Some("Cline doesn't load the tools Autonomics passes to its chats")
+            Some("Cline doesn't load the tools SciFleet passes to its chats")
         );
         assert!(!view.restart_recommended);
     }
@@ -1491,7 +1491,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn freehand_shadows_global_mcp_servers_including_autonomics() {
+    async fn freehand_shadows_global_mcp_servers_including_scifleet() {
         let rig = rig().await;
         rig.host
             .add(
@@ -1506,7 +1506,7 @@ mod tests {
         std::fs::create_dir_all(&freehand_dir).unwrap();
         std::fs::write(
             freehand_dir.join("config.json"),
-            r#"{"mcp_servers":{"alpha":{"command":"echo","args":["local"]},"autonomics":{"url":"http://127.0.0.1:9999/mcp"}}}"#,
+            r#"{"mcp_servers":{"alpha":{"command":"echo","args":["local"]},"scifleet":{"url":"http://127.0.0.1:9999/mcp"}}}"#,
         )
         .unwrap();
         let cwd = rig.home.join("repo");
@@ -1518,6 +1518,6 @@ mod tests {
         let delivered_names: Vec<&str> = delivery.servers.iter().map(|s| s.name()).collect();
         assert_eq!(delivered_names, vec!["beta"]);
         assert!(delivery.shadowed.contains(&"alpha".to_string()));
-        assert!(delivery.shadowed.contains(&"autonomics".to_string()));
+        assert!(delivery.shadowed.contains(&"scifleet".to_string()));
     }
 }

@@ -132,7 +132,7 @@ try {
     errors.push(e.message);
     console.error('PAGE ERROR', e.stack);
   });
-  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.addInitScript(() => localStorage.setItem('scifleet.lang', 'en'));
 
   const now = Date.now();
   const alpha = {

@@ -69,21 +69,21 @@ async fn gui_manifest() -> impl IntoResponse {
 
 async fn gui_icon(Path(name): Path<String>) -> axum::response::Response {
     let (mime, bytes): (_, &[u8]) = match name.as_str() {
-        "autonomics.svg" => (
+        "scifleet.svg" => (
             "image/svg+xml",
-            include_bytes!("../../gui-dist/icons/autonomics.svg"),
+            include_bytes!("../../gui-dist/icons/scifleet.svg"),
         ),
-        "autonomics-180.png" => (
+        "scifleet-180.png" => (
             "image/png",
-            include_bytes!("../../gui-dist/icons/autonomics-180.png"),
+            include_bytes!("../../gui-dist/icons/scifleet-180.png"),
         ),
-        "autonomics-192.png" => (
+        "scifleet-192.png" => (
             "image/png",
-            include_bytes!("../../gui-dist/icons/autonomics-192.png"),
+            include_bytes!("../../gui-dist/icons/scifleet-192.png"),
         ),
-        "autonomics-512.png" => (
+        "scifleet-512.png" => (
             "image/png",
-            include_bytes!("../../gui-dist/icons/autonomics-512.png"),
+            include_bytes!("../../gui-dist/icons/scifleet-512.png"),
         ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
@@ -134,7 +134,7 @@ mod tests {
         let body = std::str::from_utf8(&body).unwrap();
         // No bootstrap script, no token placeholder: the page is a
         // static shell and the SPA authenticates with a cookie.
-        assert!(!body.contains("__AUTONOMICS_GATEWAY_TOKEN__"), "{body}");
+        assert!(!body.contains("__SCIFLEET_GATEWAY_TOKEN__"), "{body}");
         assert!(!body.to_lowercase().contains("token"), "{body}");
     }
 
@@ -146,10 +146,10 @@ mod tests {
                 "/manifest.webmanifest",
                 "application/manifest+json; charset=utf-8",
             ),
-            ("/icons/autonomics.svg", "image/svg+xml"),
-            ("/icons/autonomics-180.png", "image/png"),
-            ("/icons/autonomics-192.png", "image/png"),
-            ("/icons/autonomics-512.png", "image/png"),
+            ("/icons/scifleet.svg", "image/svg+xml"),
+            ("/icons/scifleet-180.png", "image/png"),
+            ("/icons/scifleet-192.png", "image/png"),
+            ("/icons/scifleet-512.png", "image/png"),
         ] {
             let response = app
                 .clone()

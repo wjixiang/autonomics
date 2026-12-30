@@ -67,7 +67,7 @@ impl ArxivClient {
     pub fn new() -> Self {
         Self {
             client: Client::builder()
-                .user_agent(concat!("autonomics-arxiv/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("scifleet-arxiv/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(90))
                 .build()

@@ -14,13 +14,13 @@ npm run dev
 
 ## 编写一个演示
 
-在子项目内从 `src/index.ts` 导入组件。在其他 React 项目里，通过构建好的包入口和 `@autonomics/agent-demo/styles.css` 引入组件及样式。
+在子项目内从 `src/index.ts` 导入组件。在其他 React 项目里，通过构建好的包入口和 `@scifleet/agent-demo/styles.css` 引入组件及样式。
 
 ```tsx
 import {
   Demo, Panel, Plot, Slider, StepControls, useDemo,
-} from "@autonomics/agent-demo";
-import "@autonomics/agent-demo/styles.css";
+} from "@scifleet/agent-demo";
+import "@scifleet/agent-demo/styles.css";
 
 export function Parabola() {
   const demo = useDemo({ a: 1 }, [
@@ -65,9 +65,9 @@ npm test
 - `dist/index.html` 是可离线打开的单文件示例，打包了 React、图表、动画与样式。
 - `dist/sdk/` 提供组件库的 ES 模块、样式和 TypeScript 声明。将本地包作为依赖使用前先构建它。
 
-## 在 Autonomics Wiki 中使用
+## 在 SciFleet Wiki 中使用
 
-在词条的「附件」里创建演示，或由有写权限的 Agent 调用 `wiki_attach_demo`。传入词条、`.tsx` 文件名和源码。源码使用单个默认导出 React 组件的 TSX 模块，可导入 `@autonomics/agent-demo`、`react`、`d3` 和 `animejs`。数据和子组件放在同一文件中。
+在词条的「附件」里创建演示，或由有写权限的 Agent 调用 `wiki_attach_demo`。传入词条、`.tsx` 文件名和源码。源码使用单个默认导出 React 组件的 TSX 模块，可导入 `@scifleet/agent-demo`、`react`、`d3` 和 `animejs`。数据和子组件放在同一文件中。
 
 将工具返回的 `wiki-demo` 围栏放进词条或聊天回复。查看器提供运行、停止、重启和全屏。使用 `useDemo` 定义步骤时，查看器还会提供播放、暂停、跳步和重置。源码窗口支持预览草稿、另存修订、复制引用和导出离线 HTML。
 

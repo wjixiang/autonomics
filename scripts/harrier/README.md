@@ -49,7 +49,7 @@ HARRIER_DATA="$PWD" HARRIER_THREADS=16 OMP_NUM_THREADS=16 OPENBLAS_NUM_THREADS=1
 
 ## PR6 发布验证
 
-发行矩阵分别读取 GitHub 仓库变量 `HARRIER_LINUX_X64`、`HARRIER_MACOS_ARM64`、`HARRIER_WINDOWS_X64`。只有值为 `open` 才以开放策略构建。其余值关闭新安装。开放时设置 `AUTONOMICS_EMBEDDING_MIRROR` 为不带凭据、无需重定向的 HTTPS 目录，提供固定摘要的两个文件。该变量只注入验证步骤，用户端需配置自己的镜像或离线包。每个构建保留独立的验证 JSON，失败时该构建不能进入发布阶段。审批开放前需审阅质量、性能、容量和平台实测。GitHub 变量变化只影响后续构建。已分发版本可通过网关启动环境的 `AUTONOMICS_HARRIER_STOP_INSTALLS` 暂停，设置任意值即生效。直接从源码编译时，可用 `AUTONOMICS_HARRIER_ROLLOUT=closed` 验证关闭策略，未设置时支持的平台允许开发测试。
+发行矩阵分别读取 GitHub 仓库变量 `HARRIER_LINUX_X64`、`HARRIER_MACOS_ARM64`、`HARRIER_WINDOWS_X64`。只有值为 `open` 才以开放策略构建。其余值关闭新安装。开放时设置 `SCIFLEET_EMBEDDING_MIRROR` 为不带凭据、无需重定向的 HTTPS 目录，提供固定摘要的两个文件。该变量只注入验证步骤，用户端需配置自己的镜像或离线包。每个构建保留独立的验证 JSON，失败时该构建不能进入发布阶段。审批开放前需审阅质量、性能、容量和平台实测。GitHub 变量变化只影响后续构建。已分发版本可通过网关启动环境的 `SCIFLEET_HARRIER_STOP_INSTALLS` 暂停，设置任意值即生效。直接从源码编译时，可用 `SCIFLEET_HARRIER_ROLLOUT=closed` 验证关闭策略，未设置时支持的平台允许开发测试。
 
 从仓库根目录运行下列命令。Python 3.12 的标准库足以运行包验证与容量测试。请指定可容纳解包、暂存、模型和数据库的临时文件系统。以下示例使用本地开发包，正式验收使用对应平台的发布归档。
 
@@ -57,7 +57,7 @@ HARRIER_DATA="$PWD" HARRIER_THREADS=16 OMP_NUM_THREADS=16 OPENBLAS_NUM_THREADS=1
 export TMPDIR="$PWD/target/pr6/tmp"
 mkdir -p "$TMPDIR"
 tools=scripts/harrier
-archive=target/pr6/autonomics-x86_64-unknown-linux-gnu.tar.gz
+archive=target/pr6/scifleet-x86_64-unknown-linux-gnu.tar.gz
 assets=target/pr3/package
 python3 "$tools/test_package_smoke.py"
 python3 "$tools/package_smoke.py" "$archive" target/pr6/archive.json --package "$assets"
@@ -74,7 +74,7 @@ export HARRIER_DATA="$PWD/target/embedding-trial"
 export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false OPENBLAS_NUM_THREADS=1
 py="$HARRIER_DATA/venv/bin/python"
 taskset -c 0,2,4,6,8,10,12,14 "$py" "$tools/release_worker.py" \
-  target/pr3/dist/bin/autonomics-embed-worker "$assets" "$HARRIER_DATA/pr1/reference.npy" target/pr6/worker.json
+  target/pr3/dist/bin/scifleet-embed-worker "$assets" "$HARRIER_DATA/pr1/reference.npy" target/pr6/worker.json
 "$py" "$tools/release_quality.py" "$HARRIER_DATA" target/pr6/quality "$assets" "$archive" target/pr6/quality.json
 ```
 
@@ -86,7 +86,7 @@ taskset -c 0,2,4,6,8,10,12,14 "$py" "$tools/release_worker.py" \
 
 ```bash
 export HARRIER_TEST_DIR="$PWD/target/pr3"
-worker="$HARRIER_TEST_DIR/worker/autonomics-embed-worker"
+worker="$HARRIER_TEST_DIR/worker/scifleet-embed-worker"
 python3 "$tools/test_worker_affinity.py"
 python3 "$tools/test_capacity.py"
 "$py" "$tools/worker_latency.py" "$worker" "$assets/harrier-q8_0.gguf" target/pr6/latency.json

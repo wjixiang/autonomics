@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use acp::{AcpManager, LspAccess, Workspace};
-use autonomics_lsp::{Cursor, FileQuery, LspError, LspService, Query, QueryResult, Severity};
 use research_tools::tools::{ToolError, ToolFunction, ToolRegistration};
 use research_tools::{ToolResult, tool};
+use scifleet_lsp::{Cursor, FileQuery, LspError, LspService, Query, QueryResult, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

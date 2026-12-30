@@ -72,7 +72,7 @@ export function pandocFiles(packet: Packet, styles: Style[]) {
     base.xml === bundled.vancouver
       ? base.xml.replace(
           '<names variable="author">',
-          '<names variable="author"><!-- Autonomics: explicit default name for Pandoc, CC BY-SA 3.0 --><name/>',
+          '<names variable="author"><!-- SciFleet: explicit default name for Pandoc, CC BY-SA 3.0 --><name/>',
         )
       : base.xml;
   return zipSync({

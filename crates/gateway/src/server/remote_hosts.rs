@@ -450,7 +450,7 @@ async fn monitor(client: &reqwest::Client, expected: &Identity) {
 
 async fn open(config: &HostConfig) -> Result<Tunnel, OpenError> {
     let directory = tempfile::Builder::new()
-        .prefix("autonomics-ssh-")
+        .prefix("scifleet-ssh-")
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .map_err(|e| e.to_string())?;
@@ -756,7 +756,7 @@ mod tests {
                 "runtime_id": Uuid::new_v4(),
                 "label": "Old gateway",
                 "ssh_alias": "old-host",
-                "socket": "/home/research/.autonomics/remote/gateway.sock"
+                "socket": "/home/research/.scifleet/remote/gateway.sock"
             }]))
             .unwrap(),
         )

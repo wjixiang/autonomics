@@ -3,9 +3,9 @@
 //!
 //! 1. **Scoped names.** Every Antigravity chat shares one `agy acp` server
 //!    process, so two sessions given a server under one global name would
-//!    collide. Each server Autonomics hands a session is renamed to a unique
+//!    collide. Each server SciFleet hands a session is renamed to a unique
 //!    `<name>_<8 hex>` per scope and definition.
-//! 2. **Wrapped stdio.** A stdio server is handed as `autonomics mcp
+//! 2. **Wrapped stdio.** A stdio server is handed as `scifleet mcp
 //!    stdio-bridge`, so a Windows `.cmd` shim or a Unix launcher survives
 //!    Antigravity's spawn; the real command travels in the environment, in
 //!    chunks no platform's limit exceeds.
@@ -23,7 +23,7 @@ use sha2::Digest;
 use crate::mcp::types::{McpEnvPair, McpServerSpec};
 
 pub const STDIO_BRIDGE_ARGS: [&str; 2] = ["mcp", "stdio-bridge"];
-pub const MCP_STDIO_TARGET_ENV: &str = "AUTONOMICS_MCP_STDIO_TARGET";
+pub const MCP_STDIO_TARGET_ENV: &str = "SCIFLEET_MCP_STDIO_TARGET";
 /// Keep each env entry well below Linux's 128 KiB `MAX_ARG_STRLEN` (and
 /// `cmd.exe`'s 8,191-character limit).
 pub const MAX_ENV_CHUNK_BYTES: usize = 64 * 1024;
@@ -32,8 +32,8 @@ const MAX_SCOPED_NAME_LENGTH: usize = 64;
 const SCOPE_SUFFIX_LENGTH: usize = 8;
 
 /// Split `payload` into env entries each at most `max_chunk_bytes` of UTF-8,
-/// never splitting a character: `AUTONOMICS_MCP_STDIO_TARGET`, then
-/// `AUTONOMICS_MCP_STDIO_TARGET_0`, `_1`, ….
+/// never splitting a character: `SCIFLEET_MCP_STDIO_TARGET`, then
+/// `SCIFLEET_MCP_STDIO_TARGET_0`, `_1`, ….
 pub fn encode_stdio_target_env(payload: &str, max_chunk_bytes: usize) -> Vec<McpEnvPair> {
     if payload.len() <= max_chunk_bytes {
         return vec![McpEnvPair {
@@ -216,10 +216,10 @@ pub fn scope_antigravity_servers(
 }
 
 /// Scope every server's name, and wrap each stdio one behind
-/// `autonomics mcp stdio-bridge` when a launcher is known.
+/// `scifleet mcp stdio-bridge` when a launcher is known.
 ///
 /// `scope_key` names what the servers belong to (`host` for the host's list).
-/// `launcher` is the absolute path of the `autonomics` binary; `None` leaves
+/// `launcher` is the absolute path of the `scifleet` binary; `None` leaves
 /// stdio servers as they are. `windows_cmd_shim`: the launcher is a `.cmd`
 /// script, which Antigravity can only start through `cmd`.
 pub fn wrap_antigravity_servers(
@@ -468,7 +468,7 @@ pub fn diagnose_before_resume(
                         Some(AgyReplacement::McpServersChanged("pre-mcp-cursor"))
                     }
                 }
-                // Adopted external conversations never had Autonomics's
+                // Adopted external conversations never had SciFleet's
                 // servers; adding them is additive only when there are none.
                 None => (!current.is_empty())
                     .then_some(AgyReplacement::McpServersChanged("cursorless-with-mcp")),
@@ -604,7 +604,7 @@ mod tests {
             "antigravity",
             &servers,
             "host",
-            Some(Path::new("/usr/bin/autonomics")),
+            Some(Path::new("/usr/bin/scifleet")),
             false,
         );
         let McpServerSpec::Stdio {
@@ -613,7 +613,7 @@ mod tests {
         else {
             panic!("still stdio");
         };
-        assert_eq!(command, "/usr/bin/autonomics");
+        assert_eq!(command, "/usr/bin/scifleet");
         assert_eq!(
             args,
             &STDIO_BRIDGE_ARGS
@@ -637,21 +637,21 @@ mod tests {
             "antigravity",
             &servers,
             "host",
-            Some(Path::new("C:\\autonomics.cmd")),
+            Some(Path::new("C:\\scifleet.cmd")),
             true,
         );
         let McpServerSpec::Stdio { command, args, .. } = &shim[0] else {
             panic!("still stdio");
         };
         assert_eq!(command, "cmd");
-        assert_eq!(args[..3], ["/c", "C:\\autonomics.cmd", "mcp"]);
+        assert_eq!(args[..3], ["/c", "C:\\scifleet.cmd", "mcp"]);
         // Other harnesses are not touched.
         assert_eq!(
             wrap_antigravity_servers(
                 "codex",
                 &servers,
                 "host",
-                Some(Path::new("/usr/bin/autonomics")),
+                Some(Path::new("/usr/bin/scifleet")),
                 false
             ),
             servers
@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn a_cursor_records_the_servers_a_session_opened_with() {
-        let names = vec!["autonomics".to_string(), "linear".to_string()];
+        let names = vec!["scifleet".to_string(), "linear".to_string()];
         let cursor = record_agy_cursor(None, "agy-login", &names, Some("gemini-2.5-pro"));
         let parsed = read_agy_cursor(Some(&cursor)).unwrap();
         assert_eq!(parsed.auth, "agy-login");

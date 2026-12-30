@@ -53,15 +53,15 @@ async function refreshUi(tabId) {
   else await chrome.action.setPopup({ popup: 'popup.html', tabId }).catch(() => {});
   const info = tabId != null ? tabInfo[tabId] : null;
   if (!settings.origin || !settings.token) {
-    await apply({ setTitle: { title: 'Autonomics Library Connector — connect a gateway first' }, setBadgeText: { text: '' } });
+    await apply({ setTitle: { title: 'SciFleet Library Connector — connect a gateway first' }, setBadgeText: { text: '' } });
   } else if (!settings.online) {
-    await apply({ setTitle: { title: 'Autonomics gateway is not reachable' }, setBadgeText: { text: '×' }, setBadgeBackgroundColor: { color: '#9ca3af' } });
+    await apply({ setTitle: { title: 'SciFleet gateway is not reachable' }, setBadgeText: { text: '×' }, setBadgeBackgroundColor: { color: '#9ca3af' } });
   } else if (info?.type === 'multiple') {
-    await apply({ setTitle: { title: `Save multiple items to Autonomics (${info.label})` }, setBadgeText: { text: String(info.count || '') }, setBadgeBackgroundColor: { color: '#7c3aed' } });
+    await apply({ setTitle: { title: `Save multiple items to SciFleet (${info.label})` }, setBadgeText: { text: String(info.count || '') }, setBadgeBackgroundColor: { color: '#7c3aed' } });
   } else if (info?.type) {
-    await apply({ setTitle: { title: `Save to Autonomics (${info.label})` }, setBadgeText: { text: '●' }, setBadgeBackgroundColor: { color: '#059669' } });
+    await apply({ setTitle: { title: `Save to SciFleet (${info.label})` }, setBadgeText: { text: '●' }, setBadgeBackgroundColor: { color: '#059669' } });
   } else {
-    await apply({ setTitle: { title: 'Save webpage to Autonomics' }, setBadgeText: { text: '' } });
+    await apply({ setTitle: { title: 'Save webpage to SciFleet' }, setBadgeText: { text: '' } });
   }
 }
 
@@ -71,7 +71,7 @@ async function rebuildContextMenu(tab) {
   if (!tab?.id) return;
   const info = tabInfo[tab.id];
   await chrome.contextMenus.create({
-    id: 'save-page', title: info?.type ? `Save to Autonomics (${info.label})` : 'Save webpage to Autonomics',
+    id: 'save-page', title: info?.type ? `Save to SciFleet (${info.label})` : 'Save webpage to SciFleet',
     contexts: ['page', 'action'],
   });
   await chrome.contextMenus.create({ id: 'open-popup', title: 'Connector settings…', contexts: ['action'] });
@@ -88,7 +88,7 @@ const pendingSelections = new Map(); // tabId -> {resolve, entries}
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message, sender).then(sendResponse, error => {
-    console.error('[autonomics]', message?.type, error);
+    console.error('[scifleet]', message?.type, error);
     sendResponse({ error: String(error?.message || error) });
   });
   return true; // async response
@@ -202,7 +202,7 @@ async function startSave(tabId) {
     if (captured.multiple) {
       const entries = await askSelection(tabId, captured.multiple);
       if (!entries?.length) { await report('close'); return; }
-      await report('show', { headline: `Saving to Autonomics via ${captured.label}` });
+      await report('show', { headline: `Saving to SciFleet via ${captured.label}` });
       selections = [];
       for (const entry of entries) {
         await report('itemProgress', { index: selections.length, title: entry.title, progress: 'Fetching…' });
@@ -213,7 +213,7 @@ async function startSave(tabId) {
         });
       }
     } else {
-      await report('show', { headline: `Saving to Autonomics via ${captured.label}` });
+      await report('show', { headline: `Saving to SciFleet via ${captured.label}` });
       selections = [{ capture: captured.items?.[0], pdfUrl: captured.pdfUrl }];
     }
     for (let index = 0; index < selections.length; index += 1) {

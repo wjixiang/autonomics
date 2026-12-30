@@ -1,8 +1,8 @@
 //! Sealed credential vault for host MCP servers (Orca `bot-tool-credentials`).
 //!
-//! Each HTTP server's real address with its saved headers, or Autonomics's own
+//! Each HTTP server's real address with its saved headers, or SciFleet's own
 //! sign-in to it, is sealed whole on the host and bound to its credential id,
-//! so a harness only ever gets Autonomics's relay address and its own grant
+//! so a harness only ever gets SciFleet's relay address and its own grant
 //! token. Every entry is sealed on its own (AES-256-GCM, the id as associated
 //! data), so an entry cannot be swapped in under another id; one that does
 //! not open is left exactly as it is on disk and reported as unreadable.
@@ -25,6 +25,7 @@ use zeroize::Zeroizing;
 use crate::error::{AcpError, Result};
 use crate::mcp::types::McpSignInProblem;
 
+// Persisted v1 format. Changing this identifier would invalidate existing credentials.
 const MAGIC: &[u8] = b"AUTONOMICS_MCP_CREDENTIALS_V1";
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
@@ -49,7 +50,7 @@ pub struct OAuthRecord {
     pub resource_metadata_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
-    /// The registration Autonomics got from the authorization server.
+    /// The registration SciFleet got from the authorization server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,7 +90,7 @@ pub struct OAuthTokens {
     pub scope: Option<String>,
 }
 
-/// Autonomics's own sign-in to an app. `grant` names the sign-in: it changes
+/// SciFleet's own sign-in to an app. `grant` names the sign-in: it changes
 /// when the account is replaced or signed out, never when a token is
 /// refreshed. `revision` changes on every commit, tokens included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +164,7 @@ impl VaultSnapshot {
     }
 
     /// What changes for an editor's stale check: saved values for headers, but
-    /// only the address and sign-in for an app Autonomics signs in to, so a
+    /// only the address and sign-in for an app SciFleet signs in to, so a
     /// refreshed token restarts no session (Orca
     /// `botToolCredentialFingerprints`).
     pub fn fingerprints(&self, ids: &BTreeSet<String>) -> BTreeMap<String, Value> {

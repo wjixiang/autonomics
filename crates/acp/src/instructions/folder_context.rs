@@ -17,14 +17,14 @@ use super::fs_util::{
 use crate::error::Result;
 
 const UPDATE_PASSES: usize = 3;
-const BLOCK_START: &str = "<!-- autonomics:begin -->";
-const BLOCK_END: &str = "<!-- autonomics:end -->";
+const BLOCK_START: &str = "<!-- scifleet:begin -->";
+const BLOCK_END: &str = "<!-- scifleet:end -->";
 
-/// Orca `header`: the first line of a file Autonomics wrote itself, which marks the whole file
+/// Orca `header`: the first line of a file SciFleet wrote itself, which marks the whole file
 /// as its own.
 fn header(agent_name: &str) -> String {
     format!(
-        "<!-- Autonomics writes this file for {agent_name} chats in this folder; edits are replaced. -->"
+        "<!-- SciFleet writes this file for {agent_name} chats in this folder; edits are replaced. -->"
     )
 }
 
@@ -56,7 +56,7 @@ fn skip_js_space(text: &str) -> usize {
         .sum()
 }
 
-/// `text` with every `<!--\s*autonomics:(begin|end)\s*-->` taken out (the `replace` at the top
+/// `text` with every `<!--\s*scifleet:(begin|end)\s*-->` taken out (the `replace` at the top
 /// of Orca `withOrcaText`), so the instructions themselves cannot open or close a block in the
 /// file they go into.
 fn strip_block_markers(text: &str) -> String {
@@ -78,27 +78,33 @@ fn strip_block_markers(text: &str) -> String {
     out
 }
 
-/// The length of `autonomics:(begin|end)` with the whitespace and `-->` around it.
+/// The length of `scifleet:(begin|end)` with the whitespace and `-->` around it.
 fn block_marker_len(text: &str) -> Option<usize> {
     let keyword_at = skip_js_space(text);
-    let keyword = ["autonomics:begin", "autonomics:end"]
-        .into_iter()
-        .find_map(|keyword| {
-            text[keyword_at..]
-                .starts_with(keyword)
-                .then_some(keyword.len())
-        })?;
+    let keyword = [
+        "scifleet:begin",
+        "scifleet:end",
+        "autonomics:begin",
+        "autonomics:end",
+    ]
+    .into_iter()
+    .find_map(|keyword| {
+        text[keyword_at..]
+            .starts_with(keyword)
+            .then_some(keyword.len())
+    })?;
     let close_at = keyword_at + keyword + skip_js_space(&text[keyword_at + keyword..]);
     text[close_at..]
         .starts_with("-->")
         .then_some(close_at + "-->".len())
 }
 
-/// A block marker alone on its line: `^<!-- autonomics:(begin|end) -->\r?$`.
+/// A block marker alone on its line: `^<!-- scifleet:(begin|end) -->\r?$`.
 struct Mark {
     at: usize,
     len: usize,
     begin: bool,
+    legacy: bool,
 }
 
 /// The markers alone on their lines, in order, as Orca `orcaBlockRange`'s `matchAll` finds them.
@@ -111,12 +117,16 @@ fn marks(text: &str) -> Vec<Mark> {
         let body = without_newline
             .strip_suffix('\r')
             .unwrap_or(without_newline);
-        if body == BLOCK_START || body == BLOCK_END {
+        if matches!(
+            body,
+            BLOCK_START | BLOCK_END | "<!-- autonomics:begin -->" | "<!-- autonomics:end -->"
+        ) {
             marks.push(Mark {
                 at,
                 // Like the match, the range runs over the `\r` of a CRLF line, not its `\n`.
                 len: body.len() + usize::from(body.len() != without_newline.len()),
-                begin: body == BLOCK_START,
+                begin: body == BLOCK_START || body == "<!-- autonomics:begin -->",
+                legacy: body.starts_with("<!-- autonomics:"),
             });
         }
         at += line.len();
@@ -128,16 +138,18 @@ fn marks(text: &str) -> Vec<Mark> {
 /// wins, so a stray one the user wrote earlier cannot swallow their text.
 fn block_range(text: &str) -> Option<std::ops::Range<usize>> {
     let marks = marks(text);
-    let start =
-        marks.iter().enumerate().rev().find(|(index, mark)| {
-            mark.begin && marks.get(index + 1).is_some_and(|next| !next.begin)
-        })?;
+    let start = marks.iter().enumerate().rev().find(|(index, mark)| {
+        mark.begin
+            && marks
+                .get(index + 1)
+                .is_some_and(|next| !next.begin && mark.legacy == next.legacy)
+    })?;
     let end = &marks[start.0 + 1];
     Some(start.1.at..end.at + end.len)
 }
 
-/// Autonomics's own file is replaced whole; a file the user wrote keeps their text and gets
-/// Autonomics's block. Ports Orca `withOrcaText`.
+/// SciFleet's own file is replaced whole; a file the user wrote keeps their text and gets
+/// SciFleet's block. Ports Orca `withOrcaText`.
 fn with_text(existing: Option<&str>, raw_text: &str, agent_name: &str) -> String {
     let text = strip_block_markers(raw_text);
     let header = header(agent_name);
@@ -158,8 +170,8 @@ fn with_text(existing: Option<&str>, raw_text: &str, agent_name: &str) -> String
     }
 }
 
-/// Autonomics's own file goes whole (`Some(None)`). From a file the user wrote only its block
-/// goes, with the line break after it and the one blank line Autonomics put before it, so the
+/// SciFleet's own file goes whole (`Some(None)`). From a file the user wrote only its block
+/// goes, with the line break after it and the one blank line SciFleet put before it, so the
 /// user's bytes stay; with no block there is nothing to do (`None`). Ports Orca
 /// `withoutOrcaText`.
 fn without_text(existing: &str, agent_name: &str) -> Option<Option<String>> {
@@ -178,7 +190,7 @@ fn without_text(existing: &str, agent_name: &str) -> Option<Option<String>> {
     };
     let end = range.end + line_break;
     let before = &existing[..start];
-    // The blank line Autonomics put before the block: a line end that follows a line end.
+    // The blank line SciFleet put before the block: a line end that follows a line end.
     let blank_before = before
         .strip_suffix("\r\n")
         .or_else(|| before.strip_suffix('\n'))
@@ -362,7 +374,7 @@ fn real_cwd(cwd: &Path) -> PathBuf {
     std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf())
 }
 
-/// Writes Autonomics's text into `cwd`'s `path` whole, so the agent never reads a half-written
+/// Writes SciFleet's text into `cwd`'s `path` whole, so the agent never reads a half-written
 /// file. A symlink on the way, or a file that cannot be read as UTF-8, stays untouched. The
 /// result is readable only by this host's user, a file the user wrote included, since it now
 /// carries the agent's instructions. An inheritable ACL the user set on the folder still applies
@@ -412,7 +424,7 @@ pub async fn write_folder_context_file(
     Ok((target, written))
 }
 
-/// Takes Autonomics's text back out of `cwd`'s `path`: deletes a file Autonomics wrote for
+/// Takes SciFleet's text back out of `cwd`'s `path`: deletes a file SciFleet wrote for
 /// `agent_name`, or removes only its block from a file the user wrote. A symlink, or a file that
 /// cannot be read as UTF-8, stays. Ports Orca `removeFolderContextFile`.
 pub async fn remove_folder_context_file(cwd: &Path, path: &str, agent_name: &str) -> Result<()> {
@@ -446,7 +458,7 @@ mod tests {
 
     const HERMES: &str = ".hermes.md";
     const HEADER: &str =
-        "<!-- Autonomics writes this file for Hermes chats in this folder; edits are replaced. -->";
+        "<!-- SciFleet writes this file for Hermes chats in this folder; edits are replaced. -->";
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -469,59 +481,57 @@ mod tests {
 
     #[test]
     fn block_ranges_take_the_last_complete_block() {
-        let text = "intro\n<!-- autonomics:begin -->\nKEEP\n<!-- autonomics:end -->\n<!-- autonomics:begin -->\nold\n<!-- autonomics:end -->\n";
+        let text = "intro\n<!-- scifleet:begin -->\nKEEP\n<!-- scifleet:end -->\n<!-- scifleet:begin -->\nold\n<!-- scifleet:end -->\n";
         let range = block_range(text).unwrap();
         assert_eq!(
             &text[range.clone()],
-            "<!-- autonomics:begin -->\nold\n<!-- autonomics:end -->"
+            "<!-- scifleet:begin -->\nold\n<!-- scifleet:end -->"
         );
         assert_eq!(range.start, text.rfind(BLOCK_START).unwrap());
         // A stray begin or end alone is no block, and quoted markers do not count.
-        assert_eq!(block_range("a\n<!-- autonomics:begin -->\n"), None);
-        assert_eq!(block_range("a\n<!-- autonomics:end -->\n"), None);
+        assert_eq!(block_range("a\n<!-- scifleet:begin -->\n"), None);
+        assert_eq!(block_range("a\n<!-- scifleet:end -->\n"), None);
+        assert_eq!(block_range("see <!-- scifleet:begin --> in a line\n"), None);
         assert_eq!(
-            block_range("see <!-- autonomics:begin --> in a line\n"),
+            block_range("  <!-- scifleet:begin -->\n  <!-- scifleet:end -->"),
             None
         );
         assert_eq!(
-            block_range("  <!-- autonomics:begin -->\n  <!-- autonomics:end -->"),
-            None
-        );
-        assert_eq!(
-            block_range("<!-- autonomics:begin --> <!-- autonomics:end -->"),
+            block_range("<!-- scifleet:begin --> <!-- scifleet:end -->"),
             None
         );
         // The last begin that is followed by an end wins.
-        let stray = "a\n<!-- autonomics:begin -->\nb\n<!-- autonomics:begin -->\nc\n<!-- autonomics:end -->\nd";
+        let stray =
+            "a\n<!-- scifleet:begin -->\nb\n<!-- scifleet:begin -->\nc\n<!-- scifleet:end -->\nd";
         assert_eq!(
             &stray[block_range(stray).unwrap()],
-            "<!-- autonomics:begin -->\nc\n<!-- autonomics:end -->"
+            "<!-- scifleet:begin -->\nc\n<!-- scifleet:end -->"
         );
         // CRLF: the range runs over the end marker's `\r`, not its `\n`.
-        let crlf = "intro\r\n<!-- autonomics:begin -->\r\nold\r\n<!-- autonomics:end -->\r\nafter";
+        let crlf = "intro\r\n<!-- scifleet:begin -->\r\nold\r\n<!-- scifleet:end -->\r\nafter";
         let range = block_range(crlf).unwrap();
         assert_eq!(
             &crlf[range.clone()],
-            "<!-- autonomics:begin -->\r\nold\r\n<!-- autonomics:end -->\r"
+            "<!-- scifleet:begin -->\r\nold\r\n<!-- scifleet:end -->\r"
         );
     }
 
     #[test]
     fn the_texts_own_block_markers_are_stripped() {
-        // Orca's markers are not Autonomics's.
+        // Orca's markers are not SciFleet's.
         assert_eq!(
             strip_block_markers("a <!-- orca:begin --> b"),
             "a <!-- orca:begin --> b"
         );
         assert_eq!(
-            strip_block_markers("a<!--\n autonomics:begin \t-->b<!--autonomics:end-->c"),
+            strip_block_markers("a<!--\n scifleet:begin \t-->b<!--scifleet:end-->c"),
             "abc"
         );
         assert_eq!(
-            strip_block_markers("<!-- autonomics:beginx-->"),
-            "<!-- autonomics:beginx-->"
+            strip_block_markers("<!-- scifleet:beginx-->"),
+            "<!-- scifleet:beginx-->"
         );
-        assert_eq!(strip_block_markers("<!--<!-- autonomics:end -->"), "<!--");
+        assert_eq!(strip_block_markers("<!--<!-- scifleet:end -->"), "<!--");
         assert_eq!(trim_end_js("a \u{a0}\r\n\u{feff}"), "a");
     }
 
@@ -533,7 +543,7 @@ mod tests {
         let first = write_hermes(dir.path(), "first text").await;
         assert_eq!(
             first,
-            "My own rules.\n\n<!-- autonomics:begin -->\nfirst text\n<!-- autonomics:end -->\n"
+            "My own rules.\n\n<!-- scifleet:begin -->\nfirst text\n<!-- scifleet:end -->\n"
         );
         let second = write_hermes(dir.path(), "second text").await;
         assert!(second.starts_with("My own rules."));
@@ -543,13 +553,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_autonomics_wrote_is_replaced_whole() {
+    async fn a_file_scifleet_wrote_is_replaced_whole() {
         let dir = tempfile::tempdir().unwrap();
         let first = write_hermes(dir.path(), "first text").await;
         assert_eq!(first, format!("{HEADER}\n\nfirst text\n"));
         let second = write_hermes(dir.path(), "second text").await;
         assert_eq!(second, format!("{HEADER}\n\nsecond text\n"));
-        // An edit to a file Autonomics wrote is replaced, as its first line says.
+        // An edit to a file SciFleet wrote is replaced, as its first line says.
         std::fs::write(dir.path().join(HERMES), format!("{HEADER}\n\nmy edit\n")).unwrap();
         assert_eq!(
             write_hermes(dir.path(), "third").await,
@@ -637,27 +647,27 @@ mod tests {
         // A folder that is a file is no way through either.
         std::fs::write(dir.path().join(".cline"), "not a folder").unwrap();
         assert_eq!(
-            write_folder_context_file(dir.path(), ".cline/rules/autonomics.md", "Cline", "text")
+            write_folder_context_file(dir.path(), ".cline/rules/scifleet.md", "Cline", "text")
                 .await
                 .unwrap(),
-            (dir.path().join(".cline/rules/autonomics.md"), false)
+            (dir.path().join(".cline/rules/scifleet.md"), false)
         );
 
         // A missing folder is made, and the file written under it.
         std::fs::remove_file(dir.path().join(".cline")).unwrap();
         assert_eq!(
-            write_folder_context_file(dir.path(), ".cline/rules/autonomics.md", "Cline", "text")
+            write_folder_context_file(dir.path(), ".cline/rules/scifleet.md", "Cline", "text")
                 .await
                 .unwrap(),
-            (dir.path().join(".cline/rules/autonomics.md"), true)
+            (dir.path().join(".cline/rules/scifleet.md"), true)
         );
         assert_eq!(
-            std::fs::read_to_string(dir.path().join(".cline/rules/autonomics.md")).unwrap(),
-            "<!-- Autonomics writes this file for Cline chats in this folder; edits are replaced. -->\n\ntext\n"
+            std::fs::read_to_string(dir.path().join(".cline/rules/scifleet.md")).unwrap(),
+            "<!-- SciFleet writes this file for Cline chats in this folder; edits are replaced. -->\n\ntext\n"
         );
         assert_eq!(folder_segments(HERMES), Vec::<&str>::new());
         assert_eq!(
-            folder_segments(".cline/rules/autonomics.md"),
+            folder_segments(".cline/rules/scifleet.md"),
             vec![".cline", "rules"]
         );
         assert_eq!(
@@ -679,38 +689,38 @@ mod tests {
     async fn notes_around_stray_markers_survive_crlf_and_later_blocks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(HERMES);
-        std::fs::write(&path, "intro\r\n<!-- autonomics:begin -->\r\nKEEP ME\r\n").unwrap();
+        std::fs::write(&path, "intro\r\n<!-- scifleet:begin -->\r\nKEEP ME\r\n").unwrap();
         let first = write_hermes(dir.path(), "first").await;
         assert!(first.contains("KEEP ME"));
-        // The stray begin is no block, so Autonomics's went after the user's text, trimmed.
+        // The stray begin is no block, so SciFleet's went after the user's text, trimmed.
         assert!(
-            first.ends_with(
-                "KEEP ME\n\n<!-- autonomics:begin -->\nfirst\n<!-- autonomics:end -->\n"
-            )
+            first.ends_with("KEEP ME\n\n<!-- scifleet:begin -->\nfirst\n<!-- scifleet:end -->\n")
         );
         let second = write_hermes(dir.path(), "second").await;
         assert!(
-            second.contains("intro\r\n<!-- autonomics:begin -->\r\nKEEP ME\n\n<!-- autonomics:begin -->\nsecond\n"),
+            second.contains(
+                "intro\r\n<!-- scifleet:begin -->\r\nKEEP ME\n\n<!-- scifleet:begin -->\nsecond\n"
+            ),
             "{second}"
         );
         assert!(!second.contains("\nfirst\n"));
 
         std::fs::write(
             &path,
-            "intro\n<!-- autonomics:begin -->\nold\n<!-- autonomics:end -->\nKEEP ME\n<!-- autonomics:end -->\n",
+            "intro\n<!-- scifleet:begin -->\nold\n<!-- scifleet:end -->\nKEEP ME\n<!-- scifleet:end -->\n",
         )
         .unwrap();
         let fresh = write_hermes(dir.path(), "fresh").await;
         assert_eq!(
             fresh,
-            "intro\n<!-- autonomics:begin -->\nfresh\n<!-- autonomics:end -->\nKEEP ME\n<!-- autonomics:end -->\n"
+            "intro\n<!-- scifleet:begin -->\nfresh\n<!-- scifleet:end -->\nKEEP ME\n<!-- scifleet:end -->\n"
         );
     }
 
     #[tokio::test]
     async fn taking_the_text_back_out_keeps_the_users_bytes() {
         let dir = tempfile::tempdir().unwrap();
-        // A file Autonomics wrote goes whole.
+        // A file SciFleet wrote goes whole.
         let own = dir.path().join("own");
         std::fs::create_dir(&own).unwrap();
         write_folder_context_file(&own, "GEMINI.md", "Gemini", "bot preamble")
@@ -735,7 +745,7 @@ mod tests {
         // Every byte around the block stays as the user wrote it.
         std::fs::write(
             &user,
-            "# Rules\r\n\n```\n    indented code\n```\n  \n<!-- autonomics:begin -->\nbot preamble\n<!-- autonomics:end -->\n\tmore\n",
+            "# Rules\r\n\n```\n    indented code\n```\n  \n<!-- scifleet:begin -->\nbot preamble\n<!-- scifleet:end -->\n\tmore\n",
         )
         .unwrap();
         remove_folder_context_file(dir.path(), "GEMINI.md", "Gemini")
@@ -752,7 +762,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(&user).unwrap(), "My own rules.\n");
-        let bytes = b"caf\xe9\n\n<!-- autonomics:begin -->\nbot\n<!-- autonomics:end -->\n";
+        let bytes = b"caf\xe9\n\n<!-- scifleet:begin -->\nbot\n<!-- scifleet:end -->\n";
         std::fs::write(&user, bytes).unwrap();
         remove_folder_context_file(dir.path(), "GEMINI.md", "Gemini")
             .await
@@ -777,11 +787,11 @@ mod tests {
     }
 
     #[test]
-    fn removal_takes_the_blank_line_autonomics_put_before_the_block() {
+    fn removal_takes_the_blank_line_scifleet_put_before_the_block() {
         // The block ended the file, so the blank line before it goes with it.
         assert_eq!(
             without_text(
-                "user\n\n<!-- autonomics:begin -->\nbot\n<!-- autonomics:end -->\n",
+                "user\n\n<!-- scifleet:begin -->\nbot\n<!-- scifleet:end -->\n",
                 "Gemini"
             ),
             Some(Some("user\n".to_string()))
@@ -789,7 +799,7 @@ mod tests {
         // With a blank line after it too, the user's text is what remains either side.
         assert_eq!(
             without_text(
-                "user\n\n<!-- autonomics:begin -->\nbot\n<!-- autonomics:end -->\n\nmore",
+                "user\n\n<!-- scifleet:begin -->\nbot\n<!-- scifleet:end -->\n\nmore",
                 "Gemini"
             ),
             Some(Some("user\n\nmore".to_string()))
@@ -797,7 +807,7 @@ mod tests {
         // A block the user pasted in without that blank line leaves their line break alone.
         assert_eq!(
             without_text(
-                "user\n<!-- autonomics:begin -->\nbot\n<!-- autonomics:end -->\nmore",
+                "user\n<!-- scifleet:begin -->\nbot\n<!-- scifleet:end -->\nmore",
                 "Gemini"
             ),
             Some(Some("user\nmore".to_string()))
@@ -805,7 +815,7 @@ mod tests {
         // CRLF throughout.
         assert_eq!(
             without_text(
-                "user\r\n\r\n<!-- autonomics:begin -->\r\nbot\r\n<!-- autonomics:end -->\r\n",
+                "user\r\n\r\n<!-- scifleet:begin -->\r\nbot\r\n<!-- scifleet:end -->\r\n",
                 "Gemini"
             ),
             Some(Some("user\r\n".to_string()))
@@ -813,7 +823,7 @@ mod tests {
         assert_eq!(without_text("no block\n", "Gemini"), None);
         assert_eq!(
             without_text(
-                "<!-- Autonomics writes this file for Gemini chats in this folder; edits are replaced. -->\n\nx\n",
+                "<!-- SciFleet writes this file for Gemini chats in this folder; edits are replaced. -->\n\nx\n",
                 "Gemini"
             ),
             Some(None)

@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const PROTOCOL: u32 = 1;
-pub const EXPECTED_BOOT: &str = "x-autonomics-boot";
-pub const EXPECTED_EXECUTOR: &str = "x-autonomics-executor";
+pub const EXPECTED_BOOT: &str = "x-scifleet-boot";
+pub const EXPECTED_EXECUTOR: &str = "x-scifleet-executor";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Identity {

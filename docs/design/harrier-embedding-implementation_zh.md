@@ -63,7 +63,7 @@
 
 ### PR3 实施记录
 
-[构建、安装、运维与离线测试](../../crates/embedding-runtime/README.md) 覆盖原生 CPU 推理、安装任务与进程管理。系统设置和 `autonomics embedding` 共用 Gateway。新增运行状态 `GET /api/v1/embedding/runtime` 和手动卸载进程 `POST /api/v1/embedding/runtime/unload`。安装、固定输入自检和删除均需要精确的配置引用。当前只使用内置可信目录，未发布独立签名目录和公共权重地址。库级启用和检索分别由 PR4、PR5 接入。
+[构建、安装、运维与离线测试](../../crates/embedding-runtime/README.md) 覆盖原生 CPU 推理、安装任务与进程管理。系统设置和 `scifleet embedding` 共用 Gateway。新增运行状态 `GET /api/v1/embedding/runtime` 和手动卸载进程 `POST /api/v1/embedding/runtime/unload`。安装、固定输入自检和删除均需要精确的配置引用。当前只使用内置可信目录，未发布独立签名目录和公共权重地址。库级启用和检索分别由 PR4、PR5 接入。
 
 ### PR4 实施记录
 
@@ -99,11 +99,11 @@
 CLI 通过运行中的网关访问当前 Wiki，输出 JSON。可用 `--no-md`、`--no-notes` 缩小预览范围。下面的修订号和计划 ID 需替换为实际返回值。
 
 ```sh
-autonomics embedding index --library wiki plan
-autonomics embedding index enable --plan-id PLAN_ID --revision 0
-autonomics embedding index status
-autonomics embedding index search '如何测量单个免疫细胞的基因表达？' --tag 方法 --fallback
-autonomics embedding index maintain pause --revision 2
+scifleet embedding index --library wiki plan
+scifleet embedding index enable --plan-id PLAN_ID --revision 0
+scifleet embedding index status
+scifleet embedding index search '如何测量单个免疫细胞的基因表达？' --tag 方法 --fallback
+scifleet embedding index maintain pause --revision 2
 ```
 
 [存储层](../../crates/wiki/src/storage/turso_wiki_storage.rs)与词条更新同事务写入变更序号及分代队列。[后台任务](../../crates/wiki/src/semantic/worker.rs)使用独立连接和可过期的任务租约，事务外分词和推理。块位置与向量分开保存，库内相同模型空间和输入哈希可复用向量。新代追平后，在业务库事务中检查待处理数和标题覆盖再发布。编辑期间严格混合检索可能短暂不可用，侧栏会标明何时仅返回关键词结果。
@@ -117,7 +117,7 @@ autonomics embedding index maintain pause --revision 2
 1. [Gateway daemon](../../crates/gateway/src/daemon.rs) 经 [ResearchServices::open](../../crates/runtime/src/research_services.rs) 创建进程级 EmbeddingManager。只读本地目录，失败只标记语义不可用。依赖由 runtime 向 Wiki 和 Bib 注入，Electron 仅显示界面。
 2. [text-embedding](../../crates/text-embedding/src/provider.rs) 保留 TextEmbedder、embed、batch_embed 与 signature，新增可注入的 EmbeddingResolver 和输入预算接口。解析结果包含同一空间的查询、建库两个调用句柄，按用途调度。用批次位置或唯一 ID 校验一一对应，重复 ID 不得被 BTreeMap 静默覆盖。
 3. 新建 `crates/embedding-runtime` 实现目录、安装、分词、调度和子进程管理。该 crate 依赖 text-embedding，不依赖业务库。原 Ollama 路径仍可独立构造；默认模型 ID 与旧 Ollama tag 分属不同类型。
-4. 单独发布 `autonomics-embed-worker`，以小型原生适配程序链接固定 llama.cpp。通过父子进程专用 stdin/stdout 传长度前缀帧，不开放端口。独立构建让普通 Cargo 编译和 CI 无需 C++ 推理依赖。首个技术验证必须证明 Qwen3Model 无生成头的权重可正确转换、按序列池化和隔离批次；转换不兼容时先修转换或采用同协议替代实现，不把未经验证的第三方 GGUF 当作产品模型。
+4. 单独发布 `scifleet-embed-worker`，以小型原生适配程序链接固定 llama.cpp。通过父子进程专用 stdin/stdout 传长度前缀帧，不开放端口。独立构建让普通 Cargo 编译和 CI 无需 C++ 推理依赖。首个技术验证必须证明 Qwen3Model 无生成头的权重可正确转换、按序列池化和隔离批次；转换不兼容时先修转换或采用同协议替代实现，不把未经验证的第三方 GGUF 当作产品模型。
 5. CLI 的模型管理和混合搜索优先连接当前 Gateway。独立 CLI 显式创建同一管理器时复用文件锁和本地授权；无管理器的 Rust 调用仍可执行词法和旧 Ollama。单个 Gateway 内每种权重最多加载一次，多个进程以独占设备租约避免重复常驻，冲突时报告占用者。
 
 ### 可验证的安装与卸载
@@ -198,7 +198,7 @@ autonomics embedding index maintain pause --revision 2
 
 - [系统设置](../../apps/gui/src/features/system/config.tsx) 新增模型管理页，托管 Harrier 为新库预选，现有 Ollama 表单明确标为外部服务。保留旧 `/embedding-config` 和 Ollama 默认 tag 的兼容语义。模型清单、状态与安装组件放在 `features/embedding/`，其他功能通过 index.ts 导入。
 - [文献设置](../../apps/gui/src/features/bibliography/semantic-search.tsx) 将模型来源与字段拆开，托管模式隐藏 origin、digest、num_ctx 和维度。迁移时展示重建成本和撤销远端使用选项。Wiki 复用安装组件，独立选择范围。搜索框显示当前模式、索引状态和降级原因，结果可跳转。
-- 拟新增 `autonomics embedding list|install|status|verify|remove` 和 `autonomics embedding index plan|enable|status|pause|resume|rebuild|rollback|disable|purge --library bib|wiki`，支持 JSON 输出、等待任务和取消。CLI 与 GUI 调同一服务。CLI 直接打开数据库时无绑定权限不得自动创建模型。
+- 拟新增 `scifleet embedding list|install|status|verify|remove` 和 `scifleet embedding index plan|enable|status|pause|resume|rebuild|rollback|disable|purge --library bib|wiki`，支持 JSON 输出、等待任务和取消。CLI 与 GUI 调同一服务。CLI 直接打开数据库时无绑定权限不得自动创建模型。
 
 ## 6. 分批实施与发布判定
 

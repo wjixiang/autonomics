@@ -4,7 +4,7 @@ import CSL from "citeproc";
 
 const locale = readFileSync(new URL("../src/features/bibliography/csl/locales-en-US.xml", import.meta.url), "utf8");
 const style = `<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text">
-  <info><title>Phase 2 fixture</title><id>urn:autonomics:fixture</id><updated>2026-01-01T00:00:00Z</updated></info>
+  <info><title>Phase 2 fixture</title><id>urn:scifleet:fixture</id><updated>2026-01-01T00:00:00Z</updated></info>
   <citation><layout prefix="[" suffix="]"><text variable="citation-number"/></layout></citation>
   <bibliography><layout><text variable="title" prefix="Test / "/></layout></bibliography>
 </style>`;

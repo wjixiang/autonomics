@@ -17,7 +17,7 @@ const browser = await chromium.launch({
 async function openFile(page, path) {
   const login = await page.request.post(origin + "/api/session", { data: { token } });
   assert(login.ok(), await login.text());
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("nav").first().getByRole("button", { name: "External ACP", exact: true }).click();
   await page.locator(`[data-acp-workspace-open="${workspaceId}"]`).click();
@@ -66,7 +66,7 @@ try {
   const source = await openFile(page, "src/main.rs");
   await source.getByRole("button", { name: "Install rust-analyzer", exact: true }).click();
   await source.getByRole("button", { name: "Manage rust-analyzer", exact: true }).click();
-  await page.getByText("Autonomics managed · 2026-12-21").waitFor();
+  await page.getByText("SciFleet managed · 2026-12-21").waitFor();
   assert.deepEqual(installation, { path: "src/main.rs", revision: 0, version: "2026-12-21" });
   await page.keyboard.press("Escape");
   const line = source.locator(".view-line").filter({ hasText: "double" });

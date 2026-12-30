@@ -50,8 +50,7 @@ impl DataLake {
     }
 
     pub async fn open_in_memory() -> Result<Self> {
-        let root =
-            std::env::temp_dir().join(format!("autonomics-datalake-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("scifleet-datalake-{}", uuid::Uuid::new_v4()));
         let storage = Arc::new(DataLakeStorage::open_in_memory().await?);
         let lake = Self {
             storage,

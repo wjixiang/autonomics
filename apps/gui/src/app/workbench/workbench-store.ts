@@ -35,7 +35,7 @@ export type WorkbenchState = {
   splitRatio: number;
 };
 
-const STORAGE_KEY = "autonomics.workbench.v2";
+const STORAGE_KEY = "scifleet.workbench.v2";
 
 /** Pre-M2 wiki tab persistence; migrated into editor tabs, then removed. */
 const WIKI_TABS_KEY = "wiki.tabs.v1";

@@ -6,7 +6,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8, unzipSync, zipSync } from
 
 const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const part = "word/document.xml";
-const author = "Autonomics";
+const author = "SciFleet";
 const serializer = new XMLSerializer();
 const xml = (node: Node) => serializer.serializeToString(node);
 const child = (node: Element | undefined, name: string) =>

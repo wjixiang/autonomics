@@ -1,5 +1,5 @@
 {
-  "name": "@autonomics/zotero-extractor",
+  "name": "@scifleet/zotero-extractor",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0",

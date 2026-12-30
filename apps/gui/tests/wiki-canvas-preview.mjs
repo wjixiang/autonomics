@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 
 const script = await readFile(new URL("../../../crates/wiki/assets/canvas-preview.js", import.meta.url), "utf8");
 const css = await readFile(new URL("../src/features/wiki/canvas/wiki-canvas.css", import.meta.url), "utf8");
-const browser = await chromium.launch({ executablePath: process.env.AUTONOMICS_CHROMIUM });
+const browser = await chromium.launch({ executablePath: process.env.SCIFLEET_CHROMIUM });
 try {
   const cells = [
     { id: "left", kind: "md", html: "<p>Left</p>", layout: { x: -250, y: -50, width: 200, height: 100 } },

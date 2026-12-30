@@ -45,7 +45,7 @@ pub struct AttachDemoInput {
     title: Option<String>,
     #[desc = "File name ending in .tsx"]
     filename: String,
-    #[desc = "Single TSX module up to 256 KiB with a default-exported React component. Import from react, @autonomics/agent-demo, d3 or animejs. Include all data and local components in the module."]
+    #[desc = "Single TSX module up to 256 KiB with a default-exported React component. Import from react, @scifleet/agent-demo, d3 or animejs. Include all data and local components in the module."]
     source: String,
     #[desc = "Existing demo UUID under the same Wiki entry if saving a revision"]
     previous_attachment_id: Option<String>,

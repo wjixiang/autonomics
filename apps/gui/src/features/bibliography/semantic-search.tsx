@@ -42,7 +42,7 @@ function SemanticSettings({ config, onSaved, onClose }: { config: SemanticConfig
       const response = await gatewayRequest("POST", "/bib/search/semantic/models", { origin: draft.origin, allow_remote: draft.allow_remote }, { signal: modelAbort.current.signal });
       if (!Array.isArray(response.models)) throw new Error(t("semantic.modelDiscoveryUnavailable"));
       if (sequence !== modelSequence.current) return;
-      const installed = response.models.filter((model: any) => typeof model.name === "string" && typeof model.digest === "string" && !model.name.startsWith("autonomics-embedding:"));
+      const installed = response.models.filter((model: any) => typeof model.name === "string" && typeof model.digest === "string" && !model.name.startsWith("scifleet-embedding:"));
       setModels(installed);
       setDraft(current => {
         const match = installed.find((model: { name: string }) => model.name === current.model || model.name === `${current.model}:latest`);

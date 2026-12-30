@@ -378,7 +378,7 @@ async fn external_resources_reload_live_without_restart() {
         Some(json!({
             "pubmed_api_key": "ncbi-live-key",
             "pubmed_email": "researcher@example.org",
-            "pubmed_tool": "autonomics-test",
+            "pubmed_tool": "scifleet-test",
             "openalex_api_key": "oa-live-key",
             "crossref_mailto": "polite@example.org",
             "crossref_plus_api_token": "cr-plus-key",

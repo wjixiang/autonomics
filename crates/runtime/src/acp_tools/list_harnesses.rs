@@ -8,7 +8,7 @@ use serde_json::json;
 
 #[tool(
     name = "acp_list_harnesses",
-    description = "List external ACP harnesses configured in Autonomics (e.g. Claude Code, \
+    description = "List external ACP harnesses configured in SciFleet (e.g. Claude Code, \
                    Codex, Antigravity, Gemini CLI, OpenCode) along with their id, name, \
                    preset, description, tags, default_cwd, permission_mode, and attach_mcp \
                    settings. Call this first before `acp_dispatch` so you can choose the \

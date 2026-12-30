@@ -37,13 +37,13 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         .filter_map(|skill| skill["id"].as_str())
         .collect();
     for expected in [
-        "autonomics-bibliography",
-        "autonomics-wiki",
-        "autonomics-evidence",
-        "autonomics-curation",
+        "scifleet-bibliography",
+        "scifleet-wiki",
+        "scifleet-evidence",
+        "scifleet-curation",
         "wiki-demo",
-        "autonomics-orchestration",
-        "autonomics-browser",
+        "scifleet-orchestration",
+        "scifleet-browser",
     ] {
         assert!(
             ids.contains(&expected),
@@ -54,7 +54,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|skill| skill["id"] == "autonomics-evidence")
+        .find(|skill| skill["id"] == "scifleet-evidence")
         .unwrap();
     assert!(skill["markdown"].is_null());
     assert!(skill["files"].is_null());
@@ -69,7 +69,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|skill| skill["id"] == "autonomics-bibliography")
+        .find(|skill| skill["id"] == "scifleet-bibliography")
         .unwrap();
     assert_eq!(
         bib_skill["file_paths"],
@@ -83,7 +83,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|skill| skill["id"] == "autonomics-orchestration")
+        .find(|skill| skill["id"] == "scifleet-orchestration")
         .unwrap();
     assert_eq!(orchestration_skill["integration"], "daemon_api");
     assert_eq!(orchestration_skill["access"], "read_write");
@@ -100,7 +100,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|skill| skill["id"] == "autonomics-browser")
+        .find(|skill| skill["id"] == "scifleet-browser")
         .unwrap();
     assert_eq!(browser_skill["integration"], "cli");
     assert_eq!(browser_skill["access"], "read_write");
@@ -124,11 +124,11 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     let workspace_id = workspace["id"].as_str().unwrap();
     let workspace_root = Path::new(workspace["root_path"].as_str().unwrap());
     let root = daemon.acp.home_dir();
-    let legacy_skill = workspace_root.join(".agents/skills/autonomics-evidence/SKILL.md");
+    let legacy_skill = workspace_root.join(".agents/skills/scifleet-evidence/SKILL.md");
     std::fs::create_dir_all(legacy_skill.parent().unwrap()).unwrap();
     std::fs::write(&legacy_skill, "legacy workspace skill").unwrap();
-    let shared = root.join(".agents/skills/autonomics-evidence/SKILL.md");
-    let claude_dir = root.join(".claude/skills/autonomics-evidence");
+    let shared = root.join(".agents/skills/scifleet-evidence/SKILL.md");
+    let claude_dir = root.join(".claude/skills/scifleet-evidence");
     let state_url = format!("{base}/skills/system/global");
     let legacy_url = format!("{base}/workspaces/{workspace_id}/system-skills");
 
@@ -163,14 +163,14 @@ async fn bundled_skill_preview_bindings_and_rollback() {
     };
     let restore = |harness_ids: Value| {
         json!({
-            "skill_id": "autonomics-evidence",
+            "skill_id": "scifleet-evidence",
             "harness_ids": harness_ids,
             "action": "rollback",
         })
     };
     let set = |harness_ids: Value, version: Option<&str>| {
         json!({
-            "skill_id": "autonomics-evidence",
+            "skill_id": "scifleet-evidence",
             "harness_ids": harness_ids,
             "action": "set",
             "version": version,
@@ -228,7 +228,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         http.post(format!("{base}/skills/install"))
             .bearer_auth(&daemon.token)
             .json(&json!({
-                "source": { "system": {"id": "autonomics-evidence", "version": "1.0.0"} },
+                "source": { "system": {"id": "scifleet-evidence", "version": "1.0.0"} },
                 "providers": ["codex"],
             }))
             .send()
@@ -266,7 +266,7 @@ async fn bundled_skill_preview_bindings_and_rollback() {
         http.post(format!("{base}/skills/uninstall"))
             .bearer_auth(&daemon.token)
             .json(&json!({
-                "name": "autonomics-evidence",
+                "name": "scifleet-evidence",
                 "conflict_resolution": "replace_and_discard_local",
             }))
             .send()

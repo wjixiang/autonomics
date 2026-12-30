@@ -46,7 +46,7 @@ export function AcpSkillSidebarLayout({ title, children, sidebar, sections, test
     <div className="flex h-full min-h-0 flex-col" data-testid={testId}>
       <ContainerSidebarLayout open={false} onOpenChange={() => {}} sidebar={null} sidebarLabel={label}
         rightOpen={state.open} onRightOpenChange={state.setOpen}
-        rightSidebarLabel={label} rightStorageKey="autonomics.acp.skillSidebar.width" rightDefaultWidth={360}
+        rightSidebarLabel={label} rightStorageKey="scifleet.acp.skillSidebar.width" rightDefaultWidth={360}
         rightSidebar={
           <div className="flex min-h-0 flex-1 flex-col text-xs">
             {selected ? (

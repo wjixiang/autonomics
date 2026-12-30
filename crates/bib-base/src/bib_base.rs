@@ -250,7 +250,7 @@ impl BibBase {
 impl BibCore {
     /// Open (or create) the connections and run migrations.
     pub(crate) async fn open(path: impl AsRef<str>) -> Result<Self> {
-        let engine = match std::env::var("AUTONOMICS_BIB_SEARCH_ENGINE")
+        let engine = match std::env::var("SCIFLEET_BIB_SEARCH_ENGINE")
             .unwrap_or_else(|_| "tantivy".into())
             .to_ascii_lowercase()
             .as_str()
@@ -259,7 +259,7 @@ impl BibCore {
             "legacy" => SearchEngineMode::Legacy,
             _ => {
                 return Err(Error::Unknown(
-                    "AUTONOMICS_BIB_SEARCH_ENGINE must be tantivy or legacy".into(),
+                    "SCIFLEET_BIB_SEARCH_ENGINE must be tantivy or legacy".into(),
                 ));
             }
         };

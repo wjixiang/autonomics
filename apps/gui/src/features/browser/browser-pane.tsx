@@ -44,7 +44,7 @@ type Action = "state" | "go" | "start" | "back" | "forward" | "reload" | "stop" 
 
 declare global {
   interface Window {
-    autonomicsBrowser?: {
+    scifleetBrowser?: {
       setActive(tabId: string, active: boolean): void;
       setBounds(tabId: string, bounds: Bounds | null): void;
       setTheme?(mode: ThemeMode): void;
@@ -75,7 +75,7 @@ export function BrowserPane({
   onNewTab?: () => void;
 }) {
   const { t } = useTranslation("context");
-  const bridge = window.autonomicsBrowser;
+  const bridge = window.scifleetBrowser;
   const viewport = useRef<HTMLDivElement>(null);
   const initialTab = useRef({ url: initialUrl, profileId: initialProfileId });
   initialTab.current = { url: initialUrl, profileId: initialProfileId };

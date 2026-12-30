@@ -20,7 +20,7 @@ if not all((ssh, sshd, keygen)):
     raise SystemExit("Install OpenSSH client and server before running this test.")
 
 with tempfile.TemporaryDirectory(
-    prefix=".autonomics-ssh-test-", dir=pathlib.Path.home()
+    prefix=".scifleet-ssh-test-", dir=pathlib.Path.home()
 ) as directory:
     root = pathlib.Path(directory)
     for name in ('host', 'client'):
@@ -44,7 +44,7 @@ PidFile {root}/sshd.pid
         listener.settimeout(0.05)
         port = listener.getsockname()[1]
         (root / 'known_hosts').write_text(f'[127.0.0.1]:{port} '+(root / 'host.pub').read_text())
-        (root / 'ssh.conf').write_text(f"""Host autonomics-reconnect-fixture
+        (root / 'ssh.conf').write_text(f"""Host scifleet-reconnect-fixture
   HostName 127.0.0.1
   Port {port}
   User {getpass.getuser()}
@@ -82,11 +82,11 @@ PidFile {root}/sshd.pid
                 ))
         worker = threading.Thread(target=accept, daemon=True)
         worker.start()
-        subprocess.run(['cargo', 'build', '--locked', '-p', 'autonomics-executor'], check=True)
+        subprocess.run(['cargo', 'build', '--locked', '-p', 'scifleet-executor'], check=True)
         metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1']))
-        executable = pathlib.Path(metadata['target_directory']) / 'debug' / 'autonomics-executor'
-        env=os.environ | {'PATH':f'{root}:{os.environ["PATH"]}', 'AUTONOMICS_TEST_SSH_PID':str(root / 'ssh.pid'),
-                          'AUTONOMICS_TEST_SSH_DROP':str(drop_request), 'AUTONOMICS_TEST_EXECUTOR':str(executable)}
+        executable = pathlib.Path(metadata['target_directory']) / 'debug' / 'scifleet-executor'
+        env=os.environ | {'PATH':f'{root}:{os.environ["PATH"]}', 'SCIFLEET_TEST_SSH_PID':str(root / 'ssh.pid'),
+                          'SCIFLEET_TEST_SSH_DROP':str(drop_request), 'SCIFLEET_TEST_EXECUTOR':str(executable)}
         try:
             if '--executor-only' in sys.argv:
                 state = root / 'executor'
@@ -103,7 +103,7 @@ PidFile {root}/sshd.pid
                         def tunnel():
                             return subprocess.Popen([
                                 ssh, '-F', root / 'ssh.conf', '-NT', '-o', 'ExitOnForwardFailure=yes',
-                                '-L', f'{local_socket}:{identity["socket"]}', 'autonomics-reconnect-fixture',
+                                '-L', f'{local_socket}:{identity["socket"]}', 'scifleet-reconnect-fixture',
                             ])
 
                         def call(path, method='GET', body=None, expected=200):
@@ -115,8 +115,8 @@ PidFile {root}/sshd.pid
                                 conn.sock = stream
                                 headers = {'Content-Type': 'application/json'}
                                 if path != '/v1/identity':
-                                    headers['X-Autonomics-Boot'] = boot
-                                    headers['X-Autonomics-Executor'] = identity['executor_id']
+                                    headers['X-SciFleet-Boot'] = boot
+                                    headers['X-SciFleet-Executor'] = identity['executor_id']
                                 conn.request(method, path, body, headers)
                                 response = conn.getresponse()
                                 assert response.status == expected, (response.status, response.read())

@@ -1,5 +1,5 @@
-use autonomics_config::ConfigStore;
 use embedding_runtime::*;
+use scifleet_config::ConfigStore;
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -61,7 +61,7 @@ async fn offline_lifecycle() {
     let bin = tmp.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let suffix = std::env::consts::EXE_SUFFIX;
-    let name = format!("autonomics-embed-worker{suffix}");
+    let name = format!("scifleet-embed-worker{suffix}");
     let exe = bin.join(&name);
     std::fs::hard_link(assets.join("worker").join(name), &exe).unwrap();
     let manager = EmbeddingManager::new(Arc::new(ConfigStore::open_in_memory().unwrap()))
@@ -97,7 +97,7 @@ async fn offline_lifecycle() {
     let a = EmbeddingInput::new("en", "single cell RNA sequencing");
     let b = EmbeddingInput::new("zh", "单细胞 RNA-seq");
     let c = EmbeddingInput::new("other", "The price of gold fell on the exchange.");
-    let gpu = format!("autonomics-embed-worker-gpu{suffix}");
+    let gpu = format!("scifleet-embed-worker-gpu{suffix}");
     let companion = assets.join("worker").join(&gpu);
     if companion.is_file() {
         host.probe(&profile).await.unwrap();
@@ -208,7 +208,7 @@ async fn huggingface_download_lifecycle() {
         .unwrap();
     let tmp = tempfile::tempdir_in(&assets).unwrap();
     let exe = assets.join("worker").join(format!(
-        "autonomics-embed-worker{}",
+        "scifleet-embed-worker{}",
         std::env::consts::EXE_SUFFIX
     ));
     let mirror = default_hf_mirror(std::env::var("HF_ENDPOINT").ok().as_deref());
@@ -289,7 +289,7 @@ async fn corrupted_or_oversized_frames_fail_closed() {
     };
     let assets = PathBuf::from(std::env::var_os("HARRIER_TEST_DIR").unwrap());
     let exe = assets.join("worker").join(format!(
-        "autonomics-embed-worker{}",
+        "scifleet-embed-worker{}",
         std::env::consts::EXE_SUFFIX
     ));
     for words in [

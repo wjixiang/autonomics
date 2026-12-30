@@ -8,7 +8,7 @@
 
 export type ThemeMode = "light" | "dark" | "system";
 
-const STORAGE_KEY = "autonomics.theme";
+const STORAGE_KEY = "scifleet.theme";
 
 const listeners = new Set<() => void>();
 let mode: ThemeMode = "dark";

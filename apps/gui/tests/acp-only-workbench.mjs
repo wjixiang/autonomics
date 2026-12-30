@@ -27,7 +27,7 @@ try {
   const calls = [];
   const errors = [];
   page.on("pageerror", error => { errors.push(error.message); console.error(error); });
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   await page.route("**/api/session", route => route.fulfill({ json: {} }));
   await page.route("**/api/v1/**", route => {
     const request = route.request();
@@ -44,7 +44,7 @@ try {
     return route.fulfill({ status: 404, json: { error: "Unmocked test endpoint" } });
   });
   await page.addInitScript(() => {
-    localStorage.setItem("autonomics.workbench.v2", JSON.stringify({
+    localStorage.setItem("scifleet.workbench.v2", JSON.stringify({
       version: 2,
       groups: {
         active: "main",

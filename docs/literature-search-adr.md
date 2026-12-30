@@ -33,7 +33,7 @@ P2 已将默认写入改为仅登记 outbox，停止 `searchTerms` 全文分词�
 1. 10k/100k 文献和 1k/10k 合成全文的 release 规模门槛、进程重开与维护并发采样见 [基准说明](benchmarks/literature-search-p1.md)。合成测试验证边界和规模，不替代人工相关性判断集，也不代表操作系统冷缓存或全部真实语料。
 2. 初次构建按最多 128 篇或约 4 MB Rust 正文缓冲分批送入 Tantivy，报告实际进程峰值内存。确定性暂停测试证明提交暂停时写入、普通浏览和进度读取仍可完成；检索队列本身串行执行重放和查询，维护期间的搜索等待单独报告。
 3. 中文词、位置短语、中英混排、Unicode 大小写、IL-6/HLA/Greek/p53 科研符号，以及真实进程中断、离线恢复由本地测试覆盖。Linux/macOS/Windows 的资格工作流已配置；macOS/Windows 运行结果仍是生产发布前必须取得的证据，不能由 Linux 测试代替。
-4. 旧 API、Agent/TUI 的本地搜索和集合查询进入同一本地引擎；提供索引状态、异步重建和 `AUTONOMICS_BIB_SEARCH_ENGINE=legacy` 回退。升级前退出不写 outbox 的旧版本进程；同一新版本的多个进程可各自重放。P2 继续完成 GUI 与 SDK 的交互闭环。
+4. 旧 API、Agent/TUI 的本地搜索和集合查询进入同一本地引擎；提供索引状态、异步重建和 `SCIFLEET_BIB_SEARCH_ENGINE=legacy` 回退。升级前退出不写 outbox 的旧版本进程；同一新版本的多个进程可各自重放。P2 继续完成 GUI 与 SDK 的交互闭环。
 
 ## 参考
 

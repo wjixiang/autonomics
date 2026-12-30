@@ -292,7 +292,7 @@ async fn read_rate_limits(child: &mut tokio::process::Child) -> Option<Value> {
             .write_all(
                 request(
                     "initialize",
-                    "{\"clientInfo\":{\"name\":\"autonomics\",\"version\":\"0.1.0\"}}",
+                    "{\"clientInfo\":{\"name\":\"scifleet\",\"version\":\"0.1.0\"}}",
                 )
                 .replace("{id}", "1")
                 .as_bytes(),

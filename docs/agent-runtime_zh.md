@@ -39,7 +39,7 @@ agent 身份自动恢复。TUI、HTTP API 和命令行不再支持在 agent 内�
    semantic observations。
 
 所有智能体都可以通过专用工具搜索或读取记忆；自动注入提示的只有紧凑摘要。
-可使用 `AUTONOMICS_USE_MEMORY` 和 `AUTONOMICS_GENERATE_MEMORY` 覆盖运行时默认值。
+可使用 `SCIFLEET_USE_MEMORY` 和 `SCIFLEET_GENERATE_MEMORY` 覆盖运行时默认值。
 
 ## 过程宏 (`agentik-proc`)
 

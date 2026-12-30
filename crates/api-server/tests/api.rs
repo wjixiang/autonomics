@@ -822,7 +822,7 @@ async fn semantic_configuration_is_explicit_validated_and_authenticated() {
 async fn hybrid_http_uses_pinned_provider_hard_filters_evidence_and_bounded_export() {
     // A real local HTTP model protocol fixture, not a relevance evaluation.
     let digest = "a".repeat(64);
-    let tags = serde_json::json!({"models":[{"name":format!("autonomics-embedding:{digest}"),"digest":digest},{"name":"fixture:latest","digest":digest}]});
+    let tags = serde_json::json!({"models":[{"name":format!("scifleet-embedding:{digest}"),"digest":digest},{"name":"fixture:latest","digest":digest}]});
     let model = axum::Router::new()
         .route(
             "/api/tags",
@@ -844,7 +844,7 @@ async fn hybrid_http_uses_pinned_provider_hard_filters_evidence_and_bounded_expo
                         body["model"]
                             .as_str()
                             .unwrap()
-                            .starts_with("autonomics-embedding:")
+                            .starts_with("scifleet-embedding:")
                     );
                     let inputs = body["input"].as_array().unwrap();
                     axum::Json(serde_json::json!({"embeddings":vec![vec![1.,0.];inputs.len()]}))

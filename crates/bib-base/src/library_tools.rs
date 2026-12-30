@@ -771,7 +771,7 @@ struct SearchQueryResult {
                   can read directly with your own file tools (no dedicated reader): \
                   `pdf_path` is the uploaded original (PDF, or the HTML/TXT that \
                   was stored) and `extracted_text_path` is the plain-text or \
-                  Markdown extraction Autonomics already produced from it. \
+                  Markdown extraction SciFleet already produced from it. \
                   Extraction is automatic: prefer `extracted_text_path` over \
                   re-extracting the PDF, and never treat the full text as \
                   unavailable while either path is present. \
@@ -990,7 +990,7 @@ struct GetArticleResult {
     /// HTML/TXT that was stored). Present only when the file exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pdf_path: Option<String>,
-    /// Host filesystem path of the extraction Autonomics already produced
+    /// Host filesystem path of the extraction SciFleet already produced
     /// (`fulltext.md` / `fulltext.txt`). Present only when the file exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     extracted_text_path: Option<String>,
@@ -1076,7 +1076,7 @@ impl GetArticleResult {
                   database; missing IDs are returned with `found: false` rather \
                   than failing the whole call. \
                   \
-                  Full text is never returned inline. Autonomics extracts text from \
+                  Full text is never returned inline. SciFleet extracts text from \
                   every uploaded PDF automatically, so read it with your own file \
                   tools — there is no dedicated reader: \
                   • `extracted_text_path` — host path of the ready-to-read \

@@ -81,7 +81,7 @@ def index_driver(api, exe, pin, fixture):
         return
     require(sys.platform == "linux", "replay_requires_linux")
     api("embedding/runtime/unload", pin)
-    worker = exe.with_name("autonomics-embed-worker")
+    worker = exe.with_name("scifleet-embed-worker")
     backup = worker.with_suffix(".native")
     worker.rename(backup)
     try:

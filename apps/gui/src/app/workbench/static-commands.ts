@@ -26,7 +26,7 @@ import {
 
 function registerShellCommands(): void {
   registerCommands("shell", [
-    ...(window.autonomicsBrowser ? [{
+    ...(window.scifleetBrowser ? [{
       id: "workbench.open-browser",
       title: "Open Browser",
       category: "go" as const,

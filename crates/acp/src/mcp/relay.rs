@@ -1,8 +1,8 @@
-//! Autonomics's loopback relay for MCP servers (Orca `bot-tool-relay`).
+//! SciFleet's loopback relay for MCP servers (Orca `bot-tool-relay`).
 //!
 //! A harness sends each call to `127.0.0.1` with its own grant token, and
-//! Autonomics adds the server's saved headers or its own sign-in's token and
-//! passes the call to the real server and back. A command server Autonomics
+//! SciFleet adds the server's saved headers or its own sign-in's token and
+//! passes the call to the real server and back. A command server SciFleet
 //! runs once for every session is reached through it too. So no saved value
 //! ever reaches a harness's argv, environment or config, and a token granted
 //! to one session opens only the servers that session was given.
@@ -32,17 +32,17 @@ pub const RELAY_PREFIX: &str = "/mcp-relay";
 /// What a relay path names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RelayTarget {
-    /// A server with saved values Autonomics adds, by credential id.
+    /// A server with saved values SciFleet adds, by credential id.
     Credential(String),
-    /// A command server in the host list that Autonomics runs once, by its id.
+    /// A command server in the host list that SciFleet runs once, by its id.
     Process(String),
-    /// A server Autonomics serves itself (the research MCP), by name.
+    /// A server SciFleet serves itself (the research MCP), by name.
     Builtin(String),
 }
 
 /// The id of the built-in research MCP server on the relay.
-pub const BUILTIN_REMOTE: &str = "autonomics-remote";
-pub const BUILTIN_RESEARCH: &str = "autonomics-research";
+pub const BUILTIN_REMOTE: &str = "scifleet-remote";
+pub const BUILTIN_RESEARCH: &str = "scifleet-research";
 
 /// `?normalize=array-items`: Antigravity cannot take array tool parameters
 /// without `items`, so a relayed `tools/list` answer is normalized for it.
@@ -67,7 +67,7 @@ pub fn relay_server_url(origin: &str, credential_id: &str, normalize: bool) -> S
     )
 }
 
-/// The relay address of a host-list command server Autonomics runs once.
+/// The relay address of a host-list command server SciFleet runs once.
 pub fn relay_process_url(origin: &str, server_id: &str, normalize: bool) -> String {
     format!(
         "{origin}{RELAY_PREFIX}/processes/{server_id}/mcp{}",
@@ -79,7 +79,7 @@ pub fn relay_process_url(origin: &str, server_id: &str, normalize: bool) -> Stri
     )
 }
 
-/// The relay address of a server Autonomics serves itself.
+/// The relay address of a server SciFleet serves itself.
 pub fn relay_builtin_url(origin: &str, builtin_id: &str, normalize: bool) -> String {
     format!(
         "{origin}{RELAY_PREFIX}/builtin/{builtin_id}/mcp{}",
@@ -285,15 +285,16 @@ pub fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 
 /// The JSON-RPC error code MCP clients read as "this server needs authorization".
 const SIGN_IN_NEEDED_CODE: i64 = -32001;
-/// Also how the tray knows a server failed only for want of Autonomics's sign-in.
-pub const SIGN_IN_NEEDED: &str = "Sign in to this app in Autonomics to use it.";
+/// Also how the tray knows a server failed only for want of SciFleet's sign-in.
+pub const SIGN_IN_NEEDED: &str = "Sign in to this app in SciFleet to use it.";
 /// A JSON-RPC server error: the call didn't reach the tool, and may work if tried again.
 const UNAVAILABLE_CODE: i64 = -32000;
 const UNAVAILABLE: &str = "This tool can't be used from this computer right now. Try again later.";
 const SESSION_ENDED: &str = "This tool's session ended. Start a new one.";
-const UNREADABLE: &str = "Autonomics can't open this server's saved sign-in or key on this computer. Sign in again, or enter its key again, in Autonomics's MCP servers settings.";
-const LOST: &str = "Autonomics can't find this server's saved sign-in or key on this computer. Sign in again, or enter its key again, in Autonomics's MCP servers settings.";
-const REMOVED: &str = "Autonomics's MCP servers no longer include this server. Your next message picks up the change.";
+const UNREADABLE: &str = "SciFleet can't open this server's saved sign-in or key on this computer. Sign in again, or enter its key again, in SciFleet's MCP servers settings.";
+const LOST: &str = "SciFleet can't find this server's saved sign-in or key on this computer. Sign in again, or enter its key again, in SciFleet's MCP servers settings.";
+const REMOVED: &str =
+    "SciFleet's MCP servers no longer include this server. Your next message picks up the change.";
 
 impl RelayReply {
     fn with(status: u16, headers: Vec<(String, String)>, body: Vec<u8>) -> Self {
@@ -557,7 +558,7 @@ fn normalize_tools_list_body(
 // ─── Sources ───────────────────────────────────────────────────────────────
 
 /// What the relay asks for each call: the real address and headers for one
-/// server, from saved headers or Autonomics's own sign-in (which it refreshes
+/// server, from saved headers or SciFleet's own sign-in (which it refreshes
 /// here).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CredentialAnswer {
@@ -568,11 +569,11 @@ pub enum CredentialAnswer {
         /// stays the same across token refreshes and changes when it is
         /// replaced or signed out; saved headers change it on any edit.
         session: String,
-        /// Autonomics's sign-in only: the token in `headers`, to pass back as
+        /// SciFleet's sign-in only: the token in `headers`, to pass back as
         /// `rejected` after a 401.
         bearer: Option<String>,
     },
-    /// A server Autonomics signs in to with no sign-in a call can use.
+    /// A server SciFleet signs in to with no sign-in a call can use.
     SignInNeeded,
     /// Its key isn't set up here, or the token server didn't answer.
     Unavailable,
@@ -594,7 +595,7 @@ pub trait CredentialSource: Send + Sync {
     async fn shared_server(&self, server_id: &str) -> Option<HostMcpRecord>;
 }
 
-/// A server Autonomics serves itself, as the relay reaches it.
+/// A server SciFleet serves itself, as the relay reaches it.
 #[async_trait::async_trait]
 pub trait BuiltinMcp: Send + Sync {
     /// Answer one JSON-RPC message; `None` for a notification.
@@ -706,7 +707,7 @@ fn probe_report(outcome: std::result::Result<Vec<Value>, String>) -> McpProbeRep
     }
 }
 
-/// List the tools of a remote server that needs nothing of Autonomics's: the
+/// List the tools of a remote server that needs nothing of SciFleet's: the
 /// health check of a server with no saved values and no sign-in.
 pub async fn probe_direct(http: &crate::mcp::oauth::OAuthHttp, url: &str) -> McpProbeReport {
     use crate::mcp::oauth::PROTOCOL_VERSION;
@@ -746,7 +747,7 @@ pub async fn probe_direct(http: &crate::mcp::oauth::OAuthHttp, url: &str) -> Mcp
         let initialized = send(
             json!({
                 "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": { "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "autonomics", "version": "probe" } }
+                "params": { "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "scifleet", "version": "probe" } }
             }),
             None,
         )
@@ -912,7 +913,7 @@ impl Relay {
         }
     }
 
-    /// Serve a server Autonomics itself implements under `id`.
+    /// Serve a server SciFleet itself implements under `id`.
     pub async fn has_builtin(&self, id: &str) -> bool {
         self.builtins.read().await.contains_key(id)
     }
@@ -944,7 +945,7 @@ impl Relay {
         self.processes.reconcile(live).await;
     }
 
-    /// Autonomics is quitting: every token stops working and every child is killed.
+    /// SciFleet is quitting: every token stops working and every child is killed.
     pub async fn close(&self) {
         self.grants.clear().await;
         self.sessions.lock().await.clear();
@@ -987,12 +988,12 @@ impl Relay {
             return RelayReply::method_not_allowed();
         }
         let Some(token) = request.token.as_deref().filter(|token| !token.is_empty()) else {
-            return RelayReply::refused(401, "This tool needs the session's Autonomics MCP token.");
+            return RelayReply::refused(401, "This tool needs the session's SciFleet MCP token.");
         };
         let Some(session_id) = self.grants.session_for_target(token, &request.target).await else {
             // Every token is a hash here, so an unknown one and one that
             // reaches no such server are told apart by nothing it could use.
-            return RelayReply::refused(401, "This tool needs the session's Autonomics MCP token.");
+            return RelayReply::refused(401, "This tool needs the session's SciFleet MCP token.");
         };
         let Some(_slot) = self.admit(request.method) else {
             return RelayReply::refused(429, "Too many tool calls at once.");
@@ -1042,7 +1043,7 @@ impl Relay {
         }
     }
 
-    /// As [`Self::probe`] for a command server Autonomics would start once for
+    /// As [`Self::probe`] for a command server SciFleet would start once for
     /// every session: started for the check, and stopped when its session ends.
     pub async fn probe_shared(&self, record: &HostMcpRecord) -> McpProbeReport {
         let started = std::time::Instant::now();
@@ -1064,7 +1065,7 @@ impl Relay {
                 &dispatch,
                 json!({
                     "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                    "params": { "protocolVersion": crate::mcp::oauth::PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "autonomics", "version": "probe" } }
+                    "params": { "protocolVersion": crate::mcp::oauth::PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "scifleet", "version": "probe" } }
                 }),
                 None,
             )
@@ -1130,7 +1131,7 @@ impl Relay {
         }
     }
 
-    /// A server Autonomics serves itself: no upstream, the same session rules.
+    /// A server SciFleet serves itself: no upstream, the same session rules.
     async fn dispatch_builtin(
         &self,
         id: &str,
@@ -1138,7 +1139,7 @@ impl Relay {
         request: &RelayRequest,
     ) -> RelayReply {
         let Some(builtin) = self.builtins.read().await.get(id).cloned() else {
-            return RelayReply::not_found("Autonomics serves no such server.");
+            return RelayReply::not_found("SciFleet serves no such server.");
         };
         match request.method {
             RelayMethod::Delete => return RelayReply::no_content(),
@@ -1260,7 +1261,7 @@ impl Relay {
         ))
     }
 
-    /// A server with saved values, or one Autonomics signs in to.
+    /// A server with saved values, or one SciFleet signs in to.
     async fn forward(&self, credential_id: &str, request: &RelayRequest) -> RelayReply {
         let body: Option<Vec<u8>> = if request.method == RelayMethod::Post {
             request.body.clone()
@@ -1316,10 +1317,7 @@ impl Relay {
             {
                 Ok(answer) => answer,
                 Err(Refused::Unreachable) => {
-                    return RelayReply::refused(
-                        502,
-                        "Autonomics couldn't reach this tool's server.",
-                    );
+                    return RelayReply::refused(502, "SciFleet couldn't reach this tool's server.");
                 }
                 Err(Refused::Late) => {
                     return RelayReply::refused(504, "The tool's server didn't answer in time.");
@@ -1327,11 +1325,11 @@ impl Relay {
                 Err(Refused::Redirected) => {
                     return RelayReply::refused(
                         502,
-                        "The tool's server redirected; Autonomics won't send its saved values elsewhere.",
+                        "The tool's server redirected; SciFleet won't send its saved values elsewhere.",
                     );
                 }
             };
-            // Only Autonomics's own sign-in can renew a refused token; saved
+            // Only SciFleet's own sign-in can renew a refused token; saved
             // headers are passed on as refused.
             if raw_status == 401 && bearer.is_some() {
                 if rejected.is_some() {
@@ -1641,10 +1639,10 @@ mod tests {
         );
         assert_eq!(
             relay_tool_path(
-                "/mcp-relay/builtin/autonomics-research/mcp",
+                "/mcp-relay/builtin/scifleet-research/mcp",
                 Some("x=1&normalize=array-items")
             ),
-            Some((RelayTarget::Builtin("autonomics-research".into()), true))
+            Some((RelayTarget::Builtin("scifleet-research".into()), true))
         );
         for other in [
             "/mcp-relay/servers/short/mcp",

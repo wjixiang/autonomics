@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::error::{AcpError, Result};
 
-const HELD_PREFIX: &str = ".autonomics-held-";
-const KEPT_INFIX: &str = ".autonomics-kept-";
+const HELD_PREFIX: &str = ".scifleet-held-";
+const KEPT_INFIX: &str = ".scifleet-kept-";
 /// A file held by another live process: wait this long for it to go back.
 const FOREIGN_HOLD_ATTEMPTS: usize = 5;
 const FOREIGN_HOLD_PAUSE_MS: u64 = 20;
@@ -151,7 +151,7 @@ fn link_without_replacing(source: &Path, target: &Path) -> std::io::Result<bool>
 
 /// Puts a file a stopped edit left held back at `target`, never over a newer
 /// save there: that one stays, and the held bytes are kept beside it as
-/// `<target>.autonomics-kept-<content hash>`.
+/// `<target>.scifleet-kept-<content hash>`.
 fn restore_held_at(held: &Path, target: &Path) -> Result<()> {
     if !held.exists() {
         return Ok(());

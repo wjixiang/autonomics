@@ -1,5 +1,5 @@
 //! Research Information Layer MCP (Model Context Protocol) server surface at
-//! `/mcp` and `/mcp-relay/builtin/autonomics-research/mcp`.
+//! `/mcp` and `/mcp-relay/builtin/scifleet-research/mcp`.
 //!
 //! Exposes a policy-gated Knowledge System tool surface (Wiki + Bibliography)
 //! over Streamable HTTP JSON-RPC 2.0 with standard MCP `2025-03-26`
@@ -26,7 +26,6 @@ use std::time::Duration;
 
 use acp::McpAccessMode;
 use arc_swap::ArcSwap;
-use autonomics_config::RuntimeMcpConfig;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -37,6 +36,7 @@ use research_tools::tools::{
 };
 use research_tools::{ToolInputSchema, ToolResult, ToolResultBlock, ToolResultContent};
 use runtime::ResearchServices;
+use scifleet_config::RuntimeMcpConfig;
 use serde_json::{Value, json};
 use wiki::artifacts::ArtifactStore;
 
@@ -499,7 +499,7 @@ impl McpServer {
     }
 
     /// Dispatch a single JSON-RPC message for in-process callers (such as the
-    /// loopback MCP relay serving `builtin/autonomics-research`) under an
+    /// loopback MCP relay serving `builtin/scifleet-research`) under an
     /// explicit per-session policy.
     pub async fn dispatch_rpc_with_policy(
         &self,
@@ -602,7 +602,7 @@ impl McpServer {
                         "tools": { "listChanged": false },
                     },
                     "serverInfo": {
-                        "name": "autonomics-research-mcp",
+                        "name": "scifleet-research-mcp",
                         "version": self.version,
                     },
                     "instructions": instructions,
@@ -909,7 +909,7 @@ fn denial_message(name: &str, meta: McpToolMeta, policy: EffectiveMcpPolicy) -> 
 fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
     if policy.citation_verification {
         return concat!(
-            "Verify citations using local Autonomics evidence. Use wiki_search and wiki_get ",
+            "Verify citations using local SciFleet evidence. Use wiki_search and wiki_get ",
             "to find the Wiki claim, bib_resolve_citekeys to resolve citations, and ",
             "bib_get_article or bib_search_library to review the local bibliography. ",
             "Identify unresolved references and report which evidence you inspected."
@@ -917,7 +917,7 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
         .to_string();
     }
     if !policy.any_write_enabled() {
-        return "Autonomics Research Information Layer MCP server (read-only mode). \
+        return "SciFleet Research Information Layer MCP server (read-only mode). \
                 Use wiki_* tools to search and read curated Wiki entries/canvases, \
                 bib_* tools to search local literature and resolve citekeys, \
                 literature_search to query external databases (PubMed, OpenAlex, \
@@ -932,7 +932,7 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
     }
 
     let mut parts = vec![format!(
-        "Autonomics Research Information Layer MCP server ({} mode).",
+        "SciFleet Research Information Layer MCP server ({} mode).",
         policy.mode.as_str()
     )];
     if policy.enable_wiki_write {
@@ -956,7 +956,7 @@ fn instructions_for_policy(policy: EffectiveMcpPolicy) -> String {
         parts.push(
             "Host MCP registry management is enabled: use host_mcp_list, host_mcp_add, \
              host_mcp_import_paste, and host_mcp_probe to install and verify MCP servers \
-             in Autonomics's managed host registry (instead of editing client-specific \
+             in SciFleet's managed host registry (instead of editing client-specific \
              MCP config files)."
                 .to_string(),
         );
@@ -1249,7 +1249,7 @@ mod tests {
             .await
             .unwrap();
         let instructions = initialization["result"]["instructions"].as_str().unwrap();
-        assert!(instructions.contains("local Autonomics evidence"));
+        assert!(instructions.contains("local SciFleet evidence"));
         for name in excluded
             .map(|(name, _, _)| name)
             .into_iter()

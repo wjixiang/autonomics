@@ -8,11 +8,11 @@
     "cargo test -p bib-base --test discovery_sources -p api-server --test discovery --locked",
     "cargo clippy -p arxiv --all-targets --locked -- -D warnings",
     "cargo clippy -p bib-base -p api-server --lib --locked -- -D warnings",
-    "cargo clippy -p autonomics-gui --all-targets --locked -- -D warnings",
-    "cargo clippy -p autonomics-gui --example discovery_native_smoke --locked -- -D warnings",
+    "cargo clippy -p scifleet-gui --all-targets --locked -- -D warnings",
+    "cargo clippy -p scifleet-gui --example discovery_native_smoke --locked -- -D warnings",
     "npm run build",
     "npm run test:bib-discovery",
-    "cargo build -p autonomics-gui --example discovery_native_smoke --locked",
+    "cargo build -p scifleet-gui --example discovery_native_smoke --locked",
     "node tests/native-discovery.mjs"
   ],
   "sdk_test_results": [

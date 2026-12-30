@@ -8,7 +8,7 @@ await build({
   bundle: true, format: 'esm', target: 'es2022',
   banner: { js: '/*! @license Zotero Reader components: AGPL-3.0. Copyright Corporation for Digital Scholarship.\n * Source revisions and notices: tools/zotero-extractor/UPSTREAM.json and THIRD_PARTY.md.\n * Regenerate: node tools/zotero-extractor/build-frontend.mjs */' },
   plugins: [{
-    name: 'autonomics-host',
+    name: 'scifleet-host',
     setup(build) {
       build.onResolve({ filter: /structured-document-text\// }, args => {
         const relative = args.path.split('structured-document-text/')[1];

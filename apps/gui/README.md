@@ -1,26 +1,26 @@
-# Autonomics ARE GUI
+# SciFleet GUI
 
-Autonomics ARE (Agentic Research Environment) brings agent sessions, project
+SciFleet (Agentic Research Environment) brings agent sessions, project
 files, papers and research notes into one workbench. The web client and Electron
 desktop app share a gateway that keeps agents running when you close the window.
 
 ## Run
 
-For an installed desktop release, open **Autonomics ARE** from your application
+For an installed desktop release, open **SciFleet** from your application
 menu. The packaged app starts its bundled gateway or reconnects to a local
 gateway that is already running. [Installation commands](../../README.md#desktop-install)
 
-When running from source, start the resident gateway with `autonomics serve`.
+When running from source, start the resident gateway with `scifleet serve`.
 From this directory, run
 `npm ci` with Node.js 24, then run `npm run desktop` to open the UI served by
-the gateway. The desktop uses `AUTONOMICS_HTTP_API_ADDR` and
-`AUTONOMICS_HTTP_API_TOKEN` when set. Otherwise it reads `gateway.addr` and
-`gateway.token` from `AUTONOMICS_STATE_DIR` (default `~/.autonomics`),
+the gateway. The desktop uses `SCIFLEET_HTTP_API_ADDR` and
+`SCIFLEET_HTTP_API_TOKEN` when set. Otherwise it reads `gateway.addr` and
+`gateway.token` from `SCIFLEET_STATE_DIR` (default `~/.scifleet`),
 with `127.0.0.1:8765` as the fallback address.
 
 For frontend development, run `npm run dev` and `npm run electron:dev` in
 separate terminals. If Vite is on another port, set
-`AUTONOMICS_ELECTRON_DEV_PORT` before launching Electron.
+`SCIFLEET_ELECTRON_DEV_PORT` before launching Electron.
 
 ## Use the browser with an agent
 
@@ -34,17 +34,17 @@ The desktop and gateway must run under the same user and share a state directory
 To share with an external ACP harness, open its ACP session with **Attach local ARE MCP**
 enabled. From the browser toolbar, select that session and choose **Share with
 ACP session**. The harness uses the `desktop_browser` tool from the
-`autonomics` MCP server, with access tied to that ACP session.
+`scifleet` MCP server, with access tied to that ACP session.
 
 ## Package the desktop app
 
 Run `npm run desktop:package` to build and sync the GUI bundle, compile the
-release `autonomics` backend, embed it in the app resources, and create a bundle
+release `scifleet` backend, embed it in the app resources, and create a bundle
 for the host platform in `desktop-dist/`. On launch the packaged app starts the
-bundled backend with `autonomics serve` (or reuses an already running gateway);
+bundled backend with `scifleet serve` (or reuses an already running gateway);
 the daemon keeps running after the window closes.
 
-Set `AUTONOMICS_BACKEND_BINARY=/path/to/autonomics` to package a prebuilt
+Set `SCIFLEET_BACKEND_BINARY=/path/to/scifleet` to package a prebuilt
 backend without rebuilding the GUI and Rust binary.
 
 ## Gateway-hosted web client

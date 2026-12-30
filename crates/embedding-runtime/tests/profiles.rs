@@ -1,5 +1,5 @@
-use autonomics_config::ConfigStore;
 use embedding_runtime::*;
+use scifleet_config::ConfigStore;
 use std::sync::Arc;
 use text_embedding::{EmbeddingGrant, EmbeddingResolver, LibraryKind, Purpose, ResolveError};
 

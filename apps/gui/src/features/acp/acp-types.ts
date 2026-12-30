@@ -1121,7 +1121,7 @@ export const USAGE_PROVIDERS = [
   "muse",
 ] as const;
 
-/** One external harness whose account quota Autonomics can read. */
+/** One external harness whose account quota SciFleet can read. */
 export type UsageProviderId = (typeof USAGE_PROVIDERS)[number];
 
 /** A quota window: 300 minutes is the 5-hour session, 10080 the week. */

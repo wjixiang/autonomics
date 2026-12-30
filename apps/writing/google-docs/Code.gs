@@ -1,7 +1,7 @@
 /** @OnlyCurrentDoc */
 function onOpen() {
   DocumentApp.getUi()
-    .createMenu("Autonomics")
+    .createMenu("SciFleet")
     .addItem("导入或刷新 / Review JSON", "reviewCitations")
     .addToUi();
 }
@@ -9,7 +9,7 @@ function onOpen() {
 function reviewCitations() {
   const ui = DocumentApp.getUi();
   const answer = ui.prompt(
-    "Autonomics",
+    "SciFleet",
     "Paste citations.json",
     ui.ButtonSet.OK_CANCEL,
   );
@@ -20,9 +20,9 @@ function reviewCitations() {
     throw Error("Use a single tab");
   const body = doc.getBody();
   const store = PropertiesService.getDocumentProperties();
-  const key = "autonomics.version";
+  const key = "scifleet.version";
   const old = JSON.parse(store.getProperty(key) || "null");
-  const lookup = (name) => doc.getNamedRanges("Autonomics_" + name);
+  const lookup = (name) => doc.getNamedRanges("SciFleet_" + name);
   function read(name) {
     const ranges = lookup(name);
     if (ranges.length !== 1) throw Error("Missing or duplicate range " + name);
@@ -79,7 +79,7 @@ function reviewCitations() {
   const before = body.getText();
   if (
     ui.alert(
-      "Autonomics v" + next.version,
+      "SciFleet v" + next.version,
       next.warnings.concat(diff).join("\n") + "\nApply?",
       ui.ButtonSet.YES_NO,
     ) !== ui.Button.YES
@@ -111,7 +111,7 @@ function reviewCitations() {
         start = lead.length;
       }
       doc.addNamedRange(
-        "Autonomics_" + name,
+        "SciFleet_" + name,
         doc
           .newRange()
           .addElement(text, start, start + value.length - 1)

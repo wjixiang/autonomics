@@ -114,10 +114,10 @@ async fn gateway_host_mcp_relay_and_skills_end_to_end() {
             .ends_with("?normalize=array-items")
     );
 
-    // 2. Verify `/mcp-relay/builtin/autonomics-research/mcp` enforces grant tokens
+    // 2. Verify `/mcp-relay/builtin/scifleet-research/mcp` enforces grant tokens
     //    and rejects browser `Origin` headers, then answers `tools/list` when granted.
     let relay_url = format!(
-        "http://{}/mcp-relay/builtin/autonomics-research/mcp?normalize=array-items",
+        "http://{}/mcp-relay/builtin/scifleet-research/mcp?normalize=array-items",
         daemon.addr
     );
     let raw_client = reqwest::Client::new();
@@ -481,12 +481,12 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
     let skill_file = daemon
         .acp
         .home_dir()
-        .join(".agents/skills/autonomics-evidence/SKILL.md");
+        .join(".agents/skills/scifleet-evidence/SKILL.md");
     let script = r#"
         IFS= read -r initialize
         printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true},"sessionCapabilities":{"close":{}}},"authMethods":[]}}'
         IFS= read -r open
-        case "$open" in *'"method":"session/new"'*'/mcp-relay/builtin/autonomics-research/mcp'*) ;; *) exit 3;; esac
+        case "$open" in *'"method":"session/new"'*'/mcp-relay/builtin/scifleet-research/mcp'*) ;; *) exit 3;; esac
         printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"citation-ext"}}'
         IFS= read -r prompt
         printf '%s\n' "$prompt" > citation-prompt.tmp
@@ -523,7 +523,7 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
         missing["error"]
             .as_str()
             .unwrap()
-            .contains("autonomics-evidence")
+            .contains("scifleet-evidence")
     );
 
     let no_http_script = script.replace(r#""http":true"#, r#""http":false"#).replace(
@@ -548,7 +548,7 @@ async fn public_citation_verification_checks_installation_and_limits_mcp() {
             .json(&json!({
                 "action": "set",
                 "harness_ids": [harness_id, no_http_id],
-                "skill_id": "autonomics-evidence",
+                "skill_id": "scifleet-evidence",
                 "revision": null,
             })),
         StatusCode::OK,
@@ -894,7 +894,7 @@ async fn install_mcp_via_acp_route_defaults_to_ask_and_reports_added_servers() {
         IFS= read -r _new
         printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-mcp-install"}}'
         IFS= read -r _prompt
-        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-mcp-install","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Installing ToolUniverse into Autonomics."}}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ext-mcp-install","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Installing ToolUniverse into SciFleet."}}}}'
         printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
         IFS= read -r _close
         printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}'
@@ -938,7 +938,7 @@ async fn install_mcp_via_acp_route_defaults_to_ask_and_reports_added_servers() {
     assert_eq!(started["session"]["permission_mode"], "ask");
     assert_eq!(started["session"]["title"], "MCP Install · tooluniverse");
 
-    // Register the MCP server via Host MCP API (as `autonomics mcp add` would).
+    // Register the MCP server via Host MCP API (as `scifleet mcp add` would).
     expect_json(
         client
             .post(format!("http://{}/api/v1/acp/mcp/servers", daemon.addr))

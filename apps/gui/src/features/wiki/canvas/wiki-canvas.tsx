@@ -83,9 +83,9 @@ import {
   type ViewportState,
 } from "./types";
 
-const VIEWPORT_STORAGE_PREFIX = "autonomics:wiki-canvas-vp:";
-const TILING_STORAGE_PREFIX = "autonomics:wiki-canvas-tiling:";
-const HEIGHTS_STORAGE_PREFIX = "autonomics:wiki-canvas-heights:";
+const VIEWPORT_STORAGE_PREFIX = "scifleet:wiki-canvas-vp:";
+const TILING_STORAGE_PREFIX = "scifleet:wiki-canvas-tiling:";
+const HEIGHTS_STORAGE_PREFIX = "scifleet:wiki-canvas-heights:";
 const MAXIMIZE_GAP = 10;
 const MAXIMIZE_TOP_GAP = 32;
 

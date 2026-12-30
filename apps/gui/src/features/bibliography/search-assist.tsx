@@ -6,10 +6,10 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 
-export function readQueryHistory(key = "autonomics.bib.searchHistory.v1"): string[] {
+export function readQueryHistory(key = "scifleet.bib.searchHistory.v1"): string[] {
   try { const value=JSON.parse(localStorage.getItem(key)??"[]");return Array.isArray(value)?value.filter((item):item is string=>typeof item==="string"&&item.length<=16384).slice(0,20):[]; } catch {return [];}
 }
-export function useQueryHistory(key = "autonomics.bib.searchHistory.v1") {
+export function useQueryHistory(key = "scifleet.bib.searchHistory.v1") {
   const [history,setHistory]=useState(()=>readQueryHistory(key));
   useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(history));}catch{/* Optional history storage. */}},[history,key]);
   return {history,record:(text:string)=>{const query=text.trim();if(query)setHistory(current=>current[0]===query?current:[query,...current.filter(item=>item!==query)].slice(0,20));},clear:()=>setHistory([])};
@@ -63,7 +63,7 @@ export function SearchAssist({ history,onPick,onClear,topic = false }: { history
 export type ResultColumns = {creator:boolean;year:boolean;journal:boolean;files:boolean};
 export function readResultColumns():ResultColumns {
   const fallback={creator:true,year:true,journal:false,files:true};
-  try{const value=JSON.parse(localStorage.getItem("autonomics.bib.columns.v1")??"null");return value?Object.fromEntries(Object.entries(fallback).map(([key,enabled])=>[key,typeof value[key]==="boolean"?value[key]:enabled])) as ResultColumns:fallback;}catch{return fallback;}
+  try{const value=JSON.parse(localStorage.getItem("scifleet.bib.columns.v1")??"null");return value?Object.fromEntries(Object.entries(fallback).map(([key,enabled])=>[key,typeof value[key]==="boolean"?value[key]:enabled])) as ResultColumns:fallback;}catch{return fallback;}
 }
 export function ColumnsPicker({columns,onChange,snippets,onSnippets}:{columns:ResultColumns;onChange:(value:ResultColumns)=>void;snippets:boolean;onSnippets:(value:boolean)=>void}) {
   const { t } = useTranslation("bibliography");

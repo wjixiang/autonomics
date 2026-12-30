@@ -2,12 +2,12 @@
 //! `mcp-servers`).
 //!
 //! One list per host says which MCP servers a session gets, for which
-//! harnesses and workspaces. A server with saved headers, or one Autonomics
-//! signs in to itself, and a command server Autonomics runs once for every
-//! session, reach a harness only through Autonomics's loopback relay with a
+//! harnesses and workspaces. A server with saved headers, or one SciFleet
+//! signs in to itself, and a command server SciFleet runs once for every
+//! session, reach a harness only through SciFleet's loopback relay with a
 //! grant token: no saved value ever reaches the harness's argv, environment
 //! or config files. A harness's own MCP config files are read so a server of
-//! Autonomics's never shadows one the user already has, and — for the four
+//! SciFleet's never shadows one the user already has, and — for the four
 //! harnesses whose CLI reads only its own file — kept in that file under the
 //! user's consent.
 

@@ -162,7 +162,7 @@ function formatLocations(locations: unknown): string[] | undefined {
   return formatted.length ? formatted : undefined;
 }
 
-/** Extract persisted `autonomics_media_ref` entries from an ACP tool call's content blocks. */
+/** Extract persisted `scifleet_media_ref` entries from an ACP tool call's content blocks. */
 function extractStructuredImages(
   blocks: unknown,
   sessionId: string,
@@ -172,7 +172,7 @@ function extractStructuredImages(
   for (const block of blocks) {
     if (!block || typeof block !== "object") continue;
     const item = block as Record<string, unknown>;
-    if (item.type !== "autonomics_media_ref") continue;
+    if (item.type !== "scifleet_media_ref") continue;
     const mediaId = typeof item.media_id === "string" ? item.media_id.trim() : "";
     if (!mediaId) continue;
     const originRaw = typeof item.origin === "string" ? item.origin : "tool_output";

@@ -40,8 +40,8 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
 
   await page.addInitScript(() => {
-    localStorage.setItem("autonomics.lang", "en");
-    localStorage.setItem("autonomics.theme", "dark");
+    localStorage.setItem("scifleet.lang", "en");
+    localStorage.setItem("scifleet.theme", "dark");
   });
 
   const settingWrites = [];
@@ -157,7 +157,7 @@ try {
   await page.getByRole("option", { name: "Off", exact: true }).click();
   await page.getByRole("listbox").waitFor({ state: "hidden" });
   assert.equal(await preview.isDisabled(), true);
-  assert.equal(await page.evaluate(() => localStorage.getItem("autonomics.completionSound")), "off");
+  assert.equal(await page.evaluate(() => localStorage.getItem("scifleet.completionSound")), "off");
   await sound.click();
   await page.getByRole("option", { name: "Low", exact: true }).click();
   await page.getByRole("listbox").waitFor({ state: "hidden" });
@@ -188,7 +188,7 @@ try {
   await page.getByRole("listbox").waitFor({ state: "hidden" });
   await preview.click();
   await page.waitForFunction(() => window.previewEnded);
-  assert.equal(await page.evaluate(() => localStorage.getItem("autonomics.completionTone")), "drop");
+  assert.equal(await page.evaluate(() => localStorage.getItem("scifleet.completionTone")), "drop");
 
   // A 100 ms mono PCM WAV for testing decoding and local persistence.
   const wav = Buffer.alloc(844, 128);
@@ -272,11 +272,11 @@ try {
   await fontSize.fill("0");
   await applyMonaco.click();
   assert.equal(await fontSize.evaluate((input) => input.validity.rangeUnderflow), true);
-  assert.equal(await page.evaluate(() => localStorage.getItem("autonomics.monaco.options")), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("scifleet.monaco.options")), null);
   await fontSize.fill("18");
   await monacoSettings.getByRole("button", { name: "Apply", exact: true }).click();
   await monacoSettings.getByRole("status").getByText("Settings applied").waitFor();
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("autonomics.monaco.options")).fontSize), 18);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("scifleet.monaco.options")).fontSize), 18);
   await shell.getByRole("tab", { name: "Appearance" }).click();
   await monacoTab.click();
   assert.equal(await monacoSettings.getByRole("spinbutton", { name: "Font size" }).inputValue(), "18");

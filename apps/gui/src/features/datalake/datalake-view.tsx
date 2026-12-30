@@ -618,7 +618,7 @@ export function DatalakeView({
         open={sidebarOpen}
         onOpenChange={setSidebarOpen}
         sidebarLabel={t("title")}
-        storageKey="autonomics.datalake.sidebar.width"
+        storageKey="scifleet.datalake.sidebar.width"
         defaultWidth={232}
         minWidth={190}
         maxWidth={340}

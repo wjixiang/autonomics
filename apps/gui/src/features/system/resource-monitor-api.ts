@@ -134,7 +134,7 @@ export type MergedResourceSnapshot = {
   managedProcessCount: number;
 };
 
-export type OwnerKey = "autonomics" | "browsers" | "agents" | "services";
+export type OwnerKey = "scifleet" | "browsers" | "agents" | "services";
 
 export type OwnerMemorySplit = {
   owners: OwnerKey[];
@@ -216,33 +216,33 @@ function safeBytes(v: number | undefined | null): number {
 }
 
 export function computeOwnerSplit(snapshot: MergedResourceSnapshot): OwnerMemorySplit {
-  const autonomics = safeBytes(snapshot.app.memory);
+  const scifleet = safeBytes(snapshot.app.memory);
   const browsers = safeBytes(snapshot.browser?.memory);
   const agents = safeBytes(snapshot.gateway.totals.agents_memory);
   const services =
     safeBytes(snapshot.gateway.totals.lsp_memory) +
     safeBytes(snapshot.gateway.totals.mcp_memory);
 
-  const owners: OwnerKey[] = ["autonomics"];
+  const owners: OwnerKey[] = ["scifleet"];
   if (browsers > 0 || (snapshot.browser && snapshot.browser.tabs.length > 0)) {
     owners.push("browsers");
   }
   owners.push("agents", "services");
 
-  const trackedBytes = autonomics + browsers + agents + services;
+  const trackedBytes = scifleet + browsers + agents + services;
   const hostBytes = safeBytes(snapshot.gateway.host.total_memory);
   const denom = Math.max(hostBytes, trackedBytes) || 1;
 
-  const wAuto = (autonomics / denom) * 100;
+  const wAuto = (scifleet / denom) * 100;
   const wBrowsers = Math.min(100 - wAuto, (browsers / denom) * 100);
   const wAgents = Math.min(100 - (wAuto + wBrowsers), (agents / denom) * 100);
   const wServices = Math.min(100 - (wAuto + wBrowsers + wAgents), (services / denom) * 100);
 
   return {
     owners,
-    bytes: { autonomics, browsers, agents, services },
+    bytes: { scifleet, browsers, agents, services },
     widths: {
-      autonomics: wAuto,
+      scifleet: wAuto,
       browsers: wBrowsers,
       agents: wAgents,
       services: wServices,
@@ -423,8 +423,8 @@ export async function fetchResourceSnapshot(
 ): Promise<MergedResourceSnapshot> {
   const [gateway, desktop] = await Promise.all([
     gatewayRequest("GET", "/system/resources", undefined, { signal }) as Promise<GatewayResourceSnapshot>,
-    window.autonomicsDesktop?.getProcessMetrics
-      ? window.autonomicsDesktop.getProcessMetrics().catch(() => null)
+    window.scifleetDesktop?.getProcessMetrics
+      ? window.scifleetDesktop.getProcessMetrics().catch(() => null)
       : Promise.resolve(null),
   ]);
   return mergeResourceSnapshots(gateway, desktop);

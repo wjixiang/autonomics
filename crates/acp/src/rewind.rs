@@ -2,7 +2,7 @@
 //!
 //! Ported from Orca's `rewindCheckpoints` architecture:
 //! - Before an ordinary user turn runs, capture a snapshot of the session's
-//!   working directory into a hidden Git ref (`refs/autonomics/rewind/<hash>/turn-<seq>`)
+//!   working directory into a hidden Git ref (`refs/scifleet/rewind/<hash>/turn-<seq>`)
 //!   using a scratch `GIT_INDEX_FILE` so the user's real `.git/index` and `HEAD`
 //!   are never modified.
 //! - When rewinding with `restore_files = true`, take a safety backup commit of
@@ -24,8 +24,8 @@ use tokio::sync::Mutex;
 
 use crate::types::RewindCheckpointReason;
 
-pub const REWIND_REF_PREFIX: &str = "refs/autonomics/rewind";
-const REWIND_BACKUP_PREFIX: &str = "refs/autonomics/rewind-backup";
+pub const REWIND_REF_PREFIX: &str = "refs/scifleet/rewind";
+const REWIND_BACKUP_PREFIX: &str = "refs/scifleet/rewind-backup";
 pub const MAX_CHECKPOINTS_PER_SESSION: usize = 100;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -120,10 +120,10 @@ async fn run_git_cmd(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_AUTHOR_NAME", "Autonomics")
-        .env("GIT_AUTHOR_EMAIL", "autonomics@local")
-        .env("GIT_COMMITTER_NAME", "Autonomics")
-        .env("GIT_COMMITTER_EMAIL", "autonomics@local")
+        .env("GIT_AUTHOR_NAME", "SciFleet")
+        .env("GIT_AUTHOR_EMAIL", "scifleet@local")
+        .env("GIT_COMMITTER_NAME", "SciFleet")
+        .env("GIT_COMMITTER_EMAIL", "scifleet@local")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -287,7 +287,7 @@ async fn snapshot_into_ref(
                 &paths.top_level,
                 &["commit-tree", &tree_spec, "-p", head_oid],
                 &[],
-                Some(b"Autonomics rewind checkpoint\n"),
+                Some(b"SciFleet rewind checkpoint\n"),
                 timeout,
             )
             .await?;
@@ -377,7 +377,7 @@ async fn snapshot_into_ref(
                 &paths.top_level,
                 &["commit-tree", &tree_oid, "-p", head_oid],
                 &[],
-                Some(b"Autonomics rewind checkpoint\n"),
+                Some(b"SciFleet rewind checkpoint\n"),
                 timeout,
             )
             .await?
@@ -387,7 +387,7 @@ async fn snapshot_into_ref(
                 &paths.top_level,
                 &["commit-tree", &tree_oid],
                 &[],
-                Some(b"Autonomics rewind checkpoint\n"),
+                Some(b"SciFleet rewind checkpoint\n"),
                 timeout,
             )
             .await?

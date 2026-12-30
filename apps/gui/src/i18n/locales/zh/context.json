@@ -99,7 +99,7 @@
     "resumeMarkup": "继续标注快照",
     "discardMarkup": "丢弃快照和标注",
     "annotateElement": "标注网页元素",
-    "ask": "问 Autonomics",
+    "ask": "问 SciFleet",
     "askHint": "选择网页元素，写下问题后添加到对话上下文",
     "annotateElementHint": "单击元素自动框选并添加批注。按 Esc 取消。",
     "profiles": "浏览器 Profile",

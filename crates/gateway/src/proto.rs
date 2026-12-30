@@ -218,7 +218,7 @@ pub struct ConfigSection {
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ConfigFieldOrigin {
     /// `default` | `db` | `env` | `cli`
-    pub source: autonomics_config::ConfigSource,
+    pub source: scifleet_config::ConfigSource,
     /// The environment variable that supplied the value, when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,

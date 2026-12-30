@@ -360,7 +360,7 @@ async fn wait_for_turn<P: OutputProcessor>(
             .iter()
             .any(|permission| permission.turn_id.as_deref() == Some(turn))
         {
-            return Err("ACP requested interactive approval. Run the task in the Autonomics interface to review approval requests.".into());
+            return Err("ACP requested interactive approval. Run the task in the SciFleet interface to review approval requests.".into());
         }
         if !detail.summary.live || detail.summary.status == acp::SessionStatus::Error {
             return Err(detail
@@ -377,14 +377,14 @@ async fn connect_or_hint() -> Result<gateway::GatewayClient, RunError> {
         Ok(Some(_)) => {}
         Ok(None) => {
             return Err(RunError::Gateway(
-                "the gateway daemon is not running — start it with `autonomics serve` \
+                "the gateway daemon is not running — start it with `scifleet serve` \
                  before running headless prompts"
                     .into(),
             ));
         }
         Err(e) => {
             return Err(RunError::Gateway(format!(
-                "cannot reach the gateway daemon: {e} (check `autonomics serve status`)"
+                "cannot reach the gateway daemon: {e} (check `scifleet serve status`)"
             )));
         }
     }

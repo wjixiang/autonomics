@@ -1,4 +1,4 @@
-//! Core bibliographic data types for the `autonomics` workspace.
+//! Core bibliographic data types for the `scifleet` workspace.
 //!
 //! This crate is intentionally free of I/O and external API dependencies.
 //! It defines the canonical [`Article`] model and all related types

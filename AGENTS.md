@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Autonomics is a Rust workspace with a React/TypeScript interface. The CLI lives in `apps/autonomics/` and the Electron shell in `apps/gui/electron/`. Put GUI feature code in `apps/gui/src/features/` and static assets in `apps/gui/public/`.
+SciFleet is a Rust workspace with a React/TypeScript interface. The CLI lives in `apps/scifleet/` and the Electron shell in `apps/gui/electron/`. Put GUI feature code in `apps/gui/src/features/` and static assets in `apps/gui/public/`.
 
 Shared Rust code lives in `crates/`, including the runtime, gateway, bibliography, wiki, and VFS. Use each crate’s `tests/` directory for integration tests.
 
@@ -10,8 +10,8 @@ Shared Rust code lives in `crates/`, including the runtime, gateway, bibliograph
 
 Use the Rust toolchain pinned in `rust-toolchain.toml`. GUI CI uses Node.js 24. Run Cargo commands from the repository root.
 
-- `cargo build --locked -p autonomics` builds the CLI with the checked-in dependency versions.
-- `cargo run -p autonomics -- serve` starts the local gateway.
+- `cargo build --locked -p scifleet` builds the CLI with the checked-in dependency versions.
+- `cargo run -p scifleet -- serve` starts the local gateway.
 - From `apps/gui/`, run `npm ci`, then `npm run dev` to start Vite on port 1420.
 - On a clean checkout or after a frontend change, run `npm run build:gateway` in `apps/gui/` before building the gateway/CLI. It type-checks, builds, and syncs the bundle to `crates/gateway/gui-dist/` (gitignored and not committed; CI builds it before running Cargo).
 

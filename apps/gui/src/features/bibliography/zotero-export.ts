@@ -104,7 +104,7 @@ function metadata(article: BibArticle & { month?: number }) {
     tags: article.keywords?.map((tag) => ({ tag })),
     notes: [] as Row[],
     attachments: [] as Row[],
-    autonomicsV1: {
+    scifleetV1: {
       fields,
       authors: article.authors,
       identifiers: article.identifiers,
@@ -202,7 +202,7 @@ export async function exportZoteroLibrary(
           key: n.item_key || n.id,
           itemType: "note",
           note: "<p>" + n.content.replaceAll("&", "&amp;").replaceAll("<", "&lt;") + "</p>",
-          autonomicsAnnotation: n,
+          scifleetAnnotation: n,
         });
       }
       for (const file of detail.attachments) {
@@ -267,11 +267,11 @@ export async function exportZoteroLibrary(
               annotationText: n.kind === "highlight" ? n.content : undefined,
               annotationComment: n.kind === "highlight" ? n.comment : n.content,
               annotationPosition: JSON.stringify({ pageIndex: n.page - 1, rects }),
-              autonomicsRects: n.rects,
+              scifleetRects: n.rects,
               tags: n.tags
                 .filter((tag: string) => !tag.startsWith("zotero-annotation:") && !tag.startsWith("edition-"))
                 .map((tag: string) => ({ tag })),
-              autonomicsOriginal: source?.autonomicsOriginal ?? source,
+              scifleetOriginal: source?.scifleetOriginal ?? source,
             });
           }
         } finally {
@@ -284,7 +284,7 @@ export async function exportZoteroLibrary(
           title: file.title,
           itemType: "attachment",
           annotations,
-          autonomicsHash: file.storage_hash,
+          scifleetHash: file.storage_hash,
         };
         if (file.key === detail.fulltext?.attachment_key) item.attachments.unshift(entry);
         else item.attachments.push(entry);

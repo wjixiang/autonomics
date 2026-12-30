@@ -329,7 +329,7 @@ async fn desktop_token(db_path: &Path) -> Result<Option<String>, String> {
     if !db_path.is_file() {
         return Ok(None);
     }
-    let scratch = std::env::temp_dir().join(format!("autonomics-cursor-{}", uuid::Uuid::new_v4()));
+    let scratch = std::env::temp_dir().join(format!("scifleet-cursor-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch).map_err(|e| format!("copy Cursor state: {e}"))?;
     let copy = scratch.join("state.vscdb");
     let outcome = async {

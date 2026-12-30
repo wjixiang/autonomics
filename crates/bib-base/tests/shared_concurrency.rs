@@ -175,7 +175,7 @@ use bib_base::BibHttpOptions;
 #[tokio::test]
 async fn open_with_custom_http_options_succeeds() {
     let opts = BibHttpOptions {
-        user_agent: Some("autonomics-tests/0.1".into()),
+        user_agent: Some("scifleet-tests/0.1".into()),
         connect_timeout: Some(Duration::from_secs(5)),
         request_timeout: Some(Duration::from_secs(15)),
         proxy_url: None,
@@ -192,7 +192,7 @@ async fn open_with_custom_http_options_succeeds() {
 #[test]
 fn http_options_roundtrip() {
     let opts = BibHttpOptions {
-        user_agent: Some("autonomics/1.0".into()),
+        user_agent: Some("scifleet/1.0".into()),
         connect_timeout: Some(Duration::from_secs(7)),
         request_timeout: Some(Duration::from_secs(45)),
         proxy_url: Some("http://proxy.local:3128".into()),
@@ -258,7 +258,7 @@ async fn every_source_client_is_built_from_the_shared_http_options() {
     ] {
         assert!(got.contains("1080"), "{name} ignored the proxy: {got}");
         assert!(
-            got.contains("autonomics-bib-base"),
+            got.contains("scifleet-bib-base"),
             "{name} user agent: {got}"
         );
     }

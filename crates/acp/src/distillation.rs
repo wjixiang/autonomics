@@ -11,7 +11,7 @@ use crate::types::{
 };
 
 /// Live configuration governing automatic idle-triggered Wiki experience
-/// distillation (synced from `wiki.distillation` in `autonomics-config`).
+/// distillation (synced from `wiki.distillation` in `scifleet-config`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistillationConfig {
     pub enabled: bool,
@@ -71,7 +71,7 @@ pub fn build_distillation_prompt(
 
     let mut prompt = format!(
         concat!(
-            "You are running in an isolated forked session to distill reusable experience and knowledge into the Autonomics Wiki.\n",
+            "You are running in an isolated forked session to distill reusable experience and knowledge into the SciFleet Wiki.\n",
             "- Source session: `{source_title}`\n",
             "{workspace_line}",
             "- Scope: {scope_note}\n",

@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     if (cpu_threads < 1 || cpu_threads > 8) return 2;
     llama_backend_init();
     auto mp = llama_model_default_params();
-#ifdef AUTONOMICS_EMBED_GPU
+#ifdef SCIFLEET_EMBED_GPU
     auto *device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
     if (!device) device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
     if (!device) return 20;

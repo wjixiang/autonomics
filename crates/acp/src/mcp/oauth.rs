@@ -1,8 +1,8 @@
-//! Autonomics as the OAuth client of an MCP app (Orca `bots/tool-oauth`).
+//! SciFleet as the OAuth client of an MCP app (Orca `bots/tool-oauth`).
 //!
 //! One sign-in per host-list server, kept on the host in the sealed vault,
 //! refreshed and revoked here, so a harness never holds a token: it reaches
-//! the server only through Autonomics's relay. OAuth 2.1 with PKCE (RFC 7636),
+//! the server only through SciFleet's relay. OAuth 2.1 with PKCE (RFC 7636),
 //! dynamic registration (RFC 7591), resource indicators (RFC 8707), issuer
 //! checks (RFC 9207) and revocation (RFC 7009), following the MCP
 //! authorization spec (2025-06-18) over RFC 9728 protected-resource metadata
@@ -158,7 +158,7 @@ impl OAuthResponse {
     }
 }
 
-/// The only way Autonomics's sign-in code reaches an authorization server.
+/// The only way SciFleet's sign-in code reaches an authorization server.
 /// Metadata names the endpoints the code, verifier and refresh token are
 /// posted to, so every request is checked here, not just the first.
 #[derive(Clone)]
@@ -408,7 +408,7 @@ fn urlencode(text: &str) -> String {
 
 // ─── Discovery ─────────────────────────────────────────────────────────────
 
-/// Where an app signs Autonomics in, as discovery found it.
+/// Where an app signs SciFleet in, as discovery found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthServer {
     pub issuer: String,
@@ -435,9 +435,9 @@ pub enum AuthNeed {
     /// The app answered an MCP request without a sign-in and names no
     /// authorization server.
     None,
-    /// Autonomics signs in to it.
+    /// SciFleet signs in to it.
     Oauth(Box<AuthServer>),
-    /// It needs a sign-in Autonomics cannot make yet: no dynamic registration.
+    /// It needs a sign-in SciFleet cannot make yet: no dynamic registration.
     Unsupported,
     /// No answer to decide on: unreachable, a server error, or not an MCP
     /// server. Try again later.
@@ -579,7 +579,7 @@ async fn probe(
         "params": {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {},
-            "clientInfo": { "name": "Autonomics", "version": "1" }
+            "clientInfo": { "name": "SciFleet", "version": "1" }
         }
     });
     let response = http
@@ -920,7 +920,7 @@ fn authorizable_scope(client: &Value, wanted: Option<&str>) -> Option<String> {
     }
 }
 
-/// What Autonomics registers as: a public native client (RFC 8252) for one
+/// What SciFleet registers as: a public native client (RFC 8252) for one
 /// exact redirect.
 fn client_metadata(server: &AuthServer, redirect_uri: &str) -> Value {
     let methods = server
@@ -937,7 +937,7 @@ fn client_metadata(server: &AuthServer, redirect_uri: &str) -> Value {
         None
     };
     let mut metadata = json!({
-        "client_name": "Autonomics ARE",
+        "client_name": "SciFleet",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"]
@@ -985,7 +985,7 @@ async fn register_once(
     .await
 }
 
-/// Registers Autonomics for `scope`. A server that answers a scoped
+/// Registers SciFleet for `scope`. A server that answers a scoped
 /// registration with an OAuth error is registered without one, as before
 /// scopes were sent.
 async fn register_client(
@@ -1938,7 +1938,7 @@ impl OAuthSignIn {
         })
     }
 
-    /// Signs Autonomics out of the server: its tokens are revoked, and its row
+    /// Signs SciFleet out of the server: its tokens are revoked, and its row
     /// reads signed out, ready to sign in again.
     pub async fn sign_out(
         &self,
@@ -2093,7 +2093,7 @@ pub async fn serve_callback(
         None => (
             "404 Not Found",
             "No sign-in is waiting for this",
-            "The link does not match a sign-in started from Autonomics ARE.".to_string(),
+            "The link does not match a sign-in started from SciFleet.".to_string(),
         ),
         Some(attempt) => {
             let host = url::Url::parse(&attempt.issuer)
@@ -2104,14 +2104,14 @@ pub async fn serve_callback(
                 (
                     "409 Conflict",
                     "Sign-in cancelled",
-                    "This sign-in was cancelled or replaced. Start it again from Autonomics ARE."
+                    "This sign-in was cancelled or replaced. Start it again from SciFleet."
                         .to_string(),
                 )
             } else if attempt.is_expired() {
                 (
                     "410 Gone",
                     "Sign-in expired",
-                    "The sign-in expired. Start it again from Autonomics ARE.".to_string(),
+                    "The sign-in expired. Start it again from SciFleet.".to_string(),
                 )
             } else {
                 match oauth
@@ -2121,7 +2121,7 @@ pub async fn serve_callback(
                     Ok(()) => (
                         "200 OK",
                         "Signed in",
-                        format!("Autonomics ARE is now signed in to {host}."),
+                        format!("SciFleet is now signed in to {host}."),
                     ),
                     Err(error) => (
                         "400 Bad Request",
@@ -2286,7 +2286,7 @@ mod tests {
         }
     }
 
-    /// An app that needs Autonomics's sign-in and supports dynamic
+    /// An app that needs SciFleet's sign-in and supports dynamic
     /// registration; its token endpoint issues numbered tokens and remembers
     /// revocations.
     fn oauth_app(with_registration: Arc<AtomicBool>) -> impl Fn(u16) -> Arc<Handler> {
@@ -2409,7 +2409,7 @@ mod tests {
         let http = OAuthHttp::new();
         let app = Mock::start(oauth_app(Arc::new(AtomicBool::new(true)))).await;
         let AuthNeed::Oauth(server) = discover_auth(&http, &app.url(), false).await else {
-            panic!("the app needs Autonomics's sign-in");
+            panic!("the app needs SciFleet's sign-in");
         };
         assert_eq!(server.issuer, app.base());
         assert_eq!(server.scope.as_deref(), Some("read"));

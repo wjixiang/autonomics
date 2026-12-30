@@ -5,7 +5,7 @@
 //! `models` / `configOptions` or implementing `session/set_model` /
 //! `session/set_config_option`.
 //!
-//! To give Autonomics full model and reasoning-effort visibility and switching
+//! To give SciFleet full model and reasoning-effort visibility and switching
 //! for Freehand sessions:
 //! - Available models are discovered by running the harness's own `freehand models`
 //!   subcommand under the session's effective environment (honoring `FREEHAND_HOME`

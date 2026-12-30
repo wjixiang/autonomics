@@ -1,4 +1,4 @@
-//! Independent ACP (Agent Client Protocol v1) subsystem for Autonomics ARE.
+//! Independent ACP (Agent Client Protocol v1) subsystem for SciFleet.
 //!
 //! Manages all external ACP harnesses (37 built-in presets +
 //! live Official ACP Registry import), independent Turso persistence (`acp.db`),

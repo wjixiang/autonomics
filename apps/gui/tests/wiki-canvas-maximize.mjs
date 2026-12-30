@@ -31,7 +31,7 @@ const DEMO_ENTRY = {
   content: '',
 };
 
-const DEMO_SOURCE = `import { Demo, Panel } from "@autonomics/agent-demo";
+const DEMO_SOURCE = `import { Demo, Panel } from "@scifleet/agent-demo";
 
 export default function InteractiveDemo() {
   return (
@@ -75,8 +75,8 @@ try {
   });
   await context.addInitScript(() => {
     if (window !== window.top) return;
-    localStorage.setItem('autonomics.theme', 'dark');
-    localStorage.setItem('autonomics.language', 'zh');
+    localStorage.setItem('scifleet.theme', 'dark');
+    localStorage.setItem('scifleet.language', 'zh');
   });
 
   const page = await context.newPage();

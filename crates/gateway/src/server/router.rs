@@ -29,7 +29,7 @@ pub fn api_router(state: GatewayState) -> Router {
         .merge(resources::routes())
         // ── daemon lifecycle ──
         // No shutdown route: stopping the daemon goes through SIGTERM
-        // (`autonomics serve stop`), never the API.
+        // (`scifleet serve stop`), never the API.
         .route("/gateway/status", get(lifecycle::gateway_status))
         // ── hydration ──
         .route("/state", get(hydration::get_state))
@@ -110,7 +110,7 @@ async fn wiki_v2_auth(
 /// Auth policy: the gateway API is always guarded — by the bearer
 /// token (the env token when provided, else the generated token file)
 /// or by a browser session cookie. The bib module keeps its documented
-/// contract — open on loopback unless `AUTONOMICS_HTTP_API_TOKEN` is
+/// contract — open on loopback unless `SCIFLEET_HTTP_API_TOKEN` is
 /// set, in which case that env token also guards it. Swagger UI and its
 /// OpenAPI document are metadata-only and intentionally
 /// browser-loadable; the operations they describe still require a

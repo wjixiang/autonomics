@@ -39,7 +39,7 @@ try {
   });
 
   await page.addInitScript(() => {
-    localStorage.setItem('autonomics.lang', 'zh');
+    localStorage.setItem('scifleet.lang', 'zh');
   });
 
   const now = Math.floor(Date.now() / 1000);

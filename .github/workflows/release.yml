@@ -67,15 +67,15 @@ jobs:
           npm ci --prefix apps/gui
           npm --prefix apps/gui run build:gateway
       - name: Build release binary
-        run: cargo build --release --locked -p autonomics --target "$TARGET"
+        run: cargo build --release --locked -p scifleet --target "$TARGET"
         env:
           TARGET: ${{ matrix.target }}
           RUSTFLAGS: ${{ matrix.rustflags }}
-          AUTONOMICS_HARRIER_ROLLOUT: ${{ vars[matrix.rollout_var] == 'open' && 'open' || 'closed' }}
+          SCIFLEET_HARRIER_ROLLOUT: ${{ vars[matrix.rollout_var] == 'open' && 'open' || 'closed' }}
       - name: Build pinned CPU embedding sidecar
         run: |
           cmake -S crates/embedding-runtime/native -B target/embed-worker -DCMAKE_BUILD_TYPE=Release
-          cmake --build target/embed-worker --config Release --target autonomics-embed-worker --parallel 3
+          cmake --build target/embed-worker --config Release --target scifleet-embed-worker --parallel 3
           cmake --install target/embed-worker --config Release --prefix target/embed-dist --component worker
       - name: Install Vulkan development headers (Linux)
         if: runner.os == 'Linux'
@@ -90,24 +90,24 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: '3'
         run: |
-          cmake -S crates/embedding-runtime/native -B target/embed-gpu -DCMAKE_BUILD_TYPE=Release -DAUTONOMICS_EMBED_GPU=ON
-          cmake --build target/embed-gpu --config Release --target autonomics-embed-worker-gpu --parallel 3
+          cmake -S crates/embedding-runtime/native -B target/embed-gpu -DCMAKE_BUILD_TYPE=Release -DSCIFLEET_EMBED_GPU=ON
+          cmake --build target/embed-gpu --config Release --target scifleet-embed-worker-gpu --parallel 3
           cmake --install target/embed-gpu --config Release --prefix target/embed-dist --component worker
       - name: Package release binary
         run: |
           set -euo pipefail
           mkdir dist
-          cp target/embed-dist/bin/autonomics-embed-worker* dist/
+          cp target/embed-dist/bin/scifleet-embed-worker* dist/
           cp -R target/embed-dist/share/licenses dist/embedding-licenses
           if [[ "$RUNNER_OS" == Windows ]]; then
-            cp "target/$TARGET/release/autonomics.exe" dist/autonomics.exe
-            dist/autonomics.exe --help >/dev/null
+            cp "target/$TARGET/release/scifleet.exe" dist/scifleet.exe
+            dist/scifleet.exe --help >/dev/null
             # shellcheck disable=SC2016
-            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/autonomics.exe,dist/autonomics-embed-worker.exe,dist/autonomics-embed-worker-gpu.exe,dist/embedding-licenses -DestinationPath "dist/autonomics-$env:TARGET.zip"'
+            pwsh -NoProfile -Command 'Compress-Archive -LiteralPath dist/scifleet.exe,dist/scifleet-embed-worker.exe,dist/scifleet-embed-worker-gpu.exe,dist/embedding-licenses -DestinationPath "dist/scifleet-$env:TARGET.zip"'
           else
-            cp "target/$TARGET/release/autonomics" dist/autonomics
-            dist/autonomics --help >/dev/null
-            tar -C dist -czf "dist/autonomics-$TARGET.tar.gz" autonomics autonomics-embed-worker autonomics-embed-worker-gpu embedding-licenses
+            cp "target/$TARGET/release/scifleet" dist/scifleet
+            dist/scifleet --help >/dev/null
+            tar -C dist -czf "dist/scifleet-$TARGET.tar.gz" scifleet scifleet-embed-worker scifleet-embed-worker-gpu embedding-licenses
           fi
         env:
           TARGET: ${{ matrix.target }}
@@ -118,11 +118,11 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           ROLLOUT: ${{ vars[matrix.rollout_var] == 'open' && 'open' || 'closed' }}
-          AUTONOMICS_EMBEDDING_MIRROR: ${{ vars.AUTONOMICS_EMBEDDING_MIRROR }}
+          SCIFLEET_EMBEDDING_MIRROR: ${{ vars.SCIFLEET_EMBEDDING_MIRROR }}
         run: |
           args=()
           if [[ "$ROLLOUT" == closed ]]; then args+=(--closed); fi
-          python scripts/harrier/package_smoke.py dist/autonomics-"$TARGET".* receipt-${{ matrix.target }}.json "${args[@]}"
+          python scripts/harrier/package_smoke.py dist/scifleet-"$TARGET".* receipt-${{ matrix.target }}.json "${args[@]}"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
@@ -134,7 +134,7 @@ jobs:
           set -euo pipefail
           desktop_root=$(node -p 'require("node:path").resolve("desktop-bundles")')
           npm --prefix apps/gui run desktop:package -- "$desktop_root"
-          worker=$(find desktop-bundles -type f -name 'autonomics-embed-worker*' -print -quit)
+          worker=$(find desktop-bundles -type f -name 'scifleet-embed-worker*' -print -quit)
           test -n "$worker"
           resources=$(dirname "$worker")
           test -f "$resources/embedding-licenses/harrier/MODEL-LICENSE.txt"
@@ -142,31 +142,31 @@ jobs:
           test -z "$(find desktop-bundles -name '*.gguf' -print -quit)"
           if [[ "$RUNNER_OS" == Windows ]]; then
             # shellcheck disable=SC2016
-            pwsh -NoProfile -Command 'Compress-Archive -Path desktop-bundles/* -DestinationPath "dist/autonomics-desktop-$env:TARGET.zip"'
+            pwsh -NoProfile -Command 'Compress-Archive -Path desktop-bundles/* -DestinationPath "dist/scifleet-desktop-$env:TARGET.zip"'
           else
-            tar -C desktop-bundles -czf "dist/autonomics-desktop-$TARGET.tar.gz" .
+            tar -C desktop-bundles -czf "dist/scifleet-desktop-$TARGET.tar.gz" .
           fi
         env:
           TARGET: ${{ matrix.target }}
-          AUTONOMICS_BACKEND_BINARY: ${{ github.workspace }}/dist/autonomics${{ runner.os == 'Windows' && '.exe' || '' }}
+          SCIFLEET_BACKEND_BINARY: ${{ github.workspace }}/dist/scifleet${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: autonomics-${{ matrix.target }}
+          name: scifleet-${{ matrix.target }}
           path: |
-            dist/autonomics-${{ matrix.target }}.*
-            dist/autonomics-desktop-${{ matrix.target }}.*
+            dist/scifleet-${{ matrix.target }}.*
+            dist/scifleet-desktop-${{ matrix.target }}.*
           if-no-files-found: error
       - name: Smoke-test the Windows gateway
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          AUTONOMICS_STATE_DIR: ${{ runner.temp }}/windows-smoke-state
-          AUTONOMICS_DATA_DIR: ${{ runner.temp }}/windows-smoke-data
-          AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
+          SCIFLEET_STATE_DIR: ${{ runner.temp }}/windows-smoke-state
+          SCIFLEET_DATA_DIR: ${{ runner.temp }}/windows-smoke-data
+          SCIFLEET_HTTP_API_ADDR: 127.0.0.1:18765
         run: |
-          $binary = 'dist/autonomics.exe'
-          $address = $env:AUTONOMICS_HTTP_API_ADDR
-          Remove-Item Env:AUTONOMICS_HTTP_API_ADDR
+          $binary = 'dist/scifleet.exe'
+          $address = $env:SCIFLEET_HTTP_API_ADDR
+          Remove-Item Env:SCIFLEET_HTTP_API_ADDR
           & $binary config set runtime.gateway.bind_addr $address
           if ($LASTEXITCODE -ne 0) { throw 'Could not set the Windows gateway address.' }
           $passed = $false
@@ -190,12 +190,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@1.96
-      - run: cargo build --release --locked -p autonomics-executor
-      - run: tar -C target/release -czf autonomics-executor-x86_64-unknown-linux-gnu.tar.gz autonomics-executor
+      - run: cargo build --release --locked -p scifleet-executor
+      - run: tar -C target/release -czf scifleet-executor-x86_64-unknown-linux-gnu.tar.gz scifleet-executor
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: autonomics-executor-linux
-          path: autonomics-executor-x86_64-unknown-linux-gnu.tar.gz
+          name: scifleet-executor-linux
+          path: scifleet-executor-x86_64-unknown-linux-gnu.tar.gz
           if-no-files-found: error
 
   release:
@@ -210,17 +210,17 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum autonomics-*.tar.gz autonomics-*.zip > SHA256SUMS
+          sha256sum scifleet-*.tar.gz scifleet-*.zip > SHA256SUMS
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/autonomics-*.tar.gz dist/autonomics-*.zip dist/SHA256SUMS \
+            gh release upload "$GITHUB_REF_NAME" dist/scifleet-*.tar.gz dist/scifleet-*.zip dist/SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/autonomics-*.tar.gz dist/autonomics-*.zip dist/SHA256SUMS \
+            gh release create "$GITHUB_REF_NAME" dist/scifleet-*.tar.gz dist/scifleet-*.zip dist/SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" \
               --title "$GITHUB_REF_NAME" \
               --latest \
@@ -240,30 +240,30 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Verify fresh installation and update from the public Alpha
         env:
-          AUTONOMICS_REPO: ${{ github.repository }}
-          AUTONOMICS_STATE_DIR: ${{ runner.temp }}/autonomics-state
-          AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
+          SCIFLEET_REPO: ${{ github.repository }}
+          SCIFLEET_STATE_DIR: ${{ runner.temp }}/scifleet-state
+          SCIFLEET_HTTP_API_ADDR: 127.0.0.1:18765
         run: |
           set -euo pipefail
-          export AUTONOMICS_INSTALL_DIR="$RUNNER_TEMP/autonomics-fresh"
-          AUTONOMICS_VERSION="$GITHUB_REF_NAME" bash scripts/install.sh
-          fresh_binary="$AUTONOMICS_INSTALL_DIR/autonomics"
-          export AUTONOMICS_INSTALL_DIR="$RUNNER_TEMP/autonomics-upgrade"
-          AUTONOMICS_VERSION=v0.0.1-alpha.1 bash scripts/install.sh
-          updated_binary="$AUTONOMICS_INSTALL_DIR/autonomics"
+          export SCIFLEET_INSTALL_DIR="$RUNNER_TEMP/scifleet-fresh"
+          SCIFLEET_VERSION="$GITHUB_REF_NAME" bash scripts/install.sh
+          fresh_binary="$SCIFLEET_INSTALL_DIR/scifleet"
+          export SCIFLEET_INSTALL_DIR="$RUNNER_TEMP/scifleet-upgrade"
+          SCIFLEET_VERSION=v0.0.1-alpha.1 bash scripts/install.sh
+          updated_binary="$SCIFLEET_INSTALL_DIR/scifleet"
           if cmp -s "$fresh_binary" "$updated_binary"; then
             printf 'Expected the Alpha and new binaries to differ\n' >&2
             exit 1
           fi
           bash scripts/install.sh --update
           cmp "$fresh_binary" "$updated_binary"
-          test -x "$AUTONOMICS_INSTALL_DIR/autonomics-embed-worker"
-          test -f "$AUTONOMICS_INSTALL_DIR/embedding-licenses/harrier/MODEL-LICENSE.txt"
+          test -x "$SCIFLEET_INSTALL_DIR/scifleet-embed-worker"
+          test -f "$SCIFLEET_INSTALL_DIR/embedding-licenses/harrier/MODEL-LICENSE.txt"
           trap '"$updated_binary" serve stop' EXIT
           "$updated_binary" serve
           "$updated_binary" serve status
-          curl --fail --silent --show-error "http://$AUTONOMICS_HTTP_API_ADDR/api/health"
-          curl --fail --silent --show-error "http://$AUTONOMICS_HTTP_API_ADDR/" -o "$RUNNER_TEMP/workbench.html"
+          curl --fail --silent --show-error "http://$SCIFLEET_HTTP_API_ADDR/api/health"
+          curl --fail --silent --show-error "http://$SCIFLEET_HTTP_API_ADDR/" -o "$RUNNER_TEMP/workbench.html"
           grep -q '<script type="module"' "$RUNNER_TEMP/workbench.html"
 
   verify-windows:

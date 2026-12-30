@@ -11,7 +11,7 @@ const count = Number(rawCount);
 assert.ok(apiOrigin?.startsWith('http://127.0.0.1:') && token && count >= 100 && outputPath);
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '0'], {
   stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: new URL(apiOrigin).host, AUTONOMICS_HTTP_API_TOKEN: token },
+  env: { ...process.env, SCIFLEET_HTTP_API_ADDR: new URL(apiOrigin).host, SCIFLEET_HTTP_API_TOKEN: token },
 });
 let log = '', browser;
 vite.stdout.on('data', bytes => log += bytes); vite.stderr.on('data', bytes => log += bytes);

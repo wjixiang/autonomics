@@ -1,7 +1,7 @@
 # Backend Gateway 架构设计
 
 状态:**P0/P1/P2 已实现**(refactor/migrate-to-gateway-backend 分支);**P3 已实现**
-(feat/headless-via-gateway 分支):`autonomics run` 经 gateway 执行;**2026-09 起进程内
+(feat/headless-via-gateway 分支):`scifleet run` 经 gateway 执行;**2026-09 起进程内
 路径(`--ephemeral` + `run_task`)整体移除,gateway 是唯一执行路径**(见 §10)。
 后续:P4 web 前端、P5 desktop(见 §11,各自独立 PR)。
 
@@ -23,9 +23,9 @@ RPC 层。gateway 分支兑现该升级,核心动机:
 | 决策 | 内容 |
 |---|---|
 | D1 进程形态 | `tui` 二进制新增 `serve` 子命令(一个二进制多前端,codex 模式),不建独立 daemon 二进制 |
-| D2 TUI 定位 | 彻底瘦客户端,单一代码路径;daemon 未运行时自动拉起 `autonomics serve --daemon` |
-| D3 传输 | v1 单 TCP loopback(`127.0.0.1:8765`,沿用 `AUTONOMICS_HTTP_API_ADDR`)+ REST(命令)+ SSE(事件)。UDS 留作后续加固 |
-| D4 鉴权 | gateway API 恒 bearer 保护:`AUTONOMICS_HTTP_API_TOKEN` 或每次启动生成、写入 `<state_dir>/gateway.token`(0600)——token 文件即本地进程的文件系统权限门。bib API 维持原契约(无 env token 则 loopback 开放) |
+| D2 TUI 定位 | 彻底瘦客户端,单一代码路径;daemon 未运行时自动拉起 `scifleet serve --daemon` |
+| D3 传输 | v1 单 TCP loopback(`127.0.0.1:8765`,沿用 `SCIFLEET_HTTP_API_ADDR`)+ REST(命令)+ SSE(事件)。UDS 留作后续加固 |
+| D4 鉴权 | gateway API 恒 bearer 保护:`SCIFLEET_HTTP_API_TOKEN` 或每次启动生成、写入 `<state_dir>/gateway.token`(0600)——token 文件即本地进程的文件系统权限门。bib API 维持原契约(无 env token 则 loopback 开放) |
 | D5 写权归属 | app DB 的写入只存在于 daemon(`gateway::model_store`),经 `ConfigStore` 的 turso 数据库线程执行;`Model` 构造(含 ChatGPT token 刷新回调)全部 daemon 侧 |
 | D6 jay 分支 | 旧多前端实现(`github/jay`,基于 9/3 旧 main)只借鉴设计(flock 单写者、SSE 帧形状、thread≡session),代码在 main 上重写 |
 
@@ -133,14 +133,14 @@ driver 维护 session 缓存(`SessionList/SessionClosed` 事件折叠,纯函数�
 - **启动序**:model store(app DB)→ `RuntimeHost::open`(持 flock,冲突→
   `InstanceLockHeld` 友好报错退出)→ 默认模型槽 → ChatGPT
   ensure-fresh → axum bind(成功后才写 token/pid 文件,探活即用)→ driver 循环。
-- **`autonomics serve`**:启动前先跑离线诊断门(`prepare --check` 同款检查:
+- **`scifleet serve`**:启动前先跑离线诊断门(`prepare --check` 同款检查:
   插件 rev 就位、嵌入配置有效、镜像在本地;致命缺口即 exit 1 提示 `prepare`);
   前台(stderr+文件日志,Ctrl+C=优雅停);`--daemon`:stdio 绑定就绪后脱离;
   `status` / `stop` 子命令。
 - **优雅停机**(POST /gateway/shutdown):断 SSE → `shutdown_all_agents_and_wait`
   (30s 宽限)→ 退出。
 - **无自动拉起**(2026-10 起):前端只 `manager::probe` 探活,daemon 必须由操作者
-  显式启动(`autonomics prepare` 预置 → `autonomics serve`);裸 `autonomics`
+  显式启动(`scifleet prepare` 预置 → `scifleet serve`);裸 `scifleet`
   打印引导(TUI/headless 未探到 daemon 即报错退出并给出命令提示)。
 - bib/cache 子命令不受影响(今天已多进程共读;flock 只围 `RuntimeHost::open`)。
 
@@ -186,10 +186,10 @@ driver 维护 session 缓存(`SessionList/SessionClosed` 事件折叠,纯函数�
   internal 事件当防御性 no-op(旧 TUI 时代即存在,靠「空闲时再请求」掩盖)。
   driver 因此在注册时与 TurnCompleted 后补拉列表,而非 turn 中。修复该 quirk 需要
   动 `run_session` 的事件重排语义,留独立 PR。
-- ~~**`autonomics run` 过渡期冲突**~~:P3 已消除——默认路径经 gateway,不碰状态目录;
+- ~~**`scifleet run` 过渡期冲突**~~:P3 已消除——默认路径经 gateway,不碰状态目录;
   2026-09 起进程内路径整体移除,CLI 不再可能抢锁。
 - podman 子进程 stdin 约束随 `SharedInfra` 转移到 daemon(daemon 全程 null stdio)。
-  ~~`autonomics run --ephemeral` 永久保留进程内路径(benchmark 隔离硬需求)~~
+  ~~`scifleet run --ephemeral` 永久保留进程内路径(benchmark 隔离硬需求)~~
   **该决策已推翻(2026-09)**:进程内路径整体移除,gateway 成为唯一执行路径——
   双路径(两套执行编排 + 参数校验 + parity 锁)维护成本高于其价值,且 `--ephemeral`
   移除时无任何调用方;benchmark 隔离需求留待一次性 isolated gateway backend
@@ -199,6 +199,6 @@ driver 维护 session 缓存(`SessionList/SessionClosed` 事件折叠,纯函数�
 
 | 期 | 内容 | 要点 |
 |---|---|---|
-| ~~P3 headless~~(已完成) | `autonomics run` 走 gateway | `--name` 映射为 `/root/<name>`(daemon 按 path 恢复同一 agent_id,`--session` 语义保持;并发撞路径回退唯一后缀);SSE 从 `state.last_seq` 订阅过滤 agent 帧 → `TranslationState::translate` → RunEvent 契约不变(JSONL 契约锁定测试钉死事件序列);`--session` 等 SessionActivated;超时→cancel+合成 turn.failed;退出码 0/1/2/3 不变(缺模型=exit 3 启动错误)。2026-09 后进程内路径移除,gateway 为唯一路径 |
+| ~~P3 headless~~(已完成) | `scifleet run` 走 gateway | `--name` 映射为 `/root/<name>`(daemon 按 path 恢复同一 agent_id,`--session` 语义保持;并发撞路径回退唯一后缀);SSE 从 `state.last_seq` 订阅过滤 agent 帧 → `TranslationState::translate` → RunEvent 契约不变(JSONL 契约锁定测试钉死事件序列);`--session` 等 SessionActivated;超时→cancel+合成 turn.failed;退出码 0/1/2/3 不变(缺模型=exit 3 启动错误)。2026-09 后进程内路径移除,gateway 为唯一路径 |
 | P4 web | `apps/web`(Vite+React19+TS+pnpm) | thread≡agent session;threads/chat SSE(delta/tool/done/ping/error 帧,fetch 流解析——EventSource 带不了 Authorization);409 agent_busy;dist 由 gateway 内嵌托管,同源 token 注入;活动抽屉(agents/delegations 只读) |
 | P5 desktop | Electron 桌面壳 | 加载常驻 gateway 的工作区，主进程为 gateway API 请求添加鉴权。外部页面在独立的 Chromium 会话中运行，桌面端不启动第二个 RuntimeHost |

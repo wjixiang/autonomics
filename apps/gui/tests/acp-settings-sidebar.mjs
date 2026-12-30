@@ -47,7 +47,7 @@ try {
     errors.push(e.message);
     console.error('PAGE ERROR', e.stack);
   });
-  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.addInitScript(() => localStorage.setItem('scifleet.lang', 'en'));
 
   const now = Date.now();
   const harness = {
@@ -631,7 +631,7 @@ try {
   assert.ok(before[2] - dragged[2] > 55, `graph shrank: ${before} -> ${dragged}`);
   assert.ok(Math.abs(dragged[0] - before[0]) < 1, `staged is untouched: ${before} -> ${dragged}`);
   assert.equal(
-    await page.evaluate(() => localStorage.getItem('autonomics.acp.gitSectionHeights.v2') !== null),
+    await page.evaluate(() => localStorage.getItem('scifleet.acp.gitSectionHeights.v2') !== null),
     true,
     'the dragged split is remembered',
   );
@@ -641,7 +641,7 @@ try {
   const reset = await Promise.all(['staged', 'changes', 'graph'].map(sectionHeight));
   assert.ok(Math.abs(reset[0] - before[0]) < 1, `reset to content sizes: ${reset}`);
   assert.equal(
-    await page.evaluate(() => localStorage.getItem('autonomics.acp.gitSectionHeights.v2')),
+    await page.evaluate(() => localStorage.getItem('scifleet.acp.gitSectionHeights.v2')),
     null,
   );
   // Icon tabs support arrow-key navigation.

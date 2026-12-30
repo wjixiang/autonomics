@@ -108,7 +108,7 @@ impl PinnedOllamaEmbedder {
         }
         url.set_path("");
         let base_url = url.as_str().trim_end_matches('/').to_owned();
-        let alias = format!("autonomics-embedding:{expected_digest}");
+        let alias = format!("scifleet-embedding:{expected_digest}");
         let http = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -278,7 +278,7 @@ mod tests {
 
     const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     fn tags(digest: &str) -> String {
-        serde_json::json!({"models":[{"name":format!("autonomics-embedding:{DIGEST}"),"digest":digest}]}).to_string()
+        serde_json::json!({"models":[{"name":format!("scifleet-embedding:{DIGEST}"),"digest":digest}]}).to_string()
     }
 
     async fn server(
@@ -327,7 +327,7 @@ mod tests {
                     let input: serde_json::Value =
                         serde_json::from_slice(&bytes[header_end..]).unwrap();
                     assert_eq!(input["truncate"], false);
-                    assert_eq!(input["model"], format!("autonomics-embedding:{DIGEST}"));
+                    assert_eq!(input["model"], format!("scifleet-embedding:{DIGEST}"));
                     assert_eq!(input.get("options"), options.as_ref());
                 }
                 let header = format!(

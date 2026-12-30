@@ -119,7 +119,7 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
 export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: Props) {
   const { t } = useTranslation("work");
   const list = useRef<HTMLDivElement>(null);
-  const storageKey = (tree.archived ? "autonomics.tasks.archives." : "autonomics.tasks.explorer.") + projectId;
+  const storageKey = (tree.archived ? "scifleet.tasks.archives." : "scifleet.tasks.explorer.") + projectId;
   const [folds, setFolds] = useState<Map<string, boolean>>(() => {
     try { return new Map(JSON.parse(localStorage.getItem(storageKey) ?? "[]")); }
     catch { return new Map(); }

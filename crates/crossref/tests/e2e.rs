@@ -24,7 +24,7 @@ const FAMOUS_DOI: &str = "10.1037/0003-066X.59.1.29"; // Baumeister — ego depl
 #[ignore]
 async fn sdk_works_by_doi() {
     let client = CrossrefClient::builder()
-        .mailto("test@autonomics.dev")
+        .mailto("test@scifleet.dev")
         .build();
 
     let resp = client.works_by_doi(FAMOUS_DOI).await.expect("DOI fetch");
@@ -56,7 +56,7 @@ async fn sdk_works_by_doi() {
 #[serial]
 #[ignore]
 async fn sdk_works_search() {
-    let client = CrossrefClient::with_mailto("test@autonomics.dev");
+    let client = CrossrefClient::with_mailto("test@scifleet.dev");
 
     let query = WorksQuery::new()
         .with_query("CRISPR gene editing")
@@ -109,7 +109,7 @@ async fn sdk_structured_search_live() {
     let query = crossref::query::to_crossref_works_query(&sq).expect("translation");
     let query = query.with_rows(3);
 
-    let client = CrossrefClient::with_mailto("test@autonomics.dev");
+    let client = CrossrefClient::with_mailto("test@scifleet.dev");
     let resp = client.works(&query).await.expect("structured search");
 
     let msg = &resp.message;
@@ -167,7 +167,7 @@ async fn sdk_works_agency() {
 #[serial]
 #[ignore]
 async fn sdk_members_list() {
-    let client = CrossrefClient::with_mailto("test@autonomics.dev");
+    let client = CrossrefClient::with_mailto("test@scifleet.dev");
 
     let list = ListQuery::new().with_query("Elsevier").with_rows(3);
     let resp = client.members(&list).await.expect("members search");
@@ -217,7 +217,7 @@ async fn sdk_types_list() {
 #[serial]
 #[ignore]
 async fn convert_work_to_article_live() {
-    let client = CrossrefClient::with_mailto("test@autonomics.dev");
+    let client = CrossrefClient::with_mailto("test@scifleet.dev");
     let resp = client.works_by_doi(FAMOUS_DOI).await.expect("DOI fetch");
     let work = resp.message.expect("message");
 

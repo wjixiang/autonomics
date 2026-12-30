@@ -29,7 +29,7 @@ pub struct TestGateway {
     /// the process-global singleton other parallel setups swap.
     pub infra: ResearchServices,
     pub acp: Arc<acp::AcpManager>,
-    lsp: Arc<autonomics_lsp::LspService>,
+    lsp: Arc<scifleet_lsp::LspService>,
 }
 
 impl TestGateway {
@@ -60,7 +60,7 @@ impl TestGateway {
 }
 
 /// Redirect EVERY persistent path under the test temp dir —
-/// `RuntimeConfig::default()` bakes absolute `~/.autonomics` paths for
+/// `RuntimeConfig::default()` bakes absolute `~/.scifleet` paths for
 /// the databases at resolution time, and an ephemeral run that still
 /// writes to the real installation is not ephemeral.
 pub fn isolate_runtime_paths(config: &mut RuntimeConfig, data_dir: PathBuf, state_dir: PathBuf) {
@@ -108,7 +108,7 @@ async fn start_gateway(
     isolate_runtime_paths(&mut config, root.join("data"), root.join("state"));
     config.embedding.enabled = false;
     let config_store = Arc::new(
-        autonomics_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
+        scifleet_config::ConfigStore::open(&config.app_db_path).expect("open config store"),
     );
     let infra = ResearchServices::open_with_store(&config, config_store.clone())
         .await
@@ -137,10 +137,10 @@ async fn start_gateway(
         .workspaces()
         .set_datalake(infra.datalake.clone());
     let initial_mcp_config = config_store
-        .section_typed::<autonomics_config::RuntimeMcpConfig>()
+        .section_typed::<scifleet_config::RuntimeMcpConfig>()
         .unwrap_or_default();
     let initial_acp_config = config_store
-        .section_typed::<autonomics_config::RuntimeAcpConfig>()
+        .section_typed::<scifleet_config::RuntimeAcpConfig>()
         .unwrap_or_default();
     crate::server::config::apply_acp_config(&acp_manager, &initial_acp_config);
     let mcp_server = crate::server::mcp::McpServer::from_infra(
@@ -151,9 +151,9 @@ async fn start_gateway(
     );
     let service = match lsp_catalog {
         Some(catalog) => {
-            autonomics_lsp::LspService::from_catalog(catalog, shutdown.child_token()).unwrap()
+            scifleet_lsp::LspService::from_catalog(catalog, shutdown.child_token()).unwrap()
         }
-        None => autonomics_lsp::LspService::new(shutdown.child_token()),
+        None => scifleet_lsp::LspService::new(shutdown.child_token()),
     };
     let lsp_installs = Arc::new(
         crate::server::workspace_lsp::install::LanguageServerInstalls::new(

@@ -7,7 +7,7 @@ fn files() -> (tempfile::TempDir, WorkspaceFiles) {
         dir_path,
         [
             "inputs".to_owned(),
-            "AUTONOMICS_MANIFEST.json".to_owned(),
+            "SCIFLEET_MANIFEST.json".to_owned(),
             ".git".to_owned(),
         ],
     )
@@ -18,7 +18,7 @@ fn files() -> (tempfile::TempDir, WorkspaceFiles) {
     for dir in ["outputs", "work", "inputs", ".git"] {
         std::fs::create_dir_all(dir_path.join(dir)).unwrap();
     }
-    std::fs::write(dir.path().join("AUTONOMICS_MANIFEST.json"), "{}").unwrap();
+    std::fs::write(dir.path().join("SCIFLEET_MANIFEST.json"), "{}").unwrap();
     (dir, files)
 }
 
@@ -49,7 +49,7 @@ fn protected_paths_refuse_every_write() {
         "inputs/raw.tsv",
         ".git/config",
         ".git",
-        "AUTONOMICS_MANIFEST.json",
+        "SCIFLEET_MANIFEST.json",
         "outputs/../inputs/x",
         "./.git/hooks",
     ] {
@@ -65,7 +65,7 @@ fn protected_paths_refuse_every_write() {
     assert!(files.create_dir("inputs/sub").unwrap_err().is_protected());
     assert!(
         files
-            .rename("AUTONOMICS_MANIFEST.json", "x", true)
+            .rename("SCIFLEET_MANIFEST.json", "x", true)
             .unwrap_err()
             .is_protected()
     );

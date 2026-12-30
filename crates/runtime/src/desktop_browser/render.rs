@@ -366,7 +366,7 @@ mod tests {
             "browser_stale_ref: Expired.\nnext: Run snapshot."
         );
         let error: CommandFailure = BridgeFailure::Unavailable("gone".into()).into();
-        assert!(failure(&error).contains("next: Open the Autonomics desktop app"));
+        assert!(failure(&error).contains("next: Open the SciFleet desktop app"));
     }
 
     #[test]

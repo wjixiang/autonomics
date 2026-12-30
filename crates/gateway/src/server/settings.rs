@@ -15,7 +15,7 @@ use crate::proto::*;
 /// The settings `PUT /api/v1/settings` accepts: the display toggles and
 /// nothing else. Internal keys (`active_model`, `embedding_config`, …)
 /// have their own endpoints and must not be overwritten through this one.
-pub(crate) const WRITABLE_SETTINGS: &[&str] = &autonomics_config::DISPLAY_KEYS;
+pub(crate) const WRITABLE_SETTINGS: &[&str] = &scifleet_config::DISPLAY_KEYS;
 
 #[utoipa::path(get, path = "/api/v1/settings", tag = "settings", responses((status = 200, body = SettingsMap)))]
 pub(crate) async fn get_settings(State(state): State<GatewayState>) -> Json<SettingsMap> {
@@ -111,7 +111,7 @@ pub(crate) async fn put_setting(
 pub(crate) fn display_settings(state: &GatewayState) -> DisplaySettings {
     let display = state
         .config
-        .section_typed::<autonomics_config::RuntimeDisplayConfig>()
+        .section_typed::<scifleet_config::RuntimeDisplayConfig>()
         .unwrap_or_default();
     DisplaySettings {
         collapse_thinking: display.collapse_thinking,

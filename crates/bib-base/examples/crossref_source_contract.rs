@@ -76,7 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Arc::new(
         crossref::CrossrefClient::builder()
             .base_url("https://api.crossref.org")
-            .user_agent("Autonomics-public-source-contract/0.1")
+            .user_agent("SciFleet-public-source-contract/0.1")
             .build(),
     );
     let source = CrossrefSource::new(client.clone());

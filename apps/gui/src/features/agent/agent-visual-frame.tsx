@@ -4,7 +4,7 @@
  * Fetches resolved HTML from `GET /acp/sessions/{id}/visual/{file}` (where the Rust
  * backend has already validated and inlined any local images into `data:` URIs),
  * wraps it in a dual-mode Content-Security-Policy (pages referencing local images
- * cannot execute arbitrary scripts or contact CDNs), syncs Autonomics theme tokens
+ * cannot execute arbitrary scripts or contact CDNs), syncs SciFleet theme tokens
  * live, and auto-fits iframe height via a nonce-authenticated `postMessage` bridge.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -124,7 +124,7 @@ function buildBridgeScript(channel: string): string {
 'use strict';
 var cs=document.currentScript;
 if(cs){cs.removeAttribute('nonce');try{cs.nonce='';}catch(_){}}
-var C=${JSON.stringify({ channel, size: "autonomics-visual-size", link: "autonomics-visual-link", theme: "autonomics-visual-theme" })};
+var C=${JSON.stringify({ channel, size: "scifleet-visual-size", link: "scifleet-visual-link", theme: "scifleet-visual-theme" })};
 var host=window.parent;
 function send(msg){msg.channel=C.channel;try{host.postMessage(msg,'*');}catch(_){}}
 try{window.open=function(){return null;};}catch(_){}
@@ -149,7 +149,7 @@ document.addEventListener('click',function(e){
   }catch(_){}
 },true);
 document.addEventListener('submit',function(e){e.preventDefault();},true);
-var themeStyle=document.getElementById('autonomics-visual-theme');
+var themeStyle=document.getElementById('scifleet-visual-theme');
 window.addEventListener('message',function(e){
   var d=e.data;
   if(e.source!==host||!d||d.channel!==C.channel)return;
@@ -206,8 +206,8 @@ function buildSrcDoc(params: {
     "html::-webkit-scrollbar{display:none}body{margin:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}";
   const headInject = [
     `<meta http-equiv="Content-Security-Policy" content="${csp.replaceAll('"', "&quot;")}">`,
-    `<style id="autonomics-visual-theme">${params.theme.css}</style>`,
-    `<style id="autonomics-visual-base">${baseCss}</style>`,
+    `<style id="scifleet-visual-theme">${params.theme.css}</style>`,
+    `<style id="scifleet-visual-base">${baseCss}</style>`,
     `<script nonce="${bridgeNonce}">${buildBridgeScript(params.channel)}</script>`,
   ].join("");
 
@@ -316,14 +316,14 @@ export function AgentVisualFrame({
       if (!frame || event.source !== frame.contentWindow) return;
       const data = event.data as Record<string, unknown> | null;
       if (!data || data.channel !== bundle.channel) return;
-      if (data.type === "autonomics-visual-size" && typeof data.height === "number") {
+      if (data.type === "scifleet-visual-size" && typeof data.height === "number") {
         const clamped = Math.max(
           MIN_FRAME_HEIGHT,
           Math.min(MAX_FRAME_HEIGHT, Math.ceil(data.height)),
         );
         heightCache.set(visual.revision, clamped);
         setHeight(clamped);
-      } else if (data.type === "autonomics-visual-link" && typeof data.url === "string") {
+      } else if (data.type === "scifleet-visual-link" && typeof data.url === "string") {
         if (!allowExternal && !staticLinkSet.has(data.url)) return;
         window.open(data.url, "_blank", "noopener,noreferrer");
       }
@@ -340,7 +340,7 @@ export function AgentVisualFrame({
       iframeRef.current?.contentWindow?.postMessage(
         {
           channel: bundle.channel,
-          type: "autonomics-visual-theme",
+          type: "scifleet-visual-theme",
           css: theme.css,
           colorScheme: theme.colorScheme,
         },

@@ -4,7 +4,11 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 
 pub const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_DEMO_BYTES: usize = 256 * 1024;
-pub const DEMO_MIME: &str = "application/vnd.autonomics.demo+tsx";
+pub const DEMO_MIME: &str = "application/vnd.scifleet.demo+tsx";
+pub fn is_demo_mime(mime: &str) -> bool {
+    matches!(mime, DEMO_MIME | "application/vnd.autonomics.demo+tsx")
+}
+
 pub const MAX_EXCALIDRAW_BYTES: usize = 8 * 1024 * 1024;
 pub const EXCALIDRAW_MIME: &str = "application/vnd.excalidraw+json";
 /// Longest text projection of a drawing kept in the entry body for search.
@@ -13,6 +17,7 @@ const MAX_EXCALIDRAW_TEXT_CHARS: usize = 8_000;
 const ALLOWED_DEMO_IMPORTS: &[&str] = &[
     "react",
     "react/jsx-runtime",
+    "@scifleet/agent-demo",
     "@autonomics/agent-demo",
     "d3",
     "animejs",
@@ -68,7 +73,7 @@ pub fn validate_demo(filename: &str, source: &str) -> Result<()> {
             && !ALLOWED_DEMO_IMPORTS.contains(&specifier)
         {
             return Err(Error::InvalidAttachment(format!(
-                "不允许的导入模块 '{specifier}'；仅允许导入: react, @autonomics/agent-demo, d3, animejs"
+                "不允许的导入模块 '{specifier}'；仅允许导入: react, @scifleet/agent-demo, d3, animejs"
             )));
         }
     }

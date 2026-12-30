@@ -31,7 +31,7 @@ try {
   const tasks = [], sessions = [], dispatches = [];
   const objective = "Benchmark retrieval quality on the reference corpus";
   const prompt = "Compare ranked search results against the baseline";
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   await page.route("**/api/session", route => route.fulfill({ json: {} }));
   let defaultHarnessId = "second";
   await page.route("**/api/v1/**", route => {

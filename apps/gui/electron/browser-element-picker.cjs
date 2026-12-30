@@ -103,11 +103,11 @@ function pickElement(elementSelector, requestId) {
     function finish(result = null) {
       listeners.abort();
       host.remove();
-      delete globalThis.autonomicsElementPicker;
+      delete globalThis.scifleetElementPicker;
       resolve(result);
     }
-    globalThis.autonomicsElementPicker?.finish();
-    globalThis.autonomicsElementPicker = { requestId, finish };
+    globalThis.scifleetElementPicker?.finish();
+    globalThis.scifleetElementPicker = { requestId, finish };
     function intercept(event) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -137,7 +137,7 @@ function startElementPicker(page, requestId) {
 
 function stopElementPicker(page, requestId) {
   return page.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{
-    code: `if (globalThis.autonomicsElementPicker?.requestId === ${requestId}) globalThis.autonomicsElementPicker.finish()`,
+    code: `if (globalThis.scifleetElementPicker?.requestId === ${requestId}) globalThis.scifleetElementPicker.finish()`,
   }]);
 }
 

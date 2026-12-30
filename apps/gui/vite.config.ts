@@ -6,10 +6,14 @@ import fs from "node:fs";
 import os from "node:os";
 import { wikiDemoRuntime } from "./scripts/wiki-demo-runtime.ts";
 
-const stateDir = process.env.AUTONOMICS_STATE_DIR ?? path.join(os.homedir(), ".autonomics");
+const currentState = path.join(os.homedir(), ".scifleet");
+const legacyState = path.join(os.homedir(), ".autonomics");
+const stateDir = process.env.SCIFLEET_STATE_DIR || process.env.AUTONOMICS_STATE_DIR ||
+  (!fs.existsSync(currentState) && fs.existsSync(legacyState) ? legacyState : currentState);
 
 function gatewayAddress(): string {
-  if (process.env.AUTONOMICS_HTTP_API_ADDR) return process.env.AUTONOMICS_HTTP_API_ADDR;
+  const address = process.env.SCIFLEET_HTTP_API_ADDR ?? process.env.AUTONOMICS_HTTP_API_ADDR;
+  if (address) return address;
   try {
     return fs.readFileSync(path.join(stateDir, "gateway.addr"), "utf8").trim();
   } catch {
@@ -22,9 +26,8 @@ if (gatewayTarget.hostname === "0.0.0.0") gatewayTarget.hostname = "127.0.0.1";
 if (gatewayTarget.hostname === "[::]") gatewayTarget.hostname = "[::1]";
 
 function devGatewayToken(): string {
-  if (process.env.AUTONOMICS_HTTP_API_TOKEN) {
-    return process.env.AUTONOMICS_HTTP_API_TOKEN;
-  }
+  const token = process.env.SCIFLEET_HTTP_API_TOKEN ?? process.env.AUTONOMICS_HTTP_API_TOKEN;
+  if (token) return token;
   try {
     return fs
       .readFileSync(path.join(stateDir, "gateway.token"), "utf8")

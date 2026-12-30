@@ -165,7 +165,7 @@ export function ActivityBar(props: {
           active={datalakeActive}
           onClick={() => openEditor({ kind: "datalake" })}
         />
-        {window.autonomicsBrowser && (
+        {window.scifleetBrowser && (
           <RailButton
             mobile={props.mobile}
             label={t("views.browser")}

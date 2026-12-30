@@ -8,6 +8,7 @@ target
 *.db-shm
 *.db-tshm
 .history
+.scifleet
 .autonomics
 
 

@@ -1,4 +1,4 @@
-//! Unified configuration for Autonomics.
+//! Unified configuration for SciFleet.
 //!
 //! The configuration database `<state_dir>/config.db` holds global runtime settings, each
 //! setting a typed document under a namespace in `config_sections`.
@@ -15,12 +15,12 @@
 //! environment variable can be explained rather than guessed at.
 //!
 //! ```no_run
-//! # use autonomics_config::{ConfigStore, Result};
+//! # use scifleet_config::{ConfigStore, Result};
 //! # fn main() -> Result<()> {
-//! let store = ConfigStore::open(std::path::Path::new("~/.autonomics/config.db"))?;
-//! let http = store.section_typed::<autonomics_config::RuntimeHttpConfig>()?;
+//! let store = ConfigStore::open(std::path::Path::new("~/.scifleet/config.db"))?;
+//! let http = store.section_typed::<scifleet_config::RuntimeHttpConfig>()?;
 //! let origin = store.resolve("runtime.http", None)?.origins["proxy_url"].clone();
-//! assert_eq!(origin.source, autonomics_config::ConfigSource::Default);
+//! assert_eq!(origin.source, scifleet_config::ConfigSource::Default);
 //! # Ok(())
 //! # }
 //! ```
@@ -35,8 +35,8 @@ mod store;
 use serde_json::Value;
 
 pub use bootstrap::{
-    CONFIG_DB, ENV_APP_DB, ENV_CONFIG_DB, ENV_STATE_DIR, config_db_path, gateway_bind_addr, open,
-    open_existing, state_dir,
+    CONFIG_DB, ENV_APP_DB, ENV_CONFIG_DB, ENV_STATE_DIR, config_db_path, default_state_dir,
+    env_var, gateway_bind_addr, open, open_existing, state_dir,
 };
 pub use db::{DbConn, DbHandle};
 pub use export::ImportReport;

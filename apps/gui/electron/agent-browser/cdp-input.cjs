@@ -89,7 +89,7 @@ async function createIsolatedContext(send) {
   const { frameTree } = await send("Page.getFrameTree");
   const { executionContextId } = await send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
-    worldName: "autonomics-agent-browser",
+    worldName: "scifleet-agent-browser",
   });
   return executionContextId;
 }

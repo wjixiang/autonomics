@@ -339,7 +339,7 @@
     "autoPreviewImageLinks": "本地图片链接自动展开预览",
     "autoPreviewImageLinksHint": "当段落中仅包含指向本地图片文件的普通 Markdown 链接时，自动在段后展开图片预览。",
     "renderInlineVisuals": "渲染内联 HTML 可视化卡片",
-    "renderInlineVisualsHint": "将 ::autonomics-visual 与 ::orca-visual 指令渲染为带主题同步与 CSP 沙箱隔离的内联 HTML 视图。",
+    "renderInlineVisualsHint": "将 ::scifleet-visual 与 ::orca-visual 指令渲染为带主题同步与 CSP 沙箱隔离的内联 HTML 视图。",
     "restrictImagesToWorkspace": "仅允许预览工作区内的本地图片",
     "restrictImagesToWorkspaceHint": "开启后仅允许加载当前会话工作目录及 scratch 目录内的图片，禁止读取工作区之外的本地图片路径。",
     "nativeRunning": "运行中",
@@ -399,12 +399,12 @@
       "publish": "发布就绪"
     },
     "nativeErrors": {
-      "worker_missing": "缺少原生推理组件（autonomics-embed-worker）或当前 CPU 不支持所需指令集",
+      "worker_missing": "缺少原生推理组件（scifleet-embed-worker）或当前 CPU 不支持所需指令集",
       "worker_unavailable": "原生推理组件不可用",
       "installation_paused": "当前平台已暂停新安装",
       "offline_package_missing": "未配置在线镜像且未找到离线安装包",
       "file_missing": "离线目录缺少 harrier-q8_0.gguf 或 tokenizer.json",
-      "download_failed": "模型下载失败，请检查网络或配置 HF_ENDPOINT / AUTONOMICS_EMBEDDING_MIRROR 后重试",
+      "download_failed": "模型下载失败，请检查网络或配置 HF_ENDPOINT / SCIFLEET_EMBEDDING_MIRROR 后重试",
       "download_interrupted": "下载连接多次中断，请稍后重试",
       "download_changed": "远端文件版本发生变化，请重新尝试安装",
       "invalid_mirror": "下载地址无效，必须使用 HTTPS 地址",
@@ -625,8 +625,8 @@
     "unmeasuredProcesses": "{{count}} 个进程未能采样",
     "activeTurn": "正在执行回合",
     "busy": "繁忙",
-    "expandApp": "展开 Autonomics",
-    "collapseApp": "收起 Autonomics",
+    "expandApp": "展开 SciFleet",
+    "collapseApp": "收起 SciFleet",
     "expandWorkspace": "展开工作区",
     "collapseWorkspace": "收起工作区",
     "stopNamed": "停止 {{name}}",
@@ -675,7 +675,7 @@
       "cpu": "CPU"
     },
     "owner": {
-      "autonomics": "Autonomics",
+      "scifleet": "SciFleet",
       "browser": "浏览器",
       "agents": "Agents",
       "services": "服务"

@@ -1,5 +1,5 @@
 # =============================================================================
-# Autonomics object-storage test stack
+# SciFleet object-storage test stack
 #   garage (S3) + garage-webui
 # =============================================================================
 # Usage (from infra/docker/):

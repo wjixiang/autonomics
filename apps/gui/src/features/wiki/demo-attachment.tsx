@@ -9,7 +9,7 @@ import { parseDemoBlock, type DemoReference } from "./demo-reference";
 import { getWikiDemo, saveWikiDemo } from "./wiki-api";
 import type { DemoAttachmentResponse } from "./wiki-types";
 
-const starter = `import { Demo, Panel } from "@autonomics/agent-demo";
+const starter = `import { Demo, Panel } from "@scifleet/agent-demo";
 
 export default function Example() {
   return (

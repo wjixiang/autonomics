@@ -18,7 +18,7 @@ function row(index, title) {
 
 const events = {
   show({ headline }) {
-    el('headline').textContent = headline || 'Saving to Autonomics';
+    el('headline').textContent = headline || 'Saving to SciFleet';
     el('saving').classList.remove('hidden'); el('selector').classList.add('hidden');
   },
   itemProgress({ index, title, progress, done, warning }) {

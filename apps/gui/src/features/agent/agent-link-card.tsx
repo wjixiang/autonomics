@@ -41,7 +41,7 @@ export function AgentLinkCard({ anchor, file, onClose }: {
   const email = protocol === "mailto:";
   const address = file?.address ?? (web && !wiki && !bibliography && !href.startsWith("#") ? anchor.href : href);
   const title = file ? t("file") : wiki ? t("wiki") : bibliography ? t("bibliography") : email ? t("email") : t("link");
-  const desktopOpen = window.autonomicsDesktop?.openExternalLink;
+  const desktopOpen = window.scifleetDesktop?.openExternalLink;
   const actionLabel = email ? t("openEmail") : href.startsWith("#") ? t("openLink") : t("openWeb");
   const primaryActions = file?.actions?.filter((action) => action.group !== "external") ?? [];
   const externalActions = file?.actions?.filter((action) => action.group === "external") ?? [];

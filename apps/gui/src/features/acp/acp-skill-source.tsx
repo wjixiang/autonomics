@@ -15,7 +15,7 @@ const sourceTypes = [
   { id: "local_dir", icon: Folder },
   { id: "archive", icon: Package },
 ] as const;
-const savedSourcesKey = "autonomics.skills.repositories";
+const savedSourcesKey = "scifleet.skills.repositories";
 
 function savedRepositories(): string[] {
   try {
@@ -127,7 +127,7 @@ export function AcpSkillSource({ installed, onSelect }: {
           aria-label={t("skills.library.source")}
           placeholder={kind === "git_hub" ? t("skills.library.githubPlaceholder")
             : kind === "local_dir" ? "/path/to/skill-folder" : "/path/to/skill.zip"} />
-        {kind === "local_dir" && window.autonomicsDesktop?.pickFolder && (
+        {kind === "local_dir" && window.scifleetDesktop?.pickFolder && (
           <Button variant="outline" disabled={pending} aria-label={t("skills.source.local_dir")}
             onClick={() => void pickSystemFolder().then(folder => { if (folder) setValue(folder); }).catch(cause => setError(String(cause)))}>
             <Folder className="size-4" />

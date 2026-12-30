@@ -29,7 +29,7 @@ try {
   const create = await page.request.post(origin + "/api/v1/acp/workspaces", { data: { name: "文献复核" } });
   assert(create.ok(), await create.text());
   const workspace = await create.json();
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "zh"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "zh"));
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.locator("nav").first().getByRole("button", { name: "设置", exact: true }).click();
   await page.locator("[data-settings-shell]").getByRole("tab", { name: /技能|Skills/i }).click();
@@ -96,7 +96,7 @@ try {
   const divider = management.getByRole("separator");
   await divider.focus();
   await page.keyboard.press("ArrowLeft");
-  await page.waitForFunction(() => localStorage.getItem("autonomics.acp.skillSidebar.width") === "372");
+  await page.waitForFunction(() => localStorage.getItem("scifleet.acp.skillSidebar.width") === "372");
   const fileRow = (panel, path) => panel.locator(`[data-file-row="${path}"]`);
   const files = management.getByTestId("file-manager");
   await files.locator('[data-file-row="SKILL.md"][aria-selected="true"]').waitFor();
@@ -146,7 +146,7 @@ try {
   await row.getByRole("checkbox", { name: "选择 research-notes" }).click();
   await click(page, "保存或导出");
   const lock = await download(collections, "导出锁定清单");
-  assert.equal(lock.name, "autonomics-skills.lock.json");
+  assert.equal(lock.name, "scifleet-skills.lock.json");
   const exported = JSON.parse(lock.buffer);
   assert.equal(exported.skills[0].name, "research-notes");
   assert(!lock.buffer.toString().includes(home));

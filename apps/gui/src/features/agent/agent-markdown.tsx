@@ -11,7 +11,7 @@
  *   authenticated Gateway image endpoint (`AgentMediaContext`).
  * - Automatic inline image preview for standalone local image Markdown links
  *   (`[chart.png](results/chart.png)`), mirroring Orca's `ho()` plugin.
- * - Inline HTML visuals (`::autonomics-visual{file="..." title="..."}` and
+ * - Inline HTML visuals (`::scifleet-visual{file="..." title="..."}` and
  *   `::orca-visual{...}`) mounted as sandboxed `<AgentVisualFrame>` widgets.
  */
 import {
@@ -49,7 +49,7 @@ export type AgentMediaContextValue = {
   enableLocalImages?: boolean;
   /** Whether ordinary Markdown links to local images auto-expand into inline previews. */
   enableImageLinkPreviews?: boolean;
-  /** Whether standalone `::autonomics-visual` / `::orca-visual` directives render iframes. */
+  /** Whether standalone `::scifleet-visual` / `::orca-visual` directives render iframes. */
   enableInlineVisuals?: boolean;
   /** Open the unified Turn Lightbox for a clicked Markdown image. */
   onOpenImage?: (target: {
@@ -368,7 +368,7 @@ function MarkdownHtmlChunk({
 
 /**
  * Full assistant Markdown renderer supporting inline local images, auto-previewed
- * image links, and standalone `::autonomics-visual` / `::orca-visual` HTML frames.
+ * image links, and standalone `::scifleet-visual` / `::orca-visual` HTML frames.
  */
 export function AgentRichMarkdown({
   text,

@@ -91,8 +91,8 @@ def publish(staging, destination):
 def snapshot(action, source, destination):
     source = Path(source).resolve(strict=True)
     destination = Path(destination).absolute()
-    if action == "backup" and os.getenv("AUTONOMICS_BIB_DB"):
-        if Path(os.environ["AUTONOMICS_BIB_DB"]).resolve() != source / "bib.db":
+    if action == "backup" and os.getenv("SCIFLEET_BIB_DB"):
+        if Path(os.environ["SCIFLEET_BIB_DB"]).resolve() != source / "bib.db":
             raise ValueError("Custom bibliography path is not supported")
     if destination.is_symlink() or source == destination.resolve() or source in destination.resolve().parents:
         raise ValueError("Use a separate destination outside the source")

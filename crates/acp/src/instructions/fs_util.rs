@@ -18,7 +18,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 /// The mode of every file that carries standing instructions: readable by this host's user only.
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
-/// The mode of every folder Autonomics makes for them.
+/// The mode of every folder SciFleet makes for them.
 const PRIVATE_DIR_MODE: u32 = 0o700;
 
 /// `writeFile(path, bytes, { mode: 0o600 })`: a new file is readable only by this host's user;

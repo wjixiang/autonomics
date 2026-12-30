@@ -873,7 +873,7 @@ mod tests {
     #[tokio::test]
     async fn older_annotation_schema_gains_metadata_columns_idempotently() {
         let directory =
-            std::env::temp_dir().join(format!("autonomics-annotation-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("scifleet-annotation-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("library.db");
         {

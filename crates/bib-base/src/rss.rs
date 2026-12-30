@@ -1012,7 +1012,7 @@ pub async fn refresh_feed(
 }
 
 fn search_spec(url: &reqwest::Url) -> Option<(String, String)> {
-    if url.scheme() != "autonomics-search" {
+    if url.scheme() != "scifleet-search" {
         return None;
     }
     let source = url.host_str()?;

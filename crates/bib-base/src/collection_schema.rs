@@ -1,6 +1,6 @@
 //! Transactional migration to Zotero collections and collectionItems.
 //! The old association name is a read-only compatibility view, never a second
-//! membership store. Autonomics' relationship metadata lives on collectionItems.
+//! membership store. SciFleet' relationship metadata lives on collectionItems.
 use crate::error::{Error, Result};
 use turso::{
     Connection,

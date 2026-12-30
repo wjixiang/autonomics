@@ -1,6 +1,6 @@
-//! The entry Autonomics keeps for one of its servers in a harness's own MCP
+//! The entry SciFleet keeps for one of its servers in a harness's own MCP
 //! file (Orca `mcp-agent-file-entry`): this app's CLI by absolute path,
-//! running `autonomics mcp connect`, pinned to this Autonomics's state folder
+//! running `scifleet mcp connect`, pinned to this SciFleet's state folder
 //! so a second install (or a development build beside the installed one)
 //! answers for its own list.
 
@@ -9,14 +9,14 @@ use std::path::{Path, PathBuf};
 
 use sha2::Digest;
 
-/// The env var that pins an entry to one Autonomics install: its state folder.
+/// The env var that pins an entry to one SciFleet install: its state folder.
 /// The bridge resolves the daemon's address and token from it.
-pub const INSTANCE_ENV: &str = "AUTONOMICS_STATE_DIR";
+pub const INSTANCE_ENV: &str = "SCIFLEET_STATE_DIR";
 
 /// The env var a wrapped Antigravity stdio server's target arrives in.
-pub const MCP_STDIO_TARGET_ENV: &str = "AUTONOMICS_MCP_STDIO_TARGET";
+pub const MCP_STDIO_TARGET_ENV: &str = "SCIFLEET_MCP_STDIO_TARGET";
 
-/// The entry Orca — here Autonomics — keeps in a harness's MCP file.
+/// The entry Orca — here SciFleet — keeps in a harness's MCP file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub command: String,
@@ -24,12 +24,12 @@ pub struct FileEntry {
     pub env: BTreeMap<String, String>,
 }
 
-/// The Autonomics instance the entries belong to: its state folder and its
+/// The SciFleet instance the entries belong to: its state folder and its
 /// CLI launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInstance {
     pub state_dir: PathBuf,
-    /// The absolute path of the `autonomics` binary; `None` when it cannot be
+    /// The absolute path of the `scifleet` binary; `None` when it cannot be
     /// found, so no entry can be written.
     pub launcher: Option<PathBuf>,
 }
@@ -85,10 +85,10 @@ fn instance_hash(state_dir: &Path) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The entry's name: the server's, then this Autonomics's state folder by
-/// name and a short hash of its full path (`linear-autonomics-3f2a1c`), so
+/// The entry's name: the server's, then this SciFleet's state folder by
+/// name and a short hash of its full path (`linear-scifleet-3f2a1c`), so
 /// two installs on one machine never claim one name, even two whose folders
-/// are both called `autonomics`.
+/// are both called `scifleet`.
 pub fn entry_name(server_name: &str, state_dir: &Path) -> String {
     format!("{server_name}{}", entry_suffix(state_dir))
 }
@@ -112,7 +112,7 @@ fn entry_suffix(state_dir: &Path) -> String {
     format!(
         "-{}-{}",
         if folder.is_empty() {
-            "autonomics"
+            "scifleet"
         } else {
             &folder
         },
@@ -120,7 +120,7 @@ fn entry_suffix(state_dir: &Path) -> String {
     )
 }
 
-/// The host server an entry this Autonomics wrote stands for, by name; `None`
+/// The host server an entry this SciFleet wrote stands for, by name; `None`
 /// for anyone else's entry.
 pub fn host_server_name_of_entry(
     entry_name: &str,
@@ -135,19 +135,19 @@ pub fn host_server_name_of_entry(
     entry_name.strip_suffix(&suffix).map(ToOwned::to_owned)
 }
 
-/// Where this Autonomics holds a harness's file while it decides whether it
+/// Where this SciFleet holds a harness's file while it decides whether it
 /// can delete it.
 pub fn held_path(path: &Path, state_dir: &Path) -> PathBuf {
     let tag: String = instance_hash(state_dir).chars().take(12).collect();
-    PathBuf::from(format!("{}.autonomics-held-{tag}", path.display()))
+    PathBuf::from(format!("{}.scifleet-held-{tag}", path.display()))
 }
 
-/// The marker lines around this Autonomics's block in a TOML file.
+/// The marker lines around this SciFleet's block in a TOML file.
 pub fn toml_markers(state_dir: &Path) -> (String, String) {
     let tag: String = instance_hash(state_dir).chars().take(12).collect();
     (
-        format!("# BEGIN AUTONOMICS MCP SERVERS {tag}"),
-        format!("# END AUTONOMICS MCP SERVERS {tag}"),
+        format!("# BEGIN SCIFLEET MCP SERVERS {tag}"),
+        format!("# END SCIFLEET MCP SERVERS {tag}"),
     )
 }
 
@@ -157,11 +157,11 @@ mod tests {
 
     #[test]
     fn entry_names_pin_one_install_and_map_back_to_their_server() {
-        let home = Path::new("/home/u/.autonomics");
-        let dev = Path::new("/home/u/.autonomics-dev");
+        let home = Path::new("/home/u/.scifleet");
+        let dev = Path::new("/home/u/.scifleet-dev");
         let name = entry_name("linear", home);
         // As Orca's: a dot-folder's name keeps its leading dash.
-        assert!(name.starts_with("linear--autonomics-"), "{name}");
+        assert!(name.starts_with("linear--scifleet-"), "{name}");
         assert!(entry_name("linear", Path::new("/state")).starts_with("linear-state-"));
         let other = entry_name("linear", dev);
         assert_ne!(name, other);
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(
             entry_name("x", Path::new("/")).split('-').count(),
             3,
-            "a state folder with no name of its own still reads `<server>-autonomics-<hash>`"
+            "a state folder with no name of its own still reads `<server>-scifleet-<hash>`"
         );
     }
 
@@ -189,10 +189,10 @@ mod tests {
     fn an_entry_runs_this_installs_cli_with_its_state_folder() {
         let instance = FileInstance {
             state_dir: PathBuf::from("/state"),
-            launcher: Some(PathBuf::from("/usr/bin/autonomics")),
+            launcher: Some(PathBuf::from("/usr/bin/scifleet")),
         };
         let entry = instance.entry("abcd1234", "grok", false);
-        assert_eq!(entry.command, "/usr/bin/autonomics");
+        assert_eq!(entry.command, "/usr/bin/scifleet");
         assert_eq!(
             entry.args,
             ["mcp", "connect", "abcd1234", "--agent", "grok"]
@@ -203,10 +203,10 @@ mod tests {
         );
         let shim = instance.entry("abcd1234", "grok", true);
         assert_eq!(shim.command, "cmd");
-        assert_eq!(&shim.args[..3], &["/c", "/usr/bin/autonomics", "mcp"]);
+        assert_eq!(&shim.args[..3], &["/c", "/usr/bin/scifleet", "mcp"]);
         let (start, end) = toml_markers(Path::new("/state"));
-        assert!(start.starts_with("# BEGIN AUTONOMICS MCP SERVERS "));
-        assert!(end.starts_with("# END AUTONOMICS MCP SERVERS "));
+        assert!(start.starts_with("# BEGIN SCIFLEET MCP SERVERS "));
+        assert!(end.starts_with("# END SCIFLEET MCP SERVERS "));
         assert_ne!(start, toml_markers(Path::new("/other")).0);
     }
 }

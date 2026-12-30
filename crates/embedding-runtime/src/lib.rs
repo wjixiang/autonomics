@@ -11,7 +11,7 @@ pub use native::{DevicePreference, DeviceSettings, NativeRuntime, RuntimeStatus}
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use autonomics_config::ConfigStore;
+use scifleet_config::ConfigStore;
 use text_embedding::{
     EmbeddingGrant, EmbeddingResolver, ProfileRef, Purpose, ResolveError, ResolvedEmbedding,
     TextEmbedder,
@@ -26,7 +26,7 @@ pub enum RegistryError {
     #[error("corrupt or incompatible embedding profile")]
     Corrupt,
     #[error(transparent)]
-    Config(#[from] autonomics_config::ConfigError),
+    Config(#[from] scifleet_config::ConfigError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }

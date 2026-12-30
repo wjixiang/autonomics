@@ -344,7 +344,7 @@ export function AcpWorkspaceGit(props: {
           ) : null}
 
           <AcpGitSplitSections
-            storageKey="autonomics.acp.gitSectionHeights.v2"
+            storageKey="scifleet.acp.gitSectionHeights.v2"
             sections={[
               ...(groups.conflicted.length > 0
                 ? [

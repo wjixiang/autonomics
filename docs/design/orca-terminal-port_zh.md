@@ -1,10 +1,10 @@
-# Orca 内嵌终端源码分析与 Autonomics 移植方案
+# Orca 内嵌终端源码分析与 SciFleet 移植方案
 
 建议先打通一条本地路径。用户在 ACP 工作区点击「新建终端」，工作台打开独立标签页，交互式 shell 从工作区根目录启动。切换标签保留进程和屏幕，关闭时确认终止，shell 自然退出后保留最后一屏和退出码。保留原有「在外部终端打开」。
 
 首选复用 Orca 的 **Rust PTY 宿主及其测试**，以 stdio 子进程方式接到 Rust 网关。网关持有会话，React 使用 xterm.js 显示终端。这样可以先验证实际 shell、窗口尺寸和进程回收，再决定是否需要独立守护进程。本文是移植设计，尚未接入产品。
 
-分析基线为 [Orca v1.4.297](https://github.com/stablyai/orca/tree/c9476f7dd519b800a5a540c2346490fb779b2f6a) 和 Autonomics `9bd0239ac` 所在工作区，含本地 LSP 改动。上游 [MIT 许可](https://github.com/stablyai/orca/blob/v1.4.297/LICENSE) 标注 Copyright (c) 2026 Lovecast Inc.。引入源码时随副本和分发包保留完整声明，记录上游提交及本地补丁。
+分析基线为 [Orca v1.4.297](https://github.com/stablyai/orca/tree/c9476f7dd519b800a5a540c2346490fb779b2f6a) 和 SciFleet `9bd0239ac` 所在工作区，含本地 LSP 改动。上游 [MIT 许可](https://github.com/stablyai/orca/blob/v1.4.297/LICENSE) 标注 Copyright (c) 2026 Lovecast Inc.。引入源码时随副本和分发包保留完整声明，记录上游提交及本地补丁。
 
 ## Orca 如何连接一个终端
 
@@ -36,7 +36,7 @@
 
 网关先分配内部 ptyId、登记输出接收器，再发送 spawn，防止丢失首个提示符。每个宿主实例内不复用编号。单独的读循环持续分发事件，慢标签页不能阻塞其他终端的控制回复。输入关闭后仍排空输出，最终只发一次退出事件。宿主崩溃时标记所有关联会话失联，禁止自动重放按键。
 
-## Autonomics 接入点
+## SciFleet 接入点
 
 | 位置 | 建议改动 |
 | --- | --- |
@@ -71,7 +71,7 @@
 cargo test --locked --manifest-path native/orca-terminal-host/Cargo.toml
 ```
 
-**12 项单元测试和 4 项桥接集成测试全部通过**。集成测试覆盖版本探测、交互式 /bin/sh、前台进程组不匹配拒写、stty 验证 41 行 132 列、退出码 7、十个并发 PTY、stdin EOF 清理和快速取消启动。仅验证上游 Linux 宿主。未运行 Orca 整个桌面程序，未验证 macOS、Windows 或 Autonomics 端到端链路。
+**12 项单元测试和 4 项桥接集成测试全部通过**。集成测试覆盖版本探测、交互式 /bin/sh、前台进程组不匹配拒写、stty 验证 41 行 132 列、退出码 7、十个并发 PTY、stdin EOF 清理和快速取消启动。仅验证上游 Linux 宿主。未运行 Orca 整个桌面程序，未验证 macOS、Windows 或 SciFleet 端到端链路。
 
 建议拆为三个可独立验收的改动。
 

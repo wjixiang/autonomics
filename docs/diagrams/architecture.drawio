@@ -1,22 +1,22 @@
-<mxfile host="app.diagrams.net" agent="autonomics" version="30.2.4">
-  <diagram id="autonomics-architecture" name="System Architecture">
+<mxfile host="app.diagrams.net" agent="scifleet" version="30.2.4">
+  <diagram id="scifleet-architecture" name="System Architecture">
     <mxGraphModel dx="1240" dy="1240" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1240" pageHeight="1220" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="title" value="Autonomics — system architecture for biomedical agent research" style="text;html=1;fontSize=18;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="title" value="SciFleet — system architecture for biomedical agent research" style="text;html=1;fontSize=18;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="60" y="16" width="1120" height="30" as="geometry" />
         </mxCell>
         <mxCell id="fe1" value="Ratatui TUI (thin client)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="80" y="64" width="330" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="fe2" value="Headless CLI&#10;autonomics run --json" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="fe2" value="Headless CLI&#10;scifleet run --json" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="455" y="64" width="330" height="54" as="geometry" />
         </mxCell>
         <mxCell id="fe3" value="HTTP API + bibliography web&#10;/api/v1 + Swagger UI" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="830" y="64" width="330" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="gw" value="Gateway daemon — autonomics serve · 127.0.0.1:8765 · REST + SSE (Last-Event-ID replay) · bearer token&#10;single writer of the RuntimeHost · agents keep running when frontends exit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="gw" value="Gateway daemon — scifleet serve · 127.0.0.1:8765 · REST + SSE (Last-Event-ID replay) · bearer token&#10;single writer of the RuntimeHost · agents keep running when frontends exit" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=12;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="80" y="186" width="1080" height="58" as="geometry" />
         </mxCell>
         <mxCell id="e_fe1_gw" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;" edge="1" parent="1" source="fe1" target="gw">

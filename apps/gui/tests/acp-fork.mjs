@@ -37,7 +37,7 @@ try {
     errors.push(e.message);
     console.error('PAGE ERROR', e.stack);
   });
-  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.addInitScript(() => localStorage.setItem('scifleet.lang', 'en'));
 
   const now = Date.now();
   const harness = {
@@ -188,7 +188,7 @@ try {
   });
   await page.route('**/api/v1/events', () => new Promise(() => {}));
 
-  await page.addInitScript(() => localStorage.setItem('autonomics.projects.v1', JSON.stringify({
+  await page.addInitScript(() => localStorage.setItem('scifleet.projects.v1', JSON.stringify({
     active: 'study', projects: [{ id: 'study', name: 'Study', workspaceId: 'ws-1' }],
   })));
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
@@ -219,7 +219,7 @@ try {
   // The forked chat opens in a tab of its own with only the copied turn and a divider to the source.
   const childPane = page.locator('[data-acp-session="s2"]');
   await childPane.waitFor();
-  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
+  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('scifleet.projects.v1')).projects[0]), false);
   await childPane.getByText('Question', { exact: true }).waitFor();
   await childPane.getByText('First reply', { exact: true }).waitFor();
   assert.equal(await childPane.getByText('Second reply', { exact: true }).count(), 0, 'later turn is not copied');
@@ -237,7 +237,7 @@ try {
   if (!(await childPane.isVisible())) {
     await tree.locator('[data-acp-session-row="s2"]').click();
     await childPane.waitFor();
-  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
+  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('scifleet.projects.v1')).projects[0]), false);
   }
   await divider.getByRole('button').click();
   await page.locator('[data-acp-session="s1"]:visible').waitFor();

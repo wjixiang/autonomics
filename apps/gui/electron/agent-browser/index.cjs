@@ -124,7 +124,7 @@ async function startAgentBrowser(hostOrGetPage, stateDir, legacyAllowedPage) {
     if (!COMMANDS.includes(request.command)) {
       throw invalidArgument(
         `Unknown command "${request.command}".`,
-        ["Run autonomics browser guide --topic commands."],
+        ["Run scifleet browser guide --topic commands."],
       );
     }
     if (!grants.hasAnyGrant(request.agent)) throw NOT_SHARED();

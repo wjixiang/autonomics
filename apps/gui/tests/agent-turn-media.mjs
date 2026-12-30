@@ -1,12 +1,12 @@
 // Run with: npm run test:agent-turn-media
 // Covers in-turn image rendering in ACP sessions:
-// 1. Tool-returned persisted images (`autonomics_media_ref`) surfaced in TurnMediaStrip
+// 1. Tool-returned persisted images (`scifleet_media_ref`) surfaced in TurnMediaStrip
 //    outside collapsed work containers;
 // 2. Workspace disk images (`turn_media.disk_images`) surfaced and deduplicated when
 //    already referenced in assistant Markdown;
 // 3. Markdown local image links automatically upgraded into inline image previews;
 // 4. Clicking an image opens the unified TurnImageLightbox (`ImageMarkupDialog`);
-// 5. Standalone `::autonomics-visual{...}` renders a sandboxed `<iframe srcDoc>` with strict CSP;
+// 5. Standalone `::scifleet-visual{...}` renders a sandboxed `<iframe srcDoc>` with strict CSP;
 // 6. Fine-grained image rendering settings toggle disk images, viewed images, link previews,
 //    inline HTML visuals, and the turn media strip live via Settings UI.
 import { chromium } from 'playwright';
@@ -100,7 +100,7 @@ const acpSessionDetail = {
         status: 'completed',
         content: [
           {
-            type: 'autonomics_media_ref',
+            type: 'scifleet_media_ref',
             media_id: 'aaaa1111bbbb2222cccc3333dddd4444',
             mime_type: 'image/png',
             byte_size: PNG_BYTES.length,
@@ -138,7 +138,7 @@ const acpSessionDetail = {
         text: [
           'Here is the linked figure [km_plot.png](figures/km_plot.png).',
           '',
-          '::autonomics-visual{file="summary.html" title="Survival Summary"}',
+          '::scifleet-visual{file="summary.html" title="Survival Summary"}',
         ].join('\n'),
       },
       created_at: 1700000003,
@@ -305,7 +305,7 @@ const vite = spawn(
   ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort', '--bypass-lock'],
   {
     cwd: new URL('..', import.meta.url).pathname,
-    env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
+    env: { ...process.env, SCIFLEET_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
     stdio: ['ignore', 'pipe', 'pipe'],
   },
 );
@@ -342,7 +342,7 @@ try {
     console.error('MEDIA PAGE ERROR:', err.stack);
   });
   await page.addInitScript(() => {
-    try { localStorage.setItem('autonomics.lang', 'en'); } catch {}
+    try { localStorage.setItem('scifleet.lang', 'en'); } catch {}
   });
 
   await page.goto(origin);

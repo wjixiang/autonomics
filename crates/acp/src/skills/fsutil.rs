@@ -444,7 +444,7 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         |name| name.to_string_lossy().into_owned(),
     );
     let temporary = parent.join(format!(
-        ".{name}.autonomics-tmp-{}-{}",
+        ".{name}.scifleet-tmp-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4()
     ));

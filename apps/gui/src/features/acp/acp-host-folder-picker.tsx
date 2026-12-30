@@ -24,7 +24,7 @@ import { createHostDirectory, fetchHostDirectory } from "@/lib/host-directory";
 import { AcpHostPathInput } from "./acp-host-path-input";
 
 const canPickSystemFolder = () =>
-  typeof window !== "undefined" && Boolean(window.autonomicsDesktop?.pickFolder);
+  typeof window !== "undefined" && Boolean(window.scifleetDesktop?.pickFolder);
 
 function normalizeHostPath(path: string): string {
   if (!path || path === "/") return "/";

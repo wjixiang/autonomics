@@ -101,7 +101,7 @@ function FeedEditor({
     try {
       const name = draft.name.trim();
       const url = draft.url.trim();
-      if (!name || !(safeLink(url) || (url === initial.url && url.startsWith("autonomics-search://")))) throw new Error(t("rss.errNameUrl"));
+      if (!name || !(safeLink(url) || (url === initial.url && url.startsWith("scifleet-search://")))) throw new Error(t("rss.errNameUrl"));
       if (
         !Number.isInteger(draft.interval_seconds) ||
         draft.interval_seconds < 300 ||
@@ -370,7 +370,7 @@ export function RssSubscriptions({
     return ()=>abort.abort();
   },[selectedId,items]);
   const tracked=feeds.find(f=>f.id===selected?.feed_id)?.spec.url;
-  const terms=tracked?.startsWith("autonomics-search:")?new URL(tracked).searchParams.get("q"):"";
+  const terms=tracked?.startsWith("scifleet-search:")?new URL(tracked).searchParams.get("q"):"";
   const unreadCount = feeds.reduce((sum, feed) => sum + feed.unread_count, 0);
   const selectFeed = (id: string) => {
     closeSidebarRef.current();
@@ -483,7 +483,7 @@ export function RssSubscriptions({
         }}/>
         <Input aria-label={l("Track search","追踪外部检索")} value={term} onChange={e=>setTerm(e.target.value)}/>
         {providers.map(source=><Button key={source} size="xs" disabled={!term.trim()||busy} onClick={()=>void act(async signal=>{
-          await gatewayRequest("POST",api("/feeds"),{...defaultSpec(),name:source+" · "+term.trim(),url:"autonomics-search://"+source+"?q="+encodeURIComponent(term.trim())},{signal})
+          await gatewayRequest("POST",api("/feeds"),{...defaultSpec(),name:source+" · "+term.trim(),url:"scifleet-search://"+source+"?q="+encodeURIComponent(term.trim())},{signal})
         })}>+ {source}</Button>)}
       </details>
       <button
@@ -758,7 +758,7 @@ export function RssSubscriptions({
         open={sidebarOpen}
         onOpenChange={setSidebarOpen}
         sidebarLabel={t("rss.sidebarAria")}
-        storageKey="autonomics.rss.sidebar.width"
+        storageKey="scifleet.rss.sidebar.width"
         defaultWidth={220}
         drawerBreakpoint={840}
         sidebar={<><SidebarCloseBridge closeRef={closeSidebarRef} />{sidebar}</>}

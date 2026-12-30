@@ -315,7 +315,7 @@ const server = spawn(
   ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort', '--bypass-lock'],
   {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
+    env: { ...process.env, SCIFLEET_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
   },
 );
 let output = '';
@@ -342,7 +342,7 @@ try {
       console.error('ACP PAGE ERROR:', error.stack);
     });
     await page.addInitScript(() => {
-      localStorage.setItem('autonomics.lang', 'en');
+      localStorage.setItem('scifleet.lang', 'en');
     });
 
     await page.goto(origin);

@@ -136,7 +136,7 @@ def migrate(db_path: str, dry_run: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    default_db = os.path.expanduser("~/.autonomics/agent.db")
+    default_db = os.path.expanduser("~/.scifleet/agent.db")
     db_path = sys.argv[1] if len(sys.argv) > 1 else default_db
     dry_run = "--dry-run" in sys.argv
     migrate(db_path, dry_run)

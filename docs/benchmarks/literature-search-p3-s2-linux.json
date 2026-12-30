@@ -9,8 +9,8 @@
     "cargo clippy -p semantic-scholar --all-targets --locked --offline -- -D warnings",
     "cargo clippy -p bib-base -p api-server --lib --locked --offline -- -D warnings",
     "cargo clippy -p bib-base --test discovery_s2 --test discovery_sources --locked --offline -- -D warnings",
-    "cargo clippy -p autonomics-gui --example discovery_native_smoke --locked --offline -- -D warnings",
-    "cargo build -p autonomics-gui --example discovery_native_smoke --locked --offline",
+    "cargo clippy -p scifleet-gui --example discovery_native_smoke --locked --offline -- -D warnings",
+    "cargo build -p scifleet-gui --example discovery_native_smoke --locked --offline",
     "node tests/native-discovery.mjs",
     "npm run test:bib-discovery",
     "npm run build"

@@ -10,7 +10,7 @@
 
 活动编辑器用 SSE 接收已保存诊断，用带草稿快照的认证 POST 轮询私有诊断。等待首个报告时显示等待状态，收到空报告时清除标记。未带版本的推送会标明「版本未确认」。Agent 看到的 `pending` 响应附有重试间隔，`versioned` 和 `unversioned` 说明报告的版本可信度。
 
-构建 GUI 并安装 Playwright Chromium 后，用 `cargo test --locked -p gateway --test acp_lsp -- --include-ignored` 验证 ACP relay、工作区 API、SSE 和 Monaco。真实 `rust-analyzer` 在 PATH 时，用 `cargo test --locked -p autonomics-lsp --test rust_analyzer -- --ignored` 验证跨文件跳转、符号查询、悬停、补全和诊断。
+构建 GUI 并安装 Playwright Chromium 后，用 `cargo test --locked -p gateway --test acp_lsp -- --include-ignored` 验证 ACP relay、工作区 API、SSE 和 Monaco。真实 `rust-analyzer` 在 PATH 时，用 `cargo test --locked -p scifleet-lsp --test rust_analyzer -- --ignored` 验证跨文件跳转、符号查询、悬停、补全和诊断。
 
 用户在 Monaco 中按 F12，Agent 在聊天里回答「这个函数在哪里定义、改签名会影响哪些调用点」，两者应当指向同一个已保存版本。即使用户关闭编辑器，Agent 仍可查询。用户编辑期间，草稿只影响所在窗口。首版用 Rust 验证整条路径，再用 Python 验证语言配置的通用性。
 
@@ -50,7 +50,7 @@ workspace_root_fallback = true
 - `id` 用于 LSP 的 `languageId`。优先匹配完整文件名，其次匹配扩展名（忽略大小写）。用户规则优先于同类内置规则。向上查找最近的项目标记文件，范围限于工作区。
 - `servers` 按顺序选择首个能找到命令的服务器。只启动一个，启动失败不会再切换。相同服务器、项目根和视图共享进程，每次打开文档单独选择语言 ID。
 - `initialization_options` 对应初始化请求。省略时沿用 `configuration`。服务器可通过 `workspace/configuration` 读取配置子项。只支持 stdio。
-- 查找顺序为 `AUTONOMICS_LSP_<大写服务器ID，连字符换成下划线>_PATH`、显式绝对路径、托管版本、系统 PATH。配置的命令和参数直接传给子进程。请勿将不可信项目中的脚本设为启动命令。
+- 查找顺序为 `SCIFLEET_LSP_<大写服务器ID，连字符换成下划线>_PATH`、显式绝对路径、托管版本、系统 PATH。配置的命令和参数直接传给子进程。请勿将不可信项目中的脚本设为启动命令。
 
 ### 维护内置清单
 
@@ -81,7 +81,7 @@ flowchart LR
 
 | 位置 | 负责的工作 |
 | --- | --- |
-| 新增 `crates/lsp`，包名 `autonomics-lsp` | 语言配置、进程和会话、文档同步、位置转换、能力协商、查询与诊断。只依赖通用库和工作区文件抽象 |
+| 新增 `crates/lsp`，包名 `scifleet-lsp` | 语言配置、进程和会话、文档同步、位置转换、能力协商、查询与诊断。只依赖通用库和工作区文件抽象 |
 | `crates/gateway/src/server/` | 从工作区或已认证的 ACP 会话构造查询范围，提供 GUI 路由和会话级 MCP 工具，管理已安装服务器 |
 | `apps/gui/src/features/lsp/` | 在 Monaco 注册通用 Provider，管理连接、状态、诊断标记和安装操作，跨功能调用通过 `index.ts` |
 
@@ -180,7 +180,7 @@ Agent 批量查询限制并发，交互式悬停和补全优先。取消或超�
 
 - **GUI**　在 `/api/v1/acp/workspaces/{id}/lsp` 下提供文档同步、查询和状态接口，沿用工作区 HTTP 认证和 SSE 模式推送诊断及进度。已保存诊断沿用 SSE，私有查询通过 POST 发送每次请求的草稿快照。重连后以请求快照重新同步版本。以 [Monaco 模型](../../apps/gui/src/components/editor/monaco-text-editor.tsx) 绑定工作区、相对路径和窗口，跨文件跳转复用 [openAcpWorkspaceFile](../../apps/gui/src/features/acp/acp-workspace-file-opener.ts)。只读页面也支持悬停和导航。按服务器能力注册 Provider，避免与已有 TS/JS、JSON 等 worker 重复报错。
 - **语言目录**　内置 `languages.toml`、生成的 `registry.toml` 和网关用户配置共同定义文件名或后缀、语言 ID、根标志、命令、参数和初始化选项。GUI 与无界面的 Agent 使用相同解析规则。工作区文件不能指定任意启动命令。
-- **交付**　按显式配置、托管版本、系统 PATH 的顺序查找。显式配置由 Gateway 进程环境变量 `AUTONOMICS_LSP_RUST_ANALYZER_PATH` 或 `AUTONOMICS_LSP_PYRIGHT_PATH` 指定绝对路径。[版本清单](../../crates/gateway/language-server-releases.json) 固定安装来源、版本和 SHA-256。桌面版不随包分发 rust-analyzer。首次托管安装需要联网，安装后可离线启动。Rust 项目分析仍使用项目工具链和依赖。
+- **交付**　按显式配置、托管版本、系统 PATH 的顺序查找。显式配置由 Gateway 进程环境变量 `SCIFLEET_LSP_RUST_ANALYZER_PATH` 或 `SCIFLEET_LSP_PYRIGHT_PATH` 指定绝对路径。[版本清单](../../crates/gateway/language-server-releases.json) 固定安装来源、版本和 SHA-256。桌面版不随包分发 rust-analyzer。首次托管安装需要联网，安装后可离线启动。Rust 项目分析仍使用项目工具链和依赖。
 - **安装复用**　沿用 [ACP 部署](../../crates/acp/src/deployment.rs) 的下载约束、校验、解包和原子写入，以及 [RunnerManager](../../crates/acp/src/runners.rs) 的 Node 运行时。托管版本保存在 Gateway 数据目录的 `language-servers` 下。并发安装同一版本合并，旧版本在下载或握手失败时继续提供服务。切换版本后重建受影响的进程，草稿按下一次请求的快照重放。编辑器查询与 Agent 查询不触发下载。
 
 ## 实施顺序和验收
@@ -192,6 +192,6 @@ Agent 批量查询限制并发，交互式悬停和补全优先。取消或超�
 | 3. 隔离和故障恢复 | 两个窗口编辑同一文件，另一个文件引用该符号。验证 Agent 只看到磁盘版本，保存后更新。覆盖拒绝直连、伪造工作区、越界链接、权限撤销、保存冲突、文件外部替换、崩溃重启和进程清理 |
 | 4. 开箱即用与发布 | 在 Linux x64、macOS ARM64 和 Windows x64 的干净环境验证发行包。Rust 和 Python 均验证已有安装、一键安装及安装后离线启动，断网和校验失败可恢复。添加第二种语言不增加专用 Rust 查询代码或前端 Provider |
 
-自动化测试使用假 stdio 服务器和假安装源，真实 `rust-analyzer`、Pyright 用于发布冒烟测试。安装、升级与回滚的 npm 在线测试可用 `cargo test --locked -p gateway --test acp_lsp installs_updates_and_restores_pinned_pyright -- --ignored` 运行。新增 `crates/lsp/tests/`、`crates/gateway/tests/acp_lsp.rs` 和 `apps/gui/tests/acp-lsp.mjs`。前端在 `apps/gui/` 运行 `npm run build:gateway` 和 Playwright 用例。仓库根目录运行 `cargo test --locked -p autonomics-lsp -p acp -p gateway`、`cargo fmt --all --check`、`cargo clippy --workspace --locked -- -D warnings`。
+自动化测试使用假 stdio 服务器和假安装源，真实 `rust-analyzer`、Pyright 用于发布冒烟测试。安装、升级与回滚的 npm 在线测试可用 `cargo test --locked -p gateway --test acp_lsp installs_updates_and_restores_pinned_pyright -- --ignored` 运行。新增 `crates/lsp/tests/`、`crates/gateway/tests/acp_lsp.rs` 和 `apps/gui/tests/acp-lsp.mjs`。前端在 `apps/gui/` 运行 `npm run build:gateway` 和 Playwright 用例。仓库根目录运行 `cargo test --locked -p scifleet-lsp -p acp -p gateway`、`cargo fmt --all --check`、`cargo clippy --workspace --locked -- -D warnings`。
 
 后续按使用情况增加调用层级、跳转实现、语义高亮和内联提示。若需 Agent 评审未保存内容，可增加用户针对当次会话分享的只读草稿快照，带版本和失效时间。

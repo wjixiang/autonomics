@@ -23,11 +23,11 @@ pub struct GatewayState {
     pub acp: Arc<acp::AcpManager>,
     pub(crate) acp_adapter_releases: Arc<super::acp_versions::AdapterReleases>,
     /// Shared Research Information Layer MCP server (serves `/mcp` and the
-    /// loopback ACP relay `/mcp-relay/builtin/autonomics-research/mcp`).
+    /// loopback ACP relay `/mcp-relay/builtin/scifleet-research/mcp`).
     pub mcp: McpServer,
-    pub(crate) lsp: Arc<autonomics_lsp::LspService>,
+    pub(crate) lsp: Arc<scifleet_lsp::LspService>,
     pub(crate) lsp_installs: Arc<super::workspace_lsp::install::LanguageServerInstalls>,
-    pub config: Arc<autonomics_config::ConfigStore>,
+    pub config: Arc<scifleet_config::ConfigStore>,
     pub(crate) embedding_defaults: text_embedding::EmbeddingConfig,
     /// The bound API address, installed by the daemon after
     /// `api_server::server::start` returns — bind resolves only after

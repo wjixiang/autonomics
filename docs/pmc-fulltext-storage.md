@@ -64,7 +64,7 @@ upload or preferred-file change is not overwritten.
 An explicit maintenance command uses the runtime's mounted VFS configuration:
 
 ```sh
-autonomics bib repair-storage
+scifleet bib repair-storage
 ```
 
 ## Verification and upstream contract
@@ -95,7 +95,7 @@ Live verification on 2026-10-27 also confirmed:
   served `application/pdf`; the real gateway GUI rendered all 16 page canvases
   without page errors.
 - Before maintenance, the database was backed up to
-  `/home/wjx/.autonomics/backups/bib-before-pmc-pdf-20261027T074708Z.db`.
+  `/home/wjx/.scifleet/backups/bib-before-pmc-pdf-20261027T074708Z.db`.
   The previous executable was retained beside it, and the new daemon's running
   executable hash was verified against the installed release.
 

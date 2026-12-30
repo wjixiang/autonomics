@@ -10,12 +10,12 @@ import uuid
 import uno
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "libreoffice"))
-import Autonomics as api
+import SciFleet as api
 
 out = pathlib.Path(sys.argv[1]).resolve()
 one, two = [json.loads((out / name).read_text()) for name in ("v1.json", "v2.json")]
 with tempfile.TemporaryDirectory() as tmp:
-    pipe = "pipe,name=autonomics" + uuid.uuid4().hex + ";urp;"
+    pipe = "pipe,name=scifleet" + uuid.uuid4().hex + ";urp;"
     process = subprocess.Popen(
         [
             "libreoffice",

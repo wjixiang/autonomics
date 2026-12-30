@@ -287,8 +287,8 @@ try {
   });
 
   await page.addInitScript(() => {
-    localStorage.setItem("autonomics.lang", "zh");
-    localStorage.setItem("autonomics.theme", "dark");
+    localStorage.setItem("scifleet.lang", "zh");
+    localStorage.setItem("scifleet.theme", "dark");
   });
 
   await page.goto(origin);

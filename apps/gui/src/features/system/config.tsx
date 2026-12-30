@@ -394,7 +394,7 @@ export function ConfigView({
         sectionLabel: t("config.mediaSection"),
         title: t("config.renderInlineVisuals"),
         description: t("config.renderInlineVisualsHint"),
-        keywords: "display inline visual html iframe chart diagram orca-visual autonomics-visual 内联 可视化 图表",
+        keywords: "display inline visual html iframe chart diagram orca-visual scifleet-visual 内联 可视化 图表",
         targetId: "render-inline-visuals",
       },
       {
@@ -595,7 +595,7 @@ export function ConfigView({
       },
     ];
 
-    if (window.autonomicsBrowser) {
+    if (window.scifleetBrowser) {
       for (const [id, title, description] of [
         ["browser-home", t("browser.home"), t("browser.homeHint")],
         ["browser-search", t("browser.engine"), t("browser.engineHint")],
@@ -668,7 +668,7 @@ export function ConfigView({
             icon: <Server />,
             keywords: tabKeywords("lsp", "language servers LSP 语言服务"),
           },
-          ...(window.autonomicsBrowser ? [{
+          ...(window.scifleetBrowser ? [{
             id: "browser",
             label: t("browser.title"),
             icon: <Globe />,
@@ -882,7 +882,7 @@ export function ConfigView({
 
       {!searching && activeTab === "remote-hosts" && <RemoteHostsPanel />}
 
-      {!searching && activeTab === "browser" && window.autonomicsBrowser && (
+      {!searching && activeTab === "browser" && window.scifleetBrowser && (
         <BrowserPreferencesPanel highlightedId={highlightedId} />
       )}
 

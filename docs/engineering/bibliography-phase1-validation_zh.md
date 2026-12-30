@@ -29,9 +29,9 @@
 
 ```bash
 restored_state="/path/to/bibliography-restores/uuid"
-AUTONOMICS_STATE_DIR="$restored_state" \
-  AUTONOMICS_BIB_DB="$restored_state/bib.db" \
-  AUTONOMICS_HTTP_API_ADDR=127.0.0.1:8766 autonomics serve
+SCIFLEET_STATE_DIR="$restored_state" \
+  SCIFLEET_BIB_DB="$restored_state/bib.db" \
+  SCIFLEET_HTTP_API_ADDR=127.0.0.1:8766 scifleet serve
 ```
 
 验收使用合成文献及附件。Rust 的 `library_snapshot` 测试覆盖并发写入时备份、流式写入屏障、恢复后启动新库并检索、原件哈希、缺件、清单变更、损坏清单隔离及带撇号的目录名。在 `apps/gui/` 运行 `npm run test:bib-maintenance`，用 Playwright 操作连接真实本地 Rust API 的向导，覆盖创建、校验、恢复、保留当前库及损坏文件拒绝。测试仅在临时目录写入。本轮两个受影响 Rust 包的单元和集成测试共通过 467 项，默认忽略的持续写入测试单独运行通过。GUI 构建、文献管理回归和严格 Clippy 通过。
@@ -129,7 +129,7 @@ python3 scripts/bib_snapshot.py scheduled /path/to/state /path/to/backup-store -
 
 在迁移窗口输入来源库标签，点击 **导出此来源的当前数据和附件（ZIP）**。在空库中选择解压出的 `zotero.json` 和包含 `files/` 的解压根目录，预览、提交并核对报告。导出范围为该来源的活动记录及最近一次任务可追踪的复用记录。按来源键保留独立笔记和子笔记，保留作者与其他角色、当前编辑、集合成员、附件字节及可定位批注。跨页批注逐页输出，保留原始载荷。目标端先核对文件摘要，再核对 PDF 坐标与归一化矩形。
 
-`differences.json` 列出未能投影的对象，例如仅有外部链接的附件、非 PDF 选区、未知批注类型。原始导入文件仍可独立下载。ZIP 在内存中生成，导出时应暂停编辑。已测试 Autonomics 之间回读，第三方 Zotero 桌面端对扩展字段的识别未验证。
+`differences.json` 列出未能投影的对象，例如仅有外部链接的附件、非 PDF 选区、未知批注类型。原始导入文件仍可独立下载。ZIP 在内存中生成，导出时应暂停编辑。已测试 SciFleet 之间回读，第三方 Zotero 桌面端对扩展字段的识别未验证。
 
 ### PDF 换版定位
 

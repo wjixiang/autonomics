@@ -348,7 +348,7 @@ impl<T: WikiStorage + ?Sized> WikiWorker<T> {
             let attachments = self.store.list_attachments(entry_id).await?;
             if !attachments
                 .iter()
-                .any(|meta| meta.id == previous && meta.mime == crate::attachments::DEMO_MIME)
+                .any(|meta| meta.id == previous && crate::attachments::is_demo_mime(&meta.mime))
             {
                 return Err(crate::storage::error::Error::NotFound(previous).into());
             }
@@ -1539,7 +1539,7 @@ impl WikiHandle {
         attachment_id: uuid::Uuid,
     ) -> Result<(AttachmentMeta, String)> {
         let (meta, data) = self.get_attachment(entry_id, attachment_id).await?;
-        if meta.mime != crate::attachments::DEMO_MIME {
+        if !crate::attachments::is_demo_mime(&meta.mime) {
             return Err(crate::storage::error::Error::NotFound(attachment_id.to_string()).into());
         }
         let source = String::from_utf8(data).map_err(|error| {

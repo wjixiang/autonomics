@@ -106,7 +106,7 @@ async fn recommends_skills_and_wiki_for_pi_and_antigravity() {
             assert!(servers.iter().any(|server| {
                 server["name"]
                     .as_str()
-                    .is_some_and(|name| name.starts_with("autonomics_"))
+                    .is_some_and(|name| name.starts_with("scifleet_"))
             }));
             assert!(text.contains("use wiki_get"));
         } else {
@@ -364,7 +364,7 @@ async fn acp_independent_rest_and_sse_lifecycle() {
         .unwrap();
     let result: Value = http
         .post(format!(
-            "http://{}/mcp-relay/builtin/autonomics-research/mcp",
+            "http://{}/mcp-relay/builtin/scifleet-research/mcp",
             daemon.addr
         ))
         .bearer_auth(token)
@@ -681,7 +681,7 @@ async fn research_info_mcp_endpoint_defaults_to_curate() {
     assert_eq!(init_body["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(
         init_body["result"]["serverInfo"]["name"],
-        "autonomics-research-mcp"
+        "scifleet-research-mcp"
     );
 
     // 3. notifications/initialized returns 202 Accepted.
@@ -889,7 +889,7 @@ async fn mcp_write_tiers_annotations_and_per_session_relay_policy() {
     let base = format!("http://{}/api/v1", daemon.addr);
     let mcp_url = format!("http://{}/mcp", daemon.addr);
     let relay_url = format!(
-        "http://{}/mcp-relay/builtin/autonomics-research/mcp",
+        "http://{}/mcp-relay/builtin/scifleet-research/mcp",
         daemon.addr
     );
     let http = reqwest::Client::new();
@@ -1567,7 +1567,7 @@ async fn mcp_acp_dispatch_packs_context_and_controls_session() {
         printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ext-ctx-1"}}'
         IFS= read -r prompt_1
         case "$prompt_1" in
-            *'Autonomics Research Context'*'Competing Hypotheses Canvas'*'Independent Cohort Validation Study'*'cohort_a.tsv'*'wiki_attach_artifact'*)
+            *'SciFleet Research Context'*'Competing Hypotheses Canvas'*'Independent Cohort Validation Study'*'cohort_a.tsv'*'wiki_attach_artifact'*)
                 ;;
             *)
                 exit 7
@@ -1781,7 +1781,7 @@ async fn acp_startup_error_persists_error_event_and_details() {
         IFS= read -r init_line
         printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"failing-acp","version":"0.1"},"agentCapabilities":{"mcpCapabilities":{"http":true}},"authMethods":[]}}'
         IFS= read -r new_line
-        printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error","data":{"details":"mcp-client(autonomics): initial connection or tool synchronization failed"}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error","data":{"details":"mcp-client(scifleet): initial connection or tool synchronization failed"}}}'
     "#;
 
     let harness: Value = http
@@ -1827,7 +1827,7 @@ async fn acp_startup_error_persists_error_event_and_details() {
         .unwrap();
     assert_eq!(prompt_resp.status(), reqwest::StatusCode::BAD_GATEWAY);
     let prompt_err: Value = prompt_resp.json().await.unwrap();
-    let expected = "protocol error: Internal error: mcp-client(autonomics): initial connection or tool synchronization failed (code -32603)";
+    let expected = "protocol error: Internal error: mcp-client(scifleet): initial connection or tool synchronization failed (code -32603)";
     assert_eq!(prompt_err["error"], expected);
 
     // The error must be persisted into the session's timeline as an `"error"`

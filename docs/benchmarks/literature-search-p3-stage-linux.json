@@ -9,13 +9,13 @@
     "cargo test -p semantic-scholar -p bib-base -p api-server --locked --offline",
     "cargo test -p bib-base --locked --offline --lib zotero_extract::tests::zotero_process -- --ignored",
     "cargo test -p api-server --locked --offline --test api bib_zotero_migrates_flattened_text_on_reading_mode_open -- --ignored",
-    "cargo test -p autonomics-gui --bin autonomics-gui --locked --offline search_transport_tests",
+    "cargo test -p scifleet-gui --bin scifleet-gui --locked --offline search_transport_tests",
     "cargo clippy -p arxiv -p crossref -p semantic-scholar -p eutils -p openalex --all-targets --locked --offline -- -D warnings",
     "npm run test:bib-search",
     "npm run test:bib-workflow",
     "npm run test:bib-discovery",
     "npm run build",
-    "cargo build -p autonomics-gui --example discovery_native_smoke --locked --offline",
+    "cargo build -p scifleet-gui --example discovery_native_smoke --locked --offline",
     "node tests/native-discovery.mjs"
   ],
   "rust_test_groups": [

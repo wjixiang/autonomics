@@ -33,9 +33,9 @@ export const DEFAULT_WIKI_PREFERENCES: WikiPreferences = {
   show_properties_by_default: true,
 };
 
-const CACHE_KEY = "autonomics.wiki.preferences";
-const LEGACY_EDITING_MODE_KEY = "autonomics.wiki.editingMode";
-const LEGACY_PROPS_OPEN_KEY = "autonomics:wiki-sidebar-props-open";
+const CACHE_KEY = "scifleet.wiki.preferences";
+const LEGACY_EDITING_MODE_KEY = "scifleet.wiki.editingMode";
+const LEGACY_PROPS_OPEN_KEY = "scifleet:wiki-sidebar-props-open";
 
 type ConfigSectionResponse = {
   namespace: string;

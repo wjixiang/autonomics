@@ -38,7 +38,7 @@ try {
   });
   await page.goto(origin);
   await page.evaluate(async () => {
-    localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+    localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
     const { openPdfReader } = await import('/src/features/reader/pdf-reader.ts');
     window.reader = await openPdfReader({ articleId: 'note-indicators', title: 'Highlight note indicators' });
   });

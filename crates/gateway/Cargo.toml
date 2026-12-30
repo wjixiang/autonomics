@@ -8,7 +8,7 @@ description = "Gateway for ACP sessions and research services."
 
 [dependencies]
 research-tools = { path = "../research-tools" }
-autonomics-config = { path = "../config" }
+scifleet-config = { path = "../config" }
 runtime = { path = "../runtime" }
 text-embedding = { path = "../text-embedding" }
 api-server = { path = "../api-server" }
@@ -16,7 +16,7 @@ wiki = { path = "../wiki" }
 acp = { path = "../acp", features = ["schema"] }
 # Workspace file operations behind `/api/v1/acp/workspaces/*/files`.
 local-fs = { path = "../local-fs" }
-autonomics-lsp = { path = "../lsp", features = ["schema"] }
+scifleet-lsp = { path = "../lsp", features = ["schema"] }
 turso.workspace = true
 notify = "8.2"
 data-lake = { path = "../data-lake" }

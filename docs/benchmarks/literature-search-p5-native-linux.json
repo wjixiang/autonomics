@@ -5,8 +5,8 @@
   "status": "real_linux_tauri_webkitgtk_workflows_passed;final_phase_isolation_and_other_gates_open",
   "execution": {
     "command": "cd apps/gui && npm run test:bib-p5-native",
-    "build": "CARGO_BUILD_JOBS=2 cargo build -p autonomics-gui --example literature_p5_native_smoke",
-    "strict_clippy": "cargo clippy -p autonomics-gui --example literature_p5_native_smoke -- -D warnings",
+    "build": "CARGO_BUILD_JOBS=2 cargo build -p scifleet-gui --example literature_p5_native_smoke",
+    "strict_clippy": "cargo clippy -p scifleet-gui --example literature_p5_native_smoke -- -D warnings",
     "native_exit_code": 0,
     "strict_clippy_exit_code": 0,
     "javascript_syntax_checks": true,

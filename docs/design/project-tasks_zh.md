@@ -274,7 +274,7 @@ cargo test --locked -p gateway --lib --test task_runs --test project_catalog
 cargo test --locked -p acp --lib storage::tests
 ```
 
-真实适配器测试需要本机登录，会消耗模型额度。它使用临时工作区执行、删除会话并重启，复核证据和验收结果。可选环境变量 `AUTONOMICS_TASK_LIVE_SCHEDULE=1` 和 `AUTONOMICS_TASK_LIVE_HANDOFF=1` 分别测试定时执行和切换执行器。若测试适配器按固定顺序发送工具调用或计划更新，可将预期行动文本按顺序写入环境变量 `AUTONOMICS_TASK_LIVE_STEPS`，格式为 JSON 字符串数组。浏览器会逐条核对执行记录和 ACP 侧栏。
+真实适配器测试需要本机登录，会消耗模型额度。它使用临时工作区执行、删除会话并重启，复核证据和验收结果。可选环境变量 `SCIFLEET_TASK_LIVE_SCHEDULE=1` 和 `SCIFLEET_TASK_LIVE_HANDOFF=1` 分别测试定时执行和切换执行器。若测试适配器按固定顺序发送工具调用或计划更新，可将预期行动文本按顺序写入环境变量 `SCIFLEET_TASK_LIVE_STEPS`，格式为 JSON 字符串数组。浏览器会逐条核对执行记录和 ACP 侧栏。
 
 ```sh
 cargo test --locked -p gateway --test task_center_live -- --ignored --nocapture

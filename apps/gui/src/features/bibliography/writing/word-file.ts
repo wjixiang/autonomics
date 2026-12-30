@@ -1,8 +1,8 @@
 import { strToU8, strFromU8, zipSync, unzipSync } from "fflate";
 import { newId } from "@/lib/utils";
 import { validate, type Packet } from "./model";
-export const ns = "urn:autonomics:citations:v1";
-export const tag = "Autonomics:";
+export const ns = "urn:scifleet:citations:v1";
+export const tag = "SciFleet:";
 const w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const rel =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
@@ -66,7 +66,7 @@ export function wordFile(packet: Packet, plain = false) {
   const field = (id: string, text: string) =>
     plain
       ? runs(text)
-      : '<w:sdt><w:sdtPr><w:alias w:val="Autonomics"/><w:tag w:val="' +
+      : '<w:sdt><w:sdtPr><w:alias w:val="SciFleet"/><w:tag w:val="' +
         tag +
         id +
         '"/><w:id w:val="' +
@@ -150,7 +150,7 @@ export function citationPart(bytes: Uint8Array) {
 export function readWord(bytes: Uint8Array) {
   const found = citationPart(bytes);
   if (found) return found.packet;
-  throw Error("No Autonomics fields");
+  throw Error("No SciFleet fields");
 }
 
 const types = "[Content_Types].xml";

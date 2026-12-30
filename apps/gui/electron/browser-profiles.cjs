@@ -5,7 +5,7 @@ const path = require("node:path");
 const TEMPORARY_PROFILE = "temporary";
 const PROFILE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-async function loadBrowserProfiles(file, { session, allowedPage, onDownload }) {
+async function loadBrowserProfiles(file, { session, partitionPrefix = "scifleet", allowedPage, onDownload }) {
   const profiles = new Map([[TEMPORARY_PROFILE, { id: TEMPORARY_PROFILE, name: "" }]]);
   try {
     const saved = JSON.parse(await fs.readFile(file, "utf8"));
@@ -51,7 +51,7 @@ async function loadBrowserProfiles(file, { session, allowedPage, onDownload }) {
     sessionFor(id) {
       if (!profiles.has(id)) throw new Error("Unknown browser profile.");
       if (sessions.has(id)) return sessions.get(id);
-      const partition = id === TEMPORARY_PROFILE ? "autonomics-browser" : `persist:autonomics-browser-${id}`;
+      const partition = id === TEMPORARY_PROFILE ? "scifleet-browser" : `persist:${partitionPrefix}-browser-${id}`;
       const guest = session.fromPartition(partition);
       guest.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
       guest.setPermissionCheckHandler(() => false);

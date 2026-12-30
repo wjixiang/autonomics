@@ -55,7 +55,7 @@ try {
       : route.fulfill({ json: { annotations: [] } }));
     await page.goto(origin);
     await page.evaluate(async () => {
-      localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+      localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
       // These isolated fixtures bypass Vite's HTML transform.
       const { default: RefreshRuntime } = await import('/@react-refresh');
       RefreshRuntime.injectIntoGlobalHook(window);

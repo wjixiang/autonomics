@@ -1,5 +1,5 @@
 # =============================================================================
-# Autonomics Data Lake — Docker Operations
+# SciFleet Data Lake — Docker Operations
 # =============================================================================
 #   make up           Start Garage + its Web UI, then bootstrap the S3 bucket
 #   make garage-up    Alias for make up

@@ -6,7 +6,7 @@ export const searchEngines = {
 } as const;
 
 type BrowserPreferences = { homePage: string; searchEngine: keyof typeof searchEngines };
-const key = "autonomics.browser.preferences";
+const key = "scifleet.browser.preferences";
 
 export function parseBrowserAddress(input: string): string | null {
   const address = input.trim();

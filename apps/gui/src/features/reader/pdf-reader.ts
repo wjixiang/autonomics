@@ -156,9 +156,9 @@ type ReaderPane = "thumbnails" | "outline" | "annotations" | "info" | "tags" | "
 
 type ReaderTheme = "light" | "dark";
 
-const READER_SIDEBAR_WIDTH_KEY = "autonomics.pdf.sidebarWidth";
-const READER_SIDEBAR_OPEN_KEY = "autonomics.pdf.sidebarOpen";
-const READER_THEME_KEY = "autonomics.pdf.theme";
+const READER_SIDEBAR_WIDTH_KEY = "scifleet.pdf.sidebarWidth";
+const READER_SIDEBAR_OPEN_KEY = "scifleet.pdf.sidebarOpen";
+const READER_THEME_KEY = "scifleet.pdf.theme";
 
 const READER_RAIL_ICONS: Record<ReaderPane, string> = {
   thumbnails: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 9v12"/></svg>`,
@@ -719,7 +719,7 @@ class ZoteroStylePdfReader {
 
   private restoreReadingAppearance() {
     try {
-      const value = JSON.parse(localStorage.getItem("autonomics.pdf.readingAppearance") ?? "null");
+      const value = JSON.parse(localStorage.getItem("scifleet.pdf.readingAppearance") ?? "null");
       if (value && typeof value === "object") this.readingAppearance = this.validReadingAppearance(value);
     } catch { /* A damaged preference must not prevent opening the PDF. */ }
   }
@@ -785,7 +785,7 @@ class ZoteroStylePdfReader {
     this.readingView?.restoreAnchor(anchor);
     if (this.readingEnabled) this.zoomLabel.textContent = `${this.readingAppearance.fontSize} px`;
     this.hideSelectionPopup();
-    try { localStorage.setItem("autonomics.pdf.readingAppearance", JSON.stringify(this.readingAppearance)); } catch { /* Optional preferences. */ }
+    try { localStorage.setItem("scifleet.pdf.readingAppearance", JSON.stringify(this.readingAppearance)); } catch { /* Optional preferences. */ }
     this.scheduleReadingSave();
   }
 
@@ -851,7 +851,7 @@ class ZoteroStylePdfReader {
         this.readingView.setAnnotations(this.filteredAnnotations());
         this.readingView.gotoPage(pdfPage, pdfTop);
         try {
-          const saved = JSON.parse(localStorage.getItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
+          const saved = JSON.parse(localStorage.getItem(`scifleet.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
           if (saved?.enabled && saved.hash === this.readingStructure!.metadata.source.hash && saved.anchor && /^\d+(\.\d+)*$/.test(saved.anchor.ref) && Number.isFinite(saved.anchor.fraction)) {
             this.readingView.restoreAnchor(saved.anchor);
           }
@@ -960,7 +960,7 @@ class ZoteroStylePdfReader {
   private saveReadingLocation() {
     if (this.articleId === null || !this.readingStructure) return;
     try {
-      localStorage.setItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`, JSON.stringify({
+      localStorage.setItem(`scifleet.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`, JSON.stringify({
         enabled: this.readingEnabled, page: this.currentPage,
         hash: this.readingStructure.metadata.source.hash,
         anchor: this.readingView?.captureAnchor() ?? null,
@@ -1578,7 +1578,7 @@ class ZoteroStylePdfReader {
     const source = this.articleId === null
       ? ["file", this.workspace.markupSource]
       : ["article", this.articleId, this.attachmentKey];
-    this.pageMarkupPrefix = `autonomics.pdf.pageMarkup.${JSON.stringify([source, this.document.fingerprints])}:`;
+    this.pageMarkupPrefix = `scifleet.pdf.pageMarkup.${JSON.stringify([source, this.document.fingerprints])}:`;
     this.loadPageMarkup();
     this.pageCountElement.textContent = `/ ${this.pageCount.toLocaleString()}`;
     this.pageNumberInput.max = String(this.pageCount);
@@ -1612,7 +1612,7 @@ class ZoteroStylePdfReader {
     const source = this.articleId === null
       ? ["file", this.workspace.markupSource]
       : ["article", this.articleId, this.attachmentKey];
-    this.pageMarkupPrefix = `autonomics.pdf.pageMarkup.${JSON.stringify([source, this.document.fingerprints])}:`;
+    this.pageMarkupPrefix = `scifleet.pdf.pageMarkup.${JSON.stringify([source, this.document.fingerprints])}:`;
     this.loadPageMarkup();
     this.pageCountElement.textContent = `/ ${this.pageCount.toLocaleString()}`;
     this.pageNumberInput.max = String(this.pageCount);
@@ -1667,7 +1667,7 @@ class ZoteroStylePdfReader {
     await this.refit(initialViewport);
     if (this.articleId === null) return;
     try {
-      const saved = JSON.parse(localStorage.getItem(`autonomics.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
+      const saved = JSON.parse(localStorage.getItem(`scifleet.pdf.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
       if (!this.initialSearch && saved?.enabled && !this.destroyed) {
         if (Number.isInteger(saved.page)) this.setCurrentPage(Math.max(1, Math.min(this.pageCount, saved.page)), true);
         void this.toggleReadingMode();

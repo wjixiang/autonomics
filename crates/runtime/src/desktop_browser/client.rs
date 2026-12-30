@@ -170,7 +170,7 @@ impl CommandFailure {
     pub fn next_steps(&self) -> Vec<String> {
         match self {
             Self::Bridge(BridgeFailure::Unavailable(_)) => {
-                vec!["Open the Autonomics desktop app; the bridge starts with it.".into()]
+                vec!["Open the SciFleet desktop app; the bridge starts with it.".into()]
             }
             Self::Bridge(_) => Vec::new(),
             Self::Rejected(error) => error.next_steps.clone(),

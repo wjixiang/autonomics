@@ -58,7 +58,7 @@ try {
     window.__vite_plugin_react_preamble_installed__ = true;
     const { openStandalonePdf } = await import('/src/features/reader/pdf-reader.ts');
     const host = document.querySelector('main');
-    localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+    localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
     const stroke = CanvasRenderingContext2D.prototype.stroke;
     window.draws = 0;
     CanvasRenderingContext2D.prototype.stroke = function (...args) {
@@ -106,7 +106,7 @@ try {
       });
       await page.goto(origin);
       await page.evaluate(async () => {
-        localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+        localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
         await import('/src/app.css');
         // These isolated fixtures bypass Vite's HTML transform.
         const { default: RefreshRuntime } = await import('/@react-refresh');
@@ -359,7 +359,7 @@ try {
   await workbenchPage.goto(origin);
   await workbenchPage.locator('[data-workbench]').waitFor();
   await workbenchPage.evaluate(async () => {
-    localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+    localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
     const { openEditor } = await import('/src/app/workbench/workbench-store.ts');
     openEditor({ kind: 'reader', params: { articleId: 'mobile-regression', title: 'Very long PDF document title '.repeat(12) }, activate: true });
   });
@@ -450,7 +450,7 @@ try {
     : route.fulfill({ json: { annotations: [] } }));
   await zoomPage.goto(origin);
   await zoomPage.evaluate(async () => {
-    localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+    localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
     await import('/src/app.css');
     const { default: RefreshRuntime } = await import('/@react-refresh');
     RefreshRuntime.injectIntoGlobalHook(window);

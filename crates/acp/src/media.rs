@@ -39,7 +39,7 @@ const MAX_SNAPSHOT_DEPTH: usize = 6;
 const MAX_TURN_DISK_IMAGES: usize = 24;
 
 /// Primary environment variable naming the per-session scratch folder for inline visuals.
-pub const SCRATCH_DIR_ENV: &str = "AUTONOMICS_CHAT_SCRATCH_DIR";
+pub const SCRATCH_DIR_ENV: &str = "SCIFLEET_CHAT_SCRATCH_DIR";
 /// Compatibility alias recognized by skills written for Orca's inline visual convention.
 pub const ORCA_SCRATCH_DIR_ENV: &str = "ORCA_CHAT_SCRATCH_DIR";
 
@@ -125,19 +125,19 @@ pub fn ensure_session_scratch_dir(state_dir: &Path, session_id: &str) -> Result<
 pub fn inline_visuals_instruction(scratch_dir: &Path) -> String {
     format!(
         "## Inline visuals\n\n\
-         Autonomics can display an interactive HTML visual (chart, diagram, table, report, or image collage) \
+         SciFleet can display an interactive HTML visual (chart, diagram, table, report, or image collage) \
          inline inside your reply.\n\
          - Save a single self-contained `.html` file (<= 512 KB, bare filename using letters, digits, `.`, `_`, `-`) \
          directly inside `{dir}` (also available in `${env}` / `${compat}`).\n\
          - For local images (PNG, JPEG, GIF, WebP, AVIF, BMP, SVG), reference them by relative path in that folder, \
-         absolute path, or `file://` URL — Autonomics inlines the bytes safely when rendering; never base64-encode \
+         absolute path, or `file://` URL — SciFleet inlines the bytes safely when rendering; never base64-encode \
          images yourself. Pages referencing local images run without external CDN scripts.\n\
          - Pages without local images may load libraries from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, \
          esm.sh, fonts.googleapis.com, or fonts.gstatic.com.\n\
          - Use theme variables (`var(--background,#fff)`, `var(--foreground,#171717)`, `var(--border,#e5e7eb)`, \
          `var(--chart-1,#2563eb)`..`--chart-5`) and avoid `100vh` so the frame auto-fits your content.\n\
          - After saving the file, output on its own line (outside any code block):\n\n\
-         ::autonomics-visual{{file=\"example.html\" title=\"Optional title\"}}",
+         ::scifleet-visual{{file=\"example.html\" title=\"Optional title\"}}",
         dir = scratch_dir.display(),
         env = SCRATCH_DIR_ENV,
         compat = ORCA_SCRATCH_DIR_ENV,
@@ -325,7 +325,7 @@ fn parse_webp_dimensions(bytes: &[u8]) -> (Option<u32>, Option<u32>) {
 ///
 /// Any base64 image block in `content` is validated by magic bytes, converted into an
 /// [`ExtractedSessionMedia`] entry, and replaced in-place with a compact
-/// `autonomics_media_ref` object so `acp_events` stays small.
+/// `scifleet_media_ref` object so `acp_events` stays small.
 pub fn extract_tool_call_images(raw: &mut Value) -> Vec<ExtractedSessionMedia> {
     let mut extracted = Vec::new();
     let mut total_bytes = 0usize;
@@ -382,7 +382,7 @@ pub fn extract_tool_call_images(raw: &mut Value) -> Vec<ExtractedSessionMedia> {
         total_bytes += media.byte_size;
 
         let mut ref_obj = json!({
-            "type": "autonomics_media_ref",
+            "type": "scifleet_media_ref",
             "media_id": media.media_id,
             "mime_type": media.mime_type,
             "byte_size": media.byte_size,
@@ -671,6 +671,7 @@ pub fn snapshot_workspace_images(root: &Path) -> BTreeMap<String, (u64, u128)> {
                         | "dist"
                         | "build"
                         | ".cargo"
+                        | ".scifleet"
                         | ".autonomics"
                 );
             }
@@ -2437,7 +2438,7 @@ mod tests {
         assert_eq!(extracted[0].height, Some(3));
         assert_eq!(
             payload["content"][1]["type"],
-            Value::String("autonomics_media_ref".into())
+            Value::String("scifleet_media_ref".into())
         );
         assert_eq!(
             payload["content"][1]["media_id"],

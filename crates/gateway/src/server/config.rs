@@ -17,7 +17,7 @@ use crate::proto::*;
 /// Build the response for one section: effective values (secrets
 /// redacted) and where each came from.
 fn section(state: &GatewayState, namespace: &str) -> GatewayResult<ConfigSection> {
-    let spec = autonomics_config::spec(namespace).map_err(invalid)?;
+    let spec = scifleet_config::spec(namespace).map_err(invalid)?;
     let resolved = state.config.resolve(namespace, None).map_err(internal)?;
     Ok(ConfigSection {
         namespace: spec.namespace.to_string(),
@@ -39,12 +39,12 @@ fn section(state: &GatewayState, namespace: &str) -> GatewayResult<ConfigSection
     })
 }
 
-fn internal(error: autonomics_config::ConfigError) -> GatewayError {
+fn internal(error: scifleet_config::ConfigError) -> GatewayError {
     GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
 }
 
-fn invalid(error: autonomics_config::ConfigError) -> GatewayError {
-    use autonomics_config::ConfigError as E;
+fn invalid(error: scifleet_config::ConfigError) -> GatewayError {
+    use scifleet_config::ConfigError as E;
     match error {
         E::UnknownNamespace(_) => GatewayError::Status(StatusCode::NOT_FOUND, error.to_string()),
         E::Db(_) | E::Key { .. } | E::KeyMissing { .. } | E::Io { .. } => internal(error),
@@ -54,7 +54,7 @@ fn invalid(error: autonomics_config::ConfigError) -> GatewayError {
 
 #[utoipa::path(get, path = "/api/v1/config", tag = "config", responses((status = 200, body = ConfigOverview)))]
 pub(crate) async fn get_config(State(state): State<GatewayState>) -> Json<ConfigOverview> {
-    let sections = autonomics_config::SECTIONS
+    let sections = scifleet_config::SECTIONS
         .iter()
         .filter_map(|spec| section(&state, spec.namespace).ok())
         .collect();
@@ -82,7 +82,7 @@ pub(crate) async fn put_config_section(
     let fields = body.as_object().cloned().ok_or_else(|| {
         GatewayError::Message("body must be a table of field names to values".into())
     })?;
-    let spec = autonomics_config::spec(&namespace).map_err(invalid)?;
+    let spec = scifleet_config::spec(&namespace).map_err(invalid)?;
     let stored = state.config.section(&namespace).map_err(internal)?;
     let mut values = stored;
     let mut applied = HashMap::new();
@@ -92,7 +92,7 @@ pub(crate) async fn put_config_section(
             GatewayError::Message(format!("unknown setting `{namespace}.{field}`"))
         })?;
         // A placeholder never replaces the secret already stored.
-        let value = if field_spec.secret && autonomics_config::is_redacted(value) {
+        let value = if field_spec.secret && scifleet_config::is_redacted(value) {
             values.get(field).cloned().unwrap_or(Value::Null)
         } else {
             value.clone()
@@ -104,7 +104,7 @@ pub(crate) async fn put_config_section(
         }
         // The response never carries a secret back out.
         let echoed = if field_spec.secret && !value.is_null() {
-            Value::String(autonomics_config::REDACTED.to_string())
+            Value::String(scifleet_config::REDACTED.to_string())
         } else {
             value
         };
@@ -129,7 +129,7 @@ pub(crate) async fn put_config_section(
 
 pub(crate) fn apply_distillation_config(
     acp: &acp::AcpManager,
-    cfg: &autonomics_config::WikiDistillationConfig,
+    cfg: &scifleet_config::WikiDistillationConfig,
 ) {
     acp.set_distillation_config(acp::DistillationConfig {
         enabled: cfg.enabled,
@@ -142,38 +142,38 @@ pub(crate) fn apply_distillation_config(
     });
 }
 
-pub(crate) fn apply_acp_config(acp: &acp::AcpManager, cfg: &autonomics_config::RuntimeAcpConfig) {
+pub(crate) fn apply_acp_config(acp: &acp::AcpManager, cfg: &scifleet_config::RuntimeAcpConfig) {
     acp.set_lsp_access(acp::LspAccess::parse(&cfg.lsp_access));
     acp.set_default_permission_mode(acp::PermissionMode::parse(&cfg.default_permission_mode));
 }
 
 /// Apply what can take effect without a restart.
-fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), autonomics_config::ConfigError> {
+fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), scifleet_config::ConfigError> {
     match namespace {
         "runtime.display" => {}
         "external.resources" => {
             let ext = state
                 .config
-                .section_typed::<autonomics_config::ExternalResourcesConfig>()?;
+                .section_typed::<scifleet_config::ExternalResourcesConfig>()?;
             state.infra.apply_external_resources(&ext);
         }
         "wiki.distillation" => {
             let distill = state
                 .config
-                .section_typed::<autonomics_config::WikiDistillationConfig>()?;
+                .section_typed::<scifleet_config::WikiDistillationConfig>()?;
             apply_distillation_config(&state.acp, &distill);
         }
         "runtime.mcp" => {
             let mcp = state
                 .config
-                .section_typed::<autonomics_config::RuntimeMcpConfig>()?;
+                .section_typed::<scifleet_config::RuntimeMcpConfig>()?;
             super::mcp::apply_recommendation_config(&state.acp, &mcp);
             state.mcp.apply_config(mcp);
         }
         "runtime.acp" => {
             let acp_cfg = state
                 .config
-                .section_typed::<autonomics_config::RuntimeAcpConfig>()?;
+                .section_typed::<scifleet_config::RuntimeAcpConfig>()?;
             let previous = state.acp.lsp_access();
             apply_acp_config(&state.acp, &acp_cfg);
             if previous != acp::LspAccess::Disabled
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn redacted_placeholders_are_recognised() {
-        assert!(autonomics_config::is_redacted(&json!("<redacted>")));
-        assert!(!autonomics_config::is_redacted(&json!("s3cr3t")));
+        assert!(scifleet_config::is_redacted(&json!("<redacted>")));
+        assert!(!scifleet_config::is_redacted(&json!("s3cr3t")));
     }
 }

@@ -77,7 +77,7 @@ choose a different article. `collectionMigrationAudit` keeps preimages of all
 repaired relationships, including the exact original identifiers.
 
 The initial consistent backup is
-`~/.autonomics/backups/bib-before-nested-collections-20261027T065025Z.db`.
+`~/.scifleet/backups/bib-before-nested-collections-20261027T065025Z.db`.
 Live rollout also takes a quiescent backup after the old daemon exits. Database
 schema rollback requires restoring that backup together with the saved old
 executable; the old binary must not run against the native schema.
@@ -89,7 +89,7 @@ the one-time upgrade of the real library's 32,210 author associations.
 
 ## Live verification
 
-The installed `~/autonomics` and the running daemon use the same verified
+The installed `~/scifleet` and the running daemon use the same verified
 release (SHA-256 `e6d6de3948230b20d3a709e35d2790de15dfd0cea11e54f0dddd4959c69f3cde`).
 The running executable embeds the current GUI asset bytes.
 
@@ -102,10 +102,10 @@ migration audit, and the live FK check has zero violations.
 A real browser opened the served Bibliography screen, rendered 106 collection
 rows plus Trash, selected a collection, checked its server total against the
 tree count, and toggled recursive display without page errors. The installed
-`autonomics bib list --limit 1` reopened the migrated live library successfully
+`scifleet bib list --limit 1` reopened the migrated live library successfully
 in approximately 0.03 seconds.
 
 A second pre-live database backup is
-`~/.autonomics/backups/bib-before-live-collections-20261027T071257Z.db`;
+`~/.scifleet/backups/bib-before-live-collections-20261027T071257Z.db`;
 the replaced home-directory executable is retained as
-`~/.autonomics/backups/autonomics-startup-failure-20261027T071257Z`.
+`~/.scifleet/backups/scifleet-startup-failure-20261027T071257Z`.

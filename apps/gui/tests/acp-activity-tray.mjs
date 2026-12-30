@@ -258,7 +258,7 @@ const server = spawn(
   ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort', '--bypass-lock'],
   {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
+    env: { ...process.env, SCIFLEET_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
   },
 );
 
@@ -290,7 +290,7 @@ try {
   });
 
   await page.addInitScript(() => {
-    localStorage.setItem('autonomics.lang', 'en');
+    localStorage.setItem('scifleet.lang', 'en');
     window.soundCount = 0;
     const start = OscillatorNode.prototype.start;
     OscillatorNode.prototype.start = function (...args) {
@@ -402,7 +402,7 @@ try {
   finish('turn-a-3', 'error');
   await unreadCardA.waitFor({ state: 'visible' });
   assert.equal(await page.evaluate(() => window.soundCount), 2);
-  await page.evaluate(() => localStorage.setItem('autonomics.completionSound', 'off'));
+  await page.evaluate(() => localStorage.setItem('scifleet.completionSound', 'off'));
   await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
   await unreadCardA.waitFor({ state: 'hidden' });
   finish('turn-a-4', 'end_turn');
@@ -420,9 +420,9 @@ try {
   await page.waitForFunction(() => window.soundCount >= 4);
   assert.equal(await page.evaluate(() => window.soundCount), 4);
   await page.evaluate(() => {
-    localStorage.setItem('autonomics.attentionSound', 'off');
-    localStorage.setItem('autonomics.failureSound', 'off');
-    localStorage.setItem('autonomics.completionSound', 'low');
+    localStorage.setItem('scifleet.attentionSound', 'off');
+    localStorage.setItem('scifleet.failureSound', 'off');
+    localStorage.setItem('scifleet.completionSound', 'low');
   });
   await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
   await unreadCardA.waitFor({ state: 'hidden' });
@@ -436,9 +436,9 @@ try {
   await unreadCardA.waitFor({ state: 'visible' });
   assert.equal(await page.evaluate(() => window.soundCount), 5);
   await page.evaluate(() => {
-    localStorage.removeItem('autonomics.attentionSound');
-    localStorage.removeItem('autonomics.failureSound');
-    localStorage.setItem('autonomics.agentSoundsEnabled', 'false');
+    localStorage.removeItem('scifleet.attentionSound');
+    localStorage.removeItem('scifleet.failureSound');
+    localStorage.setItem('scifleet.agentSoundsEnabled', 'false');
   });
   await unreadCardA.getByRole('button', { name: 'Mark read' }).click();
   await unreadCardA.waitFor({ state: 'hidden' });

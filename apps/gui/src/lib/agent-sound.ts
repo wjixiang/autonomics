@@ -43,7 +43,7 @@ function writePreference(key: string, value: string) {
   }
 }
 
-const enabledKey = "autonomics.agentSoundsEnabled";
+const enabledKey = "scifleet.agentSoundsEnabled";
 
 export function areAgentSoundsEnabled() {
   return readPreference(enabledKey) !== "false";
@@ -54,24 +54,24 @@ export function setAgentSoundsEnabled(enabled: boolean) {
 }
 
 export function getSoundLevel(event: SoundEvent): SoundLevel {
-  const stored = readPreference(`autonomics.${event}Sound`);
+  const stored = readPreference(`scifleet.${event}Sound`);
   return soundLevels.find((level) => level === stored) ?? "medium";
 }
 
 export function setSoundLevel(event: SoundEvent, level: SoundLevel) {
-  writePreference(`autonomics.${event}Sound`, level);
+  writePreference(`scifleet.${event}Sound`, level);
 }
 
 export function getSoundTone(event: SoundEvent): SoundTone {
-  const stored = readPreference(`autonomics.${event}Tone`);
+  const stored = readPreference(`scifleet.${event}Tone`);
   return stored === "custom" ? stored : builtInTones.find((tone) => tone === stored) ?? defaultTones[event];
 }
 
 export function setSoundTone(event: SoundEvent, tone: SoundTone) {
-  writePreference(`autonomics.${event}Tone`, tone);
+  writePreference(`scifleet.${event}Tone`, tone);
 }
 
-const fileKey = (event: SoundEvent) => `autonomics.${event}Audio`;
+const fileKey = (event: SoundEvent) => `scifleet.${event}Audio`;
 export const getCustomSound = (event: SoundEvent) => get<File>(fileKey(event));
 export const removeCustomSound = (event: SoundEvent) => del(fileKey(event));
 

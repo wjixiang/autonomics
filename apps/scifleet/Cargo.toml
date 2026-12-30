@@ -1,0 +1,41 @@
+[package]
+name = "scifleet"
+version = "0.2.2"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+i18n = { path = "../../crates/i18n" }
+color-eyre = "0.6.5"
+# The interactive frontend (app/widgets/xai_textarea) lives in the
+# scifleet-tui crate; the binary keeps the CLI, one-shot commands,
+# the daemon (`serve`) and readiness diagnostics.
+scifleet-tui = { path = "../../crates/scifleet-tui" }
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+ratatui = "0.30.0"
+gateway = { path = "../../crates/gateway" }
+acp = { path = "../../crates/acp" }
+runtime = { path = "../../crates/runtime" }
+reqwest = { version = "0.13", features = ["json"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+headless = { path = "../../crates/headless" }
+scifleet-config = { path = "../../crates/config" }
+bib-base = { path = "../../crates/bib-base" }
+chrono = { workspace = true }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "time"] }
+tracing-appender = "0.2"
+time = { version = "0.3", features = ["macros"] }
+uuid = { workspace = true }
+tokio = { workspace = true, features = ["signal", "time", "rt", "rt-multi-thread", "io-std", "io-util", "process", "macros"] }
+serde.workspace = true
+serde_json.workspace = true
+clap = { version = "4.6.1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+

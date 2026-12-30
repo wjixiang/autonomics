@@ -1,6 +1,6 @@
 /**
  * Turn-level media projection engine (inspired by Orca's `zB`/`LB`/`FB` + `tO`,
- * aligned with Autonomics' `computeTurnDiffs` architecture).
+ * aligned with SciFleet' `computeTurnDiffs` architecture).
  *
  * Aggregates every image generated, returned by tools, created on disk, viewed,
  * or rendered inline via Markdown within each turn, deduplicates against images
@@ -37,7 +37,7 @@ export type TurnMediaSummary = {
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 const VISUAL_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.html$/;
 const VISUAL_DIRECTIVE_LINE_RE =
-  /^::(?:autonomics|orca)-visual\{([^}\r\n]{1,400})\}\s*$/;
+  /^::(?:scifleet|orca)-visual\{([^}\r\n]{1,400})\}\s*$/;
 const VISUAL_ATTR_RE = /\b(file|title)\s*=\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)')/g;
 const MAX_VISUALS_PER_MESSAGE = 8;
 
@@ -123,7 +123,7 @@ export function buildMediaKey(
   return norm ? `path:${norm.toLowerCase()}` : `url:${candidate}`;
 }
 
-/** Parse a single standalone visual directive line (`::autonomics-visual{...}` or `::orca-visual{...}`). */
+/** Parse a single standalone visual directive line (`::scifleet-visual{...}` or `::orca-visual{...}`). */
 export function parseVisualDirectiveLine(line: string): VisualDirective | null {
   const trimmed = line.trim();
   const match = VISUAL_DIRECTIVE_LINE_RE.exec(trimmed);

@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS acp_mcp_servers (
     updated_at           INTEGER NOT NULL
 );
 
--- Per harness: whether the user let Autonomics keep its servers in that
+-- Per harness: whether the user let SciFleet keep its servers in that
 -- harness's own MCP file.
 CREATE TABLE IF NOT EXISTS acp_mcp_file_sync_consent (
     agent_id   TEXT PRIMARY KEY NOT NULL,

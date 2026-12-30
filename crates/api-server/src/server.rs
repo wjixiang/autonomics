@@ -172,7 +172,7 @@ async fn health() -> Json<serde_json::Value> {
 
 async fn api_index() -> Json<serde_json::Value> {
     Json(serde_json::json!({
-        "name": "autonomics-tui",
+        "name": "scifleet-tui",
         "version": 1,
         "modules": ["bib", "wiki"],
     }))

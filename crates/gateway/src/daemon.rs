@@ -1,4 +1,4 @@
-//! The daemon entry point — `autonomics serve`.
+//! The daemon entry point — `scifleet serve`.
 //!
 //! Owns the state directory, research services and external ACP sessions.
 
@@ -24,13 +24,13 @@ const ADDRESS_FILE: &str = "gateway.addr";
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonError {
     #[error(
-        "another instance holds the single-writer lock: {path} — is a gateway already running? (`autonomics serve stop` to stop it)"
+        "another instance holds the single-writer lock: {path} — is a gateway already running? (`scifleet serve stop` to stop it)"
     )]
     InstanceLockHeld { path: std::path::PathBuf },
     #[error("failed to open research services: {0}")]
     HostOpen(#[from] runtime::Error),
     #[error("configuration store: {0}")]
-    Config(#[from] autonomics_config::ConfigError),
+    Config(#[from] scifleet_config::ConfigError),
     #[error("failed to bind HTTP server on {addr}: {source}")]
     Bind {
         addr: String,
@@ -43,9 +43,9 @@ pub enum DaemonError {
 /// Options for [`run_daemon`].
 pub struct DaemonOptions {
     pub config: RuntimeConfig,
-    /// Bind address (default `127.0.0.1:8765`, `AUTONOMICS_HTTP_API_ADDR`).
+    /// Bind address (default `127.0.0.1:8765`, `SCIFLEET_HTTP_API_ADDR`).
     pub addr: String,
-    /// Explicit bearer token (from `AUTONOMICS_HTTP_API_TOKEN`); when
+    /// Explicit bearer token (from `SCIFLEET_HTTP_API_TOKEN`); when
     /// absent a fresh token is generated per start and written to
     /// `<state_dir>/gateway.token`.
     pub env_token: Option<String>,
@@ -68,7 +68,7 @@ pub fn env_addr() -> String {
 /// Read the live address without opening the database owned by the daemon.
 #[cfg(windows)]
 pub(crate) fn published_addr() -> Option<String> {
-    let path = autonomics_config::state_dir().join(ADDRESS_FILE);
+    let path = scifleet_config::state_dir().join(ADDRESS_FILE);
     let address = std::fs::read_to_string(path).ok()?;
     let mut address = address.trim().parse::<std::net::SocketAddr>().ok()?;
     if address.ip().is_unspecified() {
@@ -82,8 +82,8 @@ pub(crate) fn published_addr() -> Option<String> {
 }
 
 pub fn env_token() -> Option<String> {
-    std::env::var("AUTONOMICS_HTTP_API_TOKEN")
-        .ok()
+    scifleet_config::env_var("SCIFLEET_HTTP_API_TOKEN")
+        .and_then(|v| v.into_string().ok())
         .filter(|value| !value.trim().is_empty())
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn shutdown_request_path(state_dir: &std::path::Path, pid: u32) -> st
 }
 
 /// Run the daemon until the shutdown token fires (SIGTERM — the
-/// `autonomics serve stop` path — or, for foreground mode, the caller
+/// `scifleet serve stop` path — or, for foreground mode, the caller
 /// cancels it).
 pub async fn run_daemon(
     opts: DaemonOptions,
@@ -134,7 +134,7 @@ pub async fn run_daemon(
         }
         path
     };
-    let config_store = Arc::new(autonomics_config::ConfigStore::open(&config.app_db_path)?);
+    let config_store = Arc::new(scifleet_config::ConfigStore::open(&config.app_db_path)?);
     let infra = ResearchServices::open_with_store(&config, config_store.clone()).await?;
     let hub = EventHub::new();
 
@@ -166,7 +166,7 @@ pub async fn run_daemon(
         .workspaces()
         .set_datalake(infra.datalake.clone());
     let initial_mcp_config = config_store
-        .section_typed::<autonomics_config::RuntimeMcpConfig>()
+        .section_typed::<scifleet_config::RuntimeMcpConfig>()
         .unwrap_or_default();
     let mcp_server = crate::server::mcp::McpServer::from_infra(
         &infra,
@@ -180,7 +180,7 @@ pub async fn run_daemon(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(DaemonError::Message(format!("{}: {e}", registry.display()))),
     };
-    let service = autonomics_lsp::LspService::with_overrides(&overrides, shutdown.child_token())
+    let service = scifleet_lsp::LspService::with_overrides(&overrides, shutdown.child_token())
         .map_err(|e| DaemonError::Message(format!("{}: {e}", registry.display())))?;
     let lsp_installs = Arc::new(
         crate::server::workspace_lsp::install::LanguageServerInstalls::new(
@@ -211,11 +211,11 @@ pub async fn run_daemon(
         )
         .await;
     let initial_distillation_config = config_store
-        .section_typed::<autonomics_config::WikiDistillationConfig>()
+        .section_typed::<scifleet_config::WikiDistillationConfig>()
         .unwrap_or_default();
     crate::server::config::apply_distillation_config(&acp_manager, &initial_distillation_config);
     let initial_acp_config = config_store
-        .section_typed::<autonomics_config::RuntimeAcpConfig>()
+        .section_typed::<scifleet_config::RuntimeAcpConfig>()
         .unwrap_or_default();
     crate::server::config::apply_acp_config(&acp_manager, &initial_acp_config);
     crate::hub::spawn_acp_event_bridge(hub.clone(), acp_manager.clone());

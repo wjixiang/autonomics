@@ -1,6 +1,6 @@
 //! Research context packaging & Wiki 2D canvas auto-attachment for `acp_dispatch`.
 //!
-//! Turns Autonomics's information layer (Wiki entries, local Bibliography
+//! Turns SciFleet's information layer (Wiki entries, local Bibliography
 //! citekeys, workspace file paths, and the local `/mcp` server) into a structured,
 //! bounded brief for external ACP harnesses, and optionally mounts the
 //! dispatched ACP session directly onto the target Wiki 2D canvas as a live
@@ -67,7 +67,7 @@ pub struct WikiAttachOutcome {
     pub already_attached: bool,
 }
 
-/// Build a bounded `## Autonomics Research Context` prompt header when the
+/// Build a bounded `## SciFleet Research Context` prompt header when the
 /// caller supplied `context_refs`, a resolvable `wiki_entry_id`, or enabled
 /// local MCP attachment. Returns `None` when there is nothing to prepend.
 pub async fn build_research_context_header(
@@ -267,8 +267,8 @@ pub async fn build_research_context_header(
             None => String::new(),
         };
         sections.push(format!(
-            "### Autonomics Research MCP\n\
-             This session has Autonomics's local Research Information Layer MCP attached (read-only Wiki `wiki_search`/`wiki_get`, local Bibliography `bib_search_library`/`bib_get_article`/`bib_resolve_citekeys`, and `wiki_attach_artifact`). Use it whenever you need exact literature details or curated Wiki notes.{artifact_hint}"
+            "### SciFleet Research MCP\n\
+             This session has SciFleet's local Research Information Layer MCP attached (read-only Wiki `wiki_search`/`wiki_get`, local Bibliography `bib_search_library`/`bib_get_article`/`bib_resolve_citekeys`, and `wiki_attach_artifact`). Use it whenever you need exact literature details or curated Wiki notes.{artifact_hint}"
         ));
     }
 
@@ -277,7 +277,7 @@ pub async fn build_research_context_header(
     }
 
     let header = format!(
-        "## Autonomics Research Context\n\n{}\n\n---\n\n## Task\n\n",
+        "## SciFleet Research Context\n\n{}\n\n---\n\n## Task\n\n",
         sections.join("\n\n")
     );
     (Some(header), summary)

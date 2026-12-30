@@ -258,8 +258,8 @@ pub struct ResearchMcpSession {
     pub workspace_id: Option<String>,
 }
 
-/// Access level granted to an external ACP harness or session on Autonomics's
-/// built-in Research Information Layer MCP server (`autonomics-research`).
+/// Access level granted to an external ACP harness or session on SciFleet's
+/// built-in Research Information Layer MCP server (`scifleet-research`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -371,7 +371,7 @@ pub struct HarnessConfig {
     /// Optional capability/role tags (e.g. `["coding", "bioinformatics", "python"]`).
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Whether new sessions attach Autonomics's local Streamable HTTP `/mcp`
+    /// Whether new sessions attach SciFleet's local Streamable HTTP `/mcp`
     /// endpoint when the harness advertises `mcpCapabilities.http`.
     #[serde(default = "default_true")]
     pub attach_mcp: bool,

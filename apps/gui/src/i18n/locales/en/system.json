@@ -339,7 +339,7 @@
     "autoPreviewImageLinks": "Auto-preview local image links",
     "autoPreviewImageLinksHint": "Automatically display an inline image preview when a paragraph links to a local image file.",
     "renderInlineVisuals": "Render inline HTML visuals",
-    "renderInlineVisualsHint": "Display ::autonomics-visual and ::orca-visual HTML pages inside sandboxed frames with theme sync.",
+    "renderInlineVisualsHint": "Display ::scifleet-visual and ::orca-visual HTML pages inside sandboxed frames with theme sync.",
     "restrictImagesToWorkspace": "Restrict local images to workspace",
     "restrictImagesToWorkspaceHint": "Only allow local image previews from the session working directory and scratch folder; block paths outside the workspace.",
     "nativeRunning": "Running",
@@ -399,12 +399,12 @@
       "publish": "Publish"
     },
     "nativeErrors": {
-      "worker_missing": "Native worker (autonomics-embed-worker) is missing or CPU lacks required instructions",
+      "worker_missing": "Native worker (scifleet-embed-worker) is missing or CPU lacks required instructions",
       "worker_unavailable": "Native inference worker is unavailable",
       "installation_paused": "New installations are paused on this platform",
       "offline_package_missing": "No online mirror configured and offline inbox is missing",
       "file_missing": "harrier-q8_0.gguf or tokenizer.json is missing from embeddings/inbox/",
-      "download_failed": "Download failed; check network or configure HF_ENDPOINT / AUTONOMICS_EMBEDDING_MIRROR",
+      "download_failed": "Download failed; check network or configure HF_ENDPOINT / SCIFLEET_EMBEDDING_MIRROR",
       "download_interrupted": "Download connection was interrupted repeatedly; please retry",
       "download_changed": "Remote file changed during download; please retry",
       "invalid_mirror": "Invalid mirror URL; HTTPS is required",
@@ -625,8 +625,8 @@
     "unmeasuredProcesses": "{{count}} processes not measured",
     "activeTurn": "Running active turn",
     "busy": "Busy",
-    "expandApp": "Expand Autonomics",
-    "collapseApp": "Collapse Autonomics",
+    "expandApp": "Expand SciFleet",
+    "collapseApp": "Collapse SciFleet",
     "expandWorkspace": "Expand workspace",
     "collapseWorkspace": "Collapse workspace",
     "stopNamed": "Stop {{name}}",
@@ -675,7 +675,7 @@
       "cpu": "CPU"
     },
     "owner": {
-      "autonomics": "Autonomics",
+      "scifleet": "SciFleet",
       "browser": "Browser",
       "agents": "Agents",
       "services": "Services"

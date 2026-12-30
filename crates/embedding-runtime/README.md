@@ -4,12 +4,12 @@ Gateway 按需启动一个推理进程，默认优先使用 GPU。安装模型�
 
 ## 构建
 
-Cargo 构建网关，CMake 单独构建原生推理组件。网关只从自身可执行文件所在目录加载组件。在仓库根目录运行以下命令，为实际使用的网关同时安装 CPU 和 GPU 组件。使用调试版时，去掉 `--release` 并将脚本参数改为 `target/debug/autonomics`。Windows 使用 Bash 和带 `.exe` 的路径。
+Cargo 构建网关，CMake 单独构建原生推理组件。网关只从自身可执行文件所在目录加载组件。在仓库根目录运行以下命令，为实际使用的网关同时安装 CPU 和 GPU 组件。使用调试版时，去掉 `--release` 并将脚本参数改为 `target/debug/scifleet`。Windows 使用 Bash 和带 `.exe` 的路径。
 
 ```sh
 npm --prefix apps/gui run build:gateway
-cargo build --release --locked -p autonomics
-bash scripts/harrier/build-workers.sh target/release/autonomics
+cargo build --release --locked -p scifleet
+bash scripts/harrier/build-workers.sh target/release/scifleet
 ```
 
 首次配置会获取固定 SHA-256 的 llama.cpp 源码。脚本接受额外的 CMake 参数，可传入 `-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=/absolute/path/to/verified/source` 指定已验证的源码。Linux 和 Windows 构建需要 Vulkan 开发文件，macOS 使用 Metal。Vulkan 构建还会下载固定版本的 Shaderc 及其依赖，可通过 `GGML_VULKAN_SHADERC_SOURCE_DIR` 指定本地完整源码。
@@ -18,12 +18,12 @@ bash scripts/harrier/build-workers.sh target/release/autonomics
 
 ```sh
 cmake -S crates/embedding-runtime/native -B target/pr3/worker -DCMAKE_BUILD_TYPE=Release
-cmake --build target/pr3/worker --config Release --target autonomics-embed-worker --parallel 4
+cmake --build target/pr3/worker --config Release --target scifleet-embed-worker --parallel 4
 cmake --install target/pr3/worker --prefix target/pr3/dist --component worker --config Release
-cp target/pr3/dist/bin/autonomics-embed-worker target/debug/
+cp target/pr3/dist/bin/scifleet-embed-worker target/debug/
 ```
 
-网关只运行自身可执行文件同目录下的 `autonomics-embed-worker` 和 `autonomics-embed-worker-gpu`（Windows 带 `.exe`）。模型目录不能提供代码。x86_64 需要 AVX2、F16C、FMA、BMI2 和 SSE4.2。安装包包含 worker 和许可文件，模型单独提供。
+网关只运行自身可执行文件同目录下的 `scifleet-embed-worker` 和 `scifleet-embed-worker-gpu`（Windows 带 `.exe`）。模型目录不能提供代码。x86_64 需要 AVX2、F16C、FMA、BMI2 和 SSE4.2。安装包包含 worker 和许可文件，模型单独提供。
 
 ## 设备选择和索引管理
 
@@ -36,18 +36,18 @@ cp target/pr3/dist/bin/autonomics-embed-worker target/debug/
 ## 安装和操作
 
 1. 默认会直接从固定提交的公共 Hugging Face 仓库 `wjixiang/harrier-oss-v1-0.6b-gguf`（修订 `fc8db57e318b11d161b1de20339c1b95d0c24f35`）通过 HTTPS 自动下载 `harrier-q8_0.gguf` 与 `tokenizer.json`（合计 650,877,497 字节）。支持设置 `HF_ENDPOINT` 切换 Hugging Face 镜像站，或设置 `HF_HUB_OFFLINE=1` 禁用默认在线下载。
-2. 也可在网关状态目录下创建 `embeddings/inbox/` 放入上述两份文件（存在 inbox 时只使用离线文件，安装会创建独立副本，卸载保留来源文件），或由管理员在网关启动前设置 `AUTONOMICS_EMBEDDING_MIRROR` 为自定义 HTTPS 基础地址（优先级高于 Hugging Face）。下载强制 HTTPS、最多跟随 5 次重定向，连接中断时在同一任务内凭强 ETag 和 Content-Range 续传，最多五次。
+2. 也可在网关状态目录下创建 `embeddings/inbox/` 放入上述两份文件（存在 inbox 时只使用离线文件，安装会创建独立副本，卸载保留来源文件），或由管理员在网关启动前设置 `SCIFLEET_EMBEDDING_MIRROR` 为自定义 HTTPS 基础地址（优先级高于 Hugging Face）。下载强制 HTTPS、最多跟随 5 次重定向，连接中断时在同一任务内凭强 ETag 和 Content-Range 续传，最多五次。
 3. 启动网关，在系统设置的嵌入页使用 Harrier 卡片，或在另一个终端运行以下命令。
 
 ```sh
-autonomics embedding status
-autonomics embedding install
-autonomics embedding probe
-autonomics embedding unload
-autonomics embedding uninstall
+scifleet embedding status
+scifleet embedding install
+scifleet embedding probe
+scifleet embedding unload
+scifleet embedding uninstall
 ```
 
-安装命令输出任务 ID 并等待结束。另一个终端可运行 `autonomics embedding cancel <job-id>`。关闭 CLI 不取消网关任务。任务状态只保留当前进程的最近一次安装，网关重启后重新提交。下次安装会清理同一产物未发布的临时目录。成功产物按权重摘要寻址，重启后可直接使用。只信任程序内置的模型目录，镜像和离线包都不能更新目录。外部签名目录、发布密钥轮换及跨重启的下载续传尚未接入。
+安装命令输出任务 ID 并等待结束。另一个终端可运行 `scifleet embedding cancel <job-id>`。关闭 CLI 不取消网关任务。任务状态只保留当前进程的最近一次安装，网关重启后重新提交。下次安装会清理同一产物未发布的临时目录。成功产物按权重摘要寻址，重启后可直接使用。只信任程序内置的模型目录，镜像和离线包都不能更新目录。外部签名目录、发布密钥轮换及跨重启的下载续传尚未接入。
 
 安装先检查空间，复制到同盘暂存区，校验两个文件的长度和 SHA-256，再执行分词、单条和反序批量一致性检查。冷启动重新校验摘要。安装、推理和删除共享同一份状态目录锁。卸载会检查当前宿主注册的 Wiki 与文献库，存在 v2 绑定时拒绝删除。
 

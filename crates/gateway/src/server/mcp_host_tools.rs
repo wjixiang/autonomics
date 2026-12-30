@@ -1,7 +1,7 @@
-//! Built-in MCP tools for inspecting and managing Autonomics's host-managed
+//! Built-in MCP tools for inspecting and managing SciFleet's host-managed
 //! MCP server registry (`HostMcp`).
 //!
-//! Exposed on `/mcp` and `/mcp-relay/builtin/autonomics-research/mcp` only when
+//! Exposed on `/mcp` and `/mcp-relay/builtin/scifleet-research/mcp` only when
 //! `runtime.mcp.enable_host_mcp_write` is enabled in settings.
 
 use std::collections::BTreeMap;
@@ -64,7 +64,7 @@ impl ToolInput for HostMcpListInput {
         ToolDefinition {
             name: "host_mcp_list".into(),
             description: concat!(
-                "List all MCP servers currently managed by Autonomics on this host, ",
+                "List all MCP servers currently managed by SciFleet on this host, ",
                 "including their id, name, transport, target detail, enabled status, ",
                 "shared_process flag, and OAuth sign-in state (never exposes secret values)."
             )
@@ -116,7 +116,7 @@ impl ToolInput for HostMcpProbeInput {
         ToolDefinition {
             name: "host_mcp_probe".into(),
             description: concat!(
-                "Probe a host-managed MCP server in Autonomics by its id or name, ",
+                "Probe a host-managed MCP server in SciFleet by its id or name, ",
                 "running an MCP initialize + tools/list handshake and returning latency, ",
                 "tool_count, sample tools, and any startup/connection error."
             )
@@ -182,7 +182,7 @@ struct HostMcpAddInput {
     /// HTTP(S) endpoint URL (required when `kind == "http"`).
     #[serde(default)]
     url: Option<String>,
-    /// HTTP headers to seal in Autonomics's encrypted vault (only for `kind == "http"`).
+    /// HTTP headers to seal in SciFleet's encrypted vault (only for `kind == "http"`).
     #[serde(default)]
     headers: BTreeMap<String, String>,
     /// Executable path or name (required when `kind == "command"`).
@@ -220,7 +220,7 @@ impl ToolInput for HostMcpAddInput {
         ToolDefinition {
             name: "host_mcp_add".into(),
             description: concat!(
-                "Register (or upsert) an MCP server into Autonomics's host-managed MCP registry ",
+                "Register (or upsert) an MCP server into SciFleet's host-managed MCP registry ",
                 "so it is automatically delivered to ACP harnesses. Supports Streamable HTTP ",
                 "(headers sealed in the local encrypted vault; OAuth discovered automatically) ",
                 "and stdio command servers. Call host_mcp_probe afterwards to verify connectivity."
@@ -245,7 +245,7 @@ impl ToolInput for HostMcpAddInput {
                     "headers": {
                         "type": "object",
                         "additionalProperties": { "type": "string" },
-                        "description": "Optional HTTP headers to store encrypted in Autonomics's vault."
+                        "description": "Optional HTTP headers to store encrypted in SciFleet's vault."
                     },
                     "command": {
                         "type": "string",
@@ -432,7 +432,7 @@ impl ToolInput for HostMcpImportPasteInput {
             description: concat!(
                 "Parse a pasted MCP URL, command line, mcpServers JSON snippet, or ",
                 "`claude mcp add` / `codex mcp add` command and add the resulting server(s) ",
-                "to Autonomics's host-managed MCP registry."
+                "to SciFleet's host-managed MCP registry."
             )
             .into(),
             input_schema: ToolInputSchema::from_root_schema(json!({
@@ -492,7 +492,7 @@ impl ToolInput for HostMcpRemoveInput {
         ToolDefinition {
             name: "host_mcp_remove".into(),
             description: concat!(
-                "Permanently remove a host-managed MCP server from Autonomics by its id or name, ",
+                "Permanently remove a host-managed MCP server from SciFleet by its id or name, ",
                 "revoking any sealed credentials and stopping its shared process."
             )
             .into(),

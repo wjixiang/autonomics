@@ -197,7 +197,7 @@ export function wordHost(): Host {
             key: string,
             value: string,
           ) => {
-            control.title = "Autonomics";
+            control.title = "SciFleet";
             control.tag = tag + key;
             control.insertText(value.replace(/\n/g, "\v"), "Replace");
           };

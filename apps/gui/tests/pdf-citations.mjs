@@ -223,7 +223,7 @@ try {
 
     await page.goto(origin);
     await page.evaluate(async () => {
-      localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+      localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
       const { default: RefreshRuntime } = await import('/@react-refresh');
       RefreshRuntime.injectIntoGlobalHook(window);
       window.$RefreshReg$ = () => {};
@@ -422,7 +422,7 @@ try {
 
     await page.goto(origin);
     await page.evaluate(async () => {
-      localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
+      localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
       const { default: RefreshRuntime } = await import('/@react-refresh');
       RefreshRuntime.injectIntoGlobalHook(window);
       window.$RefreshReg$ = () => {};

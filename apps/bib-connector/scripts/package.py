@@ -23,7 +23,7 @@ unpacked.mkdir(parents=True, exist_ok=True)
 for path in unpacked.iterdir():
     if path.is_file() and path.name not in files:
         path.unlink()
-archive = output / "autonomics-bib-connector.zip"
+archive = output / "scifleet-bib-connector.zip"
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
     for name in files:
         source = root / name
@@ -41,13 +41,13 @@ print(f"Built {archive.relative_to(root)} and dist/unpacked ({checksum})")
 
 # Edge accepts the Chromium package. Firefox MV3 uses an event page.
 for browser in ('chrome', 'edge', 'firefox'):
-    target = output / f'autonomics-bib-connector-{browser}.zip'
+    target = output / f'scifleet-bib-connector-{browser}.zip'
     if browser != 'firefox':
         shutil.copyfile(archive, target)
     else:
         manifest.pop('minimum_chrome_version', None)
         manifest['background'] = {'scripts': ['background.js'], 'type': 'module'}
-        manifest['browser_specific_settings'] = {'gecko': {'id': 'library-connector@autonomics.local', 'strict_min_version': '142.0', 'data_collection_permissions': {'required': ['websiteContent']}}}
+        manifest['browser_specific_settings'] = {'gecko': {'id': 'library-connector@scifleet.local', 'strict_min_version': '142.0', 'data_collection_permissions': {'required': ['websiteContent']}}}
         with zipfile.ZipFile(archive) as source, zipfile.ZipFile(target,'w') as bundle:
             for member in source.infolist():
                 data = json.dumps(manifest, indent=2).encode() if member.filename=='manifest.json' else source.read(member)

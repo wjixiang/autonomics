@@ -1,3 +1,4 @@
+import "./migrate-storage";
 import ReactDOM from "react-dom/client";
 import "./app.css";
 import "@/i18n";

@@ -639,7 +639,7 @@ pub struct AttachmentInfo {
 
 impl AttachmentInfo {
     pub fn is_demo(&self) -> bool {
-        self.mime == crate::attachments::DEMO_MIME
+        crate::attachments::is_demo_mime(&self.mime)
     }
 
     pub fn is_excalidraw(&self) -> bool {
@@ -700,7 +700,7 @@ fn references_in(entry_id: &str, text: &str, attachments: &[AttachmentInfo]) -> 
             let filename = info.filename.clone();
             let kind = match (kind, info.mime.as_str()) {
                 // A stored cell takes the kind of the attachment it owns.
-                (ImageCell::NAME, crate::attachments::DEMO_MIME) => DemoCell::NAME,
+                (ImageCell::NAME, mime) if crate::attachments::is_demo_mime(mime) => DemoCell::NAME,
                 (ImageCell::NAME, crate::attachments::EXCALIDRAW_MIME) => ExcalidrawCell::NAME,
                 _ => kind,
             };

@@ -2,9 +2,9 @@
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="TaskPaneApp">
   <Id>62533eb5-8896-4d40-bf08-cf590b594291</Id>
   <Version>1.0.0.0</Version>
-  <ProviderName>Autonomics</ProviderName>
+  <ProviderName>SciFleet</ProviderName>
   <DefaultLocale>zh-CN</DefaultLocale>
-  <DisplayName DefaultValue="Autonomics"/>
+  <DisplayName DefaultValue="SciFleet"/>
   <Description DefaultValue="插入与刷新引文和书目 / Insert and refresh citations"/>
   <Hosts><Host Name="Document"/></Hosts>
   <Requirements><Sets><Set Name="WordApi" MinVersion="1.5"/></Sets></Requirements>

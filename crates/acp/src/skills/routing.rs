@@ -154,7 +154,7 @@ impl SkillRouter {
         // Opt-in belongs to the gateway operator. A project or harness
         // cannot redirect messages to its own embedding provider.
         let embeddings = env
-            .get("AUTONOMICS_SKILL_EMBEDDING_MODEL")
+            .get("SCIFLEET_SKILL_EMBEDDING_MODEL")
             .map(|model| model.trim())
             .filter(|model| valid_name(model) && !model.to_ascii_lowercase().ends_with("cloud"))
             .map(SkillEmbeddings::new);
@@ -729,7 +729,7 @@ mod tests {
             .await;
         assert_eq!(
             allowed.snapshot(),
-            json!({"skills":[{"name":"autonomics-browser","read":false}]})
+            json!({"skills":[{"name":"scifleet-browser","read":false}]})
         );
 
         let allowed_full = router
@@ -742,7 +742,7 @@ mod tests {
             .await;
         assert_eq!(
             allowed_full.snapshot(),
-            json!({"skills":[{"name":"autonomics-browser","read":false}]})
+            json!({"skills":[{"name":"scifleet-browser","read":false}]})
         );
 
         let blocked = router

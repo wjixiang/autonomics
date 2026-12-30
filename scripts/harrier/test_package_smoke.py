@@ -16,8 +16,8 @@ class PackageTest(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.suffix = ".exe" if os.name == "nt" else ""
         self.files = [
-            "autonomics" + self.suffix,
-            "autonomics-embed-worker" + self.suffix,
+            "scifleet" + self.suffix,
+            "scifleet-embed-worker" + self.suffix,
             "embedding-licenses/harrier/MODEL-LICENSE.txt",
             "embedding-licenses/llama.cpp/LICENSE",
         ]
@@ -33,7 +33,7 @@ class PackageTest(unittest.TestCase):
         self.assertTrue(unpack(self.archive(), self.root).exists())
 
     def test_gpu_companion(self):
-        name = "autonomics-embed-worker-gpu" + self.suffix
+        name = "scifleet-embed-worker-gpu" + self.suffix
         self.files.append(name)
         unpack(self.archive(), self.root)
         self.assertTrue(os.access(self.root / name, os.X_OK))

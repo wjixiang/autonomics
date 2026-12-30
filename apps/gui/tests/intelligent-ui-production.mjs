@@ -15,7 +15,7 @@ const demo = {
     entry_id: "11111111-1111-4111-8111-111111111111",
     attachment_id: "22222222-2222-4222-8222-222222222222",
     filename: "Chat demo.tsx",
-    mime: "application/vnd.autonomics.demo+tsx",
+    mime: "application/vnd.scifleet.demo+tsx",
   },
   source: 'export default function Example() { return <p>Ready inside the demo</p>; }',
 };

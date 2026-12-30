@@ -52,7 +52,7 @@ pub(super) fn ensure_runtime_dirs(config: &RuntimeConfig) -> Result<()> {
     if legacy_vfs_toml.exists() {
         tracing::debug!(
             path = %legacy_vfs_toml.display(),
-            "ignoring legacy vfs.toml; Autonomics now uses direct local directories"
+            "ignoring legacy vfs.toml; SciFleet now uses direct local directories"
         );
     } else {
         let marker = state_dir.join("storage-layout-v1");

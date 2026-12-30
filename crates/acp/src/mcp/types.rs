@@ -1,9 +1,9 @@
 //! Domain and wire types for host-managed MCP servers.
 //!
-//! Autonomics keeps one MCP server list per host, beside the research MCP it
+//! SciFleet keeps one MCP server list per host, beside the research MCP it
 //! serves itself, and hands each ACP session the servers on for its harness
-//! and workspace. A server with saved headers, or one Autonomics signs in to
-//! itself, reaches the harness only as Autonomics's loopback relay address
+//! and workspace. A server with saved headers, or one SciFleet signs in to
+//! itself, reaches the harness only as SciFleet's loopback relay address
 //! plus a grant token, so no saved value ever reaches the harness's argv,
 //! environment or config files.
 //!
@@ -246,7 +246,7 @@ pub enum McpServerInput {
         #[serde(default)]
         headers: Vec<McpSecretRow>,
     },
-    /// A server Autonomics starts with a command.
+    /// A server SciFleet starts with a command.
     Command {
         name: String,
         command: String,
@@ -271,7 +271,7 @@ impl McpServerInput {
 #[serde(untagged)]
 pub enum HostServerDef {
     /// A Streamable HTTP server. `credential` names its sealed headers — or
-    /// Autonomics's own sign-in to it — in the vault; `headers` is only ever
+    /// SciFleet's own sign-in to it — in the vault; `headers` is only ever
     /// set in transit, before the values are sealed (a stored entry never
     /// launches with them).
     Http {
@@ -432,7 +432,7 @@ pub fn validate_server_def(server: &HostServerDef) -> Result<HostServerDef> {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum McpTransport {
-    /// Autonomics (or a shared process) starts it with a command over stdio.
+    /// SciFleet (or a shared process) starts it with a command over stdio.
     Stdio,
     /// A Streamable HTTP address.
     Http,
@@ -452,7 +452,7 @@ impl McpTransport {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum McpSignInProblem {
-    /// The app needs a sign-in Autonomics cannot make yet.
+    /// The app needs a sign-in SciFleet cannot make yet.
     Unsupported,
     /// The app did not answer.
     Unreachable,
@@ -543,9 +543,9 @@ pub enum McpSignInProgress {
 pub enum McpAuthKind {
     /// It answered MCP without a sign-in and names no authorization server.
     None,
-    /// Autonomics signs in to it.
+    /// SciFleet signs in to it.
     Oauth,
-    /// It needs a sign-in Autonomics cannot make yet (no dynamic registration).
+    /// It needs a sign-in SciFleet cannot make yet (no dynamic registration).
     Unsupported,
     /// No answer to decide on; try again.
     Unavailable,
@@ -562,9 +562,9 @@ pub struct McpServerView {
     pub detail: String,
     /// `http` or `command`.
     pub transport: McpTransport,
-    /// An HTTP server that takes no saved headers and no sign-in of Autonomics's.
+    /// An HTTP server that takes no saved headers and no sign-in of SciFleet's.
     pub remote: bool,
-    /// Present only on a server Autonomics signs in to itself.
+    /// Present only on a server SciFleet signs in to itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<McpSignInStatus>,
     /// Its saved key is missing or does not open on this computer.
@@ -573,7 +573,7 @@ pub struct McpServerView {
     /// Harnesses it is off for; on for every other.
     pub agents_off: Vec<String>,
     pub workspaces: McpWorkspaces,
-    /// A command server Autonomics runs once for every session.
+    /// A command server SciFleet runs once for every session.
     pub shared_process: bool,
     /// Off for every session, whichever harness or workspace.
     pub enabled: bool,
@@ -628,7 +628,7 @@ pub struct McpServerDetails {
     pub credential_id: Option<String>,
 }
 
-/// Why no server from Autonomics reaches a harness's sessions.
+/// Why no server from SciFleet reaches a harness's sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct McpAgentProblem {
@@ -643,7 +643,7 @@ pub struct McpAgentProblem {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct McpHostList {
     pub servers: Vec<McpServerView>,
-    /// Per agent, whether the user let Autonomics keep its servers in that
+    /// Per agent, whether the user let SciFleet keep its servers in that
     /// agent's own MCP file.
     pub agent_files: BTreeMap<String, bool>,
     /// By harness; one with no problem is absent.
@@ -677,8 +677,8 @@ pub struct DiscoveredMcpServer {
 pub enum McpServerConnection {
     /// Off for that agent, workspace or caller.
     Off,
-    /// An HTTP address with the headers to send: Autonomics's relay and its
-    /// grant token when Autonomics holds the sign-in or saved values.
+    /// An HTTP address with the headers to send: SciFleet's relay and its
+    /// grant token when SciFleet holds the sign-in or saved values.
     Url {
         url: String,
         headers: BTreeMap<String, String>,
@@ -716,7 +716,7 @@ pub enum McpServerStatus {
     Unreported,
     Connected,
     Failed,
-    /// Autonomics's sign-in to it is missing or was refused.
+    /// SciFleet's sign-in to it is missing or was refused.
     NeedsAuth,
     Disabled,
 }
@@ -727,7 +727,7 @@ pub enum McpServerStatus {
 pub struct SessionMcpServerRow {
     pub name: String,
     pub status: McpServerStatus,
-    /// `autonomics` for one Autonomics delivered, else the file it comes from
+    /// `scifleet` for one SciFleet delivered, else the file it comes from
     /// (`user`, `project`, `local`); `None` for the built-in research server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -741,10 +741,10 @@ pub struct SessionMcpServerRow {
     pub can_reconnect: bool,
     #[serde(default)]
     pub can_toggle: bool,
-    /// Autonomics removed or changed the server since the session launched.
+    /// SciFleet removed or changed the server since the session launched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<McpDriftKind>,
-    /// The host-list entry behind an Autonomics-delivered row.
+    /// The host-list entry behind an SciFleet-delivered row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -753,7 +753,7 @@ pub struct SessionMcpServerRow {
     pub signs_in: bool,
 }
 
-/// What Autonomics did to a server a running session launched with.
+/// What SciFleet did to a server a running session launched with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -789,11 +789,11 @@ pub enum McpErrorCode {
     ServerGone,
     /// This host already has a server by that name.
     ServerNameTaken,
-    /// Autonomics does not sign in to this server.
+    /// SciFleet does not sign in to this server.
     ServerNoSignIn,
     /// The server changed since the editor opened.
     ServerStale,
-    /// Only a server Autonomics starts with a command can share a process.
+    /// Only a server SciFleet starts with a command can share a process.
     ServerNotCommand,
     /// A plugin's server goes only with its plugin.
     ServerFromPlugin,
@@ -874,7 +874,7 @@ pub struct McpEnvPair {
 }
 
 /// The harnesses whose terminal CLI reads only its own MCP file, so
-/// Autonomics keeps its servers there once the user allows it.
+/// SciFleet keeps its servers there once the user allows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]

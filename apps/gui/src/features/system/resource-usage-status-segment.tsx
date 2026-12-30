@@ -2,7 +2,7 @@
  * Resource Monitor in the workbench StatusBar (ported from Orca's
  * `ResourceUsageStatusSegment`): live host memory pressure & owner breakdown,
  * sortable per-workspace resource tree (ACP agent sessions, LSP servers, shared
- * MCP servers, browser tabs, and Autonomics app/gateway processes), and a
+ * MCP servers, browser tabs, and SciFleet app/gateway processes), and a
  * Processes tab with inline detail inspection, multi-select, and safe stop
  * controls.
  */
@@ -100,7 +100,7 @@ const ICON_ACTION_CLASS =
   "inline-flex size-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40";
 
 const OWNER_BAR_CLASSES: Record<OwnerKey, string> = {
-  autonomics: "bg-blue-500 dark:bg-blue-400",
+  scifleet: "bg-blue-500 dark:bg-blue-400",
   browsers: "bg-violet-500 dark:bg-violet-400",
   agents: "bg-teal-500 dark:bg-teal-400",
   services: "bg-foreground/45",
@@ -261,7 +261,7 @@ function MemorySummaryCard({ snapshot }: { snapshot: MergedResourceSnapshot }) {
   const tone = getMemoryPressureTone(host.memory_usage_percent);
 
   const ownerLabels: Record<OwnerKey, string> = {
-    autonomics: t("resourceMonitor.owner.autonomics"),
+    scifleet: t("resourceMonitor.owner.scifleet"),
     browsers: t("resourceMonitor.owner.browser"),
     agents: t("resourceMonitor.owner.agents"),
     services: t("resourceMonitor.owner.services"),
@@ -351,7 +351,7 @@ function MemorySummaryCard({ snapshot }: { snapshot: MergedResourceSnapshot }) {
   );
 }
 
-function AutonomicsAppRows({
+function SciFleetAppRows({
   snapshot,
   collapsed,
   onToggle,
@@ -388,7 +388,7 @@ function AutonomicsAppRows({
           }
         >
           <span className="min-w-0 flex-1 truncate font-medium">
-            {t("resourceMonitor.owner.autonomics")}
+            {t("resourceMonitor.owner.scifleet")}
           </span>
         </TreeLabel>
         <MetricCells cpu={app.cpu} memory={app.memory} />
@@ -1157,7 +1157,7 @@ export function ResourceUsageStatusSegment({ connected }: { connected: boolean }
           if (found) {
             closeEditor(found[1].id);
           } else {
-            await window.autonomicsBrowser?.command(row.id, "close");
+            await window.scifleetBrowser?.command(row.id, "close");
           }
         } else {
           await stopManagedProcess({
@@ -1309,7 +1309,7 @@ export function ResourceUsageStatusSegment({ connected }: { connected: boolean }
                 if (row.kind === "browser") {
                   const found = findBrowserEditorByTabId(row.id);
                   if (found) closeEditor(found[1].id);
-                  else await window.autonomicsBrowser?.command(row.id, "close");
+                  else await window.scifleetBrowser?.command(row.id, "close");
                 } else {
                   await stopManagedProcess({
                     kind: row.kind,
@@ -1841,7 +1841,7 @@ export function ResourceUsageStatusSegment({ connected }: { connected: boolean }
                       </div>
                     )}
 
-                    <AutonomicsAppRows
+                    <SciFleetAppRows
                       snapshot={snapshot}
                       collapsed={appCollapsed}
                       onToggle={() => setAppCollapsed((v) => !v)}

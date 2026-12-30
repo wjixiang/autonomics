@@ -53,8 +53,8 @@ pipeline:
    semantic observations in Turso.
 
 All agents can search or read memory through dedicated tools; only the compact
-summary is automatically prompt-loaded. Set `AUTONOMICS_USE_MEMORY` and
-`AUTONOMICS_GENERATE_MEMORY` to override the runtime defaults.
+summary is automatically prompt-loaded. Set `SCIFLEET_USE_MEMORY` and
+`SCIFLEET_GENERATE_MEMORY` to override the runtime defaults.
 
 ## Proc macros (`agentik-proc`)
 

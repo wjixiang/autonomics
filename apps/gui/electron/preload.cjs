@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("autonomicsBrowser", {
+contextBridge.exposeInMainWorld("scifleetBrowser", {
   setActive: (tabId, active) => ipcRenderer.send("browser:activity", tabId, active),
   setBounds: (tabId, bounds) => ipcRenderer.send("browser:bounds", tabId, bounds),
   setTheme: (mode) => ipcRenderer.send("browser:theme", mode),
@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld("autonomicsBrowser", {
   },
 });
 
-contextBridge.exposeInMainWorld("autonomicsDesktop", {
+contextBridge.exposeInMainWorld("scifleetDesktop", {
   openExternalLink: (address) => ipcRenderer.invoke("desktop:open-external-link", address),
   saveFile: (filename, bytes) => ipcRenderer.invoke("desktop:save-file", filename, bytes),
   openAcpWorkspaceFile: (workspaceId, path, action) =>

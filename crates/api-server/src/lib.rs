@@ -1,4 +1,4 @@
-//! Local HTTP API server for the Autonomics gateway daemon.
+//! Local HTTP API server for the SciFleet gateway daemon.
 //!
 //! The server is a small composable Axum host. Feature modules provide route
 //! tables, while this crate owns aggregation and the daemon process lifecycle.

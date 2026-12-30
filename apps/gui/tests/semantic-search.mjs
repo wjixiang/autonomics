@@ -180,8 +180,8 @@ try {
     await page.getByRole('button',{name:'Use keyword search',exact:true}).click();
     await page.getByRole('combobox', { name: 'Search mode' }).filter({ hasText: 'Keywords' }).waitFor();
     assert.equal(await input().inputValue(),'(year:2020..2026 AND NOT (tag:excluded))');
-    assert.ok(await page.evaluate(topic=>!(JSON.parse(localStorage.getItem('autonomics.bib.searchHistory.v1')||'[]')).includes(topic),topic),'topics must not enter keyword query history');
-    assert.ok(await page.evaluate(topic=>(JSON.parse(localStorage.getItem('autonomics.bib.topicHistory.v1')||'[]')).includes(topic),topic));
+    assert.ok(await page.evaluate(topic=>!(JSON.parse(localStorage.getItem('scifleet.bib.searchHistory.v1')||'[]')).includes(topic),topic),'topics must not enter keyword query history');
+    assert.ok(await page.evaluate(topic=>(JSON.parse(localStorage.getItem('scifleet.bib.topicHistory.v1')||'[]')).includes(topic),topic));
     const searchMode = page.getByRole('combobox', { name: 'Search mode' });
     await searchMode.press('Enter');
     await page.getByRole('option', { name: 'Topic · experimental', exact: true }).waitFor();

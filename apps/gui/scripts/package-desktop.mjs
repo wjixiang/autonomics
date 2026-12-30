@@ -11,7 +11,7 @@ import manifest from "../package.json" with { type: "json" };
 
 const guiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(guiDir, "../..");
-const backendName = process.platform === "win32" ? "autonomics.exe" : "autonomics";
+const backendName = process.platform === "win32" ? "scifleet.exe" : "scifleet";
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
@@ -29,7 +29,7 @@ async function buildBackend() {
 
   const result = spawnSync(
     process.env.CARGO || "cargo",
-    ["build", "--release", "--locked", "-p", "autonomics", "--message-format=json"],
+    ["build", "--release", "--locked", "-p", "scifleet", "--message-format=json"],
     {
       cwd: repoRoot,
       stdio: ["ignore", "pipe", "inherit"],
@@ -39,7 +39,7 @@ async function buildBackend() {
   );
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`cargo build -p autonomics exited with ${result.status ?? result.signal}`);
+    throw new Error(`cargo build -p scifleet exited with ${result.status ?? result.signal}`);
   }
 
   let executable = "";
@@ -49,7 +49,7 @@ async function buildBackend() {
       const message = JSON.parse(line);
       if (
         message.reason === "compiler-artifact" &&
-        message.target?.name === "autonomics" &&
+        message.target?.name === "scifleet" &&
         message.target?.kind?.includes("bin") &&
         message.executable
       ) {
@@ -60,19 +60,19 @@ async function buildBackend() {
     }
   }
   if (!executable || !existsSync(executable)) {
-    throw new Error("Could not locate the compiled autonomics backend executable.");
+    throw new Error("Could not locate the compiled scifleet backend executable.");
   }
   return executable;
 }
 
-const backend = process.env.AUTONOMICS_BACKEND_BINARY
-  ? path.resolve(repoRoot, process.env.AUTONOMICS_BACKEND_BINARY)
+const backend = process.env.SCIFLEET_BACKEND_BINARY
+  ? path.resolve(repoRoot, process.env.SCIFLEET_BACKEND_BINARY)
   : await buildBackend();
 if (!existsSync(backend)) {
   throw new Error(`Backend executable not found: ${backend}`);
 }
 
-const staging = await mkdtemp(path.join(tmpdir(), "autonomics-desktop-"));
+const staging = await mkdtemp(path.join(tmpdir(), "scifleet-desktop-"));
 const appStaging = path.join(staging, "app");
 const resourceStaging = path.join(staging, "resources");
 try {
@@ -81,11 +81,11 @@ try {
   await cp(new URL("../electron/", import.meta.url), path.join(appStaging, "electron"), { recursive: true });
   const iconDir = path.join(appStaging, "public", "icons");
   await mkdir(iconDir, { recursive: true });
-  await cp(new URL("../public/icons/autonomics-512.png", import.meta.url), path.join(iconDir, "autonomics-512.png"));
+  await cp(new URL("../public/icons/scifleet-512.png", import.meta.url), path.join(iconDir, "scifleet-512.png"));
   let icon;
   if (process.platform === "darwin" || process.platform === "win32") {
     const mac = process.platform === "darwin";
-    icon = path.join(staging, mac ? "autonomics.icns" : "autonomics.ico");
+    icon = path.join(staging, mac ? "scifleet.icns" : "scifleet.ico");
     const bytes = mac
       ? png2icons.createICNS(renderIcon(1024), png2icons.BICUBIC, 0)
       : png2icons.createICO(renderIcon(256), png2icons.BICUBIC, 0, true, true);
@@ -96,7 +96,7 @@ try {
   await cp(backend, stagedBackend);
   if (process.platform !== "win32") await chmod(stagedBackend, 0o755);
   const extraResource = [stagedBackend];
-  const workerName = process.platform === "win32" ? "autonomics-embed-worker.exe" : "autonomics-embed-worker";
+  const workerName = process.platform === "win32" ? "scifleet-embed-worker.exe" : "scifleet-embed-worker";
   const worker = path.join(path.dirname(backend), workerName);
   if (existsSync(worker)) {
     const stagedWorker = path.join(resourceStaging, workerName);
@@ -115,20 +115,20 @@ try {
     if (existsSync(licenses)) extraResource.push(licenses);
   }
   await writeFile(path.join(appStaging, "package.json"), JSON.stringify({
-    name: "autonomics-desktop",
+    name: "scifleet-desktop",
     version: manifest.version,
     main: manifest.main,
   }));
   const bundles = await packager({
     dir: appStaging,
     icon,
-    name: "Autonomics ARE",
+    name: "SciFleet",
     electronVersion: manifest.devDependencies.electron,
     asar: true,
     extraResource,
     out: process.argv[2] ?? "desktop-dist",
     overwrite: true,
-    appBundleId: "org.autonomics.desktop",
+    appBundleId: "org.scifleet.desktop",
   });
   console.log(bundles.join("\n"));
 } finally {

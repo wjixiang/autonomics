@@ -37,7 +37,7 @@
     "restoreScope": "Restore creates a new state directory and keeps the active library open.",
     "restore": "Restore to a new directory",
     "restored": "Restored successfully.",
-    "openCopy": "To open the restored library, start a separate Autonomics instance with this state directory."
+    "openCopy": "To open the restored library, start a separate SciFleet instance with this state directory."
   },
   "main": {
     "unfiledScope": "Unfiled",
@@ -308,7 +308,7 @@
     "intro": "Save article metadata from the page you are reading, review it, and choose a collection before importing.",
     "step1": "In Chrome or Edge, open the Extensions page and enable Developer mode.",
     "step2": "Choose “Load unpacked” and select apps/bib-connector from this installation’s source checkout, or the unpacked connector distribution supplied by your administrator.",
-    "step3": "Open an article page and click the Autonomics connector icon.",
+    "step3": "Open an article page and click the SciFleet connector icon.",
     "step4": "Enter your gateway address and token, then click Connect. Review the metadata and click Save metadata.",
     "gatewayAddress": "Gateway address",
     "gatewayHint": "Use the address of your running gateway. Desktop users may need a different port. Remote gateways require HTTPS.",

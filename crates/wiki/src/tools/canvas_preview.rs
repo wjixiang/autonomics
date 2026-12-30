@@ -231,7 +231,7 @@ img{{display:block;width:100%;max-height:100%;object-fit:contain}}
         include_str!("../../assets/canvas-preview.js"),
     );
     std::fs::write(&page, html).map_err(svc_err)?;
-    let browsers = std::env::var("AUTONOMICS_CHROMIUM").map_or_else(
+    let browsers = std::env::var("SCIFLEET_CHROMIUM").map_or_else(
         |_| {
             vec![
                 "chromium".into(),
@@ -283,6 +283,6 @@ img{{display:block;width:100%;max-height:100%;object-fit:contain}}
         return Ok((std::fs::read(png).map_err(svc_err)?, info));
     }
     Err(svc_err(
-        "Install Chromium or set AUTONOMICS_CHROMIUM to its executable path",
+        "Install Chromium or set SCIFLEET_CHROMIUM to its executable path",
     ))
 }

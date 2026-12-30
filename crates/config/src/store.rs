@@ -13,7 +13,7 @@ use crate::sections::{self, Resolved, Section, SectionSpec, spec};
 use crate::{ConfigError, REDACTED, Result};
 
 /// Env var naming the sealing key file (Bootstrap layer; never stored).
-pub const ENV_CONFIG_KEY_FILE: &str = "AUTONOMICS_CONFIG_KEY_FILE";
+pub const ENV_CONFIG_KEY_FILE: &str = "SCIFLEET_CONFIG_KEY_FILE";
 /// File name of the sealing key beside the database.
 pub const KEY_FILE: &str = "config.key";
 /// Display keys stored in the `runtime.display` section.
@@ -45,7 +45,7 @@ pub fn scope(namespace: &str, entity: &str, field: &str) -> String {
 
 /// The unified configuration store. Cheap to share behind an `Arc`; a
 /// background thread owns the database and serializes all access, with
-/// WAL + `busy_timeout` so the gateway daemon and the `autonomics config`
+/// WAL + `busy_timeout` so the gateway daemon and the `scifleet config`
 /// CLI write the same file safely.
 pub struct ConfigStore {
     db: Db,
@@ -60,9 +60,9 @@ impl std::fmt::Debug for ConfigStore {
 
 impl ConfigStore {
     /// Where the sealing key for the database at `db_path` lives:
-    /// `AUTONOMICS_CONFIG_KEY_FILE`, else `config.key` beside the database.
+    /// `SCIFLEET_CONFIG_KEY_FILE`, else `config.key` beside the database.
     pub fn key_path_for(db_path: &Path) -> PathBuf {
-        std::env::var_os(ENV_CONFIG_KEY_FILE)
+        crate::env_var(ENV_CONFIG_KEY_FILE)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| {

@@ -2,9 +2,9 @@
 
 ## Orca 源码对照
 
-以 [Orca f958b98](https://github.com/stablyai/orca/tree/f958b980316134c855f94e0e83776721d2925d26) 为基线。截图中的蓝色编号、框选和右侧笔记栏来自聊天媒体预览。Autonomics 在现有图像标注组件上实现这些交互，让三个入口共用同一套编辑与导出逻辑。
+以 [Orca f958b98](https://github.com/stablyai/orca/tree/f958b980316134c855f94e0e83776721d2925d26) 为基线。截图中的蓝色编号、框选和右侧笔记栏来自聊天媒体预览。SciFleet 在现有图像标注组件上实现这些交互，让三个入口共用同一套编辑与导出逻辑。
 
-| Orca 入口 | 交互与数据 | Autonomics 实现 |
+| Orca 入口 | 交互与数据 | SciFleet 实现 |
 | --- | --- | --- |
 | [native-chat/media/notes](https://github.com/stablyai/orca/tree/f958b980316134c855f94e0e83776721d2925d26/src/renderer/src/components/native-chat/media/notes) | `NativeChatMediaMarks` 处理点、框和移动手势，`NativeChatMediaNotesPanel` 管理列表和草稿，导出器将编号画进图片。 | [图像标注组件](../../apps/gui/src/components/image-markup/)保留原有画布坐标。点存一个坐标，框存左上与右下两个坐标。显示时按百分比定位，编号保持固定显示尺寸，复制或下载时再绘制到 PNG。 |
 | [browser-pane/annotate](https://github.com/stablyai/orca/tree/f958b980316134c855f94e0e83776721d2925d26/src/renderer/src/components/browser-pane/annotate) | 元素抓取、页面批注和截图绘制由不同模块处理。工具栏可拖动，绘图支持线宽、字号、撤销和重做。 | [浏览器面板](../../apps/gui/src/features/browser/browser-pane.tsx)通过 Electron 主进程截取可见视口。标注元素时，拾取器返回的 CSS 边界按网页缩放和模拟视口比例转换为截图内的相对位置。移动自动框选的标记后清除原选择器。 |

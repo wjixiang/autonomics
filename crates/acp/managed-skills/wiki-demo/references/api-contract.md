@@ -4,11 +4,11 @@
 
 Resolve `{base}` in order:
 1. User-specified URL.
-2. `AUTONOMICS_API_BASE_URL` (auto-injected into ACP sessions) or `AUTONOMICS_HTTP_API_ADDR`.
-3. `<state_dir>/gateway.addr` (`AUTONOMICS_STATE_DIR`, default `~/.autonomics` or `%LOCALAPPDATA%\Autonomics`).
+2. `SCIFLEET_API_BASE_URL` (auto-injected into ACP sessions) or `SCIFLEET_HTTP_API_ADDR`.
+3. `<state_dir>/gateway.addr` (`SCIFLEET_STATE_DIR`, default `~/.scifleet` or `%LOCALAPPDATA%\SciFleet`).
 4. `http://127.0.0.1:8765`.
 
-Use `--noproxy '*'` / `NO_PROXY=127.0.0.1,localhost,::1`. Send `Authorization: Bearer <token>` from `AUTONOMICS_HTTP_API_TOKEN` or `<state_dir>/gateway.token` when required (or on `401`). Never print or write the token.
+Use `--noproxy '*'` / `NO_PROXY=127.0.0.1,localhost,::1`. Send `Authorization: Bearer <token>` from `SCIFLEET_HTTP_API_TOKEN` or `<state_dir>/gateway.token` when required (or on `401`). Never print or write the token.
 
 ## Endpoints
 

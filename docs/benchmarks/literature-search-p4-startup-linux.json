@@ -26,7 +26,7 @@
       "source_receipt_sha256": "b0ce17082d9f426dc0e4f921f8c56e37bd401fe01ee95aeccebb9e2c176595cf",
       "worker_sha256": "bc54528f3bca4bed146860f553d67a99f64aa8fae65a3ac33d52a5e70ec99c61",
       "source_sha256": {
-        "/mnt/projects/autonomics_projects/autonomics/scripts/benchmark_bib_storage_reads.py": "c1c12ccc5da4f6ddc5cb35105270a0b58153135530e05d6a0d12d42180af53dc",
+        "/mnt/projects/scifleet_projects/scifleet/scripts/benchmark_bib_storage_reads.py": "c1c12ccc5da4f6ddc5cb35105270a0b58153135530e05d6a0d12d42180af53dc",
         "crates/bib-base/examples/semantic_storage_probe.rs": "6652db867515b6acec2275b08903a8cdcaa58e92247791aa3f7139257cd8ae8c"
       },
       "copied_fixture_only": true,

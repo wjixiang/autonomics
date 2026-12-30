@@ -805,9 +805,9 @@ mod tests {
             format_rpc_error(&json!({
                 "code": -32603,
                 "message": "Internal error",
-                "data": { "details": "mcp-client(autonomics): initial connection failed" }
+                "data": { "details": "mcp-client(scifleet): initial connection failed" }
             })),
-            "Internal error: mcp-client(autonomics): initial connection failed (code -32603)"
+            "Internal error: mcp-client(scifleet): initial connection failed (code -32603)"
         );
         assert_eq!(
             format_rpc_error(&json!({

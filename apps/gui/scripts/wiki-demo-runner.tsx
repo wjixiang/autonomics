@@ -8,7 +8,8 @@ import * as framework from "../../agent-demo/src/index";
 
 const imports = new Map<string, unknown>([
   ["react", React], ["react/jsx-runtime", jsx], ["react-dom/client", dom],
-  ["d3", d3], ["animejs", anime], ["@autonomics/agent-demo", framework],
+  ["d3", d3], ["animejs", anime], ["@scifleet/agent-demo", framework],
+  ["@autonomics/agent-demo", framework], // Previously saved TSX modules
 ]);
 type Module = { exports: { default?: React.ComponentType } };
 type Factory = (require: (name: string) => unknown, module: Module, exports: Module["exports"]) => void;

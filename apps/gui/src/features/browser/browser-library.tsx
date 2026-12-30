@@ -47,8 +47,8 @@ export function BrowserLibrary({ tabId, url, close }: { tabId: string; url: stri
     let active = true;
     async function inspect() {
       try {
-        if (!window.autonomicsBrowser?.library) throw new Error(t("browser.restartLibrary"));
-        const data = await window.autonomicsBrowser.library(tabId, url);
+        if (!window.scifleetBrowser?.library) throw new Error(t("browser.restartLibrary"));
+        const data = await window.scifleetBrowser.library(tabId, url);
         if (!active) return;
         setPage(data);
         setTitle(data.title || url);
@@ -84,7 +84,7 @@ export function BrowserLibrary({ tabId, url, close }: { tabId: string; url: stri
     setBusy(true);
     let newId: string | undefined;
     try {
-      const bytes = pdf ? await window.autonomicsBrowser!.library(tabId, url, pdf) : null;
+      const bytes = pdf ? await window.scifleetBrowser!.library(tabId, url, pdf) : null;
       let article = created;
       if (!existing && !article) {
         const metadata = source === url ? page : undefined;

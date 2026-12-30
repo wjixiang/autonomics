@@ -1,5 +1,5 @@
-use autonomics_lsp::{Cursor, FileQuery, LspService, Query, QueryResult};
 use local_fs::workspace::WorkspaceFiles;
+use scifleet_lsp::{Cursor, FileQuery, LspService, Query, QueryResult};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]

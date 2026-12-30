@@ -273,7 +273,7 @@ async fn health() -> impl IntoResponse {
     operation_id = "wiki_list_entries",
     summary = "List entries, or look one up by exact title",
     params(ListQuery),
-    responses((status = 200, description = "Entry list", body = crate::wiki_openapi::EntryListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Entry list", body = crate::wiki_openapi::EntryListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn list_entries(
     State(handle): State<Arc<WikiHandle>>,
@@ -311,7 +311,7 @@ async fn list_entries(
     operation_id = "wiki_create_entry",
     summary = "Create entry",
     request_body(content = crate::wiki::CreateEntryBody, content_type = "application/json"),
-    responses((status = 201, description = "Created entry", body = crate::wiki_openapi::CreateEntryResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 201, description = "Created entry", body = crate::wiki_openapi::CreateEntryResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn create_entry(
     State(handle): State<Arc<WikiHandle>>,
@@ -338,7 +338,7 @@ async fn create_entry(
     operation_id = "wiki_get_entry",
     summary = "Get entry",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Entry", body = wiki::storage::types::KnowledgeEntryData, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Entry", body = wiki::storage::types::KnowledgeEntryData, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn get_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -351,7 +351,7 @@ async fn get_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>
     summary = "Update entry metadata (title, aliases, tags); renaming rewrites [[links]] in referencing entries",
     params(("id" = String, Path, /* Entry UUID */)),
     request_body(content = crate::wiki::UpdateEntryBody, content_type = "application/json"),
-    responses((status = 200, description = "Updated entry", body = crate::wiki_openapi::UpdateEntryResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Updated entry", body = crate::wiki_openapi::UpdateEntryResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn update_entry(
     State(handle): State<Arc<WikiHandle>>,
@@ -411,7 +411,7 @@ fn check_mtime(
     operation_id = "wiki_delete_entry",
     summary = "Move entry to the recycle bin",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Deleted", body = crate::wiki_openapi::DeleteResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Deleted", body = crate::wiki_openapi::DeleteResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn delete_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -423,7 +423,7 @@ async fn delete_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<Stri
     operation_id = "wiki_restore_entry",
     summary = "Restore entry from the recycle bin",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Restored", body = crate::wiki_openapi::RestoreResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Restored", body = crate::wiki_openapi::RestoreResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn restore_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -435,7 +435,7 @@ async fn restore_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<Str
     operation_id = "wiki_purge_entry",
     summary = "Permanently delete a recycled entry",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Purged", body = crate::wiki_openapi::PurgeResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Purged", body = crate::wiki_openapi::PurgeResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn purge_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -446,7 +446,7 @@ async fn purge_entry(State(handle): State<Arc<WikiHandle>>, Path(id): Path<Strin
 #[utoipa::path(method(get), path = "/api/v1/wiki/recycle", tag = "wiki-entries",
     operation_id = "wiki_recycle",
     summary = "List recycled entries",
-    responses((status = 200, description = "Recycle bin", body = crate::wiki_openapi::RecycleResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Recycle bin", body = crate::wiki_openapi::RecycleResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn recycle(State(handle): State<Arc<WikiHandle>>) -> ApiResult {
     let items = handle.list_deleted().await.map_err(api_err)?;
@@ -460,7 +460,7 @@ async fn recycle(State(handle): State<Arc<WikiHandle>>) -> ApiResult {
     operation_id = "wiki_list_versions",
     summary = "List version snapshots",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Versions", body = crate::wiki_openapi::VersionListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Versions", body = crate::wiki_openapi::VersionListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn list_versions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -473,7 +473,7 @@ async fn list_versions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<Str
     operation_id = "wiki_get_version",
     summary = "Get a version snapshot",
     params(("id" = String, Path, /* Entry UUID */), ("version" = i64, Path, /* Version number */)),
-    responses((status = 200, description = "Snapshot", body = crate::wiki_openapi::VersionResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Snapshot", body = crate::wiki_openapi::VersionResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn get_version(
     State(handle): State<Arc<WikiHandle>>,
@@ -488,7 +488,7 @@ async fn get_version(
     operation_id = "wiki_restore_version",
     summary = "Roll back to a version (appends a new version; history is kept)",
     params(("id" = String, Path, /* Entry UUID */), ("version" = i64, Path, /* Version number */)),
-    responses((status = 200, description = "Rolled back", body = crate::wiki_openapi::RollbackResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Rolled back", body = crate::wiki_openapi::RollbackResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn restore_version(
     State(handle): State<Arc<WikiHandle>>,
@@ -505,7 +505,7 @@ async fn restore_version(
     operation_id = "wiki_search_get",
     summary = "Search entries (BM25)",
     params(SearchQuery),
-    responses((status = 200, description = "Search hits", body = crate::wiki_openapi::SearchResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Search hits", body = crate::wiki_openapi::SearchResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn search_get(
     State(handle): State<Arc<WikiHandle>>,
@@ -534,7 +534,7 @@ async fn search_get(
     operation_id = "wiki_search_post",
     summary = "Search entries with tag and mtime filters",
     request_body(content = crate::wiki::SearchBody, content_type = "application/json"),
-    responses((status = 200, description = "Search hits", body = crate::wiki_openapi::SearchResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Search hits", body = crate::wiki_openapi::SearchResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn search_post(
     State(handle): State<Arc<WikiHandle>>,
@@ -676,7 +676,7 @@ async fn semantic_maintenance(
     operation_id = "wiki_graph",
     summary = "Page through entries and their outgoing edges",
     params(("limit" = Option<usize>, Query, /* Page size, 1-200 (default 200) */), ("offset" = Option<usize>, Query, /* Page offset (default 0) */)),
-    responses((status = 200, description = "Graph page", body = crate::wiki_openapi::GraphResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Graph page", body = crate::wiki_openapi::GraphResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn graph(State(handle): State<Arc<WikiHandle>>, Query(query): Query<ListQuery>) -> ApiResult {
     let limit = query.limit.unwrap_or(200).clamp(1, 200);
@@ -714,7 +714,7 @@ async fn graph(State(handle): State<Arc<WikiHandle>>, Query(query): Query<ListQu
     operation_id = "wiki_links",
     summary = "Outgoing and incoming wiki links",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Links", body = crate::wiki_openapi::LinksResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Links", body = crate::wiki_openapi::LinksResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn links(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -789,7 +789,7 @@ async fn citation_impact(
     operation_id = "wiki_mentions",
     summary = "Entries naming this one without a link",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Mentions", body = crate::wiki_openapi::MentionsResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Mentions", body = crate::wiki_openapi::MentionsResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn mentions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -808,7 +808,7 @@ async fn mentions(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>)
     operation_id = "wiki_list_attachments",
     summary = "List image attachments",
     params(("id" = String, Path, /* Entry UUID */)),
-    responses((status = 200, description = "Attachments", body = crate::wiki_openapi::AttachmentListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Attachments", body = crate::wiki_openapi::AttachmentListResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn list_attachments(
     State(handle): State<Arc<WikiHandle>>,
@@ -828,7 +828,7 @@ async fn list_attachments(
     summary = "Upload an image attachment (maximum 50 MiB)",
     params(("id" = String, Path, /* Entry UUID */)),
     request_body(content = crate::wiki_openapi::AttachmentUpload, content_type = "multipart/form-data"),
-    responses((status = 201, description = "Attachment metadata", body = crate::wiki_openapi::AttachmentResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 413, description = "Attachment exceeds 50 MiB", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 201, description = "Attachment metadata", body = crate::wiki_openapi::AttachmentResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 413, description = "Attachment exceeds 50 MiB", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn upload_attachment(
     State(handle): State<Arc<WikiHandle>>,
@@ -1013,7 +1013,7 @@ async fn read_demo(
     operation_id = "wiki_download_attachment",
     summary = "Get attachment bytes; demo sources and drawing scenes download as inert files",
     params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */), ("If-None-Match" = Option<String>, Header, /* ETag from a previous download */)),
-    responses((status = 200, description = "Attachment bytes", body = String, content_type = "application/octet-stream"), (status = 304, description = "Not modified"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Attachment bytes", body = String, content_type = "application/octet-stream"), (status = 304, description = "Not modified"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or attachment not found", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn download_attachment(
     State(handle): State<Arc<WikiHandle>>,
@@ -1059,7 +1059,7 @@ async fn download_attachment(
     {
         return Ok((StatusCode::NOT_MODIFIED, response_headers).into_response());
     }
-    let demo = meta.mime == wiki::attachments::DEMO_MIME;
+    let demo = wiki::attachments::is_demo_mime(&meta.mime);
     // A scene is JSON: handed over as a file, never run as a document.
     let drawing = meta.mime == wiki::attachments::EXCALIDRAW_MIME;
     let inert = demo || drawing;
@@ -1096,7 +1096,7 @@ async fn download_attachment(
     operation_id = "wiki_detach_attachment",
     summary = "Detach an image or demo attachment",
     params(("id" = String, Path, /* Entry UUID */), ("attachment_id" = String, Path, /* Attachment UUID */)),
-    responses((status = 200, description = "Detached", body = crate::wiki_openapi::DetachResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Detached", body = crate::wiki_openapi::DetachResponse, content_type = "application/json"), (status = 400, description = "Invalid input (malformed UUID, empty title or invalid image)", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry, version or attachment not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Duplicate title, stale expected_mtime, or attachment still referenced", body = ApiError, content_type = "application/json"), (status = 503, description = "Wiki worker unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn detach_attachment(
     State(handle): State<Arc<WikiHandle>>,
@@ -1369,7 +1369,7 @@ async fn preview_canvas(
     operation_id = "wiki_get_cells",
     summary = "The cells and canvas edges of an entry",
     params(("id" = String, Path, description = "Entry id")),
-    responses((status = 200, description = "Cells and canvas edges", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Cells and canvas edges", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json")),
 )]
 async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>) -> ApiResult {
     let id = parse_uuid(&id, "entry")?;
@@ -1398,7 +1398,7 @@ async fn get_cells(State(handle): State<Arc<WikiHandle>>, Path(id): Path<String>
     summary = "Replace every cell (and optionally every edge) of an entry",
     params(("id" = String, Path, description = "Entry id")),
     request_body(content = crate::wiki::PutCellsBody, content_type = "application/json"),
-    responses((status = 200, description = "Saved cells and canvas edges", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or cell kind not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Saved cells and canvas edges", body = crate::wiki_openapi::CellsResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry or cell kind not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
 )]
 async fn put_cells(
     State(handle): State<Arc<WikiHandle>>,
@@ -1478,7 +1478,7 @@ pub(crate) struct PatchCanvasBody {
     summary = "Incrementally update 2D canvas layouts and edges",
     params(("id" = String, Path, description = "Entry id")),
     request_body(content = crate::wiki::PatchCanvasBody, content_type = "application/json"),
-    responses((status = 200, description = "Updated canvas state", body = crate::wiki_openapi::PatchCanvasResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Updated canvas state", body = crate::wiki_openapi::PatchCanvasResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Entry not found", body = ApiError, content_type = "application/json"), (status = 409, description = "Stale mtime; someone else saved first", body = ApiError, content_type = "application/json")),
 )]
 async fn patch_canvas(
     State(handle): State<Arc<WikiHandle>>,
@@ -1514,7 +1514,7 @@ struct ArtifactQuery {
     operation_id = "wiki_list_artifacts",
     summary = "List artifacts",
     params(ArtifactQuery),
-    responses((status = 200, description = "Artifact list", body = crate::wiki_openapi::ArtifactListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki artifact store unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Artifact list", body = crate::wiki_openapi::ArtifactListResponse, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki artifact store unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn list_artifacts(
     State(handle): State<Arc<WikiHandle>>,
@@ -1532,7 +1532,7 @@ async fn list_artifacts(
     operation_id = "wiki_create_artifact",
     summary = "Create artifact",
     request_body(content = wiki::artifacts::NewArtifact, content_type = "application/json"),
-    responses((status = 200, description = "Created artifact", body = crate::wiki_openapi::ArtifactCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki artifact store unavailable", body = ApiError, content_type = "application/json")),
+    responses((status = 200, description = "Created artifact", body = crate::wiki_openapi::ArtifactCreatedResponse, content_type = "application/json"), (status = 400, description = "Invalid input", body = ApiError, content_type = "application/json"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 503, description = "Wiki artifact store unavailable", body = ApiError, content_type = "application/json")),
 )]
 async fn create_artifact(
     State(handle): State<Arc<WikiHandle>>,

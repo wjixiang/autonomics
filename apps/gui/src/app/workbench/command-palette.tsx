@@ -103,7 +103,7 @@ const CAP_ACP_QUERY = 5;
 
 const LITERATURE_DEBOUNCE_MS = 200;
 
-const LITERATURE_FULLTEXT_KEY = "autonomics.palette.literatureFulltext";
+const LITERATURE_FULLTEXT_KEY = "scifleet.palette.literatureFulltext";
 function loadLiteratureFulltext(): boolean {
   try {
     return localStorage.getItem(LITERATURE_FULLTEXT_KEY) === "1";

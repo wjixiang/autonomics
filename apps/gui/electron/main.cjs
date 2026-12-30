@@ -1,4 +1,8 @@
 const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeTheme, session, shell } = require("electron");
+// Pass legacy settings through to the backend without overriding explicit values.
+for (const [name, value] of Object.entries(process.env)) {
+  if (name.startsWith("AUTONOMICS_")) process.env[name.replace(/^AUTONOMICS_/, "SCIFLEET_")] ??= value;
+}
 const { createProcessSampler } = require("./process-cpu.cjs");
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
@@ -16,7 +20,22 @@ const { openWorkspaceApp, workspaceApps } = require("./workspace-apps.cjs");
 const { startAgentBrowser } = require("./agent-browser/index.cjs");
 const { startElementPicker, stopElementPicker } = require("./browser-element-picker.cjs");
 
-const stateDir = process.env.AUTONOMICS_STATE_DIR || path.join(os.homedir(), ".autonomics");
+const currentState = path.join(os.homedir(), ".scifleet");
+const legacyState = path.join(os.homedir(), ".autonomics");
+const stateDir = process.env.SCIFLEET_STATE_DIR ||
+  (!existsSync(currentState) && existsSync(legacyState) ? legacyState : currentState);
+
+// Keep the existing Electron profile and Chromium partitions together on upgrade.
+const profile = app.getPath("userData");
+const previousProfile = ["autonomics-desktop", "Autonomics ARE"]
+  .map(name => path.join(app.getPath("appData"), name))
+  .find(existsSync);
+const usePreviousProfile = app.isPackaged && !existsSync(profile) && !!previousProfile;
+if (usePreviousProfile) {
+  app.setPath("userData", previousProfile);
+  app.setPath("sessionData", previousProfile);
+}
+const partitionPrefix = usePreviousProfile ? "autonomics" : "scifleet";
 function publishedAddress() {
   try {
     return readFileSync(path.join(stateDir, "gateway.addr"), "utf8").trim();
@@ -30,22 +49,22 @@ let workbench;
 let agentBrowser;
 
 function resolveGatewayUrl() {
-  const url = new URL(`http://${process.env.AUTONOMICS_HTTP_API_ADDR || publishedAddress() || "127.0.0.1:8765"}`);
+  const url = new URL(`http://${process.env.SCIFLEET_HTTP_API_ADDR || publishedAddress() || "127.0.0.1:8765"}`);
   if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
   if (url.hostname === "[::]") url.hostname = "[::1]";
   return url;
 }
 
 function bundledBackendPath() {
-  const name = process.platform === "win32" ? "autonomics.exe" : "autonomics";
-  if (process.env.AUTONOMICS_BACKEND_BINARY) return path.resolve(process.env.AUTONOMICS_BACKEND_BINARY);
+  const name = process.platform === "win32" ? "scifleet.exe" : "scifleet";
+  if (process.env.SCIFLEET_BACKEND_BINARY) return path.resolve(process.env.SCIFLEET_BACKEND_BINARY);
   return app.isPackaged ? path.join(process.resourcesPath, name) : "";
 }
 
 function runBackend(executable, args, timeoutMs) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
-      env: { ...process.env, AUTONOMICS_STATE_DIR: stateDir },
+      env: { ...process.env, SCIFLEET_STATE_DIR: stateDir },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -89,28 +108,28 @@ function runBackend(executable, args, timeoutMs) {
 }
 
 async function ensureBundledBackend() {
-  if (useVite || process.env.AUTONOMICS_HTTP_API_ADDR || process.env.AUTONOMICS_HTTP_API_TOKEN) return;
+  if (useVite || process.env.SCIFLEET_HTTP_API_ADDR || process.env.SCIFLEET_HTTP_API_TOKEN) return;
   const executable = bundledBackendPath();
   if (!executable) return;
   if (!existsSync(executable)) {
-    if (app.isPackaged) throw new Error(`Bundled Autonomics ARE backend not found at ${executable}.`);
+    if (app.isPackaged) throw new Error(`Bundled SciFleet backend not found at ${executable}.`);
     return;
   }
   // Reuse a resident daemon started by an earlier launch.
   const status = await runBackend(executable, ["serve", "status"], 20_000);
   if (status.code === 0) return;
-  // `autonomics serve` spawns the detached daemon and exits once it is ready.
+  // `scifleet serve` spawns the detached daemon and exits once it is ready.
   const started = await runBackend(executable, ["serve"], 120_000);
   if (started.code !== 0) {
     const detail = (started.stderr || started.stdout || "").trim().split("\n").slice(-15).join("\n");
     const reason = started.code === null ? `signal ${started.signal}` : `exit ${started.code}`;
-    throw new Error(`Autonomics ARE backend failed to start (${reason}).${detail ? `\n${detail}` : ""}`);
+    throw new Error(`SciFleet backend failed to start (${reason}).${detail ? `\n${detail}` : ""}`);
   }
 }
 
 async function gatewayToken() {
   return (
-    process.env.AUTONOMICS_HTTP_API_TOKEN ||
+    process.env.SCIFLEET_HTTP_API_TOKEN ||
     (await fs.readFile(path.join(stateDir, "gateway.token"), "utf8").catch(() => ""))
   ).trim();
 }
@@ -190,15 +209,15 @@ app.on("second-instance", () => {
 });
 
 app.whenReady().then(async () => {
-  const icon = path.join(__dirname, "../public/icons/autonomics-512.png");
+  const icon = path.join(__dirname, "../public/icons/scifleet-512.png");
   app.dock?.setIcon(icon);
   await ensureBundledBackend();
   gateway = resolveGatewayUrl();
   workbench = useVite
-    ? new URL(`http://127.0.0.1:${process.env.AUTONOMICS_ELECTRON_DEV_PORT ?? "1420"}`)
+    ? new URL(`http://127.0.0.1:${process.env.SCIFLEET_ELECTRON_DEV_PORT ?? "1420"}`)
     : gateway;
 
-  const shellSession = session.fromPartition("persist:autonomics-workbench");
+  const shellSession = session.fromPartition(`persist:${partitionPrefix}-workbench`);
   if (!useVite) {
     shellSession.webRequest.onBeforeSendHeaders({ urls: [`${gateway.origin}/api/v1/*`] },
       async (details, callback) => {
@@ -206,7 +225,7 @@ app.whenReady().then(async () => {
           callback({ requestHeaders: details.requestHeaders });
           return;
         }
-        const token = process.env.AUTONOMICS_HTTP_API_TOKEN ||
+        const token = process.env.SCIFLEET_HTTP_API_TOKEN ||
           await fs.readFile(path.join(stateDir, "gateway.token"), "utf8").catch(() => "");
         if (token.trim()) details.requestHeaders.Authorization = `Bearer ${token.trim()}`;
         callback({ requestHeaders: details.requestHeaders });
@@ -214,7 +233,7 @@ app.whenReady().then(async () => {
   }
   const window = new BrowserWindow({
     icon,
-    title: "Autonomics ARE",
+    title: "SciFleet",
     width: 1280,
     height: 850,
     webPreferences: { session: shellSession, preload: path.join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true },
@@ -225,7 +244,7 @@ app.whenReady().then(async () => {
   const shellContents = window.webContents;
   const tabs = new Map();
   const sleepingTabs = new Map();
-  const configuredIdle = Number(process.env.AUTONOMICS_BROWSER_IDLE_MS ?? 4 * 60 * 60 * 1000);
+  const configuredIdle = Number(process.env.SCIFLEET_BROWSER_IDLE_MS ?? 4 * 60 * 60 * 1000);
   const idleMs = Number.isFinite(configuredIdle) && configuredIdle >= 0 ? configuredIdle : 4 * 60 * 60 * 1000;
   const downloadBlockedListeners = new Set();
   const notifyDownloadBlocked = (info) => {
@@ -264,7 +283,7 @@ app.whenReady().then(async () => {
     downloadsDirectory: app.getPath("downloads"),
   });
   const profiles = await loadBrowserProfiles(path.join(app.getPath("userData"), "browser-profiles.json"), {
-    session, allowedPage, onDownload: downloads.receive,
+    session, partitionPrefix, allowedPage, onDownload: downloads.receive,
   });
   let pickerSequence = 0;
   const emptyBrowserState = () => ({
@@ -985,7 +1004,7 @@ app.whenReady().then(async () => {
         return tabState(tab);
       }
       if (typeof address !== "string" || !allowedPage(address)) {
-        throw new Error("Enter an HTTP or HTTPS address outside the Autonomics ARE service ports.");
+        throw new Error("Enter an HTTP or HTTPS address outside the SciFleet service ports.");
       }
       await loadPage(tab, address, action === "go");
     } else if (action === "back" && page.navigationHistory.canGoBack()) {
@@ -1194,8 +1213,8 @@ app.whenReady().then(async () => {
   });
   await window.loadURL(workbench.href);
 }).catch((error) => {
-  console.error("Unable to start the Autonomics ARE desktop app.", error);
-  if (app.isPackaged) dialog.showErrorBox("Unable to start Autonomics ARE", error.message);
+  console.error("Unable to start the SciFleet desktop app.", error);
+  if (app.isPackaged) dialog.showErrorBox("Unable to start SciFleet", error.message);
   app.exit(1);
 });
 

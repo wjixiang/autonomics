@@ -26,7 +26,7 @@ try {
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => { errors.push(error.message); console.error(error); });
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   const workspace = {
     id: "ws", name: "Shared repo", root_path: "/repo", kind: "local", mounts: [], tags: [],
     archived: false, session_count: 2, permission_mode: "ask",
@@ -339,7 +339,7 @@ try {
   });
   // Simulate an older project that explicitly linked one unrelated session.
   await page.evaluate(() => {
-    const key = "autonomics.projects.v1";
+    const key = "scifleet.projects.v1";
     const saved = JSON.parse(localStorage.getItem(key));
     saved.projects.find(project => project.id === saved.active).sessionIds = ["loose"];
     localStorage.setItem(key, JSON.stringify(saved));
@@ -356,7 +356,7 @@ try {
   await button("Alpha").click();
   await linkedSession("one").waitFor();
   await linkedSession("new").waitFor();
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("autonomics.projects.v1"))
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("scifleet.projects.v1"))
     .projects.some(project => "sessionIds" in project)), false);
   await button("Global workbench").click();
   await page.evaluate(async () => {
@@ -1178,14 +1178,14 @@ try {
   await sidebarTabs.getByRole("tab").first().click();
   workspaces.push({ ...workspace, id: "other", name: "Other repo", root_path: "/other" });
   // Reconcile offline creations with a conflicting remote catalog.
-  await page.waitForFunction(() => !JSON.parse(localStorage.getItem("autonomics.projects.v1")).pendingBase);
+  await page.waitForFunction(() => !JSON.parse(localStorage.getItem("scifleet.projects.v1")).pendingBase);
   const second = await browser.newPage();
   await second.route("**/api/session", route => route.fulfill({ json: {} }));
   await second.route("**/api/v1/**", handleApi);
   await second.addInitScript(() => {
-    localStorage.setItem("autonomics.lang", "en");
-    if (!localStorage.getItem("autonomics.projects.v1")) {
-      localStorage.setItem("autonomics.projects.v1", JSON.stringify({
+    localStorage.setItem("scifleet.lang", "en");
+    if (!localStorage.getItem("scifleet.projects.v1")) {
+      localStorage.setItem("scifleet.projects.v1", JSON.stringify({
         pendingBase: [],
         projects: [{ id: "local", name: "Alpha", workspaceId: "ws" },
           { id: "multi", name: "Multi", workspaceId: "ws" },
@@ -1210,7 +1210,7 @@ try {
   await second.getByRole("option", { name: /Other repo/ }).click();
   await binding.getByRole("button", { name: "Save" }).click();
   await binding.waitFor({ state: "hidden" });
-  await second.waitForFunction(() => !JSON.parse(localStorage.getItem("autonomics.projects.v1")).pendingBase);
+  await second.waitForFunction(() => !JSON.parse(localStorage.getItem("scifleet.projects.v1")).pendingBase);
   assert.equal(catalog.projects.find(p => p.id === "multi").workspaceId, "other");
   await second.reload();
   await otherSidebar.getByRole("button", { name: "Alpha", exact: true }).waitFor();
@@ -1236,7 +1236,7 @@ try {
   second.once("dialog", prompt => prompt.accept());
   await otherSidebar.getByRole("button", { name: "Delete project" }).click();
   await second.waitForFunction(() => {
-    const saved = JSON.parse(localStorage.getItem("autonomics.projects.v1"));
+    const saved = JSON.parse(localStorage.getItem("scifleet.projects.v1"));
     return !saved.pendingBase && !saved.projects.some(p => p.id === "multi");
   });
   assert.equal(catalog.projects.some(p => p.id === "multi"), false);

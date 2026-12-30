@@ -57,7 +57,7 @@ async fn both_libraries_use_one_lazy_resolver_and_check_grants_before_connecting
         ..Default::default()
     };
     let driver = Arc::new(Driver::default());
-    let store = autonomics_config::ConfigStore::open(&config.app_db_path).unwrap();
+    let store = scifleet_config::ConfigStore::open(&config.app_db_path).unwrap();
     let manager = EmbeddingManager::new(Arc::new(store)).with_driver(driver.clone());
     let host = ResearchServices::open_with_embeddings(&config, Arc::new(manager))
         .await

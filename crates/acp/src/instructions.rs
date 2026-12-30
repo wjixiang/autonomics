@@ -1,6 +1,6 @@
 //! Standing instructions for external ACP harnesses.
 //!
-//! ACP has no standard channel for standing instructions — the persistent preamble Autonomics
+//! ACP has no standard channel for standing instructions — the persistent preamble SciFleet
 //! wants in an agent's system prompt (an index of skills from linked projects, a notice that the
 //! harness's tools are off) — so each harness takes them its own way. This module ports Orca's
 //! matrix, `src/main/acp/launch/acp-instructions.ts`, with the helpers it calls:
@@ -19,7 +19,7 @@
 //! readable only by this host's user, and every path comes in as a parameter: nothing here reads
 //! the process environment. Where Orca's text says "Orca" in a user-visible or on-disk name (the
 //! Kiro steering entry, Cline's rules file, DSH's plugin, the block markers, Cursor's rule) this
-//! says "Autonomics"; the identifiers a harness requires (environment variables, CLI flags,
+//! says "SciFleet"; the identifiers a harness requires (environment variables, CLI flags,
 //! `_meta` keys) are kept as they are.
 
 mod cursor_opening_rule;
@@ -115,7 +115,7 @@ pub struct InstructionsInput<'a> {
     pub cwd: &'a Path,
     /// The launched CLI's version; `None` when it could not be read.
     pub version: Option<&'a str>,
-    /// Autonomics state dir; instruction files go under `<data_dir>/acp-instructions*`.
+    /// SciFleet state dir; instruction files go under `<data_dir>/acp-instructions*`.
     pub data_dir: &'a Path,
 }
 
@@ -207,7 +207,7 @@ pub fn instructions_delivery_for(preset: &str) -> Option<InstructionsDelivery> {
         // Cline rebuilds its system prompt from the folder's rules at every start, reopens
         // included (checked live on 3.0.75); `.cline/rules` sits beside the user's own
         // `.clinerules`.
-        "cline" => (folder(".cline/rules/autonomics.md", &[]), true, true),
+        "cline" => (folder(".cline/rules/scifleet.md", &[]), true, true),
         // Devin reads the folder's AGENTS.local.md as an always-on rule at `session/new` and
         // keeps it with the session (checked live on 3000.14.30821).
         "devin" => (folder("AGENTS.local.md", &[]), false, true),
@@ -356,7 +356,7 @@ async fn deliver_antigravity_instructions(
     input: &InstructionsInput<'_>,
 ) -> Result<InstructionsLaunch> {
     // agy also reads the folder's GEMINI.md, where a bot that ran on Gemini CLI before moving to
-    // Antigravity left Autonomics's copy of these instructions.
+    // Antigravity left SciFleet's copy of these instructions.
     let _ = remove_folder_context_file(input.cwd, "GEMINI.md", "Gemini").await;
     Ok(InstructionsLaunch {
         session_meta: Some(object(json!({
@@ -372,7 +372,7 @@ async fn deliver_antigravity_instructions(
 fn deliver_kiro_instructions(text: &str) -> InstructionsLaunch {
     InstructionsLaunch {
         session_meta: Some(object(json!({
-            "kiro": { "steering": [{ "name": "autonomics", "inclusion": "always", "content": text }] }
+            "kiro": { "steering": [{ "name": "scifleet", "inclusion": "always", "content": text }] }
         }))),
         ..Default::default()
     }
@@ -490,7 +490,7 @@ async fn deliver_copilot_instructions(
 ) -> Result<Option<InstructionsLaunch>> {
     let dir = files
         .folder(
-            ".github/instructions/autonomics.instructions.md",
+            ".github/instructions/scifleet.instructions.md",
             &format!("---\napplyTo: \"**\"\n---\n{}\n", input.text),
         )
         .await?;
@@ -524,13 +524,13 @@ async fn deliver_dsh_instructions(
     files: &InstructionFiles<'_>,
 ) -> Result<InstructionsLaunch> {
     let dir = files.empty_folder().await?;
-    let patch_path = dir.join("autonomics-instructions.patch.json");
-    let plugin_path = dir.join("autonomics-instructions.mjs");
+    let patch_path = dir.join("scifleet-instructions.patch.json");
+    let plugin_path = dir.join("scifleet-instructions.mjs");
     let plugin = format!(
-        "export const inject = ['systemPrompt']\nexport function apply(ctx) {{\n  ctx.systemPrompt.section({{ name: 'autonomics-instructions', order: 900, text: {}, interpolate: false }})\n}}\n",
+        "export const inject = ['systemPrompt']\nexport function apply(ctx) {{\n  ctx.systemPrompt.section({{ name: 'scifleet-instructions', order: 900, text: {}, interpolate: false }})\n}}\n",
         serde_json::to_string(text).unwrap_or_else(|_| Value::String(String::new()).to_string())
     );
-    let patch = json!([{ "insert": [{ "id": "autonomics-instructions", "name": plugin_path }] }]);
+    let patch = json!([{ "insert": [{ "id": "scifleet-instructions", "name": plugin_path }] }]);
     if let Err(error) = write_private(&plugin_path, plugin.as_bytes()) {
         let _ = remove_recursive_force(&dir);
         return Err(storage_error(error, &plugin_path));
@@ -738,12 +738,7 @@ mod tests {
                 true,
             ),
             ("qwen-code", folder("QWEN.md", &[]), true, true),
-            (
-                "cline",
-                folder(".cline/rules/autonomics.md", &[]),
-                true,
-                true,
-            ),
+            ("cline", folder(".cline/rules/scifleet.md", &[]), true, true),
             ("devin", folder("AGENTS.local.md", &[]), false, true),
             ("codebuddy", folder("CODEBUDDY.local.md", &[]), true, true),
             ("copilot", CopilotInstructionsFolder, true, false),
@@ -824,7 +819,7 @@ mod tests {
             kiro,
             InstructionsLaunch {
                 session_meta: Some(map(json!({
-                    "kiro": { "steering": [{ "name": "autonomics", "inclusion": "always", "content": "steering text" }] }
+                    "kiro": { "steering": [{ "name": "scifleet", "inclusion": "always", "content": "steering text" }] }
                 }))),
                 ..Default::default()
             }
@@ -837,7 +832,7 @@ mod tests {
     async fn antigravity_appends_its_system_prompt_and_clears_a_gemini_leftover() {
         let fx = Fixture::new();
         let gemini = fx.cwd.path().join("GEMINI.md");
-        // A bot that ran on Gemini CLI before moving to Antigravity left Autonomics's copy there.
+        // A bot that ran on Gemini CLI before moving to Antigravity left SciFleet's copy there.
         write_folder_context_file(fx.cwd.path(), "GEMINI.md", "Gemini", "old preamble")
             .await
             .unwrap();
@@ -1138,7 +1133,7 @@ mod tests {
         let file = dir
             .join(".github")
             .join("instructions")
-            .join("autonomics.instructions.md");
+            .join("scifleet.instructions.md");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             format!("---\napplyTo: \"**\"\n---\n{PREAMBLE}\n")
@@ -1188,22 +1183,22 @@ mod tests {
             dir.parent(),
             Some(fx.data.path().join("acp-instructions-folders").as_path())
         );
-        let plugin_path = dir.join("autonomics-instructions.mjs");
-        assert_eq!(patch_path, dir.join("autonomics-instructions.patch.json"));
+        let plugin_path = dir.join("scifleet-instructions.mjs");
+        assert_eq!(patch_path, dir.join("scifleet-instructions.patch.json"));
         assert_eq!(
             names_of(dir),
             vec![
-                "autonomics-instructions.mjs",
-                "autonomics-instructions.patch.json"
+                "scifleet-instructions.mjs",
+                "scifleet-instructions.patch.json"
             ]
         );
         assert_eq!(
             serde_json::from_str::<Value>(&std::fs::read_to_string(&patch_path).unwrap()).unwrap(),
-            json!([{ "insert": [{ "id": "autonomics-instructions", "name": plugin_path }] }])
+            json!([{ "insert": [{ "id": "scifleet-instructions", "name": plugin_path }] }])
         );
         let plugin = std::fs::read_to_string(&plugin_path).unwrap();
         let literal = plugin
-            .strip_prefix("export const inject = ['systemPrompt']\nexport function apply(ctx) {\n  ctx.systemPrompt.section({ name: 'autonomics-instructions', order: 900, text: ")
+            .strip_prefix("export const inject = ['systemPrompt']\nexport function apply(ctx) {\n  ctx.systemPrompt.section({ name: 'scifleet-instructions', order: 900, text: ")
             .unwrap();
         let literal = literal
             .strip_suffix(", interpolate: false })\n}\n")
@@ -1213,7 +1208,7 @@ mod tests {
         assert_eq!(
             plugin,
             format!(
-                "export const inject = ['systemPrompt']\nexport function apply(ctx) {{\n  ctx.systemPrompt.section({{ name: 'autonomics-instructions', order: 900, text: {}, interpolate: false }})\n}}\n",
+                "export const inject = ['systemPrompt']\nexport function apply(ctx) {{\n  ctx.systemPrompt.section({{ name: 'scifleet-instructions', order: 900, text: {}, interpolate: false }})\n}}\n",
                 serde_json::to_string(text).unwrap()
             )
         );
@@ -1243,7 +1238,7 @@ mod tests {
         assert!(names_of(fx.data.path()).is_empty());
         let guard = cursor_opening_rule(fx.cwd.path(), PREAMBLE).await.unwrap();
         let rule = std::fs::read_to_string(&guard.path).unwrap();
-        assert!(rule.starts_with("---\ndescription: Autonomics standing instructions for this chat\nalwaysApply: true\n---\n"));
+        assert!(rule.starts_with("---\ndescription: SciFleet standing instructions for this chat\nalwaysApply: true\n---\n"));
         assert!(rule.ends_with(&format!("{PREAMBLE}\n")));
         guard.undo().await;
         assert!(names_of(fx.cwd.path()).is_empty());
@@ -1263,7 +1258,7 @@ mod tests {
                 vec![("GEMINI_CLI_TRUST_WORKSPACE", "true")],
             ),
             ("qwen-code", "QWEN.md", "Qwen Code", vec![]),
-            ("cline", ".cline/rules/autonomics.md", "Cline", vec![]),
+            ("cline", ".cline/rules/scifleet.md", "Cline", vec![]),
             ("devin", "AGENTS.local.md", "Devin", vec![]),
             ("codebuddy", "CODEBUDDY.local.md", "CodeBuddy", vec![]),
         ] {
@@ -1283,7 +1278,7 @@ mod tests {
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 format!(
-                    "<!-- Autonomics writes this file for {owner} chats in this folder; edits are replaced. -->\n\n{PREAMBLE}\n"
+                    "<!-- SciFleet writes this file for {owner} chats in this folder; edits are replaced. -->\n\n{PREAMBLE}\n"
                 ),
                 "{preset}"
             );
@@ -1335,7 +1330,7 @@ mod tests {
         assert_eq!(
             session_open_meta(Some(&kiro), false, true),
             Some(
-                json!({ "kiro": { "steering": [{ "name": "autonomics", "inclusion": "always", "content": "steer" }] } })
+                json!({ "kiro": { "steering": [{ "name": "scifleet", "inclusion": "always", "content": "steer" }] } })
             )
         );
         assert_eq!(session_open_meta(Some(&kiro), true, true), None);

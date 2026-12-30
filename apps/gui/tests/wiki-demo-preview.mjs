@@ -31,7 +31,7 @@ try {
   }
 
   const ready = await preview(`
-    import { Demo, Panel } from "@autonomics/agent-demo";
+    import { Demo, Panel } from "@scifleet/agent-demo";
     import { useEffect, useState } from "react";
     export default function Example() {
       const [label, setLabel] = useState("First frame");
@@ -55,7 +55,7 @@ try {
   assert.match(runtimeError.error, /render failure/);
 
   const waveSource = await readFile(new URL("../../agent-demo/src/examples/wave-interference.tsx", import.meta.url), "utf8");
-  const wave = waveSource.replace('"../index"', '"@autonomics/agent-demo"') + "\nexport default WaveInterference;\n";
+  const wave = waveSource.replace('"../index"', '"@scifleet/agent-demo"') + "\nexport default WaveInterference;\n";
   const initial = await preview(wave);
   assert.deepEqual(initial.interaction.state, { phaseDegrees: 0, secondAmplitude: 0.75, step: 0, playing: false });
   assert.equal(initial.interaction.observations.resultantAmplitude, 1.75);

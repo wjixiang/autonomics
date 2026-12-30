@@ -59,7 +59,7 @@ pub(crate) fn router() -> Router<Arc<BibShared>> {
 #[utoipa::path(method(get), path = "/api/v1/bib/search/sources", tag = "literature-discovery",
     operation_id = "bib_discovery_sources",
     summary = "List supported literature sources",
-    responses((status = 200, description = "Sources", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Sources", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn sources(State(shared): State<Arc<BibShared>>) -> ApiResult {
     Ok(Json(
@@ -71,7 +71,7 @@ async fn sources(State(shared): State<Arc<BibShared>>) -> ApiResult {
     summary = "Create a literature search session",
     params(("x-discovery-session-id" = Option<String>, Header, description = "Optional client-provided session ID")),
     request_body = DiscoveryRequest,
-    responses((status = 429, description = "Discovery or full-text queue capacity exceeded"), (status = 201, description = "Create", body = crate::bib_openapi::DiscoverySessionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 429, description = "Discovery or full-text queue capacity exceeded"), (status = 201, description = "Create", body = crate::bib_openapi::DiscoverySessionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn create(
     State(shared): State<Arc<BibShared>>,
@@ -98,7 +98,7 @@ async fn create(
     operation_id = "bib_discovery_snapshot",
     summary = "Read discovery session status",
     params(("id" = String, Path, description = "id")),
-    responses((status = 200, description = "Snapshot", body = crate::bib_openapi::DiscoverySessionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Snapshot", body = crate::bib_openapi::DiscoverySessionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn snapshot(State(shared): State<Arc<BibShared>>, Path(id): Path<String>) -> ApiResult {
     Ok(Json(
@@ -109,7 +109,7 @@ async fn snapshot(State(shared): State<Arc<BibShared>>, Path(id): Path<String>) 
     operation_id = "bib_discovery_remove",
     summary = "Delete a discovery session",
     params(("id" = String, Path, description = "id")),
-    responses((status = 204, description = "Completed"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 204, description = "Completed"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn remove(
     State(shared): State<Arc<BibShared>>,
@@ -129,7 +129,7 @@ struct EventsQuery {
     summary = "Poll discovery events",
     description = "JSON long polling after an event sequence, not an SSE stream. wait_ms is bounded to 25000; preserve the returned cursor when polling again.",
     params(("id" = String, Path, description = "id"), EventsQuery),
-    responses((status = 200, description = "Events", body = bib_types::discovery::DiscoveryEventPage, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Events", body = bib_types::discovery::DiscoveryEventPage, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn events(
     State(shared): State<Arc<BibShared>>,
@@ -172,7 +172,7 @@ impl Default for ResultsQuery {
     operation_id = "bib_discovery_results",
     summary = "Read paginated merged search candidates",
     params(("id" = String, Path, description = "id"), ResultsQuery),
-    responses((status = 200, description = "Results", body = bib_types::discovery::DiscoveryResultPage, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Results", body = bib_types::discovery::DiscoveryResultPage, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn results(
     State(shared): State<Arc<BibShared>>,
@@ -196,7 +196,7 @@ async fn results(
     operation_id = "bib_discovery_candidate",
     summary = "Read a candidate and its source variants",
     params(("id" = String, Path, description = "id"), ("candidate" = String, Path, description = "candidate")),
-    responses((status = 200, description = "Candidate", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Candidate", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn candidate(
     State(shared): State<Arc<BibShared>>,
@@ -216,7 +216,7 @@ struct CancelInput {
     summary = "Cancel all sources or a selected source",
     params(("id" = String, Path, description = "id")),
     request_body = CancelInput,
-    responses((status = 200, description = "Cancel", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Cancel", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn cancel(
     State(shared): State<Arc<BibShared>>,
@@ -231,7 +231,7 @@ async fn cancel(
     operation_id = "bib_discovery_next",
     summary = "Fetch the next page from one source",
     params(("id" = String, Path, description = "id"), ("source" = String, Path, description = "source")),
-    responses((status = 200, description = "Next", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Next", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn next(
     State(shared): State<Arc<BibShared>>,
@@ -245,7 +245,7 @@ async fn next(
     operation_id = "bib_discovery_retry",
     summary = "Retry a failed source",
     params(("id" = String, Path, description = "id"), ("source" = String, Path, description = "source")),
-    responses((status = 200, description = "Retry", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Retry", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn retry(
     State(shared): State<Arc<BibShared>>,
@@ -274,7 +274,7 @@ fn library_error(error: bib_base::Error) -> (StatusCode, Json<Value>) {
     summary = "Preview candidate matches in the target library",
     params(("id" = String, Path, description = "id")),
     request_body = DiscoveryImportRequest,
-    responses((status = 200, description = "Import preview", body = crate::bib_openapi::DiscoveryPreviewResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Import preview", body = crate::bib_openapi::DiscoveryPreviewResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn import_preview(
     State(shared): State<Arc<BibShared>>,
@@ -298,7 +298,7 @@ async fn import_preview(
     description = "Select 1–100 candidates by ID and expected fingerprint from this session. Each item commits independently: inspect items and failed even when HTTP status is 200. Existing metadata is preserved; fetch_fulltext optionally starts a background acquisition job.",
     params(("id" = String, Path, description = "id")),
     request_body = DiscoveryImportRequest,
-    responses((status = 503, description = "Full-text acquisition requires configured file storage"), (status = 429, description = "Discovery or full-text queue capacity exceeded"), (status = 200, description = "Import", body = crate::bib_openapi::DiscoveryImportResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 503, description = "Full-text acquisition requires configured file storage"), (status = 429, description = "Discovery or full-text queue capacity exceeded"), (status = 200, description = "Import", body = crate::bib_openapi::DiscoveryImportResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn import(
     State(shared): State<Arc<BibShared>>,
@@ -353,7 +353,7 @@ async fn import(
     operation_id = "bib_discovery_acquisition",
     summary = "Read background full-text acquisition status",
     params(("id" = String, Path, description = "id")),
-    responses((status = 200, description = "Acquisition", body = crate::bib_openapi::AcquisitionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Acquisition", body = crate::bib_openapi::AcquisitionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn acquisition(State(shared): State<Arc<BibShared>>, Path(id): Path<String>) -> ApiResult {
     Ok(Json(
@@ -364,7 +364,7 @@ async fn acquisition(State(shared): State<Arc<BibShared>>, Path(id): Path<String
     operation_id = "bib_discovery_cancel_acquisition",
     summary = "Cancel queued full-text acquisition",
     params(("id" = String, Path, description = "id")),
-    responses((status = 200, description = "Cancel acquisition", body = crate::bib_openapi::AcquisitionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Cancel acquisition", body = crate::bib_openapi::AcquisitionResponse, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn cancel_acquisition(
     State(shared): State<Arc<BibShared>>,
@@ -392,7 +392,7 @@ impl Default for ProvenanceQuery {
     operation_id = "bib_discovery_provenance",
     summary = "Read retained discovery provenance",
     params(("id" = String, Path, description = "id"), ProvenanceQuery),
-    responses((status = 200, description = "Provenance", body = bib_types::discovery::DiscoveryProvenancePage, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Provenance", body = bib_types::discovery::DiscoveryProvenancePage, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn provenance(
     State(shared): State<Arc<BibShared>>,

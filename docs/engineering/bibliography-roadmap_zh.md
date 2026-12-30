@@ -1,10 +1,10 @@
-# Autonomics 文献管理系统分阶段交付计划
+# SciFleet 文献管理系统分阶段交付计划
 
 当前实施状态、操作方法及未通过的发布条件见 [Phase 1 验收记录](bibliography-phase1-validation_zh.md)。
 
 目标是让研究者能先在副本上验证整库迁入、合并和恢复，再把同一批文献用于日常整理、证据核查、投稿和团队协作。**首个发布决策是能否推荐迁入个人主库。只有 Phase 1 的迁移、引用、恢复三组演练全部通过，才能给出这一建议。**
 
-本文依据《Autonomics 文献管理系统全面评估》及其完整报告第 2、4 节编制。报告基线为 `a3e820f77` 附近，计划抽查的工作树为 `741c0ea4b`。两者分开记录。报告中的测试结果仅作线索，以下任务均待验收。沿用[已交付的管理功能](bibliography-management-p0-p2.md)和[数据可靠性约定](bibliography-reliability.md)。Office、离线副本和共享库属于后续新范围。本文的 Phase 编号独立于[文献检索路线图](../literature-search-roadmap_zh.md)。
+本文依据《SciFleet 文献管理系统全面评估》及其完整报告第 2、4 节编制。报告基线为 `a3e820f77` 附近，计划抽查的工作树为 `741c0ea4b`。两者分开记录。报告中的测试结果仅作线索，以下任务均待验收。沿用[已交付的管理功能](bibliography-management-p0-p2.md)和[数据可靠性约定](bibliography-reliability.md)。Office、离线副本和共享库属于后续新范围。本文的 Phase 编号独立于[文献检索路线图](../literature-search-roadmap_zh.md)。
 
 ## 一、交付顺序与责任
 

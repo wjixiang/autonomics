@@ -25,8 +25,8 @@ const headerAction = "flex size-6 shrink-0 items-center justify-center rounded-m
 const row = "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-sidebar-accent";
 const heading = "px-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase";
 
-const COLLAPSED_SECTIONS_STORAGE_KEY = "autonomics.workbench.projectSidebarCollapsed.v1";
-const SECTION_HEIGHTS_STORAGE_KEY = "autonomics.workbench.projectSidebarSectionHeights.v1";
+const COLLAPSED_SECTIONS_STORAGE_KEY = "scifleet.workbench.projectSidebarCollapsed.v1";
+const SECTION_HEIGHTS_STORAGE_KEY = "scifleet.workbench.projectSidebarSectionHeights.v1";
 
 function loadCollapsedSections(): ReadonlySet<string> {
   try {
@@ -47,7 +47,7 @@ function saveCollapsedSections(sections: ReadonlySet<string>) {
   }
 }
 
-const WIDTH_KEY = "autonomics.workbench.projectSidebarWidth.v1";
+const WIDTH_KEY = "scifleet.workbench.projectSidebarWidth.v1";
 const MIN_WIDTH = 176;
 
 function useProjectSidebarWidth(tools: boolean) {

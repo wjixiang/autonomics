@@ -29,9 +29,9 @@ def require(condition, code):
 
 def unpack(archive, root):
     suffix = ".exe" if os.name == "nt" else ""
-    cli = "autonomics" + suffix
-    worker = "autonomics-embed-worker" + suffix
-    gpu = "autonomics-embed-worker-gpu" + suffix
+    cli = "scifleet" + suffix
+    worker = "scifleet-embed-worker" + suffix
+    gpu = "scifleet-embed-worker-gpu" + suffix
     compressed = zipfile.is_zipfile(archive)
     with zipfile.ZipFile(archive) if compressed else tarfile.open(archive) as package:
         for item in package.infolist() if compressed else package:
@@ -93,20 +93,20 @@ def gateway(exe, stopped=False, startup_timeout=60):
         in ("SYSTEMROOT", "TEMP", "TMP", "WINDIR", "COMSPEC", "PATH", "LANG")
     }
     env.update(
-        AUTONOMICS_DAEMON_CHILD="1",
+        SCIFLEET_DAEMON_CHILD="1",
         HOME=str(home),
         USERPROFILE=str(home),
         APPDATA=str(home),
         LOCALAPPDATA=str(home),
-        AUTONOMICS_STATE_DIR=str(home),
-        AUTONOMICS_DATA_DIR=str(home / "data"),
-        AUTONOMICS_HTTP_API_TOKEN=token,
-        AUTONOMICS_HTTP_API_ADDR=addr,
+        SCIFLEET_STATE_DIR=str(home),
+        SCIFLEET_DATA_DIR=str(home / "data"),
+        SCIFLEET_HTTP_API_TOKEN=token,
+        SCIFLEET_HTTP_API_ADDR=addr,
     )
     if stopped:
-        env["AUTONOMICS_HARRIER_STOP_INSTALLS"] = "1"
-    elif os.getenv("AUTONOMICS_EMBEDDING_MIRROR"):
-        env["AUTONOMICS_EMBEDDING_MIRROR"] = os.environ["AUTONOMICS_EMBEDDING_MIRROR"]
+        env["SCIFLEET_HARRIER_STOP_INSTALLS"] = "1"
+    elif os.getenv("SCIFLEET_EMBEDDING_MIRROR"):
+        env["SCIFLEET_EMBEDDING_MIRROR"] = os.environ["SCIFLEET_EMBEDDING_MIRROR"]
     proc = subprocess.Popen(
         [str(exe), "serve"],
         env=env,

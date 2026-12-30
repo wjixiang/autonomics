@@ -71,7 +71,7 @@ test('real extension: detect, badge, save with PDF attachment', { skip: !executa
       const tab = tabs.find(candidate => candidate.url?.startsWith('https://publisher.example'));
       return { id: tab.id, title: await chrome.action.getTitle({ tabId: tab.id }), badge: await chrome.action.getBadgeText({ tabId: tab.id }) };
     });
-    assert.match(info.title, /Save to Autonomics \(Embedded Metadata\)/);
+    assert.match(info.title, /Save to SciFleet \(Embedded Metadata\)/);
     assert.equal(info.badge, '●');
 
     await worker.evaluate(async tabId => { await chrome.tabs.sendMessage(tabId, { type: 'save' }); }, info.id);

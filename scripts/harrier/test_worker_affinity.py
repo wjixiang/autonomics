@@ -26,7 +26,7 @@ class AffinityTest(unittest.TestCase):
                     os.sched_setaffinity(0, allowed)
                     process = subprocess.Popen(
                         [
-                            assets / "worker/autonomics-embed-worker",
+                            assets / "worker/scifleet-embed-worker",
                             assets / "package/harrier-q8_0.gguf",
                             "8",
                         ],

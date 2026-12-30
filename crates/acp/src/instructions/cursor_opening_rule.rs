@@ -18,7 +18,7 @@ use super::fs_util::{
 };
 use crate::error::Result;
 
-const OWN_RULE_PREFIX: &str = "autonomics-standing-instructions-";
+const OWN_RULE_PREFIX: &str = "scifleet-standing-instructions-";
 const OWN_RULE_SUFFIX: &str = ".mdc";
 
 /// Another process may be mid-open in this folder; only a rule older than any open is a leftover.
@@ -64,9 +64,9 @@ fn exists(path: &Path) -> bool {
 }
 
 /// The hash in a rule's name. Each launch writes its own file named after a hash of its bytes,
-/// so a crashed launch's rule is provably Autonomics's only while its bytes are untouched; an
+/// so a crashed launch's rule is provably SciFleet's only while its bytes are untouched; an
 /// edited one is the user's
-/// (`^autonomics-standing-instructions-([0-9a-f]{32})-[0-9a-f-]{36}\.mdc$`).
+/// (`^scifleet-standing-instructions-([0-9a-f]{32})-[0-9a-f-]{36}\.mdc$`).
 fn own_rule_hash(name: &str) -> Option<&str> {
     let rest = name
         .strip_prefix(OWN_RULE_PREFIX)?
@@ -81,7 +81,7 @@ fn own_rule_hash(name: &str) -> Option<&str> {
 }
 
 /// Ports Orca `removeIfUnchanged`: removes `file` only while it is a plain file holding exactly
-/// the bytes Autonomics wrote.
+/// the bytes SciFleet wrote.
 fn remove_if_unchanged(file: &Path, is_unchanged: impl Fn(&[u8]) -> bool) {
     let Ok(info) = std::fs::symlink_metadata(file) else {
         return;
@@ -125,7 +125,7 @@ fn sweep_leftover_rules(rules_dir: &Path) {
 /// then the text.
 fn rule_bytes(text: &str) -> Vec<u8> {
     format!(
-        "---\ndescription: Autonomics standing instructions for this chat\nalwaysApply: true\n---\n{text}\n"
+        "---\ndescription: SciFleet standing instructions for this chat\nalwaysApply: true\n---\n{text}\n"
     )
     .into_bytes()
 }
@@ -134,7 +134,7 @@ fn rule_bytes(text: &str) -> Vec<u8> {
 /// file, and any folder this launch made for it.
 #[derive(Debug)]
 pub struct OpeningRuleGuard {
-    /// The rule placed: `cwd/.cursor/rules/autonomics-standing-instructions-<hash of its
+    /// The rule placed: `cwd/.cursor/rules/scifleet-standing-instructions-<hash of its
     /// bytes>-<uuid>.mdc`.
     pub path: PathBuf,
     /// The folder this opening holds.
@@ -245,7 +245,7 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "Standing instructions for this chat";
-    const RULE: &str = "---\ndescription: Autonomics standing instructions for this chat\nalwaysApply: true\n---\nStanding instructions for this chat\n";
+    const RULE: &str = "---\ndescription: SciFleet standing instructions for this chat\nalwaysApply: true\n---\nStanding instructions for this chat\n";
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -295,7 +295,7 @@ mod tests {
             uuid::Uuid::new_v4()
         );
         assert_eq!(own_rule_hash(&name), Some(hash));
-        // Orca's older fixed name, a truncated suffix, and an uppercase hash are not Autonomics's.
+        // Orca's older fixed name, a truncated suffix, and an uppercase hash are not SciFleet's.
         assert_eq!(own_rule_hash("orca-standing-instructions.mdc"), None);
         assert_eq!(
             own_rule_hash(&format!(
@@ -365,7 +365,7 @@ mod tests {
         )
         .unwrap();
         let guard = cursor_opening_rule(dir.path(), TEXT).await.unwrap();
-        // Nothing was made, and the user's rule is beside Autonomics's.
+        // Nothing was made, and the user's rule is beside SciFleet's.
         assert!(guard.made.is_empty());
         let mut seen = rules(dir.path());
         assert_eq!(seen.len(), 2);
@@ -387,7 +387,7 @@ mod tests {
             )]
         );
         guard.undo().await;
-        // Only Autonomics's rule went.
+        // Only SciFleet's rule went.
         assert_eq!(
             rules(dir.path()),
             vec![(

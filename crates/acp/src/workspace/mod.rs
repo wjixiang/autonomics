@@ -8,7 +8,7 @@
 //!   directory is the daemon's data directory's `workspaces/`, so the built-in
 //!   agent's `fs` tool reads a harness's `outputs/` without a copy.
 //! * `local`: a directory on the host that the user registered. It is never
-//!   deleted by Autonomics.
+//!   deleted by SciFleet.
 //! * `worktree`: a Git worktree derived from a local workspace, kept under
 //!   `<state_dir>/worktrees/<parent id>/<branch slug>/`.
 //!
@@ -44,7 +44,7 @@ pub const WORK_DIR: &str = "work";
 /// Where a managed workspace's deliverables go.
 pub const OUTPUTS_DIR: &str = "outputs";
 /// The machine-readable description of a managed workspace.
-pub const MANIFEST_FILE: &str = "AUTONOMICS_MANIFEST.json";
+pub const MANIFEST_FILE: &str = "SCIFLEET_MANIFEST.json";
 /// Meta-counter key recording that the one-time legacy session backfill has completed.
 const WORKSPACE_BACKFILL_MARKER_KEY: &str = "workspace_backfill_v1";
 
@@ -270,6 +270,7 @@ impl Workspace {
         if self.kind == WorkspaceKind::Managed {
             paths.push(INPUTS_DIR.to_owned());
             paths.push(MANIFEST_FILE.to_owned());
+            paths.push("AUTONOMICS_MANIFEST.json".to_owned());
         }
         paths
     }

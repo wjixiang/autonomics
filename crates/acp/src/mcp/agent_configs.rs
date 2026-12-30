@@ -2,10 +2,10 @@
 //! the "In your agents" list that merges them across harnesses by name and
 //! URL or command.
 //!
-//! A server from Autonomics's list must not take a name the harness's own
+//! A server from SciFleet's list must not take a name the harness's own
 //! files already use: Codex merges the two entries, and others replace or
 //! shadow one with the other. Every name the files hold is taken, even one
-//! whose entry Autonomics cannot read. This ports Orca's
+//! whose entry SciFleet cannot read. This ports Orca's
 //! `mcp-servers/agent-configs/agent-mcp-config-locations.ts` and
 //! `agent-mcp-config-read.ts`, `agent-own-mcp-server-names.ts`, and
 //! `shared/mcp/agent-mcp-config-entry.ts` and `agent-mcp-bridge-entry.ts`.
@@ -25,7 +25,7 @@ use crate::mcp::types::{
     DiscoveredMcpServer, HostServerDef, McpTransport, is_mcp_server_name, validate_server_def,
 };
 
-/// The harnesses whose own MCP config Autonomics reads, in the order merged
+/// The harnesses whose own MCP config SciFleet reads, in the order merged
 /// rows name them (Orca `MCP_CONFIG_AGENTS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum McpConfigAgent {
@@ -102,7 +102,7 @@ pub enum ConfigFormat {
 pub enum ConfigScope {
     /// A file in the user's home.
     User,
-    /// A file in the project: shared with the team, so Autonomics never moves
+    /// A file in the project: shared with the team, so SciFleet never moves
     /// servers out of it.
     Project,
 }
@@ -206,7 +206,7 @@ fn user_files(agent: McpConfigAgent, context: &AgentMcpConfigContext<'_>) -> Vec
                 .join("mcp.json"),
         ],
         McpConfigAgent::Amp => vec![xdg_config_home(context).join("amp").join("settings.json")],
-        // agy ignores `GEMINI_HOME`; Autonomics launches it on the user's own home.
+        // agy ignores `GEMINI_HOME`; SciFleet launches it on the user's own home.
         McpConfigAgent::Antigravity => {
             vec![home.join(".gemini").join("config").join("mcp_config.json")]
         }
@@ -705,7 +705,7 @@ fn mcp_json_fields(entry: &Map<String, Value>, dialect: AgentMcpDialect) -> Opti
             .then(|| remote_fields(Some(http_url), entry.get("headers")))
             .flatten();
     }
-    // Gemini reads a bare `url` as SSE; Autonomics's servers speak streamable
+    // Gemini reads a bare `url` as SSE; SciFleet's servers speak streamable
     // HTTP only.
     if dialect == AgentMcpDialect::Gemini && !kind_is(kind, &["http"]) {
         return None;
@@ -842,8 +842,8 @@ pub struct AgentMcpConfigEntry {
     pub disabled: bool,
 }
 
-/// Read one entry; `None` when Autonomics cannot carry it faithfully (SSE, a
-/// key Autonomics would drop, a value the harness substitutes, a bad value),
+/// Read one entry; `None` when SciFleet cannot carry it faithfully (SSE, a
+/// key SciFleet would drop, a value the harness substitutes, a bad value),
 /// so it stays in its agent.
 pub fn agent_mcp_config_entry(
     config_name: &str,
@@ -867,8 +867,8 @@ pub fn agent_mcp_config_entry(
     })
 }
 
-/// An Autonomics-owned stdio bridge entry, even with user-added flags or tool
-/// filters Autonomics refuses to import.
+/// An SciFleet-owned stdio bridge entry, even with user-added flags or tool
+/// filters SciFleet refuses to import.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RawBridgeEntry {
     pub env: Option<BTreeMap<String, String>>,
@@ -885,12 +885,12 @@ fn string_entries(value: Option<&Value>) -> Option<BTreeMap<String, String>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Whether the words name Autonomics's own `autonomics mcp connect` / `exec`
-/// bridge command: a launcher named `autonomics` (any folder, an optional
+/// Whether the words name SciFleet's own `scifleet mcp connect` / `exec`
+/// bridge command: a launcher named `scifleet` (any folder, an optional
 /// suffix, `.cmd`/`.exe`), then `mcp`, then `connect` or `exec`.
 pub fn has_bridge_words(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(index, word)| {
-        is_autonomics_launcher(word)
+        is_scifleet_launcher(word)
             && words
                 .get(index + 1)
                 .is_some_and(|next| next.eq_ignore_ascii_case("mcp"))
@@ -900,17 +900,18 @@ pub fn has_bridge_words(words: &[&str]) -> bool {
     })
 }
 
-fn is_autonomics_launcher(word: &str) -> bool {
+fn is_scifleet_launcher(word: &str) -> bool {
     let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let base = base
         .strip_suffix(".exe")
         .or_else(|| base.strip_suffix(".cmd"))
         .unwrap_or(base);
     let (name, suffix) = base.split_once('-').unwrap_or((base, ""));
-    name.eq_ignore_ascii_case("autonomics") && suffix.bytes().all(|b| b.is_ascii_lowercase())
+    (name.eq_ignore_ascii_case("scifleet") || name.eq_ignore_ascii_case("autonomics"))
+        && suffix.bytes().all(|b| b.is_ascii_lowercase())
 }
 
-/// Whether the server runs Autonomics's own `autonomics mcp connect` / `exec`
+/// Whether the server runs SciFleet's own `scifleet mcp connect` / `exec`
 /// bridge command.
 pub fn has_bridge_command(server: &HostServerDef) -> bool {
     let HostServerDef::Command { command, args, .. } = server else {
@@ -922,10 +923,10 @@ pub fn has_bridge_command(server: &HostServerDef) -> bool {
     has_bridge_words(&words)
 }
 
-/// An entry Autonomics keeps in an agent's file itself: the `autonomics mcp
+/// An entry SciFleet keeps in an agent's file itself: the `scifleet mcp
 /// connect` / `exec` bridge, possibly behind `cmd /c`, which pins
-/// Autonomics's state folder. Never listed as the agent's own.
-pub fn is_autonomics_owned_server(server: &HostServerDef) -> bool {
+/// SciFleet's state folder. Never listed as the agent's own.
+pub fn is_scifleet_owned_server(server: &HostServerDef) -> bool {
     match server {
         HostServerDef::Http { .. } => false,
         HostServerDef::Command { env, .. } => {
@@ -934,8 +935,8 @@ pub fn is_autonomics_owned_server(server: &HostServerDef) -> bool {
     }
 }
 
-/// Recognizes an Autonomics-owned stdio bridge entry even when the user added
-/// fields Autonomics will not import (such as `disabledTools`), so delivery
+/// Recognizes an SciFleet-owned stdio bridge entry even when the user added
+/// fields SciFleet will not import (such as `disabledTools`), so delivery
 /// can keep its disable/filter intact.
 pub fn raw_bridge_entry(raw: &Value, dialect: AgentMcpDialect) -> Option<RawBridgeEntry> {
     let entry = raw.as_object()?;
@@ -1004,7 +1005,7 @@ pub fn raw_bridge_entry(raw: &Value, dialect: AgentMcpDialect) -> Option<RawBrid
 
 // ─── Names ─────────────────────────────────────────────────────────────────
 
-/// Autonomics's server names are narrower than agents' keys (`my.server`,
+/// SciFleet's server names are narrower than agents' keys (`my.server`,
 /// `My Server`).
 pub fn mcp_server_name_from_config_name(config_name: &str, fallback_detail: &str) -> String {
     if is_mcp_server_name(config_name) {
@@ -1153,7 +1154,7 @@ pub struct AgentMcpConfigServer {
     pub source: AgentMcpConfigSource,
 }
 
-/// A name an agent's file holds, whether or not Autonomics can read its entry.
+/// A name an agent's file holds, whether or not SciFleet can read its entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentMcpConfigName {
     pub name: String,
@@ -1164,7 +1165,7 @@ pub struct AgentMcpConfigName {
     pub disabled: bool,
 }
 
-/// An Autonomics-owned bridge entry found in an agent's file.
+/// An SciFleet-owned bridge entry found in an agent's file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentMcpBridgeEntry {
     pub config_name: String,
@@ -1185,7 +1186,7 @@ pub struct NamesRead {
 }
 
 fn read_location_text(location: &AgentMcpConfigLocation) -> Option<String> {
-    // Autonomics only publishes user-level configs, never project configs; so
+    // SciFleet only publishes user-level configs, never project configs; so
     // only a user-level path recovers a held copy.
     match read_agent_config_text(&location.path, location.scope == ConfigScope::User) {
         Ok(text) => text,
@@ -1210,7 +1211,7 @@ fn servers_in_blocks(
             servers.into_iter().flat_map(move |servers| {
                 servers.iter().filter_map(move |(name, raw)| {
                     let entry = agent_mcp_config_entry(name, raw, block.dialect)?;
-                    if (!with_owned && is_autonomics_owned_server(&entry.server))
+                    if (!with_owned && is_scifleet_owned_server(&entry.server))
                         || block.restricted_names.contains(name)
                     {
                         return None;
@@ -1239,7 +1240,7 @@ fn servers_in_blocks(
         .collect()
 }
 
-/// Every server in one file's text that Autonomics can carry; `None` when the
+/// Every server in one file's text that SciFleet can carry; `None` when the
 /// file does not parse.
 pub fn agent_mcp_config_servers_in(
     location: &AgentMcpConfigLocation,
@@ -1269,7 +1270,7 @@ fn read_location(
 }
 
 /// The servers one agent loads from its own config: its user files, and with
-/// `project` that repo's files too. Autonomics's own bridge entries are left
+/// `project` that repo's files too. SciFleet's own bridge entries are left
 /// out unless `with_owned`.
 pub fn read_agent_mcp_servers(
     agent: McpConfigAgent,
@@ -1297,7 +1298,7 @@ pub fn read_agent_project_mcp_servers(
 }
 
 /// Every server name the agent's own files in `project`'s repo define, whether
-/// or not Autonomics can carry the entry (`${VAR}`, SSE entries).
+/// or not SciFleet can carry the entry (`${VAR}`, SSE entries).
 pub fn read_agent_project_mcp_server_names(
     agent: McpConfigAgent,
     project: &Path,
@@ -1318,7 +1319,7 @@ pub fn read_agent_project_mcp_server_names(
             };
             for (name, raw) in servers {
                 let ours = agent_mcp_config_entry(name, raw, block.dialect)
-                    .is_some_and(|entry| is_autonomics_owned_server(&entry.server));
+                    .is_some_and(|entry| is_scifleet_owned_server(&entry.server));
                 if !ours {
                     names.insert(name.clone());
                 }
@@ -1328,10 +1329,10 @@ pub fn read_agent_project_mcp_server_names(
     names
 }
 
-/// Every server name one agent's config holds, whether or not Autonomics could
+/// Every server name one agent's config holds, whether or not SciFleet could
 /// carry the entry (a name the agent already uses is taken even when its entry
-/// has fields Autonomics cannot read), and the servers it can carry with
-/// Autonomics's own bridge entries, from one read of each file.
+/// has fields SciFleet cannot read), and the servers it can carry with
+/// SciFleet's own bridge entries, from one read of each file.
 pub fn read_agent_mcp_server_names(
     agent: McpConfigAgent,
     context: &AgentMcpConfigContext<'_>,
@@ -1386,7 +1387,7 @@ pub fn read_agent_mcp_server_names(
 
 /// "In your agents": every agent's user-level servers (Claude's per-project
 /// ones included), one row per name and URL or command. The first agent in
-/// Autonomics's order names the row's config.
+/// SciFleet's order names the row's config.
 pub fn discover_agent_mcp_servers(
     context: &AgentMcpConfigContext<'_>,
     skip_project: &dyn Fn(&str) -> bool,
@@ -1444,22 +1445,22 @@ pub fn discovery_key(merge_key: &str) -> String {
         .collect()
 }
 
-/// What an agent loads from its own files, for deciding which of Autonomics's
+/// What an agent loads from its own files, for deciding which of SciFleet's
 /// servers it is given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentOwnMcpConfig {
     /// Names the agent's files hold here, readable entries or not.
     pub names: Vec<String>,
-    /// Host-list servers Autonomics's own bridge entries in its files already serve.
+    /// Host-list servers SciFleet's own bridge entries in its files already serve.
     pub bridged: Vec<String>,
     /// Bridged host servers whose file entry is disabled.
     pub disabled_bridged: Vec<String>,
     /// Bridged host servers whose file entry restricts tools (and is not disabled).
     pub restricted_bridged: Vec<String>,
-    /// Each entry here, Autonomics's own bridges among them.
+    /// Each entry here, SciFleet's own bridges among them.
     pub entries: Vec<AgentMcpConfigName>,
-    /// Names of Autonomics's own bridge entries here.
-    pub autonomics_owned: HashSet<String>,
+    /// Names of SciFleet's own bridge entries here.
+    pub scifleet_owned: HashSet<String>,
     /// Names switched off in this folder whatever file defines them.
     pub folder_disabled: HashSet<String>,
 }
@@ -1487,7 +1488,7 @@ pub fn compare_key(path: &Path) -> String {
 }
 
 /// What `preset`'s harness loads from its own user files and `cwd`'s (none of
-/// a folder's with a `None` `cwd`). A harness Autonomics reads no config for
+/// a folder's with a `None` `cwd`). A harness SciFleet reads no config for
 /// answers with nothing taken.
 pub fn agent_own_mcp_config(
     preset: &str,
@@ -1509,8 +1510,8 @@ pub fn agent_own_mcp_config(
         })
     };
     // Every name the agent's files hold is taken, even one whose entry
-    // Autonomics cannot read: Codex would merge a same-named server into it.
-    // The agent loads Autonomics's own bridge entries too: one this Autonomics
+    // SciFleet cannot read: Codex would merge a same-named server into it.
+    // The agent loads SciFleet's own bridge entries too: one this SciFleet
     // keeps for a server already serves it, so the session is not given it a
     // second time. Claude's user file holds a block per folder it ever
     // opened; only this one's is read.
@@ -1525,7 +1526,7 @@ pub fn agent_own_mcp_config(
         if !in_folder(&bridge.project_path) {
             continue;
         }
-        config.autonomics_owned.insert(bridge.config_name.clone());
+        config.scifleet_owned.insert(bridge.config_name.clone());
         let host_name =
             host_server_name_of_entry(&bridge.config_name, bridge.env.as_ref(), state_dir);
         if let Some(host_name) = host_name.filter(|host_name| *host_name != bridge.config_name) {
@@ -1759,7 +1760,7 @@ mod tests {
             .is_none(),
             "SSE stays in its agent"
         );
-        // A key Autonomics would drop keeps the entry in its agent; a pasted
+        // A key SciFleet would drop keeps the entry in its agent; a pasted
         // config reads other clients' spellings and per-tool approvals.
         assert!(
             read(
@@ -1956,7 +1957,7 @@ mod tests {
                 .unwrap()
         ));
         // A `tools` value that is not a list is no restriction: it fails the
-        // entry instead, as a key Autonomics would not carry.
+        // entry instead, as a key SciFleet would not carry.
         assert!(!has_mcp_entry_tool_restriction(
             serde_json::json!({"tools": "bad"}).as_object().unwrap()
         ));
@@ -1981,9 +1982,9 @@ mod tests {
     #[test]
     fn a_bridge_entry_is_recognized_with_its_filters_intact() {
         let owned = serde_json::json!({
-            "command": "/usr/bin/autonomics",
+            "command": "/usr/bin/scifleet",
             "args": ["mcp", "connect", "abcd1234", "--agent", "grok"],
-            "env": {"AUTONOMICS_STATE_DIR": "/state"},
+            "env": {"SCIFLEET_STATE_DIR": "/state"},
             "disabledTools": ["x"]
         });
         let bridge = raw_bridge_entry(&owned, AgentMcpDialect::McpJson).unwrap();
@@ -1995,12 +1996,12 @@ mod tests {
         assert!(!bridge.disabled);
         // Behind `cmd /c`, and spelled either way.
         assert!(raw_bridge_entry(
-            &serde_json::json!({"command": "cmd", "args": ["/c", "C:\\autonomics.cmd", "mcp", "connect", "id"]}),
+            &serde_json::json!({"command": "cmd", "args": ["/c", "C:\\scifleet.cmd", "mcp", "connect", "id"]}),
             AgentMcpDialect::McpJson
         )
         .is_some());
         assert!(raw_bridge_entry(
-            &serde_json::json!({"type": "local", "command": ["npx", "autonomics-dev", "mcp", "exec", "id"]}),
+            &serde_json::json!({"type": "local", "command": ["npx", "scifleet-dev", "mcp", "exec", "id"]}),
             AgentMcpDialect::OpencodeV2
         )
         .is_some());
@@ -2014,40 +2015,40 @@ mod tests {
         );
         assert!(
             raw_bridge_entry(
-                &serde_json::json!({"command": "autonomics", "args": ["mcp", "list"]}),
+                &serde_json::json!({"command": "scifleet", "args": ["mcp", "list"]}),
                 AgentMcpDialect::McpJson
             )
             .is_none()
         );
         assert!(raw_bridge_entry(
-            &serde_json::json!({"type": "http", "command": "autonomics", "args": ["mcp", "connect"]}),
+            &serde_json::json!({"type": "http", "command": "scifleet", "args": ["mcp", "connect"]}),
             AgentMcpDialect::McpJson
         )
         .is_none());
-        assert!(has_bridge_words(&["/x/AUTONOMICS.exe", "MCP", "Connect"]));
-        assert!(!has_bridge_words(&["notautonomics", "mcp", "connect"]));
-        assert!(!has_bridge_words(&["autonomics-Dev", "mcp", "run"]));
+        assert!(has_bridge_words(&["/x/SCIFLEET.exe", "MCP", "Connect"]));
+        assert!(!has_bridge_words(&["notscifleet", "mcp", "connect"]));
+        assert!(!has_bridge_words(&["scifleet-Dev", "mcp", "run"]));
         // With the filter the user added it is no longer carried as a server…
         assert!(
-            agent_mcp_config_entry("linear-autonomics-abc123", &owned, AgentMcpDialect::McpJson,)
+            agent_mcp_config_entry("linear-scifleet-abc123", &owned, AgentMcpDialect::McpJson,)
                 .is_none()
         );
-        // …without it, it is Autonomics's own.
+        // …without it, it is SciFleet's own.
         let mut clean = owned.clone();
         clean.as_object_mut().unwrap().remove("disabledTools");
         let server =
-            agent_mcp_config_entry("linear-autonomics-abc123", &clean, AgentMcpDialect::McpJson)
+            agent_mcp_config_entry("linear-scifleet-abc123", &clean, AgentMcpDialect::McpJson)
                 .unwrap();
-        assert!(is_autonomics_owned_server(&server.server));
+        assert!(is_scifleet_owned_server(&server.server));
         assert!(has_bridge_command(&server.server));
-        // Pinned to an Autonomics state folder, it is Autonomics's whatever it runs.
-        assert!(is_autonomics_owned_server(&HostServerDef::Command {
+        // Pinned to an SciFleet state folder, it is SciFleet's whatever it runs.
+        assert!(is_scifleet_owned_server(&HostServerDef::Command {
             name: "x".into(),
             command: "npx".into(),
             args: vec![],
             env: BTreeMap::from([(INSTANCE_ENV.to_string(), "/state".into())]),
         }));
-        assert!(!is_autonomics_owned_server(&HostServerDef::Command {
+        assert!(!is_scifleet_owned_server(&HostServerDef::Command {
             name: "x".into(),
             command: "npx".into(),
             args: vec![],
@@ -2161,7 +2162,7 @@ mod tests {
         assert_eq!(read.names[1].project_path.as_deref(), Some("/repo/a"));
         assert_eq!(read.names[1].scope, ConfigScope::User);
         assert_eq!(read.folder_disabled, HashSet::from(["local-a".to_string()]));
-        // Only servers Autonomics can carry are listed.
+        // Only servers SciFleet can carry are listed.
         let servers = read_agent_mcp_servers(
             McpConfigAgent::Claude,
             &ctx,
@@ -2250,7 +2251,7 @@ mod tests {
             .unwrap();
         assert!(off.source.disabled);
         let read = read_agent_mcp_server_names(McpConfigAgent::Grok, &ctx, None, &no_skip);
-        // Every name is taken; none of these entries is one of Autonomics's bridges.
+        // Every name is taken; none of these entries is one of SciFleet's bridges.
         let mut names: Vec<&str> = read.names.iter().map(|name| name.name.as_str()).collect();
         names.sort();
         assert_eq!(names, vec!["limited", "off", "on"]);
@@ -2278,7 +2279,7 @@ mod tests {
         let file = home.join(".cursor").join("mcp.json");
         let bridge = |name: &str, extra: &str| {
             format!(
-                "\"{}\": {{\"command\": \"/usr/bin/autonomics\", \"args\": [\"mcp\", \"connect\", \"id\", \"--agent\", \"cursor\"], \"env\": {{\"AUTONOMICS_STATE_DIR\": \"/state\"}}{extra}}}",
+                "\"{}\": {{\"command\": \"/usr/bin/scifleet\", \"args\": [\"mcp\", \"connect\", \"id\", \"--agent\", \"cursor\"], \"env\": {{\"SCIFLEET_STATE_DIR\": \"/state\"}}{extra}}}",
                 entry_name(name, state)
             )
         };
@@ -2292,7 +2293,7 @@ mod tests {
                   {},
                   {},
                   {},
-                  "another-autonomics-000000": {{"command": "autonomics", "args": ["mcp", "connect", "id"], "env": {{"AUTONOMICS_STATE_DIR": "/elsewhere"}}}}
+                  "another-scifleet-000000": {{"command": "scifleet", "args": ["mcp", "connect", "id"], "env": {{"SCIFLEET_STATE_DIR": "/elsewhere"}}}}
                 }}}}"#,
                 bridge("linear", ""),
                 bridge("off", r#", "disabled": true"#),
@@ -2302,8 +2303,8 @@ mod tests {
         let env = BTreeMap::new();
         let config = agent_own_mcp_config("cursor", home, &env, Some("/anywhere"), state);
         let names: HashSet<&str> = config.names.iter().map(String::as_str).collect();
-        // Every name is taken, even one whose entry Autonomics cannot carry;
-        // Autonomics's own bridges are not the user's.
+        // Every name is taken, even one whose entry SciFleet cannot carry;
+        // SciFleet's own bridges are not the user's.
         assert!(names.contains("mine"));
         assert!(names.contains("${KEEP}"));
         assert_eq!(config.names.len(), 6);
@@ -2313,8 +2314,8 @@ mod tests {
         assert_eq!(bridged, vec!["limited", "linear", "off"]);
         assert_eq!(config.disabled_bridged, vec!["off"]);
         assert_eq!(config.restricted_bridged, vec!["limited"]);
-        // Every bridge entry is Autonomics's own, whichever install it pins.
-        assert_eq!(config.autonomics_owned.len(), 4);
+        // Every bridge entry is SciFleet's own, whichever install it pins.
+        assert_eq!(config.scifleet_owned.len(), 4);
         let mut taken: Vec<String> =
             agent_own_mcp_server_names("cursor", home, &env, Some("/anywhere"), state);
         taken.sort();
@@ -2323,7 +2324,7 @@ mod tests {
         expected.extend(config.bridged.iter().cloned());
         expected.sort();
         assert_eq!(taken, expected);
-        // A harness Autonomics reads no config for takes nothing.
+        // A harness SciFleet reads no config for takes nothing.
         assert!(
             agent_own_mcp_config("kimi", home, &env, Some("/anywhere"), state)
                 .names

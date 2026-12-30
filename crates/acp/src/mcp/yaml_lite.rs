@@ -1,4 +1,4 @@
-//! A small YAML reader for the one harness settings file Autonomics must
+//! A small YAML reader for the one harness settings file SciFleet must
 //! read (OMP's `config.yml`), which holds a few mappings, lists and scalars.
 //!
 //! It is deliberately not a general YAML implementation: block mappings and

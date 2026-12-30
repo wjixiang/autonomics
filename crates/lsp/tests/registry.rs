@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use autonomics_lsp::LspService;
 use local_fs::workspace::WorkspaceFiles;
+use scifleet_lsp::LspService;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
@@ -40,7 +40,7 @@ async fn trusted_overrides_replace_by_id_and_allow_ordered_fallback() {
     let config = r#"
 [[servers]]
 id = "absent"
-command = "autonomics-missing-fixture-server"
+command = "scifleet-missing-fixture-server"
 [[servers]]
 id = "other"
 command = EXE
@@ -97,7 +97,7 @@ async fn clangd_navigates_from_source_to_header() {
         .definition(
             "test",
             &files,
-            autonomics_lsp::DefinitionQuery {
+            scifleet_lsp::DefinitionQuery {
                 path: "main.cpp".to_owned(),
                 line: 2,
                 column: 22,

@@ -33,13 +33,13 @@
 
 ### LibreOffice
 
-将 libreoffice/Autonomics.py 放到 Writer 用户配置的 Scripts/python，例如 Linux 的 ~/.config/libreoffice/4/user/Scripts/python/。需要 Python 脚本支持。打开空白 Writer 文档，从“工具 → 宏 → 运行宏 → 我的宏 → Autonomics”运行 import_citations，选择 v1.json。确认后保存 ODT，重开后用 v2.json 刷新。选择“导出为 PDF”生成静态副本。刷新前保留一份 ODT 副本。
+将 libreoffice/SciFleet.py 放到 Writer 用户配置的 Scripts/python，例如 Linux 的 ~/.config/libreoffice/4/user/Scripts/python/。需要 Python 脚本支持。打开空白 Writer 文档，从“工具 → 宏 → 运行宏 → 我的宏 → SciFleet”运行 import_citations，选择 v1.json。确认后保存 ODT，重开后用 v2.json 刷新。选择“导出为 PDF”生成静态副本。刷新前保留一份 ODT 副本。
 
 引用字段与文档属性共同保存快照。仅支持同一文档号的下一版本及相同引用结构。调整正文顺序或增删引文时，在 GUI 重新生成并导入空白文档。禁止用版本号跳过冲突检查。
 
 ### Google Docs
 
-仅在空白测试文档中使用。打开“扩展程序 → Apps Script”，粘贴 google-docs/Code.gs，保存并重新加载。选择 Autonomics 菜单，依次粘贴 docs1.json 和 docs2.json 的内容。只对测试文档授权。脚本用命名范围及文档属性记录版本与摘要，不调用外部 Gateway。粘贴的内容会进入 Google 环境。导出 PDF 前核对全部引用。操作前另存副本，失败时从副本恢复。仅支持单标签、无脚注、结构不变的小样稿，摘要超过 8900 字节会拒绝更新。
+仅在空白测试文档中使用。打开“扩展程序 → Apps Script”，粘贴 google-docs/Code.gs，保存并重新加载。选择 SciFleet 菜单，依次粘贴 docs1.json 和 docs2.json 的内容。只对测试文档授权。脚本用命名范围及文档属性记录版本与摘要，不调用外部 Gateway。粘贴的内容会进入 Google 环境。导出 PDF 前核对全部引用。操作前另存副本，失败时从副本恢复。仅支持单标签、无脚注、结构不变的小样稿，摘要超过 8900 字节会拒绝更新。
 
 ## 样稿索引
 

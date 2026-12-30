@@ -281,7 +281,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     assert_eq!(writable("inputs")["writable"], false);
     assert_eq!(writable("inputs")["is_dir"], true);
     assert_eq!(writable("outputs")["writable"], true);
-    assert_eq!(writable("AUTONOMICS_MANIFEST.json")["writable"], false);
+    assert_eq!(writable("SCIFLEET_MANIFEST.json")["writable"], false);
     assert_eq!(writable("work")["writable"], true);
 
     // Upload, list, download.
@@ -477,7 +477,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
         StatusCode::PRECONDITION_FAILED
     );
     assert_eq!(
-        edit("AUTONOMICS_MANIFEST.json", "", "draft")
+        edit("SCIFLEET_MANIFEST.json", "", "draft")
             .await
             .unwrap()
             .status(),
@@ -524,7 +524,7 @@ async fn the_file_panel_reads_writes_and_keeps_to_the_workspace() {
     .await;
     expect(
         reqwest::Method::DELETE,
-        format!("{base}/files?path=AUTONOMICS_MANIFEST.json"),
+        format!("{base}/files?path=SCIFLEET_MANIFEST.json"),
         StatusCode::FORBIDDEN,
         "protected_path",
     )

@@ -549,9 +549,9 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   contextBasketRef.current = contextBasket;
   const [initial] = useState(readSearchLocation);
   const keywordHistory=useQueryHistory();
-  const topicHistory=useQueryHistory("autonomics.bib.topicHistory.v1");
+  const topicHistory=useQueryHistory("scifleet.bib.topicHistory.v1");
   const [columns,setColumns]=useState(readResultColumns);
-  const [showSnippets,setShowSnippets]=useState(()=>{try{return localStorage.getItem("autonomics.bib.snippets")!=="false";}catch{return true;}});
+  const [showSnippets,setShowSnippets]=useState(()=>{try{return localStorage.getItem("scifleet.bib.snippets")!=="false";}catch{return true;}});
   const libraryContainer = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   useEffect(() => {
@@ -618,7 +618,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchActive = mode === "hybrid" || Boolean(query.trim()) || Boolean(expression) || hasFilters(filters) || sort !== "relevance" || defaultFields.length > 0 || sameChild || filtersOpen || libraryId !== null || Boolean(locationError);
   const [selectedCollection, setSelectedCollection] = useState<string | null>(initial.request.scope?.unfiled ? "@unfiled" : initial.request.scope?.collection_id ?? null);
-  const [includeDescendants, setIncludeDescendants] = useState(() => { if (initial.request.scope?.include_descendants !== undefined) return initial.request.scope.include_descendants; try { return localStorage.getItem("autonomics.collections.recursive") === "true"; } catch { return false; } });
+  const [includeDescendants, setIncludeDescendants] = useState(() => { if (initial.request.scope?.include_descendants !== undefined) return initial.request.scope.include_descendants; try { return localStorage.getItem("scifleet.collections.recursive") === "true"; } catch { return false; } });
   const [associations, setAssociations] = useState<Array<{ collection_id: string; article_id: string }>>([]);
   const [libraryTotal, setLibraryTotal] = useState(0);
   const [selectedArticle, setSelectedArticle] = useState<string | null>(null);
@@ -819,7 +819,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
     void loadLibrary(query);
   }, [loadLibrary, query]);
 
-  useEffect(() => { try { localStorage.setItem("autonomics.collections.recursive", String(includeDescendants)); } catch { /* preference storage may be unavailable */ } }, [includeDescendants]);
+  useEffect(() => { try { localStorage.setItem("scifleet.collections.recursive", String(includeDescendants)); } catch { /* preference storage may be unavailable */ } }, [includeDescendants]);
 
   const latestReload=useRef<()=>void>(()=>{});
   latestReload.current=()=>{invalidateMetadata();void loadLibrary(query);};
@@ -1053,7 +1053,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
     setError(null);
     try {
       const response = searchActive && !checkedIds.length ? await gatewayRequest("POST", "/bib/search/export", {format:"bibtex", search:currentRequest}) : await gatewayRequest("GET", `/bib/export?format=bibtex&query=${encodeURIComponent(query)}${selectedCollection === "@unfiled" ? "&unfiled=true" : ""}${checkedIds.length ? `&ids=${encodeURIComponent(checkedIds.join(","))}` : ""}${!checkedIds.length && selectedCollection && selectedCollection !== "@unfiled" ? `&collection_id=${encodeURIComponent(selectedCollection)}&include_descendants=${includeDescendants}` : ""}`);
-      await saveTextFile("autonomics.bib", response.export ?? "");
+      await saveTextFile("scifleet.bib", response.export ?? "");
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -1808,7 +1808,7 @@ function LibraryView({ focusArticleId, focusNonce, active = true }: { focusArtic
                         ref={element => element ? registerContextDragSource(element, () => articleContext(article)) : undefined}
                         tabIndex={isSelected || (!selectedArticle && visibleArticles[0]?.id === article.id) ? 0 : -1}
                         draggable
-                        onDragStart={event => { event.dataTransfer.setData("application/x-autonomics-article", article.id); event.dataTransfer.effectAllowed = "copy"; }}
+                        onDragStart={event => { event.dataTransfer.setData("application/x-scifleet-article", article.id); event.dataTransfer.effectAllowed = "copy"; }}
                         onDoubleClick={()=>{const pdf=preferredPdf(article.id);if(pdf||summary.pdf)openReaderFor(article,"pdf",pdf?.key,undefined,pdf?.hash)}}
                         aria-expanded={isSelected && attachmentsOpen}
                         onClick={() => isSelected ? setAttachmentsOpen(!attachmentsOpen) : selectArticle(article.id)}

@@ -4,7 +4,7 @@
 //! actors: owns its own Turso persistence (`acp.db`), supports 37 built-in
 //! built-in presets + the official ACP Registry, manages external ACP child
 //! processes, handles `authenticate` & per-harness permission-mode wire sync,
-//! attaches Autonomics's local Streamable HTTP `/mcp` server when supported,
+//! attaches SciFleet's local Streamable HTTP `/mcp` server when supported,
 //! and broadcasts typed [`AcpGatewayEvent`] updates for SSE fan-out.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -124,7 +124,7 @@ enum PromptDispatch {
     RejectIfBusy(uuid::Uuid),
 }
 
-/// Configuration allowing ACP sessions to attach Autonomics's local Streamable
+/// Configuration allowing ACP sessions to attach SciFleet's local Streamable
 /// HTTP MCP server automatically.
 #[derive(Clone)]
 pub struct McpEndpointConfig {
@@ -560,7 +560,7 @@ struct LiveSession {
     /// Resolved `$FREEHAND_HOME` when this session runs Freehand.
     freehand_home: Option<PathBuf>,
     /// True when Freehand's ACP server omitted native `models`/`configOptions`,
-    /// so Autonomics synthesized them from `freehand models` + `config.json`.
+    /// so SciFleet synthesized them from `freehand models` + `config.json`.
     freehand_synthetic_options: bool,
     state: Mutex<LiveSessionState>,
     pump_cmd_tx: mpsc::UnboundedSender<PumpCommand>,
@@ -705,8 +705,7 @@ impl AcpManager {
         default_cwd: PathBuf,
         mcp: Option<McpEndpointConfig>,
     ) -> Result<Arc<Self>> {
-        let state_dir =
-            std::env::temp_dir().join(format!("autonomics-acp-{}", uuid::Uuid::new_v4()));
+        let state_dir = std::env::temp_dir().join(format!("scifleet-acp-{}", uuid::Uuid::new_v4()));
         Self::with_state_dir(storage, default_cwd, state_dir, mcp).await
     }
 
@@ -3975,7 +3974,7 @@ impl AcpManager {
             && is_withheld_command(harness.preset.as_deref(), cmd)
         {
             let err = AcpError::InvalidConfig(format!(
-                "`/{cmd}` is not supported in Autonomics ACP sessions"
+                "`/{cmd}` is not supported in SciFleet ACP sessions"
             ));
             self.append_session_error(session_id, None, &err.to_string())
                 .await;
@@ -4943,7 +4942,7 @@ impl AcpManager {
             && is_withheld_command(live.harness_preset.as_deref(), cmd)
         {
             return Err(AcpError::InvalidConfig(format!(
-                "`/{cmd}` is not supported in Autonomics ACP sessions"
+                "`/{cmd}` is not supported in SciFleet ACP sessions"
             )));
         }
         let snapshot = {
@@ -5935,7 +5934,7 @@ impl AcpManager {
             return Ok(());
         }
         Err(AcpError::InvalidConfig(
-            "Citation verification requires Autonomics Research MCP".into(),
+            "Citation verification requires SciFleet Research MCP".into(),
         ))
     }
 
@@ -6062,7 +6061,7 @@ impl AcpManager {
         Ok(state)
     }
 
-    /// List global skills installed through Autonomics's managed skill ledger.
+    /// List global skills installed through SciFleet's managed skill ledger.
     pub fn list_installed_skills(&self) -> Result<Vec<ManagedSkillInstall>> {
         Ok(list_installed(&self.state_dir.join("skills"))?
             .into_iter()
@@ -6528,7 +6527,7 @@ impl AcpManager {
         let mut prompt_prefix: Option<String> = None;
         let mut combined_instructions = citation_skill.map_or_else(String::new, |skill| {
             format!(
-                "Read and follow the installed Autonomics evidence skill (version {}) at {:?} using your harness file reader.",
+                "Read and follow the installed SciFleet evidence skill (version {}) at {:?} using your harness file reader.",
                 skill.version, skill.markdown_path
             )
         });
@@ -6729,30 +6728,30 @@ impl AcpManager {
         if !skill_trial {
             spawn_input
                 .env
-                .insert("AUTONOMICS_SESSION_ID".to_string(), row.id.clone());
+                .insert("SCIFLEET_SESSION_ID".to_string(), row.id.clone());
             spawn_input
                 .env
-                .insert("AUTONOMICS_HARNESS_ID".to_string(), row.harness_id.clone());
+                .insert("SCIFLEET_HARNESS_ID".to_string(), row.harness_id.clone());
             if let Some(workspace_id) = &row.workspace_id {
                 spawn_input
                     .env
-                    .insert("AUTONOMICS_WORKSPACE_ID".to_string(), workspace_id.clone());
+                    .insert("SCIFLEET_WORKSPACE_ID".to_string(), workspace_id.clone());
             } else {
-                spawn_input.env.remove("AUTONOMICS_WORKSPACE_ID");
+                spawn_input.env.remove("SCIFLEET_WORKSPACE_ID");
                 if !spawn_input
                     .env_remove
                     .iter()
-                    .any(|key| key == "AUTONOMICS_WORKSPACE_ID")
+                    .any(|key| key == "SCIFLEET_WORKSPACE_ID")
                 {
                     spawn_input
                         .env_remove
-                        .push("AUTONOMICS_WORKSPACE_ID".to_string());
+                        .push("SCIFLEET_WORKSPACE_ID".to_string());
                 }
             }
             if let Some(launcher) = self.host_mcp.instance().launcher {
                 spawn_input
                     .env
-                    .insert("AUTONOMICS_BIN".to_string(), launcher.display().to_string());
+                    .insert("SCIFLEET_BIN".to_string(), launcher.display().to_string());
                 if mcp_install::is_mcp_install_session_dir(&self.state_dir, cwd_path) {
                     let mut extra_dirs = Vec::new();
                     if let Some(parent) = launcher.parent() {
@@ -6795,7 +6794,7 @@ impl AcpManager {
                 }
                 spawn_input
                     .env
-                    .insert("AUTONOMICS_API_BASE_URL".to_string(), origin);
+                    .insert("SCIFLEET_API_BASE_URL".to_string(), origin);
             }
         }
 
@@ -6969,7 +6968,7 @@ impl AcpManager {
             }
             self.relay.grants.revoke(session_id).await;
             let err = AcpError::Protocol(
-                "This harness did not receive Autonomics Research MCP for citation verification"
+                "This harness did not receive SciFleet Research MCP for citation verification"
                     .into(),
             );
             self.fail_session_startup(session_id, &err.to_string())
@@ -9739,7 +9738,7 @@ mod tests {
         assert_eq!(manager.active_session_ids().await, vec![session.clone()]);
 
         let change = || SystemSkillChange {
-            skill_id: "autonomics-curation".into(),
+            skill_id: "scifleet-curation".into(),
             harness_ids: vec![harness.id.clone()],
             action: crate::skills::system::SystemSkillAction::Set,
             version: None,
@@ -9752,7 +9751,7 @@ mod tests {
             .unwrap();
         assert!(installed.version.is_some());
         assert!(
-            home.join(".agents/skills/autonomics-curation/SKILL.md")
+            home.join(".agents/skills/scifleet-curation/SKILL.md")
                 .is_file()
         );
         assert_eq!(manager.active_session_ids().await, vec![session.clone()]);
@@ -9766,7 +9765,7 @@ mod tests {
             (Some(McpAccessMode::Curate), true),
         ] {
             let recommendation = router
-                .recommend("autonomics-curation", vec![], vec![], access)
+                .recommend("scifleet-curation", vec![], vec![], access)
                 .await;
             assert_eq!(recommendation.context().is_some(), expected);
         }
@@ -9880,7 +9879,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapab
         .await
         .unwrap();
         let mut errors = Vec::new();
-        let selection = std::env::var("AUTONOMICS_NATIVE_SMOKE").ok();
+        let selection = std::env::var("SCIFLEET_NATIVE_SMOKE").ok();
         for id in ["omp", "devin", "cursor", "ante"] {
             if selection
                 .as_deref()
@@ -13412,7 +13411,7 @@ done
         // Mock harness that:
         // 1) emits a tool_call_update containing a base64 PNG image;
         // 2) writes a PNG file directly into cwd (simulating a plotting script);
-        // 3) writes an HTML visual referencing a local PNG into $AUTONOMICS_CHAT_SCRATCH_DIR.
+        // 3) writes an HTML visual referencing a local PNG into $SCIFLEET_CHAT_SCRATCH_DIR.
         let script = format!(
             r#"
             IFS= read -r init_line
@@ -13425,10 +13424,10 @@ done
                         req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                         mkdir -p figures
                         printf '%s' '{b64}' | base64 -d > figures/plot.png
-                        printf '%s' '{b64}' | base64 -d > "$AUTONOMICS_CHAT_SCRATCH_DIR/shot.png"
-                        printf '%s' '<!doctype html><html><body><img src="shot.png"></body></html>' > "$AUTONOMICS_CHAT_SCRATCH_DIR/chart.html"
+                        printf '%s' '{b64}' | base64 -d > "$SCIFLEET_CHAT_SCRATCH_DIR/shot.png"
+                        printf '%s' '<!doctype html><html><body><img src="shot.png"></body></html>' > "$SCIFLEET_CHAT_SCRATCH_DIR/chart.html"
                         printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"tool_call_update","toolCallId":"tc-img","title":"Render chart","status":"completed","content":[{{"type":"content","content":{{"type":"image","data":"{b64}","mimeType":"image/png"}}}}]}}}}}}'
-                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Rendered plot and visual:\n\n::autonomics-visual{{file=\"chart.html\" title=\"Chart\"}}"}}}}}}}}'
+                        printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"ext-media","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Rendered plot and visual:\n\n::scifleet-visual{{file=\"chart.html\" title=\"Chart\"}}"}}}}}}}}'
                         printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
                         ;;
                 esac
@@ -13488,7 +13487,7 @@ done
         assert_eq!(outcome.stop_reason, "end_turn");
 
         let detail = manager.get_session(&sid).await.unwrap();
-        // 1) Tool call payload was slimmed to `autonomics_media_ref` and bytes stored in SQLite.
+        // 1) Tool call payload was slimmed to `scifleet_media_ref` and bytes stored in SQLite.
         let tool_ev = detail
             .events
             .iter()
@@ -13496,11 +13495,8 @@ done
             .expect("tool_call event persisted");
         let media_id = tool_ev.payload["content"][0]["media_id"]
             .as_str()
-            .expect("autonomics_media_ref media_id present");
-        assert_eq!(
-            tool_ev.payload["content"][0]["type"],
-            "autonomics_media_ref"
-        );
+            .expect("scifleet_media_ref media_id present");
+        assert_eq!(tool_ev.payload["content"][0]["type"], "scifleet_media_ref");
         let (mime, bytes) = manager
             .session_media(&sid, media_id)
             .await
@@ -14009,11 +14005,11 @@ done
             IFS= read -r new_line
             printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"ext-env"}}}}'
             printf 'SESSION=%s\nHARNESS=%s\nWORKSPACE=%s\nBASE=%s\nTOKEN=%s\n' \
-                "$AUTONOMICS_SESSION_ID" \
-                "$AUTONOMICS_HARNESS_ID" \
-                "${{AUTONOMICS_WORKSPACE_ID:-<unset>}}" \
-                "$AUTONOMICS_API_BASE_URL" \
-                "${{AUTONOMICS_HTTP_API_TOKEN:-<unset>}}" > "{dump}"
+                "$SCIFLEET_SESSION_ID" \
+                "$SCIFLEET_HARNESS_ID" \
+                "${{SCIFLEET_WORKSPACE_ID:-<unset>}}" \
+                "$SCIFLEET_API_BASE_URL" \
+                "${{SCIFLEET_HTTP_API_TOKEN:-<unset>}}" > "{dump}"
             while IFS= read -r req; do
                 case "$req" in
                     *'"method":"session/prompt"'*)
@@ -14083,7 +14079,7 @@ done
         assert!(!captured.contains(secret_token));
         manager.stop_session(&ws_session.summary.id).await.unwrap();
 
-        // Session without a workspace unsets AUTONOMICS_WORKSPACE_ID.
+        // Session without a workspace unsets SCIFLEET_WORKSPACE_ID.
         let plain_session = manager
             .create_session(CreateSessionRequest {
                 harness_id: harness.id.clone(),
@@ -14378,7 +14374,7 @@ done
         let system_prompt = new_req["params"]["_meta"]["antigravity"]["systemPrompt"]["append"]
             .as_str()
             .expect("antigravity session/new should carry systemPrompt.append");
-        assert!(system_prompt.contains("## Autonomics Wiki knowledge base"));
+        assert!(system_prompt.contains("## SciFleet Wiki knowledge base"));
         assert!(system_prompt.contains("Bound Wiki entry: `ws-wiki-entry-42`"));
         assert!(system_prompt.contains("Research MCP `wiki_*` tools"));
         assert!(system_prompt.contains("Access level: `curate`"));
@@ -14388,7 +14384,7 @@ done
             serde_json::from_str(&std::fs::read_to_string(&prompt_capture).unwrap()).unwrap();
         let prompt_text = prompt_req["params"]["prompt"][0]["text"].as_str().unwrap();
         assert!(
-            !prompt_text.contains("## Autonomics Wiki knowledge base"),
+            !prompt_text.contains("## SciFleet Wiki knowledge base"),
             "native system prompt channel must not duplicate Wiki instructions in user prompt: {prompt_text}"
         );
     }
@@ -14490,12 +14486,12 @@ done
             })
             .collect();
         assert_eq!(prompts.len(), 2);
-        assert!(prompts[0].contains("## Autonomics Wiki knowledge base"));
+        assert!(prompts[0].contains("## SciFleet Wiki knowledge base"));
         assert!(prompts[0].contains("Bound Wiki entry: `direct-entry-7`"));
         assert!(prompts[0].contains("Research MCP is not attached"));
         assert!(prompts[0].contains("Access level: `read_only`"));
         assert!(
-            !prompts[1].contains("## Autonomics Wiki knowledge base"),
+            !prompts[1].contains("## SciFleet Wiki knowledge base"),
             "prompt_prefix fallback should only fire on the first turn"
         );
     }

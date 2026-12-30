@@ -26,7 +26,7 @@ export const MONACO_DEFAULT_OPTIONS = {
   maxTokenizationLineLength: 20000,
 } satisfies MonacoPreferences;
 
-const STORAGE_KEY = "autonomics.monaco.options";
+const STORAGE_KEY = "scifleet.monaco.options";
 const managed = new Set(["model", "value", "readOnly", "domReadOnly", "ariaLabel",
   "ariaContainerElement", "overflowWidgetsDomNode", "inDiffEditor"]);
 const modelOptions = ["tabSize", "indentSize", "insertSpaces", "detectIndentation", "trimAutoWhitespace", "largeFileOptimizations",

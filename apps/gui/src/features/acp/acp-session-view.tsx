@@ -494,7 +494,7 @@ export function AcpSessionBody({
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
   // commands into the composer's Orca-style slash command catalog.
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
-    // `/rename` is always handled locally by Autonomics so it updates the
+    // `/rename` is always handled locally by SciFleet so it updates the
     // stored session title directly without forwarding a turn to the harness
     // (even when a harness such as Codex advertises its own `rename` command).
     const items: SlashCommandItem[] = detail.available_commands
@@ -719,7 +719,7 @@ export function AcpSessionBody({
 
   const workspaceId = detail.workspace_id;
   const [fileLinkMenu, setFileLinkMenu] = useState<{ href: string; path: string; anchor: HTMLAnchorElement } | null>(null);
-  const nativeFileActions = typeof window !== "undefined" && Boolean(window.autonomicsDesktop?.openAcpWorkspaceFile);
+  const nativeFileActions = typeof window !== "undefined" && Boolean(window.scifleetDesktop?.openAcpWorkspaceFile);
   const { describeFileLink, openMessageFileLink, openNativeFile } =
     useAcpFileLinks(workspaceId, detail.cwd, sourceEditorId);
 

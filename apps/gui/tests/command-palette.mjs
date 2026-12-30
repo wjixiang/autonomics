@@ -114,10 +114,10 @@ const ACP_SESSIONS = [
 const ACP_WORKSPACES = [
   {
     id: "ws-1",
-    name: "Autonomics GUI",
-    slug: "autonomics-gui",
+    name: "SciFleet GUI",
+    slug: "scifleet-gui",
     kind: "managed",
-    root_path: "/work/autonomics-gui",
+    root_path: "/work/scifleet-gui",
     mounts: [],
     permission_mode: "ask",
     mcp_access: "read_only",
@@ -437,7 +437,7 @@ try {
 
   // Capture screenshot of unified palette (default dark mode)
   await page.waitForTimeout(200);
-  await page.screenshot({ path: "/tmp/autonomics-unified-palette-dark.png" });
+  await page.screenshot({ path: "/tmp/scifleet-unified-palette-dark.png" });
 
   // 3. Typing '>' switches to Commands scope chip; Backspace restores All.
   const input = dialog.locator('[data-slot="command-input"]');
@@ -621,7 +621,7 @@ try {
   await crisprTagBtn.click();
   await page.waitForTimeout(200);
   // Capture screenshot with Filter popover open and active tag chip
-  await page.screenshot({ path: "/tmp/autonomics-unified-palette-filtered.png" });
+  await page.screenshot({ path: "/tmp/scifleet-unified-palette-filtered.png" });
   await page.keyboard.press("Escape"); // closes popover, returns focus to palette input
   await dialog.locator('[data-slot="palette-filter-chips"]').getByText("crispr").waitFor();
   await dialog.getByText("CRISPR Off-Target Kinetics").first().waitFor();
@@ -708,7 +708,7 @@ try {
   await dialog.waitFor();
   await dialog.getByText("CRISPR Off-Target Kinetics").first().waitFor();
   await page.waitForTimeout(200);
-  await page.screenshot({ path: "/tmp/autonomics-unified-palette-light.png" });
+  await page.screenshot({ path: "/tmp/scifleet-unified-palette-light.png" });
 
   // 9. Ctrl+1 quick-jumps to the first open tab.
   await page.keyboard.press("Control+1");
@@ -810,7 +810,7 @@ try {
   await input.fill(":");
   await dialog.getByRole("button", { name: /ACP.*显示全部/ }).waitFor();
   await dialog.getByRole("option", { name: /Refactor transcript pipeline/ }).waitFor();
-  await dialog.getByRole("option", { name: /Autonomics GUI.*工作区/ }).waitFor();
+  await dialog.getByRole("option", { name: /SciFleet GUI.*工作区/ }).waitFor();
   await dialog.getByRole("option", { name: /Claude Code.*Harness/ }).waitFor();
   await input.fill("Refactor");
   const sessionRow = dialog.getByRole("option", { name: /Refactor transcript pipeline/ });
@@ -825,13 +825,13 @@ try {
   await dialog.waitFor();
   await input.fill(":");
   await input.fill("palette-ws");
-  const workspaceRow = dialog.getByRole("option", { name: /Autonomics GUI/ });
+  const workspaceRow = dialog.getByRole("option", { name: /SciFleet GUI/ });
   await workspaceRow.waitFor();
   await workspaceRow.click();
   await dialog.waitFor({ state: "detached" });
   await page.getByRole("tab", { name: /外部 ACP/ }).waitFor();
   // The settings page names the workspace in its heading and its delete row.
-  await page.locator('[data-testid="acp-workspace-panel"]').getByText("Autonomics GUI").first().waitFor();
+  await page.locator('[data-testid="acp-workspace-panel"]').getByText("SciFleet GUI").first().waitFor();
 
   // Selecting a harness opens its configuration tab.
   await page.keyboard.press("Control+k");

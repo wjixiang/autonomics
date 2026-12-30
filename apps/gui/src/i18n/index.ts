@@ -1,7 +1,7 @@
 // i18n bootstrap for the GUI. Catalogs live in src/i18n/locales/<lang>/<ns>.json
 // and are statically imported so the gateway-embedded build stays self-contained
 // (no runtime fetches). Language resolution order:
-//   1. localStorage("autonomics.lang")
+//   1. localStorage("scifleet.lang")
 //   2. navigator.language (zh* → zh, otherwise en)
 //   3. fallback "zh"
 import i18next from "i18next";

@@ -114,7 +114,7 @@ const mock = http.createServer((req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       lockExports.push(JSON.parse(body));
-      json({ format: 'autonomics.skills/v1', skills: [{ name: 'scanpy', digest: '1234567890abcdef' }] });
+      json({ format: 'scifleet.skills/v1', skills: [{ name: 'scanpy', digest: '1234567890abcdef' }] });
     });
     return;
   }
@@ -228,7 +228,7 @@ const server = spawn(
   ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1427', '--strictPort', '--bypass-lock'],
   {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
+    env: { ...process.env, SCIFLEET_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
   },
 );
 
@@ -414,7 +414,7 @@ try {
   await laterSkills.locator('[data-skill-status="unconfirmed"]').getByText('scanpy').waitFor();
   setSessionStatus('idle');
 
-  await page.evaluate(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.evaluate(() => localStorage.setItem('scifleet.lang', 'en'));
   await page.reload();
   await page.evaluate(async () => {
     const { openAcpSessionTab } = await import('/src/features/acp/acp-store.ts');
@@ -446,7 +446,7 @@ try {
   for (const name of ['Export this turn', 'Export conversation skill lock']) {
     const download = page.waitForEvent('download');
     await activity.getByRole('button', { name }).click();
-    assert.equal((await download).suggestedFilename(), 'autonomics-skills.lock.json');
+    assert.equal((await download).suggestedFilename(), 'scifleet-skills.lock.json');
   }
   assert.deepEqual(lockExports, [
     { session_id: session.id, turn_id: 'quality' },

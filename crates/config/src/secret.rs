@@ -2,7 +2,7 @@
 //! (`AES-256-GCM`, the same construction as the host MCP credential vault).
 //!
 //! The key is a random 32-byte file (`<state_dir>/config.key`, or
-//! `AUTONOMICS_CONFIG_KEY_FILE`), owner-only. A sealed value is
+//! `SCIFLEET_CONFIG_KEY_FILE`), owner-only. A sealed value is
 //! `enc:v1:<base64url(nonce || ciphertext+tag)>` and is bound to its scope —
 //! `namespace:entity:field` — as associated data, so a ciphertext copied
 //! under another row does not open.
@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 use crate::{ConfigError, Result};
 
 const PREFIX: &str = "enc:v1:";
+// Persisted v1 format. Changing this identifier would invalidate existing credentials.
 const AAD_PREFIX: &[u8] = b"AUTONOMICS_CONFIG_SECRET_V1\0";
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;

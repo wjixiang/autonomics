@@ -18,7 +18,7 @@ const HTTP_METHODS: &[&str] = &[
 pub fn render_bib_openapi_json() -> String {
     let mut doc = serde_json::to_value(crate::bib_openapi::BibliographyApiDoc::openapi())
         .expect("serialize BibliographyApiDoc");
-    annotate_metadata(&mut doc, "Autonomics Bibliography HTTP API");
+    annotate_metadata(&mut doc, "SciFleet Bibliography HTTP API");
     serde_json::to_string_pretty(&doc).expect("format bibliography OpenAPI JSON") + "\n"
 }
 
@@ -30,7 +30,7 @@ pub fn render_bib_endpoints_md() -> String {
         &doc,
         "Bibliography API Endpoint Index",
         "/api/v1/bib",
-        "autonomics-bibliography",
+        "scifleet-bibliography",
     )
 }
 
@@ -38,7 +38,7 @@ pub fn render_bib_endpoints_md() -> String {
 pub fn render_wiki_openapi_json() -> String {
     let mut doc = serde_json::to_value(crate::wiki_openapi::WikiApiDoc::openapi())
         .expect("serialize WikiApiDoc");
-    annotate_metadata(&mut doc, "Autonomics Wiki HTTP API");
+    annotate_metadata(&mut doc, "SciFleet Wiki HTTP API");
     serde_json::to_string_pretty(&doc).expect("format wiki OpenAPI JSON") + "\n"
 }
 
@@ -50,7 +50,7 @@ pub fn render_wiki_endpoints_md() -> String {
         &doc,
         "Wiki API Endpoint Index",
         "/api/v1/wiki",
-        "autonomics-wiki",
+        "scifleet-wiki",
     )
 }
 
@@ -187,19 +187,19 @@ mod tests {
         let root = managed_skills_dir();
         let files = [
             (
-                root.join("autonomics-bibliography/references/openapi.json"),
+                root.join("scifleet-bibliography/references/openapi.json"),
                 render_bib_openapi_json(),
             ),
             (
-                root.join("autonomics-bibliography/references/endpoints.md"),
+                root.join("scifleet-bibliography/references/endpoints.md"),
                 render_bib_endpoints_md(),
             ),
             (
-                root.join("autonomics-wiki/references/openapi.json"),
+                root.join("scifleet-wiki/references/openapi.json"),
                 render_wiki_openapi_json(),
             ),
             (
-                root.join("autonomics-wiki/references/endpoints.md"),
+                root.join("scifleet-wiki/references/endpoints.md"),
                 render_wiki_endpoints_md(),
             ),
         ];

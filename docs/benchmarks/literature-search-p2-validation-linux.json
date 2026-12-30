@@ -2,7 +2,7 @@
   "recorded_at": "2026-10-27T13:59:34.041071+00:00",
   "platform": "Linux-6.18.55-1-lts-x86_64-with-glibc2.44",
   "rust": {
-    "command": "cargo test -p bib-base -p api-server -p bib-types -p autonomics-gui --locked",
+    "command": "cargo test -p bib-base -p api-server -p bib-types -p scifleet-gui --locked",
     "passed": 249,
     "failed": 0,
     "ignored": 3,
@@ -14,7 +14,7 @@
       "result": "passed"
     },
     {
-      "command": "cargo clippy -p autonomics-gui --all-targets --locked -- -D warnings",
+      "command": "cargo clippy -p scifleet-gui --all-targets --locked -- -D warnings",
       "result": "passed"
     },
     {

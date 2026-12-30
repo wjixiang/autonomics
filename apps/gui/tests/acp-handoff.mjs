@@ -38,7 +38,7 @@ try {
     errors.push(e.message);
     console.error('PAGE ERROR', e.stack);
   });
-  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'en'));
+  await page.addInitScript(() => localStorage.setItem('scifleet.lang', 'en'));
 
   const now = Date.now();
   const harness = (id, name, preset) => ({
@@ -130,7 +130,7 @@ try {
   });
   await page.route('**/api/v1/events', () => new Promise(() => {}));
 
-  await page.addInitScript(() => localStorage.setItem('autonomics.projects.v1', JSON.stringify({
+  await page.addInitScript(() => localStorage.setItem('scifleet.projects.v1', JSON.stringify({
     active: 'study', projects: [{ id: 'study', name: 'Study', workspaceId: 'ws-1' }],
   })));
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
@@ -186,7 +186,7 @@ try {
   // The new chat opens on Beta with the transcript through that response; the source stays.
   const handedPane = page.locator('[data-acp-session="handed-1"]');
   await handedPane.waitFor();
-  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('autonomics.projects.v1')).projects[0]), false);
+  assert.equal(await page.evaluate(() => 'sessionIds' in JSON.parse(localStorage.getItem('scifleet.projects.v1')).projects[0]), false);
   await handedPane.getByText('Here is the plan', { exact: true }).waitFor();
   assert.equal(await handedPane.getByText('What about validation?', { exact: true }).count(), 0, 'later turn is not carried');
   await handedPane.locator('[data-forked-from="s1"]').waitFor();

@@ -224,7 +224,7 @@ try {
   await panel.getByLabel("Citation style").selectOption({ label: "GB/T 7714 numeric" });
   await para(1).filter({ hasText: /\[1\]|\[2\]/ }).waitFor();
   const gb = unzipSync(await save());
-  assert.equal(strFromU8(gb[word]).match(/Autonomics:bibliography/g)?.length, 1);
+  assert.equal(strFromU8(gb[word]).match(/SciFleet:bibliography/g)?.length, 1);
   assert.deepEqual(errors, []);
   console.log("Word citations passed");
 } catch (error) {

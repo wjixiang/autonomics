@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="apps/gui/public/icons/autonomics.svg" width="70" height="70" alt="" valign="middle"> Autonomics ARE
+  <img src="apps/gui/public/icons/scifleet.svg" width="70" height="70" alt="" valign="middle"> SciFleet
 </h1>
 
 <p align="center">
@@ -27,7 +27,7 @@
 </p>
 
 <h3 align="center">
-  <a href="https://github.com/wjixiang/autonomics/releases">Download Autonomics ARE</a> &nbsp;·&nbsp;
+  <a href="https://github.com/wjixiang/autonomics/releases">Download SciFleet</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
   <a href="#literature-management">Literature</a> &nbsp;·&nbsp;
   <a href="#knowledge-management">Knowledge</a> &nbsp;·&nbsp;
@@ -289,7 +289,7 @@ Click the canvas and finish editing any text first. On macOS, use `⌘` in place
 
 ## Supported harnesses
 
-Autonomics ARE includes [37 launch presets](crates/acp/src/presets.rs) for the Agent Client Protocol (ACP). Select a harness for setup details.
+SciFleet includes [37 launch presets](crates/acp/src/presets.rs) for the Agent Client Protocol (ACP). Select a harness for setup details.
 
 <p>
   <a href="https://github.com/agentclientprotocol/claude-agent-acp"><kbd><img src="docs/harnesses/claude-code.svg" alt="" width="16" align="absmiddle">&nbsp;Claude&nbsp;Code</kbd></a> &nbsp;
@@ -335,6 +335,8 @@ In **Settings → ACP Harnesses**, add more agents from the [ACP Registry](https
 
 ## Quick start
 
+> **Upgrading from Autonomics** — Stop the old gateway with `autonomics serve stop` before installing SciFleet. New installations use `~/.scifleet`. If only `~/.autonomics` exists, SciFleet keeps using it, including symlinks to external storage. If both exist, SciFleet uses the new directory and leaves the old one untouched. Set `SCIFLEET_STATE_DIR` and `SCIFLEET_DATA_DIR` to override state and file storage separately. Update scripts to use `scifleet` and the `SCIFLEET_` environment prefix, then sign in again.
+
 Choose the server install for a browser workbench, or the desktop install for an application that starts its bundled gateway when opened. Releases support Linux x86_64 on Ubuntu 24.04 or compatible distributions, Apple Silicon Macs, and Windows x64. [Release downloads](https://github.com/wjixiang/autonomics/releases)
 
 Optional [local semantic search](docs/harrier.md) uses Harrier 0.6B. It prefers GPU acceleration and falls back to CPU. Install the model once, then enable each library separately.
@@ -346,10 +348,10 @@ On Linux or macOS, run:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --server
 export PATH="$HOME/.local/bin:$PATH"
-autonomics serve
+scifleet serve
 ```
 
-Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/.autonomics/gateway.token`. Use `autonomics serve status` to see the running gateway and `autonomics serve stop` to stop it.
+Open [the workbench](http://127.0.0.1:8765/) and sign in with the token from `~/.scifleet/gateway.token`. Use `scifleet serve status` to see the running gateway and `scifleet serve stop` to stop it.
 
 ### Desktop install
 
@@ -359,7 +361,7 @@ On Linux or macOS, run:
 curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --desktop
 ```
 
-Open **Autonomics ARE** from the Linux applications menu or from `~/Applications` on macOS. On a graphical Linux session you can also run `"${XDG_DATA_HOME:-$HOME/.local/share}/autonomics/desktop/launch"`. The app starts a local gateway on first launch and reuses it on later launches. You can close the window while agent tasks continue in the gateway.
+Open **SciFleet** from the Linux applications menu or from `~/Applications` on macOS. On a graphical Linux session you can also run `"${XDG_DATA_HOME:-$HOME/.local/share}/scifleet/desktop/launch"`. The app starts a local gateway on first launch and reuses it on later launches. You can close the window while agent tasks continue in the gateway.
 
 ### Windows x64
 
@@ -368,19 +370,19 @@ If the Microsoft Visual C++ v14 runtime is missing, install the x64 redistributa
 Download the installer in PowerShell, then choose a mode:
 
 ```powershell
-$installer = Join-Path $env:TEMP 'autonomics-install.ps1'
+$installer = Join-Path $env:TEMP 'scifleet-install.ps1'
 curl.exe -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.ps1 -o $installer
 if ($LASTEXITCODE -ne 0) { throw 'Installer download failed.' }
 
-# Desktop. Open Autonomics ARE from the Start menu after installation.
+# Desktop. Open SciFleet from the Start menu after installation.
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Desktop
 
 # Server. Start the gateway and open the workbench in your browser.
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Server
-& "$env:LOCALAPPDATA\Autonomics\bin\autonomics.exe" serve
+& "$env:LOCALAPPDATA\SciFleet\bin\scifleet.exe" serve
 ```
 
-On Windows, use the workbench for configuration and library access while the gateway is running. Stop the gateway first for CLI commands that open its databases, such as `autonomics config` and `autonomics bib`.
+On Windows, use the workbench for configuration and library access while the gateway is running. Stop the gateway first for CLI commands that open its databases, such as `scifleet config` and `scifleet bib`.
 
 <details>
 <summary>Build from source</summary>
@@ -388,13 +390,13 @@ On Windows, use the workbench for configuration and library access while the gat
 Install Git, rustup, a C/C++ toolchain and Node.js 24 with npm. The repository pins [Rust 1.96.0](rust-toolchain.toml).
 
 ```bash
-git clone https://github.com/wjixiang/autonomics.git
-cd autonomics
+git clone https://github.com/wjixiang/autonomics.git scifleet
+cd scifleet
 npm ci --prefix apps/gui
 npm --prefix apps/gui run build:gateway
-cargo build --locked -p autonomics
+cargo build --locked -p scifleet
 export PATH="$PWD/target/debug:$PATH"
-autonomics serve
+scifleet serve
 ```
 
 Run `npm --prefix apps/gui run desktop` to open the same workspace in the [Electron app](apps/gui/README.md).
@@ -404,9 +406,9 @@ Run `npm --prefix apps/gui run desktop` to open the same workspace in the [Elect
 <details>
 <summary>Update an installation</summary>
 
-Repeat the same installer command with `--update` on Linux and macOS, or `-Update` on Windows. Keep the same mode and any custom `AUTONOMICS_INSTALL_DIR`. The installers verify each release archive against `SHA256SUMS`. Set `AUTONOMICS_VERSION` to install a specific release tag.
+Repeat the same installer command with `--update` on Linux and macOS, or `-Update` on Windows. Keep the same mode and any custom `SCIFLEET_INSTALL_DIR`. The installers verify each release archive against `SHA256SUMS`. Set `SCIFLEET_VERSION` to install a specific release tag.
 
-For a server update on Linux or macOS, run `autonomics serve restart` after active work finishes. The Windows server installer restarts a running gateway. A desktop update registers the new app for the next launch and leaves any active gateway running. Once that gateway stops, the desktop app starts the replacement from the new bundle.
+For a server update on Linux or macOS, run `scifleet serve restart` after active work finishes. The Windows server installer restarts a running gateway. A desktop update registers the new app for the next launch and leaves any active gateway running. Once that gateway stops, the desktop app starts the replacement from the new bundle.
 
 </details>
 
@@ -424,14 +426,14 @@ Check which files, data and passages a session can access before using a remote 
 
 On each regular ACP turn, ARE suggests up to three skills for the current task. Name a skill to prioritize it or say “don't use skills” to skip recommendations for that turn. Native skill commands go directly to the adapter. A **Read** status means the adapter reported a successful file read or native skill invocation during this turn. An unconfirmed status means the adapter supplied insufficient evidence.
 
-Matching runs locally by default and combines skill names, BM25 and Chinese–English terminology. For broader cross-language matching, set `AUTONOMICS_SKILL_EMBEDDING_MODEL=qwen3-embedding:0.6b` before starting the gateway. Enable this only with a trusted Ollama service and an installed local model. ARE then sends skill names, descriptions and the task text to `http://127.0.0.1:11434`. Default matching remains available while the index warms up, when the service is unavailable or when the catalog exceeds 256 skills.
+Matching runs locally by default and combines skill names, BM25 and Chinese–English terminology. For broader cross-language matching, set `SCIFLEET_SKILL_EMBEDDING_MODEL=qwen3-embedding:0.6b` before starting the gateway. Enable this only with a trusted Ollama service and an installed local model. ARE then sends skill names, descriptions and the task text to `http://127.0.0.1:11434`. Default matching remains available while the index warms up, when the service is unavailable or when the catalog exceeds 256 skills.
 
 ### Run one analysis from the CLI
 
 Run this in the folder containing `gehan.csv`. Replace `Codex` with the name or ID of an enabled adapter. The command streams one JSON event per line, writes run metadata to `run.json` and saves the final reply in `check.md`.
 
 ```bash
-autonomics run --harness "Codex" --name "Review censoring" --json \
+scifleet run --harness "Codex" --name "Review censoring" --json \
   --manifest run.json -o check.md \
   "Tabulate events (cens=1) and right-censored observations (cens=0) by treatment arm (treat)." \
   < gehan.csv
@@ -441,28 +443,28 @@ autonomics run --harness "Codex" --name "Review censoring" --json \
 
 The browser, desktop app and CLI share one gateway. It keeps active sessions running when you close a window and streams updates to reconnecting clients. Explore the HTTP API in the [local Swagger UI](http://127.0.0.1:8765/swagger-ui/) or read the [API guide in Chinese](docs/api-server_zh.md).
 
-**Local access.** The gateway listens on `127.0.0.1` by default. Routes such as `/api/v1/state` require a bearer token or an authenticated browser session. The bibliography and wiki APIs accept local requests without credentials by default. Set `AUTONOMICS_HTTP_API_TOKEN` before starting the gateway to require authentication on those routes too. Use that token to sign in.
+**Local access.** The gateway listens on `127.0.0.1` by default. Routes such as `/api/v1/state` require a bearer token or an authenticated browser session. The bibliography and wiki APIs accept local requests without credentials by default. Set `SCIFLEET_HTTP_API_TOKEN` before starting the gateway to require authentication on those routes too. Use that token to sign in.
 
 <details>
 <summary>Storage, configuration and a library query</summary>
 
 | Setting | Default | Environment variable |
 | --- | --- | --- |
-| State directory | `~/.autonomics` | `AUTONOMICS_STATE_DIR` |
-| Bibliography | `bib.db` in the state directory | `AUTONOMICS_BIB_DB` |
-| Downloaded data | `~/.autonomics/data` | `AUTONOMICS_DATA_DIR` |
-| Gateway | `127.0.0.1:8765` | `AUTONOMICS_HTTP_API_ADDR` |
-| Browser sign-in and API token | `gateway.token` in the state directory | `AUTONOMICS_HTTP_API_TOKEN` |
+| State directory | `~/.scifleet` | `SCIFLEET_STATE_DIR` |
+| Bibliography | `bib.db` in the state directory | `SCIFLEET_BIB_DB` |
+| Downloaded data | `~/.scifleet/data` | `SCIFLEET_DATA_DIR` |
+| Gateway | `127.0.0.1:8765` | `SCIFLEET_HTTP_API_ADDR` |
+| Browser sign-in and API token | `gateway.token` in the state directory | `SCIFLEET_HTTP_API_TOKEN` |
 
-The state directory also holds `wiki.db`, `acp.db` and `config.db`. Run `autonomics config show --with-sources` to inspect effective settings. Supply credentials for external research services through the gateway's [environment variables](.env.example).
+The state directory also holds `wiki.db`, `acp.db` and `config.db`. Run `scifleet config show --with-sources` to inspect effective settings. Supply credentials for external research services through the gateway's [environment variables](.env.example).
 
-If port 8765 is busy, run `autonomics config set runtime.gateway.bind_addr 127.0.0.1:8877` before starting the gateway. Use the new port in the browser and API requests.
+If port 8765 is busy, run `scifleet config set runtime.gateway.bind_addr 127.0.0.1:8877` before starting the gateway. Use the new port in the browser and API requests.
 
 With the default settings, check gateway health and search your library for leukemia papers.
 
 ```bash
 curl -fsS http://127.0.0.1:8765/api/health
-curl -fsS -H "Authorization: Bearer $(cat "$HOME/.autonomics/gateway.token")" \
+curl -fsS -H "Authorization: Bearer $(cat "$HOME/.scifleet/gateway.token")" \
   'http://127.0.0.1:8765/api/v1/bib/articles?query=leukemia&limit=5'
 ```
 
@@ -482,7 +484,7 @@ Replace `bib-base` with the crate you changed. Run bibliography browser tests fr
 
 | Area | Source and guides |
 | --- | --- |
-| Interfaces | [CLI](apps/autonomics/) · [React and Electron](apps/gui/) · [Headless runs](crates/headless/) · [Interactive figures](apps/agent-demo/) |
+| Interfaces | [CLI](apps/scifleet/) · [React and Electron](apps/gui/) · [Headless runs](crates/headless/) · [Interactive figures](apps/agent-demo/) |
 | Sessions and tools | [ACP](crates/acp/) · [Gateway](crates/gateway/) · [HTTP API](crates/api-server/) · [Tool authoring](docs/tool-authoring.md) |
 | Research tools | [Runtime](crates/runtime/) · [Tool definitions](crates/research-tools/) · [Bibliography](crates/bib-base/) · [PDF extraction](tools/zotero-extractor/) · [Wiki](crates/wiki/) · [Data Lake](crates/data-lake/) |
 | Design notes | [Gateway architecture](docs/design/gateway-architecture.md) · [Headless runs](docs/headless-run-design.md) · [Literature search roadmap in Chinese](docs/literature-search-roadmap_zh.md) |

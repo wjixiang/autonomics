@@ -15,7 +15,7 @@ import { createServer } from "vite";
 
 const port = 1477;
 const origin = `http://127.0.0.1:${port}`;
-const cacheDir = mkdtempSync(join(tmpdir(), "autonomics-sidebars-"));
+const cacheDir = mkdtempSync(join(tmpdir(), "scifleet-sidebars-"));
 let server;
 let browser;
 

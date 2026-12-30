@@ -393,12 +393,12 @@ async fn tracked_search_is_incremental_and_does_not_archive() {
     shared.gateway = Arc::new(LiteratureGateway::new().with_source(Arc::new(Fixture)));
     let feed = shared
         .rss
-        .create_feed(spec("autonomics-search://fixture?q=test%20term"))
+        .create_feed(spec("scifleet-search://fixture?q=test%20term"))
         .await
         .unwrap();
     let broken = shared
         .rss
-        .create_feed(spec("autonomics-search://offline?q=test"))
+        .create_feed(spec("scifleet-search://offline?q=test"))
         .await
         .unwrap();
     assert_eq!(

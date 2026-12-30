@@ -4,7 +4,7 @@ use super::*;
 use crate::skills::install::studio::{Trial, TrialRequest, TrialStarted, is_trial_dir};
 use std::io::Write;
 
-const OWNER: &str = ".autonomics-trial-owner";
+const OWNER: &str = ".scifleet-trial-owner";
 const MAX_TASK_BYTES: usize = 8192;
 const MAX_RESULT_BYTES: usize = 64 * 1024;
 

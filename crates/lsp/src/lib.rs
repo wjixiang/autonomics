@@ -693,7 +693,7 @@ impl LspService {
 
     fn program(&self, server: &ServerConfig) -> Option<Launch> {
         let key = format!(
-            "AUTONOMICS_LSP_{}_PATH",
+            "SCIFLEET_LSP_{}_PATH",
             server.id.replace('-', "_").to_ascii_uppercase()
         );
         if let Some(path) = std::env::var_os(key).map(PathBuf::from)

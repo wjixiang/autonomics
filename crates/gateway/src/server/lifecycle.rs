@@ -27,7 +27,7 @@ pub(crate) async fn gateway_status(State(state): State<GatewayState>) -> Json<Ga
 
 pub(crate) async fn api_index() -> Json<serde_json::Value> {
     Json(json!({
-        "name": "autonomics-gateway",
+        "name": "scifleet-gateway",
         "version": 1,
         "modules": ["gateway", "acp", "storage", "bib", "wiki"],
         "swagger_url": "/swagger-ui",

@@ -51,7 +51,7 @@ function Pair() {
         }
       }}
     >
-      <strong>Autonomics · {location.origin}</strong>
+      <strong>SciFleet · {location.origin}</strong>
       <label>
         网关令牌 / Gateway token{" "}
         <input type="password" autoComplete="off" name="token" required />

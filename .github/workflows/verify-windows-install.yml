@@ -26,22 +26,22 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_RELEASE: ${{ inputs.tag }}
-          AUTONOMICS_REPO: ${{ github.repository }}
-          AUTONOMICS_STATE_DIR: ${{ runner.temp }}/autonomics-state
-          AUTONOMICS_DATA_DIR: ${{ runner.temp }}/autonomics-data
-          AUTONOMICS_INSTALL_DIR: ${{ runner.temp }}/Autonomics install
-          AUTONOMICS_HTTP_API_ADDR: 127.0.0.1:18765
+          SCIFLEET_REPO: ${{ github.repository }}
+          SCIFLEET_STATE_DIR: ${{ runner.temp }}/scifleet-state
+          SCIFLEET_DATA_DIR: ${{ runner.temp }}/scifleet-data
+          SCIFLEET_INSTALL_DIR: ${{ runner.temp }}/SciFleet install
+          SCIFLEET_HTTP_API_ADDR: 127.0.0.1:18765
         run: |
           Write-Host "Installing public release $env:EXPECTED_RELEASE"
-          $env:AUTONOMICS_VERSION = $env:EXPECTED_RELEASE
+          $env:SCIFLEET_VERSION = $env:EXPECTED_RELEASE
           scripts/install.ps1 -Verbose
-          foreach ($item in 'autonomics-embed-worker.exe', 'embedding-licenses\harrier\MODEL-LICENSE.txt') {
-            if (!(Test-Path -LiteralPath (Join-Path $env:AUTONOMICS_INSTALL_DIR $item) -PathType Leaf)) {
+          foreach ($item in 'scifleet-embed-worker.exe', 'embedding-licenses\harrier\MODEL-LICENSE.txt') {
+            if (!(Test-Path -LiteralPath (Join-Path $env:SCIFLEET_INSTALL_DIR $item) -PathType Leaf)) {
               throw "Missing installed file $item"
             }
           }
-          Remove-Item Env:AUTONOMICS_VERSION
-          $binary = Join-Path $env:AUTONOMICS_INSTALL_DIR 'autonomics.exe'
+          Remove-Item Env:SCIFLEET_VERSION
+          $binary = Join-Path $env:SCIFLEET_INSTALL_DIR 'scifleet.exe'
           $hash = (Get-FileHash -LiteralPath $binary).Hash
           $stream = [IO.File]::Open($binary, [IO.FileMode]::Append)
           try { $stream.WriteByte(0) } finally { $stream.Dispose() }
@@ -57,8 +57,8 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch [regex]::Escape($env:EXPECTED_RELEASE)) {
               throw 'The updated gateway is not running the expected release.'
             }
-            $origin = "http://$env:AUTONOMICS_HTTP_API_ADDR"
-            $token = (Get-Content -Raw (Join-Path $env:AUTONOMICS_STATE_DIR 'gateway.token')).Trim()
+            $origin = "http://$env:SCIFLEET_HTTP_API_ADDR"
+            $token = (Get-Content -Raw (Join-Path $env:SCIFLEET_STATE_DIR 'gateway.token')).Trim()
             $config = Invoke-RestMethod "$origin/api/v1/config/runtime.http" -Headers @{ Authorization = "Bearer $token" }
             if ($config.values.connect_timeout_secs -ne 17) { throw 'The setting did not survive the update.' }
             if ((Invoke-RestMethod "$origin/api/health").status -ne 'ok') { throw 'Gateway health check failed.' }

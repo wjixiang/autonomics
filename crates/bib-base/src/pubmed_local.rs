@@ -1,7 +1,7 @@
 //! Local PubMed DuckDB mirror as a [`LiteratureSource`].
 //!
 //! Reads a pre-built DuckDB database (default `/mnt/data/pubmed_local/pubmed.duckdb`,
-//! overridable via `AUTONOMICS_PUBMED_LOCAL_DB`) holding the full PubMed
+//! overridable via `SCIFLEET_PUBMED_LOCAL_DB`) holding the full PubMed
 //! baseline + updatefiles:
 //!
 //! - `articles` — one row per citation (`pmid`, `doi`, `title`,
@@ -45,7 +45,7 @@ use crate::query::{LiteratureSource, SourceBatch};
 pub const DEFAULT_DB_PATH: &str = "/mnt/data/pubmed_local/pubmed.duckdb";
 
 /// Environment variable overriding the mirror location.
-pub const DB_PATH_ENV: &str = "AUTONOMICS_PUBMED_LOCAL_DB";
+pub const DB_PATH_ENV: &str = "SCIFLEET_PUBMED_LOCAL_DB";
 
 /// Hard cap on rows exported through the Parquet path.
 pub const MAX_EXPORT_ROWS: u64 = 1_000_000;

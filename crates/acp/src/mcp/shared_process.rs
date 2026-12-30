@@ -1,7 +1,7 @@
-//! A host-list command server that Autonomics runs once on the host for every
+//! A host-list command server that SciFleet runs once on the host for every
 //! session that uses it (Orca `mcp-servers/shared-process`).
 //!
-//! Autonomics is the child's only MCP client; each harness's MCP session over
+//! SciFleet is the child's only MCP client; each harness's MCP session over
 //! the relay gets its own server end that answers `initialize` from the
 //! child's own and passes every other request and notification through. A
 //! child runs while some session uses it, starts again when its command,
@@ -61,16 +61,16 @@ pub struct HostEnvironment {
     /// The daemon's own environment, which the child inherits.
     pub inherited: std::collections::BTreeMap<String, String>,
     pub home_dir: Option<PathBuf>,
-    /// Additional executable directories (e.g. Autonomics-managed package
+    /// Additional executable directories (e.g. SciFleet-managed package
     /// runners) searched when a bare command is not on the inherited `PATH`.
     pub extra_bin_dirs: Vec<PathBuf>,
 }
 
-/// Environment variables that name Autonomics's own plumbing and must not
+/// Environment variables that name SciFleet's own plumbing and must not
 /// reach a server it starts for a harness.
 const IDENTITY_ENV: &[&str] = &[
-    "AUTONOMICS_STRUCTURED_SESSION",
-    "AUTONOMICS_ACP_DIRECT_MCP_AGENT",
+    "SCIFLEET_STRUCTURED_SESSION",
+    "SCIFLEET_ACP_DIRECT_MCP_AGENT",
     crate::mcp::file_entry::INSTANCE_ENV,
 ];
 const IDENTITY_ENV_PREFIX: &str = crate::mcp::file_entry::MCP_STDIO_TARGET_ENV;
@@ -202,7 +202,7 @@ fn prepend_path_dir(env: &mut std::collections::BTreeMap<String, String>, dir: &
 }
 
 /// The environment a shared server runs with: the daemon's own, with the
-/// server's env over it, and none of Autonomics's identity in it (it serves
+/// server's env over it, and none of SciFleet's identity in it (it serves
 /// every session, so it carries none's).
 pub fn prepare_mcp_command_launch(
     server: &HostMcpRecord,
@@ -481,13 +481,13 @@ pub enum SharedMcpError {
     Stopped,
 }
 
-/// One command server Autonomics runs once on the host.
+/// One command server SciFleet runs once on the host.
 pub struct SharedMcpProcess {
     pub name: String,
     /// The command, args and env it was started with; a change starts a new one.
     pub fingerprint: String,
     child: Mutex<Option<Arc<ChildJsonRpc>>>,
-    /// The child's answer to Autonomics's `initialize`, which every session is
+    /// The child's answer to SciFleet's `initialize`, which every session is
     /// introduced with.
     initialize: Mutex<Option<Value>>,
     sessions: Mutex<HashMap<String, AgentSession>>,
@@ -584,7 +584,7 @@ impl SharedMcpProcess {
                     json!({
                         "protocolVersion": crate::mcp::oauth::PROTOCOL_VERSION,
                         "capabilities": {},
-                        "clientInfo": { "name": "autonomics", "version": env!("CARGO_PKG_VERSION") }
+                        "clientInfo": { "name": "scifleet", "version": env!("CARGO_PKG_VERSION") }
                     }),
                     START_TIMEOUT,
                 ),
@@ -636,7 +636,7 @@ impl SharedMcpProcess {
     }
 
     /// The child's stdout ended. That usually stops it just before; if not,
-    /// this was not Autonomics's request.
+    /// this was not SciFleet's request.
     fn child_ended(&self) {
         if !self.stopped.swap(true, Ordering::SeqCst) {
             tracing::warn!(target: "acp_mcp", "{}'s shared process exited", self.name);
@@ -645,7 +645,7 @@ impl SharedMcpProcess {
     }
 
     /// End every session's server end and the child; `now` kills it at once
-    /// (Autonomics is quitting).
+    /// (SciFleet is quitting).
     pub async fn stop(&self, now: bool) {
         if self.stopped.swap(true, Ordering::SeqCst) {
             return;
@@ -795,7 +795,7 @@ impl SharedMcpProcess {
     }
 
     /// Answer the requests of a session whose handshake is done, by passing
-    /// them to the child as Autonomics's own.
+    /// them to the child as SciFleet's own.
     async fn serve(
         &self,
         request: &RelayRequest,
@@ -976,7 +976,7 @@ impl SharedMcpProcesses {
         }
     }
 
-    /// Autonomics is quitting: every child is killed now.
+    /// SciFleet is quitting: every child is killed now.
     pub async fn close(&self) {
         let processes: Vec<Arc<SharedMcpProcess>> = self
             .running
@@ -1303,7 +1303,7 @@ for line in sys.stdin:
             dir.join("servers.log").display().to_string(),
         );
         inherited.insert("SERVER_COUNT".into(), count.to_string());
-        inherited.insert("AUTONOMICS_STRUCTURED_SESSION".into(), "1".into());
+        inherited.insert("SCIFLEET_STRUCTURED_SESSION".into(), "1".into());
         HostEnvironment {
             inherited,
             home_dir: Some(dir.to_path_buf()),
@@ -1585,8 +1585,8 @@ for line in sys.stdin:
         let launch = prepare_mcp_command_launch(&record, &environment).unwrap();
         assert_eq!(launch.program, script);
         assert_eq!(launch.cwd, dir.path());
-        // Autonomics's own identity never reaches a server.
-        assert!(!launch.env.contains_key("AUTONOMICS_STRUCTURED_SESSION"));
+        // SciFleet's own identity never reaches a server.
+        assert!(!launch.env.contains_key("SCIFLEET_STRUCTURED_SESSION"));
         assert_eq!(launch.env["SERVER_COUNT"], "1");
         // A `~/` command reads from the home folder.
         let mut at_home = record.clone();

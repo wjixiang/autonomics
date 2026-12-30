@@ -11,10 +11,10 @@ async fn browser(daemon: &TestGateway, phase: &str) -> bool {
         .arg("tests/task-center-live.mjs")
         .arg(phase)
         .env(
-            "AUTONOMICS_TASK_LIVE_GATEWAY",
+            "SCIFLEET_TASK_LIVE_GATEWAY",
             format!("http://{}", daemon.addr),
         )
-        .env("AUTONOMICS_TASK_LIVE_TOKEN", &daemon.token)
+        .env("SCIFLEET_TASK_LIVE_TOKEN", &daemon.token)
         .kill_on_drop(true);
     matches!(tokio::time::timeout(Duration::from_secs(450), command.status()).await, Ok(Ok(exit)) if exit.success())
 }

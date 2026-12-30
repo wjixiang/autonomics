@@ -20,15 +20,15 @@ use serde_json::Value;
 
 use super::mcp::{EffectiveMcpPolicy, MCP_MAX_BODY_HARD_LIMIT_BYTES, McpServer};
 
-/// Adapter exposing Autonomics's Research Information Layer [`McpServer`] as
-/// the relay's built-in `autonomics-research` target (supporting Antigravity
+/// Adapter exposing SciFleet's Research Information Layer [`McpServer`] as
+/// the relay's built-in `scifleet-research` target (supporting Antigravity
 /// schema normalization, per-session grant tokens, and per-session
 /// `mcp_access` enforcement).
 pub struct BuiltinResearchMcp {
     pub mcp: McpServer,
     pub(crate) tasks: std::sync::Weak<crate::control_plane::ControlPlane>,
     pub acp: Arc<AcpManager>,
-    pub lsp: Arc<autonomics_lsp::LspService>,
+    pub lsp: Arc<scifleet_lsp::LspService>,
 }
 
 #[async_trait::async_trait]
@@ -255,7 +255,7 @@ async fn handle_oauth_callback(
                 Html(oauth_html(
                     "Signed in",
                     &format!(
-                        "Autonomics ARE is now signed in to {}. You may close this browser tab.",
+                        "SciFleet is now signed in to {}. You may close this browser tab.",
                         escape_html(&view.name)
                     ),
                 )),

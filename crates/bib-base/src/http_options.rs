@@ -16,7 +16,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BibHttpOptions {
     /// Value for the `User-Agent` header. Default:
-    /// `"autonomics-bib-base"`.
+    /// `"scifleet-bib-base"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_agent: Option<String>,
 
@@ -58,7 +58,7 @@ impl BibHttpOptions {
     pub fn apply_to(self, builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
         let user_agent = self
             .user_agent
-            .unwrap_or_else(|| "autonomics-bib-base".to_string());
+            .unwrap_or_else(|| "scifleet-bib-base".to_string());
         let connect_timeout = self.connect_timeout.unwrap_or(Duration::from_secs(10));
         let request_timeout = self.request_timeout.unwrap_or(Duration::from_secs(60));
         let mut builder = builder

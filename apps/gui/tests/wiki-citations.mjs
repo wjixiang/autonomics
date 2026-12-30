@@ -108,7 +108,7 @@ try {
 
   const sessions = new Set();
   const hasSession = (request) =>
-    (request.headers().cookie || '').includes(`autonomics_session=${SESSION}`) && sessions.has(SESSION);
+    (request.headers().cookie || '').includes(`scifleet_session=${SESSION}`) && sessions.has(SESSION);
 
   await page.route('**/api/session', async (route) => {
     const request = route.request();
@@ -123,7 +123,7 @@ try {
         status: 200,
         json: { authenticated: true, expires_in_secs: 43200 },
         headers: {
-          'set-cookie': `autonomics_session=${SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200`,
+          'set-cookie': `scifleet_session=${SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200`,
         },
       });
       return;
@@ -298,7 +298,7 @@ try {
     await route.fulfill(path.includes('/articles/') ? { status: 404, json: { error: 'not found' } } : { json: {} });
   });
 
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "zh"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "zh"));
   await page.goto(origin, { timeout: 90_000 });
   await page.locator('input[type="password"]').fill(TOKEN);
   await page.locator('button[type="submit"]').click();

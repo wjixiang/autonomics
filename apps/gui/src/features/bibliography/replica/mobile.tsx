@@ -111,7 +111,7 @@ function App() {
           void run(async () => connect(await Replica.open(key)));
         }}
       >
-        <small>AUTONOMICS · READER</small>
+        <small>SCIFLEET · READER</small>
         <h1>多端阅读</h1>
         <p>
           使用个人副本或团队的成员密钥。首次配对需要联网。切换账号前请锁定本机。

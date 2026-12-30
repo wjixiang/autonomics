@@ -23,7 +23,7 @@ use serde_json::Value;
 pub(crate) const CLI_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Where a provider finds a harness's home directory and environment: the
-/// environment the user gave a matching harness in Autonomics wins over the
+/// environment the user gave a matching harness in SciFleet wins over the
 /// daemon's own environment.
 #[derive(Debug, Clone, Default)]
 pub struct UsageEnv {

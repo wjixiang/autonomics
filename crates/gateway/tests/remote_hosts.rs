@@ -15,7 +15,7 @@ async fn remote_host_registration_requires_auth_and_starts_disconnected() {
         "executor_id": id,
         "label": "Research server",
         "ssh_alias": "research-test",
-        "socket": "/home/research/.autonomics/remote/executor.sock",
+        "socket": "/home/research/.scifleet/remote/executor.sock",
     });
     let unauthorized = client.post(&url).json(&config).send().await.unwrap();
     assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
@@ -84,7 +84,7 @@ async fn remote_host_registration_requires_auth_and_starts_disconnected() {
 #[ignore = "requires an isolated OpenSSH server and recording ssh launcher"]
 async fn reconnects_after_real_ssh_disconnect() {
     use std::{path::PathBuf, time::Duration};
-    let pid_file = PathBuf::from(std::env::var_os("AUTONOMICS_TEST_SSH_PID").unwrap());
+    let pid_file = PathBuf::from(std::env::var_os("SCIFLEET_TEST_SSH_PID").unwrap());
     let controller = start_test_gateway().await;
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("executor.toml");
@@ -94,7 +94,7 @@ async fn reconnects_after_real_ssh_disconnect() {
         state, root.path()
     )).unwrap();
     let mut executor =
-        tokio::process::Command::new(std::env::var_os("AUTONOMICS_TEST_EXECUTOR").unwrap())
+        tokio::process::Command::new(std::env::var_os("SCIFLEET_TEST_EXECUTOR").unwrap())
             .arg("serve")
             .arg("--config")
             .arg(config)
@@ -119,7 +119,7 @@ async fn reconnects_after_real_ssh_disconnect() {
     request(reqwest::Method::POST, &base)
         .json(&json!({
             "executor_id": executor_id, "socket": socket, "label": "Loopback SSH",
-            "ssh_alias": "autonomics-reconnect-fixture",
+            "ssh_alias": "scifleet-reconnect-fixture",
         }))
         .send()
         .await
@@ -163,7 +163,7 @@ async fn reconnects_after_real_ssh_disconnect() {
             .parse::<i32>()
             .unwrap()
     };
-    let drop_request = PathBuf::from(std::env::var_os("AUTONOMICS_TEST_SSH_DROP").unwrap());
+    let drop_request = PathBuf::from(std::env::var_os("SCIFLEET_TEST_SSH_DROP").unwrap());
     let cut = || std::fs::write(&drop_request, []).unwrap();
     let browse = || {
         let builder = request(reqwest::Method::GET, &format!("{host}/workspaces"));
@@ -326,7 +326,7 @@ async fn verify_session_remote_tools(
         .as_array()
         .unwrap()
         .iter()
-        .find(|server| server["name"] == "autonomics-remote")
+        .find(|server| server["name"] == "scifleet-remote")
         .expect("remote MCP delivered to harness");
     let url = mcp["url"].as_str().unwrap();
     let token = controller.acp.relay().grants.token_of(id).await.unwrap();

@@ -1,4 +1,4 @@
-export const BIB_ATTACHMENT_DRAG_TYPE = "application/x-autonomics-bib-attachment";
+export const BIB_ATTACHMENT_DRAG_TYPE = "application/x-scifleet-bib-attachment";
 
 export type BibAttachmentBody = {
   article_id: string;

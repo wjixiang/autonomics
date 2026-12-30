@@ -414,7 +414,7 @@ impl BiorxivSource {
     pub fn new() -> Self {
         Self::with_client(Arc::new(
             reqwest::Client::builder()
-                .user_agent("autonomics-bib-base")
+                .user_agent("scifleet-bib-base")
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
         ))

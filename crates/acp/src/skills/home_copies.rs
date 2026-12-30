@@ -12,9 +12,9 @@
 //! A backup that cannot be proven pristine is left on disk untracked rather
 //! than carried as a `cleanupBackups` record.
 //!
-//! Adaptation: the manifest lives in `<home>/.autonomics/skill-copies.json`
+//! Adaptation: the manifest lives in `<home>/.scifleet/skill-copies.json`
 //! where Orca keeps `<home>/.orca/bot-skill-copies.json`, and backups and
-//! staging folders are named `.<entry>.autonomics-old-…` / `…-stage-…` where
+//! staging folders are named `.<entry>.scifleet-old-…` / `…-stage-…` where
 //! Orca's carry `.orca-` — the shape skill walkers skip
 //! ([`super::discovery::is_skill_staging_entry_name`]).
 
@@ -32,11 +32,11 @@ use super::fsutil::{
 use super::linked::{OwnSkill, links_to};
 
 /// Where the copy manifest lives, under the skill home.
-pub const COPIES_MANIFEST_DIR: &str = ".autonomics";
+pub const COPIES_MANIFEST_DIR: &str = ".scifleet";
 const COPIES_MANIFEST_FILE: &str = "skill-copies.json";
 const COPIES_MANIFEST_VERSION: u8 = 1;
-const BACKUP_MARKER: &str = ".autonomics-old-";
-const STAGE_MARKER: &str = ".autonomics-stage-";
+const BACKUP_MARKER: &str = ".scifleet-old-";
+const STAGE_MARKER: &str = ".scifleet-stage-";
 
 /// One recorded copy (Orca `ManagedSkillCopyEntry`, without stat caches and
 /// cleanup records): the digest of the tree as published, the digest it
@@ -84,7 +84,7 @@ fn is_valid_entry_name(name: &str) -> bool {
 }
 
 /// A backup name this module gave a copy of `entry` (Orca `isValidBackupName`):
-/// `.<entry>.autonomics-old-<pid>-<uuid>`, matched without regard to case.
+/// `.<entry>.scifleet-old-<pid>-<uuid>`, matched without regard to case.
 fn is_valid_backup_name(backup: &str, entry: &str) -> bool {
     let prefix = format!(".{entry}{BACKUP_MARKER}").to_lowercase();
     if backup.len() <= prefix.len() || !backup.to_lowercase().starts_with(&prefix) {
@@ -140,22 +140,30 @@ fn parse_entry(name: &str, value: &serde_json::Value) -> Option<CopyEntry> {
     Some(entry)
 }
 
+// Do not create a new state directory just for the ledger during an upgrade.
+fn copies_dir(home: &Path) -> &'static str {
+    if !home.join(COPIES_MANIFEST_DIR).exists() && home.join(".autonomics").is_dir() {
+        ".autonomics"
+    } else {
+        COPIES_MANIFEST_DIR
+    }
+}
+
 /// Read the manifest. Only confirmed absence yields an empty map; a read or
 /// permission failure answers `Err`, so callers never overwrite existing
 /// tracking records (Orca `readManagedSkillCopies`). A record with a
 /// traversal in its name is dropped rather than trusted.
 pub fn read_entries(home: &Path, real_home: &Path) -> Result<CopyEntries, ()> {
-    match inspect_path(&home.join(COPIES_MANIFEST_DIR)) {
+    let dir_name = copies_dir(home);
+    match inspect_path(&home.join(dir_name)) {
         PathState::Missing => return Ok(CopyEntries::new()),
         PathState::Unreadable => return Err(()),
         PathState::Present(_) => {}
     }
-    if real_folder_under_root(home, real_home, &[COPIES_MANIFEST_DIR]) != FolderState::Real {
+    if real_folder_under_root(home, real_home, &[dir_name]) != FolderState::Real {
         return Err(());
     }
-    let path = real_home
-        .join(COPIES_MANIFEST_DIR)
-        .join(COPIES_MANIFEST_FILE);
+    let path = real_home.join(dir_name).join(COPIES_MANIFEST_FILE);
     match inspect_path(&path) {
         PathState::Missing => return Ok(CopyEntries::new()),
         PathState::Unreadable => return Err(()),
@@ -192,10 +200,9 @@ pub fn read_entries(home: &Path, real_home: &Path) -> Result<CopyEntries, ()> {
 /// (Orca `writeManagedSkillCopies`). Publishing untracked copies is refused
 /// when the manifest folder is not one this module can record into.
 pub fn write_entries(home: &Path, real_home: &Path, entries: &CopyEntries) -> io::Result<()> {
-    let state = real_folder_under_root(home, real_home, &[COPIES_MANIFEST_DIR]);
-    let path = real_home
-        .join(COPIES_MANIFEST_DIR)
-        .join(COPIES_MANIFEST_FILE);
+    let dir_name = copies_dir(home);
+    let state = real_folder_under_root(home, real_home, &[dir_name]);
+    let path = real_home.join(dir_name).join(COPIES_MANIFEST_FILE);
     if entries.is_empty() {
         if state == FolderState::Real
             && let PathState::Present(meta) = inspect_path(&path)
@@ -209,7 +216,7 @@ pub fn write_entries(home: &Path, real_home: &Path, entries: &CopyEntries) -> io
         return Err(io::Error::other("skill-copies-manifest-unavailable"));
     }
     if state == FolderState::Missing {
-        std::fs::create_dir_all(real_home.join(COPIES_MANIFEST_DIR))?;
+        std::fs::create_dir_all(real_home.join(dir_name))?;
     }
     let manifest = Manifest {
         version: COPIES_MANIFEST_VERSION,

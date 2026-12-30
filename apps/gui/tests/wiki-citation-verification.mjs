@@ -34,7 +34,7 @@ try {
   page.setDefaultNavigationTimeout(60_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
 
   const now = Math.floor(Date.now() / 1000);
   const title = "Evidence for cover crops";
@@ -82,7 +82,7 @@ try {
     { id: "unbound", preset: "claude-code", name: "Unbound fixture", enabled: true },
   ];
   const skill = {
-    skill_id: "autonomics-evidence",
+    skill_id: "scifleet-evidence",
     version: "1.1.0",
     previous_version: null,
     revision: "skill-revision",
@@ -185,7 +185,7 @@ try {
 
   await page.getByRole("button", { name: "Verify citations", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Verify citations", exact: true });
-  await dialog.getByText("Install the Autonomics evidence skill globally for a harness.").waitFor();
+  await dialog.getByText("Install the SciFleet evidence skill globally for a harness.").waitFor();
   const start = dialog.getByRole("button", { name: "Start verification", exact: true });
   assert.equal(await start.isDisabled(), true);
   assert.deepEqual(writes, []);

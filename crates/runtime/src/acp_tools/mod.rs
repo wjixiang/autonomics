@@ -34,7 +34,7 @@ pub fn acp_tools(acp: Option<Arc<acp::AcpManager>>, caller_path: &str) -> Vec<To
     acp_tools_with_context(acp, caller_path, AcpContextSources::default())
 }
 
-/// Assemble the ACP orchestration toolset wired to Autonomics's information
+/// Assemble the ACP orchestration toolset wired to SciFleet's information
 /// layer (Wiki, Bibliography, VFS) so `acp_dispatch` can package research
 /// context briefs and automatically mount `acp` cells onto Wiki 2D canvases.
 pub fn acp_tools_with_context(

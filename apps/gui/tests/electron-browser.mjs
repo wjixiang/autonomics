@@ -11,7 +11,7 @@ async function serve(handler) {
   return { server, origin: `http://127.0.0.1:${server.address().port}` };
 }
 
-const stateDir = await mkdtemp(join(tmpdir(), "autonomics-electron-test-"));
+const stateDir = await mkdtemp(join(tmpdir(), "scifleet-electron-test-"));
 const agent = "/root/browser-test";
 const token = "desktop-test-gateway-token";
 const records = [];
@@ -66,7 +66,7 @@ const gateway = await serve(async (request, response) => {
     return response.end("{}");
   }
   const asset = pathname === "/" ? "index.html" : pathname.slice(1);
-  if (asset !== "index.html" && asset !== "icons/autonomics.svg" && !/^assets\/[a-zA-Z0-9_.-]+$/.test(asset)) {
+  if (asset !== "index.html" && asset !== "icons/scifleet.svg" && !/^assets\/[a-zA-Z0-9_.-]+$/.test(asset)) {
     response.writeHead(404);
     return response.end();
   }
@@ -168,10 +168,10 @@ function launchDesktop(idleMs = 0) {
     colorScheme: null,
     env: {
       ...process.env,
-      AUTONOMICS_STATE_DIR: stateDir,
-      AUTONOMICS_BROWSER_IDLE_MS: String(idleMs),
-      AUTONOMICS_HTTP_API_ADDR: new URL(gateway.origin).host,
-      AUTONOMICS_HTTP_API_TOKEN: token,
+      SCIFLEET_STATE_DIR: stateDir,
+      SCIFLEET_BROWSER_IDLE_MS: String(idleMs),
+      SCIFLEET_HTTP_API_ADDR: new URL(gateway.origin).host,
+      SCIFLEET_HTTP_API_TOKEN: token,
     },
   });
 }
@@ -195,7 +195,7 @@ try {
   await shell.getByRole("option", { name: "DuckDuckGo", exact: true }).click();
   await settings.getByRole("button", { name: "Save", exact: true }).click();
   await shell.getByText("Browser settings saved", { exact: true }).waitFor();
-  assert.equal(await shell.locator('link[rel="icon"]').getAttribute("href"), "/icons/autonomics.svg");
+  assert.equal(await shell.locator('link[rel="icon"]').getAttribute("href"), "/icons/scifleet.svg");
   await shell.evaluate(async () => {
     const icon = new Image();
     icon.src = document.querySelector('link[rel="icon"]').href;
@@ -605,9 +605,9 @@ try {
 
   await useTool("Annotate page element");
   await browserRegion.getByRole("status").waitFor();
-  await browserRegion.getByRole("button", { name: "Ask Autonomics", pressed: true }).click();
+  await browserRegion.getByRole("button", { name: "Ask SciFleet", pressed: true }).click();
   await browserRegion.getByRole("status").waitFor({ state: "detached" });
-  await browserRegion.getByRole("button", { name: "Ask Autonomics" }).click();
+  await browserRegion.getByRole("button", { name: "Ask SciFleet" }).click();
   await browserRegion.getByRole("status").waitFor();
   await interactWithPicker("annotate");
   await pageShot.getByText("#next", { exact: true }).waitFor();
@@ -619,7 +619,7 @@ try {
   await backToPage.click();
 
   const sharedTabId = await activeTabId();
-  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, agent]);
+  await shell.evaluate(([id, recipient]) => window.scifleetBrowser.command(id, "share", recipient), [sharedTabId, agent]);
 
   const descriptor = join(stateDir, "electron-browser.json");
   const { port, token: bridgeToken } = JSON.parse(await readFile(descriptor, "utf8"));
@@ -630,7 +630,7 @@ try {
   });
   assert.equal((await action({ action: "read" }, "/root/other")).status, 403);
   assert.equal((await action({ action: "read" }, agent, "incorrect")).status, 403);
-  // Protocol v1 is what `autonomics browser` speaks: one envelope per command.
+  // Protocol v1 is what `scifleet browser` speaks: one envelope per command.
   const v1 = (command, { args, page, expectUrl } = {}, caller = agent, headers = {}) => fetch(`http://127.0.0.1:${port}/v1/command`, {
     method: "POST",
     headers: { Authorization: `Bearer ${bridgeToken}`, "Content-Type": "application/json", ...headers },
@@ -821,8 +821,8 @@ try {
     return {
       visible: view.getVisible(),
       value: await view.webContents.executeJavaScript("document.querySelector('#note').value"),
-      appBridge: await view.webContents.executeJavaScript("typeof window.autonomicsBrowser"),
-      desktopBridge: await view.webContents.executeJavaScript("typeof window.autonomicsDesktop"),
+      appBridge: await view.webContents.executeJavaScript("typeof window.scifleetBrowser"),
+      desktopBridge: await view.webContents.executeJavaScript("typeof window.scifleetDesktop"),
       gatewayBlocked: await view.webContents.executeJavaScript(
         `fetch(${JSON.stringify(`${backend}/api/v1/state`)}, {mode:'no-cors'}).then(() => false, () => true)`,
       ),
@@ -843,9 +843,9 @@ try {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, destination);
   assert.equal(await shell.evaluate(() =>
-    window.autonomicsDesktop.saveFile("export.txt", new TextEncoder().encode("desktop export"))), destination);
+    window.scifleetDesktop.saveFile("export.txt", new TextEncoder().encode("desktop export"))), destination);
   assert.equal(await readFile(destination, "utf8"), "desktop export");
-  await shell.evaluate((id) => window.autonomicsBrowser.command(id, "share", null), sharedTabId);
+  await shell.evaluate((id) => window.scifleetBrowser.command(id, "share", null), sharedTabId);
   assert.equal(await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible()).webContents.debugger.isAttached()), false,
     "revoking the last grant detaches the persistent debugger");
@@ -856,7 +856,7 @@ try {
   assert.equal(JSON.parse(await readFile(descriptor, "utf8")).token, bridgeToken);
   assert.equal((await v1("read")).error.code, "browser_not_shared");
   const acp = "acp:37e0a1c9-1aa5-42d3-910e-43950542890e";
-  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [sharedTabId, acp]);
+  await shell.evaluate(([id, recipient]) => window.scifleetBrowser.command(id, "share", recipient), [sharedTabId, acp]);
   assert.equal((await action({ action: "read" })).status, 403);
   const acpRead = await (await action({ action: "read" }, acp)).json();
   assert.equal(acpRead.title, "Second fixture");
@@ -907,7 +907,7 @@ try {
   assert.deepEqual(await guestEvaluate(guestStorage), { cookie: "", marker: null });
   await guestEvaluate('document.cookie = "profile=work; Max-Age=86400"; localStorage.setItem("profile-marker", "work")');
   const workTabId = await activeTabId();
-  await shell.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [workTabId, agent]);
+  await shell.evaluate(([id, recipient]) => window.scifleetBrowser.command(id, "share", recipient), [workTabId, agent]);
   const beforeSwitch = JSON.parse(await readFile(descriptor, "utf8"));
   await switchProfile(otherProfile);
   assert.deepEqual(JSON.parse(await readFile(descriptor, "utf8")), beforeSwitch);
@@ -1024,7 +1024,7 @@ try {
     return restored.locator(`[role="tab"][data-context-tab-id=${JSON.stringify(editorId)}]`);
   };
   const memoryTab = editorTab(persistedTabId);
-  await restored.evaluate(([id, recipient]) => window.autonomicsBrowser.command(id, "share", recipient), [persistedTabId, agent]);
+  await restored.evaluate(([id, recipient]) => window.scifleetBrowser.command(id, "share", recipient), [persistedTabId, agent]);
   const memoryEndpoint = JSON.parse(await readFile(descriptor, "utf8"));
   const snapshotDuringEmulation = await fetch(`http://127.0.0.1:${memoryEndpoint.port}/current-page`, {
     method: "POST",
@@ -1040,7 +1040,7 @@ try {
   await foregroundBrowser.getByRole("button", { name: "Reload", exact: true }).waitFor();
   const foregroundId = await foregroundBrowser.getAttribute("data-browser-tab-id");
   const foregroundState = await restored.evaluate(([id, url]) =>
-    window.autonomicsBrowser.command(id, "go", url), [foregroundId, fixture.origin + "/memory-other"]);
+    window.scifleetBrowser.command(id, "go", url), [foregroundId, fixture.origin + "/memory-other"]);
   assert.equal(foregroundState.title, "Memory foreground", JSON.stringify(foregroundState));
   await foregroundBrowser.getByLabel("Memory foreground").waitFor();
   const foreground = editorTab(foregroundId);
@@ -1053,7 +1053,7 @@ try {
     return !webContents.fromId(id);
   }, { id, timeout });
   assert.equal(await awaitDiscard(memoryGuest.id, 1400), false, "shared tab stays alive");
-  await restored.evaluate(id => window.autonomicsBrowser.command(id, "share", null), persistedTabId);
+  await restored.evaluate(id => window.scifleetBrowser.command(id, "share", null), persistedTabId);
   assert.equal(await awaitDiscard(memoryGuest.id, 6000), true, "idle tab releases its native web contents");
 
   await memoryTab.click();

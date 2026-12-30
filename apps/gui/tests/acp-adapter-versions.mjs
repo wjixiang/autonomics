@@ -35,8 +35,8 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
 
   await page.addInitScript(() => {
-    localStorage.setItem("autonomics.lang", "en");
-    localStorage.setItem("autonomics.theme", "dark");
+    localStorage.setItem("scifleet.lang", "en");
+    localStorage.setItem("scifleet.theme", "dark");
   });
 
   const packageName = "@agentclientprotocol/codex-acp";

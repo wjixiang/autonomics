@@ -1,5 +1,5 @@
-use autonomics_config::ConfigStore;
 use runtime::embedding_runtime::*;
+use scifleet_config::ConfigStore;
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -39,7 +39,7 @@ async fn harrier_wiki() {
         std::fs::hard_link(assets.join("package").join(f), inbox.join(f)).unwrap();
     }
     let exe = assets.join("worker").join(format!(
-        "autonomics-embed-worker{}",
+        "scifleet-embed-worker{}",
         std::env::consts::EXE_SUFFIX
     ));
     let manager = Arc::new(

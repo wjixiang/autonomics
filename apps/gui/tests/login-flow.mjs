@@ -55,7 +55,7 @@ try {
   // Stub the daemon: the session cookie is the only browser credential.
   const sessions = new Set();
   const hasSession = (request) =>
-    (request.headers().cookie || '').includes(`autonomics_session=${SESSION}`) && sessions.has(SESSION);
+    (request.headers().cookie || '').includes(`scifleet_session=${SESSION}`) && sessions.has(SESSION);
 
   await page.route('**/api/session', async (route) => {
     const request = route.request();
@@ -70,7 +70,7 @@ try {
         status: 200,
         json: { authenticated: true, expires_in_secs: 43200 },
         headers: {
-          'set-cookie': `autonomics_session=${SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200`,
+          'set-cookie': `scifleet_session=${SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200`,
         },
       });
       return;
@@ -80,7 +80,7 @@ try {
       await route.fulfill({
         status: 200,
         json: { authenticated: false },
-        headers: { 'set-cookie': 'autonomics_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' },
+        headers: { 'set-cookie': 'scifleet_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' },
       });
       return;
     }
@@ -98,6 +98,11 @@ try {
       await route.fulfill({ status: 401, json: { error: 'missing or invalid credentials' } });
       return;
     }
+    if (path.endsWith('/acp/workspaces')) return route.fulfill({ json: [] });
+    if (path.endsWith('/acp/usage')) {
+      await route.fulfill({ json: { preferences: { status_bar_mode: 'compact', pinned_providers: [], enabled_providers: {} }, providers: {} } });
+      return;
+    }
     if (path.endsWith('/state')) {
       await route.fulfill({ json: state });
       return;
@@ -109,15 +114,18 @@ try {
     await route.fulfill({ json: {} });
   });
 
+  // A returning user keeps their language even on an English browser.
+  await page.addInitScript(() => localStorage.setItem('autonomics.lang', 'zh'));
   await page.goto(origin);
+  assert.equal(await page.evaluate(() => localStorage.getItem('scifleet.lang')), 'zh');
 
   // 1. No credential in the page, in a JS global, or in the console.
   const html = await page.content();
   assert.ok(!html.includes(TOKEN), 'the page leaked the token');
-  assert.ok(!html.includes('__AUTONOMICS_GATEWAY_TOKEN__'), 'the page still bootstraps a token global');
-  assert.equal(await page.evaluate(() => window.__AUTONOMICS_GATEWAY_TOKEN__), undefined);
+  assert.ok(!html.includes('__SCIFLEET_GATEWAY_TOKEN__'), 'the page still bootstraps a token global');
+  assert.equal(await page.evaluate(() => window.__SCIFLEET_GATEWAY_TOKEN__), undefined);
   assert.ok(
-    !(await page.evaluate(() => document.cookie)).includes('autonomics_session'),
+    !(await page.evaluate(() => document.cookie)).includes('scifleet_session'),
     'the session cookie is readable from JavaScript',
   );
 
@@ -147,7 +155,7 @@ try {
   await page.getByText('需要 Gateway 令牌').waitFor();
   assert.equal(sessions.size, 0, 'the session was not revoked');
 
-  await page.screenshot({ path: '/tmp/autonomics-login.png', fullPage: true });
+  await page.screenshot({ path: '/tmp/scifleet-login.png', fullPage: true });
   console.log('Login flow: no token in page/globals/console, login and logout passed');
 } finally {
   await browser?.close();

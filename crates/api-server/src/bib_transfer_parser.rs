@@ -561,7 +561,7 @@ fn zotero(contents: &str) -> Result<Vec<ImportedRecord>, String> {
         }
         // Only restore editable fields. IDs, source, raw data and storage paths
         // must always be derived from this import.
-        if let Some(payload) = item.get("autonomicsV1") {
+        if let Some(payload) = item.get("scifleetV1") {
             #[derive(serde::Deserialize)]
             struct Supplement {
                 fields: BTreeMap<String, String>,

@@ -4,11 +4,11 @@ import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 
-const origin = new URL(process.env.AUTONOMICS_TASK_LIVE_GATEWAY);
+const origin = new URL(process.env.SCIFLEET_TASK_LIVE_GATEWAY);
 assert.equal(origin.hostname, "127.0.0.1");
-const preset = process.env.AUTONOMICS_LIVE_ACP_PRESET || "codex";
-const handoff = process.env.AUTONOMICS_TASK_LIVE_HANDOFF === "1";
-const scheduled = process.env.AUTONOMICS_TASK_LIVE_SCHEDULE === "1";
+const preset = process.env.SCIFLEET_LIVE_ACP_PRESET || "codex";
+const handoff = process.env.SCIFLEET_TASK_LIVE_HANDOFF === "1";
+const scheduled = process.env.SCIFLEET_TASK_LIVE_SCHEDULE === "1";
 const expected = handoff ? "ARE-CHECK-88" : "ARE-CHECK-83";
 const commands = { codex: "codex-acp", "claude-code": "claude-agent-acp" };
 assert.ok(Object.hasOwn(commands, preset));
@@ -61,8 +61,8 @@ async function pickHarness(id) {
 }
 async function execute() {
   const harness = await api("/acp/harnesses", {
-    name: "Task center " + preset, preset, command: process.env.AUTONOMICS_LIVE_ACP_COMMAND || commands[preset],
-    args: JSON.parse(process.env.AUTONOMICS_LIVE_ACP_ARGS || "[]"), attach_mcp: false,
+    name: "Task center " + preset, preset, command: process.env.SCIFLEET_LIVE_ACP_COMMAND || commands[preset],
+    args: JSON.parse(process.env.SCIFLEET_LIVE_ACP_ARGS || "[]"), attach_mcp: false,
   });
   const other = preset === "codex" ? "claude-code" : "codex";
   const alternate = handoff && await api("/acp/harnesses", {
@@ -103,8 +103,8 @@ async function execute() {
     assert.ok(plan.input.scheduled_at > Date.now());
     console.log("Scheduled; waiting for dispatch");
   }
-  if (process.env.AUTONOMICS_TASK_LIVE_STEPS) {
-    for (const action of JSON.parse(process.env.AUTONOMICS_TASK_LIVE_STEPS)) {
+  if (process.env.SCIFLEET_TASK_LIVE_STEPS) {
+    for (const action of JSON.parse(process.env.SCIFLEET_TASK_LIVE_STEPS)) {
       await Promise.all([
         detail.locator('[data-kind="attempt"] .run-live').getByText(action, { exact: true }).waitFor(),
         page.locator("[data-acp-session-row]").getByText(action, { exact: true }).waitFor(),
@@ -230,9 +230,9 @@ async function review() {
   console.log("Verified nested task creation, persisted hierarchy and sidebar navigation after reload");
 }
 try {
-  const login = await context.request.post("/api/session", { data: { token: process.env.AUTONOMICS_TASK_LIVE_TOKEN } });
+  const login = await context.request.post("/api/session", { data: { token: process.env.SCIFLEET_TASK_LIVE_TOKEN } });
   assert.equal(login.status(), 200);
-  await context.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await context.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   await page.goto("/", { waitUntil: "domcontentloaded" });
 
   if (process.argv[2] === "execute") await execute();

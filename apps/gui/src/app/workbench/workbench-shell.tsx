@@ -39,7 +39,7 @@ registerWikiSearchOpener(() => openPalette("wiki"));
 export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   const { t, i18n } = useTranslation(["workbench", "acp"]);
   const { mode } = useTheme();
-  useEffect(() => window.autonomicsBrowser?.setTheme?.(mode), [mode]);
+  useEffect(() => window.scifleetBrowser?.setTheme?.(mode), [mode]);
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const mobile = !isDesktop;
   const { collapsed, projects, active } = useProjectIndex();
@@ -47,7 +47,7 @@ export function WorkbenchShell({ runtime }: { runtime: GatewayRuntime }) {
   useEffect(watchProjects, []);
   const sheets = useMobileSheets();
   useEffect(() => {
-    const browser = window.autonomicsBrowser;
+    const browser = window.scifleetBrowser;
     if (!browser) return;
     const unsubscribeOpen = browser.onOpen((request) => {
       openBrowserTab({

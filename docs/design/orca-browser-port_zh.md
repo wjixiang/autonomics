@@ -1,6 +1,6 @@
-# Orca 浏览器源码分析与 Autonomics 移植方案
+# Orca 浏览器源码分析与 SciFleet 移植方案
 
-源码基线为 Orca [f958b980316134c855f94e0e83776721d2925d26](https://github.com/stablyai/orca/tree/f958b980316134c855f94e0e83776721d2925d26) 和 Autonomics `26cc67481`。本文依据静态源码与项目文档，未运行 Orca，也未修改浏览器实现。
+源码基线为 Orca [f958b980316134c855f94e0e83776721d2925d26](https://github.com/stablyai/orca/tree/f958b980316134c855f94e0e83776721d2925d26) 和 SciFleet `26cc67481`。本文依据静态源码与项目文档，未运行 Orca，也未修改浏览器实现。
 
 ## Orca 的浏览器功能
 
@@ -15,12 +15,12 @@
 
 [浏览器文档](https://github.com/stablyai/orca/blob/f958b980316134c855f94e0e83776721d2925d26/docs/site/content/docs/browser/overview.mdx) · [Design Mode](https://github.com/stablyai/orca/blob/f958b980316134c855f94e0e83776721d2925d26/docs/site/content/docs/browser/design-mode.mdx) · [Profiles](https://github.com/stablyai/orca/blob/f958b980316134c855f94e0e83776721d2925d26/docs/site/content/docs/browser/profiles.mdx)
 
-## 与 Autonomics 的接合点
+## 与 SciFleet 的接合点
 
-- [Electron 主进程](../../apps/gui/electron/main.cjs) 按 tab ID 持有 `WebContentsView`，已有导航、弹窗路由和页面事件。网页共用内存 partition `autonomics-browser`，现有 `will-download` 会阻止网页下载。工作台本身使用独立 partition。
+- [Electron 主进程](../../apps/gui/electron/main.cjs) 按 tab ID 持有 `WebContentsView`，已有导航、弹窗路由和页面事件。网页共用内存 partition `scifleet-browser`，现有 `will-download` 会阻止网页下载。工作台本身使用独立 partition。
 - [BrowserPane](../../apps/gui/src/features/browser/browser-pane.tsx) 已有地址栏、导航、搜索与选区交互。网页选区经 [browser-selection.cjs](../../apps/gui/electron/browser-selection.cjs) 采集，并通过现有 Selection Assistant 送入上下文。元素标注可以复用这条交付路径。
 - [Electron Agent bridge](../../apps/gui/electron/agent-browser.cjs) 和 [Rust desktop tool](../../crates/runtime/src/desktop_browser.rs) 支持显式共享一张标签，当前操作为 read/click/type/scroll。原独立的 `crates/browser-use`（chromiumoxide）已移除，目前没有无桌面环境下的浏览器后端。
-- Orca 的桌面布局代码包含对 `<webview>` 重挂载行为的处理。Autonomics 可继续由主进程持有原生视图，用自己的布局、焦点和视图边界更新机制承接功能。React 浮层与原生页面可能发生遮挡，页内高亮应在网页层实现，评论编辑可放进工作台侧栏。
+- Orca 的桌面布局代码包含对 `<webview>` 重挂载行为的处理。SciFleet 可继续由主进程持有原生视图，用自己的布局、焦点和视图边界更新机制承接功能。React 浮层与原生页面可能发生遮挡，页内高亮应在网页层实现，评论编辑可放进工作台侧栏。
 
 ## 移植顺序与验收
 

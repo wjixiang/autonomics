@@ -27,7 +27,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const MIN_VERSION: [u64; 3] = [1, 1, 11];
 const NOT_SIGNED_IN: &str =
     "Antigravity usage is not available. Sign in with `agy`, then refresh usage.";
-const PROMPT_MESSAGE: &str = "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so Autonomics stopped asking rather than spend quota on it. Update `agy`.";
+const PROMPT_MESSAGE: &str = "Antigravity usage is not available. This version of the Antigravity CLI answers `/usage` as a prompt instead of a command, so SciFleet stopped asking rather than spend quota on it. Update `agy`.";
 const SIGN_OUT_PHRASES: [&str; 11] = [
     "not logged into antigravity",
     "not logged in",

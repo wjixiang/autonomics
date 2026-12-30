@@ -465,7 +465,7 @@ fn is_sha(value: &str) -> bool {
 
 static CLIENT: LazyLock<Result<reqwest::Client>> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .user_agent(concat!("autonomics-acp/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("scifleet-acp/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::none())
         .build()

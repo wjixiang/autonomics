@@ -15,9 +15,9 @@ use crate::proto::*;
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "Autonomics ARE Gateway API",
+        title = "SciFleet Gateway API",
         version = env!("CARGO_PKG_VERSION"),
-        description = "API for the Autonomics ARE gateway and research workspaces.",
+        description = "API for the SciFleet gateway and research workspaces.",
     ),
     paths(
         lifecycle::gateway_status,
@@ -363,9 +363,9 @@ use crate::proto::*;
         acp::CreateWorkspaceInput,
         acp::UpdateWorkspaceInput,
         acp::LspAccess,
-        autonomics_lsp::DefinitionQuery,
-        autonomics_lsp::Definition,
-        autonomics_lsp::DefinitionResult,
+        scifleet_lsp::DefinitionQuery,
+        scifleet_lsp::Definition,
+        scifleet_lsp::DefinitionResult,
         workspace_lsp::RegistryEntry,
         workspace_lsp::ChangeServer,
         workspace_lsp::install::InstallStatus,
@@ -490,7 +490,7 @@ impl Modify for BearerSecurityAddon {
                     .scheme(HttpAuthScheme::Bearer)
                     .bearer_format("opaque")
                     .description(Some(
-                    "Gateway bearer token. The daemon writes it to gateway.token unless AUTONOMICS_HTTP_API_TOKEN is set."
+                    "Gateway bearer token. The daemon writes it to gateway.token unless SCIFLEET_HTTP_API_TOKEN is set."
                         .to_string(),
                     ))
                     .build(),

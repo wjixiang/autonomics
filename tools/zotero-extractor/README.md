@@ -6,11 +6,11 @@ flattened fallback text as structured content.
 
 ## Rust backend
 
-Autonomics extracts PDFs in Rust and emits SDT 1.2.0 with processor version
+SciFleet extracts PDFs in Rust and emits SDT 1.2.0 with processor version
 10002. The extractor uses PdfOxide for glyph and page geometry, vector paths,
 and raster images. Rust serves new extractions and resolves PDF quotes for
 both current and legacy SDT caches. Existing caches are reused until
-re-extraction. Release packages include extraction in the Autonomics binary.
+re-extraction. Release packages include extraction in the SciFleet binary.
 
 The standalone executable reads PDF bytes from stdin and writes one JSON
 object with `text`, `extractor`, `structure`, and base64 image payloads.

@@ -52,7 +52,7 @@ export function useAcpFileLinks(
     const actions: AgentLinkAction[] = [
       { label: t("session.fileLinkOpen"), icon: <File />, group: "primary", run: () => openMessageFileLink(href) },
     ];
-    if (window.autonomicsDesktop?.openAcpWorkspaceFile) {
+    if (window.scifleetDesktop?.openAcpWorkspaceFile) {
       actions.push(
         { label: t("session.fileLinkDefaultApp"), icon: <ExternalLink />, group: "external", run: () => openNativeFile(target.path, "default_app") },
         { label: t("session.fileLinkContainingFolder"), icon: <FolderOpen />, group: "external", run: () => openNativeFile(target.path, "containing_folder") },

@@ -37,7 +37,7 @@ import type { GitRepository } from "./use-git-repository";
 type CommitKind = "all" | "staged" | "signed-off";
 type CommitAfter = "none" | "push" | "sync" | "pull_rebase_push";
 
-const draftKey = (workspaceId: string) => `autonomics.acp.gitMessage.${workspaceId}`;
+const draftKey = (workspaceId: string) => `scifleet.acp.gitMessage.${workspaceId}`;
 
 function loadDraft(workspaceId: string): string {
   try {

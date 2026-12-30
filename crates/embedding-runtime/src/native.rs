@@ -74,7 +74,7 @@ pub(super) struct Paths {
 impl Paths {
     fn gpu_exe(&self) -> PathBuf {
         self.exe.with_file_name(format!(
-            "autonomics-embed-worker-gpu{}",
+            "scifleet-embed-worker-gpu{}",
             std::env::consts::EXE_SUFFIX
         ))
     }
@@ -221,20 +221,20 @@ impl NativeRuntime {
         let exe = std::env::current_exe()
             .map(|p| {
                 p.with_file_name(format!(
-                    "autonomics-embed-worker{}",
+                    "scifleet-embed-worker{}",
                     std::env::consts::EXE_SUFFIX
                 ))
             })
             .unwrap_or_default();
         let mirror = resolve_mirror(
-            std::env::var("AUTONOMICS_EMBEDDING_MIRROR").ok().as_deref(),
+            std::env::var("SCIFLEET_EMBEDDING_MIRROR").ok().as_deref(),
             std::env::var("HF_HUB_OFFLINE").ok().as_deref(),
             std::env::var("HF_ENDPOINT").ok().as_deref(),
         );
         let mut runtime = Self::new(state.join("embeddings"), exe, mirror);
         runtime.rollout_open = installations_open(
-            option_env!("AUTONOMICS_HARRIER_ROLLOUT"),
-            std::env::var_os("AUTONOMICS_HARRIER_STOP_INSTALLS").is_some(),
+            option_env!("SCIFLEET_HARRIER_ROLLOUT"),
+            std::env::var_os("SCIFLEET_HARRIER_STOP_INSTALLS").is_some(),
         );
         runtime
     }

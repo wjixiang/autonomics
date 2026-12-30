@@ -104,7 +104,7 @@ async function operateOnReference(send, backendNodeId, input, pageOperation, isC
   const { frameTree } = await send("Page.getFrameTree");
   const { executionContextId } = await send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
-    worldName: "autonomics-agent-browser",
+    worldName: "scifleet-agent-browser",
   });
   const resolved = await send("DOM.resolveNode", { backendNodeId, executionContextId }).catch(() => null);
   if (!resolved?.object.objectId || !isCurrent()) return null;

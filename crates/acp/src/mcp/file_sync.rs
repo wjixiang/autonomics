@@ -1,12 +1,12 @@
-//! Keeping Autonomics's servers in a harness's own MCP file (Orca
+//! Keeping SciFleet's servers in a harness's own MCP file (Orca
 //! `agent-files/mcp-agent-file-sync.ts`, `mcp-agent-file-text.ts` and
 //! `mcp-agent-file-ledger.ts`).
 //!
 //! Grok's, Cursor's and Droid's terminal CLIs read MCP servers only from
-//! their own file, so once the user allows it per harness, Autonomics keeps
-//! one `autonomics mcp connect` entry per server there (on for that
+//! their own file, so once the user allows it per harness, SciFleet keeps
+//! one `scifleet mcp connect` entry per server there (on for that
 //! harness), and takes them back out when the server goes, is turned off for
-//! the harness, or the consent is withdrawn. Entries another Autonomics or
+//! the harness, or the consent is withdrawn. Entries another SciFleet or
 //! the user owns are never touched.
 //!
 //! Blocking file operations: call `sync_agent_files` off the runtime thread.
@@ -70,7 +70,7 @@ fn dialect_of(agent: McpFileAgent) -> AgentMcpDialect {
     }
 }
 
-/// This Autonomics's marker lines in a TOML file, when the file has them.
+/// This SciFleet's marker lines in a TOML file, when the file has them.
 fn markers_of(agent: McpFileAgent, state_dir: &Path) -> Option<(String, String)> {
     format_is_toml(agent).then(|| toml_markers(state_dir))
 }
@@ -120,7 +120,7 @@ pub fn file_server_names(agent: McpFileAgent, text: &str) -> Option<HashSet<Stri
     )
 }
 
-/// The file's names that hold another Autonomics's bridge entry (one pinned
+/// The file's names that hold another SciFleet's bridge entry (one pinned
 /// to another state folder).
 pub fn other_instances_server_names(
     agent: McpFileAgent,
@@ -163,7 +163,7 @@ pub fn other_instances_server_names(
         .collect()
 }
 
-/// Whether a JSON file holds any entry identifiable as this Autonomics's (when
+/// Whether a JSON file holds any entry identifiable as this SciFleet's (when
 /// no ledger record exists).
 pub fn has_own_json_entries(agent: McpFileAgent, text: &str, state_dir: &Path) -> bool {
     if format_is_toml(agent) {
@@ -191,11 +191,11 @@ fn env_of(server: &crate::mcp::types::HostServerDef) -> Option<&BTreeMap<String,
     }
 }
 
-/// `text` without this Autonomics's entries: its marker block in TOML; in
-/// JSON each entry that still holds what the ledger says Autonomics wrote
+/// `text` without this SciFleet's entries: its marker block in TOML; in
+/// JSON each entry that still holds what the ledger says SciFleet wrote
 /// (`owned`) or what it would write now (`recognized`), or when no ledger
-/// exists entries identifiable as this Autonomics's, then the servers' table
-/// when Autonomics added it and nothing else, not even a comment, is left in it.
+/// exists entries identifiable as this SciFleet's, then the servers' table
+/// when SciFleet added it and nothing else, not even a comment, is left in it.
 pub fn without_own_entries(
     agent: McpFileAgent,
     state_dir: &Path,
@@ -249,7 +249,7 @@ pub fn without_own_entries(
     }
 }
 
-/// The terminated marker blocks of this Autonomics in a TOML file: from its
+/// The terminated marker blocks of this SciFleet in a TOML file: from its
 /// start-marker line through its end-marker line.
 fn marker_blocks(text: &str, start_marker: &str, end_marker: &str) -> Vec<(usize, usize)> {
     let mut blocks = Vec::new();
@@ -328,7 +328,7 @@ pub fn has_servers_table(agent: McpFileAgent, text: &str) -> bool {
         .is_some_and(|parsed| parsed.contains_key(servers_key(agent)))
 }
 
-/// Nothing of the user's is in it, not even a comment: the file Autonomics
+/// Nothing of the user's is in it, not even a comment: the file SciFleet
 /// made can go.
 pub fn is_empty_file(agent: McpFileAgent, text: &str) -> bool {
     if format_is_toml(agent) {
@@ -447,21 +447,21 @@ pub fn with_own_entries(
     }
 }
 
-/// What this Autonomics last wrote into a harness's MCP file, and the file as
+/// What this SciFleet last wrote into a harness's MCP file, and the file as
 /// it was before: enough to take exactly its own entries back out. An
 /// unreadable ledger records nothing, so it can only ever leave an entry
 /// behind, never take a user's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRecord {
     pub agent: McpFileAgent,
-    /// No file was there before Autonomics's first entry.
+    /// No file was there before SciFleet's first entry.
     pub created: bool,
-    /// The JSON file had no servers' table before Autonomics added one.
+    /// The JSON file had no servers' table before SciFleet added one.
     pub added_table: bool,
-    /// The file without Autonomics's entries (null: no file), as of Autonomics's last write.
+    /// The file without SciFleet's entries (null: no file), as of SciFleet's last write.
     #[serde(default)]
     pub before: Option<String>,
-    /// The whole file as Autonomics last wrote it; while it still reads so, `before` is exact.
+    /// The whole file as SciFleet last wrote it; while it still reads so, `before` is exact.
     pub written: String,
     /// Each entry's value as written, by name (JSON files, which have no markers).
     #[serde(default)]
@@ -526,7 +526,7 @@ impl FileLedger {
 }
 
 /// Unrecorded files already proven to have no orphaned entries for this
-/// Autonomics this run.
+/// SciFleet this run.
 fn checked_clean() -> &'static Mutex<HashSet<String>> {
     static CHECKED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     CHECKED.get_or_init(|| Mutex::new(HashSet::new()))
@@ -555,7 +555,7 @@ fn edit_base(
     if !is_blank(current) {
         return Some(current.to_string());
     }
-    // A crash can leave a file holding only NULs (Orca #18766): Autonomics's
+    // A crash can leave a file holding only NULs (Orca #18766): SciFleet's
     // last write keeps the user's text in its `before`; without one it is as
     // if there were no file (empty text for TOML).
     if current.contains('\0') {
@@ -573,7 +573,7 @@ pub struct SyncDeps<'a> {
     pub instance: &'a FileInstance,
     pub home_dir: &'a Path,
     pub env: &'a BTreeMap<String, String>,
-    /// Per harness: whether the user let Autonomics keep its servers in that
+    /// Per harness: whether the user let SciFleet keep its servers in that
     /// harness's own MCP file.
     pub consent: &'a BTreeMap<String, bool>,
     pub records: &'a [HostMcpRecord],
@@ -589,7 +589,7 @@ pub fn sync_agent_files(deps: &SyncDeps<'_>) -> Vec<String> {
         let allowed = deps.consent.get(agent.as_str()).copied() == Some(true);
         if allowed && deps.instance.launcher.is_none() {
             log.push(format!(
-                "[mcp-servers] Autonomics's CLI wasn't found, so {}'s MCP file is left as it is",
+                "[mcp-servers] SciFleet's CLI wasn't found, so {}'s MCP file is left as it is",
                 agent.as_str()
             ));
             continue;
@@ -618,7 +618,7 @@ pub fn sync_agent_files(deps: &SyncDeps<'_>) -> Vec<String> {
                 );
             }
         }
-        // A file Autonomics wrote where the harness's home folder used to
+        // A file SciFleet wrote where the harness's home folder used to
         // point loses its entries too.
         let retired: Vec<String> = files
             .iter()
@@ -782,7 +782,7 @@ fn sync_file_once(
     let _ = start_marker;
     if base.is_some() && file_server_names(agent, base.as_deref().unwrap_or("")).is_none() {
         log.push(format!(
-            "[mcp-servers] {} doesn't parse, so Autonomics leaves it as it is",
+            "[mcp-servers] {} doesn't parse, so SciFleet leaves it as it is",
             path.display()
         ));
         return Ok(true);
@@ -791,8 +791,8 @@ fn sync_file_once(
         .iter()
         .map(|(name, entry)| (name.clone(), file_value(agent, entry)))
         .collect();
-    // Untouched since Autonomics's last write, the file goes back to exactly
-    // what it was; edited since, only Autonomics's own entries come out and
+    // Untouched since SciFleet's last write, the file goes back to exactly
+    // what it was; edited since, only SciFleet's own entries come out and
     // the user's edits stay.
     let before: Option<String> = match (&record, &base) {
         (Some(record), Some(base)) if *base == record.written => record.before.clone(),
@@ -826,11 +826,11 @@ fn sync_file_once(
         None => Some(HashSet::new()),
         Some(before) => file_server_names(agent, before),
     };
-    // A name the user (or another Autonomics) already uses stays theirs, and
+    // A name the user (or another SciFleet) already uses stays theirs, and
     // so does a server name the user keeps in the harness itself: that server
-    // runs from there, not twice. Another Autonomics's bridge entry under the
+    // runs from there, not twice. Another SciFleet's bridge entry under the
     // bare name (an older build) doesn't count as the user's; a copy of this
-    // Autonomics's own entry the user renamed does.
+    // SciFleet's own entry the user renamed does.
     let other_names = before
         .as_deref()
         .map(|before| other_instances_server_names(agent, before, &deps.instance.state_dir))
@@ -873,12 +873,12 @@ fn sync_file_once(
     };
     if taken.is_none() || (!adding.is_empty() && added.is_none()) {
         log.push(format!(
-            "[mcp-servers] Autonomics's entries wouldn't fit {}, so it's left as it is",
+            "[mcp-servers] SciFleet's entries wouldn't fit {}, so it's left as it is",
             path.display()
         ));
         return Ok(true);
     }
-    // A file Autonomics made goes once nothing of the user's is in it.
+    // A file SciFleet made goes once nothing of the user's is in it.
     let next = if added.is_some()
         && adding.is_empty()
         && created
@@ -978,7 +978,7 @@ mod tests {
         let state = dir.path().join("state");
         let instance = FileInstance {
             state_dir: state.clone(),
-            launcher: Some(dir.path().join("autonomics")),
+            launcher: Some(dir.path().join("scifleet")),
         };
         Setup {
             home,
@@ -1063,7 +1063,7 @@ mod tests {
             &json!({
                 "command": setup.instance.launcher.as_ref().unwrap().to_string_lossy(),
                 "args": ["mcp", "connect", "srv-linear1", "--agent", "cursor"],
-                "env": { "AUTONOMICS_STATE_DIR": setup.state.to_string_lossy() }
+                "env": { "SCIFLEET_STATE_DIR": setup.state.to_string_lossy() }
             })
         );
         // The user's own entry and comment are untouched.
@@ -1111,10 +1111,7 @@ mod tests {
         assert_eq!(servers.len(), 2, "the user's two stay: {servers:?}");
         assert_eq!(servers["mine"]["command"], "uvx");
         assert!(servers.contains_key("theirs"));
-        assert!(
-            !after.contains(&name),
-            "Autonomics's entry is gone: {after}"
-        );
+        assert!(!after.contains(&name), "SciFleet's entry is gone: {after}");
         assert!(after.contains("// changed"));
     }
 
@@ -1140,7 +1137,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{original}\n{start_marker}\n[mcp_servers.{name}]\ncommand = \"{launcher}\"\nargs = [\"mcp\", \"connect\", \"srv-linear1\", \"--agent\", \"grok\"]\nenv = {{ AUTONOMICS_STATE_DIR = \"{state}\" }}\n{end_marker}\n"
+                "{original}\n{start_marker}\n[mcp_servers.{name}]\ncommand = \"{launcher}\"\nargs = [\"mcp\", \"connect\", \"srv-linear1\", \"--agent\", \"grok\"]\nenv = {{ SCIFLEET_STATE_DIR = \"{state}\" }}\n{end_marker}\n"
             )
         );
         run(
@@ -1157,7 +1154,7 @@ mod tests {
         let setup = setup();
         let ledger = FileLedger::new(&setup.state);
         let file = setup.home.join(".factory").join("mcp.json");
-        // No file was there: Autonomics makes one, then removes it when
+        // No file was there: SciFleet makes one, then removes it when
         // nothing of the user's is in it.
         let on = BTreeMap::from([("droid".to_string(), true)]);
         let name = entry_name("linear", &setup.state);
@@ -1177,7 +1174,7 @@ mod tests {
                 .created
         );
         run(&setup, &ledger, &on, &[]);
-        assert!(!file.exists(), "a file Autonomics made and emptied goes");
+        assert!(!file.exists(), "a file SciFleet made and emptied goes");
         // A name the user already uses stays theirs: nothing is written over it.
         write(
             &file,
@@ -1273,7 +1270,7 @@ mod tests {
             json!({
                 "command": "",
                 "args": ["mcp", "connect", "srv-000001", "--agent", "cursor"],
-                "env": { "AUTONOMICS_STATE_DIR": setup.state.to_string_lossy() }
+                "env": { "SCIFLEET_STATE_DIR": setup.state.to_string_lossy() }
             })
         );
         assert_eq!(toml_string("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");

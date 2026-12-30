@@ -471,12 +471,12 @@ mod tests {
     fn orchestration_prompts_match_across_chinese_and_english() {
         let candidates = [
             (
-                "autonomics-orchestration",
-                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external Autonomics ACP harnesses via the local daemon HTTP API, and inspect peer agent sessions or activity in the same workspace.",
+                "scifleet-orchestration",
+                "Orchestrate, schedule, and run multi-turn conversations or delegated agent tasks across external SciFleet ACP harnesses via the local daemon HTTP API, and inspect peer agent sessions or activity in the same workspace.",
             ),
             (
-                "autonomics-wiki",
-                "Interact with the local Autonomics Wiki daemon HTTP API.",
+                "scifleet-wiki",
+                "Interact with the local SciFleet Wiki daemon HTTP API.",
             ),
             ("scanpy", "Single-cell QC, PCA/UMAP and clustering"),
         ];
@@ -492,7 +492,7 @@ mod tests {
         ] {
             assert_eq!(
                 rank(prompt, &candidates),
-                ["autonomics-orchestration"],
+                ["scifleet-orchestration"],
                 "{prompt}"
             );
         }
@@ -502,7 +502,7 @@ mod tests {
             "请帮我做代码审查",
         ] {
             assert!(
-                !rank(unrelated, &candidates).contains(&"autonomics-orchestration".to_string()),
+                !rank(unrelated, &candidates).contains(&"scifleet-orchestration".to_string()),
                 "should not match unrelated prompt: {unrelated}"
             );
         }
@@ -512,12 +512,12 @@ mod tests {
     fn browser_prompts_match_across_chinese_and_english() {
         let candidates = [
             (
-                "autonomics-browser",
-                "Control, inspect, and verify live web pages in the built-in Autonomics desktop browser via the autonomics browser CLI (snapshot, read, screenshot, click, fill, wait, dialog).",
+                "scifleet-browser",
+                "Control, inspect, and verify live web pages in the built-in SciFleet desktop browser via the scifleet browser CLI (snapshot, read, screenshot, click, fill, wait, dialog).",
             ),
             (
-                "autonomics-wiki",
-                "Interact with the local Autonomics Wiki daemon HTTP API.",
+                "scifleet-wiki",
+                "Interact with the local SciFleet Wiki daemon HTTP API.",
             ),
             ("scanpy", "Single-cell QC, PCA/UMAP and clustering"),
         ];
@@ -525,20 +525,16 @@ mod tests {
             "请用内置浏览器打开这个网页并截图看看渲染效果",
             "检查当前浏览器标签页里的表单并填表提交",
             "Inspect the shared browser tab and take a screenshot of the web page",
-            "Use autonomics browser to click the button and read the rendered page",
+            "Use scifleet browser to click the button and read the rendered page",
         ] {
-            assert_eq!(
-                rank(prompt, &candidates),
-                ["autonomics-browser"],
-                "{prompt}"
-            );
+            assert_eq!(rank(prompt, &candidates), ["scifleet-browser"], "{prompt}");
         }
         for unrelated in [
             "请帮我修改这个函数的返回值",
             "Send a curl request to the local JSON API",
         ] {
             assert!(
-                !rank(unrelated, &candidates).contains(&"autonomics-browser".to_string()),
+                !rank(unrelated, &candidates).contains(&"scifleet-browser".to_string()),
                 "should not match unrelated prompt: {unrelated}"
             );
         }

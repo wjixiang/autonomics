@@ -1,4 +1,4 @@
-const version = "autonomics-reader-VERSION";
+const version = "scifleet-reader-VERSION";
 const shell = ["index.html", "mobile.js", "mobile.css", "pdf.worker.min.mjs"];
 self.addEventListener("install", (e) =>
   e.waitUntil(caches.open(version).then((c) => c.addAll(shell))),
@@ -7,7 +7,7 @@ self.addEventListener("activate", (e) =>
   e.waitUntil(
     (async () => {
       for (const name of await caches.keys())
-        if (name.startsWith("autonomics-reader-") && name !== version)
+        if (name.startsWith("scifleet-reader-") && name !== version)
           await caches.delete(name);
       await self.clients.claim();
     })(),

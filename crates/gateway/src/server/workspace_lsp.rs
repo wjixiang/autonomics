@@ -7,10 +7,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use acp::{AcpManager, LspAccess, Workspace};
-use autonomics_lsp::{
-    CompletionResult, Cursor, DefinitionQuery, DefinitionResult, DiagnosticsResult, DraftView,
-    FileQuery, HoverResult, LspError, Query, QueryResult,
-};
 use axum::extract::{DefaultBodyLimit, Path as RoutePath, Query as RouteQuery, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -18,6 +14,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::Stream;
 use local_fs::workspace::WorkspaceFiles;
+use scifleet_lsp::{
+    CompletionResult, Cursor, DefinitionQuery, DefinitionResult, DiagnosticsResult, DraftView,
+    FileQuery, HoverResult, LspError, Query, QueryResult,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

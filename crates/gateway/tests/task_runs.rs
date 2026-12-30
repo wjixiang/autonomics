@@ -1142,7 +1142,7 @@ async fn project_rpc(daemon: &TestGateway, grant: &str, name: &str, args: Value)
     };
     let response: Value = Client::new()
         .post(format!(
-            "http://{}/mcp-relay/builtin/autonomics-research/mcp",
+            "http://{}/mcp-relay/builtin/scifleet-research/mcp",
             daemon.addr
         ))
         .bearer_auth(grant)
@@ -3084,8 +3084,8 @@ async fn execution_mode_plan_uses_the_live_queue_tools_and_project_without_claim
     .enumerate()
     {
         let wire = &prompts[index];
-        assert_eq!(wire.matches("[Autonomics Plan mode").count(), 1);
-        let (before, guidance) = wire.split_once("[Autonomics Plan mode").unwrap();
+        assert_eq!(wire.matches("[SciFleet Plan mode").count(), 1);
+        let (before, guidance) = wire.split_once("[SciFleet Plan mode").unwrap();
         assert!(before.contains(text));
         assert!(!wire.contains("Old draft"));
         for term in [
@@ -3118,7 +3118,7 @@ async fn execution_mode_plan_uses_the_live_queue_tools_and_project_without_claim
     }
     assert!(
         prompts[0]
-            .split_once("[Autonomics Plan mode")
+            .split_once("[SciFleet Plan mode")
             .unwrap()
             .0
             .contains("chart.png")
@@ -3127,7 +3127,7 @@ async fn execution_mode_plan_uses_the_live_queue_tools_and_project_without_claim
     assert_eq!(native["queued"], true);
     assert_eq!(prompts[2], "/help");
     assert!(prompts[3].ends_with("Regular message"));
-    assert!(!prompts[3].contains("[Autonomics Plan mode"));
+    assert!(!prompts[3].contains("[SciFleet Plan mode"));
     let task = ok(http.get(&url)).await;
     assert!(task["current"].is_null() && task["plan"].is_null());
     daemon.stop().await;
@@ -3403,7 +3403,7 @@ async fn project_goal_creates_one_task_on_execution_and_direct_chat_stays_outsid
     let lines: Vec<_> = prompts.lines().collect();
     assert!(!lines[1].contains(&work.task_id.to_string()));
     assert!(!lines[2].contains(&work.task_id.to_string()));
-    assert!(lines[2].contains("Autonomics Plan mode"));
+    assert!(lines[2].contains("SciFleet Plan mode"));
     daemon.stop().await;
 }
 
@@ -3462,7 +3462,7 @@ async fn execution_mode_session_plan_and_goal_without_a_task() {
     .await
     .unwrap();
     let prompt = std::fs::read_to_string(daemon.acp.home_dir().join("plan-prompt")).unwrap();
-    assert!(prompt.contains("Autonomics Plan mode") && prompt.contains("project_id"));
+    assert!(prompt.contains("SciFleet Plan mode") && prompt.contains("project_id"));
     let wire: Value = serde_json::from_str(&prompt).unwrap();
     assert!(
         !wire["params"]["prompt"][0]["text"]
@@ -3518,7 +3518,7 @@ async fn execution_mode_session_plan_and_goal_without_a_task() {
     }));
     let turns = std::fs::read_to_string(daemon.acp.home_dir().join("goal-turns")).unwrap();
     assert_eq!(turns.lines().count(), 2);
-    assert!(!turns.contains("Autonomics Plan mode"));
+    assert!(!turns.contains("SciFleet Plan mode"));
     assert!(!turns.contains("Live report plan"));
     assert_eq!(tasks().await, before);
     daemon.stop().await;

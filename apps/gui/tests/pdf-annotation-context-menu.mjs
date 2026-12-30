@@ -64,8 +64,8 @@ try {
   page.on('pageerror', error => errors.push(error.message));
 
   await page.addInitScript(() => {
-    localStorage.setItem('autonomics.lang', 'en');
-    localStorage.setItem('autonomics.pdf.sidebarOpen', '1');
+    localStorage.setItem('scifleet.lang', 'en');
+    localStorage.setItem('scifleet.pdf.sidebarOpen', '1');
   });
 
   await page.route(`${origin}/`, route =>

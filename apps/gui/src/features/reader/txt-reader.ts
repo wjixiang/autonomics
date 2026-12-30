@@ -53,9 +53,9 @@ export const DEFAULT_TXT_APPEARANCE: TxtAppearance = {
   theme: "light",
 };
 
-const READER_SIDEBAR_WIDTH_KEY = "autonomics.txt.sidebarWidth";
-const READER_SIDEBAR_OPEN_KEY = "autonomics.txt.sidebarOpen";
-const READER_APPEARANCE_KEY = "autonomics.txt.readingAppearance";
+const READER_SIDEBAR_WIDTH_KEY = "scifleet.txt.sidebarWidth";
+const READER_SIDEBAR_OPEN_KEY = "scifleet.txt.sidebarOpen";
+const READER_APPEARANCE_KEY = "scifleet.txt.readingAppearance";
 const MAX_SEARCH_RESULTS = 1000;
 
 const READER_RAIL_ICONS: Record<ReaderPane, string> = {
@@ -1176,7 +1176,7 @@ class ZoteroStyleTxtReader {
   private saveReadingLocation() {
     try {
       const max = this.container.scrollHeight - this.container.clientHeight;
-      localStorage.setItem(`autonomics.txt.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`, JSON.stringify({
+      localStorage.setItem(`scifleet.txt.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`, JSON.stringify({
         fraction: max > 0 ? this.container.scrollTop / max : 0,
       }));
     } catch { /* Reading still works when local storage is unavailable. */ }
@@ -1184,7 +1184,7 @@ class ZoteroStyleTxtReader {
 
   private restoreReadingLocation() {
     try {
-      const saved = JSON.parse(localStorage.getItem(`autonomics.txt.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
+      const saved = JSON.parse(localStorage.getItem(`scifleet.txt.readingLocation.${readerLocationId(this.articleId, this.attachmentKey)}`) ?? "null");
       if (!saved || !Number.isFinite(saved.fraction)) return;
       requestAnimationFrame(() => {
         if (this.destroyed) return;

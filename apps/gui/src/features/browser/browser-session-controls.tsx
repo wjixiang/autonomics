@@ -15,7 +15,7 @@ const buttonClass = "shrink-0 rounded border px-2 py-1 hover:bg-accent disabled:
 
 export function BrowserProfiles({ profileId, onSwitch }: { profileId: string; onSwitch: (id: string) => void }) {
   const { t } = useTranslation("context");
-  const bridge = window.autonomicsBrowser;
+  const bridge = window.scifleetBrowser;
   const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +79,7 @@ export function BrowserDownloads({ entries }: { entries: BrowserDownload[] }) {
   const [error, setError] = useState("");
   function manage(action: "cancel" | "dismiss" | "reveal", id: string) {
     setError("");
-    void window.autonomicsBrowser?.downloads(action, id).catch((cause: Error) => setError(cause.message));
+    void window.scifleetBrowser?.downloads(action, id).catch((cause: Error) => setError(cause.message));
   }
 
   return (

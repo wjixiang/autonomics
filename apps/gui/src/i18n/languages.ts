@@ -1,4 +1,4 @@
-export const LANGUAGE_STORAGE_KEY = "autonomics.lang";
+export const LANGUAGE_STORAGE_KEY = "scifleet.lang";
 
 export type Language = "zh" | "en";
 

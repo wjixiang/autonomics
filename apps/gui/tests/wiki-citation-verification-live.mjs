@@ -5,8 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 
 function setting(name) {
-  const value = process.env[`AUTONOMICS_WIKI_LIVE_${name}`];
-  assert.ok(value, `Missing AUTONOMICS_WIKI_LIVE_${name}`);
+  const value = process.env[`SCIFLEET_WIKI_LIVE_${name}`];
+  assert.ok(value, `Missing SCIFLEET_WIKI_LIVE_${name}`);
   return value;
 }
 
@@ -32,7 +32,7 @@ try {
   const context = await browser.newContext({ baseURL: origin.origin, viewport: { width: 1440, height: 1000 } });
   const login = await context.request.post("/api/session", { data: { token: setting("TOKEN") } });
   assert.equal(login.status(), 200, "Gateway browser sign-in failed");
-  await context.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await context.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -96,7 +96,7 @@ try {
     .map(event => event.payload.text).join("\n");
   const titles = events.filter(event => event.kind === "tool_call" && event.payload.status === "completed")
     .map(event => event.payload.title ?? "");
-  assert.ok(titles.some(title => title.includes("autonomics-evidence") && /skill/i.test(title)),
+  assert.ok(titles.some(title => title.includes("scifleet-evidence") && /skill/i.test(title)),
     `No completed evidence skill read. Observed: ${titles.join(", ")}`);
   for (const name of ["wiki_get", "bib_resolve_citekeys", "bib_get_article"]) {
     assert.ok(titles.some(title => title.includes(name)), `No completed ${name} call. Observed: ${titles.join(", ")}`);
@@ -116,8 +116,8 @@ try {
     : supportFragment;
   await page.getByText(resultMarker, { exact: false }).last().waitFor();
 
-  if (process.env.AUTONOMICS_WIKI_LIVE_SCREENSHOT) {
-    await page.screenshot({ path: process.env.AUTONOMICS_WIKI_LIVE_SCREENSHOT });
+  if (process.env.SCIFLEET_WIKI_LIVE_SCREENSHOT) {
+    await page.screenshot({ path: process.env.SCIFLEET_WIKI_LIVE_SCREENSHOT });
   }
   console.log(`PASS: live Wiki citation verification (${detail.models?.current_model_id ?? "model not reported"})`);
   console.log(`Verified completed tools: ${[...new Set(titles)].join(", ")}`);

@@ -26,18 +26,17 @@ async fn response_json(request: RequestBuilder) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an authenticated real ACP adapter and Playwright Chromium"]
 async fn wiki_citation_verification_with_real_acp() {
-    let command =
-        std::env::var("AUTONOMICS_LIVE_ACP_COMMAND").unwrap_or_else(|_| "codex-acp".into());
-    let preset = std::env::var("AUTONOMICS_LIVE_ACP_PRESET").unwrap_or_else(|_| "codex".into());
+    let command = std::env::var("SCIFLEET_LIVE_ACP_COMMAND").unwrap_or_else(|_| "codex-acp".into());
+    let preset = std::env::var("SCIFLEET_LIVE_ACP_PRESET").unwrap_or_else(|_| "codex".into());
     assert!(
         matches!(preset.as_str(), "codex" | "claude-code"),
         "the live citation workflow supports Codex and Claude Code"
     );
-    let args: Vec<String> = std::env::var("AUTONOMICS_LIVE_ACP_ARGS").map_or_else(
+    let args: Vec<String> = std::env::var("SCIFLEET_LIVE_ACP_ARGS").map_or_else(
         |_| Vec::new(),
         |value| {
             serde_json::from_str(&value)
-                .expect("AUTONOMICS_LIVE_ACP_ARGS must be a JSON array of strings")
+                .expect("SCIFLEET_LIVE_ACP_ARGS must be a JSON array of strings")
         },
     );
     let daemon = start_test_gateway().await;
@@ -115,7 +114,7 @@ async fn wiki_citation_verification_with_real_acp() {
             .put(format!("{base}/acp/skills/system/global"))
             .bearer_auth(&daemon.token)
             .json(&json!({
-                "skill_id": "autonomics-evidence",
+                "skill_id": "scifleet-evidence",
                 "harness_ids": [harness_id],
                 "action": "set",
                 "revision": null,
@@ -128,15 +127,15 @@ async fn wiki_citation_verification_with_real_acp() {
     browser
         .current_dir(gui_dir)
         .arg("tests/wiki-citation-verification-live.mjs")
-        .env("AUTONOMICS_WIKI_LIVE_GATEWAY", &origin)
-        .env("AUTONOMICS_WIKI_LIVE_TOKEN", &daemon.token)
-        .env("AUTONOMICS_WIKI_LIVE_ENTRY_ID", entry_id)
-        .env("AUTONOMICS_WIKI_LIVE_ENTRY_TITLE", ENTRY_TITLE)
-        .env("AUTONOMICS_WIKI_LIVE_WORKSPACE_ID", workspace_id)
-        .env("AUTONOMICS_WIKI_LIVE_HARNESS_ID", harness_id)
-        .env("AUTONOMICS_WIKI_LIVE_VALID_CITEKEY", valid_citekey)
-        .env("AUTONOMICS_WIKI_LIVE_MISSING_CITEKEY", MISSING_CITEKEY)
-        .env("AUTONOMICS_WIKI_LIVE_SUPPORT_FRAGMENT", SUPPORT_FRAGMENT)
+        .env("SCIFLEET_WIKI_LIVE_GATEWAY", &origin)
+        .env("SCIFLEET_WIKI_LIVE_TOKEN", &daemon.token)
+        .env("SCIFLEET_WIKI_LIVE_ENTRY_ID", entry_id)
+        .env("SCIFLEET_WIKI_LIVE_ENTRY_TITLE", ENTRY_TITLE)
+        .env("SCIFLEET_WIKI_LIVE_WORKSPACE_ID", workspace_id)
+        .env("SCIFLEET_WIKI_LIVE_HARNESS_ID", harness_id)
+        .env("SCIFLEET_WIKI_LIVE_VALID_CITEKEY", valid_citekey)
+        .env("SCIFLEET_WIKI_LIVE_MISSING_CITEKEY", MISSING_CITEKEY)
+        .env("SCIFLEET_WIKI_LIVE_SUPPORT_FRAGMENT", SUPPORT_FRAGMENT)
         .kill_on_drop(true);
     let exit = tokio::time::timeout(Duration::from_secs(360), browser.status()).await;
 

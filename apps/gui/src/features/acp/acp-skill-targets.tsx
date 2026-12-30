@@ -8,7 +8,7 @@ import { AcpAgentIcon } from "./acp-agent-icon";
 import type { HarnessConfig, SkillInventoryItem, SkillProviderView } from "./acp-types";
 
 export type SkillTargets = { providers: string[]; harness_ids: string[] };
-const targetStore = "autonomics.skills.lastTargets";
+const targetStore = "scifleet.skills.lastTargets";
 
 export function initialSkillTargets(
   item: SkillInventoryItem | undefined,

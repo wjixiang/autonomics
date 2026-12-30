@@ -1,8 +1,8 @@
-//! Shared i18n for the autonomics Rust surfaces (TUI + CLI).
+//! Shared i18n for the scifleet Rust surfaces (TUI + CLI).
 //!
 //! Catalogs live in `locales/` and are embedded at compile time; no runtime
 //! file access. Resolution order (see [`init_locale`]):
-//!   1. `AUTONOMICS_LANG` (exact `zh`/`en`)
+//!   1. `SCIFLEET_LANG` (exact `zh`/`en`)
 //!   2. system locale (`LANG`/`LC_ALL`, any `zh*` → zh)
 //!   3. fallback `en`
 //!
@@ -19,7 +19,7 @@ pub fn init_locale() {
 
 /// Resolve the effective locale without installing it.
 pub fn resolve_locale() -> String {
-    if let Ok(lang) = std::env::var("AUTONOMICS_LANG") {
+    if let Ok(lang) = std::env::var("SCIFLEET_LANG") {
         let lang = lang.trim().to_ascii_lowercase();
         let tag = lang
             .split(['_', '-'])

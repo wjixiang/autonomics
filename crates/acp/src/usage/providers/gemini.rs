@@ -332,7 +332,7 @@ fn write_back(sign_in: &SignIn) {
     if let Some(expires_at) = sign_in.expires_at {
         object.insert("expiry_date".into(), Value::from(expires_at));
     }
-    let temp = path.with_extension("json.autonomics-tmp");
+    let temp = path.with_extension("json.scifleet-tmp");
     let Ok(text) = serde_json::to_string_pretty(&value) else {
         return;
     };

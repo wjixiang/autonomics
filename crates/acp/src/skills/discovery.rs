@@ -83,9 +83,9 @@ const SAME_FOLDER_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 /// `isSkillStagingEntryName`, whose `.*.orca-*` shape is quoted in
 /// `main/bots/bot-skill-copy-prepare.ts`; the helper itself is outside the
 /// sparse checkout). This module's own transactions stage under
-/// `.*.autonomics-*`, which is skipped for the same reason.
+/// `.*.scifleet-*`, which is skipped for the same reason.
 pub fn is_skill_staging_entry_name(name: &str) -> bool {
-    name.starts_with('.') && (name.contains(".orca-") || name.contains(".autonomics-"))
+    name.starts_with('.') && (name.contains(".orca-") || name.contains(".scifleet-"))
 }
 
 /// Folder names Claude's folder sync scratches in, which a walk never enters
@@ -1694,7 +1694,7 @@ mod tests {
             "hidden nested too",
         );
         write(
-            &root.join(".demo.autonomics-stage-1-x").join("SKILL.md"),
+            &root.join(".demo.scifleet-stage-1-x").join("SKILL.md"),
             "staging",
         );
         write(&root.join(".demo.orca-old-1-2").join("SKILL.md"), "staging");
@@ -1840,9 +1840,9 @@ mod tests {
         assert_eq!(skill_file_max_depth(SkillSourceKind::Plugin), 10);
         assert_eq!(skill_file_max_depth(SkillSourceKind::Repo), 5);
         assert_eq!(skill_directory_max_depth(SkillSourceKind::Home), 4);
-        assert!(is_skill_staging_entry_name(".x.autonomics-stage-1-abc"));
+        assert!(is_skill_staging_entry_name(".x.scifleet-stage-1-abc"));
         assert!(is_skill_staging_entry_name(".x.orca-old-1-2"));
-        assert!(!is_skill_staging_entry_name("x.autonomics-stage"));
+        assert!(!is_skill_staging_entry_name("x.scifleet-stage"));
         assert!(!is_skill_staging_entry_name(".agents"));
         assert!(!is_claude_sync_scratch_directory("anything"));
         assert_eq!(MAX_SKILL_DELETE_BATCH, 512);

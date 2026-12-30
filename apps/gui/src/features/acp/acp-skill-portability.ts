@@ -21,8 +21,8 @@ export type SkillProjectCheck = {
 };
 
 const base = "/acp/skills";
-export const lockFormat = "autonomics.skills/v1";
-export const lockFile = "autonomics-skills.lock.json";
+export const lockFormat = "scifleet.skills/v1";
+export const lockFile = "scifleet-skills.lock.json";
 
 export function listSkillCollections(signal: AbortSignal): Promise<SkillCollection[]> {
   return gatewayRequest("GET", base + "/collections", undefined, { signal });
@@ -55,7 +55,7 @@ async function downloadZip(path: string, body: unknown, filename: string) {
 }
 
 export function downloadSkillBundle(names: string[]) {
-  return downloadZip("/locks/bundle", { names }, "autonomics-skills.zip");
+  return downloadZip("/locks/bundle", { names }, "scifleet-skills.zip");
 }
 
 export async function importSkillSource(file: File, invalidMessage: string): Promise<SkillRestoreSource> {

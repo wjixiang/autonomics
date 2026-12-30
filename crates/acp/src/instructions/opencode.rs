@@ -40,7 +40,7 @@ fn env_dir(env: &BTreeMap<String, String>, name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The config folder the child would read without Autonomics: its own `OPENCODE_CONFIG_DIR`,
+/// The config folder the child would read without SciFleet: its own `OPENCODE_CONFIG_DIR`,
 /// else the XDG one. `HOME` comes from `env`; with neither, there is no folder to link.
 /// Ports Orca `openCodeSourceConfigDirectory`.
 pub fn open_code_source_config_directory(env: &BTreeMap<String, String>) -> Option<PathBuf> {
@@ -54,7 +54,7 @@ pub fn open_code_source_config_directory(env: &BTreeMap<String, String>) -> Opti
 /// The plain-JSON object in the named inline `*_CONFIG_CONTENT`; `None` for JSONC, malformed or
 /// non-object content, which a rewrite would lose. Empty content is an empty config. Ports Orca
 /// `readOpenCodeInlineConfig`, whose `JSON.parse` is strict on purpose: comments make the content
-/// one Autonomics must not rewrite, so this is not a job for the crate's JSONC reader.
+/// one SciFleet must not rewrite, so this is not a job for the crate's JSONC reader.
 pub fn read_inline_config(content: Option<&str>) -> Option<Map<String, Value>> {
     let config: Value = match content {
         Some(content) if !content.trim().is_empty() => serde_json::from_str(content).ok()?,

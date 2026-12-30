@@ -14,8 +14,8 @@ pub use bundle::{BundleImport, MAX_ARCHIVE_BYTES};
 pub use restore::{CheckResult, RestoreRequest};
 pub(super) use restore::{Prepared, apply};
 
-const FORMAT: &str = "autonomics.skills/v1";
-const LOCK_FILE: &str = "autonomics-skills.lock.json";
+const FORMAT: &str = "scifleet.skills/v1";
+const LOCK_FILE: &str = "scifleet-skills.lock.json";
 const MAX_LOCK_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,7 +252,7 @@ impl SkillLock {
     }
 
     pub(super) fn validate(&self) -> Result<()> {
-        if self.format != FORMAT {
+        if self.format != FORMAT && self.format != "autonomics.skills/v1" {
             return Err(invalid("skill-lock-format", &self.format));
         }
         validate_count(self.skills.len())?;
@@ -430,7 +430,10 @@ impl Project {
 
     pub(crate) fn read(&self) -> Result<ProjectFile> {
         self.ensure_root()?;
-        let path = self.root.join(LOCK_FILE);
+        let mut path = self.root.join(LOCK_FILE);
+        if matches!(inspect_path(&path), PathState::Missing) {
+            path = self.root.join("autonomics-skills.lock.json");
+        }
         match inspect_path(&path) {
             PathState::Missing => Ok(ProjectFile {
                 revision: None,

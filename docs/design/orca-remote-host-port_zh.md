@@ -1,8 +1,8 @@
-# Orca 远程主机实现与 Autonomics 移植方案
+# Orca 远程主机实现与 SciFleet 移植方案
 
 建议每个 SSH 目标只由一个对象决定何时连接、重试和断开。连接中断时，客户端把执行结果标为待确认，重连后向远端查询。独立执行器负责远端工作目录和计算任务。
 
-源码基线为 Orca `88fb53d` 和 Autonomics `fb2db0d8c`。实验使用隔离的 OpenSSH 和模拟服务。 [上游提交](https://github.com/stablyai/orca/commit/88fb53d14b4cb77160f08faf75b64e0c92aae360)
+源码基线为 Orca `88fb53d` 和 SciFleet `fb2db0d8c`。实验使用隔离的 OpenSSH 和模拟服务。 [上游提交](https://github.com/stablyai/orca/commit/88fb53d14b4cb77160f08faf75b64e0c92aae360)
 
 ## Orca 如何管理 SSH 主机
 
@@ -33,15 +33,15 @@ Orca 也支持用户自行运行 `orca serve`，由客户端配对访问。两�
 
 重构前后用同一主机对比从点击连接到首个工作区请求成功的时间、每次重连的 SSH 握手次数及断开后的残留转发数。
 
-## Autonomics 独立执行器
+## SciFleet 独立执行器
 
 Agent、ACP 会话和模型配置由本机管理。远端执行器通过 SSH 转发的 Unix 套接字提供工作区目录、任务提交、状态、日志和取消。每个任务的 UUID 在启动前写入远端状态目录。SSH 重连后使用同一 UUID 查询任务。执行器重启时将无法确认的活动任务标记为 `unknown`。
 
-1. 使用 `cargo build --release --locked -p autonomics-executor` 构建，将二进制安装到远端 SSH 登录账户下。
-2. 创建执行器的 TOML 配置，替换示例路径，并在该账户的服务管理器下运行 `autonomics-executor serve --config /home/research/executor.toml`。
+1. 使用 `cargo build --release --locked -p scifleet-executor` 构建，将二进制安装到远端 SSH 登录账户下。
+2. 创建执行器的 TOML 配置，替换示例路径，并在该账户的服务管理器下运行 `scifleet-executor serve --config /home/research/executor.toml`。
 
    ```toml
-   state_dir = "/home/research/.autonomics-executor"
+   state_dir = "/home/research/.scifleet-executor"
 
    [[workspaces]]
    id = "project"
@@ -57,7 +57,7 @@ Agent、ACP 会话和模型配置由本机管理。远端执行器通过 SSH 转
 
 ## 本机 Agent 会话授权
 
-在会话检查器的 **MCP 服务器 → 远程执行授权** 中，选择已连接的执行器和工作区，授权给当前会话。会话启用 MCP 后，支持 HTTP MCP 的 Agent 在启动时获得 `autonomics-remote`。升级前已启动的会话通过重启接入该服务。目标授权在本机 Gateway 重启后重新设置。
+在会话检查器的 **MCP 服务器 → 远程执行授权** 中，选择已连接的执行器和工作区，授权给当前会话。会话启用 MCP 后，支持 HTTP MCP 的 Agent 在启动时获得 `scifleet-remote`。升级前已启动的会话通过重启接入该服务。目标授权在本机 Gateway 重启后重新设置。
 
 Agent 从 `remote_list_hosts` 和 `remote_list_workspaces` 获取已授权目标。调用 `remote_exec` 或 `remote_job_cancel` 时，用户在本机对话中确认本次操作。审批卡片展示目标、工作目录和参数，会话的自动批准设置只应用于原有工具。撤销工作区会关闭该会话对该目标的访问以及待处理审批。已启动的任务可以通过本机任务 API 查询或取消。
 

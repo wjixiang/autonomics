@@ -1,7 +1,7 @@
 // Resource Monitor in the workbench status bar (Playwright).
 // Verifies the status-bar trigger, Memory owner-split card, sortable resource
 // tree (workspaces, ACP agent sessions, LSP servers, shared MCP servers,
-// Electron browser tabs, Autonomics app buckets), Processes tab details &
+// Electron browser tabs, SciFleet app buckets), Processes tab details &
 // multi-select, and stop-process confirmation flow.
 // Run with: node tests/resource-monitor.mjs
 import { chromium } from 'playwright';
@@ -43,8 +43,8 @@ try {
   });
 
   await page.addInitScript(() => {
-    localStorage.setItem('autonomics.lang', 'en');
-    window.autonomicsDesktop = {
+    localStorage.setItem('scifleet.lang', 'en');
+    window.scifleetDesktop = {
       saveFile: async () => null,
       getProcessMetrics: async () => ({
         collectedAt: Date.now(),
@@ -255,7 +255,7 @@ try {
 
   const popoverText = await popover.textContent();
   assert.match(popoverText, /Memory/);
-  assert.match(popoverText, /Autonomics/);
+  assert.match(popoverText, /SciFleet/);
   assert.match(popoverText, /Browser/);
   assert.match(popoverText, /Agents/);
   assert.match(popoverText, /Services/);
@@ -266,8 +266,8 @@ try {
   assert.match(popoverText, /Nature Paper/);
   assert.match(popoverText, /16 cores · load 1\.42/);
 
-  // Expand Autonomics app row to see Gateway, Main, Renderer, Other
-  await popover.getByRole('button', { name: 'Expand Autonomics' }).click();
+  // Expand SciFleet app row to see Gateway, Main, Renderer, Other
+  await popover.getByRole('button', { name: 'Expand SciFleet' }).click();
   const expandedText = await popover.textContent();
   assert.match(expandedText, /Gateway/);
   assert.match(expandedText, /Main/);

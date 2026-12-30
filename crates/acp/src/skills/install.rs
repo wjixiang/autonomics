@@ -236,9 +236,9 @@ impl SkillScope {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum SkillInstallSource {
-    /// A versioned package shipped with Autonomics.
+    /// A versioned package shipped with SciFleet.
     System { id: String, version: String },
-    /// A scanned skill transferred to Autonomics' managed store.
+    /// A scanned skill transferred to SciFleet' managed store.
     Adopted {
         #[cfg_attr(feature = "schema", schema(value_type = String))]
         former_path: PathBuf,
@@ -2271,12 +2271,12 @@ fn sweep_staging(
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
             if !name.starts_with('.')
-                || !(name.contains(".autonomics-stage-") || name.contains(".orca-stage-"))
+                || !(name.contains(".scifleet-stage-") || name.contains(".orca-stage-"))
                 || entry.file_type().is_ok_and(|kind| kind.is_symlink())
             {
                 continue;
             }
-            // `.<skill>.autonomics-stage-…`: a staging tree of a skill this ledger knows.
+            // `.<skill>.scifleet-stage-…`: a staging tree of a skill this ledger knows.
             let skill = names
                 .iter()
                 .any(|skill| name.starts_with(&format!(".{skill}.")))
@@ -3378,7 +3378,7 @@ mod tests {
         // A canonical step that cannot be made leaves nothing at all.
         let other = make_skill(&fixture.base.path().join("src").join("other"), "other", "");
         write(
-            &home.join(".kiro/skills/.other.autonomics-stage-1-stale"),
+            &home.join(".kiro/skills/.other.scifleet-stage-1-stale"),
             "stale",
         );
         let request = InstallSkillRequest {
@@ -3756,8 +3756,8 @@ mod tests {
         );
 
         // A crash after the old tree was displaced and the new one published, before the ledger.
-        let staged = home.join(".agents/skills/.deploy-helper.autonomics-stage-1-a");
-        let backup = home.join(".agents/skills/.deploy-helper.autonomics-old-1-b");
+        let staged = home.join(".agents/skills/.deploy-helper.scifleet-stage-1-a");
+        let backup = home.join(".agents/skills/.deploy-helper.scifleet-old-1-b");
         write(&staged.join("SKILL.md"), &skill_doc("deploy-helper", "v2"));
         std::fs::rename(&canonical, &backup).unwrap();
         std::fs::rename(&staged, &canonical).unwrap();
@@ -3813,7 +3813,7 @@ mod tests {
         );
         // A leftover staging tree in a root the ledger knows is swept.
         write(
-            &home.join(".agents/skills/.deploy-helper.autonomics-stage-2-c"),
+            &home.join(".agents/skills/.deploy-helper.scifleet-stage-2-c"),
             "stale",
         );
         write(&home.join(".agents/skills/keep.txt"), "not ours");
@@ -3832,7 +3832,7 @@ mod tests {
         let committed_id = list_installed(&fixture.ledger()).unwrap()[0]
             .operation_id
             .clone();
-        let displaced = home.join(".agents/skills/.deploy-helper.autonomics-old-3-d");
+        let displaced = home.join(".agents/skills/.deploy-helper.scifleet-old-3-d");
         write(&displaced.join("SKILL.md"), "old");
         let journal = Journal {
             id: committed_id,

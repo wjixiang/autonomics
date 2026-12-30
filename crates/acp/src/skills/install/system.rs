@@ -687,7 +687,7 @@ mod tests {
             ledger_dir: ledger_dir.clone(),
             provider_roots: BTreeMap::from([("claude-code", claude_root.clone())]),
         };
-        let legacy_path = root.join("project/.agents/skills/autonomics-evidence/SKILL.md");
+        let legacy_path = root.join("project/.agents/skills/scifleet-evidence/SKILL.md");
         std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
         std::fs::write(&legacy_path, "legacy workspace skill").unwrap();
         let mut ledger = read_ledger(&ledger_dir).unwrap();
@@ -796,12 +796,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let ledger_dir = directory.path().join("ledger");
         std::fs::create_dir_all(ledger_dir.join(JOURNAL_DIR)).unwrap();
-        let canonical = directory.path().join("autonomics-evidence");
+        let canonical = directory.path().join("scifleet-evidence");
         std::fs::create_dir(&canonical).unwrap();
         std::fs::write(canonical.join("SKILL.md"), "original").unwrap();
         let mut journal = Journal {
             id: "test-removal".into(),
-            name: "autonomics-evidence".into(),
+            name: "scifleet-evidence".into(),
             destination_identity: "workspace-root".into(),
             canonical_path: canonical.clone(),
             started_at: 0,

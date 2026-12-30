@@ -96,8 +96,8 @@ cli.bib.repairDone:
   en: "Repaired %{count} legacy full-text attachments; original attachment keys and annotations preserved."
   zh: "已修复 %{count} 条旧版全文附件;原始附件键与批注均已保留。"
 cli.bib.requestsUploadHint:
-  en: "To upload: autonomics bib upload --pdf <file> --article-id <id> --collection-id <id>"
-  zh: "上传命令:autonomics bib upload --pdf <文件> --article-id <id> --collection-id <id>"
+  en: "To upload: scifleet bib upload --pdf <file> --article-id <id> --collection-id <id>"
+  zh: "上传命令:scifleet bib upload --pdf <文件> --article-id <id> --collection-id <id>"
 cli.bib.specifyReextractTarget:
   en: "Specify --article-id <ID> or --all-missing."
   zh: "请指定 --article-id <ID> 或 --all-missing。"
@@ -120,8 +120,8 @@ cli.guide.gatewayNotRunning:
   en: "gateway: not running"
   zh: "gateway:未运行"
 cli.guide.gatewayProbeFailed:
-  en: "gateway: cannot probe (%{error}) — check 'autonomics serve status'"
-  zh: "gateway:无法探测(%{error})—— 请检查 'autonomics serve status'"
+  en: "gateway: cannot probe (%{error}) — check 'scifleet serve status'"
+  zh: "gateway:无法探测(%{error})—— 请检查 'scifleet serve status'"
 cli.guide.localReadiness:
   en: "local readiness (offline checks)"
   zh: "本地就绪检查(离线)"
@@ -129,17 +129,17 @@ cli.guide.nextSteps:
   en: "next steps"
   zh: "后续步骤"
 cli.guide.stepServe:
-  en: "`autonomics serve`       # then start the daemon"
-  zh: "`autonomics serve`       # 然后启动守护进程"
+  en: "`scifleet serve`       # then start the daemon"
+  zh: "`scifleet serve`       # 然后启动守护进程"
 cli.guide.stepServeClean:
-  en: "`autonomics serve`       # readiness is clean — start the daemon"
-  zh: "`autonomics serve`       # 就绪检查已通过 —— 启动守护进程"
+  en: "`scifleet serve`       # readiness is clean — start the daemon"
+  zh: "`scifleet serve`       # 就绪检查已通过 —— 启动守护进程"
 cli.guide.stepServeRestart:
-  en: "`autonomics serve restart`  # restart it once the gap above is fixed"
-  zh: "`autonomics serve restart`  # 在补齐后的状态上重启"
+  en: "`scifleet serve restart`  # restart it once the gap above is fixed"
+  zh: "`scifleet serve restart`  # 在补齐后的状态上重启"
 cli.guide.stepServeStopDone:
-  en: "`autonomics serve stop` when you are done"
-  zh: "结束时执行 `autonomics serve stop`"
+  en: "`scifleet serve stop` when you are done"
+  zh: "结束时执行 `scifleet serve stop`"
 cli.guide.stepOpenGui:
   en: "Open http://%{address}/ to configure an ACP harness and start a session."
   zh: "打开 http://%{address}/，配置 ACP harness 并启动会话。"
@@ -208,8 +208,8 @@ cli.config.shadowed:
   en: "stored %{key}, but the environment variable %{var} is set and still overrides it; unset %{var} to use the stored value"
   zh: "已存储 %{key},但环境变量 %{var} 已设置并仍然覆盖它;取消设置 %{var} 后才会使用存储值"
 cli.config.restart:
-  en: "# restart the daemon to apply: `autonomics serve restart`"
-  zh: "# 重启 daemon 后生效:`autonomics serve restart`"
+  en: "# restart the daemon to apply: `scifleet serve restart`"
+  zh: "# 重启 daemon 后生效:`scifleet serve restart`"
 cli.config.forgot:
   en: "forgot %{key}"
   zh: "已清除 %{key}"

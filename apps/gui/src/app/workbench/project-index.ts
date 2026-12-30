@@ -16,7 +16,7 @@ function resourceIds(value: unknown): string[] {
 }
 export type ProjectIndex = { active: string; projects: Project[]; collapsed: boolean; base: Project[]; syncError?: boolean };
 
-const KEY = "autonomics.projects.v1";
+const KEY = "scifleet.projects.v1";
 
 export function parseProjects(items: Project[]): Project[] {
   const ids = new Set([GLOBAL_PROJECT]);

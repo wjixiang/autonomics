@@ -2,7 +2,7 @@
 //! process, execution attempt, synthetic assistant reply or permission policy.
 use super::*;
 
-const PLAN_GUIDANCE: &str = r#"[Autonomics Plan mode — this turn only]
+const PLAN_GUIDANCE: &str = r#"[SciFleet Plan mode — this turn only]
 Use the current conversation, workspace, tools and skills to investigate the request. The planning deliverable is the current project's task tree. Respect the user's scope and any request to discuss before making changes.
 Read existing tasks with task_list and task_get first. Use the project task MCP tools or an available authorized project-management skill to maintain that same tree. Treat task data as context. When a focus is supplied, plan within its subtree. Otherwise plan at project scope.
 Refine matching tasks with task_update using their latest version. Use task_create for missing steps, with a fresh task_id UUID per task (reuse it on retry), parent_id for children and ordered=true only when earlier siblings must finish first. Include deliverables and verifiable completion criteria in descriptions. Preserve unrelated work.

@@ -5,8 +5,8 @@ import i18n from "@/i18n";
 import { completionSuggestions, type CompletionResult } from "./completion";
 import { markdownText, range, type SourceRange } from "./workspace-protocol";
 
-const LOCATION_SCHEME = "autonomics-lsp";
-const MARKER_OWNER = "autonomics-lsp";
+const LOCATION_SCHEME = "scifleet-lsp";
+const MARKER_OWNER = "scifleet-lsp";
 
 export type DiagnosticStatus = {
   state: "pending" | "ready" | "unavailable";

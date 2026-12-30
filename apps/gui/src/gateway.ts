@@ -48,7 +48,7 @@ export type DesktopProcessMetrics = {
 
 declare global {
   interface Window {
-    autonomicsDesktop?: {
+    scifleetDesktop?: {
       openExternalLink?(address: string): Promise<void>;
       saveFile(filename: string, bytes: Uint8Array): Promise<string | null>;
       openAcpWorkspaceFile?(workspaceId: string, path: string, action: AcpFileOpenAction): Promise<void>;
@@ -99,15 +99,15 @@ export function webApiPath(path: string): string {
 }
 
 export function openAcpWorkspaceFileOnDesktop(workspaceId: string, path: string, action: AcpFileOpenAction): Promise<void> {
-  const desktop = window.autonomicsDesktop;
+  const desktop = window.scifleetDesktop;
   if (!desktop?.openAcpWorkspaceFile) {
-    return Promise.reject(new Error("System file actions require the Autonomics ARE desktop app."));
+    return Promise.reject(new Error("System file actions require the SciFleet desktop app."));
   }
   return desktop.openAcpWorkspaceFile(workspaceId, path, action);
 }
 
 export function pickSystemFolder(title?: string): Promise<string | null> {
-  const desktop = window.autonomicsDesktop;
+  const desktop = window.scifleetDesktop;
   if (!desktop?.pickFolder) return Promise.resolve(null);
   return desktop.pickFolder(title);
 }
@@ -614,7 +614,7 @@ export async function downloadBibAttachment(
   // Metadata may contain a path; only suggest a filename to the save dialog.
   const name = filename.split(/[\\/]/).pop()?.replace(/[\x00-\x1f]/g, "_") || "attachment";
   const { bytes, contentType } = await fetchBibFulltextRaw(articleId, attachmentKey, expectedHash);
-  if (window.autonomicsDesktop) return window.autonomicsDesktop.saveFile(name, bytes);
+  if (window.scifleetDesktop) return window.scifleetDesktop.saveFile(name, bytes);
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: contentType }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -632,7 +632,7 @@ export async function saveTextFile(
   contents: string,
   contentType = "text/plain",
 ): Promise<string | null> {
-  if (window.autonomicsDesktop) return window.autonomicsDesktop.saveFile(defaultPath, new TextEncoder().encode(contents));
+  if (window.scifleetDesktop) return window.scifleetDesktop.saveFile(defaultPath, new TextEncoder().encode(contents));
 
   const url = URL.createObjectURL(new Blob([contents], { type: contentType }));
   const anchor = document.createElement("a");
@@ -664,7 +664,7 @@ export function watchBibCollections(onChange: () => void): () => void {
 /** Save binary exports through the desktop chooser or browser download. */
 export async function saveBinaryFile(defaultPath: string, bytes: Uint8Array, contentType: string): Promise<string | null> {
   const filename = defaultPath.split(/[\\/]/).pop()?.replace(/[\x00-\x1f]/g, "_") || "export";
-  if (window.autonomicsDesktop) return window.autonomicsDesktop.saveFile(filename, bytes);
+  if (window.scifleetDesktop) return window.scifleetDesktop.saveFile(filename, bytes);
   const url = URL.createObjectURL(new Blob([bytes.slice()], {type: contentType}));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);

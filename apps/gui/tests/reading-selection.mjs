@@ -56,8 +56,8 @@ try {
   await page.goto('http://127.0.0.1:1426/');
   const open = async (edition=false) => {
     const restoresReadingMode = await page.evaluate(async edition => {
-      localStorage.setItem('autonomics.pdf.sidebarOpen', '0');
-      const restores = JSON.parse(localStorage.getItem('autonomics.pdf.readingLocation.reading-selection') ?? 'null')?.enabled;
+      localStorage.setItem('scifleet.pdf.sidebarOpen', '0');
+      const restores = JSON.parse(localStorage.getItem('scifleet.pdf.readingLocation.reading-selection') ?? 'null')?.enabled;
       const { openPdfReader } = await import('/src/features/reader/pdf-reader.ts');
       window.reader = await openPdfReader({ articleId: 'reading-selection', title: 'Precise partial highlights',...(edition ? {attachmentKey:'current',expectedHash:'current-hash'} : {}) });
       return edition ? false : restores;

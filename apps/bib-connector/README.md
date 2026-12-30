@@ -1,14 +1,14 @@
-# Autonomics 浏览器文献导入插件
+# SciFleet 浏览器文献导入插件
 
 可直接加载的 Chromium Manifest V3 插件（Chrome / Edge 开发者模式），架构对齐 Zotero Connector：工具栏一键保存、翻译器注册表、页面内进度窗、多条目选择、PDF 附件自动上传、离线队列。无需构建或安装 npm 依赖（打包仅需 Python 3）。
 
 ## 使用
 
-1. 启动含 `/api/v1/bib/*` 接口的 Autonomics 网关。
+1. 启动含 `/api/v1/bib/*` 接口的 SciFleet 网关。
 2. `chrome://extensions`（Edge 为 `edge://extensions`）启用开发者模式，"加载已解压的扩展程序"选择本目录（或 `dist/unpacked`）。
-3. 首次使用右键工具栏图标 → "Connector settings…"（或未配置时直接点按钮）打开设置页：填网关地址（如 `http://127.0.0.1:8765`）与 token（网关机器的 `~/.autonomics/gateway.token`），点 **Connect**。核对网关、默认库和目标集合，点 **Confirm target**。更换网关后重新确认。
+3. 首次使用右键工具栏图标 → "Connector settings…"（或未配置时直接点按钮）打开设置页：填网关地址（如 `http://127.0.0.1:8765`）与 token（网关机器的 `~/.scifleet/gateway.token`），点 **Connect**。核对网关、默认库和目标集合，点 **Confirm target**。更换网关后重新确认。
 4. 勾选 **Detect pages automatically** 后，插件会申请全站读取权限并在每次导航后自动检测页面；工具栏按钮显示检测结果：绿点 `●` 表示可保存条目、数字角标表示多结果列表页、灰 `×` 表示网关不可达。
-5. 在论文页点击工具栏按钮或按 **Ctrl+Shift+S**（或右键菜单 "Save to Autonomics"）即保存：页面内弹出进度窗，元数据入库后自动下载 `citation_pdf_url` 指向的 PDF 并作为首选附件上传。
+5. 在论文页点击工具栏按钮或按 **Ctrl+Shift+S**（或右键菜单 "Save to SciFleet"）即保存：页面内弹出进度窗，元数据入库后自动下载 `citation_pdf_url` 指向的 PDF 并作为首选附件上传。
 6. 列表页（PubMed 检索、arXiv 列表、COinS 页面）会在进度窗内给出勾选列表，确认后逐条抓取保存。
 7. 网关不可达时自动落离线队列；设置页（右键图标 → Connector settings…）可重试。队列绑定原网关，避免误导入其他库。
 
@@ -30,13 +30,13 @@
 
 ```bash
 cd apps/bib-connector
-npm run build        # 生成 dist/unpacked、dist/autonomics-bib-connector.zip、dist/SHA256SUMS（可复现）
+npm run build        # 生成 dist/unpacked、dist/scifleet-bib-connector.zip、dist/SHA256SUMS（可复现）
 node --test tests/*.test.mjs
 ```
 
 测试（headless Chromium，经 apps/gui 的 Playwright，可用 `PDF_TEST_CHROMIUM` 指定可执行文件）覆盖：翻译器真实 DOM 检测（出版社/PubMed/arXiv/COinS/普通页面）、popup 凭据与含 PDF 附件的保存重试、进度窗渲染与选择、以及真实扩展加载的 E2E（检测→图标→保存→附件上传）。真实 Chrome 的权限弹窗与工具栏点击仍需人工验收。
 
-构建还生成 `dist/autonomics-bib-connector-{chrome,edge,firefox}.zip`，可在 dist 目录运行 `sha256sum -c SHA256SUMS`。Firefox 142+ 可用解压后的 manifest.json 临时加载。各平台包均未上架。
+构建还生成 `dist/scifleet-bib-connector-{chrome,edge,firefox}.zip`，可在 dist 目录运行 `sha256sum -c SHA256SUMS`。Firefox 142+ 可用解压后的 manifest.json 临时加载。各平台包均未上架。
 
 升级前保留旧包。开发者模式下关闭浏览器，在原路径替换解压目录，使用原配置文件重新打开并核对待发送列表。回退时原路径换回旧包，不卸载扩展、不清除本地存储。旧版不支持的新任务先保留，恢复新版并核对目标后再重试。
 

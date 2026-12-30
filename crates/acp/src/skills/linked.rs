@@ -9,7 +9,7 @@
 //! folder of links), and the own-skills linking of `bot-own-skills.ts` and
 //! `bot-own-skills-dir-link.ts` (the tracked copies are in `home_copies`).
 //!
-//! Adaptation: Autonomics has no Orca "bots", so the bot home — a folder with
+//! Adaptation: SciFleet has no Orca "bots", so the bot home — a folder with
 //! `skills/<name>/SKILL.md` — is an explicit path ([`link_skill_home`]), and
 //! the flag that made Orca copy instead of link for Antigravity on Windows
 //! is the `copies` argument.
@@ -1422,7 +1422,7 @@ mod tests {
             );
         }
         assert!(
-            !home.join(".autonomics").exists(),
+            !home.join(".scifleet").exists(),
             "no manifest without copies"
         );
         // A skill written afterwards shows up under both folders with no further call.
@@ -1654,7 +1654,7 @@ mod tests {
         use super::*;
         use std::os::unix::fs::MetadataExt;
 
-        const MANIFEST: &str = ".autonomics/skill-copies.json";
+        const MANIFEST: &str = ".scifleet/skill-copies.json";
 
         fn manifest_of(home: &Path) -> crate::skills::home_copies::CopyEntries {
             crate::skills::home_copies::read_entries(home, &std::fs::canonicalize(home).unwrap())
@@ -1912,7 +1912,7 @@ mod tests {
                 "---\nname: triage\ndescription: Skill triage v1\n---\nv1\n",
             );
             // Block the manifest folder with a plain file.
-            write(&home.join(".autonomics"), "not-a-dir");
+            write(&home.join(".scifleet"), "not-a-dir");
             let report = link_skill_home(&home, true).unwrap();
             assert!(std::fs::symlink_metadata(home.join(".agents/skills/triage")).is_err());
             assert!(
@@ -1922,7 +1922,7 @@ mod tests {
                     .any(|kept| kept.path == home.join(".agents/skills")
                         && kept.reason == "copy manifest unreadable")
             );
-            std::fs::remove_file(home.join(".autonomics")).unwrap();
+            std::fs::remove_file(home.join(".scifleet")).unwrap();
             link_skill_home(&home, true).unwrap();
             assert_eq!(
                 std::fs::read_to_string(home.join(".agents/skills/triage/SKILL.md")).unwrap(),

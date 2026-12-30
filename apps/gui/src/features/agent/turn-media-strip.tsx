@@ -2,7 +2,7 @@
  * Turn-level image gallery (`TurnMediaStrip`) and unified lightbox (`TurnImageLightbox`).
  *
  * Renders non-inlined images produced during a turn directly in the turn result
- * area (outside collapsed trace/work panels), and opens Autonomics' existing
+ * area (outside collapsed trace/work panels), and opens SciFleet' existing
  * `ImageMarkupDialog` on click so users can inspect, zoom, navigate all images
  * in the turn, or draw annotations directly back into the next prompt.
  */

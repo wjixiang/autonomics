@@ -3,7 +3,7 @@
 //! Two credentials are accepted:
 //!
 //! - the long-lived gateway bearer token — used by the desktop app and
-//!   by CLI clients that read `~/.autonomics/gateway.token` off the
+//!   by CLI clients that read `~/.scifleet/gateway.token` off the
 //!   machine the daemon runs on;
 //! - an opaque browser session id, carried in an `HttpOnly` cookie.
 //!
@@ -27,7 +27,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
 /// Name of the cookie carrying a browser session id.
-pub const SESSION_COOKIE: &str = "autonomics_session";
+pub const SESSION_COOKIE: &str = "scifleet_session";
 
 /// How long a browser session stays valid.
 pub const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -297,21 +297,21 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
-            "other=1; autonomics_session=abc123; trailing=2"
+            "other=1; scifleet_session=abc123; trailing=2"
                 .parse()
                 .unwrap(),
         );
         assert_eq!(read_session_cookie(&headers).as_deref(), Some("abc123"));
 
         let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, "autonomics_session=".parse().unwrap());
+        headers.insert(header::COOKIE, "scifleet_session=".parse().unwrap());
         assert_eq!(read_session_cookie(&headers), None);
     }
 
     #[test]
     fn cookie_carries_httponly_and_samesite() {
         let cookie = session_cookie("abc", SESSION_TTL, false);
-        assert!(cookie.contains("autonomics_session=abc"));
+        assert!(cookie.contains("scifleet_session=abc"));
         assert!(cookie.contains("HttpOnly"));
         assert!(cookie.contains("SameSite=Strict"));
         assert!(!cookie.contains("Secure"));

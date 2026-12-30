@@ -120,7 +120,7 @@ export class CitationFields {
       if (!template) {
         const props = make("sdtPr");
         while (ids.has(String(id))) id++;
-        props.append(make("alias", "Autonomics"), make("tag", writing.tag + key), make("id", String(id++)));
+        props.append(make("alias", "SciFleet"), make("tag", writing.tag + key), make("id", String(id++)));
         control.append(props, make("sdtContent"));
       }
       child(control, "sdtContent")!.replaceChildren(...Array.from(link.childNodes));

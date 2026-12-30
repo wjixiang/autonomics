@@ -3,7 +3,7 @@
     "boot": {
       "connecting": "正在连接 Gateway…",
       "tokenTitle": "需要 Gateway 令牌",
-      "tokenBody": "令牌在运行 Gateway 的机器上:~/.autonomics/gateway.token (或环境变量 AUTONOMICS_HTTP_API_TOKEN)。令牌只提交一次,之后由 HttpOnly 会话 Cookie 维持登录。",
+      "tokenBody": "令牌在运行 Gateway 的机器上:~/.scifleet/gateway.token (或环境变量 SCIFLEET_HTTP_API_TOKEN)。令牌只提交一次,之后由 HttpOnly 会话 Cookie 维持登录。",
       "tokenPlaceholder": "Gateway 令牌",
       "connectingBusy": "连接中…",
       "connect": "连接",

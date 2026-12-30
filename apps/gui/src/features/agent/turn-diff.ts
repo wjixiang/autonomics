@@ -1,6 +1,6 @@
 // Ported from Orca's native-chat turn-diff engine (`iz` / `w4` / `a4` / `i4` / `bn`):
 // extracts per-file line diffs from completed file-editing tool calls (both ACP
-// harnesses and Autonomics' built-in `fs` / edit tools), aggregates them per turn
+// harnesses and SciFleet' built-in `fs` / edit tools), aggregates them per turn
 // across renames and repeated edits, and anchors each summary to the turn's tail.
 import type { ChatItem, ChatToolFileEdit } from "@/types";
 import { parseToolCall, parseToolResult } from "./work-container";

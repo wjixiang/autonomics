@@ -1,7 +1,7 @@
 //! Single-writer advisory lock for the runtime state directory.
 //!
 //! The gateway acquires an exclusive file lock on
-//! `<state_dir>/runtime.lock` before opening the service databases. Two Autonomics
+//! `<state_dir>/runtime.lock` before opening the service databases. Two SciFleet
 //! processes pointing at the same `state_dir` (e.g. the gateway daemon and
 //! a second `tui serve`) would otherwise double-write `agent.db` /
 //! `bib.db`; database-level dual-writer consistency is a much bigger

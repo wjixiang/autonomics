@@ -1,12 +1,12 @@
 # Headless 运行模式设计(初步)
 
-状态:**gateway 单一路径**(2026-09 起)——`autonomics run` 经 gateway daemon 执行(`crates/headless::gateway_runner::run_via_gateway`,RunEvent 契约与退出码不变)。**进程内 `run_task` 与 `--ephemeral`/per-run VFS mounts 已整体移除**(双路径维护成本高于其价值;benchmark 隔离待未来一次性 isolated gateway backend,见 §3.1)。CLI:`autonomics run`(--name / --json / -o / --model / --timeout / --manifest);退出码 0/1/2/3(agent profile 系统已移除,统一为单一 agent 模板)。每个 agent 只有一条持久上下文,按 `--name` 恢复;agent 内的 --session/--list-sessions 已随多会话模型移除,历史经存储 API 只读访问。RunEvent 与 manifest 通过 `run_id` 关联;Ctrl+C 与输出管道断连会协作取消远端 turn。剩余:P2 的 --output-schema、多 turn stdin 脚本,P3 的多 agent 网络运行,以及一次性 isolated gateway backend。参考实现:codex-rs `exec` 子命令(`/mnt/disk3/codex/codex-rs/exec`)。
+状态:**gateway 单一路径**(2026-09 起)——`scifleet run` 经 gateway daemon 执行(`crates/headless::gateway_runner::run_via_gateway`,RunEvent 契约与退出码不变)。**进程内 `run_task` 与 `--ephemeral`/per-run VFS mounts 已整体移除**(双路径维护成本高于其价值;benchmark 隔离待未来一次性 isolated gateway backend,见 §3.1)。CLI:`scifleet run`(--name / --json / -o / --model / --timeout / --manifest);退出码 0/1/2/3(agent profile 系统已移除,统一为单一 agent 模板)。每个 agent 只有一条持久上下文,按 `--name` 恢复;agent 内的 --session/--list-sessions 已随多会话模型移除,历史经存储 API 只读访问。RunEvent 与 manifest 通过 `run_id` 关联;Ctrl+C 与输出管道断连会协作取消远端 turn。剩余:P2 的 --output-schema、多 turn stdin 脚本,P3 的多 agent 网络运行,以及一次性 isolated gateway backend。参考实现:codex-rs `exec` 子命令(`/mnt/disk3/codex/codex-rs/exec`)。
 
 ## 0. 背景与目标
 
-当前 autonomics 唯一的 LLM agent 运行入口是交互式 TUI。RuntimeHost、agentik-core
+当前 scifleet 唯一的 LLM agent 运行入口是交互式 TUI。RuntimeHost、agentik-core
 会话循环、工具体系本身是 UI 无关的,但全部初始化逻辑绑在 ratatui `App` 的生命周期里
-(`crates/autonomics-tui/src/app/mod.rs:79`),导致:
+(`crates/scifleet-tui/src/app/mod.rs:79`),导致:
 
 - 脚本 / CI / 定时任务无法复用 agent 能力;
 - 与 BioMNI 调研中 "typed, auditable harness" 的核心主张不匹配——评测需要无人值守运行。
@@ -18,7 +18,7 @@
 
 - 多轮交互式 REPL(codex 同样把交互留给 TUI,exec 只做单 turn + resume);
 - 多 agent 网络编排(现有 `AgentNetwork` + `TerminationSpec` 的暴露留到后期);
-- 审批/沙箱策略层(autonomics 当前无此层);
+- 审批/沙箱策略层(scifleet 当前无此层);
 - app-server 式 RPC 协议层(理由见 §1.2)。
 
 ## 1. 从 codex exec 借鉴的设计
@@ -52,7 +52,7 @@
 
 - **app-server JSON-RPC 协议层**:codex exec 现在经 `InProcessAppServerClient`
   走 app-server 协议,是因为它要同时服务 IDE / TUI / cloud 多前端并支持跨进程。
-  autonomics 的 TUI 与未来的 headless 在同进程直连 `RuntimeHost`,引入 RPC 层
+  scifleet 的 TUI 与未来的 headless 在同进程直连 `RuntimeHost`,引入 RPC 层
   属于为时过早的抽象。库 API + JSONL 输出契约已覆盖需求;未来若出现独立 daemon
   需求再升级。
   > **2026-09 更新**:独立 daemon 需求已落地——见
@@ -60,21 +60,21 @@
   > headless 走 gateway 的迁移(P3)规划在该文档 §11;后续进程内路径整体移除,
   > gateway 成为唯一执行路径(见状态行)。
 - **item 回填机制**(turn.completed 后调 thread/read 补齐 items):它源于
-  app-server 通道背压丢事件。autonomics 事件通道是 unbounded mpsc,无此问题。
+  app-server 通道背压丢事件。scifleet 事件通道是 unbounded mpsc,无此问题。
 
 ## 2. 架构
 
 一个新库 crate + 一个薄子命令;不建独立二进制(codex 模式:一个二进制,多个前端)。
 
 ```
-crates/headless/              # 新库 crate:autonomics-headless
+crates/headless/              # 新库 crate:scifleet-headless
   src/
     lib.rs                    # run_task(): 库入口(供 adapter、测试、CLI 复用)
     cli.rs                    # RunArgs(clap 定义;供 TUI 二进制复用)
     event.rs                  # RunEvent 外部 JSONL schema(独立于 AgentEvent)
     processor.rs              # OutputProcessor trait + human / jsonl 两个实现
 
-apps/autonomics/
+apps/scifleet/
   cli.rs                      # + Command::Run(RunArgs)
   commands/run.rs             # 薄包装:init_logging → 调库 → 映射退出码
 ```
@@ -93,7 +93,7 @@ RunArgs → RuntimeConfig(默认 + 覆盖)
 ```
 
 **关键前置解耦**:把 `App::build_model` / `build_model_from_spec`
-(`crates/autonomics-tui/src/app/model_config.rs:13,31`)与 profile 引导
+(`crates/scifleet-tui/src/app/model_config.rs:13,31`)与 profile 引导
 (`seed_defaults_if_empty` + `list_profiles`)从 TUI 下沉到 runtime crate。
 这是 headless 不复制 TUI 初始化逻辑的前提,也是保证两条入口配置同源的唯一办法。
 
@@ -105,7 +105,7 @@ RunArgs → RuntimeConfig(默认 + 覆盖)
 ## 3. CLI 契约(初步)
 
 ```text
-autonomics run [OPTIONS] [PROMPT]
+scifleet run [OPTIONS] [PROMPT]
 
   PROMPT                             任务提示词;'-' 或缺省时读 stdin;
                                      管道 stdin 与参数并存时,stdin 附加为 <stdin> 块

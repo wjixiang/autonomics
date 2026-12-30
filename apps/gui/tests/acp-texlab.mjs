@@ -11,7 +11,7 @@ try {
   page.on("pageerror", error => console.error(error.message));
   const login = await page.request.post(origin + "/api/session", { data: { token } });
   assert(login.ok(), await login.text());
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   const nav = page.locator("nav").first();
   await nav.getByRole("button", { name: "External ACP", exact: true }).click();

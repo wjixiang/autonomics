@@ -176,14 +176,14 @@ async fn browse_skill_files_within_the_selected_installation() {
         read("sample", None, "SKILL.md").await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
-    let bundled = read("autonomics-evidence", None, "SKILL.md").await.unwrap();
+    let bundled = read("scifleet-evidence", None, "SKILL.md").await.unwrap();
     assert!(
         bundled.json::<Value>().await.unwrap()["content"]
             .as_str()
             .unwrap()
-            .contains("autonomics-evidence")
+            .contains("scifleet-evidence")
     );
-    let bib_endpoints = read("autonomics-bibliography", None, "references/endpoints.md")
+    let bib_endpoints = read("scifleet-bibliography", None, "references/endpoints.md")
         .await
         .unwrap();
     assert!(
@@ -192,7 +192,7 @@ async fn browse_skill_files_within_the_selected_installation() {
             .unwrap()
             .contains("/api/v1/bib/citekeys/resolve")
     );
-    let bib_openapi = read("autonomics-bibliography", None, "references/openapi.json")
+    let bib_openapi = read("scifleet-bibliography", None, "references/openapi.json")
         .await
         .unwrap();
     assert!(
@@ -201,29 +201,25 @@ async fn browse_skill_files_within_the_selected_installation() {
             .unwrap()
             .contains("\"openapi\"")
     );
-    let orch_skill = read("autonomics-orchestration", None, "SKILL.md")
+    let orch_skill = read("scifleet-orchestration", None, "SKILL.md")
         .await
         .unwrap();
     assert!(
         orch_skill.json::<Value>().await.unwrap()["content"]
             .as_str()
             .unwrap()
-            .contains("autonomics-orchestration")
+            .contains("scifleet-orchestration")
     );
-    let orch_contract = read(
-        "autonomics-orchestration",
-        None,
-        "references/api-contract.md",
-    )
-    .await
-    .unwrap();
+    let orch_contract = read("scifleet-orchestration", None, "references/api-contract.md")
+        .await
+        .unwrap();
     assert!(
         orch_contract.json::<Value>().await.unwrap()["content"]
             .as_str()
             .unwrap()
             .contains("/api/v1/acp/sessions")
     );
-    let orch_patterns = read("autonomics-orchestration", None, "references/patterns.md")
+    let orch_patterns = read("scifleet-orchestration", None, "references/patterns.md")
         .await
         .unwrap();
     assert!(
@@ -232,23 +228,23 @@ async fn browse_skill_files_within_the_selected_installation() {
             .unwrap()
             .contains("wait_turn")
     );
-    let browser_skill = read("autonomics-browser", None, "SKILL.md").await.unwrap();
+    let browser_skill = read("scifleet-browser", None, "SKILL.md").await.unwrap();
     assert!(
         browser_skill.json::<Value>().await.unwrap()["content"]
             .as_str()
             .unwrap()
-            .contains("autonomics-browser")
+            .contains("scifleet-browser")
     );
-    let browser_commands = read("autonomics-browser", None, "references/commands.md")
+    let browser_commands = read("scifleet-browser", None, "references/commands.md")
         .await
         .unwrap();
     assert!(
         browser_commands.json::<Value>().await.unwrap()["content"]
             .as_str()
             .unwrap()
-            .contains("autonomics browser")
+            .contains("scifleet browser")
     );
-    let browser_troubleshooting = read("autonomics-browser", None, "references/troubleshooting.md")
+    let browser_troubleshooting = read("scifleet-browser", None, "references/troubleshooting.md")
         .await
         .unwrap();
     assert!(
@@ -892,7 +888,7 @@ async fn reproduce_a_collection_offline_and_protect_project_edits() {
     let b = Api::new(second.addr, &second.token);
     let ws = b.workspace().await;
     let root = Path::new(ws["root_path"].as_str().unwrap());
-    let file = root.join("autonomics-skills.lock.json");
+    let file = root.join("scifleet-skills.lock.json");
     let shared = root.join(".agents/skills");
     let private = root.join(".claude/skills");
     let save = || {

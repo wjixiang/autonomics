@@ -700,7 +700,7 @@ fn keys(article: &Article) -> Vec<String> {
     operation_id = "bib_bib_transfer_preview",
     summary = "Preview",
     request_body = ImportInput,
-    responses((status = 200, description = "Preview", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Preview", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn preview(
     State(shared): State<Arc<BibShared>>,
@@ -757,7 +757,7 @@ async fn preview(
     operation_id = "bib_bib_transfer_commit",
     summary = "Commit",
     request_body = ImportInput,
-    responses((status = 200, description = "Commit", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Commit", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn commit(
     State(shared): State<Arc<BibShared>>,
@@ -795,7 +795,7 @@ struct RenderInput {
     operation_id = "bib_bib_transfer_render",
     summary = "Render",
     request_body = RenderInput,
-    responses((status = 200, description = "Render", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Render", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn render(
     State(shared): State<Arc<BibShared>>,
@@ -879,7 +879,7 @@ struct DuplicatePage {
     operation_id = "bib_bib_transfer_duplicates",
     summary = "Duplicates",
     params(DuplicatePage),
-    responses((status = 200, description = "Duplicates", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Duplicates", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn duplicates(
     State(shared): State<Arc<BibShared>>,
@@ -953,7 +953,7 @@ struct MergeInput {
     operation_id = "bib_bib_transfer_merge",
     summary = "Merge",
     request_body = MergeInput,
-    responses((status = 200, description = "Merge", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when AUTONOMICS_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
+    responses((status = 200, description = "Merge", body = Value, content_type = "application/json"), (status = 400, description = "Invalid input"), (status = 401, description = "Authentication required when SCIFLEET_HTTP_API_TOKEN is set"), (status = 404, description = "Record, attachment, collection or session not found"), (status = 409, description = "Revision, fingerprint or identity conflict")),
 )]
 async fn merge(State(shared): State<Arc<BibShared>>, Json(input): Json<MergeInput>) -> ResultJson {
     if input.source_ids.is_empty()

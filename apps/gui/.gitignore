@@ -7,6 +7,6 @@ pnpm-lock.yaml
 
 /desktop-dist/
 
-# Raster exports of public/icons/autonomics.svg
+# Raster exports of public/icons/scifleet.svg
 /public/icons/*.png
 /public/assets/replica/

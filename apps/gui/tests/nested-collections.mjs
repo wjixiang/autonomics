@@ -74,7 +74,7 @@ try {
   const recursiveResponse=page.waitForResponse(response=>response.url().includes('include_descendants=true'));
   await page.getByRole('checkbox',{name:'Show items from subcollections'}).check();
   await recursiveResponse;
-  await page.waitForFunction(()=>localStorage.getItem('autonomics.collections.recursive')==='true');
+  await page.waitForFunction(()=>localStorage.getItem('scifleet.collections.recursive')==='true');
   assert.ok(requests.some(r=>r.includes('include_descendants=true')));
   await tree.getByRole('treeitem',{name:'Methods',exact:true}).click({button:'right'});
   await page.getByRole('menuitem',{name:'New subcollection…',exact:true}).click();
@@ -129,7 +129,7 @@ try {
   await tree.getByRole('treeitem',{name:'Research',exact:true}).waitFor();
   assert.equal(await page.getByText('No matching collections').count(),0,'Escape clears the filter');
   assert.deepEqual(errors,[]);
-  await page.screenshot({path:'/tmp/autonomics-collections.png',fullPage:true});
+  await page.screenshot({path:'/tmp/scifleet-collections.png',fullPage:true});
   console.log('Nested collections: hierarchy, recursive query, create, move, trash and restore passed');
 } finally {
   await browser?.close();

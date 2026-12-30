@@ -11,21 +11,21 @@ if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
     throw 'The Windows release requires Windows x64.'
 }
 
-$repo = $env:AUTONOMICS_REPO
+$repo = $env:SCIFLEET_REPO
 if (-not $repo) { $repo = 'wjixiang/autonomics' }
 $repoPattern = '[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*'
 if ($repo -cnotmatch "^$repoPattern$") { throw "Invalid release repository '$repo'." }
 
-$version = $env:AUTONOMICS_VERSION
+$version = $env:SCIFLEET_VERSION
 if (-not $version) { $version = 'latest' }
 $desktop = $Mode -eq 'Desktop'
-$installDir = $env:AUTONOMICS_INSTALL_DIR
+$installDir = $env:SCIFLEET_INSTALL_DIR
 if (-not $installDir) {
-    $subdir = if ($desktop) { 'Autonomics\desktop' } else { 'Autonomics\bin' }
+    $subdir = if ($desktop) { 'SciFleet\desktop' } else { 'SciFleet\bin' }
     $installDir = Join-Path $env:LOCALAPPDATA $subdir
 }
 $installDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($installDir)
-$binary = Join-Path $installDir 'autonomics.exe'
+$binary = Join-Path $installDir 'scifleet.exe'
 $installedPath = if ($desktop) { Join-Path $installDir 'desktop-release.txt' } else { $binary }
 $alreadyInstalled = Test-Path -LiteralPath $installedPath -PathType Leaf
 if ($Update -and -not $alreadyInstalled) { throw "No $Mode installation found in '$installDir'." }
@@ -48,8 +48,8 @@ if ($version -cnotmatch '^[A-Za-z0-9._-]+$' -or $version -in '.', '..') {
 }
 
 $releaseBase = "https://github.com/$repo/releases/download/$version"
-$asset = if ($desktop) { 'autonomics-desktop-x86_64-pc-windows-msvc.zip' } else { 'autonomics-x86_64-pc-windows-msvc.zip' }
-$staging = Join-Path $installDir ".autonomics-install-$([Guid]::NewGuid())"
+$asset = if ($desktop) { 'scifleet-desktop-x86_64-pc-windows-msvc.zip' } else { 'scifleet-x86_64-pc-windows-msvc.zip' }
+$staging = Join-Path $installDir ".scifleet-install-$([Guid]::NewGuid())"
 [void][IO.Directory]::CreateDirectory($staging)
 try {
     foreach ($file in @('SHA256SUMS', $asset)) {
@@ -77,7 +77,7 @@ try {
             if (-not (Test-Path -LiteralPath (Join-Path $bundles[0].FullName $appName) -PathType Leaf)) {
                 throw 'Archive is missing the desktop executable.'
             }
-            if (-not (Test-Path -LiteralPath (Join-Path $bundles[0].FullName 'resources\autonomics.exe') -PathType Leaf)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $bundles[0].FullName 'resources\scifleet.exe') -PathType Leaf)) {
                 throw 'Archive is missing the bundled gateway.'
             }
             try {
@@ -86,11 +86,11 @@ try {
                 if (-not (Test-Path -LiteralPath $releaseDir -PathType Container)) { throw }
             }
         }
-        $apps = @(Get-ChildItem -LiteralPath $releaseDir -File -Filter 'Autonomics*.exe')
+        $apps = @(Get-ChildItem -LiteralPath $releaseDir -File -Filter 'SciFleet*.exe')
         if ($apps.Count -ne 1) { throw "Could not locate the desktop executable in '$releaseDir'." }
         $programs = [Environment]::GetFolderPath('Programs', 'DoNotVerify')
-        $shortcut = Join-Path $programs 'Autonomics ARE.lnk'
-        $temporaryShortcut = Join-Path $programs ".autonomics-$([Guid]::NewGuid()).lnk"
+        $shortcut = Join-Path $programs 'SciFleet.lnk'
+        $temporaryShortcut = Join-Path $programs ".scifleet-$([Guid]::NewGuid()).lnk"
         [void][IO.Directory]::CreateDirectory($programs)
         try {
             $shell = New-Object -ComObject WScript.Shell
@@ -107,30 +107,30 @@ try {
             if (Test-Path -LiteralPath $temporaryShortcut) { Remove-Item -LiteralPath $temporaryShortcut }
         }
         Set-Content -LiteralPath $installedPath -Value $releaseDir
-        Write-Output "Installed Autonomics ARE desktop $version. Open Autonomics ARE from the Start menu."
+        Write-Output "Installed SciFleet desktop $version. Open SciFleet from the Start menu."
         return
     }
     Expand-Archive -LiteralPath $archive -DestinationPath $staging
-    $candidate = Join-Path $staging 'autonomics.exe'
-    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Archive is missing autonomics.exe.' }
+    $candidate = Join-Path $staging 'scifleet.exe'
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Archive is missing scifleet.exe.' }
     & $candidate --help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "The $version binary cannot run on this system." }
 
-    $worker = Join-Path $staging 'autonomics-embed-worker.exe'
-    $installedWorker = Join-Path $installDir 'autonomics-embed-worker.exe'
+    $worker = Join-Path $staging 'scifleet-embed-worker.exe'
+    $installedWorker = Join-Path $installDir 'scifleet-embed-worker.exe'
     $replaceWorker = $false
     if (Test-Path -LiteralPath $worker -PathType Leaf) {
         Copy-Item -LiteralPath (Join-Path $staging 'embedding-licenses') -Destination $installDir -Recurse -Force
         $replaceWorker = !(Test-Path -LiteralPath $installedWorker -PathType Leaf) -or
             (Get-FileHash -LiteralPath $worker).Hash -ne (Get-FileHash -LiteralPath $installedWorker).Hash
     }
-    $gpuWorker = Join-Path $staging 'autonomics-embed-worker-gpu.exe'
-    $installedGpu = Join-Path $installDir 'autonomics-embed-worker-gpu.exe'
+    $gpuWorker = Join-Path $staging 'scifleet-embed-worker-gpu.exe'
+    $installedGpu = Join-Path $installDir 'scifleet-embed-worker-gpu.exe'
     $replaceGpu = (Test-Path -LiteralPath $gpuWorker -PathType Leaf) -and (
         !(Test-Path -LiteralPath $installedGpu -PathType Leaf) -or
         (Get-FileHash -LiteralPath $gpuWorker).Hash -ne (Get-FileHash -LiteralPath $installedGpu).Hash)
     if (!$replaceGpu -and !$replaceWorker -and $alreadyInstalled -and (Get-FileHash -LiteralPath $binary).Hash -eq (Get-FileHash -LiteralPath $candidate).Hash) {
-        Write-Output "Already installed autonomics $version at $binary"
+        Write-Output "Already installed scifleet $version at $binary"
     } else {
         $restart = $false
         if ($alreadyInstalled) {
@@ -167,14 +167,14 @@ try {
             if ($restart) {
                 Write-Verbose 'Starting the gateway after the replacement attempt.'
                 & $binary serve
-                if ($LASTEXITCODE -ne 0) { throw 'Could not restart the gateway. Run autonomics serve to see the startup error.' }
+                if ($LASTEXITCODE -ne 0) { throw 'Could not restart the gateway. Run scifleet serve to see the startup error.' }
             }
         }
-        Write-Output "Installed autonomics $version to $binary"
+        Write-Output "Installed scifleet $version to $binary"
     }
     if ($installDir -notin ($env:Path -split ';')) {
         $env:Path = "$installDir;$env:Path"
-        Write-Output 'Autonomics is on PATH for this PowerShell session.'
+        Write-Output 'SciFleet is on PATH for this PowerShell session.'
     }
 } finally {
     Remove-Item -LiteralPath $staging -Recurse -Force

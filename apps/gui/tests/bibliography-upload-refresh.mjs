@@ -12,7 +12,7 @@ import { existsSync, writeFileSync, unlinkSync } from 'node:fs';
 // is created per entry mode and deleted afterwards, so index timing and
 // attachment summaries are the daemon's own rather than a mock's.
 const origin='http://127.0.0.1:1428';
-const daemon=`http://${process.env.AUTONOMICS_HTTP_API_ADDR ?? '127.0.0.1:8765'}`;
+const daemon=`http://${process.env.SCIFLEET_HTTP_API_ADDR ?? '127.0.0.1:8765'}`;
 const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','1428','--strictPort'],{stdio:['ignore','pipe','pipe']});
 let output='';server.stdout.on('data',value=>output+=value);server.stderr.on('data',value=>output+=value);
 let browser;

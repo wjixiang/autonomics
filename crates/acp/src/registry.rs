@@ -46,7 +46,7 @@ impl AcpRegistryClient {
     pub fn new(url: String) -> Self {
         let http = reqwest::Client::builder()
             .timeout(FETCH_TIMEOUT)
-            .user_agent(concat!("autonomics-acp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("scifleet-acp/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {

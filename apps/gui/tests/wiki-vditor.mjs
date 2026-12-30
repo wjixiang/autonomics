@@ -14,14 +14,14 @@ const target = { id: 'c2666ff7-a305-456e-8f4e-a7733b7bc2f0', title: '相关词�
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQaHjwHwAExAKAc00zmAAAAABJRU5ErkJggg==', 'base64');
 const demoFence = (id, title) => ['```wiki-demo', 'wiki-demo://' + owner + '/' + id, 'title ' + title, '```'].join('\n');
 const demoSource = [
-  'import { useDemo, Demo, Plot, Readout } from "@autonomics/agent-demo";',
+  'import { useDemo, Demo, Plot, Readout } from "@scifleet/agent-demo";',
   'export default function Example() {',
   '  const demo = useDemo({ n: 2 }, [{ title: "原值", values: { n: 2 } }, { title: "翻倍", values: { n: 4 }, duration: 0 }]);',
   '  return <Demo title="演示里的图"><Plot label="参数演示" xDomain={[0, 1]} yDomain={[0, 5]} series={[{label: "曲线", sample: x => demo.values.n * x}]} /><Readout label="结果">{demo.values.n}</Readout></Demo>;',
   '}',
 ].join('\n');
 const demoMeta = (id, filename) => ({ entry_id: owner, attachment_id: id, filename,
-  mime: 'application/vnd.autonomics.demo+tsx', size: demoSource.length, sha256: 'demo' });
+  mime: 'application/vnd.scifleet.demo+tsx', size: demoSource.length, sha256: 'demo' });
 const demos = new Map([[demoId, { attachment: demoMeta(demoId, '原始演示.tsx'), source: demoSource, markdown: demoFence(demoId, '原始演示') }]]);
 const initial = [
   '# 编辑器迁移', '', '第一段 **粗体**，[[相关词条]] 与 [[相关词条|别名显示]]，[[未建立]]。`[[代码字面量]]`', '',
@@ -319,7 +319,7 @@ try {
   await editor().press('Control+End');
   await page.keyboard.press('Alt+Control+9');
   await first().getByRole('button', { name: 'Wiki 编辑方式', exact: true }).and(first().locator('[data-wiki-mode="sv"]')).waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem('autonomics.wiki.editingMode')), 'sv');
+  assert.equal(await page.evaluate(() => localStorage.getItem('scifleet.wiki.editingMode')), 'sv');
   await page.evaluate(async owner => {
     const fixture = await import('/tests/wiki-images-mount.tsx');
     fixture.unmount(); fixture.mount(owner, true);

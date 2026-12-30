@@ -1,6 +1,6 @@
 Microsoft Harrier OSS v1 0.6B
 https://huggingface.co/microsoft/harrier-oss-v1-0.6b/tree/f9b9dc8d367d443f2479d27aa5d8d2850c0774ee
-Derived artifacts for Autonomics PR1: GGUF F16 conversion and Q8_0 quantization.
+Derived artifacts for SciFleet PR1: GGUF F16 conversion and Q8_0 quantization.
 The upstream model card declares the MIT License.
 
 MIT License

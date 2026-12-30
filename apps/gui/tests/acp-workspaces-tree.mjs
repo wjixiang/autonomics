@@ -81,8 +81,8 @@ try {
       }
       return workspaceStreams.size;
     };
-    localStorage.setItem('autonomics.lang', 'en');
-    localStorage.setItem('autonomics.monaco.options', JSON.stringify({ minimap: { side: 'left' }, renderWhitespace: 'all' }));
+    localStorage.setItem('scifleet.lang', 'en');
+    localStorage.setItem('scifleet.monaco.options', JSON.stringify({ minimap: { side: 'left' }, renderWhitespace: 'all' }));
   });
 
   const now = Date.now();
@@ -119,7 +119,7 @@ try {
   });
   const outputEntries = [file('outputs/plot.png', false, true, 2048)];
   let rootEntries = () => [
-    file('AUTONOMICS_MANIFEST.json', false, false, 412),
+    file('SCIFLEET_MANIFEST.json', false, false, 412),
     file('inputs', true, false),
     file('notes.txt', false, true, 12),
     file('analysis.py', false, true, 27),
@@ -256,7 +256,7 @@ try {
     }
     if (path === '/acp/workspaces/ws-1/file') {
       const filename = url.searchParams.get('path');
-      if (method === 'GET' && filename === 'AUTONOMICS_MANIFEST.json') {
+      if (method === 'GET' && filename === 'SCIFLEET_MANIFEST.json') {
         return route.fulfill({ contentType: 'application/json', body: '{"protected":true}' });
       }
       if (method === 'GET' && filename === 'analysis.py') {
@@ -305,7 +305,7 @@ try {
       calls.push({ method, path, dir });
       if (dir === 'docs') return route.fulfill({ json: [file('docs/biomed-harness-comparison-priority.md')] });
       if (dir === 'outputs') return route.fulfill({ json: outputEntries });
-      if (dir === 'autonomics') return route.fulfill({ json: [file('autonomics/README.md')] });
+      if (dir === 'scifleet') return route.fulfill({ json: [file('scifleet/README.md')] });
       return route.fulfill({ json: rootEntries() });
     }
     if (path === '/acp/workspaces/ws-1/dirs' && method === 'POST') {
@@ -495,7 +495,7 @@ try {
   // Leave the page on its HTTP test gateway and intercept desktop file actions only.
   await page.evaluate(() => {
     window.__acpFileActions = [];
-    window.autonomicsDesktop = {
+    window.scifleetDesktop = {
       openAcpWorkspaceFile: async (workspaceId, path, action) => {
         window.__acpFileActions.push({ workspaceId, path, action });
       },
@@ -622,7 +622,7 @@ try {
   await page.getByRole('menuitem', { name: 'Open externally' }).hover();
   await page.getByRole('menuitem', { name: 'Open in RStudio' }).click();
   assert.deepEqual(await page.evaluate(() => {
-    delete window.autonomicsDesktop;
+    delete window.scifleetDesktop;
     return window.__acpFileActions.at(-1);
   }), { workspaceId: 'ws-2', path: 'README.md', action: 'rstudio' });
 
@@ -661,7 +661,7 @@ try {
   const files = panel.locator('[data-testid="acp-workspace-files"]');
   const filesTree = files.getByTestId('file-manager');
   await panel.locator('[data-testid="acp-workspace-output"]').first().waitFor();
-  await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').waitFor();
+  await filesTree.locator('[data-file-row="SCIFLEET_MANIFEST.json"]').waitFor();
   await filesTree.locator('[data-file-row="inputs"]').waitFor();
   await filesTree.locator('[data-file-row="notes.txt"]').waitFor();
   const initialRootEntries = rootEntries;
@@ -675,11 +675,11 @@ try {
   // A directory link is expandable; an unavailable link is identified but cannot be opened.
   rootEntries = () => [
     ...initialRootEntries(),
-    { ...file('autonomics', true), is_symlink: true, readable: true },
+    { ...file('scifleet', true), is_symlink: true, readable: true },
     { ...file('broken', false, false), is_symlink: true, readable: false },
   ];
-  await page.evaluate(() => window.emitWorkspaceFileChanges(['autonomics', 'broken']));
-  const linkedDir = filesTree.locator('[data-file-row="autonomics"]');
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['scifleet', 'broken']));
+  const linkedDir = filesTree.locator('[data-file-row="scifleet"]');
   const brokenLink = filesTree.locator('[data-file-row="broken"]');
   await linkedDir.getByRole('img', { name: 'Symbolic link', exact: true }).waitFor();
   await brokenLink.getByRole('img', { name: /target is unavailable/ }).waitFor();
@@ -687,18 +687,18 @@ try {
   await page.getByText('Cannot be opened', { exact: true }).waitFor();
   assert.equal(await brokenLink.getAttribute('aria-selected'), 'false');
   await linkedDir.getByRole('button', { name: 'Expand folder' }).click();
-  await filesTree.locator('[data-file-row="autonomics/README.md"]').waitFor();
+  await filesTree.locator('[data-file-row="scifleet/README.md"]').waitFor();
   assert.equal(await linkedDir.getAttribute('aria-expanded'), 'true');
   if (process.env.ACP_SYMLINK_SCREENSHOT) {
     await files.screenshot({ path: process.env.ACP_SYMLINK_SCREENSHOT });
   }
   await linkedDir.getByRole('button', { name: 'Collapse folder' }).click();
   rootEntries = initialRootEntries;
-  await page.evaluate(() => window.emitWorkspaceFileChanges(['autonomics', 'broken']));
+  await page.evaluate(() => window.emitWorkspaceFileChanges(['scifleet', 'broken']));
   await linkedDir.waitFor({ state: 'detached' });
 
   // Protected manifest file only offers Download (no Delete/Rename).
-  await filesTree.locator('[data-file-row="AUTONOMICS_MANIFEST.json"]').click({ button: 'right' });
+  await filesTree.locator('[data-file-row="SCIFLEET_MANIFEST.json"]').click({ button: 'right' });
   await page.getByTestId('file-manager-context-menu').getByText('Download', { exact: true }).waitFor();
   assert.equal(await page.getByTestId('file-manager-context-menu').getByText('Delete', { exact: true }).count(), 0);
   await page.keyboard.press('Escape');
@@ -904,7 +904,7 @@ try {
   assert.equal(await editor.locator('.view-lines').evaluate((node) => getComputedStyle(node).fontSize), '19px');
   assert.equal(await editor.locator('.line-numbers').count(), 0);
   await editor.locator('.minimap').waitFor();
-  const storedOptions = await page.evaluate(() => JSON.parse(localStorage.getItem('autonomics.monaco.options')));
+  const storedOptions = await page.evaluate(() => JSON.parse(localStorage.getItem('scifleet.monaco.options')));
   assert.equal(storedOptions.tabSize, 2);
   assert.equal(storedOptions.detectIndentation, false);
   assert.deepEqual(storedOptions.minimap, { side: 'left', enabled: true });
@@ -965,7 +965,7 @@ try {
   await page.getByRole('tab', { name: 'analysis.py', exact: true }).getByRole('button', { name: /Close/ }).click();
   await workspaceTab.click();
 
-  const manifestName = 'AUTONOMICS_MANIFEST.json';
+  const manifestName = 'SCIFLEET_MANIFEST.json';
   await filesTree.locator(`[data-file-row="${manifestName}"]`).click();
   const readOnlyEditor = notesView.getByTestId('monaco-text-editor');
   await readOnlyEditor.locator('.view-line').first().click();

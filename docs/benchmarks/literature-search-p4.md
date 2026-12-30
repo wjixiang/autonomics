@@ -114,7 +114,7 @@ BGE 首次默认 token batch 在长摘要上返回 413；该部分运行不计�
 
 ## Provider 与后续实施
 
-`PinnedOllamaEmbedder` 通过独立 `autonomics-embedding:<完整 digest>` 标签固定已安装模型，每批前后验证；签名含 digest、维度、截断规则和归一化版本，调用方仍须把分块和 instruction 版本放入索引键。不会下载模型或覆盖原始标签；目标别名存在且 digest 不符时返回错误。HTTP 错误正文和带凭据的地址不会放进错误输出，禁止跨 origin 重定向。provider 拒绝缺失/多余/错误维度/零向量及重复输入 ID。普通 Ollama provider 同时修正单输入空返回会 panic 的问题，并关闭静默截断。
+`PinnedOllamaEmbedder` 通过独立 `scifleet-embedding:<完整 digest>` 标签固定已安装模型，每批前后验证；签名含 digest、维度、截断规则和归一化版本，调用方仍须把分块和 instruction 版本放入索引键。不会下载模型或覆盖原始标签；目标别名存在且 digest 不符时返回错误。HTTP 错误正文和带凭据的地址不会放进错误输出，禁止跨 origin 重定向。provider 拒绝缺失/多余/错误维度/零向量及重复输入 ID。普通 Ollama provider 同时修正单输入空返回会 panic 的问题，并关闭静默截断。
 
 真实中英探针经 Rust provider 成功产生两个 1,024 维向量；相似度约 0.814，仅作为集成回执。确定性测试、严格 Clippy 和探针回执分别记录，不混称相关性测试。
 

@@ -1,4 +1,4 @@
-# Autonomics Garage Object Storage
+# SciFleet Garage Object Storage
 
 本目录提供本地对象存储测试环境：Garage (S3 对象存储) + Garage Web UI。
 

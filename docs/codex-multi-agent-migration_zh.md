@@ -4,7 +4,7 @@ Codex 参考基线为本地 checkout `/mnt/disk3/codex` 的 `2110f857a8`。建�
 
 ## 行为对照
 
-| 操作 | Codex V2 | Codex V3 | Autonomics 接入点 |
+| 操作 | Codex V2 | Codex V3 | SciFleet 接入点 |
 | --- | --- | --- | --- |
 | `send_message(target, message)` | 仅入箱。空闲目标保持空闲，活跃目标在输入边界消费 | 发送给 worker 可触发轮次，发送给根 Agent 仅入箱 | 在 runtime 增加独立投递命令，使用 `AgentPath` 和 `MessageOrigin::Agent` |
 | `followup_task(target, message)` | 投递任务并允许启动轮次 | 同 V2 | 复用身份解析、dormant activation 与 relay，保持单会话串行执行 |

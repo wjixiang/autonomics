@@ -1,12 +1,12 @@
-# Autonomics 与 BioMNI 初步调查
+# SciFleet 与 BioMNI 初步调查
 
 日期：2026-09-12
 
 ## 结论摘要
 
-Autonomics 不应按“另一个通用生物医学 Agent”来叙述。BioMNI 的主线是扩大生物医学动作空间并证明跨域泛化；Autonomics 更清晰的可发表贡献是把 LLM Agent 放在一个类型化、可验证、可审计、可重放的科研执行面上。二者的关系可以概括为：
+SciFleet 不应按“另一个通用生物医学 Agent”来叙述。BioMNI 的主线是扩大生物医学动作空间并证明跨域泛化；SciFleet 更清晰的可发表贡献是把 LLM Agent 放在一个类型化、可验证、可审计、可重放的科研执行面上。二者的关系可以概括为：
 
-> BioMNI 扩大 Agent 能做的生物医学动作；Autonomics 约束并记录 Agent 实际执行的研究动作。
+> BioMNI 扩大 Agent 能做的生物医学动作；SciFleet 约束并记录 Agent 实际执行的研究动作。
 
 这个定位有工程事实支撑：本仓库当前根工作空间有 94 个 crate、287 个注册 node factory、22 个 OCI 工具目录、约 47 万行 Rust 代码和约 3,945 个 Rust 测试标注。它的差异化不在“功能更多”，而在 typed DAG、JSON Schema、端口类型校验、DAG snapshot/ref、immutable data catalog、VFS、OCI 隔离执行、artifact 指纹和文献-写作闭环。
 
@@ -37,9 +37,9 @@ BioMNI 由两部分构成：
 - 8 个真实任务基准：变异优先级、GWAS 因果基因、CRISPR screen、罕见病诊断、药物重定位、scRNA-seq 注释、 microbiome disease-taxa 分析、患者基因优先级。相对 base LLM、ReAct+Code 和 BioMNI-ReAct 平均提升分别报告为 402.3%、43.0%、20.4%。
 - 3 个案例研究：458 个可穿戴设备文件、约 33.6 万细胞核的 snRNA/snATAC 多组学分析、湿实验克隆协议；其中克隆任务有实验验证。
 
-BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Agent 架构、系统评测、真实案例。这是 Autonomics 论文应模仿的论证结构，而不是简单罗列模块。
+BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Agent 架构、系统评测、真实案例。这是 SciFleet 论文应模仿的论证结构，而不是简单罗列模块。
 
-## Autonomics 当前状态
+## SciFleet 当前状态
 
 以下数字来自当前工作树静态统计，可作为论文系统描述的初稿，正式投稿前应脚本化生成：
 
@@ -64,7 +64,7 @@ BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Age
 
 ## 与 BioMNI 的对照
 
-| 维度 | BioMNI | Autonomics |
+| 维度 | BioMNI | SciFleet |
 | --- | --- | --- |
 | 主张 | 通用生物医学 Agent 与跨域泛化 | 生物医学科研 harness：类型化、可审计、可复现执行面 |
 | 动作接口 | 检索工具/数据/软件后生成 Python/R/Bash 代码 | ToolFunction 调用 typed DAG node，spec 和端口先验证 |
@@ -75,7 +75,7 @@ BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Age
 | 证据强项 | 8 个跨域基准、3 个真实案例、湿实验验证 | 单元/数值交叉验证、系统架构和 provenance 机制，尚无统一 Agent 基准 |
 | 覆盖广度 | 25 个生物医学子域、湿实验协议和多组学 | 更集中在流行病学、统计遗传学、临床/调查分析、ML/DL、文献写作和可复现数据工程 |
 
-最可辩护的论文命题不是“Autonomics 全面优于 BioMNI”，而是：
+最可辩护的论文命题不是“SciFleet 全面优于 BioMNI”，而是：
 
 > 在需要长期保留、同行检查和复现的生物医学分析中，typed and auditable action surface 能减少无效组合和不可追溯执行，并提高工作流完整性、数值可靠性和重放成功率。
 
@@ -83,9 +83,9 @@ BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Age
 
 1. **BixBench**: FutureHouse/ScienceMachine, arXiv:2503.00096。205 个问题来自 60 个真实发表 Jupyter notebook，要求 Agent 探索数据、执行 Python/R/Bash 并解释结果；代码提供 Docker 环境和多 replica 评估。它直接说明“真实 bioinformatics workflow benchmark”已是活跃方向。
 2. **BioML-bench**: DOI `10.1101/2025.09.01.673319`。覆盖蛋白质工程、单细胞组学、成像和药物发现四类端到端 ML 任务，比较 STELLA、BioMNI、AIDE、MLAgentBench 与人类基线，发现现有 Agent 仍普遍低于人类且架构 scaffolding 很关键。
-3. **PromptBio**: DOI `10.1101/2025.07.05.663295`， 2026 年更新为 “PromptBio: An Agentic Platform for End-to-End Computational Biomedical Research”。多 Agent 平台方向与 Autonomics 相邻。
-4. **FlowBench**: DOI `10.64898/2026.06.12.731844`。将 planning、fault recovery、biological interpretation 和 end-to-end output fidelity 分开评估，明确指出有效 plan 不等于数据恢复和解释可靠。这与 Autonomics 的 typed validation/provenance 叙述高度相关。
-5. **BioMNI 生态更新**：仓库和模型持续发展，并已有 Biomni-E2 社区动作空间建设。因此，Autonomics 若只强调工具数量，很快会被覆盖；必须强调执行治理和科研可复现性。
+3. **PromptBio**: DOI `10.1101/2025.07.05.663295`， 2026 年更新为 “PromptBio: An Agentic Platform for End-to-End Computational Biomedical Research”。多 Agent 平台方向与 SciFleet 相邻。
+4. **FlowBench**: DOI `10.64898/2026.06.12.731844`。将 planning、fault recovery、biological interpretation 和 end-to-end output fidelity 分开评估，明确指出有效 plan 不等于数据恢复和解释可靠。这与 SciFleet 的 typed validation/provenance 叙述高度相关。
+5. **BioMNI 生态更新**：仓库和模型持续发展，并已有 Biomni-E2 社区动作空间建设。因此，SciFleet 若只强调工具数量，很快会被覆盖；必须强调执行治理和科研可复现性。
 
 ## 发表缺口
 
@@ -93,7 +93,7 @@ BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Age
 
 现有单元测试、golden tests 和容器集成测试能支持软件正确性，但不能回答 Agent 研究问题。至少需要一个 20-50 任务的公开任务集，每个任务包含原始数据、目标、期望输出、评分器和允许工具。
 
-建议先选 Autonomics 已有优势领域：
+建议先选 SciFleet 已有优势领域：
 
 - GWAS summary statistics -> LDSC / MR / coloc / LAVA / MAGMA。
 - 流行病学或 survey 数据 -> 加权、回归、中介、敏感性分析。
@@ -108,8 +108,8 @@ BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Age
 1. base LLM，无工具。
 2. 自由 CodeAct：同一模型 + Python/R/Bash + 依赖清单。
 3. 普通 ToolFunction：只暴露 API，不暴露 typed DAG。
-4. Autonomics no-history 或 no-container-policy 消融。
-5. 完整 Autonomics。
+4. SciFleet no-history 或 no-container-policy 消融。
+5. 完整 SciFleet。
 6. 外部系统：优先接 BioMNI 或一个 BixBench agent 适配器；若成本或许可受限，可先复用公开结果并做任务子集复测。
 
 ### 3. 指标还没有论文化
@@ -129,7 +129,7 @@ BioMNI 的论文贡献顺序是：定义问题、构建动作空间、提出 Age
 
 ### 5. 需要真实科研案例
 
-BioMNI 的说服力来自“研究者真实任务”和湿实验验证。Autonomics 至少需要 3 个端到端案例：
+BioMNI 的说服力来自“研究者真实任务”和湿实验验证。SciFleet 至少需要 3 个端到端案例：
 
 1. 多工具统计遗传学研究：公开 GWAS 数据到 LDSC/MR/coloc/MAGMA，并生成可重放 DAG 和 manuscript assets。
 2. 临床/流行病学可重复分析：survey 或公开临床数据，含加权、缺失值、敏感性分析和图表。
@@ -141,7 +141,7 @@ BioMNI 的说服力来自“研究者真实任务”和湿实验验证。Autonom
 
 题目方向：
 
-1. **Autonomics: a typed, auditable execution harness for biomedical AI agents**
+1. **SciFleet: a typed, auditable execution harness for biomedical AI agents**
 2. **Constrained action spaces improve reproducibility in biomedical AI agents**
 3. **From LLM agents to reproducible biomedical research workflows**
 
@@ -150,8 +150,8 @@ BioMNI 的说服力来自“研究者真实任务”和湿实验验证。Autonom
 1. Introduction: 生物医学 Agent 的能力扩张快于执行治理；自由代码轨迹难审计、难复现。
 2. Related work: BioMNI、BixBench、BioML-bench、PromptBio、FlowBench、workflow/pipeline systems。
 3. Harness contract: model cockpit、capability registry、evidence plane、execution plane、research protocol。
-4. Autonomics architecture: typed DAG、node registry、VFS/catalog、OCI runtime、history、writing/KMS。
-5. Benchmark: Autonomics-AuditBench 或 ReproBioBench，包含任务、baseline、指标和消融。
+4. SciFleet architecture: typed DAG、node registry、VFS/catalog、OCI runtime、history、writing/KMS。
+5. Benchmark: SciFleet-AuditBench 或 ReproBioBench，包含任务、baseline、指标和消融。
 6. Results: 任务性能、重放率、audit completeness、故障恢复、成本和专家研究。
 7. Case studies: 三个真实科研工作流。
 8. Discussion: 安全、限制、适用范围、社区生态。
@@ -160,7 +160,7 @@ BioMNI 的说服力来自“研究者真实任务”和湿实验验证。Autonom
 
 1. 固化一个评测名称和最小任务集，先做 20 个任务、5 类领域。
 2. 写 benchmark runner：统一任务输入、模型配置、工具开关、trajectory capture、DAG snapshot 和评分。
-3. 增加 BioMNI/BixBench 式基线；至少完成 base LLM、CodeAct、ToolFunction、Autonomics。
+3. 增加 BioMNI/BixBench 式基线；至少完成 base LLM、CodeAct、ToolFunction、SciFleet。
 4. 定义 audit completeness schema：每个结果能否追溯到 prompt、tool call、DAG、image digest、data digest、artifact hash。
 5. 选定一个公开数据案例做“一键重放”演示，作为论文和仓库核心图。
 6. 脚本化统计 94 crates、287 nodes、22 containers、测试数量和 schema 覆盖率，避免论文数字手工漂移。

@@ -3,7 +3,7 @@
 //! `json-property-removal.ts`, which use `jsonc-parser`'s offset-aware tree).
 //!
 //! A harness's MCP file is the user's: an edit adds or removes exactly the
-//! properties that are Autonomics's, so indentation, comments, key order and
+//! properties that are SciFleet's, so indentation, comments, key order and
 //! every other byte stay as written, and what is added can be taken back
 //! byte for byte.
 
@@ -658,9 +658,9 @@ mod tests {
             text,
             &["mcpServers"],
             &[(
-                "linear-autonomics-abc123",
+                "linear-scifleet-abc123",
                 JsonText::Object(vec![
-                    ("command".into(), JsonText::string("/usr/bin/autonomics")),
+                    ("command".into(), JsonText::string("/usr/bin/scifleet")),
                     (
                         "args".into(),
                         JsonText::Array(vec![JsonText::string("mcp"), JsonText::string("connect")]),
@@ -668,7 +668,7 @@ mod tests {
                     (
                         "env".into(),
                         JsonText::Object(vec![(
-                            "AUTONOMICS_STATE_DIR".into(),
+                            "SCIFLEET_STATE_DIR".into(),
                             JsonText::string("/state"),
                         )]),
                     ),
@@ -680,24 +680,24 @@ mod tests {
         // comment that ended that line now ends the new one. Keys keep their order.
         assert_eq!(
             with,
-            "{\n  \"mcpServers\": {\n    \"mine\": { \"command\": \"npx\" },\n    \"linear-autonomics-abc123\": {\n      \"command\": \"/usr/bin/autonomics\",\n      \"args\": [\n        \"mcp\",\n        \"connect\"\n      ],\n      \"env\": {\n        \"AUTONOMICS_STATE_DIR\": \"/state\"\n      }\n    } // kept\n  }\n}\n"
+            "{\n  \"mcpServers\": {\n    \"mine\": { \"command\": \"npx\" },\n    \"linear-scifleet-abc123\": {\n      \"command\": \"/usr/bin/scifleet\",\n      \"args\": [\n        \"mcp\",\n        \"connect\"\n      ],\n      \"env\": {\n        \"SCIFLEET_STATE_DIR\": \"/state\"\n      }\n    } // kept\n  }\n}\n"
         );
         // Taken back: `mine` is the last property again, so its comma goes
         // with the one that was removed (as Orca's). Without a comment in
         // between, the file is exactly as it was.
         assert_eq!(
-            remove_properties(&with, &["mcpServers"], &["linear-autonomics-abc123"]),
+            remove_properties(&with, &["mcpServers"], &["linear-scifleet-abc123"]),
             "{\n  \"mcpServers\": {\n    \"mine\": { \"command\": \"npx\" } // kept\n  }\n}\n"
         );
         let plain = "{\n  \"mcpServers\": {\n    \"mine\": { \"command\": \"npx\" }\n  }\n}\n";
         let with = insert_properties(
             plain,
             &["mcpServers"],
-            &[("linear-autonomics-abc123", JsonText::Object(vec![]))],
+            &[("linear-scifleet-abc123", JsonText::Object(vec![]))],
         )
         .unwrap();
         assert_eq!(
-            remove_properties(&with, &["mcpServers"], &["linear-autonomics-abc123"]),
+            remove_properties(&with, &["mcpServers"], &["linear-scifleet-abc123"]),
             plain
         );
         // A trailing comma the user left stays where it is.

@@ -20,10 +20,10 @@ pub use hub::EventHub;
 
 // Re-exports so frontends depend on `gateway` alone — the runtime types
 // frontends legitimately need (config paths for the standalone CLI
-// subcommands, model bootstrap for `autonomics run`) without a direct runtime
+// subcommands, model bootstrap for `scifleet run`) without a direct runtime
 // dependency.
 /// Daemon startup error type — re-exported so frontends can pattern-match
-/// (e.g. `autonomics run`'s lock-conflict hint) without a direct runtime dep.
+/// (e.g. `scifleet run`'s lock-conflict hint) without a direct runtime dep.
 pub use runtime::Error as RuntimeError;
 pub use runtime::bibliography_file_storage;
 pub use runtime::{RuntimeConfig, RuntimeConfigBuilder};

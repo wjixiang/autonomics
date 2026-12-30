@@ -578,10 +578,8 @@ impl SkillManagement {
     }
 
     pub(super) fn back_up(&self, path: &Path, journal: &mut Journal) -> Result<PathBuf> {
-        let backup = path.with_file_name(format!(
-            ".autonomics-skill-adoption-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let backup =
+            path.with_file_name(format!(".scifleet-skill-adoption-{}", uuid::Uuid::new_v4()));
         step(
             &self.ledger_dir,
             journal,
@@ -763,7 +761,7 @@ mod tests {
     async fn adopt_notes(home: &Path, bulk: bool) -> (SkillManagement, ManagedSkillInstall) {
         let manager = SkillManagement {
             home: home.to_owned(),
-            root: home.join(".autonomics/skills"),
+            root: home.join(".scifleet/skills"),
             ledger_dir: home.join("ledger"),
             provider_roots: BTreeMap::new(),
             harnesses: BTreeMap::new(),
@@ -911,12 +909,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let source = root.join("provider/skills/notes");
-        let canonical = root.join(".autonomics/skills/notes");
+        let canonical = root.join(".scifleet/skills/notes");
         let alternate = root.join("other-provider/skills/notes");
         let occupied = root.join("z-provider/skills/notes");
         let manager = SkillManagement {
             home: root.clone(),
-            root: root.join(".autonomics/skills"),
+            root: root.join(".scifleet/skills"),
             ledger_dir: root.join("ledger"),
             provider_roots: BTreeMap::new(),
             harnesses: BTreeMap::new(),

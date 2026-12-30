@@ -60,8 +60,8 @@ try {
     acceptDownloads: true,
   });
   await context.addInitScript(() => {
-    localStorage.setItem('autonomics.theme', 'dark');
-    localStorage.setItem('autonomics.language', 'zh');
+    localStorage.setItem('scifleet.theme', 'dark');
+    localStorage.setItem('scifleet.language', 'zh');
   });
 
   const page = await context.newPage();

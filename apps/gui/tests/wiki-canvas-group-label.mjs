@@ -47,8 +47,8 @@ try {
     viewport: { width: 1280, height: 820 },
   });
   await context.addInitScript(() => {
-    localStorage.setItem('autonomics.theme', 'dark');
-    localStorage.setItem('autonomics.language', 'zh');
+    localStorage.setItem('scifleet.theme', 'dark');
+    localStorage.setItem('scifleet.language', 'zh');
   });
 
   const page = await context.newPage();
@@ -86,7 +86,7 @@ try {
         id: 'cell-case3-md',
         position: 3,
         kind: 'md',
-        body: '## Case 3 - 完整研究记录\n\n- 协议编号：AUTONOMICS-P3-CASE3-V1\n- 目标器件：4.0 mm 内径双层小口径人工血管',
+        body: '## Case 3 - 完整研究记录\n\n- 协议编号：SCIFLEET-P3-CASE3-V1\n- 目标器件：4.0 mm 内径双层小口径人工血管',
         stored: false,
         layout: { x: 80, y: -210, width: 780, height: null, color: '', z_index: 2, collapsed: false },
       },
@@ -174,11 +174,11 @@ try {
 
   const openAtViewport = async (vp) => {
     await page.addInitScript(({ id, state }) => {
-      localStorage.setItem(`autonomics:wiki-canvas-vp:${id}`, JSON.stringify(state));
+      localStorage.setItem(`scifleet:wiki-canvas-vp:${id}`, JSON.stringify(state));
     }, { id: ENTRY.id, state: vp });
     await page.goto(origin);
     await page.evaluate(({ id, state }) => {
-      localStorage.setItem(`autonomics:wiki-canvas-vp:${id}`, JSON.stringify(state));
+      localStorage.setItem(`scifleet:wiki-canvas-vp:${id}`, JSON.stringify(state));
     }, { id: ENTRY.id, state: vp });
     await page.getByRole('button', { name: /知识库|Wiki/i }).first().click();
     await page.getByText(ENTRY.title, { exact: true }).first().click();

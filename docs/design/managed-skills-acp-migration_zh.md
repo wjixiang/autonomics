@@ -4,12 +4,12 @@
 
 ## 1. 迁移目标
 
-用户在 Autonomics 选择外部 ACP harness 后，可以直接完成查证、整理知识、撰写手稿等工作。新任务不再需要先启动内置 Agentik 智能体，再由它调用 `acp_dispatch`。**退役的对象是内置智能体的执行循环和对它的强制依赖。** Gateway、研究数据、工具实现、权限与历史仍由 Autonomics 管理。
+用户在 SciFleet 选择外部 ACP harness 后，可以直接完成查证、整理知识、撰写手稿等工作。新任务不再需要先启动内置 Agentik 智能体，再由它调用 `acp_dispatch`。**退役的对象是内置智能体的执行循环和对它的强制依赖。** Gateway、研究数据、工具实现、权限与历史仍由 SciFleet 管理。
 
 按用户任务切换默认入口。第一条路径选「在 Wiki 中找到一条结论，查文献库核对引用，给出证据和缺口」。它能同时验证技能发现、跨工具调用、引用质量和只读边界。第二条路径在此基础上增加「检索候选、导入文献、更新指定 Wiki 卡片」，验证写入与恢复。
 
 ```text
-GUI / TUI / autonomics run
+GUI / TUI / scifleet run
         │ 新建研究会话，携带工作区、任务和引用
         ▼
 Gateway ── AcpManager ── ACP ──► 外部 harness（模型、对话循环、原生工具）
@@ -25,7 +25,7 @@ Gateway ── AcpManager ── ACP ──► 外部 harness（模型、对话�
 | --- | --- |
 | 系统 Skill | 何时使用、如何查证、工具调用顺序、结果格式、缺失证据与失败时的处理 |
 | 外部 harness | 模型选择与登录、推理和上下文管理、原生文件与终端操作、原生子任务 |
-| Autonomics | 工具 schema 和执行、数据一致性、凭据、授权、审批、工作区、会话绑定、事件和审计 |
+| SciFleet | 工具 schema 和执行、数据一致性、凭据、授权、审批、工作区、会话绑定、事件和审计 |
 
 一个 Skill 覆盖一个可验收的任务。不要为每个工具建一个包，也不要把完整系统提示、Agentik 的角色身份和生命周期指令复制给外部 harness。Wiki 中由用户维护的方法仍作为知识条目按需读取，不会自动变成可安装的系统指令。
 
@@ -35,9 +35,9 @@ Gateway ── AcpManager ── ACP ──► 外部 harness（模型、对话�
 
 | 任务与建议包名 | 当前能复用的能力 | 切换前要补齐的部分 |
 | --- | --- | --- |
-| 查证与引用 `autonomics-evidence` | Wiki 读取、`bib_*` 查询、`literature_search` | 明确区分本库、外部候选、缺失证据，验证 citekey |
-| 导入与知识维护 `autonomics-curation` | `curate` 层文献导入、Wiki 编辑和版本历史 | 写前核对目标，写后读回。MCP 的手工导入没有浏览器抓页，导出仅内联，`literature_attach` 也未注册，分别补齐或注明限制 |
-| 数据定位 `autonomics-data` | 数据湖位置列表、搜索、检查，已有工作区挂载 | 注册、同步、删除、远端执行分开授权。沿用已有远端服务与审批 |
+| 查证与引用 `scifleet-evidence` | Wiki 读取、`bib_*` 查询、`literature_search` | 明确区分本库、外部候选、缺失证据，验证 citekey |
+| 导入与知识维护 `scifleet-curation` | `curate` 层文献导入、Wiki 编辑和版本历史 | 写前核对目标，写后读回。MCP 的手工导入没有浏览器抓页，导出仅内联，`literature_attach` 也未注册，分别补齐或注明限制 |
+| 数据定位 `scifleet-data` | 数据湖位置列表、搜索、检查，已有工作区挂载 | 注册、同步、删除、远端执行分开授权。沿用已有远端服务与审批 |
 | 专业资源查询，按工作流分包 | Open Targets、ChEMBL、RCSB、STRING、KEGG、GWAS Catalog、OpenGWAS 的 Rust 实现 | 优先开放查询，凭据、限流、缓存留在服务端。下载与落盘另行授权 |
 | 网页、下载、文件与产物 | 会话型 `desktop_browser`、工作区、`wiki_attach_artifact` | 区分桌面浏览器与内置 `browser_*`，保留受管下载和存储边界。常规代码与终端交给外部，验证产物路径和来源 |
 | 上下文、记忆、计划、委派 | [context_pack](../../crates/runtime/src/acp_tools/context_pack.rs)、Wiki 的 ACP 卡片、ACP 会话存档 | 将引用打包与挂卡从内置 dispatch 提取为普通服务。会话计划交给外部，跨会话记忆只按授权提供。需要跨 harness 协作时由 Gateway 限制子任务范围、深度、取消和预算 |
@@ -52,7 +52,7 @@ Gateway ── AcpManager ── ACP ──► 外部 harness（模型、对话�
 
 ```toml
 [[skills]]
-id = "autonomics-evidence"
+id = "scifleet-evidence"
 version = "1.0.0"
 required_tools = ["wiki_search", "wiki_get", "bib_resolve_citekeys", "bib_get_article"]
 optional_tools = ["bib_search_library", "literature_search"]
@@ -62,7 +62,7 @@ optional_tools = ["bib_search_library", "literature_search"]
 
 ```markdown
 ---
-name: autonomics-evidence
+name: scifleet-evidence
 description: 用户要求核实 Wiki 结论、查找本库证据或检查引用时使用。仅查证，返回证据和缺口。
 ---
 1. 从指定条目或 wiki_search 结果取得准确标题，用 wiki_get 定位相关卡片。
@@ -74,7 +74,7 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 ### 谁安装、安装在哪里
 
-1. 在现有 [Skills 面板](../../apps/gui/src/features/acp/acp-skills-panel.tsx) 增加「Autonomics 托管」。选择工作区、harness 和技能，预览实际路径、可见范围、冲突与所需工具。用户在应用托管的工作区选择要启用的 harness，可在同一面板显式更新、回退或停用。普通项目、worktree 与全局目录继续使用已有的通用安装方式。
+1. 在现有 [Skills 面板](../../apps/gui/src/features/acp/acp-skills-panel.tsx) 增加「SciFleet 托管」。选择工作区、harness 和技能，预览实际路径、可见范围、冲突与所需工具。用户在应用托管的工作区选择要启用的 harness，可在同一面板显式更新、回退或停用。普通项目、worktree 与全局目录继续使用已有的通用安装方式。
 2. 托管安装复用现有 Skill provider 表，面板列出具有对应 provider 的已启用 harness。引用核验任务的实测范围为 `codex` 和 `claude-code`。按当前 [providers](../../crates/acp/src/skills/providers.rs) 和 [profiles](../../crates/acp/src/skills/profiles.rs)，工作区主副本在 `.agents/skills/<id>`，Claude Code 另放 `.claude/skills/<id>` 链接或副本。共用目录的其他 harness 也可能发现该包。安装预览必须展示这一点。禁止以「对某会话停用」暗示共享目录内的文件已经不可见。
 3. 对支持动态根的 preset，可将版本目录作为 `SkillRoot::plugin` 传入 [launch](../../crates/acp/src/skills/launch.rs)，适合不希望改动仓库的用户。当前动态加载表未覆盖 Codex 和 Claude Code。扩展时要验证 [manager](../../crates/acp/src/manager.rs) 实际写入参数、环境及 `plugin_dirs`，按每个根判断是否成功。不能安装时可提供显式的任务指令模式，标明「仅指令」，不计入原生安装成功。
 
@@ -87,7 +87,7 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 ### 文献导入与 Wiki 更新
 
-`autonomics-curation` 随应用发布，可在 Skills 面板为托管工作区的 Codex 或 Claude Code 启用。在已有 `curate` 授权且 Wiki 与文献库写入均启用的普通 ACP 会话中，工作流先预览文献导入，再用稳定 citekey 和卡片修订号更新指定卡片。发生冲突或超时时，先核对已提交的步骤。引用核验会话继续使用其只读工具范围。
+`scifleet-curation` 随应用发布，可在 Skills 面板为托管工作区的 Codex 或 Claude Code 启用。在已有 `curate` 授权且 Wiki 与文献库写入均启用的普通 ACP 会话中，工作流先预览文献导入，再用稳定 citekey 和卡片修订号更新指定卡片。发生冲突或超时时，先核对已提交的步骤。引用核验会话继续使用其只读工具范围。
 
 ## 4. 从安装到实际调用
 
@@ -95,7 +95,7 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 1. 用户在 Wiki 选「核对引用」。Gateway 按工作区默认 harness 创建普通 ACP 会话，追加可选字段 `research_task = "verify_citations"` 和目标引用。任务对应的 Skill 和允许操作由服务端解析。缺少外部 harness 时提供配置入口，过渡期可显式选择内置执行。普通 ACP 会话保持现有行为，`selection_only` 拒绝研究配置。
 2. 在 `boot_live_session` 启动进程前检查绑定、版本和同名冲突。按 harness 的有效环境、实际工作目录和 preset 扫描，复用 [技能发现](../../crates/acp/src/skills/discovery.rs) 和 [命令方言](../../crates/acp/src/dialect.rs)。明确任务通过已验证的原生调用方式指定 Skill，或在任务提示中要求读取已核验的文件。普通会话让 harness 按描述自主选择。只传目标条目、卡片、引用和必要摘要，保持用户原始消息可回放，避免把业务数据写入持久指令。
-3. 复用 [MCP delivery](../../crates/acp/src/mcp/delivery.rs) 发送会话授权。在 ACP 握手过滤后检查目标确为内置 `autonomics-research`，再按当前策略核对必需工具。仅设置 `attach_mcp` 或观察到 `mcp_attached` 不足以确认这一点，其他 MCP 也能令该值为真。目标被遮蔽、适配器忽略 MCP 或必需工具缺失时，暂停此任务并显示原因。可选工具缺失则明确缩小结果范围。
+3. 复用 [MCP delivery](../../crates/acp/src/mcp/delivery.rs) 发送会话授权。在 ACP 握手过滤后检查目标确为内置 `scifleet-research`，再按当前策略核对必需工具。仅设置 `attach_mcp` 或观察到 `mcp_attached` 不足以确认这一点，其他 MCP 也能令该值为真。目标被遮蔽、适配器忽略 MCP 或必需工具缺失时，暂停此任务并显示原因。可选工具缺失则明确缩小结果范围。
 4. 通过现有事件流展示进度、权限请求与结果。恢复、fork、handoff 和新进程启动时，根据目标 harness 和当前权限重算可用性，不沿用旧授权结论。拒绝或失败后不偷偷切回内置执行，也不把原任务再次发送给其他模型。
 
 面板分开展示以下事实，避免把预检当作执行证明。
@@ -111,7 +111,7 @@ description: 用户要求核实 Wiki 结论、查找本库证据或检查引用�
 
 Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已绑定证据技能的 harness。创建成功后打开新的 ACP 会话，并以当前 Wiki 条目 ID 提交核验任务。若 Gateway 拒绝创建，会在原弹窗内显示原因。
 
-通过 `POST /api/v1/acp/sessions` 创建引用核验会话。工作区需要先为该 harness 启用 `autonomics-evidence`。
+通过 `POST /api/v1/acp/sessions` 创建引用核验会话。工作区需要先为该 harness 启用 `scifleet-evidence`。
 
 ```json
 {
@@ -133,7 +133,7 @@ Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已
 - 在 Gateway 维护任务允许的工具与操作，Skill 清单仅声明依赖。对受管任务，`initialize.instructions`、`tools/list`、`tools/call` 共用相同策略。每次调用重新检查授权和参数，包含动态注册的 `desktop_browser`。取消授权后立即拒绝新调用并撤销相应 grant，旧客户端即使缓存工具列表也不能继续调用。策略缺失时拒绝受管请求。
 - **核对引用**默认仅允许上述四个必需读取工具和 `bib_search_library`。当前 `read_only` 仍含 `wiki_attach_artifact`，真实 ACP 会话还可能有桌面浏览器。两者均不属于本任务。外部检索在扩展任务中单独选择，`literature_search` 的默认来源含外部数据库，若仅允许本库则禁用该工具或由服务端强制 `sources=["local"]`。
 - **整理知识**需已有 `curate` 授权和对应域写开关。按任务限定可写目标，排除永久清理、集合 `erase` 等操作。对导入和 Wiki 编辑分别记录请求标识、候选、返回 citekey、条目版本和结果。若导入成功后编辑冲突，保留已导入记录，重读目标后仅续做未完成步骤。写请求超时且结果未知时先核对实际状态。
-- **边界说明。** 这些限制只约束 Autonomics 提供的服务。外部 harness 的 shell、原生联网、其他 MCP 和同用户文件访问需要其自身权限策略或进程隔离。要求严格本地运行的任务只允许在可验证隔离的环境执行。显示将传给外部模型的数据范围。Skill、日志和提示里不写网关管理令牌、服务密钥或授权头。
+- **边界说明。** 这些限制只约束 SciFleet 提供的服务。外部 harness 的 shell、原生联网、其他 MCP 和同用户文件访问需要其自身权限策略或进程隔离。要求严格本地运行的任务只允许在可验证隔离的环境执行。显示将传给外部模型的数据范围。Skill、日志和提示里不写网关管理令牌、服务密钥或授权头。
 
 ### 最小接口变更
 
@@ -154,7 +154,7 @@ Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已
 | 阶段 | 交付与用户入口 | 进入下一阶段的条件 |
 | --- | --- | --- |
 | P0 基线 | 记录内置任务样例、数据变化、耗时和错误。固定测试库、Wiki 条目及缺失引用，建立任务清单 | 每项能力都有归属，能在隔离副本上比较结果，不对真实数据双写 |
-| P1 只读试点 | Skills 面板启用 `autonomics-evidence`，Wiki 提供「核对引用」，先支持托管工作区的 Codex、Claude Code | 每种拟启用的适配器都独立通过真实加载、真实调用、引用正确性、拒绝越权与卸载测试。只给通过的组合开放入口 |
+| P1 只读试点 | Skills 面板启用 `scifleet-evidence`，Wiki 提供「核对引用」，先支持托管工作区的 Codex、Claude Code | 每种拟启用的适配器都独立通过真实加载、真实调用、引用正确性、拒绝越权与卸载测试。只给通过的组合开放入口 |
 | P2 受控写入 | 加入文献导入、Wiki 更新和工作区产物。将上下文打包、挂卡和结果回写移出内置调度路径 | 可验证写入归因、版本冲突、部分成功恢复、取消和重启。新任务可按工作区选 ACP 为默认 |
 | P3 扩展与替换 | 按使用频率补齐数据湖、专业资源、浏览器、下载和协作。GUI、TUI、headless 共用同一任务选择与会话路由 | 完成所需任务无需启动内置 agent。保留 CLI 的 JSONL、退出码、取消和结果文件契约，无法交互审批时明确失败 |
 | P4 解耦与退役 | 默认关闭内置执行，保留历史读取与限时兼容开关。再删除已无调用方的执行路径 | 无内置模型配置、无 RuntimeHost 实例时，Gateway 能启动并完成研究任务。所有必保任务通过，旧记录可读，无在途旧任务 |
@@ -181,11 +181,11 @@ Wiki 阅读视图的「核对引用」操作让用户选择托管工作区及已
 
 ```bash
 cargo test --locked -p gateway --test acp_citation_verification_live -- --ignored --nocapture
-AUTONOMICS_LIVE_ACP_COMMAND=claude-agent-acp AUTONOMICS_LIVE_ACP_PRESET=claude-code \
+SCIFLEET_LIVE_ACP_COMMAND=claude-agent-acp SCIFLEET_LIVE_ACP_PRESET=claude-code \
   cargo test --locked -p gateway --test acp_citation_verification_live -- --ignored --nocapture
 ```
 
-测试在临时目录创建研究服务与合成条目，使用真实浏览器操作 Wiki 工具栏。它要求适配器完成 Wiki 读取、引用解析和文献读取，随后准确报告摘要结果及无法解析的引用。测试对比前后的条目、卡片、附件和文献库。外部模型会收到合成证据和核验请求。若需保留界面，给 `AUTONOMICS_WIKI_LIVE_SCREENSHOT` 指定测试环境外的图片路径。
+测试在临时目录创建研究服务与合成条目，使用真实浏览器操作 Wiki 工具栏。它要求适配器完成 Wiki 读取、引用解析和文献读取，随后准确报告摘要结果及无法解析的引用。测试对比前后的条目、卡片、附件和文献库。外部模型会收到合成证据和核验请求。若需保留界面，给 `SCIFLEET_WIKI_LIVE_SCREENSHOT` 指定测试环境外的图片路径。
 
 2026-12-19 在隔离 Gateway 上各执行一次。两次均读取了工作区安装的证据技能、核对了有效和缺失引用，报告了摘要中的 68%，且没有修改研究数据。未出现需要人工批准的请求。
 

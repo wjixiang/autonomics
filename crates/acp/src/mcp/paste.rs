@@ -22,7 +22,7 @@ pub struct PasteError {
 pub enum PasteErrorCode {
     /// Nothing in it names a server.
     Invalid,
-    /// It names one Autonomics cannot carry (an OAuth client of the agent's own).
+    /// It names one SciFleet cannot carry (an OAuth client of the agent's own).
     Unsupported,
 }
 
@@ -93,7 +93,7 @@ fn url_like(token: &str) -> bool {
         || token.to_ascii_lowercase().starts_with("https://")
 }
 
-/// A pre-registered OAuth client of the agent's own: Autonomics signs in with
+/// A pre-registered OAuth client of the agent's own: SciFleet signs in with
 /// its own client.
 fn is_oauth_client_flag(flag: &str) -> bool {
     matches!(flag, "--client-id" | "--client-secret" | "--callback-port")
@@ -213,7 +213,7 @@ fn entry(name: Option<&str>, raw: Map<String, Value>) -> Result<McpServerInput, 
         .ok_or_else(|| PasteError {
             code: PasteErrorCode::Unsupported,
             message:
-                "This entry has fields Autonomics cannot carry; enter the server in Edit details."
+                "This entry has fields SciFleet cannot carry; enter the server in Edit details."
                     .into(),
         })?;
     Ok(input_of(&read.server))
@@ -303,7 +303,7 @@ fn parse_claude_add(tokens: &[String]) -> Result<McpServerInput, PasteError> {
                         PasteErrorCode::Invalid
                     },
                     message: if is_oauth_client_flag(flag) {
-                        "A pre-registered OAuth client of the agent's own cannot be pasted; Autonomics signs in with its own client.".into()
+                        "A pre-registered OAuth client of the agent's own cannot be pasted; SciFleet signs in with its own client.".into()
                     } else {
                         BAD_COMMAND.into()
                     },
@@ -443,7 +443,7 @@ fn parse_codex_add(tokens: &[String]) -> Result<McpServerInput, PasteError> {
         } else if flag == "--url" {
             url = Some(reader.value(inline, flag)?);
         } else if flag == "--bearer-token-env-var" {
-            // The token comes from Codex's own environment, which Autonomics cannot carry.
+            // The token comes from Codex's own environment, which SciFleet cannot carry.
             return Err(PasteError {
                 code: PasteErrorCode::Unsupported,
                 message: "A server whose token comes from Codex's own environment cannot be pasted; enter its URL and key instead.".into(),
@@ -741,7 +741,7 @@ fn line_server(line: &str) -> Result<McpServerInput, PasteError> {
         {
             return Err(PasteError {
                 code: PasteErrorCode::Unsupported,
-                message: "A pre-registered OAuth client of the agent's own cannot be pasted; Autonomics signs in with its own client.".into(),
+                message: "A pre-registered OAuth client of the agent's own cannot be pasted; SciFleet signs in with its own client.".into(),
             });
         }
         if mcp_add_command_kind(&tokens).is_some() {
@@ -1020,7 +1020,7 @@ mod tests {
         };
         assert_eq!(env[0].key, "K");
         assert_eq!(args, &["server"]);
-        // What Autonomics cannot carry says so.
+        // What SciFleet cannot carry says so.
         let error = mcp_servers_of_paste(
             "codex mcp add linear --url https://mcp.linear.app/mcp --bearer-token-env-var LINEAR_TOKEN",
             None,

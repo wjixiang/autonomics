@@ -121,7 +121,7 @@ try {
       }
       return workspaceStreams.size;
     };
-    localStorage.setItem('autonomics.lang', 'en');
+    localStorage.setItem('scifleet.lang', 'en');
   });
 
   const now = Date.now();

@@ -101,7 +101,7 @@ try {
   let attachmentSeq = 0;
   const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {
-    localStorage.setItem('autonomics.lang', 'zh');
+    localStorage.setItem('scifleet.lang', 'zh');
   });
   const page = await context.newPage();
   const watch = (target) => target.on('pageerror', (error) => errors.push(error.message));

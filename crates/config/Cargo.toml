@@ -1,5 +1,5 @@
 [package]
-name = "autonomics-config"
+name = "scifleet-config"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 description = "Turso-backed unified configuration store: config.db sections, secret sealing and CLI > Env > Db > Default resolution"
 
 [lib]
-name = "autonomics_config"
+name = "scifleet_config"
 path = "src/lib.rs"
 
 [dependencies]

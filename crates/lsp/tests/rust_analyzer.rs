@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use autonomics_lsp::{
+use local_fs::workspace::WorkspaceFiles;
+use scifleet_lsp::{
     Cursor, DefinitionQuery, DraftDocument, DraftView, FileQuery, LspError, LspService, Query,
     QueryResult,
 };
-use local_fs::workspace::WorkspaceFiles;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]

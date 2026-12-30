@@ -3,7 +3,7 @@
 //! `agent-own-mcp-server-names.ts`).
 //!
 //! One list per host says which MCP servers a session gets, for which
-//! harnesses and workspaces. A server's saved header values and Autonomics's
+//! harnesses and workspaces. A server's saved header values and SciFleet's
 //! own sign-ins never sit in the list: they are sealed in the vault under a
 //! credential id. Every write advances the list's epoch, so a running session
 //! can tell whether the servers it launched with are still what the list says.
@@ -38,7 +38,7 @@ use crate::mcp::types::{
 };
 use crate::storage::{AcpStorage, HostMcpRecord};
 
-/// How an address is sorted when it is added: what it needs of Autonomics.
+/// How an address is sorted when it is added: what it needs of SciFleet.
 type AuthProbe = Arc<
     dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = AuthNeed> + Send>>
         + Send
@@ -257,7 +257,7 @@ impl HostMcp {
         &self.home_dir
     }
 
-    /// The Autonomics instance the list's file entries belong to: its state
+    /// The SciFleet instance the list's file entries belong to: its state
     /// folder and its CLI launcher, when the binary can be found.
     pub fn instance(&self) -> FileInstance {
         FileInstance {
@@ -342,7 +342,7 @@ impl HostMcp {
             name: record.name.clone(),
             detail: record.definition().detail(),
             transport: record.transport,
-            // An HTTP server that takes no saved headers and no sign-in of Autonomics's.
+            // An HTTP server that takes no saved headers and no sign-in of SciFleet's.
             remote: record.transport == McpTransport::Http && credential.is_none(),
             sign_in,
             key_missing: key_missing.then_some(true),
@@ -355,7 +355,7 @@ impl HostMcp {
         }
     }
 
-    /// Every server, and per harness whether the user let Autonomics keep its
+    /// Every server, and per harness whether the user let SciFleet keep its
     /// servers in that harness's own MCP file.
     pub async fn list(&self) -> Result<crate::mcp::types::McpHostList> {
         let records = self.records().await?;
@@ -529,7 +529,7 @@ impl HostMcp {
         else {
             return server.clone();
         };
-        // Its tokens are Autonomics's own sign-in; a generic edit keeps the id
+        // Its tokens are SciFleet's own sign-in; a generic edit keeps the id
         // and changes no values.
         if self.vault.oauth(credential).is_some() {
             return server.clone();
@@ -551,7 +551,7 @@ impl HostMcp {
     }
 
     /// A new address is sorted by what it answers: one that needs a sign-in
-    /// gets a credential id Autonomics signs in under. One with saved values,
+    /// gets a credential id SciFleet signs in under. One with saved values,
     /// or that answers without a sign-in, is added as given.
     async fn classify_added(&self, server: HostServerDef) -> Result<(HostServerDef, bool)> {
         let HostServerDef::Http {
@@ -714,7 +714,7 @@ impl Pending {
 }
 
 impl HostMcp {
-    /// Adds each of `given` in one write, as a server Autonomics signs in to
+    /// Adds each of `given` in one write, as a server SciFleet signs in to
     /// when its address asks for a sign-in. A name from a paste that is taken
     /// gets a free one (`linear-2`); a name the user gave is refused before
     /// any network probe.
@@ -954,13 +954,13 @@ impl HostMcp {
         .await
     }
 
-    /// Sharing one process is only for a server Autonomics starts with a command.
+    /// Sharing one process is only for a server SciFleet starts with a command.
     pub async fn set_shared_process(&self, id: &str, enabled: bool) -> Result<McpServerView> {
         self.change_extras(id, |record| {
             if record.transport != McpTransport::Stdio {
                 return Err(mcp_error(
                     McpErrorCode::ServerNotCommand,
-                    "Only a server Autonomics starts with a command can share one process.",
+                    "Only a server SciFleet starts with a command can share one process.",
                 ));
             }
             if record.shared_process == enabled {
@@ -1344,7 +1344,7 @@ impl HostMcp {
 
     // ── Sign-in ───────────────────────────────────────────────────────
 
-    /// The credential of the sign-in Autonomics keeps for server `id`, when
+    /// The credential of the sign-in SciFleet keeps for server `id`, when
     /// it signs in to it. `starting`: a new sign-in starts on it, so a lost
     /// or unreadable saved entry is replaced with a signed-out sign-in, but
     /// only when the address asks for one.
@@ -1389,19 +1389,19 @@ impl HostMcp {
             )),
             AuthNeed::None => Err(mcp_error(
                 McpErrorCode::ServerNoSignIn,
-                "Autonomics doesn't sign in to this server.",
+                "SciFleet doesn't sign in to this server.",
             )),
         }
     }
 
-    /// Start Autonomics's sign-in to a server: the browser opens at the
+    /// Start SciFleet's sign-in to a server: the browser opens at the
     /// returned address, and the answer comes back to `redirect_uri`, the
     /// caller's loopback listener.
     pub async fn start_sign_in(&self, id: &str, redirect_uri: &str) -> Result<McpSignInProgress> {
         let Some(credential) = self.sign_in_credential(id, true).await? else {
             return Err(mcp_error(
                 McpErrorCode::ServerNoSignIn,
-                "Autonomics doesn't sign in to this server.",
+                "SciFleet doesn't sign in to this server.",
             ));
         };
         self.oauth
@@ -1417,7 +1417,7 @@ impl HostMcp {
         let Some(credential) = self.sign_in_credential(id, false).await? else {
             return Err(mcp_error(
                 McpErrorCode::ServerNoSignIn,
-                "Autonomics doesn't sign in to this server.",
+                "SciFleet doesn't sign in to this server.",
             ));
         };
         let Some(attempt) = self.oauth.attempt_of(&credential).await else {
@@ -1458,7 +1458,7 @@ impl HostMcp {
         Ok(())
     }
 
-    /// Signs Autonomics out of the server: its tokens are revoked, and its
+    /// Signs SciFleet out of the server: its tokens are revoked, and its
     /// row reads signed out, ready to sign in again.
     pub async fn sign_out(&self, id: &str) -> Result<McpServerView> {
         let record = self.record(id).await?;
@@ -1487,7 +1487,7 @@ impl HostMcp {
             None if !was_lost => {
                 return Err(mcp_error(
                     McpErrorCode::ServerNoSignIn,
-                    "Autonomics doesn't sign in to this server.",
+                    "SciFleet doesn't sign in to this server.",
                 ));
             }
             None => {}
@@ -1574,7 +1574,7 @@ impl HostMcp {
 
     // ── The agents' own files ─────────────────────────────────────────
 
-    /// Per harness: whether the user let Autonomics keep its servers in that
+    /// Per harness: whether the user let SciFleet keep its servers in that
     /// harness's own MCP file.
     pub async fn file_sync_consent(&self) -> Result<BTreeMap<String, bool>> {
         let mut consent = BTreeMap::new();
@@ -1585,7 +1585,7 @@ impl HostMcp {
         Ok(consent)
     }
 
-    /// The user's consent, or its withdrawal, for Autonomics to keep its
+    /// The user's consent, or its withdrawal, for SciFleet to keep its
     /// servers in `agent`'s own MCP file. A change syncs the file now.
     pub async fn set_file_sync_consent(
         &self,
@@ -2185,7 +2185,7 @@ mod tests {
         assert_eq!(views[0].transport, McpTransport::Stdio);
         let error = rig.host.import_paste("{not json", None).await.unwrap_err();
         assert!(matches!(error, AcpError::InvalidConfig(_)));
-        // A server Autonomics does not sign in to.
+        // A server SciFleet does not sign in to.
         let error = rig.host.sign_out(&views[0].id).await.unwrap_err();
         assert!(matches!(
             error,
@@ -2273,7 +2273,7 @@ mod sign_in_tests {
             state,
             dir.path().join("home"),
         );
-        // Every address needs Autonomics's sign-in, and supports it.
+        // Every address needs SciFleet's sign-in, and supports it.
         host.set_auth_probe(Some(oauth_answer()));
         Rig { host, _dir: dir }
     }

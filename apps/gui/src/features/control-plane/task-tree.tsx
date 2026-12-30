@@ -16,7 +16,7 @@ import { gatewayRequest, GatewayHttpError } from "@/gateway";
 import { useWorkSnapshot } from "./work-snapshot";
 import "./task-tree.css";
 
-const transfer = "application/x-autonomics-task";
+const transfer = "application/x-scifleet-task";
 
 type Props = {
   dashboard: ReturnType<typeof useTaskDashboard>;
@@ -173,7 +173,7 @@ export function useTaskDrag(tree: TaskIndex, projectId: string, moved: (task: Ta
 
 export function useTaskDashboard(projectId: string, tree: TaskIndex) {
   const { t } = useTranslation("work");
-  const key = "autonomics.tasks.folded.sidebar." + projectId;
+  const key = "scifleet.tasks.folded.sidebar." + projectId;
   const [folds, setFolds] = useState<Map<string, boolean>>(() => {
     try {
       return new Map<string, boolean>(JSON.parse(localStorage.getItem(key) ?? "[]"));

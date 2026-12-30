@@ -32,9 +32,9 @@ try {
   page.setDefaultNavigationTimeout(60000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(() => localStorage.setItem("autonomics.lang", "en"));
+  await page.addInitScript(() => localStorage.setItem("scifleet.lang", "en"));
 
-  const skillId = "autonomics-evidence";
+  const skillId = "scifleet-evidence";
   const workspace = { id: "fixture", kind: "managed", name: "Evidence workspace", root_path: "/workspace", archived: false };
   const globalPath = `/home/fixture/.agents/skills/${skillId}`;
   const globalClaudePath = `/home/fixture/.claude/skills/${skillId}`;
@@ -50,7 +50,7 @@ try {
   const writes = [];
   const managementWrites = [];
   const bulkWrites = [];
-  const managedPath = "/home/fixture/.autonomics/skills/local-fixture-1";
+  const managedPath = "/home/fixture/.scifleet/skills/local-fixture-1";
   let adopted = null;
   const library = new Map();
   const resolves = [];
@@ -250,7 +250,7 @@ try {
     }
     if (path === "/acp/skills/managed/bulk/preview") {
       const group = (name, versions) => ({
-        name, canonical_path: `/home/fixture/.autonomics/skills/${name}`,
+        name, canonical_path: `/home/fixture/.scifleet/skills/${name}`,
         versions: versions.map((source_paths, index) => ({
           source_paths, digest: `fixture-digest-${index + 1}`, description: null,
         })),
@@ -664,8 +664,8 @@ try {
   await tools.getByText("Project targets (2)").waitFor();
   const picker = tools.locator("input[type=file]");
   await picker.setInputFiles({ name: "broken.json", mimeType: "application/json", buffer: Buffer.from("{}") });
-  await tools.getByRole("alert").filter({ hasText: "Autonomics lockfile" }).waitFor();
-  const lock = { format: "autonomics.skills/v1", skills: [{ ...collection.skills[0], name: "snapshot" }] };
+  await tools.getByRole("alert").filter({ hasText: "SciFleet lockfile" }).waitFor();
+  const lock = { format: "scifleet.skills/v1", skills: [{ ...collection.skills[0], name: "snapshot" }] };
   await picker.setInputFiles({ name: "project.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(lock)) });
   await tools.getByText("Keep edits in snapshot").waitFor();
   assert.deepEqual(checks.at(-1), { workspace_id: "fixture", lock, providers: ["codex", "pi"] });

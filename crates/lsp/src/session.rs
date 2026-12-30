@@ -273,7 +273,7 @@ async fn run(
                 std::future::ready(Ok(lsp::ApplyWorkspaceEditResponse {
                     applied: false,
                     failure_reason: Some(
-                        "Autonomics language server queries are read-only.".into(),
+                        "SciFleet language server queries are read-only.".into(),
                     ),
                     failed_change: None,
                 }))

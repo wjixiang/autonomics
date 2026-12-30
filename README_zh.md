@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="apps/gui/public/icons/autonomics.svg" width="70" height="70" alt="" valign="middle"> Autonomics ARE
+  <img src="apps/gui/public/icons/scifleet.svg" width="70" height="70" alt="" valign="middle"> SciFleet
 </h1>
 
 <p align="center">
@@ -27,7 +27,7 @@
 </p>
 
 <h3 align="center">
-  <a href="https://github.com/wjixiang/autonomics/releases">下载 Autonomics ARE</a> &nbsp;·&nbsp;
+  <a href="https://github.com/wjixiang/autonomics/releases">下载 SciFleet</a> &nbsp;·&nbsp;
   <a href="#快速开始">快速开始</a> &nbsp;·&nbsp;
   <a href="#文献管理">文献管理</a> &nbsp;·&nbsp;
   <a href="#知识管理">知识管理</a> &nbsp;·&nbsp;
@@ -289,7 +289,7 @@
 
 ## 支持的 Harness
 
-Autonomics ARE 通过 Agent Client Protocol（ACP）接入智能体，内置 [37 个启动预设](crates/acp/src/presets.rs)。点击名称查看接入说明。
+SciFleet 通过 Agent Client Protocol（ACP）接入智能体，内置 [37 个启动预设](crates/acp/src/presets.rs)。点击名称查看接入说明。
 
 <p>
   <a href="https://github.com/agentclientprotocol/claude-agent-acp"><kbd><img src="docs/harnesses/claude-code.svg" alt="" width="16" align="absmiddle">&nbsp;Claude&nbsp;Code</kbd></a> &nbsp;
@@ -335,6 +335,8 @@ Autonomics ARE 通过 Agent Client Protocol（ACP）接入智能体，内置 [37
 
 ## 快速开始
 
+> **从 Autonomics 升级**　先用旧版命令 `autonomics serve stop` 停止网关，再安装 SciFleet。新安装默认使用 `~/.scifleet`。如果只有 `~/.autonomics`，SciFleet 会沿用原目录，包括指向数据盘的符号链接。两个目录都存在时优先使用新目录，不会自动合并。可通过 `SCIFLEET_STATE_DIR` 和 `SCIFLEET_DATA_DIR` 分别指定状态目录和文件存储目录。请将脚本中的命令改为 `scifleet`，环境变量前缀改为 `SCIFLEET_`，并重新登录工作台。
+
 在服务器上安装网关后，可用浏览器访问工作台。在有图形界面的电脑上，可安装桌面版，打开应用时会启动内置网关。预编译版支持 Ubuntu 24.04 或兼容的 Linux x86_64 发行版、搭载 Apple 芯片的 Mac 和 Windows x64。 [发布包下载](https://github.com/wjixiang/autonomics/releases)
 
 [本地语义检索指南](docs/harrier_zh.md)介绍如何安装可选的 Harrier 0.6B 模型，分别为文献库和 Wiki 建立索引，以及如何停用和恢复。
@@ -346,10 +348,10 @@ Autonomics ARE 通过 Agent Client Protocol（ACP）接入智能体，内置 [37
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --server
 export PATH="$HOME/.local/bin:$PATH"
-autonomics serve
+scifleet serve
 ```
 
-打开[本地工作台](http://127.0.0.1:8765/)，使用 `~/.autonomics/gateway.token` 中的令牌登录。执行 `autonomics serve status` 可查看网关地址，执行 `autonomics serve stop` 可停止网关。
+打开[本地工作台](http://127.0.0.1:8765/)，使用 `~/.scifleet/gateway.token` 中的令牌登录。执行 `scifleet serve status` 可查看网关地址，执行 `scifleet serve stop` 可停止网关。
 
 ### 桌面端安装
 
@@ -359,7 +361,7 @@ autonomics serve
 curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.sh | bash -s -- --desktop
 ```
 
-在 Linux 应用菜单或 macOS 的 `~/Applications` 中打开 **Autonomics ARE**。Linux 图形会话也可运行 `"${XDG_DATA_HOME:-$HOME/.local/share}/autonomics/desktop/launch"` 打开应用。桌面应用会自动启动网关，已有本地网关时会直接连接。关闭窗口后，网关会继续运行当前的智能体任务。
+在 Linux 应用菜单或 macOS 的 `~/Applications` 中打开 **SciFleet**。Linux 图形会话也可运行 `"${XDG_DATA_HOME:-$HOME/.local/share}/scifleet/desktop/launch"` 打开应用。桌面应用会自动启动网关，已有本地网关时会直接连接。关闭窗口后，网关会继续运行当前的智能体任务。
 
 ### Windows x64
 
@@ -368,19 +370,19 @@ curl -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/in
 在 PowerShell 中下载安装器，再选择一种安装模式：
 
 ```powershell
-$installer = Join-Path $env:TEMP 'autonomics-install.ps1'
+$installer = Join-Path $env:TEMP 'scifleet-install.ps1'
 curl.exe -fsSL https://raw.githubusercontent.com/wjixiang/autonomics/main/scripts/install.ps1 -o $installer
 if ($LASTEXITCODE -ne 0) { throw '安装脚本下载失败。' }
 
-# 桌面版。装好后从开始菜单打开 Autonomics ARE。
+# 桌面版。装好后从开始菜单打开 SciFleet。
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Desktop
 
 # 服务器版。装好后启动网关，再用浏览器访问工作台。
 powershell -NoProfile -ExecutionPolicy Bypass -File $installer -Mode Server
-& "$env:LOCALAPPDATA\Autonomics\bin\autonomics.exe" serve
+& "$env:LOCALAPPDATA\SciFleet\bin\scifleet.exe" serve
 ```
 
-Windows 网关运行时可在工作台中修改设置和访问文献库。运行 `autonomics config`、`autonomics bib` 等直接访问数据库的命令前，请先停止网关。
+Windows 网关运行时可在工作台中修改设置和访问文献库。运行 `scifleet config`、`scifleet bib` 等直接访问数据库的命令前，请先停止网关。
 
 <details>
 <summary>从源码构建</summary>
@@ -388,13 +390,13 @@ Windows 网关运行时可在工作台中修改设置和访问文献库。运行
 请先安装 Git、rustup、C/C++ 编译工具链，以及带 npm 的 Node.js 24。仓库指定了 [Rust 1.96.0](rust-toolchain.toml)。
 
 ```bash
-git clone https://github.com/wjixiang/autonomics.git
-cd autonomics
+git clone https://github.com/wjixiang/autonomics.git scifleet
+cd scifleet
 npm ci --prefix apps/gui
 npm --prefix apps/gui run build:gateway
-cargo build --locked -p autonomics
+cargo build --locked -p scifleet
 export PATH="$PWD/target/debug:$PATH"
-autonomics serve
+scifleet serve
 ```
 
 运行 `npm --prefix apps/gui run desktop` 即可在 [Electron 桌面端](apps/gui/README.md)打开同一个工作台。
@@ -404,9 +406,9 @@ autonomics serve
 <details>
 <summary>更新已安装的版本</summary>
 
-保留安装时的模式和自定义 `AUTONOMICS_INSTALL_DIR`，重新运行命令。Linux 和 macOS 加 `--update`，Windows 加 `-Update`。安装器使用 `SHA256SUMS` 校验发布包。通过 `AUTONOMICS_VERSION` 可指定发布标签。
+保留安装时的模式和自定义 `SCIFLEET_INSTALL_DIR`，重新运行命令。Linux 和 macOS 加 `--update`，Windows 加 `-Update`。安装器使用 `SHA256SUMS` 校验发布包。通过 `SCIFLEET_VERSION` 可指定发布标签。
 
-Linux 和 macOS 的服务器版更新后，请等当前任务结束，再执行 `autonomics serve restart`。Windows 服务器版的安装器会重启运行中的网关。桌面版更新后，下次打开会使用新应用，正在运行的网关会继续服务。该网关停止后，再次打开桌面应用会启动新包内的网关。
+Linux 和 macOS 的服务器版更新后，请等当前任务结束，再执行 `scifleet serve restart`。Windows 服务器版的安装器会重启运行中的网关。桌面版更新后，下次打开会使用新应用，正在运行的网关会继续服务。该网关停止后，再次打开桌面应用会启动新包内的网关。
 
 </details>
 
@@ -424,14 +426,14 @@ Linux 和 macOS 的服务器版更新后，请等当前任务结束，再执行 
 
 普通 ACP 会话每轮按当前任务推荐最多 3 个技能。可以在请求中点名技能，也可以写“本轮不要使用技能”跳过推荐。原生技能命令仍由适配器处理。聊天记录中的“已读取”表示本轮收到成功读取技能文件或调用对应原生技能的记录。“未确认读取”表示适配器没有提供足够信息。
 
-默认匹配在本地完成，结合技能名称、BM25 和中英文术语。要增强跨语言匹配，可在启动网关前设置环境变量 `AUTONOMICS_SKILL_EMBEDDING_MODEL=qwen3-embedding:0.6b`。仅在信任本机 Ollama 服务且已安装相应本地模型时启用。启用后，ARE 将技能名称、描述和待匹配的请求正文发送至 `http://127.0.0.1:11434`。首次建立索引、服务不可用或技能数超过 256 时，仍使用默认匹配。
+默认匹配在本地完成，结合技能名称、BM25 和中英文术语。要增强跨语言匹配，可在启动网关前设置环境变量 `SCIFLEET_SKILL_EMBEDDING_MODEL=qwen3-embedding:0.6b`。仅在信任本机 Ollama 服务且已安装相应本地模型时启用。启用后，ARE 将技能名称、描述和待匹配的请求正文发送至 `http://127.0.0.1:11434`。首次建立索引、服务不可用或技能数超过 256 时，仍使用默认匹配。
 
 ### 在命令行运行单次分析
 
 在 `gehan.csv` 所在目录中执行以下命令，用已启用的适配器名称或 ID 替换 `Codex`。运行过程以 JSON 行输出，`run.json` 保存运行信息，`check.md` 保存最后一条回复。
 
 ```bash
-autonomics run --harness "Codex" --name "Review censoring" --json \
+scifleet run --harness "Codex" --name "Review censoring" --json \
   --manifest run.json -o check.md \
   "按 treat 分组，统计事件（cens=1）和右删失（cens=0）的人数。用表格作答。" \
   < gehan.csv
@@ -441,28 +443,28 @@ autonomics run --harness "Codex" --name "Review censoring" --json \
 
 浏览器、桌面端和 CLI 共用同一个网关。关闭窗口后，会话任务仍可在网关中继续运行，客户端重新连接时可接收事件更新。可在[本地 Swagger UI](http://127.0.0.1:8765/swagger-ui/) 查看 HTTP 接口，或阅读 [API 指南](docs/api-server_zh.md)。
 
-**本地访问权限**。网关默认监听 `127.0.0.1`。访问 `/api/v1/state` 等接口需要 Bearer 令牌或已登录的浏览器会话。文献库和 Wiki 接口默认允许本机请求免认证访问。如果希望这些接口也要求认证，请在启动网关前设置 `AUTONOMICS_HTTP_API_TOKEN`，并使用该令牌登录。
+**本地访问权限**。网关默认监听 `127.0.0.1`。访问 `/api/v1/state` 等接口需要 Bearer 令牌或已登录的浏览器会话。文献库和 Wiki 接口默认允许本机请求免认证访问。如果希望这些接口也要求认证，请在启动网关前设置 `SCIFLEET_HTTP_API_TOKEN`，并使用该令牌登录。
 
 <details>
 <summary>存储位置、配置与文献库查询示例</summary>
 
 | 配置 | 默认值 | 环境变量 |
 | --- | --- | --- |
-| 状态目录 | `~/.autonomics` | `AUTONOMICS_STATE_DIR` |
-| 文献库 | 状态目录中的 `bib.db` | `AUTONOMICS_BIB_DB` |
-| 研究数据下载目录 | `~/.autonomics/data` | `AUTONOMICS_DATA_DIR` |
-| 网关地址 | `127.0.0.1:8765` | `AUTONOMICS_HTTP_API_ADDR` |
-| 浏览器登录和 API 令牌 | 状态目录中的 `gateway.token` | `AUTONOMICS_HTTP_API_TOKEN` |
+| 状态目录 | `~/.scifleet` | `SCIFLEET_STATE_DIR` |
+| 文献库 | 状态目录中的 `bib.db` | `SCIFLEET_BIB_DB` |
+| 研究数据下载目录 | `~/.scifleet/data` | `SCIFLEET_DATA_DIR` |
+| 网关地址 | `127.0.0.1:8765` | `SCIFLEET_HTTP_API_ADDR` |
+| 浏览器登录和 API 令牌 | 状态目录中的 `gateway.token` | `SCIFLEET_HTTP_API_TOKEN` |
 
-状态目录还保存 `wiki.db`、`acp.db` 和 `config.db`。执行 `autonomics config show --with-sources` 可查看各项配置及其来源。外部研究服务所需的凭据可通过网关进程的[环境变量](.env.example)提供。
+状态目录还保存 `wiki.db`、`acp.db` 和 `config.db`。执行 `scifleet config show --with-sources` 可查看各项配置及其来源。外部研究服务所需的凭据可通过网关进程的[环境变量](.env.example)提供。
 
-如果 8765 端口已被占用，可在启动网关前执行 `autonomics config set runtime.gateway.bind_addr 127.0.0.1:8877`。浏览器和 API 请求也要使用新端口。
+如果 8765 端口已被占用，可在启动网关前执行 `scifleet config set runtime.gateway.bind_addr 127.0.0.1:8877`。浏览器和 API 请求也要使用新端口。
 
 下面的命令按默认设置检查网关状态并检索文献库中的白血病论文。
 
 ```bash
 curl -fsS http://127.0.0.1:8765/api/health
-curl -fsS -H "Authorization: Bearer $(cat "$HOME/.autonomics/gateway.token")" \
+curl -fsS -H "Authorization: Bearer $(cat "$HOME/.scifleet/gateway.token")" \
   'http://127.0.0.1:8765/api/v1/bib/articles?query=leukemia&limit=5'
 ```
 
@@ -482,7 +484,7 @@ cargo test --locked -p bib-base
 
 | 模块 | 源码与指南 |
 | --- | --- |
-| 交互入口 | [命令行](apps/autonomics/) · [React 与 Electron](apps/gui/) · [无界面运行](crates/headless/) · [交互图表](apps/agent-demo/) |
+| 交互入口 | [命令行](apps/scifleet/) · [React 与 Electron](apps/gui/) · [无界面运行](crates/headless/) · [交互图表](apps/agent-demo/) |
 | 会话与工具 | [ACP](crates/acp/) · [网关](crates/gateway/) · [HTTP API](crates/api-server/) · [工具编写指南](docs/tool-authoring_zh.md) |
 | 研究工具 | [运行时](crates/runtime/) · [工具定义](crates/research-tools/) · [文献库](crates/bib-base/) · [PDF 提取](tools/zotero-extractor/) · [Wiki](crates/wiki/) · [数据湖](crates/data-lake/) |
 | 设计文档 | [网关架构](docs/design/gateway-architecture.md) · [无界面运行](docs/headless-run-design.md) · [文献检索路线图](docs/literature-search-roadmap_zh.md) |

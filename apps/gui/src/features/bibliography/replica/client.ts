@@ -87,6 +87,7 @@ export async function exchange(key: string, body: object) {
 }
 function database(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    // Keep the on-disk database identifier so unsynced annotations survive upgrades.
     const req = indexedDB.open("autonomics.replica." + name, 1);
     req.onupgradeneeded = () => req.result.createObjectStore("data");
     req.onsuccess = () => resolve(req.result);

@@ -305,7 +305,7 @@ async fn datalake_rest_lifecycle_workspace_promote_and_mcp_readonly() {
     assert_eq!(mounted["data_pool"]["status"], "needs_transfer");
     assert_eq!(mounted["data_pool"]["ssh_host"], "hpc-a");
     let manifest: Value = serde_json::from_slice(
-        &std::fs::read(Path::new(&root_path).join("AUTONOMICS_MANIFEST.json")).unwrap(),
+        &std::fs::read(Path::new(&root_path).join("SCIFLEET_MANIFEST.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(manifest["workspace"]["target_location_id"], "hpc-a");

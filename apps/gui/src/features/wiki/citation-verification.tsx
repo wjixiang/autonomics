@@ -76,7 +76,7 @@ function VerificationForm({ entry, sending, onStarted }: {
     void fetchAcpGlobalSystemSkillInstallations(controller.signal).then(
       skills => {
         if (controller.signal.aborted) return;
-        setBindings(skills.find(skill => skill.skill_id === "autonomics-evidence" && skill.version)?.harness_ids ?? []);
+        setBindings(skills.find(skill => skill.skill_id === "scifleet-evidence" && skill.version)?.harness_ids ?? []);
       },
       cause => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));

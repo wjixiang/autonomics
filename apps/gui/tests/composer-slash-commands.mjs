@@ -220,7 +220,7 @@ const mock = http.createServer((req, res) => {
 
 const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1426', '--strictPort', '--bypass-lock'], {
   stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, AUTONOMICS_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
+  env: { ...process.env, SCIFLEET_HTTP_API_ADDR: `127.0.0.1:${MOCK_PORT}` },
 });
 let output = '';
 server.stdout.on('data', (chunk) => { output += chunk; });

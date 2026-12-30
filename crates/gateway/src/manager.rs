@@ -1,7 +1,7 @@
 //! Daemon lifecycle management for frontends: probe, stop.
 //!
 //! Frontends never spawn the daemon — the operator starts it
-//! (`autonomics serve`) after provisioning (`autonomics prepare`).
+//! (`scifleet serve`) after provisioning (`scifleet prepare`).
 
 use std::path::Path;
 
@@ -37,7 +37,7 @@ pub fn read_token() -> Option<String> {
     if let Some(token) = env_token() {
         return Some(token);
     }
-    let path = autonomics_config::state_dir().join(TOKEN_FILE);
+    let path = scifleet_config::state_dir().join(TOKEN_FILE);
     std::fs::read_to_string(path)
         .ok()
         .map(|t| t.trim().to_string())
@@ -85,7 +85,7 @@ pub async fn stop() -> Result<(), String> {
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 fn pid_file_path() -> std::path::PathBuf {
-    autonomics_config::state_dir().join(PID_FILE)
+    scifleet_config::state_dir().join(PID_FILE)
 }
 
 /// Decide which pid to signal, cross-checking the live status response
@@ -111,7 +111,7 @@ fn resolve_pid_decision(
             if let Some(recorded) = recorded.filter(|recorded| *recorded != live.to_string()) {
                 return Err(format!(
                     "pid mismatch: status reports {live} but {} records {recorded} \
-                     — refusing to signal; inspect `autonomics serve status`",
+                     — refusing to signal; inspect `scifleet serve status`",
                     pid_file.display()
                 ));
             }
@@ -195,7 +195,7 @@ async fn stop_windows_daemon(pid: u32) -> Result<bool, String> {
     }
     // SAFETY: OpenProcess returned an owned, valid process handle.
     let process = unsafe { OwnedHandle::from_raw_handle(handle) };
-    let request = crate::daemon::shutdown_request_path(&autonomics_config::state_dir(), pid);
+    let request = crate::daemon::shutdown_request_path(&scifleet_config::state_dir(), pid);
     std::fs::File::create(request).map_err(|error| format!("request gateway shutdown: {error}"))?;
 
     let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;

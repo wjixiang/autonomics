@@ -32,7 +32,7 @@ function WorkspaceSections({ tool, active, workspaces, focused, sessionRevision,
   const { t } = useTranslation("workbench");
   const project = useActiveProject();
   const { filesRevision } = useAcpWorkspaces();
-  const prefix = `autonomics.workbench.${tool}.${project?.id ?? GLOBAL_PROJECT}`;
+  const prefix = `scifleet.workbench.${tool}.${project?.id ?? GLOBAL_PROJECT}`;
   const [expanded, setExpanded] = useState(() => loadExpanded(`${prefix}.expanded`, focused ?? workspaces[0].id));
   const [visited, setVisited] = useState(active);
   useEffect(() => {

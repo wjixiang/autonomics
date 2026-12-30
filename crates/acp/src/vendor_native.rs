@@ -66,7 +66,7 @@ impl VendorNativeClient {
     pub(crate) fn new() -> Result<Self> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
-            .user_agent(concat!("autonomics-acp/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("scifleet-acp/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 let same_api = attempt.url().scheme() == "https"
                     && attempt.url().host_str() == Some("api.github.com")

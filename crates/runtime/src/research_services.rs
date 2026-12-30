@@ -28,14 +28,14 @@ pub struct ResearchServices {
 impl ResearchServices {
     /// Open the shared research stores.
     pub async fn open(config: &RuntimeConfig) -> Result<Self> {
-        let store = autonomics_config::ConfigStore::open(&config.app_db_path)
+        let store = scifleet_config::ConfigStore::open(&config.app_db_path)
             .map_err(|e| Error::Other(e.to_string()))?;
         Self::open_with_store(config, Arc::new(store)).await
     }
 
     pub async fn open_with_store(
         config: &RuntimeConfig,
-        store: Arc<autonomics_config::ConfigStore>,
+        store: Arc<scifleet_config::ConfigStore>,
     ) -> Result<Self> {
         Self::open_with_embeddings(
             config,
@@ -85,7 +85,7 @@ impl ResearchServices {
 
     /// Apply updated `external.resources` credentials live across every shared
     /// literature client.
-    pub fn apply_external_resources(&self, ext: &autonomics_config::ExternalResourcesConfig) {
+    pub fn apply_external_resources(&self, ext: &scifleet_config::ExternalResourcesConfig) {
         self.bib
             .apply_external_credentials(&bib_external_credentials(ext));
     }
@@ -125,7 +125,7 @@ async fn open_wiki(
 /// Convert unified `external.resources` config to the bibliography client
 /// credential bundle.
 fn bib_external_credentials(
-    ext: &autonomics_config::ExternalResourcesConfig,
+    ext: &scifleet_config::ExternalResourcesConfig,
 ) -> bib_base::ExternalResourceCredentials {
     bib_base::ExternalResourceCredentials {
         pubmed_api_key: ext.pubmed_api_key.clone(),

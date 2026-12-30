@@ -46,7 +46,7 @@ try {
   });
 
   await page.addInitScript(() => {
-    localStorage.setItem('autonomics.lang', 'en');
+    localStorage.setItem('scifleet.lang', 'en');
   });
 
   const presets = [
@@ -476,7 +476,7 @@ try {
         status: 502,
         json: {
           error:
-            'protocol error: Internal error: mcp-client(autonomics): initial connection failed (code -32603)',
+            'protocol error: Internal error: mcp-client(scifleet): initial connection failed (code -32603)',
         },
       });
     }
@@ -807,7 +807,7 @@ try {
   await composer.press('Control+Enter');
   await sessionView
     .getByText(
-      'protocol error: Internal error: mcp-client(autonomics): initial connection failed (code -32603)',
+      'protocol error: Internal error: mcp-client(scifleet): initial connection failed (code -32603)',
     )
     .waitFor();
   assert.equal(await composer.getAttribute('data-composer-value'), 'Trigger startup error');

@@ -22,7 +22,7 @@ async fn daemon_runs_acp_without_an_internal_runtime() {
     let retired_archive = files.join("agent.db");
     std::fs::create_dir_all(&files).unwrap();
     std::fs::write(&retired_archive, b"retired archive fixture").unwrap();
-    let settings = autonomics_config::ConfigStore::open(&config.app_db_path).unwrap();
+    let settings = scifleet_config::ConfigStore::open(&config.app_db_path).unwrap();
     settings.save_embedding_settings(json!({ "enabled": false, "base_url": "http://127.0.0.1:11434", "model": "retained", "batch_size": 16, "timeout_secs": 8 }).to_string()).unwrap();
     settings
         .set_field("runtime.display", "collapse_thinking", json!(true))

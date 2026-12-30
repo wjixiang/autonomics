@@ -3,7 +3,7 @@
     "boot": {
       "connecting": "Connecting to gateway…",
       "tokenTitle": "Gateway token required",
-      "tokenBody": "The token lives on the machine running the gateway: ~/.autonomics/gateway.token (or the AUTONOMICS_HTTP_API_TOKEN environment variable). Submit it once; an HttpOnly session cookie keeps you logged in afterwards.",
+      "tokenBody": "The token lives on the machine running the gateway: ~/.scifleet/gateway.token (or the SCIFLEET_HTTP_API_TOKEN environment variable). Submit it once; an HttpOnly session cookie keeps you logged in afterwards.",
       "tokenPlaceholder": "Gateway token",
       "connectingBusy": "Connecting…",
       "connect": "Connect",

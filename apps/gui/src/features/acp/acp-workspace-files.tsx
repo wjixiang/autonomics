@@ -2,7 +2,7 @@
 // Renders compactly inside the ACP inspector and expands on demand into a full
 // multi-pane file manager dialog (folder tree, Cards / Table / Split views,
 // search, drag-and-drop upload, context menus, and file management).
-// Protected entries (`inputs/`, `AUTONOMICS_MANIFEST.json`, `.git/`, read-only
+// Protected entries (`inputs/`, `SCIFLEET_MANIFEST.json`, `.git/`, read-only
 // mounts) have write actions removed in menus and blocked in interceptors.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";

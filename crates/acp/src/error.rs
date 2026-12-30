@@ -32,7 +32,7 @@ pub enum AcpError {
     Storage(String),
 
     /// A host MCP server operation refused with one of the typed codes the
-    /// GUI and the `autonomics mcp` CLI act on (Orca's `McpServersError`).
+    /// GUI and the `scifleet mcp` CLI act on (Orca's `McpServersError`).
     #[error("{message}")]
     Mcp {
         code: crate::mcp::types::McpErrorCode,

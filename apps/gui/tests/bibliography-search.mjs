@@ -107,7 +107,7 @@ try {
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Open library menu' }).click();
   await page.getByRole('menuitem', { name: 'Export BibTeX', exact: true }).click();
-  assert.equal((await downloadPromise).suggestedFilename(), 'autonomics.bib');
+  assert.equal((await downloadPromise).suggestedFilename(), 'scifleet.bib');
   const exportBody = calls.findLast(call => call.path === '/bib/search/export').body;
   assert.equal(exportBody.search.query, 'beta'); assert.deepEqual(exportBody.search.filters.tag_ids, [22]);
   await input.fill('bad:field'); await input.press('Enter');

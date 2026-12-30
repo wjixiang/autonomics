@@ -6,21 +6,21 @@ Open the local bibliography in a terminal to browse collections, search
 articles, and read article details and notes.
 
 ```bash
-autonomics bib tui
-autonomics bib --db /path/to/bib.db tui
+scifleet bib tui
+scifleet bib --db /path/to/bib.db tui
 ```
 
 Use the desktop or web workbench for ACP conversations. Use
-`autonomics run --harness <HARNESS>` for headless ACP execution.
+`scifleet run --harness <HARNESS>` for headless ACP execution.
 
 ## `bib` subcommand
 
 Local bibliography library management. All subcommands default to the runtime
-bibliography database (`AUTONOMICS_BIB_DB` → `~/.autonomics/bib.db`, the same
+bibliography database (`SCIFLEET_BIB_DB` → `~/.scifleet/bib.db`, the same
 path the daemon uses); pass `--db <PATH>` to override.
 
 ```
-autonomics bib [OPTIONS] <ACTION>
+scifleet bib [OPTIONS] <ACTION>
 
 Actions:
   tui       Browse the library in the terminal
@@ -34,7 +34,7 @@ Actions:
 ### `upload` — upload full text
 
 ```bash
-autonomics bib upload \
+scifleet bib upload \
   --pdf <PATH> \
   --article-id <ID> \
   [--collection-id <CID>]
@@ -50,7 +50,7 @@ remains downloadable and the text column is left empty. If `--collection-id` is 
 ### `requests` — pending full-text requests
 
 ```bash
-autonomics bib requests [--collection-id <CID>]
+scifleet bib requests [--collection-id <CID>]
 ```
 
 Lists all articles with `fetch_status = fulltext_requested`. Output includes
@@ -59,7 +59,7 @@ article ID, title, DOI, year, collection, and note.
 ### `info` — article detail
 
 ```bash
-autonomics bib info --article-id <ID>
+scifleet bib info --article-id <ID>
 ```
 
 Prints the article's bibliographic metadata (title, journal, year, DOI) and —
@@ -69,7 +69,7 @@ a 200-character text preview.
 ### `list` — search / list the library
 
 ```bash
-autonomics bib list [--query <KEYWORDS>] [--limit <N>]
+scifleet bib list [--query <KEYWORDS>] [--limit <N>]
 ```
 
 `--query` matches title + abstract. Default limit 50 (max 500).
@@ -77,7 +77,7 @@ autonomics bib list [--query <KEYWORDS>] [--limit <N>]
 ### `export` — citation export
 
 ```bash
-autonomics bib export \
+scifleet bib export \
   --format <bibtex|ris|markdown|csl_json> \
   [--collection-id <CID>] \
   [--output <PATH>] \

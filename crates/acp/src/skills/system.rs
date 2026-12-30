@@ -1,4 +1,4 @@
-//! Skill packages shipped with Autonomics.
+//! Skill packages shipped with SciFleet.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -10,7 +10,7 @@ pub struct SystemSkillFile {
     pub content: &'static str,
 }
 
-/// How a bundled system skill talks to Autonomics.
+/// How a bundled system skill talks to SciFleet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
@@ -19,7 +19,7 @@ pub enum SystemSkillIntegration {
     DaemonApi,
     /// Calls tools exposed over the built-in Research MCP surface.
     Mcp,
-    /// Invokes the local `autonomics` CLI binary directly.
+    /// Invokes the local `scifleet` CLI binary directly.
     Cli,
 }
 
@@ -46,67 +46,59 @@ pub struct SystemSkill {
     pub(crate) files: &'static [SystemSkillFile],
 }
 
-pub const EVIDENCE_SKILL_ID: &str = "autonomics-evidence";
-pub const ORCHESTRATION_SKILL_ID: &str = "autonomics-orchestration";
-pub const BROWSER_SKILL_ID: &str = "autonomics-browser";
+pub const EVIDENCE_SKILL_ID: &str = "scifleet-evidence";
+pub const ORCHESTRATION_SKILL_ID: &str = "scifleet-orchestration";
+pub const BROWSER_SKILL_ID: &str = "scifleet-browser";
 
 const BIBLIOGRAPHY_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "SKILL.md",
-        content: include_str!("../../managed-skills/autonomics-bibliography/SKILL.md"),
+        content: include_str!("../../managed-skills/scifleet-bibliography/SKILL.md"),
     },
     SystemSkillFile {
         path: "references/endpoints.md",
-        content: include_str!(
-            "../../managed-skills/autonomics-bibliography/references/endpoints.md"
-        ),
+        content: include_str!("../../managed-skills/scifleet-bibliography/references/endpoints.md"),
     },
     SystemSkillFile {
         path: "references/openapi.json",
-        content: include_str!(
-            "../../managed-skills/autonomics-bibliography/references/openapi.json"
-        ),
+        content: include_str!("../../managed-skills/scifleet-bibliography/references/openapi.json"),
     },
 ];
 
 const WIKI_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "SKILL.md",
-        content: include_str!("../../managed-skills/autonomics-wiki/SKILL.md"),
+        content: include_str!("../../managed-skills/scifleet-wiki/SKILL.md"),
     },
     SystemSkillFile {
         path: "references/endpoints.md",
-        content: include_str!("../../managed-skills/autonomics-wiki/references/endpoints.md"),
+        content: include_str!("../../managed-skills/scifleet-wiki/references/endpoints.md"),
     },
     SystemSkillFile {
         path: "references/openapi.json",
-        content: include_str!("../../managed-skills/autonomics-wiki/references/openapi.json"),
+        content: include_str!("../../managed-skills/scifleet-wiki/references/openapi.json"),
     },
 ];
 
 const EVIDENCE_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "SKILL.md",
-        content: include_str!("../../managed-skills/autonomics-evidence/SKILL.md"),
+        content: include_str!("../../managed-skills/scifleet-evidence/SKILL.md"),
     },
     SystemSkillFile {
         path: "references/api-contract.md",
-        content: include_str!(
-            "../../managed-skills/autonomics-evidence/references/api-contract.md"
-        ),
+        content: include_str!("../../managed-skills/scifleet-evidence/references/api-contract.md"),
     },
 ];
 
 const CURATION_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "SKILL.md",
-        content: include_str!("../../managed-skills/autonomics-curation/SKILL.md"),
+        content: include_str!("../../managed-skills/scifleet-curation/SKILL.md"),
     },
     SystemSkillFile {
         path: "references/api-contract.md",
-        content: include_str!(
-            "../../managed-skills/autonomics-curation/references/api-contract.md"
-        ),
+        content: include_str!("../../managed-skills/scifleet-curation/references/api-contract.md"),
     },
 ];
 
@@ -124,62 +116,60 @@ const WIKI_DEMO_FILES: &[SystemSkillFile] = &[
 const ORCHESTRATION_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "SKILL.md",
-        content: include_str!("../../managed-skills/autonomics-orchestration/SKILL.md"),
+        content: include_str!("../../managed-skills/scifleet-orchestration/SKILL.md"),
     },
     SystemSkillFile {
         path: "references/api-contract.md",
         content: include_str!(
-            "../../managed-skills/autonomics-orchestration/references/api-contract.md"
+            "../../managed-skills/scifleet-orchestration/references/api-contract.md"
         ),
     },
     SystemSkillFile {
         path: "references/patterns.md",
-        content: include_str!(
-            "../../managed-skills/autonomics-orchestration/references/patterns.md"
-        ),
+        content: include_str!("../../managed-skills/scifleet-orchestration/references/patterns.md"),
     },
 ];
 
 const BROWSER_FILES: &[SystemSkillFile] = &[
     SystemSkillFile {
         path: "SKILL.md",
-        content: include_str!("../../managed-skills/autonomics-browser/SKILL.md"),
+        content: include_str!("../../managed-skills/scifleet-browser/SKILL.md"),
     },
     SystemSkillFile {
         path: "references/commands.md",
-        content: include_str!("../../managed-skills/autonomics-browser/references/commands.md"),
+        content: include_str!("../../managed-skills/scifleet-browser/references/commands.md"),
     },
     SystemSkillFile {
         path: "references/troubleshooting.md",
         content: include_str!(
-            "../../managed-skills/autonomics-browser/references/troubleshooting.md"
+            "../../managed-skills/scifleet-browser/references/troubleshooting.md"
         ),
     },
 ];
 
 const EVIDENCE_1_0_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
-    content: include_str!("../../managed-skills/autonomics-evidence/1.0.0.md"),
+    content: include_str!("../../managed-skills/scifleet-evidence/1.0.0.md"),
 }];
 const EVIDENCE_1_1_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
-    content: include_str!("../../managed-skills/autonomics-evidence/1.1.0.md"),
+    content: include_str!("../../managed-skills/scifleet-evidence/1.1.0.md"),
 }];
 const EVIDENCE_1_2_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
-    content: include_str!("../../managed-skills/autonomics-evidence/1.2.0.md"),
+    content: include_str!("../../managed-skills/scifleet-evidence/1.2.0.md"),
 }];
 const CURATION_1_0_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
-    content: include_str!("../../managed-skills/autonomics-curation/1.0.0.md"),
+    content: include_str!("../../managed-skills/scifleet-curation/1.0.0.md"),
 }];
 const CURATION_1_1_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
-    content: include_str!("../../managed-skills/autonomics-curation/1.1.0.md"),
+    content: include_str!("../../managed-skills/scifleet-curation/1.1.0.md"),
 }];
 const CURATION_1_2_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
-    content: include_str!("../../managed-skills/autonomics-curation/1.2.0.md"),
+    content: include_str!("../../managed-skills/scifleet-curation/1.2.0.md"),
 }];
 const WIKI_DEMO_1_0_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
     path: "SKILL.md",
@@ -188,7 +178,7 @@ const WIKI_DEMO_1_0_0_FILES: &[SystemSkillFile] = &[SystemSkillFile {
 
 pub static SYSTEM_SKILLS: &[SystemSkill] = &[
     SystemSkill {
-        id: "autonomics-bibliography",
+        id: "scifleet-bibliography",
         version: "1.0.0",
         integration: SystemSkillIntegration::DaemonApi,
         access: SystemSkillAccess::ReadWrite,
@@ -202,7 +192,7 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
         files: BIBLIOGRAPHY_FILES,
     },
     SystemSkill {
-        id: "autonomics-wiki",
+        id: "scifleet-wiki",
         version: "1.0.0",
         integration: SystemSkillIntegration::DaemonApi,
         access: SystemSkillAccess::ReadWrite,
@@ -226,7 +216,7 @@ pub static SYSTEM_SKILLS: &[SystemSkill] = &[
         files: EVIDENCE_FILES,
     },
     SystemSkill {
-        id: "autonomics-curation",
+        id: "scifleet-curation",
         version: "2.0.0",
         integration: SystemSkillIntegration::DaemonApi,
         access: SystemSkillAccess::ReadWrite,
@@ -370,9 +360,9 @@ pub fn package_files(id: &str, version: &str) -> Option<&'static [SystemSkillFil
             (EVIDENCE_SKILL_ID, "1.0.0") => Some(EVIDENCE_1_0_0_FILES),
             (EVIDENCE_SKILL_ID, "1.1.0") => Some(EVIDENCE_1_1_0_FILES),
             (EVIDENCE_SKILL_ID, "1.2.0") => Some(EVIDENCE_1_2_0_FILES),
-            ("autonomics-curation", "1.0.0") => Some(CURATION_1_0_0_FILES),
-            ("autonomics-curation", "1.1.0") => Some(CURATION_1_1_0_FILES),
-            ("autonomics-curation", "1.2.0") => Some(CURATION_1_2_0_FILES),
+            ("scifleet-curation", "1.0.0") => Some(CURATION_1_0_0_FILES),
+            ("scifleet-curation", "1.1.0") => Some(CURATION_1_1_0_FILES),
+            ("scifleet-curation", "1.2.0") => Some(CURATION_1_2_0_FILES),
             ("wiki-demo", "1.0.0") => Some(WIKI_DEMO_1_0_0_FILES),
             _ => None,
         })

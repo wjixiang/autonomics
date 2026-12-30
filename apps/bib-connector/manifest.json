@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Autonomics Library Connector",
+  "name": "SciFleet Library Connector",
   "version": "0.3.0",
-  "description": "Save scholarly items and PDFs from the current page to your Autonomics library.",
+  "description": "Save scholarly items and PDFs from the current page to your SciFleet library.",
   "permissions": [
     "activeTab",
     "scripting",
@@ -34,7 +34,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "Save to Autonomics"
+    "default_title": "Save to SciFleet"
   },
   "commands": {
     "_execute_action": {

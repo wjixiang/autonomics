@@ -1,9 +1,9 @@
 //! Protocol types for the desktop browser bridge.
 //!
-//! The bridge is the loopback HTTP server that the Autonomics Electron shell
+//! The bridge is the loopback HTTP server that the SciFleet Electron shell
 //! runs (`apps/gui/electron/agent-browser/`). Clients send one command per
 //! `POST /v1/command` and receive an envelope that is either a result or a
-//! typed error. Both the `autonomics browser` CLI and the `desktop_browser`
+//! typed error. Both the `scifleet browser` CLI and the `desktop_browser`
 //! MCP tool speak this protocol.
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub const DESCRIPTOR_FILE: &str = "electron-browser.json";
 pub const ACP_AGENT_PREFIX: &str = "acp:";
 
 /// Environment variable that ACP sessions carry with their session id.
-pub const SESSION_ID_ENV: &str = "AUTONOMICS_SESSION_ID";
+pub const SESSION_ID_ENV: &str = "SCIFLEET_SESSION_ID";
 
 pub mod code {
     //! Error codes reported by the bridge, plus the two the client raises

@@ -172,7 +172,7 @@ function AcpWorkspaceBody({ editor }: EditorContext) {
       open={!project && sidebarOpen}
       onOpenChange={setSidebarOpen}
       sidebarLabel={t("workbench:views.acp")}
-      storageKey="autonomics.acp.sidebar.width"
+      storageKey="scifleet.acp.sidebar.width"
       defaultWidth={260}
       openInitiallyAsDrawer
       sidebar={!project && (
@@ -271,7 +271,7 @@ function AcpSessionEditorBody({ editor, tab }: EditorContext) {
       rightOpen={settingsOpen}
       onRightOpenChange={setSettingsOpen}
       rightSidebarLabel={t("acp:rightSidebar.title")}
-      rightStorageKey="autonomics.acp.settingsSidebar.width"
+      rightStorageKey="scifleet.acp.settingsSidebar.width"
       rightDefaultWidth={280}
       rightSidebar={<AcpSettingsSidebar sessionId={sessionId} />}
     >
@@ -326,7 +326,7 @@ function WikiWorkspaceBody({ editor }: EditorContext) {
       open={sidebarOpen}
       onOpenChange={setSidebarOpen}
       sidebarLabel={t("workbench:views.wiki")}
-      storageKey="autonomics.wiki.sidebar.width"
+      storageKey="scifleet.wiki.sidebar.width"
       defaultWidth={240}
       sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
     >
@@ -403,7 +403,7 @@ function WikiEntryEditorBody({ editor, tab }: EditorContext) {
       open={sidebarOpen}
       onOpenChange={setSidebarOpen}
       sidebarLabel={i18n.t("workbench:views.wiki")}
-      storageKey="autonomics.wiki.sidebar.width"
+      storageKey="scifleet.wiki.sidebar.width"
       defaultWidth={240}
       sidebar={<WikiSidebarView graph={<WikiLocalGraph />} />}
     >
@@ -547,7 +547,7 @@ export function registerWorkbenchEditorKinds(): void {
       const tabId = browserTabId(editor);
       clearBrowserTabFavicon(tabId);
       clearBrowserMarkup(tabId);
-      void window.autonomicsBrowser?.command(tabId, "close").catch(console.error);
+      void window.scifleetBrowser?.command(tabId, "close").catch(console.error);
     },
   });
 

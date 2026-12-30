@@ -418,7 +418,7 @@ export async function migrateZoteroBundle({
             report.skipped++;
           } else {
             const hash = await fileDigest(file);
-            if (attachment.data.autonomicsHash && attachment.data.autonomicsHash !== hash)
+            if (attachment.data.scifleetHash && attachment.data.scifleetHash !== hash)
               throw new Error(i18next.t("bibliography:zoteroRunner.hashMismatch"));
             const migrationKey = persistProgress
               ? `zt-${await digest(JSON.stringify([scope, attachment.repaired ? null : record.key, attachment.key]))}`
@@ -495,8 +495,8 @@ export async function migrateZoteroBundle({
                   continue;
                 }
                 let rects = normalizeBoxes(boxes, await pdf.view(page));
-                const exact = data.autonomicsRects;
-                if (Array.isArray(exact) && attachment.data.autonomicsHash) {
+                const exact = data.scifleetRects;
+                if (Array.isArray(exact) && attachment.data.scifleetHash) {
                   if (
                     exact.length !== rects.length ||
                     rects.some((r, i) =>

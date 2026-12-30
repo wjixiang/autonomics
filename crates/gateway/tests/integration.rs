@@ -36,7 +36,7 @@ async fn browser_never_sees_the_bearer_token() {
     let page = http.get(&base).send().await.unwrap().text().await.unwrap();
     assert!(!page.contains(token), "the page leaked the bearer token");
     assert!(
-        !page.contains("__AUTONOMICS_GATEWAY_TOKEN__"),
+        !page.contains("__SCIFLEET_GATEWAY_TOKEN__"),
         "the page still bootstraps a token global"
     );
 
@@ -125,7 +125,7 @@ async fn swagger_docs_expose_the_gateway_api() {
         .json()
         .await
         .unwrap();
-    assert_eq!(openapi["info"]["title"], "Autonomics ARE Gateway API");
+    assert_eq!(openapi["info"]["title"], "SciFleet Gateway API");
     assert!(openapi["paths"].as_object().unwrap().len() > 52);
     for (path, method) in [
         ("/api/v1/bib/articles", "get"),

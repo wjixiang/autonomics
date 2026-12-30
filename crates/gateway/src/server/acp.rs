@@ -510,7 +510,7 @@ pub(crate) async fn probe_draft(
         ("workspace_id" = Option<String>, Query, description = "Filter to sessions belonging to this workspace ID"),
         ("include_worktrees" = Option<bool>, Query, description = "When workspace_id is set, also include parent and sibling/child Git worktree workspaces"),
         ("status" = Option<String>, Query, description = "Filter by live status: stopped, starting, idle, running, waiting_permission, error"),
-        ("exclude_session_id" = Option<String>, Query, description = "Exclude a specific session ID (e.g. your own AUTONOMICS_SESSION_ID)")
+        ("exclude_session_id" = Option<String>, Query, description = "Exclude a specific session ID (e.g. your own SCIFLEET_SESSION_ID)")
     ),
     responses(
         (status = 200, body = Vec<acp::SessionSummary>),
@@ -768,7 +768,7 @@ pub(crate) async fn complete(
         None => {
             let cfg = state
                 .config
-                .section_typed::<autonomics_config::RuntimeAcpConfig>()
+                .section_typed::<scifleet_config::RuntimeAcpConfig>()
                 .map_err(|e| {
                     GatewayError::Status(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
                 })?;

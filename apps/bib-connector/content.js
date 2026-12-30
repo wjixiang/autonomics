@@ -50,7 +50,7 @@ async function ensureFrame() {
   if (frame?.host?.isConnected) return frame;
   const nonce = crypto.randomUUID();
   const host = document.createElement('div');
-  host.dataset.autonomicsProgress = '';
+  host.dataset.scifleetProgress = '';
   const root = host.attachShadow({ mode: 'closed' });
   const iframe = document.createElement('iframe');
   iframe.src = `${chrome.runtime.getURL('progress.html')}#${nonce}`;

@@ -1,7 +1,7 @@
 # Zotero alignment
 
 The bibliography storage is being migrated to Zotero's object model without
-abandoning Autonomics' VFS-backed object store.
+abandoning SciFleet' VFS-backed object store.
 
 ## Current model
 
@@ -47,7 +47,7 @@ it the compatibility full text, and runs the existing extraction chain. With
 
 ## VFS extension
 
-Zotero's `path` remains Zotero-shaped (`storage:paper.pdf`). Autonomics adds:
+Zotero's `path` remains Zotero-shaped (`storage:paper.pdf`). SciFleet adds:
 
 - `itemAttachments.vfsPath`: the canonical resolvable `local://literature/...`
   URI.
