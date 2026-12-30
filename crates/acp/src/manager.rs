@@ -519,9 +519,7 @@ impl LiveSessionState {
 
 #[derive(Clone, Copy)]
 enum SessionProfile {
-    Standard {
-        default_mcp_access: Option<McpAccessMode>,
-    },
+    Standard,
     CitationVerification,
 }
 
@@ -607,6 +605,7 @@ pub struct AcpManager {
     work_provider: std::sync::OnceLock<std::sync::Weak<dyn crate::WorkContextProvider>>,
     lsp_access: ArcSwap<crate::LspAccess>,
     default_permission_mode: ArcSwap<PermissionMode>,
+    default_mcp_access: ArcSwapOption<McpAccessMode>,
     recommendation_config: ArcSwap<RecommendationConfig>,
     distillation_config: ArcSwap<crate::distillation::DistillationConfig>,
     distillation_in_flight: std::sync::Mutex<HashSet<String>>,
@@ -669,6 +668,20 @@ impl AcpManager {
             .or(workspace_override)
             .or(harness_override)
             .unwrap_or_else(|| self.default_permission_mode())
+    }
+
+    /// Applies to subsequent launches and harness switches. Standalone managers
+    /// without a gateway configuration fall back to the harness tier.
+    pub fn set_default_mcp_access(&self, mode: McpAccessMode) {
+        self.default_mcp_access.store(Some(Arc::new(mode)));
+    }
+
+    fn resolve_mcp_access(&self, harness: McpAccessMode) -> McpAccessMode {
+        self.default_mcp_access
+            .load()
+            .as_deref()
+            .copied()
+            .unwrap_or(harness)
     }
 
     pub fn set_recommendation_config(&self, config: RecommendationConfig) {
@@ -848,6 +861,7 @@ impl AcpManager {
             work_provider: Default::default(),
             lsp_access: ArcSwap::from_pointee(crate::LspAccess::default()),
             default_permission_mode: ArcSwap::from_pointee(PermissionMode::Ask),
+            default_mcp_access: ArcSwapOption::empty(),
             recommendation_config: ArcSwap::from_pointee(RecommendationConfig::default()),
             distillation_config: ArcSwap::from_pointee(
                 crate::distillation::DistillationConfig::default(),
@@ -1905,15 +1919,7 @@ impl AcpManager {
         self: &Arc<Self>,
         req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
-        self.create_session_with_default_mcp_access(req, None).await
-    }
-
-    pub async fn create_session_with_default_mcp_access(
-        self: &Arc<Self>,
-        req: CreateSessionRequest,
-        default_mcp_access: Option<McpAccessMode>,
-    ) -> Result<SessionDetail> {
-        self.create_session_with_profile(req, SessionProfile::Standard { default_mcp_access })
+        self.create_session_with_profile(req, SessionProfile::Standard)
             .await
     }
 
@@ -1921,14 +1927,10 @@ impl AcpManager {
     /// When Research MCP is attached, it is constrained to read-only verification tools.
     pub async fn create_citation_verification_session(
         self: &Arc<Self>,
-        mut req: CreateSessionRequest,
+        req: CreateSessionRequest,
     ) -> Result<SessionDetail> {
         if req.attach_mcp == Some(true) {
             self.require_citation_mcp(true)?;
-            req.mcp_access = Some(McpAccessMode::ReadOnly);
-        } else if req.attach_mcp.is_none() {
-            // Respect the harness default; when MCP is attached, constrain it to read-only.
-            req.mcp_access = Some(McpAccessMode::ReadOnly);
         }
         self.create_session_with_profile(req, SessionProfile::CitationVerification)
             .await
@@ -1999,7 +2001,7 @@ impl AcpManager {
             req.standing_instructions.as_deref(),
             workspace.as_ref(),
         );
-        let skill_guidance = matches!(profile, SessionProfile::Standard { .. })
+        let skill_guidance = matches!(profile, SessionProfile::Standard)
             && req
                 .standing_instructions
                 .as_deref()
@@ -2030,13 +2032,12 @@ impl AcpManager {
                 harness.permission_mode,
             ),
             attach_mcp: req.attach_mcp.unwrap_or(harness.attach_mcp),
-            mcp_access: req
-                .mcp_access
-                .or(match profile {
-                    SessionProfile::Standard { default_mcp_access } => default_mcp_access,
-                    _ => None,
-                })
-                .unwrap_or(harness.mcp_access),
+            mcp_access: match profile {
+                SessionProfile::Standard => req
+                    .mcp_access
+                    .unwrap_or_else(|| self.resolve_mcp_access(harness.mcp_access)),
+                SessionProfile::CitationVerification => McpAccessMode::ReadOnly,
+            },
             read_only_dirs: scope.read_only_dirs.clone(),
             status: if req.auto_start {
                 SessionStatus::Starting
@@ -2421,7 +2422,9 @@ impl AcpManager {
             .get_session(session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(format!("session `{session_id}` not found")))?;
-        let target = self.find_harness(&req.harness_id).await?;
+        let mut target = self.find_harness(&req.harness_id).await?;
+        // Resolve once for both in-place switches and branches at a turn.
+        target.mcp_access = self.resolve_mcp_access(target.mcp_access);
         if !target.enabled {
             return Err(AcpError::InvalidConfig(format!(
                 "harness `{}` is disabled",

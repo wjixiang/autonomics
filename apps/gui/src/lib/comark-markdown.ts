@@ -20,13 +20,37 @@
  * rules) and components; output is sanitized by the caller through the
  * DOMPurify profile in `lib/markdown`.
  */
-import type { ElementNode } from "comark";
+import type { ComarkPlugin, ElementNode, MarkdownExitPlugin } from "comark";
 import mathPlugin from "@comark/plugin-katex";
 import breaksPlugin from "comark/plugins/breaks";
 import katex from "katex";
 import { escapeHtml } from "@/lib/markdown";
 
-export const comarkBasePlugins = [mathPlugin({ brackets: true }), breaksPlugin()];
+// Comark rejects digit-leading math as currency. Check delimiter whitespace
+// during tokenization instead, before a stray $ can consume the next formula.
+const inlineMathPlugin: ComarkPlugin = {
+  name: "inline-dollar-math",
+  markdownItPlugins: [
+    (md: Parameters<MarkdownExitPlugin>[0]) => {
+      md.inline.ruler.at("math_inline", (state, silent) => {
+        if (state.src[state.pos] !== "$") return false;
+        const match = /^\$(?!\s)((?:\\[^\n]|[^\\$\n])+)\$(?!\$)/.exec(
+          state.src.slice(state.pos, state.posMax),
+        );
+        if (!match || /\s$/.test(match[1])) return false;
+        if (!silent) {
+          const token = state.push("math_inline", "math", 0);
+          token.content = match[1];
+          token.markup = "$";
+        }
+        state.pos += match[0].length;
+        return true;
+      });
+    },
+  ],
+};
+
+export const comarkBasePlugins = [mathPlugin({ brackets: true }), inlineMathPlugin, breaksPlugin()];
 
 export const comarkBaseComponents = {
   math: async ([, attrs]: ElementNode) => {

@@ -1974,7 +1974,7 @@ async fn acp_handoff_switches_harness_and_carries_context_once() {
                 *'"method":"session/prompt"'*)
                     printf '%s\n' "$req" >> "$HANDOFF_LOG"
                     req_id=$(printf '%s' "$req" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}}'
+                    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"'"$NAME"'","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
                     printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$req_id"
                     ;;
                 *)
@@ -2003,7 +2003,8 @@ async fn acp_handoff_switches_harness_and_carries_context_once() {
                 "command": "sh",
                 "args": ["-c", script],
                 "env": { "NAME": name, "HANDOFF_LOG": log.display().to_string() },
-                "attach_mcp": false,
+                "attach_mcp": true,
+                "mcp_access": "read_only",
                 "enabled": true
             }))
             .send()
@@ -2095,6 +2096,44 @@ async fn acp_handoff_switches_harness_and_carries_context_once() {
         .unwrap();
     assert_eq!(same.status(), reqwest::StatusCode::BAD_REQUEST);
 
+    // A legacy read-only target must not override the gateway default.
+    let branch = http
+        .post(&handoff_url)
+        .header("Authorization", &auth)
+        .json(&json!({
+            "harness_id": harness_ids[1],
+            "through_turn_id": first["turn_id"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let status = branch.status();
+    let branch: Value = branch.json().await.unwrap();
+    assert!(status.is_success(), "{status}: {branch}");
+    assert_ne!(branch["id"], session_id);
+    assert_eq!(branch["mcp_access"], "curate");
+
+    // In-place switches and task workers use the live setting too.
+    http.put(format!("{base}/config/runtime.mcp"))
+        .header("Authorization", &auth)
+        .json(&json!({ "access_mode": "full" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let worker = daemon
+        .acp
+        .create_session(
+            serde_json::from_value(json!({
+                "harness_id": harness_ids[1], "auto_start": false
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(worker.summary.mcp_access, acp::McpAccessMode::Full);
+
     let switched: Value = http
         .post(&handoff_url)
         .header("Authorization", &auth)
@@ -2108,6 +2147,7 @@ async fn acp_handoff_switches_harness_and_carries_context_once() {
         .await
         .unwrap();
     assert_eq!(switched["id"], session_id);
+    assert_eq!(switched["mcp_access"], "full");
     assert_eq!(switched["harness_id"], harness_ids[1]);
     assert_eq!(switched["external_session_id"], json!(null));
     assert_eq!(switched["handoff"]["context_pending"], true);

@@ -591,7 +591,7 @@
   },
   "mcpAccess": {
     "label": "内置 MCP 权限",
-    "harnessHint": "会话切换到此 Harness 时使用的档位，也是智能体派生的权限上限。",
+    "harnessHint": "智能体派生会话的权限上限。手动新建或切换到此 Harness 时，默认使用 MCP 设置中的权限。",
     "inherit": "使用默认权限",
     "read_only": "只读 (Read-only)",
     "curate": "整理写入 (Curate)",

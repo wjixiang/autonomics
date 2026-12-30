@@ -167,7 +167,7 @@ fn apply_live(state: &GatewayState, namespace: &str) -> Result<(), scifleet_conf
             let mcp = state
                 .config
                 .section_typed::<scifleet_config::RuntimeMcpConfig>()?;
-            super::mcp::apply_recommendation_config(&state.acp, &mcp);
+            super::mcp::apply_acp_mcp_config(&state.acp, &mcp);
             state.mcp.apply_config(mcp);
         }
         "runtime.acp" => {

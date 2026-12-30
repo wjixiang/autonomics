@@ -251,7 +251,8 @@ pub struct McpServer {
     version: &'static str,
 }
 
-pub(super) fn apply_recommendation_config(manager: &acp::AcpManager, config: &RuntimeMcpConfig) {
+pub(super) fn apply_acp_mcp_config(manager: &acp::AcpManager, config: &RuntimeMcpConfig) {
+    manager.set_default_mcp_access(McpAccessMode::parse(&config.access_mode));
     manager.set_recommendation_config(acp::RecommendationConfig {
         skills: config.recommend_skills,
         wiki: config.recommend_wiki,
@@ -268,7 +269,7 @@ impl McpServer {
         initial_config: RuntimeMcpConfig,
         version: &'static str,
     ) -> Self {
-        apply_recommendation_config(&acp, &initial_config);
+        apply_acp_mcp_config(&acp, &initial_config);
         let mut registrations: Vec<ToolRegistration> = Vec::new();
         let mut meta: HashMap<String, McpToolMeta> = HashMap::new();
 
