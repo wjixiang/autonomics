@@ -362,8 +362,30 @@ impl Store {
         origin: TurnOrigin,
         bind: impl FnOnce(&mut Task) -> Result<()>,
     ) -> Result<Task> {
+        self.register_or_create_turn(id, run_id, prompt, origin, None, bind)
+            .await
+    }
+
+    pub(super) async fn register_or_create_turn(
+        &self,
+        id: Uuid,
+        run_id: Uuid,
+        prompt: &str,
+        origin: TurnOrigin,
+        new_goal: Option<Task>,
+        bind: impl FnOnce(&mut Task) -> Result<()>,
+    ) -> Result<Task> {
         let mut conn = self.db.lock().await;
         let mut tree = store::load(&conn).await?;
+        // Keep creation, the first attempt and its immutable prompt in the
+        // same transaction. Failed validation must leave no empty task.
+        if let Some(task) = new_goal {
+            if task.id != id || tree.nodes.contains_key(&id) {
+                return Err(Error::Conflict("goal task ID already used"));
+            }
+            store::ensure_unused(&conn, id).await?;
+            tree.insert_new(task)?;
+        }
         let mut task = tree.take(id)?;
         if task.current.id != run_id {
             return Err(Error::Conflict("stale run ID"));

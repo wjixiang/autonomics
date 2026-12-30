@@ -35,7 +35,6 @@ import {
   refreshAcpOverview,
   useAcpState,
 } from "./acp-store";
-import { SessionWork } from "./session-work";
 import { AcpRemoteTargets } from "./acp-remote-targets";
 import { AcpWorkspacePanel } from "./acp-workspace-panel";
 import { useAcpWorkspaces } from "./acp-workspace-store";
@@ -336,7 +335,6 @@ export function AcpInspector(props: {
           />
         )}
 
-        <SessionWork key={detail.id} detail={detail} busy={busy} run={run} />
         <AgentPlan steps={detail.plan.map((entry) => ({ step: entry.content, status: entry.status }))} />
 
         <section>

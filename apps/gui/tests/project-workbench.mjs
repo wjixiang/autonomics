@@ -73,9 +73,12 @@ try {
       sessions[0].work_context = task_id ? { task_id, project_id: rootTask.project_id } : null;
       return route.fulfill({ status: 204 });
     }
-    if (path === "/acp/sessions/one/claim") {
-      assert.deepEqual(request.postDataJSON(), { task_id: "waiting", run_id: "attempt", version: 2 });
-      assert.equal(sessions[0].work_context.task_id, rootTask.id);
+    if (path === "/acp/sessions/one/prompt") {
+      const body = request.postDataJSON();
+      assert.equal(body.text, "Read the abstract");
+      assert.deepEqual(body.execution_policy, { mode: "goal", task_version: 2 });
+      assert.equal(sessions[0].work_context.task_id, "waiting");
+      assert.deepEqual(body.task_target, sessions[0].work_context);
       Object.assign(sessions[0].work_context, { task_id: "waiting", run_id: "attempt" });
       waiting.status = "in_review";
       Object.assign(sessions[0], { status: "idle", live: true });
@@ -91,7 +94,7 @@ try {
           turn_id, kind, seq: 3 * i + j + 1, created_at: Date.now(),
           payload: j === 2 ? { stop_reason: "end_turn" } : { text: j ? replies[i] : prompt_preview },
         })));
-      return route.fulfill({ json: waiting });
+      return route.fulfill({ status: 202, json: { turn_id: "draft" } });
     }
     if (path === "/tasks") return route.fulfill({ json: [] });
     if (path === "/events") return new Promise(() => {});
@@ -288,6 +291,14 @@ try {
 
   await linkedSession("one").waitFor();
   await linkedSession("two").waitFor();
+  const sessionSearch = links.getByRole("searchbox", { name: "Search sessions" });
+  await sessionSearch.fill("FIRST fixture");
+  await linkedSession("one").waitFor();
+  assert.equal(await linkedSession("two").count(), 0);
+  await sessionSearch.fill("no such session");
+  await links.getByText("No matching sessions").waitFor();
+  await sessionSearch.clear();
+  await linkedSession("two").waitFor();
   assert.equal(await linkedSession("loose").count(), 0);
   const dashboard = page.getByTestId("acp-dashboard");
   await dashboard.getByText("First run", { exact: true }).waitFor();
@@ -358,7 +369,7 @@ try {
   rootTask = { id: "root", parent_id: null, updated_at: Date.now(), version: 1, sort_order: 1, status: "in_progress", title: "Assess sources", decisions: [], history: [], constraints: [],
     depends_on: [], progress: { total: 1, done: 0 }, project_id: catalog.projects.find(p => p.workspaceId === "ws").id,
     input: { workspace_id: "ws" } };
-  // Binding the root must allow a claim several levels down its branch.
+  // Selecting a deeply nested task and sending in Goal claims it in place.
   branch = Array.from({ length: 7 }, (_, i) => ({
     ...rootTask, id: "part-" + i, parent_id: i ? "part-" + (i - 1) : rootTask.id, title: "Part " + (i + 1),
   }));
@@ -379,7 +390,7 @@ try {
     }));
     assert.ok(colors.every(Boolean));
     assert.equal(new Set(colors).size, 3);
-    assert.equal(await modeColor(execution), colors[0]);
+    assert.equal(await modeColor(execution), colors[2]);
     return colors;
   }
   async function checkModes() {
@@ -406,6 +417,24 @@ try {
   const taskDraft = page.locator('[data-acp-session="one"] [data-composer-input]');
   await taskDraft.click();
   await checkModes();
+  assert.equal(await composerTask.count(), 0, "Direct has no standalone bind button");
+  await execution.click();
+  await modeList.getByTestId("mode-plan").click();
+  await execution.filter({ hasText: "Plan" }).waitFor();
+  assert.equal(await composerTask.count(), 0, "Plan has no standalone bind button");
+  await execution.click();
+  await modeList.getByTestId("mode-goal").click();
+  const goalControls = page.locator('[data-acp-session="one"] [role="group"][data-work-mode="goal"]');
+  await goalControls.getByRole("button", { name: "Bind task" }).waitFor();
+  assert.equal(await goalControls.getByTestId("composer-execution").count(), 1);
+  assert.equal(await modeColor(composerTask), await modeColor(execution));
+  if (process.env.TASK_GOAL_BIND_SHOT) {
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+    await goalControls.getByRole("button", { name: "绑定任务" }).waitFor();
+    const card = page.locator('[data-acp-session="one"] .agent-composer-card');
+    await card.screenshot({ path: process.env.TASK_GOAL_BIND_SHOT, animations: "disabled" });
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+  }
   await taskDraft.pressSequentially("Keep my draft");
   await composerTask.click();
   await taskPicker.getByRole("button", { name: "Collapse all" }).click();
@@ -418,6 +447,8 @@ try {
   assert.ok(await abstractChoice.evaluate(el => document.activeElement === el));
   await page.keyboard.press("Enter");
   await composerTask.getByText("Read abstract").waitFor();
+  await execution.filter({ hasText: "Goal" }).waitFor();
+  assert.equal(await goalControls.getByTestId("composer-task").count(), 0);
   assert.equal(sessions[0].work_context.task_id, "waiting");
   assert.equal(sessions[0].work_context.run_id, undefined);
   await composerTask.click();
@@ -438,14 +469,12 @@ try {
   predecessor.status = "done";
   waiting.status = "todo";
   delete waiting.order_blocked_by;
-  await taskPicker.getByRole("button", { name: "Claim and run" }).waitFor();
+  await taskPicker.getByText("Send a goal message to start this task.").waitFor();
   await taskPicker.getByRole("button", { name: "Assess sources", exact: true }).click();
   await composerTask.getByText("Assess sources").waitFor();
   await composerTask.getByText("0/1").waitFor();
   assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
   await taskPicker.waitFor({ state: "hidden" });
-  await execution.click();
-  await modeList.getByTestId("mode-goal").click();
   assert.equal(await modePanel.count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Execution and plans" }).count(), 0);
   await execution.filter({ hasText: "Goal" }).waitFor();
@@ -453,6 +482,7 @@ try {
   await execution.click();
   await modeList.getByTestId("mode-direct").click();
   await execution.filter({ hasText: "Direct" }).waitFor();
+  await composerTask.waitFor({ state: "detached" });
   await modeList.waitFor({ state: "hidden" });
   assert.equal(await modePanel.count(), 0);
   if (process.env.TASK_COMPOSER_SHOT) {
@@ -464,7 +494,9 @@ try {
   await page.evaluate(async project => {
     (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(project);
   }, rootTask.project_id);
-  await execution.filter({ hasText: "Plan" }).waitFor();
+  await sidebar.locator('[data-task-node="root"] [data-status="plan_draft"]').first().waitFor();
+  assert.equal(await execution.getAttribute("data-work-mode"), "direct");
+  assert.equal(await composerTask.count(), 0);
   await page.route("**/tasks/root/plans/2/decide", route => {
     assert.deepEqual(route.request().postDataJSON(), { version: rootTask.version, action: "save" });
     rootTask.plan.status = "approved";
@@ -490,7 +522,8 @@ try {
   assert.equal(promptBody.text, "Keep my draft");
   await openBoundTask("in_progress");
   await taskPicker.getByRole("button", { name: "Unbind task" }).click();
-  await page.getByRole("button", { name: "Bind task", exact: true }).waitFor();
+  await composerTask.waitFor({ state: "detached" });
+  await execution.filter({ hasText: "Direct" }).waitFor();
   await taskDraft.click();
   await taskDraft.press("ControlOrMeta+a");
   await taskDraft.press("Backspace");
@@ -499,17 +532,27 @@ try {
   const toggleSettings = page.getByRole("button", { name: "Toggle session settings" });
   if (!await inspector.isVisible()) await toggleSettings.click();
   await inspector.locator('[data-acp-settings-tab="settings"]').click();
-  const taskSelect = inspector.getByRole("combobox", { name: "Session task", exact: true });
-  await taskSelect.selectOption("root");
-  await composerTask.getByText("Assess sources").waitFor();
-  assert.match(await taskSelect.locator('option[value="waiting"]').textContent(), /9 · Read abstract/);
-  const claimTask = inspector.getByLabel("Select a task to claim");
-  await claimTask.selectOption("waiting");
-  assert.match(await claimTask.locator("option:checked").textContent(), /Assess sources \/ Part 1 .* Part 7 \/ Read abstract/);
-  await inspector.getByRole("button", { name: "Claim and run" }).click();
-  await composerTask.getByText(/Continue task/).waitFor();
+  assert.equal(await inspector.getByRole("combobox", { name: "Session task" }).count(), 0);
+  assert.equal(await inspector.getByRole("button", { name: "Claim and run" }).count(), 0);
   await toggleSettings.press("Enter");
   await inspector.waitFor({ state: "hidden" });
+  async function switchMode(mode) {
+    await execution.click();
+    await modeList.getByTestId("mode-" + mode).click();
+    await modeList.waitFor({ state: "hidden" });
+    assert.equal(await execution.getAttribute("data-work-mode"), mode);
+    if (mode !== "goal") assert.equal(await composerTask.count(), 0);
+  }
+  await switchMode("goal");
+  await composerTask.click();
+  await abstractChoice.click();
+  await composerTask.getByText("Read abstract").waitFor();
+  await sendTaskMessage("Read the abstract");
+  await page.evaluate(async project => {
+    (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(project);
+    await (await import("/src/features/acp/acp-store.ts")).loadAcpSessionDetail("one");
+  }, waiting.project_id);
+  await composerTask.getByText(/Continue task/).waitFor();
   const firstReply = page.locator('[data-task-turn="draft"]');
   await firstReply.getByText("Candidate").waitFor();
   await page.locator('[data-task-turn="followup"]').getByRole("button", { name: "Use as result" }).waitFor();
@@ -553,8 +596,10 @@ try {
   });
   await checkModes();
   await openBoundTask("in_review");
-  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).click();
-  await composerTask.getByText("Outside task").waitFor();
+  assert.equal(await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).count(), 0);
+  await taskSearch.press("Escape");
+  await taskPicker.waitFor({ state: "hidden" });
+  await switchMode("direct");
   await checkModes();
   async function sendTaskMessage(text) {
     await taskDraft.click();
@@ -563,10 +608,20 @@ try {
     await page.locator('[data-acp-session="one"]').getByRole("button", { name: "Send", exact: true }).click();
     await sent;
   }
-  for (const text of ["Unrelated question", "Continue the original work"]) {
-    await sendTaskMessage(text);
-    await composerTask.getByText(/Continue task/).waitFor();
-  }
+  await sendTaskMessage("Unrelated question");
+  await sendTaskMessage("Another unrelated question");
+  assert.equal(sentPrompts.pop().skip_task, true);
+  assert.equal(await composerTask.count(), 0);
+  await switchMode("plan");
+  await sendTaskMessage("Plan separately");
+  const independentPlan = sentPrompts.pop();
+  assert.equal(independentPlan.skip_task, true);
+  assert.equal(independentPlan.plan_only, true);
+  assert.equal(independentPlan.task_target, undefined);
+  await switchMode("goal");
+  await composerTask.getByText(/Continue task/).waitFor();
+  await sendTaskMessage("Continue the original work");
+  assert.deepEqual(sentPrompts[1].execution_policy, { mode: "goal", task_version: waiting.version });
   assert.equal(sentPrompts[0].skip_task, true);
   assert.equal(sentPrompts[0].task_target, undefined);
   assert.deepEqual(sentPrompts[1].task_target, sessions[0].work_context);
@@ -581,14 +636,31 @@ try {
     for (const event of events) applyAcpEvent(event);
   }, events);
   const goalChanged = () => emitAcp({ kind: "task_tree_changed", project_id: taskProjectId });
+  const command = "cd /repo && python3 fetch.py > logs/fetch.log 2>&1";
+  const shellUpdate = turn_id => ({ kind: "tool_call", session_id: "one", turn_id,
+    tool_call: { title: command, kind: "execute", status: "in_progress" } });
+  const assertNoCommand = async () => {
+    assert.ok(!(await goalPanel.innerText()).includes("fetch.py"));
+    assert.equal(await goalPanel.locator('[title*="fetch.py"]').count(), 0);
+  };
   const deadline = Date.now() + 30 * 60_000;
   // The first turn of this attempt predates the goal. Only the second counts.
-  waiting.current.status = "driving";
-  waiting.current.goal = { phase: "checking", generation: "g", start_turn: 1, extra_turns: 2, deadline, checks: [] };
+  waiting.current.status = "running";
+  waiting.current.goal = { phase: "running", generation: "g", start_turn: 1, extra_turns: 2, deadline, checks: [] };
   waiting.current.execution_policy = { mode: "goal", objective: "Verify the abstract", done_when: "Check both sources", limits: { max_turns: 5 } };
   await goalChanged();
   await goalPanel.getByText("Verify the abstract").waitFor({ timeout: 3000 });
+  await emitAcp(shellUpdate("followup"));
+  await composerTask.getByText(waiting.title, { exact: true }).waitFor();
+  await assertNoCommand();
+  await emitAcp({ kind: "plan_updated", session_id: "one", turn_id: "followup",
+    entries: [{ content: "Compare sources", status: "in_progress" }] }, shellUpdate("followup"));
+  await goalPanel.getByText("Compare sources").waitFor();
+  await assertNoCommand();
   await goalPanel.getByText("1/7 turns").waitFor();
+  waiting.current.status = "driving";
+  waiting.current.goal.phase = "checking";
+  await goalChanged();
   await goalPanel.locator('[data-status="goal_checking"]').waitFor();
   await goalPanel.getByRole("button").click();
   await goalPanel.getByText(/Check both sources/).waitFor();
@@ -618,11 +690,10 @@ try {
   await goalPanel.waitFor({ state: "detached" });
   assert.equal(await acceptTask.count(), 0);
   assert.equal(await firstReply.getByRole("button", { name: "Accept this turn" }).count(), 0);
-  await composerTask.click();
-  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).click();
-  await composerTask.getByText("Outside task").waitFor();
+  await switchMode("direct");
   await sendTaskMessage("Skip while interrupted");
   assert.equal(sentPrompts.pop().skip_task, true);
+  await switchMode("goal");
   await composerTask.getByText(/Resume task/).waitFor();
   await sendTaskMessage("Verify progress and resume");
   assert.deepEqual(sentPrompts.pop().task_target, sessions[0].work_context);
@@ -693,6 +764,7 @@ try {
   await revise.click();
   await sendTaskMessage("What did we agree on?");
   assert.equal(sentPrompts[2].task_intent, "discussion");
+  assert.equal(sentPrompts[2].execution_policy, undefined);
   assert.deepEqual(sentPrompts[2].task_target, sessions[0].work_context);
   const discussion = { run_id: "attempt", session_id: "one", turn_id: "discussion", status: "succeeded",
     prompt_preview: "What did we agree on?", reply_preview: "We agreed.", started_at: Date.now(), finished_at: Date.now() };
@@ -758,17 +830,10 @@ try {
   waiting.current.review.note = "";
   await refreshWork();
   await revise.getByText("Continue editing").waitFor();
-  if (await inspector.isVisible()) await toggleSettings.press("Enter");
-  await toggleSettings.press("Enter");
-  await inspector.locator('[data-acp-settings-tab="settings"]').click();
-  await inspector.getByRole("button", { name: "Keep task context only" }).click();
-  await inspector.getByRole("button", { name: "Keep task context only" }).waitFor({ state: "hidden" });
-  assert.equal(await taskSelect.inputValue(), "waiting");
-  await composerTask.getByText("Read abstract").waitFor();
-  await taskSelect.selectOption("");
-  await page.waitForFunction(() => document.querySelector('[aria-label="Session task"] option:checked')?.value === "");
+  await composerTask.click();
+  await taskPicker.getByRole("button", { name: "Unbind task" }).click();
+  await composerTask.waitFor({ state: "detached" });
   assert.equal(sessions[0].work_context, null);
-  await toggleSettings.press("Enter");
   await execution.click();
   await modeList.getByTestId("mode-plan").click();
   await execution.filter({ hasText: "Plan" }).waitFor();
@@ -801,7 +866,8 @@ try {
   assert.equal(sentPrompts.length, 6, "switching execution modes must not submit the draft");
   await sendTaskMessage(" now");
   assert.equal(sentPrompts[6].text, "Implement the plan now");
-  assert.equal(sentPrompts[6].skip_task, true);
+  assert.equal(sentPrompts[6].skip_task, undefined);
+  assert.equal(sentPrompts[6].goal_project_id, taskProjectId);
   assert.equal(sentPrompts[6].task_target, undefined);
   assert.equal(sentPrompts[6].plan_only, undefined);
   assert.deepEqual(sentPrompts[6].execution_policy, { mode: "goal" });
@@ -821,15 +887,63 @@ try {
     goalEvent(turn, "plan", { entries }),
     { kind: "plan_updated", session_id: "one", turn_id: turn, entries },
   ];
+  // The first project Goal creates an assignment at dequeue. Subsequent
+  // messages must use that exact task and run without reopening the picker.
+  const createdGoal = { ...rootTask, id: "created-goal", title: sentPrompts[6].text, plan: undefined,
+    version: 3, status: "in_review", progress: { done: 0, total: 0 },
+    current: { id: "created-run", status: "succeeded", attempt: 1, created_at: Date.now(), harness_id: "fixture",
+      binding: { session_id: "one", turn_id: "prompt-7" }, candidate_turn_id: "prompt-7",
+      turns: [{ turn_id: "prompt-7", prompt_preview: sentPrompts[6].text, status: "succeeded", started_at: Date.now(), files: 0 }],
+      execution_policy: { mode: "goal", objective: sentPrompts[6].text, done_when: sentPrompts[6].text, limits: { max_turns: 5 } },
+      goal: { start_turn: 0, phase: "stopped", extra_turns: 0, deadline,
+        checks: [{ turn_id: "prompt-7", verdict: "met", reason: "Verified", unmet: [], next_step: "" }] } } };
+  branch.push(createdGoal);
+  sessions[0].work_context = { project_id: taskProjectId, task_id: createdGoal.id, run_id: createdGoal.current.id };
+  await emitAcp(goalUpdate("idle", null), goalEvent("prompt-7", "user_prompt", { text: createdGoal.title }));
+  await goalChanged();
+  await composerTask.getByText(createdGoal.title).waitFor();
+  await goalPanel.getByText("1/5 turns").waitFor();
+  assert.equal(await goalPanel.getByText(createdGoal.title).count(), 0, "the task name appears only once");
+  const taskBox = await composerTask.boundingBox();
+  const acceptBox = await acceptTask.boundingBox();
+  assert.ok(acceptBox && Math.abs(taskBox.y - acceptBox.y) < 4, "the task and acceptance action share one line");
+  assert.equal(await execution.getAttribute("data-work-mode"), "goal");
+  if (process.env.TASK_BOUND_GOAL_SHOT) {
+    await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_BOUND_GOAL_SHOT });
+  }
+  await sendTaskMessage("Check the implementation again");
+  const continuation = sentPrompts.pop();
+  assert.deepEqual(continuation.task_target, sessions[0].work_context);
+  assert.deepEqual(continuation.execution_policy, { mode: "goal", task_version: createdGoal.version });
+  assert.equal(continuation.goal_project_id, undefined);
+  await composerTask.click();
+  await taskPicker.getByRole("button", { name: "Unbind task" }).click();
+  await composerTask.waitFor({ state: "detached" });
+  branch.pop();
+  await switchMode("goal");
+  // Session-only Goals still report progress when no project task is attached.
   const request = "为项目补齐导出功能，并验证生成的报告";
-  await emitAcp(...planEvents("old", [{ content: "Previous unrelated work", status: "completed" }]),
-    goalUpdate("running"), goalEvent(goal.id, "user_prompt", { text: request }),
-    { kind: "tool_call", session_id: "one", turn_id: goal.id, tool_call: { title: "Read export.ts", status: "in_progress" } });
+  await emitAcp(...planEvents("old", [{ content: "Previous unrelated work", status: "in_progress" }]),
+    goalUpdate("running"), goalEvent(goal.id, "user_prompt", { text: request }), shellUpdate(goal.id));
   await goalPanel.getByText(request).waitFor();
-  await goalPanel.getByText("Read export.ts").waitFor();
+  await goalPanel.getByText("Working toward the goal").waitFor();
+  await assertNoCommand();
   assert.equal(await goalPanel.getByRole("progressbar").count(), 0);
-  await emitAcp(goalUpdate("waiting_permission", goal, { pending_permissions_count: 1 }));
+  await emitAcp(goalEvent(goal.id, "tool_call", { title: "TodoWrite", raw_input: { todos: [
+    { content: "Check existing exports", status: "in_progress" },
+  ] } }), shellUpdate(goal.id));
+  await goalPanel.getByText("Check existing exports").waitFor();
+  await assertNoCommand();
+  await emitAcp(goalEvent(goal.id, "tool_call", { title: "update_plan", rawInput: { plan: [
+    { step: "Verify output files", status: "in_progress" },
+  ] } }), shellUpdate(goal.id));
+  await goalPanel.getByText("Verify output files").waitFor();
+  await assertNoCommand();
+  await emitAcp(goalUpdate("waiting_permission", goal, { pending_permissions_count: 1,
+    activity: { pending_attention_title: command, last_tool_title: command } }));
   await goalPanel.locator('[data-status="permission"]').waitFor();
+  await goalPanel.getByText("Verify output files").waitFor();
+  await assertNoCommand();
   await emitAcp(goalUpdate("idle"));
   await goalPanel.locator('[data-status="goal_checking"]').waitFor();
   goal.turns++;
@@ -840,16 +954,21 @@ try {
     { content: "验证报告格式", status: "pending" },
     { content: "运行回归测试", status: "pending" },
   ];
-  await emitAcp(goalUpdate("running"), goalEvent("goal-2", "user_prompt", { text: "Continue the same goal" }),
-    ...planEvents("goal-2", steps));
+  await emitAcp(goalUpdate("running"), goalEvent("goal-2", "user_prompt", { text: "Continue the same goal" }), shellUpdate("goal-2"));
   await goalPanel.getByText("2/5 turns").waitFor();
+  await goalPanel.getByText("Next step · 运行导出测试").waitFor();
+  assert.equal(await goalPanel.getByText("Verify output files").count(), 0);
+  await assertNoCommand();
+  await emitAcp(...planEvents("goal-2", steps));
+  await goalPanel.getByText("实现报告导出").waitFor();
   await goalPanel.getByText("1/4 steps").waitFor();
   await goalPanel.getByText(request).waitFor();
   steps[1].status = "completed";
   steps[2].status = "in_progress";
   // A live update must work even if the corresponding history event is delayed.
-  await emitAcp({ kind: "plan_updated", session_id: "one", turn_id: "goal-2", entries: steps });
+  await emitAcp({ kind: "plan_updated", session_id: "one", turn_id: "goal-2", entries: steps }, shellUpdate("goal-2"));
   await goalPanel.getByText("验证报告格式").waitFor();
+  await assertNoCommand();
   assert.equal(await goalPanel.getByRole("progressbar").getAttribute("aria-valuenow"), "2");
   if (process.env.TASK_GOAL_SHOT) {
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
@@ -883,9 +1002,21 @@ try {
   await goalPanel.waitFor({ state: "detached" });
   await emitAcp(goalUpdate("idle", null));
   await goalPanel.waitFor({ state: "detached" });
-  await taskDraft.click();
-  await taskDraft.press("ControlOrMeta+a");
-  await taskDraft.press("Backspace");
+  // Bind while drafting, then send directly without selecting Goal a second time.
+  await execution.click();
+  await modeList.getByTestId("mode-goal").click();
+  await goalControls.getByRole("button", { name: "Bind task" }).click();
+  await taskChoices.getByRole("button", { name: rootTask.title, exact: true }).click();
+  await composerTask.getByText(rootTask.title).waitFor();
+  assert.equal(sentPrompts.length, 7);
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Unsent follow-up");
+  await sendTaskMessage(" for the task");
+  assert.deepEqual(sentPrompts[7].task_target, { project_id: taskProjectId, task_id: rootTask.id });
+  assert.deepEqual(sentPrompts[7].execution_policy, { mode: "goal", task_version: rootTask.version });
+  assert.equal(sentPrompts[7].skip_task, undefined);
+  await composerTask.click();
+  await taskPicker.getByRole("button", { name: "Unbind task" }).click();
+  await composerTask.waitFor({ state: "detached" });
   rootTask = branch = waiting = undefined;
   // Clear the fixture tree before measuring the sidebar so polling can't resize it mid-drag.
   await refreshWork();

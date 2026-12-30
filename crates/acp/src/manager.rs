@@ -247,7 +247,7 @@ impl ActiveCompaction {
 
 struct ActiveTurn {
     task_id: Option<uuid::Uuid>,
-    plan_run: Option<(uuid::Uuid, tokio_util::sync::DropGuard)>,
+    plan_run: Option<(crate::SessionWorkContext, tokio_util::sync::DropGuard)>,
     turn_id: String,
     cancel: CancellationToken,
     progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
@@ -279,6 +279,7 @@ fn same_target(expected: &crate::SessionWorkContext, actual: &crate::SessionWork
 #[derive(Default)]
 struct QueuedTurn {
     plan_only: bool,
+    create_goal: bool,
     work: Option<crate::SessionWorkContext>,
     skip_task: bool,
     require_tracking: bool,
@@ -505,7 +506,7 @@ impl LiveSessionState {
                     .execution_policy
                     .as_ref()
                     .is_some_and(|p| p.mode == crate::TaskExecutionMode::Goal),
-                task_target: entry.task_target().cloned(),
+                task_target: entry.task_target().filter(|_| !entry.create_goal).cloned(),
                 task_intent: entry.task_target().and(entry.task_intent),
                 id: entry.turn_id.clone(),
                 text: entry.text.clone(),
@@ -3572,10 +3573,15 @@ impl AcpManager {
             .get_session(&live.session_id)
             .await?
             .ok_or_else(|| AcpError::NotFound(live.session_id.clone()))?;
-        let mut work = row
-            .work_context
-            .filter(|w| same_target(target, w))
-            .ok_or_else(|| AcpError::Conflict("task binding changed before execution".into()))?;
+        let mut work = match row.work_context {
+            None if entry.create_goal => target.clone(),
+            Some(work) if !entry.create_goal && same_target(target, &work) => work,
+            _ => {
+                return Err(AcpError::Conflict(
+                    "task binding changed before execution".into(),
+                ));
+            }
+        };
         let workspace = row
             .workspace_id
             .as_deref()
@@ -3601,7 +3607,7 @@ impl AcpManager {
                     .map_err(|_| AcpError::Conflict("invalid turn ID".into()))?,
                 model,
                 prompt: &entry.text,
-                require_tracking: entry.require_tracking,
+                create_goal: entry.create_goal,
                 intent: entry.task_intent,
                 execution_policy,
             };
@@ -3895,12 +3901,19 @@ impl AcpManager {
             text,
             attachments,
             skip_task,
+            goal_project_id,
             task_target,
             task_intent,
             execution_policy,
             file_mentions,
             ..
         } = request;
+        let create_goal = goal_project_id.is_some();
+        if create_goal && (skip_task || execution_policy.is_none() || text.trim().is_empty()) {
+            return Err(AcpError::InvalidConfig(
+                "creating a project task requires a goal prompt".into(),
+            ));
+        }
         if plan_only
             && (execution_policy.is_some()
                 || task_intent.is_some()
@@ -3914,18 +3927,18 @@ impl AcpManager {
         if let Some(policy) = &execution_policy
             && (native_invocation(&text)
                 || task_intent == Some(crate::TaskPromptIntent::Discussion)
-                || if skip_task {
+                || policy.mode != crate::TaskExecutionMode::Goal
+                || if skip_task || create_goal {
                     task_target.is_some()
                         || policy.after_turn.is_some()
                         || policy.task_version.is_some()
                         || policy.plan_revision.is_some()
-                        || policy.mode != crate::TaskExecutionMode::Goal
                 } else {
                     task_target.is_none()
                 })
         {
             return Err(AcpError::Conflict(
-                "choose an explicit task or a standalone goal for this message".into(),
+                "choose a task, a project or a session-only goal for this message".into(),
             ));
         }
         if task_intent.is_some()
@@ -4017,7 +4030,7 @@ impl AcpManager {
             PromptDispatch::Schedule(at) => Some((at, CancellationToken::new())),
             _ => None,
         };
-        let work = if skip_task {
+        let mut work = if skip_task {
             None
         } else {
             self.storage
@@ -4025,6 +4038,31 @@ impl AcpManager {
                 .await?
                 .and_then(|row| row.work_context)
         };
+        // A saved Goal is a resume point, never implicit consent to record a
+        // normal message. Managed dispatch already owns its outcome channel.
+        let skip_task = skip_task
+            || (work.is_some()
+                && task_target.is_none()
+                && !create_goal
+                && matches!(
+                    dispatch,
+                    PromptDispatch::Queue | PromptDispatch::Schedule(_)
+                ));
+        if skip_task {
+            work = None;
+        }
+        if let Some(project_id) = goal_project_id {
+            if work.is_some() {
+                return Err(AcpError::Conflict("session already has a task".into()));
+            }
+            // Reserve only an ID. A cancelled or edited queue item creates
+            // no task until the final prompt actually starts.
+            work = Some(crate::SessionWorkContext {
+                project_id,
+                task_id: uuid::Uuid::new_v4(),
+                run_id: None,
+            });
+        }
         if let Some(target) = &task_target
             && (plan_only || !native_invocation(&text))
             && !work.as_ref().is_some_and(|work| same_target(target, work))
@@ -4035,9 +4073,10 @@ impl AcpManager {
         }
         let entry = QueuedTurn {
             plan_only,
+            create_goal,
             work,
             skip_task,
-            require_tracking: task_target.is_some(),
+            require_tracking: task_target.is_some() || create_goal,
             task_intent,
             execution_policy,
             turn_id: turn_id.clone(),

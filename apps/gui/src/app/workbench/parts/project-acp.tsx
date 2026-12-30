@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { SplitSectionPane } from "@/components/ui/split-sections";
 import {
   AcpHarnessPicker, AcpSidebarSessionRow, ensureAcpLoaded, ensureAcpWorkspacesLoaded,
@@ -76,6 +77,7 @@ export function ProjectAcp({
   const [launch, setLaunch] = useState(false);
   const [creating, setCreating] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [search, setSearch] = useState("");
   const harnesses = useAcpSelector(state => state.harnesses);
   const sessions = useAcpSelector(state => state.sessions);
   const { workspaces } = useAcpWorkspaces();
@@ -88,6 +90,14 @@ export function ProjectAcp({
   const linked = sessions.filter(s => s.workspace_id && s.workspace_id === project.workspaceId);
   const current = linked.filter(s => !s.archived);
   const archived = linked.filter(s => s.archived);
+  const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtering = terms.length > 0;
+  const matches = (session: SessionSummary) => {
+    const fields = [session.title, session.harness_name, workspace?.name].join(" ").toLowerCase();
+    return terms.every(term => fields.includes(term));
+  };
+  const visibleCurrent = current.filter(matches);
+  const visibleArchived = archived.filter(matches);
   const renderSession = (session: SessionSummary) => (
     <AcpSidebarSessionRow key={session.id} session={session} harnesses={harnesses}
       active={editor?.kind === "acp-session" && editor.params.sessionId === session.id}
@@ -107,18 +117,30 @@ export function ProjectAcp({
             className="size-6 hover:bg-sidebar-accent" iconClassName="size-3.5" />
         )}
       >
-        <div role="list">{current.map(renderSession)}</div>
-        {!current.length && <p className="px-2 py-2 text-xs text-muted-foreground">
-          {workspaces && !workspace ? t("projects.unavailable") : t("projects.noLinkedSessions")}
+        <div className="sticky top-0 z-10 bg-sidebar pb-1.5">
+          <div className="relative">
+            <Search aria-hidden className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input type="search" className="h-7 pl-7 text-xs" value={search}
+              aria-label={t("projects.searchSessions")} placeholder={t("projects.searchSessions")}
+              onChange={event => setSearch(event.target.value)} />
+          </div>
+        </div>
+        <div role="list">{visibleCurrent.map(renderSession)}</div>
+        {(!visibleCurrent.length && (!filtering || !visibleArchived.length)) && <p className="px-2 py-2 text-xs text-muted-foreground">
+          {filtering ? t("projects.noMatchingSessions")
+            : workspaces && !workspace ? t("projects.unavailable") : t("projects.noLinkedSessions")}
         </p>}
-        {archived.length > 0 && <>
+        {visibleArchived.length > 0 && <>
+          {filtering ? <p className="px-2 py-1 text-xs text-muted-foreground">
+            {t("acp:sidebar.archivedSection")} ({visibleArchived.length})
+          </p> :
           <button type="button" data-acp-workspace-archived-toggle={project.workspaceId}
             className="flex w-full items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent"
             aria-expanded={showArchived} onClick={() => setShowArchived(value => !value)}>
             <ChevronDown className={cn("size-3", !showArchived && "-rotate-90")} />
             {t("acp:sidebar.archivedSection")} ({archived.length})
-          </button>
-          {showArchived && <div role="list">{archived.map(renderSession)}</div>}
+          </button>}
+          {(filtering || showArchived) && <div role="list">{visibleArchived.map(renderSession)}</div>}
         </>}
       </SplitSectionPane>
       {launch && <NewAcpSessionDialog open onOpenChange={setLaunch} initialWorkspaceId={project.workspaceId}

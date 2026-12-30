@@ -409,6 +409,31 @@ try {
   }, readerId);
   await sidebar.locator('[data-pane="search"].reader-sidebar-pane').waitFor({ state: 'visible' });
   assert.equal(await sidebar.count(), 1);
+  await firstReader.locator('[data-action="zoom-in"]').evaluate(button => button.click());
+  const area = firstReader.locator('.reader-page-area');
+  await workbenchPage.waitForFunction(() => {
+    const area = document.querySelector('[data-reader-host="mobile-regression"] .reader-page-area');
+    return area && area.scrollHeight - area.clientHeight > 100;
+  });
+  await area.evaluate(el => { el.scrollTop = 100; });
+  const { previousProject, previousOffset } = await workbenchPage.evaluate(async () => {
+    const store = await import('/src/app/workbench/workbench-store.ts');
+    const project = store.activeProjectId();
+    const offset = document.querySelector('[data-reader-host="mobile-regression"] .reader-page-area').scrollTop;
+    store.saveProject('PDF switch test', 'pdf-workspace');
+    return { previousProject: project, previousOffset: offset };
+  });
+  assert.ok(previousOffset > 0);
+  await firstReader.waitFor({ state: 'detached' });
+  await workbenchPage.evaluate(async project => {
+    const store = await import('/src/app/workbench/workbench-store.ts');
+    store.switchProject(project);
+  }, previousProject);
+  await firstReader.locator('.reader-text-layer span').first().waitFor();
+  await workbenchPage.waitForFunction(offset => {
+    const area = document.querySelector('[data-reader-host="mobile-regression"] .reader-page-area');
+    return area && Math.abs(area.scrollTop - offset) <= 1;
+  }, previousOffset);
   await workbenchPage.close();
   console.log('PASS mobile PDF inside workbench: fit, zoom, sidebar, long title');
 

@@ -20,6 +20,8 @@
     "toggle": "切换项目侧栏",
     "previous": "上一个项目",
     "next": "下一个项目",
+    "searchSessions": "搜索会话",
+    "noMatchingSessions": "未找到匹配的会话",
     "noLinkedSessions": "暂无会话",
     "resizeSections": "调整侧栏分组高度",
     "resizeSectionsHint": "拖动调整高度，双击恢复默认",

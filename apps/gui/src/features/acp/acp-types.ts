@@ -518,6 +518,7 @@ export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 export type PromptTaskOptions = {
   plan_only?: boolean;
   skip_task?: boolean;
+  goal_project_id?: string;
   task_target?: NonNullable<SessionSummary["work_context"]>;
   task_intent?: "discussion" | "revise";
   execution_policy?: Pick<import("@/features/control-plane").ExecutionPolicy, "mode" | "task_version" | "after_turn" | "plan_revision">;

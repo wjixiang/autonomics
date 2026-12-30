@@ -126,7 +126,7 @@ function EditorEmptyState() {
 type ScrollPosition = { element: HTMLElement; top: number; left: number };
 type HostRegistry = { zones: Map<GroupId, HTMLDivElement>; hosts: Map<string, HTMLDivElement>; scrollPositions: Map<string, ScrollPosition[]> };
 function captureScroll(host: HTMLDivElement): ScrollPosition[] {
-  return Array.from(host.querySelectorAll<HTMLElement>('[data-slot="scroll-area-viewport"]'), element => ({ element, top: element.scrollTop, left: element.scrollLeft }));
+  return Array.from(host.querySelectorAll<HTMLElement>('[data-slot="scroll-area-viewport"], [data-editor-scroll-viewport]'), element => ({ element, top: element.scrollTop, left: element.scrollLeft }));
 }
 /** Reparenting an element can reset descendant scroll offsets in browsers. */
 function placeHost(zone: HTMLDivElement, host: HTMLDivElement, id: string, registry: HostRegistry) {
@@ -225,7 +225,12 @@ function EditorHost({ editor, groupId, active, registry }: { editor: EditorRef; 
   useLayoutEffect(() => {
     registry.hosts.set(editor.id, host);
     const zone = groupId === null ? null : registry.zones.get(groupId);
-    if (groupId === null) host.remove();
+    if (groupId === null && host.parentElement) {
+      if (!registry.scrollPositions.has(editor.id)) {
+        registry.scrollPositions.set(editor.id, captureScroll(host));
+      }
+      host.remove();
+    }
     if (zone) placeHost(zone, host, editor.id, registry);
     host.style.pointerEvents = active ? "" : "none";
   }, [groupId, host, registry, active, editor.id]);

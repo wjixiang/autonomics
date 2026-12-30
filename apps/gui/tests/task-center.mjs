@@ -964,7 +964,7 @@ try {
   await button(list, "派发「" + modeTask.title + "」").click();
   const modeChoices = dialog.locator("button[data-work-mode]");
   await modeChoices.first().waitFor();
-  assert.deepEqual(await modeChoices.allTextContents(), ["普通", "计划", "目标"]);
+  assert.deepEqual(await modeChoices.allTextContents(), ["单轮执行", "计划", "目标"]);
   assert.equal(new Set(await modeChoices.evaluateAll(items => items.map(item => getComputedStyle(item).color))).size, 3);
   await dialog.getByTestId("mode-plan").click();
   await button(dialog, "制定计划").click();
@@ -1244,7 +1244,7 @@ try {
   assert.equal(await sideAttempts.getByText(linked.title, { exact: true }).count(), 2);
   assert.deepEqual(await sideAttempts.locator("small").allTextContents(), ["#2", "#1"]);
   const sideCurrent = sideAttempts.first().getByRole("treeitem");
-  for (const [row, label] of [[sideBound, "运行中"], [sideCurrent, "运行中"], [sideAttempts.last(), "执行成功"]]) {
+  for (const [row, label] of [[sideBound, "运行中"], [sideAttempts.first(), "运行中"], [sideAttempts.last(), "执行成功"]]) {
     const dot = row.getByRole("img", { name: label, exact: true });
     await dot.hover();
     assert.equal(await dot.getAttribute("title"), label);

@@ -20,6 +20,8 @@
     "toggle": "Toggle projects",
     "previous": "Previous project",
     "next": "Next project",
+    "searchSessions": "Search sessions",
+    "noMatchingSessions": "No matching sessions",
     "noLinkedSessions": "No sessions yet",
     "resizeSections": "Resize sidebar sections",
     "resizeSectionsHint": "Drag to resize; double-click to reset",

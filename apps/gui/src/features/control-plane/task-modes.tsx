@@ -35,7 +35,7 @@ export function ModeSelector({ value, onChange, disabled, allowPlan = true }: {
       return <Button key={m} variant="ghost" size="sm" type="button" aria-pressed={m === value}
         data-work-mode={m} className="min-w-0 flex-1 px-1 text-xs aria-pressed:bg-current/10"
         disabled={disabled} onClick={() => onChange(m)} data-testid={"mode-" + m}>
-        <Icon className="size-3.5" />{t("modes." + m)}
+        <Icon className="size-3.5" />{t(m === "direct" ? "dispatchOnce" : "modes." + m)}
       </Button>;
     })}
   </div>;
@@ -74,12 +74,13 @@ type Props = {
   dismiss: () => void;
 };
 
-// Choosing a mode never submits the draft. Only an explicit send outside
-// Plan adopts the exact proposal visible when the user switched modes.
-export function useComposerModes({ scope, task, session, onError }: {
+// The saved assignment belongs to Goal. Direct and Plan suspend it across
+// messages. Only sending in Goal can adopt a specific pending proposal.
+export function useComposerModes({ scope, task, session, projectId, onError }: {
   scope: string;
   task?: Task;
   session: SessionDetail;
+  projectId?: string;
   onError: (cause: unknown) => void;
 }) {
   const { t } = useTranslation("work");
@@ -89,16 +90,16 @@ export function useComposerModes({ scope, task, session, onError }: {
   useEffect(() => setChoice(undefined), [scope]);
   const plan = task && pendingPlan(task) ? task.plan : undefined;
   const run = task?.current;
-  const active = task && activeGoal(task);
+  const active = task && run?.binding?.session_id === session.id && activeGoal(task);
   const live = session.session_goal;
   const driving = live && !live.reason;
-  const selected = choice?.scope === scope && (!plan || plan.revision === choice.revision) ? choice.mode : undefined;
-  const mode = selected ?? (plan ? "plan" : active || driving ? "goal" : "direct");
+  const selected = choice?.scope === scope && (choice.mode !== "goal" || !plan || plan.revision === choice.revision)
+    ? choice.mode : undefined;
+  const mode = selected ?? (plan ? "plan" : session.work_context || driving ? "goal" : "direct");
   const Icon = modeIcons[mode];
-  const progress = composerGoal(session, task, !selected && !plan);
+  const progress = mode === "goal" && composerGoal(session, task);
   const goalProgress = progress && <ComposerGoal key={progress.firstTurn} progress={progress} session={session} />;
   const label = t("modes." + mode);
-  const reset = () => setChoice(undefined);
   const select = async (next: ExecutionMode | null) => {
     if (!next || writing) return;
     try {
@@ -113,16 +114,15 @@ export function useComposerModes({ scope, task, session, onError }: {
     } catch (cause) { onError(cause); }
   };
   const prepare = async () => {
-    if (!task || !plan || mode === "plan") return task;
+    if (mode !== "goal") return;
+    if (!task || !plan) return task;
     if (plan.status === "generating" || plan.revision !== choice?.revision) throw new Error(t("pendingPlanHint"));
     return await write("POST", "/tasks/" + task.id + "/plans/" + plan.revision + "/decide",
       { version: task.version, action: plan.status === "draft" ? "save" : "discard" }) as Task;
   };
-  const onSent = () => {
-    if (mode !== "plan") setChoice(current => current === choice ? undefined : current);
-  };
-  const placeholder = mode === "plan" ? t("composerPlanPrompt") : mode === "goal" ? t("composerGoalPrompt") : undefined;
-  const adopting = mode !== "plan" && plan?.status === "draft";
+  const placeholder = mode === "plan" ? t("composerPlanPrompt")
+    : mode === "goal" ? t(projectId && !session.work_context ? "composerNewTaskPrompt" : "composerGoalPrompt") : undefined;
+  const adopting = mode === "goal" && plan?.status === "draft";
   const hint = adopting ? t("composerUsePlan", { revision: plan.revision }) : undefined;
   const trigger = <Select<ExecutionMode> value={mode} onValueChange={value => void select(value)} disabled={writing} modal={false}>
     <SelectTrigger size="sm" data-testid="composer-execution" data-composer-popover="" data-work-mode={mode}
@@ -139,7 +139,7 @@ export function useComposerModes({ scope, task, session, onError }: {
       })}
     </SelectContent>
   </Select>;
-  return { mode, trigger, placeholder, hint, goalProgress, writing, prepare, reset, onSent };
+  return { mode, trigger, placeholder, hint, goalProgress, writing, prepare, select };
 }
 
 type PlanDetail = { markdown: string; instruction: string; materials: string };

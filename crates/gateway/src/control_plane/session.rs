@@ -93,10 +93,19 @@ impl ControlPlane {
             .as_deref()
             .ok_or(Error::Conflict("missing workspace"))?;
         let work = match focus {
-            Some(task_id) => Some(
-                self.task_work(&self.store.get(task_id).await?, workspace)
-                    .await?,
-            ),
+            Some(task_id) => {
+                let task = self.store.get(task_id).await?;
+                let mut work = self.task_work(&task, workspace).await?;
+                // Returning to a previously selected Goal in its own session
+                // resumes its latest attempt, including post-review discussion.
+                let run = &task.current;
+                if run.binding.as_ref().is_some_and(|b| b.session_id == id)
+                    && (run.can_follow_up() || run.review.is_some())
+                {
+                    work.run_id = Some(run.id);
+                }
+                Some(work)
+            }
             None => None,
         };
         self.acp
@@ -296,32 +305,50 @@ impl acp::WorkContextProvider for ControlPlane {
     async fn track_prompt(
         self: Arc<Self>,
         work: &SessionWorkContext,
-        turn: acp::InteractiveWorkTurn<'_>,
+        mut turn: acp::InteractiveWorkTurn<'_>,
     ) -> acp::Result<Option<(Uuid, tokio::sync::oneshot::Sender<acp::TurnOutcome>)>> {
         let _gate = self.work_gate.lock().await;
         let id = work.task_id;
         let conflict = |e: Error| acp::AcpError::Conflict(e.to_string());
-        // ACP can reserve the next FIFO message before the previous outcome
-        // receiver has committed. Wait for that exact run, never replay a prompt.
-        let task = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let settled = self.turn_settled.notified();
-                let task = self.store.get(id).await.map_err(conflict)?;
-                let run = &task.current;
-                if work.run_id == Some(run.id)
-                    && matches!(run.status, Status::Running | Status::Dispatching)
-                    && run.binding.as_ref().is_some_and(|b| {
-                        b.session_id == turn.session_id && b.turn_id != turn.turn_id
-                    })
-                {
-                    settled.await;
-                } else {
-                    break Ok::<_, acp::AcpError>(task);
+        let task = if turn.create_goal {
+            let mut input = Input {
+                project_id: Some(work.project_id.clone()),
+                workspace_id: turn.workspace_id.to_owned(),
+                description: turn.prompt.trim().to_owned(),
+                ..Default::default()
+            };
+            input.normalize().map_err(conflict)?;
+            let task = Task::new(id, input).map_err(conflict)?;
+            let policy = turn
+                .execution_policy
+                .as_mut()
+                .filter(|p| p.mode == TaskExecutionMode::Goal)
+                .ok_or_else(|| acp::AcpError::Conflict("missing goal policy".into()))?;
+            policy.task_version = Some(task.version);
+            task
+        } else {
+            // ACP can reserve the next FIFO message before the previous outcome
+            // receiver has committed. Wait for that exact run, never replay a prompt.
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let settled = self.turn_settled.notified();
+                    let task = self.store.get(id).await.map_err(conflict)?;
+                    let run = &task.current;
+                    if work.run_id == Some(run.id)
+                        && matches!(run.status, Status::Running | Status::Dispatching)
+                        && run.binding.as_ref().is_some_and(|b| {
+                            b.session_id == turn.session_id && b.turn_id != turn.turn_id
+                        })
+                    {
+                        settled.await;
+                    } else {
+                        break Ok::<_, acp::AcpError>(task);
+                    }
                 }
-            }
-        })
-        .await
-        .map_err(|_| acp::AcpError::Busy("previous task turn has not settled".into()))??;
+            })
+            .await
+            .map_err(|_| acp::AcpError::Busy("previous task turn has not settled".into()))??
+        };
         if task.project_id != work.project_id || task.input.workspace_id != turn.workspace_id {
             return Err(acp::AcpError::Conflict(
                 "task outside session workspace".into(),
@@ -343,11 +370,8 @@ impl acp::WorkContextProvider for ControlPlane {
                 "reviewed assignment changed".into(),
             ));
         }
-        // An explicit pre-review request cannot silently become a discussion
-        // after another client audits the task. Plain ACP messages default to discussion.
-        let discussion = reviewed
-            && (turn.intent == Some(acp::TaskPromptIntent::Discussion)
-                || (!turn.require_tracking && turn.intent.is_none()));
+        // A queued turn cannot silently change into a post-review discussion.
+        let discussion = reviewed && turn.intent == Some(acp::TaskPromptIntent::Discussion);
         let revise = turn.intent == Some(acp::TaskPromptIntent::Revise);
         let followup = same_attempt && current.can_follow_up();
         if task.plan.as_ref().is_some_and(PlanSummary::pending) {
@@ -371,24 +395,26 @@ impl acp::WorkContextProvider for ControlPlane {
                 ));
             }
         }
-        if (turn
+        if turn
             .execution_policy
             .as_ref()
             .is_some_and(|p| p.mode == TaskExecutionMode::Goal)
-            || fresh && current.goal.is_some())
-            && worker::native_loop(&self.acp.get_session(turn.session_id).await?)
+            || fresh && current.goal.is_some()
         {
-            return Err(acp::AcpError::Conflict(
-                "native goal mode is already active".into(),
-            ));
-        }
-        if !fresh && !followup && !discussion && !revise {
-            if turn.require_tracking {
+            let session = self.acp.get_session(turn.session_id).await?;
+            if session.summary.research_task.is_some() {
+                return Err(acp::AcpError::Conflict("expected a project session".into()));
+            }
+            if worker::native_loop(&session) {
                 return Err(acp::AcpError::Conflict(
-                    "task is no longer available for this turn".into(),
+                    "native goal mode is already active".into(),
                 ));
             }
-            return Ok(None);
+        }
+        if !fresh && !followup && !discussion && !revise {
+            return Err(acp::AcpError::Conflict(
+                "task is no longer available for this turn".into(),
+            ));
         }
         let turn_id = turn.turn_id;
         let run = if discussion {
@@ -404,52 +430,56 @@ impl acp::WorkContextProvider for ControlPlane {
                 TurnOrigin::Chat
             };
             let task_version = task.version;
-            let claim = self
-                .store
-                .register_turn(id, current.id, turn.prompt, origin, |task| {
-                    if turn.execution_policy.is_some() {
-                        task.check_version(task_version)?;
-                    }
-                    if revise {
-                        task.begin_revision(turn.session_id, turn.harness_id)?;
-                    } else if followup {
-                        task.active()?;
-                        if !task.current.can_follow_up()
-                            || task.current.status != current.status
-                            || task.current.harness_id.as_deref() != Some(turn.harness_id)
-                            || task.current.last_turn_id() != current.last_turn_id()
-                        {
-                            return Err(Error::Conflict("attempt or harness changed"));
+            let previous_status = current.status;
+            let previous_turn = current.last_turn_id();
+            self.store
+                .register_or_create_turn(
+                    id,
+                    current.id,
+                    turn.prompt,
+                    origin,
+                    turn.create_goal.then_some(task),
+                    |task| {
+                        if turn.execution_policy.is_some() {
+                            task.check_version(task_version)?;
                         }
-                        task.current.stop_goal();
-                        task.current.finished_at = None;
-                        task.current.cancel_requested_at = None;
-                    } else {
-                        task.claim_session(task.version, turn.session_id, turn.harness_id)?;
-                    }
-                    if turn.execution_policy.is_some() {
-                        task.configure_execution(turn.execution_policy.clone())?;
-                    }
-                    task.current.model = turn.model;
-                    task.current.binding = Some(Binding {
-                        session_id: turn.session_id.to_owned(),
-                        turn_id,
-                    });
-                    task.current.status = Status::Running;
-                    Ok(())
-                })
-                .await;
-            match claim {
-                Ok(task) => task.current.id,
-                Err(error)
-                    if fresh && !turn.require_tracking && task.order_blocked_by.is_none() =>
-                {
-                    tracing::debug!(%id,%error,"bound prompt remains context-only");
-                    return Ok(None);
-                }
-                Err(error) => return Err(conflict(error)),
-            }
+                        if revise {
+                            task.begin_revision(turn.session_id, turn.harness_id)?;
+                        } else if followup {
+                            task.active()?;
+                            if !task.current.can_follow_up()
+                                || task.current.status != previous_status
+                                || task.current.harness_id.as_deref() != Some(turn.harness_id)
+                                || task.current.last_turn_id() != previous_turn
+                            {
+                                return Err(Error::Conflict("attempt or harness changed"));
+                            }
+                            task.current.stop_goal();
+                            task.current.finished_at = None;
+                            task.current.cancel_requested_at = None;
+                        } else {
+                            task.claim_session(task.version, turn.session_id, turn.harness_id)?;
+                        }
+                        if turn.execution_policy.is_some() {
+                            task.configure_execution(turn.execution_policy.clone())?;
+                        }
+                        task.current.model = turn.model;
+                        task.current.binding = Some(Binding {
+                            session_id: turn.session_id.to_owned(),
+                            turn_id,
+                        });
+                        task.current.status = Status::Running;
+                        Ok(())
+                    },
+                )
+                .await
+                .map_err(conflict)?
+                .current
+                .id
         };
+        if turn.create_goal {
+            self.acp.notify_task_tree_changed(&work.project_id);
+        }
         drop(_gate);
         let (tx, rx) = tokio::sync::oneshot::channel();
         crate::supervise::spawn_safe(

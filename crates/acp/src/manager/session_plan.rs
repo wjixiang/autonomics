@@ -28,7 +28,7 @@ impl AcpManager {
         let state = live.state.lock().await;
         let active = state.active_turn.as_ref()?;
         let (bound, guard) = active.plan_run.as_ref()?;
-        (active.task_id == Some(task) && *bound == run && !guard.token().is_cancelled())
+        (bound.task_id == task && bound.run_id == Some(run) && !guard.token().is_cancelled())
             .then(|| guard.token().child_token())
     }
 
@@ -85,14 +85,16 @@ impl AcpManager {
             live.harness_preset.as_deref(),
             &format!("{PLAN_GUIDANCE}\n{scope}"),
         );
-        if let Some(run) = target.and_then(|work| work.run_id) {
+        // A dispatched worker keeps its existing MCP branch permissions while
+        // planning. This grant neither targets the Goal nor records a run.
+        if let Some(work) = row.work_context.filter(|work| work.run_id.is_some()) {
             let mut state = live.state.lock().await;
             let active = state
                 .active_turn
                 .as_mut()
                 .filter(|t| t.turn_id == entry.turn_id && t.outcome_tx.is_none())
                 .ok_or_else(|| AcpError::Conflict("planning turn changed".into()))?;
-            active.plan_run = Some((run, active.cancel.child_token().drop_guard()));
+            active.plan_run = Some((work, active.cancel.child_token().drop_guard()));
         }
         entry.note = Some(match entry.note.take() {
             Some(note) => format!("{note}\n\n{guidance}"),

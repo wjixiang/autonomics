@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Circle, CircleCheck, CircleDot, Target } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useAcpSelector, type SessionDetail, type SessionGoal } from "@/features/acp";
+import type { SessionDetail, SessionGoal } from "@/features/acp";
 import { parseContextMessage } from "@/features/context";
 import { activeGoal, date, goalTurns, taskStatus, type Run, type Task } from "./model";
 
 type Progress = {
   firstTurn: string;
+  taskTitle?: string;
   taskTurns?: Run["turns"];
   objective?: string;
   criteria?: string;
@@ -18,9 +19,9 @@ type Progress = {
   check?: SessionGoal["last_check"];
 };
 
-export function composerGoal(session: SessionDetail, task?: Task, showResult = true): Progress | undefined {
+export function composerGoal(session: SessionDetail, task?: Task): Progress | undefined {
   const live = session.session_goal;
-  if (live && (!live.reason || (showResult && live.reason !== "user"))) {
+  if (!session.work_context && live && live.reason !== "user") {
     const check = live.last_check;
     const status = !live.reason ? (session.status === "idle" ? "goal_checking" : "running")
       : check?.verdict === "met" ? "succeeded"
@@ -37,17 +38,31 @@ export function composerGoal(session: SessionDetail, task?: Task, showResult = t
   const policy = run?.execution_policy;
   if (!task || !run || !goal || !policy || run.binding?.session_id !== session.id) return;
   const check = goal.checks.at(-1);
-  const met = showResult && run.status === "succeeded" && !run.review
+  const met = run.status === "succeeded" && !run.review
     && check?.verdict === "met" && check.turn_id === run.binding.turn_id;
   if (!activeGoal(task) && !met) return;
   const first = run.turns?.[goal.start_turn ?? 0];
   const status = goal.phase === "paused" ? "goal_paused" : taskStatus(task);
   return {
-    firstTurn: first?.turn_id ?? run.binding.turn_id, taskTurns: run.turns,
+    firstTurn: first?.turn_id ?? run.binding.turn_id, taskTurns: run.turns, taskTitle: task.title,
     objective: policy.objective || task.title, criteria: policy.done_when,
     turns: goalTurns(run), limit: policy.limits.max_turns + goal.extra_turns,
     deadline: goal.deadline, status: met ? "in_review" : status, reason: goal.reason, check,
   };
+}
+
+// Some harnesses send their checklist as structured tool input instead of an
+// ACP plan update. Never use the tool title, command or output as a task name.
+function checklist(tool: SessionDetail["events"][number]["payload"]): SessionDetail["plan"] | undefined {
+  if (typeof tool?.title !== "string" || tool.kind === "execute" || tool.status === "failed") return;
+  const input = tool.rawInput ?? tool.raw_input;
+  const items = /^update[ _-]?plan$/i.test(tool.title) ? input?.plan
+    : /^todo[ _-]?write$/i.test(tool.title) ? input?.todos : undefined;
+  if (!Array.isArray(items)) return;
+  return items.flatMap(item => {
+    const content = item?.step ?? item?.content;
+    return typeof content === "string" && typeof item.status === "string" ? [{ content, status: item.status }] : [];
+  });
 }
 
 // ACP retains the most recent plan across turns. Only use updates since this
@@ -56,6 +71,7 @@ function goalEvents(events: SessionDetail["events"], firstTurn: string, taskTurn
   plan: SessionDetail["plan"], planTurn?: string | null) {
   const allowed = taskTurns?.length ? new Set(taskTurns.map(turn => turn.turn_id)) : null;
   let steps: SessionDetail["plan"] | undefined;
+  let carriedOver = false;
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
     if (!event.turn_id || (allowed && !allowed.has(event.turn_id))) continue;
@@ -64,12 +80,16 @@ function goalEvents(events: SessionDetail["events"], firstTurn: string, taskTurn
       steps = event.payload.entries.filter((step: { content?: unknown; status?: unknown }) =>
         typeof step?.content === "string" && typeof step.status === "string");
     }
+    if (!steps && event.kind === "tool_call") steps = checklist(event.payload);
     if (event.kind === "user_prompt" && event.turn_id === firstTurn) {
       const prompt: unknown = event.payload?.text;
-      return { prompt: typeof prompt === "string" ? prompt.trim() : "", steps: steps ?? [] };
+      return { prompt: typeof prompt === "string" ? prompt.trim() : "", steps: steps ?? [], carriedOver };
     }
+    // Keep the last checklist for progress, but don't claim its active step
+    // is still running after a continuation starts without a fresh plan.
+    if (!steps && event.kind === "user_prompt") carriedOver = true;
   }
-  return { prompt: "", steps: [] };
+  return { prompt: "", steps: [], carriedOver: false };
 }
 
 export function ComposerGoal({ progress, session }: { progress: Progress; session: SessionDetail }) {
@@ -77,41 +97,33 @@ export function ComposerGoal({ progress, session }: { progress: Progress; sessio
   const [expanded, setExpanded] = useState(false);
   const { firstTurn, taskTurns, reason, check } = progress;
   const { events, plan, plan_turn_id: planTurn } = session;
-  const { prompt, steps } = useMemo(() => goalEvents(events, firstTurn, taskTurns, plan, planTurn),
+  const { prompt, steps, carriedOver } = useMemo(() => goalEvents(events, firstTurn, taskTurns, plan, planTurn),
     [events, firstTurn, taskTurns, plan, planTurn]);
   // Composer goals use the original prompt as their criteria. Explicit
   // policies (including claimed tasks) have a separate objective and criteria.
   const implicit = !!prompt && progress.criteria === prompt;
   const text = implicit ? prompt : progress.objective || prompt;
   const objective = useMemo(() => (parseContextMessage(text)?.text ?? text).trim(), [text]);
-  const activity = useAcpSelector(s => s.sessions.find(item => item.id === session.id)?.activity) ?? session.activity;
   const pending = progress.status === "running" && (session.status === "waiting_permission" || session.pending_permissions_count > 0);
-  const status = pending ? (activity?.pending_question_count ? "question" : "permission") : progress.status;
+  const status = pending ? (session.activity?.pending_question_count ? "question" : "permission") : progress.status;
   const completed = steps.filter(step => step.status.toLowerCase() === "completed").length;
-  const current = steps.find(step => step.status.toLowerCase() === "in_progress")
-    ?? steps.find(step => step.status.toLowerCase() === "pending");
+  const liveSteps = carriedOver ? [] : steps;
+  const current = liveSteps.find(step => step.status.toLowerCase() === "in_progress" && step.content.trim());
+  const next = liveSteps.find(step => step.status.toLowerCase() === "pending" && step.content.trim())?.content.trim()
+    || check?.next_step?.trim();
+  // The Goal task picker already displays the title and task status.
+  const task = progress.taskTitle?.trim();
+  const focus = current?.content.trim() || (next && t("goalNextStep") + " · " + next)
+    || (task && task !== objective ? objective : undefined);
   const note = reason && reason !== check?.reason ? t("reason." + reason, { defaultValue: reason }) : reason;
-  const action = status === "permission" || status === "question" ? activity?.pending_attention_title
-    : status === "goal_checking" ? t("goalCheckingEvidence")
-    : status === "running" ? current?.content || activity?.last_tool_title || check?.next_step || t("goalWorking")
+  const action = status === "goal_checking" ? t("goalCheckingEvidence")
+    : status === "permission" || status === "question" ? focus
+    : status === "running" ? focus || t("goalWorking")
     : note || check?.next_step || check?.reason;
   const rounds = t("goalTurnBudget", { used: progress.turns, limit: progress.limit });
   const stepCount = t("goalSteps", { done: completed, total: steps.length });
 
-  return <section className="mx-2 mt-2 min-w-0 rounded-lg bg-muted/50 text-xs" data-testid="composer-goal"
-    aria-label={t("goalProgress")}>
-    <button type="button" className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-2 pt-1.5 text-left hover:text-primary focus-visible:ring-1 focus-visible:ring-ring"
-      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-      <Target data-work-mode="goal" className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1 truncate font-medium" title={objective}>
-        {expanded ? t("goalProgress") : objective || t("goalObjective")}
-      </span>
-      <span className="work-status shrink-0" data-status={status} role="status">
-        {status === "succeeded" ? t("verdict.met") : t("status." + status)}
-      </span>
-      <ChevronDown className={"size-3.5 shrink-0 text-muted-foreground " + (expanded ? "rotate-180" : "")} />
-    </button>
-    <div className="@container flex min-w-0 items-center gap-2 px-2 pt-1 pb-1.5 text-muted-foreground">
+  const summary = <>
       <span className="shrink-0 tabular-nums">{rounds}</span>
       {steps.length > 0 && <span className="flex shrink-0 items-center gap-1.5 tabular-nums" data-work-mode="goal">
         <span role="progressbar" aria-label={t("goalProgress")} aria-valuenow={completed} aria-valuemax={steps.length}
@@ -121,7 +133,28 @@ export function ComposerGoal({ progress, session }: { progress: Progress; sessio
         {stepCount}
       </span>}
       {action && <span className="truncate" title={action}>{action}</span>}
-    </div>
+  </>;
+  const chevron = <ChevronDown className={"size-3.5 shrink-0 text-muted-foreground " + (expanded ? "rotate-180" : "")} />;
+  const toggle = { type: "button" as const, "aria-expanded": expanded, onClick: () => setExpanded(value => !value) };
+  return <section className={task ? "w-full min-w-0" : "mx-2 mt-2 min-w-0 rounded-lg bg-muted/50 text-xs"}
+    data-testid="composer-goal" aria-label={t("goalProgress")}>
+    {task ? <button {...toggle} aria-label={t("goalProgress")} data-status={status}
+      className="@container flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left text-muted-foreground hover:text-primary">
+      {summary}
+      <span className="ml-auto">{chevron}</span>
+    </button> : <>
+      <button {...toggle} className="flex w-full min-w-0 items-center gap-1.5 rounded-lg px-2 pt-1.5 text-left hover:text-primary focus-visible:ring-1 focus-visible:ring-ring">
+        <Target data-work-mode="goal" className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate font-medium" title={objective}>
+          {expanded ? t("goalProgress") : objective || t("goalObjective")}
+        </span>
+        <span className="work-status shrink-0" data-status={status} role="status">
+          {status === "succeeded" ? t("verdict.met") : t("status." + status)}
+        </span>
+        {chevron}
+      </button>
+      <div className="@container flex min-w-0 items-center gap-2 px-2 pt-1 pb-1.5 text-muted-foreground">{summary}</div>
+    </>}
     {expanded && <div className="max-h-[min(30dvh,16rem)] space-y-2 overflow-y-auto overscroll-contain border-t px-2 py-2 leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
       onMouseDown={event => event.stopPropagation()}>
       {objective && <p className="font-medium">{objective}</p>}

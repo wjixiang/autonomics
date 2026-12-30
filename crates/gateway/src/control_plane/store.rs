@@ -112,7 +112,7 @@ pub(super) async fn load(conn: &Connection) -> Result<Tree> {
     Ok(tree)
 }
 
-async fn ensure_unused(conn: &Connection, id: Uuid) -> Result<()> {
+pub(super) async fn ensure_unused(conn: &Connection, id: Uuid) -> Result<()> {
     let mut rows = conn
         .query(
             "SELECT 1 FROM removed_work WHERE kind = 'task' AND id = ?",

@@ -262,26 +262,33 @@ export function AcpSessionBody({
   const [draft, setDraft] = useState("");
   const work = useSessionWork(detail, false, !!detail.work_context);
   const scope = detail.id + "/" + detail.work_context?.task_id + "/" + detail.work_context?.run_id;
-  const [choice, setChoice] = useState<{ scope: string; mode: "skip" | "revise" }>();
+  const [revisionScope, setRevisionScope] = useState<string>();
   const [accepting, setAccepting] = useState<TaskAcceptance>();
-  const intent = choice?.scope === scope ? choice.mode : undefined;
   const modes = useComposerModes({
-    scope: scope + "/" + (intent === "skip" ? "outside" : "bound"),
+    scope,
     session: detail,
-    task: intent !== "skip" && work?.bound && (work.target || pendingPlan(work.bound)) ? work.bound : undefined,
+    task: work?.bound,
+    projectId: work?.projectId,
     onError: cause => reportAcpSessionError(detail.id, cause),
   });
-  const mode = intent === "skip" ? "skip" : modes.mode === "plan" ? undefined
-    : work?.reviewed && modes.mode === "goal" ? "revise" : intent;
+  const goal = modes.mode === "goal";
+  const revising = goal && revisionScope === scope;
+  const discussion = goal && work?.reviewed && !revising;
   const revisionFocus = useAcpSelector(s => s.revisionFocus?.sessionId === detail.id ? s.revisionFocus : undefined);
   useEffect(() => {
-    setChoice(undefined);
+    setRevisionScope(undefined);
     setAccepting(undefined);
   }, [scope]);
   useEffect(() => {
+    if (!goal) setRevisionScope(undefined);
+  }, [goal]);
+  useEffect(() => {
     if (!showComposer || !revisionFocus || !work?.snapshot) return;
     consumeRevisionFocus(revisionFocus);
-    if (work.canRevise && work.target?.run_id === revisionFocus.runId) setChoice({ scope, mode: "revise" });
+    if (work.canRevise && work.target?.run_id === revisionFocus.runId) {
+      if (!goal) void modes.select("goal");
+      setRevisionScope(scope);
+    }
   }, [revisionFocus, scope, showComposer, work?.canRevise, work?.target, work?.snapshot]);
   const [startingSessionId, setStartingSessionId] = useState<string>();
   const sessionStarts = useRef(new Map<string, Promise<void>>());
@@ -674,30 +681,30 @@ export function AcpSessionBody({
     setDraft("");
     try {
       if (modes.writing) throw new Error(workText("saving"));
-      if (mode === "revise" && !work?.canRevise) throw new Error(workText("turnReviseUnavailable"));
-      const planning = modes.mode === "plan";
-      const goal = modes.mode === "goal";
+      if (revising && !work?.canRevise) throw new Error(workText("turnReviseUnavailable"));
       if (goal && !text.trim()) throw new Error(workText("modeNeedsPrompt"));
-      const outside = mode === "skip" || !detail.work_context;
-      const adopting = !planning && !outside && work?.bound && pendingPlan(work.bound);
-      const target = outside ? undefined : planning || adopting ? detail.work_context : work?.target;
-      if (goal && !outside && (!target || !work?.bound)) throw new Error(workText("stale"));
+      const adopting = goal && work?.bound && pendingPlan(work.bound);
+      const target = adopting ? detail.work_context : goal ? work?.target : undefined;
+      if (goal && detail.work_context && (!target || !work?.bound)) {
+        throw new Error(work?.blocker ? workText("waitingPrevious", { title: work.blocker.title }) : workText("goalUnavailable"));
+      }
       const task = await modes.prepare();
       const run = task?.current;
+      const project = goal && !detail.work_context ? work?.projectId : undefined;
       const taskOptions: PromptTaskOptions = {
-        skip_task: (mode === "skip" || outside && (goal || planning)) || undefined,
+        skip_task: !target && !project ? true : undefined,
+        goal_project_id: project,
         task_target: target ?? undefined,
-        task_intent: !planning && target && work?.reviewed ? mode === "revise" ? "revise" : "discussion" : undefined,
-        plan_only: planning || undefined,
-        execution_policy: goal || adopting ? {
-          mode: goal ? "goal" : "direct", task_version: task?.version,
+        task_intent: discussion ? "discussion" : revising ? "revise" : undefined,
+        plan_only: modes.mode === "plan" || undefined,
+        execution_policy: goal && !discussion ? {
+          mode: "goal", task_version: task?.version,
           plan_revision: adopting && task?.plan?.status === "approved" ? task.plan.revision : undefined,
           after_turn: run && ["running", "dispatching"].includes(run.status) ? run.binding?.turn_id : undefined,
         } : undefined,
       };
       await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions, taskOptions);
-      if (intent) setChoice(current => current === choice ? undefined : current);
-      modes.onSent();
+      if (revising) setRevisionScope(undefined);
       basket?.clearSent(assigned);
     } catch (cause) {
       // A failed POST keeps the request, images included, for retry.
@@ -921,22 +928,27 @@ export function AcpSessionBody({
   }, [showComposer, taskBusy, binding, work?.acceptance, work?.bound]);
   const renderFooter = useTaskTurnLinks(detail.id, work?.snapshot, historyTranscript.messages,
     acceptance?.kind === "audit" ? acceptance : undefined);
+  const bindGoal = goal && !!work && !detail.work_context;
+  const boundGoal = goal && !!detail.work_context;
   const taskControl = <ComposerTask key={detail.id} detail={detail} busy={taskBusy} onAccept={acceptance?.open}
-    mode={mode} onMode={next => {
-      setChoice(next && { scope, mode: next });
-      modes.reset();
-    }}
+    progress={modes.goalProgress} revising={revising} onRevise={next => setRevisionScope(next ? scope : undefined)}
     saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (
     <AgentComposer
-      headerControl={(detail.work_context || modes.hint || modes.goalProgress) && <>
-        {detail.work_context && taskControl}
-        {modes.goalProgress}
+      headerControl={(boundGoal || modes.hint || modes.goalProgress) && <>
+        {boundGoal ? taskControl : modes.goalProgress}
         {modes.hint && <div className="truncate px-2 py-1 text-xs text-muted-foreground" title={modes.hint}>{modes.hint}</div>}
       </>}
-      toolbarControl={<>{!detail.work_context && taskControl}{modes.trigger}</>}
+      toolbarControl={<div role="group" aria-label={workText("executionModes")} data-work-mode={modes.mode}
+        className={bindGoal ? "flex shrink-0 items-center rounded-md bg-current/10" : "contents"}>
+        {modes.trigger}
+        {bindGoal && <>
+          <span aria-hidden="true" className="h-3.5 w-px bg-current/25" />
+          {taskControl}
+        </>}
+      </div>}
       sendDisabled={binding || modes.writing}
-      placeholder={modes.placeholder}
+      placeholder={discussion ? workText("turnDiscussionHint") : modes.placeholder}
       contextAttachments={basket?.resources.filter(item => !inFlightAttachments.current.has(item))}
       onRemoveContext={basket?.remove}
       onPasteContext={basket?.addMany}

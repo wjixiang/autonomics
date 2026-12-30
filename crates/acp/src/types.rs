@@ -200,7 +200,8 @@ impl Default for TaskExecutionLimits {
 /// A user prompt already reserved by ACP. The task system must never resend it.
 pub struct InteractiveWorkTurn<'a> {
     pub prompt: &'a str,
-    pub require_tracking: bool,
+    /// Create the project task together with this first Goal turn.
+    pub create_goal: bool,
     pub intent: Option<TaskPromptIntent>,
     pub execution_policy: Option<TaskExecutionPolicy>,
     pub session_id: &'a str,
@@ -1371,9 +1372,12 @@ pub struct PromptRequest {
     /// Append planning guidance to this live ACP turn without recording a task attempt.
     #[serde(default)]
     pub plan_only: bool,
-    /// Exclude this prompt only. The session keeps its task binding.
+    /// Send outside the saved assignment (also used for session-only goals).
     #[serde(default)]
     pub skip_task: bool,
+    /// First Goal in an unbound project session. Checked again at dequeue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_project_id: Option<String>,
     /// Require this assignment at execution, including after queueing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_target: Option<SessionWorkContext>,

@@ -50,6 +50,7 @@ async fn fixture(daemon: &TestGateway) -> Value {
             *mode-switch*)
                 while ! test -f "$PROBE/release"; do sleep 0.02; done
                 for n in 3 4 5 6; do
+                    printf '%s\n' "$prompt" >> "$PROBE/mode-prompts"
                     echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"final-deliverable"}}}}'
                     echo '{"jsonrpc":"2.0","id":'"$n"',"result":{"stopReason":"end_turn"}}'
                     read -r prompt || exit 0
@@ -393,11 +394,9 @@ async fn interrupted_attempt_can_resume_in_its_own_session_after_restart() {
         let token = &daemon.token;
         daemon.acp.start_session(session).await.unwrap();
         assert_eq!(wait(&daemon, &url, status).await, first);
-        // Both the composer and clients relying on the persisted binding can resume.
-        let mut message = json!({"text":"resume_verified_work"});
-        if status == "unknown" {
-            message["task_target"] = json!({"project_id":"p","task_id":id,"run_id":run_id});
-        }
+        // Recovery must explicitly target the interrupted attempt after restart.
+        let message = json!({"text":"resume_verified_work",
+            "task_target":{"project_id":"p","task_id":id,"run_id":run_id}});
         let receipt = send(
             http.post(format!("{base}/acp/sessions/{session}/prompt"))
                 .json(&message),
@@ -471,7 +470,7 @@ async fn retrying_unknown_outcome_requires_explicit_reconciliation() {
             "http://{}/api/v1/acp/sessions/{session}/prompt",
             daemon.addr
         ))
-        .json(&json!({"text":"independent question", "skip_task":true})),
+        .json(&json!({"text":"independent question"})),
         &daemon.token,
         StatusCode::ACCEPTED,
     )
@@ -1359,8 +1358,7 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     let receipt = send(
         http.post(format!("{base}/acp/sessions/{worker}/prompt"))
             .json(&json!({
-                "text":"Refine the follow-up tasks", "plan_only":true,
-                "task_target":{"task_id":id, "project_id":"p", "run_id":run["id"]}
+                "text":"Refine the follow-up tasks", "plan_only":true, "skip_task":true
             })),
         &daemon.token,
         StatusCode::ACCEPTED,
@@ -2224,11 +2222,7 @@ async fn bound_chat_records_one_turn_while_another_session_runs_in_the_same_work
         } else {
             "my unique instructions"
         };
-        let mut body = json!({"text":message});
-        if !pending {
-            // The composer requires tracking on the first message of a bound task.
-            body["task_target"] = json!({"project_id":"p","task_id":id});
-        }
+        let body = json!({"text":message, "task_target":{"project_id":"p","task_id":id}});
         let prompt = send(
             http.post(format!("{chat}/prompt")).json(&body),
             &daemon.token,
@@ -2550,7 +2544,10 @@ async fn discussions_and_queued_revision_preserve_the_audit_and_reopen_only_at_e
     )
     .await;
 
-    let question = post(json!({"text":"multi_begin explain v1"})).await;
+    let question = post(
+        json!({"text":"multi_begin explain v1","task_target":target,"task_intent":"discussion"}),
+    )
+    .await;
     let pending = ok(http.get(&url)).await;
     assert_eq!(pending["discussions"][0]["status"], "running");
     assert_eq!(pending["discussions"][0]["turn_id"], question["turn_id"]);
@@ -2745,8 +2742,9 @@ async fn ordered_siblings_gate_dispatch_claim_and_chat_until_reviewed() {
     )
     .await;
     conflict(
-        http.post(format!("{chat}/prompt"))
-            .json(&json!({"text":"do not run yet"})),
+        http.post(format!("{chat}/prompt")).json(
+            &json!({"text":"do not run yet","task_target":{"project_id":"p","task_id":child}}),
+        ),
     )
     .await;
     assert!(!daemon.acp.home_dir().join("submitted").exists());
@@ -3079,6 +3077,153 @@ async fn execution_mode_plan_uses_the_live_queue_tools_and_project_without_claim
     assert!(!prompts[3].contains("[Autonomics Plan mode"));
     let task = ok(http.get(&url)).await;
     assert!(task["current"].is_null() && task["plan"].is_null());
+    daemon.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn project_goal_creates_one_task_on_execution_and_direct_chat_stays_outside() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":input["harness_id"], "workspace_id":input["workspace_id"], "auto_start":false
+    })).unwrap()).await.unwrap().summary.id;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let tasks = || {
+        send(
+            http.get(format!("{base}/tasks")),
+            &daemon.token,
+            StatusCode::OK,
+        )
+    };
+    let post = |body: Value, status| {
+        send(
+            http.post(format!("{base}/acp/sessions/{session}/prompt"))
+                .json(&body),
+            &daemon.token,
+            status,
+        )
+    };
+    let before = tasks().await;
+    let goal = json!({"text":"mode-switch\nCheck the draft","goal_project_id":"p","execution_policy":{"mode":"goal"}});
+    let mut scheduled = goal.clone();
+    scheduled["scheduled_at"] = json!(4102444800000_i64);
+    let pending = post(scheduled, StatusCode::ACCEPTED).await;
+    daemon
+        .acp
+        .delete_queued_prompt(&session, pending["turn_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    let mut invalid = goal.clone();
+    invalid["execution_policy"]["limits"] = json!({"max_turns":0});
+    post(invalid, StatusCode::CONFLICT).await;
+    let mut wrong = goal.clone();
+    wrong["goal_project_id"] = json!("different");
+    post(wrong, StatusCode::CONFLICT).await;
+    assert_eq!(tasks().await, before);
+    assert!(
+        daemon
+            .acp
+            .get_session(&session)
+            .await
+            .unwrap()
+            .summary
+            .work_context
+            .is_none()
+    );
+
+    let first = post(goal.clone(), StatusCode::ACCEPTED).await;
+    let work = daemon
+        .acp
+        .get_session(&session)
+        .await
+        .unwrap()
+        .summary
+        .work_context
+        .unwrap();
+    let url = format!("{base}/tasks/{}", work.task_id);
+    let running = wait(&daemon, &url, "running").await;
+    assert_eq!(running["title"], "mode-switch");
+    assert_eq!(running["description"], goal["text"]);
+    assert_eq!(running["current"]["binding"]["turn_id"], first["turn_id"]);
+    assert_eq!(running["current"]["id"], json!(work.run_id));
+    assert_eq!(running["current"]["execution_policy"]["mode"], "goal");
+    post(goal, StatusCode::CONFLICT).await;
+    std::fs::write(daemon.acp.home_dir().join("release"), "").unwrap();
+    let result = wait(&daemon, &url, "succeeded").await;
+    for body in [
+        json!({"text":"unrelated question"}),
+        json!({"text":"plan only","plan_only":true}),
+    ] {
+        let sent = post(body, StatusCode::ACCEPTED).await;
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            loop {
+                let detail = daemon.acp.get_session(&session).await.unwrap();
+                if detail.events.iter().any(|e| {
+                    e.kind == "turn_end" && e.turn_id.as_deref() == sent["turn_id"].as_str()
+                }) {
+                    assert!(detail.events.iter().any(|e| e.kind == "user_prompt"
+                        && e.turn_id.as_deref() == sent["turn_id"].as_str()
+                        && e.payload["skip_task"] == true));
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(wait(&daemon, &url, "succeeded").await, result);
+    }
+    for task_id in [None, Some(work.task_id)] {
+        let response = http
+            .put(format!("{base}/acp/sessions/{session}/work"))
+            .bearer_auth(&daemon.token)
+            .json(&json!({"task_id":task_id}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        daemon
+            .acp
+            .get_session(&session)
+            .await
+            .unwrap()
+            .summary
+            .work_context
+            .as_ref(),
+        Some(&work)
+    );
+    post(
+        json!({"text":"direct", "task_target":work, "execution_policy":{"mode":"direct"}}),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let next = post(
+        json!({"text":"finish the edits","task_target":work,"execution_policy":{
+        "mode":"goal","task_version":result["version"]}}),
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let updated = wait(&daemon, &url, "succeeded").await;
+    let turns = updated["current"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1]["turn_id"], next["turn_id"]);
+    assert_eq!(updated["current"]["id"], json!(work.run_id));
+    assert_eq!(
+        tasks().await.as_array().unwrap().len(),
+        before.as_array().unwrap().len() + 1
+    );
+    let prompts = std::fs::read_to_string(daemon.acp.home_dir().join("mode-prompts")).unwrap();
+    let lines: Vec<_> = prompts.lines().collect();
+    assert!(!lines[1].contains(&work.task_id.to_string()));
+    assert!(!lines[2].contains(&work.task_id.to_string()));
+    assert!(lines[2].contains("Autonomics Plan mode"));
     daemon.stop().await;
 }
 

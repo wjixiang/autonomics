@@ -485,7 +485,7 @@ class ZoteroStylePdfReader {
             ${toolbarButton("close", i18next.t("reader:toolbar.closeReader"), "close")}
           </div>
         </header>
-        <div class="reader-page-area">
+        <div class="reader-page-area" data-editor-scroll-viewport>
           <div class="reader-pages"></div>
         <div class="reader-selection-popup" data-output="selection-popup" hidden role="toolbar" aria-label="${i18next.t("reader:selection.actionsAria")}">
           ${bibliography ? `<button type="button" class="reader-swatch" data-color="yellow" title="${i18next.t("reader:colors.yellow")}" aria-label="${i18next.t("reader:colors.yellowHighlight")}"></button>

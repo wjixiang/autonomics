@@ -815,7 +815,7 @@ mod tests {
             turn_id: question,
             model: None,
             prompt: "explain the report",
-            require_tracking: true,
+            create_goal: false,
             intent: Some(acp::TaskPromptIntent::Discussion),
             execution_policy: None,
         };

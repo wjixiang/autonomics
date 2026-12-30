@@ -1,9 +1,8 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ClipboardCheck, ClipboardList, Link2, Link2Off, LoaderCircle, Play } from "lucide-react";
+import { ChevronDown, ClipboardCheck, ClipboardList, Link2, Link2Off, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { TaskBindingList, TaskStatus, taskStatus } from "@/features/control-plane";
 import type { SessionDetail } from "./acp-types";
@@ -28,10 +27,11 @@ function missedReply(detail: SessionDetail, previousId: string) {
   return { id: prompt.turn_id, text };
 }
 
-export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onAccept }: {
+export function ComposerTask({ detail, busy, saving, onSaving, revising, onRevise, onAccept, progress }: {
+  progress?: ReactNode;
   onAccept?: () => void;
-  mode?: "skip" | "revise";
-  onMode: (mode?: "skip" | "revise") => void;
+  revising: boolean;
+  onRevise: (revise: boolean) => void;
   detail: SessionDetail;
   busy: boolean;
   saving: boolean;
@@ -45,18 +45,16 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
   const searchRef = useRef<HTMLInputElement>(null);
   const state = useSessionWork(detail, busy || saving, open || !!detail.work_context);
   if (!state) return null;
-  const { work, bound, tree, loadError, snapshot, disabled, bind, canClaim, claimTask } = state;
+  const { work, bound, tree, loadError, snapshot, disabled, bind } = state;
   const parents = bound ? tree.ancestors(bound).map(task => task.title) : [];
   const path = bound ? [...parents, bound.title].join(" / ") : work?.task_id;
   const title = bound?.title ?? (snapshot ? work?.task_id : t("loading"));
   const statusKey = bound && !bound.archived_by ? taskStatus(bound) : undefined;
   const status = bound?.archived_by ? t("archives") : statusKey ? t("status." + statusKey) : undefined;
-  const label = work ? t("focusTask") + " · " + path : t("bindTask");
-  const claimable = !disabled && !query.trim() && bound && canClaim(bound);
-  const Icon = saving ? LoaderCircle : ClipboardList;
-  const skip = mode === "skip";
-  const revising = mode === "revise";
-  const recovery = state.recovering && !skip;
+  const attempt = bound?.current && t("attempt", { n: bound.current.attempt + Number(revising) });
+  const label = work ? [t("focusTask"), path, attempt, status].filter(Boolean).join(" · ") : t("bindTask");
+  const Icon = saving ? LoaderCircle : work ? ClipboardList : Link2;
+  const recovery = state.recovering;
   const missed = recovery && bound?.current?.binding ? missedReply(detail, bound.current.binding.turn_id) : undefined;
   const review = bound?.current?.review;
   const reviseLabel = t(review?.decision === "return" && review.note ? "turnReviseReturned" : "turnRevise");
@@ -90,17 +88,16 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
       title={label} aria-label={label} data-status={statusKey}
       className={work
         ? "work-status min-w-0 max-w-full rounded-lg bg-current/10 px-2 py-1 text-xs before:hidden hover:bg-current/20 aria-expanded:bg-current/20"
-        : "flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-accent-foreground pointer-coarse:size-11"}>
+        : "flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-xs hover:bg-current/10 aria-expanded:bg-current/10 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11"}>
       <Icon className={saving ? "size-3.5 shrink-0 animate-spin" : "size-3.5 shrink-0"} />
-      {work && <>
+      {!work ? <span className="@max-[28rem]/toolbar:sr-only">{label}</span> : <>
         <span className="truncate font-medium">{title}</span>
-        {skip ? <span className="shrink-0 font-semibold">{t("turnSkipped")}</span>
-          : state.reviewed && bound?.current ? <span className="shrink-0">
-            {t("attempt", { n: bound.current.attempt + Number(revising) })} · {revising ? reviseLabel : t("turnDiscussion")}
+        {state.reviewed ? <span className="shrink-0">
+            {attempt} · {revising ? reviseLabel : t("turnDiscussion")}
           </span>
-          : state.continuing && bound?.current ? <span className="shrink-0">{t("attempt", { n: bound.current.attempt })} · {t(recovery ? "turnRecovery" : "turnContinue")}</span>
+          : state.continuing && !progress ? <span className="shrink-0">{attempt} · {t(recovery ? "turnRecovery" : "turnContinue")}</span>
           : snapshot && !state.target && <span className="shrink-0">{t("turnContext")}</span>}
-        {status && !revising && <span className="shrink-0">{status}</span>}
+        {status && !revising && <span className={progress && onAccept ? "shrink-0 @max-[25rem]/goal:sr-only" : "shrink-0"}>{status}</span>}
         {bound && bound.progress.total > 0 && <span className="shrink-0 tabular-nums">{bound.progress.done}/{bound.progress.total}</span>}
         <ChevronDown className="size-3 shrink-0" />
       </>}
@@ -138,7 +135,7 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
           <Button size="xs" variant="outline" disabled={busy || saving}
             onClick={() => void save(() => state.recoverTurn(missed.id), true)}>{t("turnImport")}</Button>
         </div>}
-        {state.reviewed && !skip && <p className="text-muted-foreground">{t(revising ? "turnReviseHint" : "turnDiscussionHint")}</p>}
+        {state.reviewed && <p className="text-muted-foreground">{t(revising ? "turnReviseHint" : "turnDiscussionHint")}</p>}
         {disabled && !saving && !detail.archived && !recovery && <p className="text-muted-foreground">{t("bindingBusy")}</p>}
         {loadError && <p role="alert" className="break-words text-destructive">{loadError}</p>}
         {!snapshot && !loadError && <p className="text-muted-foreground">{t("loading")}</p>}
@@ -146,35 +143,27 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
       {!disabled && snapshot && <TaskBindingList tree={tree} selected={bound?.id}
         inputRef={searchRef} query={query} onQueryChange={setQuery} onBeforeFilter={keepPickerHeight}
         onSelect={id => id === work?.task_id ? setOpen(false) : void save(() => bind(id))} />}
-      {work && <div className="grid shrink-0 gap-2 border-t bg-background/40 px-3 py-2">
-        {claimable && !work.run_id && <p className="text-muted-foreground">{t("boundTurnHint")}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex min-h-6 cursor-pointer items-center gap-2">
-            <Checkbox className="size-3.5" checked={skip} onCheckedChange={checked => {
-              onMode(checked ? "skip" : undefined);
-              setOpen(false);
-            }} />
-            {t("turnSkip")}
-          </label>
-          {claimable && <Button size="sm" title={bound.title} onClick={() => void save(() => claimTask(bound))}>
-            <Play />{t("claimRun")}
-          </Button>}
-        </div>
-      </div>}
+      {!disabled && (!work || (state.target && !work.run_id)) && <p className="border-t px-3 py-2 text-muted-foreground">
+        {t(work ? "boundTurnHint" : "newGoalTaskHint")}
+      </p>}
     </PopoverContent>
   </Popover>;
   if (!work) return picker;
-  return <div className="mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
-    {picker}
-    {!skip && !revising && onAccept && <Button data-testid="composer-accept" type="button" variant="outline" size="xs"
-      className="text-primary" onClick={() => onAccept()}>
-      <ClipboardCheck />{t(state.acceptance === "complete" ? "complete" : "acceptTask")}
-    </Button>}
+  return <div className={"mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs" +
+    (progress ? " rounded-lg bg-muted/50 p-1" : "")}>
+    <div className={progress ? "@container/goal flex w-full min-w-0 items-center gap-1.5" : "contents"}>
+      {picker}
+      {!revising && onAccept && <Button data-testid="composer-accept" type="button" variant="outline" size="xs"
+        className="shrink-0 text-primary" onClick={() => onAccept()}>
+        <ClipboardCheck />{t(state.acceptance === "complete" ? "complete" : "acceptTask")}
+      </Button>}
+    </div>
+    {progress}
     {recovery && <p role="status" className="w-full px-1 text-xs text-muted-foreground">
       {t(missed ? "turnImportAvailable" : "turnRecoveryHint")}
     </p>}
-    {!skip && (state.canRevise || revising) && <Button data-testid="composer-revise" type="button" variant="outline" size="xs"
-      title={t(revising ? "turnDiscussionHint" : "turnReviseHint")} onClick={() => onMode(revising ? undefined : "revise")}>
+    {(state.canRevise || revising) && <Button data-testid="composer-revise" type="button" variant="outline" size="xs"
+      title={t(revising ? "turnDiscussionHint" : "turnReviseHint")} onClick={() => onRevise(!revising)}>
       {revising ? t("turnBackToDiscussion") : reviseLabel}
     </Button>}
     {revising && <p role="status" className="w-full px-1 text-xs text-muted-foreground">

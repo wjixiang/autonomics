@@ -254,7 +254,6 @@ function Attempt({ row }: { row: Extract<ExplorerRow, { kind: "attempt" }> }) {
     <span className="truncate" title={[title, row.name, name, run.model].filter(Boolean).join(" · ")}>{title || row.name}</span>
     {title && task.history.length > 0 && <small title={row.name}>#{run.attempt}</small>}
     {!!run.turns?.length && <small>{t("turnCount", { count: run.turns.length })}</small>}
-    <Status value={run.status} dotOnly />
   </>;
 }
 
@@ -365,7 +364,10 @@ export function TaskTree({ dashboard, tree, show }: Props) {
             }}>
             <SidebarEntry row={row} />
           </div>
-          {row.kind === "attempt" && <RunSessionButton run={row.run} compact />}
+          {row.kind === "attempt" && <>
+            <RunSessionButton run={row.run} compact />
+            <Status value={row.run.status} dotOnly />
+          </>}
           {controls && <div className="task-quick-actions">
             {controls.primary.includes("start") && <button title={t("dispatchFor", { title })} aria-label={t("dispatchFor", { title })}
               onClick={() => command(task, "start")}><Play size={12} /></button>}
