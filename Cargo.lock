@@ -2324,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "acp",
  "api-server",
@@ -5588,7 +5588,7 @@ dependencies = [
 
 [[package]]
 name = "scifleet"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "acp",
  "bib-base",
