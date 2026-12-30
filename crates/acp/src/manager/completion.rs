@@ -54,11 +54,42 @@ impl AcpManager {
         .map_err(|_| AcpError::Timeout("ACP completion timed out".into()))?
     }
 
+    /// Planning and evaluation are automatic, so require OS-enforced write
+    /// isolation in addition to the existing tool-free ACP client.
+    pub async fn complete_isolated(
+        &self,
+        harness_id: &str,
+        prompt: &str,
+    ) -> Result<CompletionResponse> {
+        let harness = self.get_harness(harness_id).await?;
+        if !harness.enabled || prompt.len() > MAX_PROMPT_BYTES || prompt.trim().is_empty() {
+            return Err(AcpError::InvalidConfig(
+                "invalid isolated task request".into(),
+            ));
+        }
+        tokio::time::timeout(
+            Duration::from_secs(150),
+            self.text_process(&harness, prompt, |_| {}, true),
+        )
+        .await
+        .map_err(|_| AcpError::Timeout("isolated completion timed out".into()))?
+    }
+
     pub(super) async fn run_text_turn(
         &self,
         harness: &HarnessConfig,
         prompt: &str,
+        on_chunk: impl FnMut(String) + Send,
+    ) -> Result<CompletionResponse> {
+        self.text_process(harness, prompt, on_chunk, false).await
+    }
+
+    async fn text_process(
+        &self,
+        harness: &HarnessConfig,
+        prompt: &str,
         mut on_chunk: impl FnMut(String) + Send,
+        isolated: bool,
     ) -> Result<CompletionResponse> {
         let prompt = escape_context_commands(harness.preset.as_deref(), prompt);
 
@@ -66,6 +97,9 @@ impl AcpManager {
         let mut input = harness_to_input(harness);
         self.runners.ensure(&input).await?;
         self.runners.prepare(&mut input)?;
+        if isolated {
+            isolate_task_process(&mut input, cwd.path())?;
+        }
         let (process, channels) = AcpProcess::spawn(&input, cwd.path(), None)?;
         let AcpProcessChannels {
             mut notifications,
@@ -149,6 +183,55 @@ impl AcpManager {
             .await;
         result
     }
+}
+
+fn isolate_task_process(input: &mut HarnessInput, scratch: &std::path::Path) -> Result<()> {
+    // Read-only host view, private PID namespace and a single writable scratch
+    // directory. Never fall back to the unsandboxed process on setup failure.
+    let wrapper = "/usr/bin/bwrap";
+    if !cfg!(target_os = "linux") || !std::path::Path::new(wrapper).is_file() {
+        return Err(AcpError::InvalidConfig(
+            "isolated task completion requires Linux bubblewrap".into(),
+        ));
+    }
+    let dirs = crate::presets::extra_install_dirs_for_preset(input.preset.as_deref());
+    let command = crate::presets::resolve_executable_in_dirs(&input.command, &dirs)
+        .unwrap_or_else(|| crate::presets::expand_tilde(&input.command));
+    let dir = scratch
+        .to_str()
+        .ok_or_else(|| AcpError::Process("invalid temporary path".into()))?;
+    let mut args: Vec<String> = [
+        "--die-with-parent",
+        "--unshare-pid",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--bind",
+        dir,
+        dir,
+        "--setenv",
+        "TMPDIR",
+        dir,
+        "--setenv",
+        "XDG_CACHE_HOME",
+        dir,
+        "--chdir",
+        dir,
+        "--",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    args.push(command.to_string_lossy().into_owned());
+    args.append(&mut input.args);
+    input.command = wrapper.into();
+    input.args = args;
+    Ok(())
 }
 
 fn append_text_chunk(

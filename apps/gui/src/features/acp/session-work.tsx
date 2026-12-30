@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
-import { taskControls, taskIndex, taskOptionLabel, taskStatus, unresolved, useWorkSnapshot } from "@/features/control-plane";
+import { pendingPlan, taskControls, taskIndex, taskOptionLabel, taskStatus, unresolved, useWorkSnapshot } from "@/features/control-plane";
 import { gatewayRequest } from "@/gateway";
 import { loadAcpSessionDetail, refreshAcpOverview } from "./acp-store";
 import type { SessionDetail } from "./acp-types";
@@ -30,7 +30,7 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
     !["idle", "stopped"].includes(detail.status) || !!detail.pending_permissions_count;
   const canClaim = (task: typeof tasks[number]) =>
     (!task.current || task.current.status === "awaiting_claim" && (!task.current.harness_id || task.current.harness_id === detail.harness_id)) &&
-    tree.active(task) && tree.ready(task) &&
+    !pendingPlan(task) && tree.active(task) && tree.ready(task) &&
     (!work || work.task_id === task.id || tree.ancestors(task).some(p => p.id === work.task_id));
   async function update(action: "work" | "claim", body: object) {
     try {
@@ -49,7 +49,7 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
     && !bound?.archived_by && bound?.status !== "cancelled");
   const interrupted = sameAttempt && !attempt.review && !detail.archived && ["unknown", "failed"].includes(attempt.status);
   const recovering = interrupted && !!bound && tree.active(bound) && tree.ready(bound);
-  const continuing = recovering || sameAttempt && !attempt.review && ["dispatching", "running", "succeeded"].includes(attempt.status);
+  const continuing = recovering || sameAttempt && !attempt.review && ["dispatching", "running", "driving", "succeeded"].includes(attempt.status);
   const reviewed = sameAttempt && !!attempt.review && attempt.status === "succeeded" && !detail.archived;
   const acceptance = !disabled && !loadError && work?.project_id === project.id && bound
     && (sameAttempt || (!work.run_id && !attempt))

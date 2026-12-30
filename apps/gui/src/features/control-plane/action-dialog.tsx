@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { openAcpHarnessesTab, resolveDefaultHarness, useAcpSelector, useAcpWorkspaces } from "@/features/acp";
+import { ExecutionDialog } from "./task-modes";
 import { ReviewDialog } from "./review-dialog";
 import { TaskHarnessPicker } from "./task-harness-picker";
 import { DispatchDialog } from "./dispatch-dialog";
@@ -62,6 +63,7 @@ export function TaskAcceptanceDialog({ action, sourceEditorId, invalidated, dism
 
 export function ActionDialog(props: Props) {
   const { action } = props;
+  if (action.kind === "executionModes") return <ExecutionDialog task={action.task} dismiss={props.dismiss} />;
   if (action.kind === "audit") {
     return <ReviewDialog {...props} task={action.task} />;
   }
@@ -88,13 +90,13 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const workspace = data.workspaces.find(w => !w.archived && w.id === workspaceId);
   const defaultHarnessId = useAcpSelector(s => s.defaultHarnessId);
   const [selectedHarness, setHarnessId] = useState<string>();
-  const [mode, setMode] = useState(creating ? "plan" : kind === "start" && task && !tree.ready(task) ? "ready" : "now");
+  const [mode, setMode] = useState(creating ? "create_only" : kind === "start" && task && !tree.ready(task) ? "ready" : "now");
   const harnesses = data.harnesses.filter(h => h.enabled && (kind !== "continue" ||
     h.id === task?.current?.harness_id || h.id === task?.input.harness_id || task?.input.allowed_harness_ids.includes(h.id)));
   const harnessId = selectedHarness ?? (launching && mode !== "claim"
     ? resolveDefaultHarness(harnesses, workspace?.default_harness_id, defaultHarnessId)?.id ?? "" : "");
   const harness = harnesses.find(h => h.id === harnessId);
-  const needsHarness = kind === "continue" || launching && mode !== "plan" && mode !== "claim";
+  const needsHarness = kind === "continue" || launching && mode !== "create_only" && mode !== "claim";
   const missingHarness = !harness && (needsHarness || mode === "claim" && !!harnessId);
   const needsSetup = needsHarness && (!harnesses.length || !workspace);
   const [moveParentId, setMoveParentId] = useState(task?.parent_id ?? "");
@@ -135,7 +137,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         const at = mode === "schedule" ? new Date(text("time")).getTime() : null;
         if (at !== null && (!Number.isFinite(at) || at <= Date.now())) throw new Error(t("future"));
         if (missingHarness || needsSetup) throw new Error(t("chooseValid"));
-        const execution = mode === "plan" ? {} : {
+        const execution = mode === "create_only" ? {} : {
           harness_id: harnessId, await_claim: mode === "claim", when_ready: executionMode === "ready", scheduled_at: at,
         };
         if (creating) {
@@ -256,7 +258,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         {launching && <>
           <div className="work-note">{t("workspace")} · {workspace?.name ?? workspaceId}</div>
           <label>{t("execution")}<select name="mode" value={executionMode} onChange={e => setMode(e.target.value)}>
-            {creating && <option value="plan">{t("plan")}</option>}
+            {creating && <option value="create_only">{t("plan")}</option>}
             <option value="now" disabled={waiting}>{t("now")}</option>
             <option value="ready">{t("whenReady")}</option>
             <option value="schedule">{t("scheduleOnce")}</option>
@@ -276,7 +278,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
         {creating && harnesses.length > 1 && <details>
           <summary>{t("alternates")}</summary>
           <p className="work-note">{t("alternateHint")}</p>
-          {harnesses.filter(h => mode === "plan" || h.id !== harnessId).map(h => <label className="work-check" key={h.id}><input type="checkbox" name="allowed" value={h.id} />{h.name}</label>)}
+          {harnesses.filter(h => mode === "create_only" || h.id !== harnessId).map(h => <label className="work-check" key={h.id}><input type="checkbox" name="allowed" value={h.id} />{h.name}</label>)}
         </details>}
         {kind === "reconcile" && <label>{t("note")}<Textarea required name="note" /></label>}
         {kind === "reconcile" && <label className="work-check"><input type="checkbox" name="stopped" required />{t("stopped")}</label>}

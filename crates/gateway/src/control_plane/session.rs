@@ -8,6 +8,7 @@ impl Task {
         self.active()?;
         if self.current.is_planned() {
             self.plan_run(StartTask {
+                execution_policy: None,
                 version,
                 harness_id: harness.to_owned(),
                 await_claim: true,
@@ -111,6 +112,7 @@ impl ControlPlane {
         run: Option<Uuid>,
         version: u64,
         from_turn: bool,
+        policy: Option<TaskExecutionPolicy>,
     ) -> Result<Task> {
         let _gate = self.work_gate.lock().await;
         let session = self.available_session(id, from_turn).await?;
@@ -133,6 +135,9 @@ impl ControlPlane {
             .store
             .change(task_id, run.unwrap_or_default(), |task| {
                 task.claim_session(version, id, &session.harness_id)?;
+                if policy.is_some() {
+                    task.configure_execution(policy)?;
+                }
                 task.current.status = Status::Preparing;
                 Ok(())
             })
@@ -279,8 +284,32 @@ impl acp::WorkContextProvider for ControlPlane {
                 || (!turn.require_tracking && turn.intent.is_none()));
         let revise = turn.intent == Some(acp::TaskPromptIntent::Revise);
         let followup = same_attempt && current.can_follow_up();
+        if task.plan.as_ref().is_some_and(PlanSummary::pending) {
+            return Err(acp::AcpError::Conflict(
+                "approve or discard the plan, or send outside the task".into(),
+            ));
+        }
         let fresh = work.run_id.is_none()
             && matches!(current.status, Status::Planned | Status::AwaitingClaim);
+        if let Some(policy) = &turn.execution_policy
+            && (!fresh || policy.task_version != Some(task.version))
+        {
+            return Err(acp::AcpError::Conflict(
+                "task changed before execution".into(),
+            ));
+        }
+        if fresh
+            && (turn
+                .execution_policy
+                .as_ref()
+                .is_some_and(|p| p.mode == TaskExecutionMode::Goal)
+                || current.goal.is_some())
+            && worker::native_loop(&self.acp.get_session(turn.session_id).await?)
+        {
+            return Err(acp::AcpError::Conflict(
+                "native goal mode is already active".into(),
+            ));
+        }
         if !fresh && !followup && !discussion && !revise {
             if turn.require_tracking {
                 return Err(acp::AcpError::Conflict(
@@ -316,10 +345,14 @@ impl acp::WorkContextProvider for ControlPlane {
                         {
                             return Err(Error::Conflict("attempt or harness changed"));
                         }
+                        task.current.stop_goal();
                         task.current.finished_at = None;
                         task.current.cancel_requested_at = None;
                     } else {
                         task.claim_session(task.version, turn.session_id, turn.harness_id)?;
+                        if turn.execution_policy.is_some() {
+                            task.configure_execution(turn.execution_policy.clone())?;
+                        }
                     }
                     task.current.model = turn.model;
                     task.current.binding = Some(Binding {
@@ -402,7 +435,9 @@ impl acp::WorkContextProvider for ControlPlane {
             data["run_id"] = serde_json::json!(id);
             data["run_status"] = serde_json::json!(run.status);
             data["attempt"] = serde_json::json!(run.attempt);
-            instruction = if executing && data.get("recovery").is_some() {
+            instruction = if executing && run.goal.as_ref().is_some_and(GoalDrive::active) {
+                "Work only on this task toward execution_policy.done_when. Follow the approved plan when present. Report the actual deliverable, verification evidence, and remaining gaps. The gateway owns continuation. Never start a goal loop, dispatch children or approve your result."
+            } else if executing && data.get("recovery").is_some() {
                 "Resume this task using the user's new message. The previous turn failed or has no confirmed outcome. Check existing changes and external jobs first. Do not replay the original prompt, repeat side effects or dispatch child work. Respect inherited constraints and leave acceptance to the user."
             } else if executing && followup {
                 "Continue this task using the user's new message. Do not replay the original assignment or dispatch child work. Respect inherited constraints and leave acceptance to the user."

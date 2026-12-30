@@ -22,6 +22,10 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/tasks/{id}/actions", post(task_action))
         .route("/tasks/{id}/start", post(start_task))
+        .route("/tasks/{id}/plans", post(request_plan))
+        .route("/tasks/{id}/plans/{revision}", get(plan_detail))
+        .route("/tasks/{id}/plans/{revision}/decide", post(decide_plan))
+        .route("/tasks/{id}/runs/{run}/control", post(control_goal))
         .route("/tasks/{id}/dispatch", post(dispatch_tasks))
         .route("/tasks/{id}/runs/{run}/turns/{turn}", get(turn_detail))
         .route("/tasks/{id}/runs/{run}/turns/{turn}/diff", get(turn_diff))
@@ -44,6 +48,43 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/runs/{run}/retry", post(retry_task))
         .route("/tasks/{id}/runs/{run}/reconcile", post(reconcile_task))
         .route("/tasks/{id}/runs/{run}/recover-turn", post(recover_turn))
+}
+
+#[utoipa::path(post,path="/api/v1/tasks/{id}/plans",tag="tasks",request_body=PlanRequest,responses((status=200,body=Task)))]
+pub(crate) async fn request_plan(
+    State(state): State<GatewayState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<PlanRequest>,
+) -> Result<Json<Task>> {
+    task_response(&state, state.tasks.request_plan(id, body).await?).await
+}
+
+#[utoipa::path(get,path="/api/v1/tasks/{id}/plans/{revision}",tag="tasks",responses((status=200,body=PlanRevision)))]
+pub(crate) async fn plan_detail(
+    State(state): State<GatewayState>,
+    Path((id, revision)): Path<(Uuid, u64)>,
+) -> Result<Json<PlanRevision>> {
+    Ok(Json(state.tasks.store.plan_detail(id, revision).await?))
+}
+
+#[utoipa::path(post,path="/api/v1/tasks/{id}/plans/{revision}/decide",tag="tasks",request_body=PlanDecision,responses((status=200,body=Task)))]
+pub(crate) async fn decide_plan(
+    State(state): State<GatewayState>,
+    Path((id, revision)): Path<(Uuid, u64)>,
+    Extension(user): Extension<GatewayUser>,
+    Json(mut body): Json<PlanDecision>,
+) -> Result<Json<Task>> {
+    body.reviewer = user.id.to_string();
+    task_response(&state, state.tasks.decide_plan(id, revision, body).await?).await
+}
+
+#[utoipa::path(post,path="/api/v1/tasks/{id}/runs/{run}/control",tag="tasks",request_body=GoalControl,responses((status=200,body=Task)))]
+pub(crate) async fn control_goal(
+    State(state): State<GatewayState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(body): Json<GoalControl>,
+) -> Result<Json<Task>> {
+    task_response(&state, state.tasks.control_goal(id, run, body).await?).await
 }
 
 impl IntoResponse for Error {
@@ -139,6 +180,11 @@ pub(crate) async fn cancel_task(
             .acp
             .cancel_turn_if_current(&binding.session_id, &binding.turn_id.to_string())
             .await;
+        if task.current.status == Status::Cancelled
+            && task.current.goal.as_ref().is_some_and(|g| g.owned)
+        {
+            let _ = state.acp.stop_idle_task_session(&binding.session_id).await;
+        }
     }
     task_response(&state, task).await
 }
@@ -363,6 +409,7 @@ pub(crate) async fn bind_task(
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionClaim {
+    execution_policy: Option<TaskExecutionPolicy>,
     task_id: Uuid,
     run_id: Option<Uuid>,
     version: u64,
@@ -378,7 +425,14 @@ pub(crate) async fn claim_task(
         &state,
         state
             .tasks
-            .claim_task(&id, body.task_id, body.run_id, body.version, false)
+            .claim_task(
+                &id,
+                body.task_id,
+                body.run_id,
+                body.version,
+                false,
+                body.execution_policy,
+            )
             .await?,
     )
     .await

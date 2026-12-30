@@ -336,6 +336,7 @@ impl Request for SubmitTask {
             .start(
                 task.id,
                 StartTask {
+                    execution_policy: None,
                     version: self.version,
                     harness_id: scope.harness.clone(),
                     await_claim: false,
@@ -363,7 +364,14 @@ impl Request for ClaimTask {
         let t = scope.task(uuid(&self.task_id)?).await?;
         Ok(scope
             .plane
-            .claim_task(&scope.session, t.id, Some(t.current.id), self.version, true)
+            .claim_task(
+                &scope.session,
+                t.id,
+                Some(t.current.id),
+                self.version,
+                true,
+                None,
+            )
             .await?
             .overview())
     }

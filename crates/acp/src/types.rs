@@ -147,11 +147,59 @@ pub enum TaskPromptIntent {
     Revise,
 }
 
+/// A one-time choice carried with the exact queued prompt. The gateway owns
+/// all mutable scheduling state, including the authority to send another turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct TaskExecutionPolicy {
+    pub mode: TaskExecutionMode,
+    pub plan_revision: Option<u64>,
+    /// Required for interactive starts, where the normal turn has no version.
+    pub task_version: Option<u64>,
+    #[serde(default)]
+    pub objective: String,
+    #[serde(default)]
+    pub done_when: String,
+    #[serde(default)]
+    pub required_paths: Vec<String>,
+    #[serde(default)]
+    pub limits: TaskExecutionLimits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub enum TaskExecutionMode {
+    Direct,
+    Goal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct TaskExecutionLimits {
+    pub max_turns: u32,
+    pub window_minutes: u32,
+    pub max_stalled_turns: u32,
+}
+
+impl Default for TaskExecutionLimits {
+    fn default() -> Self {
+        Self {
+            max_turns: 5,
+            window_minutes: 30,
+            max_stalled_turns: 2,
+        }
+    }
+}
+
 /// A user prompt already reserved by ACP. The task system must never resend it.
 pub struct InteractiveWorkTurn<'a> {
     pub prompt: &'a str,
     pub require_tracking: bool,
     pub intent: Option<TaskPromptIntent>,
+    pub execution_policy: Option<TaskExecutionPolicy>,
     pub session_id: &'a str,
     pub workspace_id: &'a str,
     pub harness_id: &'a str,
@@ -1269,6 +1317,8 @@ pub struct PromptRequest {
     /// A post-review action requires an exact task_target including its run ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_intent: Option<TaskPromptIntent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_policy: Option<TaskExecutionPolicy>,
     /// Display metadata only. Never sent to the harness or used for file access.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_mentions: Vec<PromptFileMention>,

@@ -5,4 +5,6 @@ export { taskControls, taskIndex, taskOptionLabel, taskStatus, unresolved } from
 export { TaskAcceptanceDialog, type TaskAcceptance } from "./action-dialog";
 export { CandidateButton, turnLabel } from "./task-turn";
 export { Status as TaskStatus } from "./details";
+export { ExecutionDialog, ModeTrigger } from "./task-modes";
+export { pendingPlan, activeGoal, type ExecutionPolicy } from "./model";
 export { TaskBindingList } from "./task-binding-list";

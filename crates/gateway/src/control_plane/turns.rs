@@ -35,6 +35,7 @@ pub(super) struct TaskTurn {
 #[serde(rename_all = "snake_case")]
 pub(super) enum TurnOrigin {
     Dispatch,
+    GoalAuto,
     Chat,
     Recovery,
     Imported,
@@ -49,7 +50,7 @@ pub(crate) struct TaskTurnDetail {
 }
 
 impl ExecutionResult {
-    fn has_content(&self) -> bool {
+    pub(super) fn has_content(&self) -> bool {
         !self.assistant_text.trim().is_empty()
             || !self.touched_paths.is_empty()
             || self.diff_turn_id.is_some()
@@ -63,7 +64,7 @@ impl Run {
         self.review.is_none()
             && matches!(
                 self.status,
-                Status::Succeeded | Status::Unknown | Status::Failed
+                Status::Succeeded | Status::Unknown | Status::Failed | Status::Driving
             )
     }
 
@@ -376,7 +377,9 @@ impl Store {
         };
         let tx = conn.transaction().await?;
         let followup = task.current.can_follow_up();
-        let interrupted = followup && task.current.status != Status::Succeeded;
+        let interrupted =
+            followup && matches!(task.current.status, Status::Unknown | Status::Failed);
+        let baseline = tree.spec(&task)?;
         if followup {
             task.current.preserve_first_turn(&tx, id).await?;
         }
@@ -391,6 +394,8 @@ impl Store {
             task.status = TaskStatus::InProgress;
         }
         let mut context = tree.context(&task)?;
+        task.attach_policy(&tx, &mut context, baseline, !followup)
+            .await?;
         let mut origin = origin;
         if let Some(previous) = previous {
             context["recovery"] = previous;
@@ -507,9 +512,23 @@ impl Store {
             ),
         )
         .await?;
+        run.settle_result(status, turn, detail.result);
+        task.bump();
+        store::save(&tx, &task).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+impl Run {
+    fn settle_result(&mut self, status: Status, turn: Uuid, result: Option<ExecutionResult>) {
+        if self.settle_goal(status, result.as_ref()) {
+            return;
+        }
+        let run = self;
         // A clarification, cancellation or failed edit never replaces a deliverable.
         if run.candidate_turn_id.is_none() {
-            run.result = detail.result;
+            run.result = result;
             if status == Status::Succeeded
                 && run
                     .result
@@ -524,9 +543,5 @@ impl Store {
         } else {
             status
         };
-        task.bump();
-        store::save(&tx, &task).await?;
-        tx.commit().await?;
-        Ok(())
     }
 }

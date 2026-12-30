@@ -278,6 +278,7 @@ struct QueuedTurn {
     skip_task: bool,
     require_tracking: bool,
     task_intent: Option<crate::TaskPromptIntent>,
+    execution_policy: Option<crate::TaskExecutionPolicy>,
     turn_id: String,
     text: String,
     created_at: i64,
@@ -3563,6 +3564,7 @@ impl AcpManager {
                 prompt: &entry.text,
                 require_tracking: entry.require_tracking,
                 intent: entry.task_intent,
+                execution_policy: entry.execution_policy.clone(),
             };
             if let Some((run, tx)) = provider.clone().track_prompt(&work, turn).await? {
                 let mut state = live.state.lock().await;
@@ -3855,9 +3857,20 @@ impl AcpManager {
             skip_task,
             task_target,
             task_intent,
+            execution_policy,
             file_mentions,
             ..
         } = request;
+        if execution_policy.is_some()
+            && (skip_task
+                || task_intent.is_some()
+                || task_target.as_ref().is_none_or(|t| t.run_id.is_some())
+                || native_invocation(&text))
+        {
+            return Err(AcpError::Conflict(
+                "execution policy requires a new, explicitly targeted task".into(),
+            ));
+        }
         if task_intent.is_some()
             && (skip_task || task_target.as_ref().and_then(|t| t.run_id).is_none())
         {
@@ -3968,6 +3981,7 @@ impl AcpManager {
             skip_task,
             require_tracking: task_target.is_some(),
             task_intent,
+            execution_policy,
             turn_id: turn_id.clone(),
             text,
             created_at: now_ms(),
@@ -4833,6 +4847,11 @@ impl AcpManager {
             if trimmed.is_empty() && entry.blocks.is_empty() && entry.images.is_empty() {
                 return Err(AcpError::InvalidConfig(
                     "prompt text must not be empty".into(),
+                ));
+            }
+            if entry.execution_policy.is_some() && native_invocation(&text) {
+                return Err(AcpError::Conflict(
+                    "a task execution cannot be changed into a native command".into(),
                 ));
             }
             if entry.text != text {

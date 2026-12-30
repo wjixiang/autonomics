@@ -14,6 +14,7 @@ impl ControlPlane {
             shutdown,
             project_binding: Default::default(),
             work_gate: Default::default(),
+            jobs: Default::default(),
             turn_settled: Default::default(),
             schedule_changed: Default::default(),
         });
@@ -224,6 +225,7 @@ impl ControlPlane {
             .finish_turn(id, run, turn, result, snapshot)
             .await;
         self.turn_settled.notify_waiters();
+        self.schedule_changed.notify_one();
         saved
     }
 
@@ -244,7 +246,7 @@ impl ControlPlane {
         &self,
         id: Uuid,
         run: Uuid,
-        input: Input,
+        mut input: Input,
         claimed: Option<String>,
     ) -> Result<()> {
         let owned = claimed.is_none();
@@ -296,12 +298,15 @@ impl ControlPlane {
                     .await;
             }
         };
-        let model = detail
-            .config_options
-            .iter()
-            .find(|option| option.category.as_deref() == Some("model") || option.id == "model")
-            .map(|option| option.current_value.clone())
-            .or_else(|| detail.models.map(|models| models.current_model_id));
+        let model = session_model(&detail);
+        if acp::manager::native_invocation(&input.description)
+            && self.store.get(id).await?.current.execution_policy.is_some()
+        {
+            // Always transmit the task context instead of invoking native commands.
+            input
+                .description
+                .insert_str(0, "Execute the following task:\n");
+        }
         let turn = Uuid::new_v4();
         // This committed transition is the sole permission to send. A crash
         // after it must never cause a second submission, even without a reply.
@@ -310,6 +315,12 @@ impl ControlPlane {
             .register_turn(id, run, &input.description, TurnOrigin::Dispatch, |task| {
                 if task.current.status != Status::Preparing {
                     return Err(Error::Conflict("run is no longer preparing"));
+                }
+                if let Some(goal) = &mut task.current.goal {
+                    if native_loop(&detail) {
+                        return Err(Error::Conflict("native goal mode is already active"));
+                    }
+                    goal.owned = owned;
                 }
                 task.current.model = model;
                 task.current.binding = Some(Binding {
@@ -333,12 +344,41 @@ impl ControlPlane {
                 return Ok(());
             }
         }
-        let prompt = input.description;
+        let result = self
+            .send_registered(id, run, &session, input.description, turn)
+            .await;
+        if owned {
+            self.release_finished_session(id, run, &session).await;
+        }
+        result
+    }
+
+    pub(super) async fn release_finished_session(&self, id: Uuid, run: Uuid, session: &str) {
+        if self.store.get(id).await.is_ok_and(|t| {
+            t.current.id == run
+                && !t.current.status.is_active()
+                && t.current
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| b.session_id == session)
+        }) {
+            let _ = self.acp.stop_idle_task_session(session).await;
+        }
+    }
+
+    pub(super) async fn send_registered(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        session: &str,
+        prompt: String,
+        turn: Uuid,
+    ) -> Result<()> {
         let tracked = self
             .acp
-            .send_prompt_tracked_with_id(&session, prompt, turn)
+            .send_prompt_tracked_with_id(session, prompt, turn)
             .await;
-        let result = match tracked {
+        match tracked {
             Err(error) => {
                 // ACP returns an error here only before starting the prompt worker.
                 let settled = self
@@ -372,17 +412,46 @@ impl ControlPlane {
                 // A cancellation may have been recorded before ACP installed its active turn.
                 if running.current.cancel_requested_at.is_some() {
                     self.acp
-                        .cancel_turn_if_current(&session, &turn.to_string())
+                        .cancel_turn_if_current(session, &turn.to_string())
                         .await;
                 }
                 self.settle_turn(id, run, turn, tracked.outcome).await
             }
-        };
-        if owned {
-            let _ = self.acp.stop_idle_task_session(&session).await;
         }
-        result
     }
+}
+
+pub(super) fn session_model(detail: &acp::SessionDetail) -> Option<String> {
+    detail
+        .config_options
+        .iter()
+        .find(|o| o.category.as_deref() == Some("model") || o.id == "model")
+        .map(|o| o.current_value.clone())
+        .or_else(|| detail.models.as_ref().map(|m| m.current_model_id.clone()))
+}
+
+pub(super) fn native_loop(detail: &acp::SessionDetail) -> bool {
+    // ACP doesn't standardize a native Goal flag. Also guard sessions that
+    // were explicitly handed to a harness-owned loop via a slash command.
+    let command = detail
+        .events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "user_prompt")
+        .filter_map(|e| e.payload["text"].as_str())
+        .map(str::trim)
+        .find(|s| s.split_whitespace().next() == Some("/goal"));
+    if command.is_some_and(|s| !matches!(s, "/goal clear" | "/goal stop" | "/goal cancel")) {
+        return true;
+    }
+    detail
+        .modes
+        .as_ref()
+        .is_some_and(|m| m.current_mode_id.eq_ignore_ascii_case("goal"))
+        || detail.config_options.iter().any(|o| {
+            (o.category.as_deref() == Some("mode") || o.id == "mode")
+                && o.current_value.eq_ignore_ascii_case("goal")
+        })
 }
 
 pub(super) fn recover_result(binding: &Binding, events: &[StoredSessionEvent]) -> ExecutionResult {
@@ -725,6 +794,7 @@ mod tests {
             prompt: "explain the report",
             require_tracking: true,
             intent: Some(acp::TaskPromptIntent::Discussion),
+            execution_policy: None,
         };
         plane
             .store

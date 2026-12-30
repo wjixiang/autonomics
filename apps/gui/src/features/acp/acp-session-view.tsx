@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
-import { TaskAcceptanceDialog, type TaskAcceptance } from "@/features/control-plane";
+import { pendingPlan, TaskAcceptanceDialog, type TaskAcceptance } from "@/features/control-plane";
 import {
   combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
@@ -262,12 +262,15 @@ export function AcpSessionBody({
   const [draft, setDraft] = useState("");
   const work = useSessionWork(detail, false, !!detail.work_context);
   const scope = detail.id + "/" + detail.work_context?.task_id + "/" + detail.work_context?.run_id;
+  const [execution, setExecution] = useState<{ scope: string; policy: NonNullable<PromptTaskOptions["execution_policy"]> }>();
+  const policy = execution?.scope === scope ? execution.policy : undefined;
   const [choice, setChoice] = useState<{ scope: string; mode: "skip" | "revise" }>();
   const [accepting, setAccepting] = useState<TaskAcceptance>();
   const mode = choice?.scope === scope ? choice.mode : undefined;
   const revisionFocus = useAcpSelector(s => s.revisionFocus?.sessionId === detail.id ? s.revisionFocus : undefined);
   useEffect(() => {
     setChoice(undefined);
+    setExecution(undefined);
     setAccepting(undefined);
   }, [scope]);
   useEffect(() => {
@@ -666,11 +669,15 @@ export function AcpSessionBody({
     try {
       if (mode) setChoice(undefined);
       if (mode === "revise" && !work?.canRevise) throw new Error(workText("turnReviseUnavailable"));
+      if (!mode && work?.bound && pendingPlan(work.bound)) throw new Error(workText("pendingPlanHint"));
+      if (!mode && policy && (!work?.target || work.bound?.version !== policy.task_version)) throw new Error(workText("stale"));
       const taskOptions: PromptTaskOptions | undefined = mode === "skip" ? { skip_task: true } : work?.target ? {
         task_target: work.target,
+        execution_policy: mode ? undefined : policy,
         task_intent: work.reviewed ? mode === "revise" ? "revise" : "discussion" : undefined,
       } : undefined;
       await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions, taskOptions);
+      if (!mode && policy) setExecution(undefined);
       basket?.clearSent(assigned);
     } catch (cause) {
       if (mode) setChoice({ scope, mode });
@@ -895,6 +902,7 @@ export function AcpSessionBody({
   const renderFooter = useTaskTurnLinks(detail.id, work?.snapshot, historyTranscript.messages,
     acceptance?.kind === "audit" ? acceptance : undefined);
   const taskControl = <ComposerTask key={detail.id} detail={detail} busy={taskBusy} onAccept={acceptance?.open}
+    policy={policy} onPolicy={value => setExecution(value && { scope, policy: value })}
     mode={mode} onMode={next => setChoice(next && { scope, mode: next })}
     saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (

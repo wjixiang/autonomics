@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { resolveDefaultHarness, useAcpSelector, type SessionSummary } from "@/features/acp";
 import { TaskHarnessPicker } from "./task-harness-picker";
 import type { DialogContext } from "./action-dialog";
-import { taskIndex, taskStatus, type Task } from "./model";
+import { defaultGoal, ExecutionDialog, GoalFields, ModeSelector, type ExecutionMode } from "./task-modes";
+import { pendingPlan, taskIndex, taskStatus, type Task } from "./model";
 import "./dispatch-dialog.css";
 
 type Props = DialogContext & { task: Task; classic: ReactNode; onSetup: () => void };
@@ -55,6 +56,9 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
     };
   }));
   const [subtree, setSubtree] = useState(branch.length > 1);
+  const [mode, setMode] = useState<ExecutionMode>("direct");
+  const [planning, setPlanning] = useState(false);
+  const [goal, setGoal] = useState(() => defaultGoal(task));
   const [advanced, setAdvanced] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -80,11 +84,15 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
   const usesSession = assignments.some(row => row.eligible && row.session);
   const needsSetup = !workspace || !harnesses.length;
   const incomplete = assignments.some(row => !row.valid);
-  const disabled = stale || needsSetup || writing || !count || incomplete;
+  const disabled = stale || needsSetup || writing || !count || incomplete || nodes.some(n => pendingPlan(n.node))
+    || mode === "goal" && !goal.done_when.trim();
+  if (planning) return <ExecutionDialog task={task} harnessId={assignments[0].harness}
+    sessionId={assignments[0].session?.id} dismiss={dismiss} />;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled) return;
+    if (mode === "plan") { setPlanning(true); return; }
     setError("");
     const tasks = Object.fromEntries(assignments.map(({ node, eligible, session, harness }) => [
       node.id, eligible ? { version: node.version, harness_id: harness, session_id: session?.id } : { version: node.version },
@@ -92,6 +100,7 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
     try {
       await write("POST", "/tasks/" + task.id + "/dispatch", {
         project_id: task.project_id, scope: subtree ? "subtree" : "task", tasks,
+        execution_policy: mode === "goal" ? goal : undefined,
       });
       toast.success(t("dispatchQueued", { count }));
       navigate("tasks", task.id);
@@ -102,7 +111,7 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !writing) dismiss(); }}>
-    <DialogContent className="sm:max-w-2xl dispatch-dialog" showCloseButton={!writing}>
+    <DialogContent className="sm:max-w-2xl dispatch-dialog max-h-[90dvh] overflow-y-auto" showCloseButton={!writing}>
       <DialogHeader>
         <DialogTitle>{t("start")}</DialogTitle>
         <div className="dispatch-subject"><ClipboardList size={15} /><span>{workspace?.name} / {task.title}</span></div>
@@ -111,7 +120,7 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
         <div className="dispatch-settings">
           <label>{t("dispatchScope")}
             <select name="scope" value={subtree ? "subtree" : "task"} disabled={!!task.current || branch.length < 2 || writing}
-              onChange={e => setSubtree(e.target.value === "subtree")}>
+              onChange={e => { setSubtree(e.target.value === "subtree"); setMode("direct"); }}>
               {!task.current && <option value="task">{t("dispatchOnly")}</option>}
               {branch.length > 1 && <option value="subtree">{t(task.current ? "dispatchChildren" : "dispatchSubtree")}</option>}
             </select>
@@ -121,6 +130,11 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
               harnesses={harnesses} value={fallback} onChange={setFallback} disabled={writing} />
           </label>
         </div>
+        {!subtree && <ModeSelector value={mode} onChange={setMode} disabled={writing} />}
+        {mode === "goal" && <GoalFields value={goal} onChange={setGoal} />}
+        {mode === "plan" && <p className="work-note">{t("planMaterialHint")}</p>}
+        {subtree && <p className="work-note">{t("singleTaskOnly")}</p>}
+        {nodes.some(n => pendingPlan(n.node)) && <p className="work-note">{t("pendingPlanHint")}</p>}
         <div className="dispatch-preview">
           <div className="dispatch-heading">
             <span>{t("dispatchCount", { count, skipped: nodes.length - count })}</span>
@@ -152,17 +166,17 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
           </div>
         </div>
         <div className="work-note">
-          <p>{t("dispatchHint")}</p>
+          {mode !== "plan" && <p>{t("dispatchHint")}</p>}
           {usesSession && <p>{t("dispatchSessionHint")}</p>}
           {!needsSetup && incomplete && <p className="text-destructive">{t("dispatchIncomplete")}</p>}
           {needsSetup && <p>{t("setupHint")} <Button type="button" size="xs" variant="link" onClick={() => { dismiss(); onSetup(); }}>{t("setup")}</Button></p>}
         </div>
         {(stale || error) && <p role="alert" className="text-destructive">{stale ? t("stale") : error}</p>}
         <DialogFooter>
-          {!task.current && <Button type="button" className="sm:mr-auto" size="sm" variant="ghost" disabled={writing}
+          {!task.current && mode === "direct" && <Button type="button" className="sm:mr-auto" size="sm" variant="ghost" disabled={writing}
             onClick={() => setAdvanced(true)}>{t("dispatchAdvanced")}</Button>}
           <Button type="button" variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-          <Button type="submit" disabled={disabled}><Play />{writing ? t("saving") : t("dispatchConfirm", { count })}</Button>
+          <Button type="submit" disabled={disabled}><Play />{writing ? t("saving") : mode === "plan" ? t("modes.plan") : mode === "goal" ? t("startGoal") : t("dispatchConfirm", { count })}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

@@ -3,6 +3,8 @@ mod agent;
 pub(crate) mod api;
 mod diffs;
 mod dispatch;
+mod goal;
+mod plans;
 mod projects;
 mod review;
 mod scheduler;
@@ -19,8 +21,11 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use acp::{TaskExecutionMode, TaskExecutionPolicy};
 pub(crate) use api::routes;
 use dispatch::{DispatchRequest, DispatchResult};
+use goal::*;
+use plans::*;
 use review::*;
 use store::Store;
 use tree::*;
@@ -33,6 +38,7 @@ pub(crate) struct ControlPlane {
     // Serialize project binding with workspace archive/delete across the two stores.
     pub(crate) project_binding: tokio::sync::Mutex<()>,
     work_gate: tokio::sync::Mutex<()>,
+    jobs: std::sync::Mutex<std::collections::HashSet<(Uuid, Uuid)>>,
     turn_settled: tokio::sync::Notify,
     schedule_changed: Arc<tokio::sync::Notify>,
 }
@@ -86,6 +92,8 @@ pub(crate) struct Input {
 #[serde(rename_all = "snake_case")]
 enum TaskAttention {
     Review,
+    Plan,
+    Goal,
     ChangesRequested,
     Reconciliation,
     Failure,
@@ -100,6 +108,12 @@ impl Task {
             || matches!(self.status, TaskStatus::Done | TaskStatus::Cancelled)
         {
             return None;
+        }
+        if self.plan.as_ref().is_some_and(PlanSummary::needs_decision) {
+            return Some(TaskAttention::Plan);
+        }
+        if self.current.goal_waiting() {
+            return Some(TaskAttention::Goal);
         }
         match self.current.status {
             Status::NeedsConfirmation => Some(TaskAttention::MissedSchedule),
@@ -167,6 +181,8 @@ pub(crate) struct Task {
     #[serde(default = "Run::planned", skip_serializing_if = "Run::is_planned")]
     current: Run,
     history: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<PlanSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     discussions: Vec<TaskDiscussion>,
 }
@@ -195,6 +211,7 @@ enum Status {
     Preparing,
     Dispatching,
     Running,
+    Driving,
     Succeeded,
     Failed,
     Cancelled,
@@ -203,11 +220,17 @@ enum Status {
 }
 
 impl Status {
-    fn is_unresolved(self) -> bool {
+    fn is_active(self) -> bool {
         matches!(
             self,
-            Self::Preparing | Self::Dispatching | Self::Running | Self::Unknown
+            Self::Preparing | Self::Dispatching | Self::Running | Self::Driving
         )
+    }
+
+    fn is_unresolved(self) -> bool {
+        // An unknown outcome still reserves the binding for reconciliation,
+        // but its idle ACP process can be released.
+        self.is_active() || self == Self::Unknown
     }
 }
 
@@ -216,6 +239,10 @@ impl Status {
 struct Run {
     id: Uuid,
     attempt: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution_policy: Option<TaskExecutionPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goal: Option<GoalDrive>,
     status: Status,
     created_at: i64,
     finished_at: Option<i64>,
@@ -296,6 +323,8 @@ impl Run {
             created_at: 0,
             status: Status::Planned,
             attempt: 0,
+            execution_policy: None,
+            goal: None,
             finished_at: None,
             cancel_requested_at: None,
             claimed_session_id: None,
@@ -337,6 +366,7 @@ impl Run {
             return Err(Error::Conflict("run already settled"));
         }
         self.status = status;
+        self.stop_goal();
         self.finished_at = (status != Status::Unknown).then(now);
         self.result = Some(result);
         Ok(())
@@ -386,6 +416,7 @@ impl Task {
             updated_at: time,
             current,
             history: vec![],
+            plan: None,
             discussions: vec![],
         })
     }
@@ -413,7 +444,8 @@ impl Task {
     fn cancel(&mut self) -> Result<()> {
         let run = &mut self.current;
         match run.status {
-            Status::AwaitingClaim
+            Status::Driving
+            | Status::AwaitingClaim
             | Status::Queued
             | Status::Scheduled
             | Status::NeedsConfirmation => {
@@ -421,6 +453,7 @@ impl Task {
                 run.cancel_requested_at = Some(time);
                 run.finished_at = Some(time);
                 run.status = Status::Cancelled;
+                run.stop_goal();
                 Ok(())
             }
             Status::Preparing => {

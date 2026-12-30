@@ -80,6 +80,9 @@
   white-space: nowrap;
 }
 .work-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.work-status:is([data-status=plan_draft],[data-status=goal_paused],[data-status=goal_waiting_user]) { color: light-dark(#995510, #ecb567); }
+.work-status[data-status=plan_failed] { color: var(--destructive); }
+.work-status:is([data-status=plan_generating],[data-status=driving],[data-status=goal_checking],[data-status=goal_continue_pending]) { color: var(--primary); }
 .work-status:is([data-status=in_progress],[data-status=running],[data-status=scheduled]) { color: var(--primary); }
 .work-status:is([data-status=done],[data-status=succeeded]) { color: light-dark(#13744d, #66dba4); }
 .work-status:is([data-status=permission],[data-status=question],[data-status=in_review],[data-status=missed_schedule],[data-status=needs_confirmation],[data-status=changes_requested]) { color: light-dark(#995510, #ecb567); }

@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, Hourglass, ListOrdered, Play, Plus, RotateCcw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ReportEditorId, WorkReport } from "./work-report";
+import { ExecutionDialog } from "./task-modes";
+import { activeGoal, pendingPlan } from "./model";
 import { TaskAcceptanceDialog, type TaskAcceptance } from "./action-dialog";
 import { Button } from "@/components/ui/button";
 import { openAcpSessionTab, useAcpSelector } from "@/features/acp";
@@ -18,14 +20,17 @@ export function Status({ value, dotOnly }: { value: string; dotOnly?: boolean })
 const AcceptanceContext = createContext<{
   tree: TaskIndex;
   open: (action: TaskAcceptance) => void;
+  modes: (task: Task) => void;
 } | null>(null);
 
 // Keep the dialog independent of the row. Filtering or refreshing can remove its trigger.
 export function TaskAcceptanceProvider({ tree, children }: { tree: TaskIndex; children: ReactNode }) {
+  const [modes, setModes] = useState<Task>();
   const [action, setAction] = useState<TaskAcceptance>();
   const sourceEditorId = useContext(ReportEditorId);
   const current = action && tree.byId.get(action.task.id);
-  return <AcceptanceContext.Provider value={{ tree, open: setAction }}>
+  return <AcceptanceContext.Provider value={{ tree, open: setAction, modes: setModes }}>
+    {modes && <ExecutionDialog task={modes} dismiss={() => setModes(undefined)} />}
     {children}
     {action && <TaskAcceptanceDialog action={action} sourceEditorId={sourceEditorId}
       invalidated={!current || taskControls(current, tree).acceptance !== action.kind}
@@ -39,6 +44,12 @@ export function TaskStatusControl({ task, dotOnly }: { task: Task; dotOnly?: boo
   const status = taskStatus(task);
   const kind = context && !context.tree.archived && status === "in_review"
     && context.tree.byId.has(task.id) && taskControls(task, context.tree).acceptance;
+  if (context && !context.tree.archived && (pendingPlan(task) || activeGoal(task)) && !["permission", "question"].includes(status)) {
+    const hint = t("executionModes") + " · " + task.title;
+    return <button type="button" className="work-status task-accept" data-status={status}
+      aria-label={hint} title={hint} onClick={event => { event.stopPropagation(); context.modes(task); }}
+      onDoubleClick={event => event.stopPropagation()}>{!dotOnly && t("status." + status)}</button>;
+  }
   if (!kind) return <Status value={status} dotOnly={dotOnly} />;
   const label = t("status." + status);
   return <button type="button" className="work-status task-accept" data-status={status}

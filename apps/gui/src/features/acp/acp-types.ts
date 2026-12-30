@@ -503,6 +503,7 @@ export type PromptTaskOptions = {
   skip_task?: boolean;
   task_target?: NonNullable<SessionSummary["work_context"]>;
   task_intent?: "discussion" | "revise";
+  execution_policy?: import("@/features/control-plane").ExecutionPolicy;
 };
 
 export type QueuedPrompt = {

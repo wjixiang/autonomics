@@ -23,6 +23,7 @@ pub(super) struct DispatchNode {
 pub(crate) struct DispatchRequest {
     project_id: String,
     scope: DispatchScope,
+    execution_policy: Option<TaskExecutionPolicy>,
     // All reviewed nodes, including skipped ones. A missing target on a
     // dispatchable node is an error, never permission to silently omit it.
     tasks: HashMap<Uuid, DispatchNode>,
@@ -121,6 +122,11 @@ impl Store {
         {
             return Err(Error::Conflict("assigned session already has a task"));
         }
+        if matches!(request.scope, DispatchScope::Subtree) && request.execution_policy.is_some() {
+            return Err(Error::Invalid(
+                "execution policies apply to one task at a time",
+            ));
+        }
         let ids = match request.scope {
             DispatchScope::Task => vec![root],
             DispatchScope::Subtree => tree
@@ -157,6 +163,7 @@ impl Store {
             }
             task.plan_run(StartTask {
                 version: node.version,
+                execution_policy: request.execution_policy.take(),
                 harness_id: node
                     .harness_id
                     .ok_or(Error::Invalid("missing agent assignment"))?,
@@ -171,6 +178,11 @@ impl Store {
         }
         if !request.tasks.is_empty() || queued.is_empty() {
             return Err(Error::Conflict("dispatch scope changed or already queued"));
+        }
+        for &id in &queued {
+            let mut node = tree.take(id)?;
+            tree.freeze_spec(&mut node)?;
+            tree.nodes.insert(id, node);
         }
         tree.refresh()?;
         let tx = conn.transaction().await?;

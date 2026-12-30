@@ -129,6 +129,11 @@ impl Store {
             .await?;
             tx.execute("DELETE FROM task_turns WHERE task_id = ?", [id.to_string()])
                 .await?;
+            tx.execute(
+                "DELETE FROM task_plan_revisions WHERE task_id = ?",
+                [id.to_string()],
+            )
+            .await?;
             tx.execute("DELETE FROM tasks WHERE id = ?", [id.to_string()])
                 .await?;
             tx.execute(
@@ -194,6 +199,7 @@ pub(super) async fn save(conn: &Connection, task: &Task) -> Result<()> {
             serde_json::to_string(task)?,
             task.updated_at,
             match task.current.status {
+                _ if task.job().is_some() => Some(-1),
                 Status::Scheduled => task.current.scheduled_at,
                 // Zero marks a ready queue entry, never a missed appointment.
                 Status::Queued => Some(0),
@@ -318,6 +324,14 @@ impl Store {
             (),
         )
         .await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS task_plan_revisions (
+            task_id TEXT NOT NULL, revision INTEGER NOT NULL, detail TEXT NOT NULL,
+            PRIMARY KEY(task_id, revision)
+        )",
+            (),
+        )
+        .await?;
         conn.execute("CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_at)", ())
             .await?;
         recover_unassigned_tasks(&mut conn).await?;
@@ -437,6 +451,17 @@ impl Store {
         run: Uuid,
         change: impl FnOnce(&mut Task) -> Result<()>,
     ) -> Result<Task> {
+        self.change_in_tree(id, run, |task, _| change(task)).await
+    }
+
+    // Validate decisions involving ancestor constraints against the very tree
+    // that is committed. A task version alone does not cover ancestor edits.
+    pub(super) async fn change_in_tree(
+        &self,
+        id: Uuid,
+        run: Uuid,
+        change: impl FnOnce(&mut Task, &Tree) -> Result<()>,
+    ) -> Result<Task> {
         let conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         let mut task = tree.take(id)?;
@@ -445,9 +470,12 @@ impl Store {
             return Err(Error::Conflict("stale run ID"));
         }
         let prior = task.current.status;
-        change(&mut task)?;
+        change(&mut task, &tree)?;
         if prior == Status::Planned && task.current.is_planned() {
             return Err(Error::Conflict("task has no run"));
+        }
+        if prior == Status::Planned || prior == Status::AwaitingClaim {
+            tree.freeze_spec(&mut task)?;
         }
         let starting = task.current.status == Status::Preparing
             && (prior != Status::Preparing || task.current.id != run);
@@ -484,7 +512,7 @@ impl Store {
         let conn = self.db.lock().await;
         let mut rows = conn
             .query(
-                "SELECT due_at FROM tasks WHERE due_at IS NOT NULL ORDER BY due_at LIMIT 1",
+                "SELECT due_at FROM tasks WHERE due_at >= 0 ORDER BY due_at LIMIT 1",
                 (),
             )
             .await?;

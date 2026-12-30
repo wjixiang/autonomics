@@ -11,7 +11,7 @@ import { WorkReport } from "./work-report";
 import { useWorkSnapshot } from "./work-snapshot";
 
 const turnOrigin = {
-  dispatch: "turnDispatch", chat: "turnChat", revision: "turnRevise", recovery: "turnRecovery", imported: "turnImported",
+  goal_auto: "turnGoalAuto", dispatch: "turnDispatch", chat: "turnChat", revision: "turnRevise", recovery: "turnRecovery", imported: "turnImported",
 } as const;
 
 export function turnLabel(run: Run, turnId: string, t: TFunction<"work">) {
@@ -77,6 +77,11 @@ export function TurnBody({ task, run, turn }: { task: Task; run: Run; turn: Task
         usage?.used != null && usage.used.toLocaleString() + " tokens"].filter(Boolean).join(" · ")}</small>
       <CandidateButton task={task} run={run} turn={turn} />
     </div>
+    {run.goal?.checks.filter(check => check.turn_id === turn.turn_id).map((check, i) =>
+      <details key={i} className="work-note"><summary>{t("goalCheck")} · {t("verdict." + check.verdict)}</summary>
+        <p>{check.reason}</p>{check.evidence && <blockquote>{check.evidence}</blockquote>}
+        {check.next_step && <p>{check.next_step}</p>}
+      </details>)}
     {detail.prompt && <div className="whitespace-pre-wrap break-words text-[13px]"><b>{t("turnPrompt")}</b> · {detail.prompt}</div>}
     {detail.result && <RunPartBody taskId={task.id} workspaceId={workspaceId} run={view} part="runOutput" inline />}
     {(turn.files > 0 || detail.result?.diff_turn_id) && <RunPartBody taskId={task.id} workspaceId={workspaceId} run={view} part="paths" inline />}

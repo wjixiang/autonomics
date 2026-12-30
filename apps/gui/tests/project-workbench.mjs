@@ -412,6 +412,17 @@ try {
   await composerTask.getByText("0/1").waitFor();
   assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
   await taskPicker.waitFor({ state: "hidden" });
+  const execution = page.locator('[data-acp-session="one"]').getByTestId("composer-execution");
+  await execution.click();
+  const modeDialog = page.getByRole("dialog", { name: "Execution and plans" });
+  await modeDialog.getByTestId("mode-goal").click();
+  await modeDialog.locator("[name=done_when]").fill("Provide a summary with an explanation");
+  await modeDialog.getByRole("button", {name: "Use for next task message"}).click();
+  await execution.filter({ hasText: "Goal" }).waitFor();
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
+  await execution.click();
+  await modeDialog.getByTestId("mode-direct").click();
+  await modeDialog.getByRole("button", {name: "Use for next task message"}).click();
   if (process.env.TASK_COMPOSER_SHOT) {
     await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_COMPOSER_SHOT });
   }

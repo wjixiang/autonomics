@@ -27,7 +27,7 @@ type Props = {
 type Command = (task: Task, kind: TaskCommand) => void;
 
 const menuIcons: Record<TaskCommand, LucideIcon> = {
-  archive: Archive, restore: ArchiveRestore, newTask: CornerDownRight, start: Play, edit: Pencil, move: Move,
+  executionModes: ListTree, archive: Archive, restore: ArchiveRestore, newTask: CornerDownRight, start: Play, edit: Pencil, move: Move,
   pause: Pause, resume: Play, complete: CircleCheck, cancel: Ban, deleteTask: Trash2, cancelRun: Square,
   retry: RotateCcw, confirm: Check, reconcile: SearchCheck, audit: ClipboardCheck,
   checkpoint: Save, continue: Play,
@@ -193,7 +193,7 @@ export function useTaskDashboard(projectId: string, tree: TaskIndex) {
   useEffect(() => {
     if (filter && !active) setFilter(undefined);
   }, [active, filter]);
-  const priority = ["permission", "question", "running", "in_review", "failed", "blocked", "waiting_order", "queued", "in_progress", "todo"];
+  const priority = ["permission", "question", "plan_draft", "goal_waiting_user", "goal_paused", "running", "in_review", "failed", "blocked", "waiting_order", "queued", "in_progress", "todo"];
   const summaries = [...new Set([...priority, ...counts.keys()])].filter(s => s !== "done" && counts.has(s)).slice(0, 2);
   if (active && active !== "done" && !summaries.includes(active)) summaries[1] = active;
   summaries.push("done");
@@ -277,6 +277,10 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
     {showMetrics && <span className="task-node-metrics">
       {marker}
       {!!progress?.total && <Progress progress={progress} label={t("children")} />}
+    </span>}
+    {task.current?.goal && task.current.status === "driving" && <span className="task-node-metrics truncate">
+      Goal {task.current.turns?.length} / {(task.current.execution_policy?.limits.max_turns ?? 0) + task.current.goal.extra_turns}
+      <span className="truncate">{t("status." + taskStatus(task))}</span>
     </span>}
     {task.current && liveRun(task.current) && <RunActivity task={task} run={task.current} />}
   </>;

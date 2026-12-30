@@ -71,6 +71,7 @@ pub(super) enum Action {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StartTask {
+    pub execution_policy: Option<TaskExecutionPolicy>,
     pub version: u64,
     #[serde(default)]
     pub harness_id: String,
@@ -202,6 +203,7 @@ impl Task {
             start.when_ready,
             start.scheduled_at,
         );
+        self.configure_execution(start.execution_policy)?;
         Ok(())
     }
 
@@ -257,6 +259,7 @@ impl Task {
             }
             Action::Cancel => {
                 if !self.current.is_planned()
+                    || self.plan.as_ref().is_some_and(PlanSummary::pending)
                     || self.cancelled
                     || self.progress.done != self.progress.total
                 {
@@ -266,6 +269,9 @@ impl Task {
             }
             Action::Complete => {
                 self.active()?;
+                if self.plan.as_ref().is_some_and(PlanSummary::pending) {
+                    return Err(Error::Conflict("resolve the plan first"));
+                }
                 if self.progress.total != self.progress.done
                     || (!self.current.is_planned() && !self.current.accepted())
                     || !tree.ready(self)
@@ -527,6 +533,7 @@ impl Tree {
             } else if task.cancelled || run.status == Status::Cancelled {
                 TaskStatus::Cancelled
             } else if task.paused
+                || run.goal_waiting()
                 || !self.dependencies_met(task)
                 || waiting_for_order
                 || matches!(
@@ -536,6 +543,8 @@ impl Tree {
                 || run.returned()
             {
                 TaskStatus::Blocked
+            } else if task.plan.as_ref().is_some_and(PlanSummary::pending) {
+                TaskStatus::Todo
             } else if run.status.is_unresolved() {
                 TaskStatus::InProgress
             } else if run.status == Status::Succeeded && run.review.is_none() {
@@ -735,7 +744,11 @@ impl Tree {
                     continue;
                 }
                 let status = node.current.status;
-                if status.is_unresolved()
+                if node
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.status == PlanStatus::Generating)
+                    || status.is_unresolved()
                     || matches!(
                         status,
                         Status::Scheduled | Status::Queued | Status::NeedsConfirmation

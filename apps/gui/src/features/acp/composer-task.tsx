@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
-import { TaskBindingList, TaskStatus, taskStatus } from "@/features/control-plane";
+import { type ExecutionPolicy, ModeTrigger, TaskBindingList, TaskStatus, taskStatus } from "@/features/control-plane";
 import type { SessionDetail } from "./acp-types";
 import { useSessionWork } from "./session-work";
 
@@ -28,7 +28,9 @@ function missedReply(detail: SessionDetail, previousId: string) {
   return { id: prompt.turn_id, text };
 }
 
-export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onAccept }: {
+export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onAccept, policy, onPolicy }: {
+  policy?: ExecutionPolicy;
+  onPolicy: (value?: ExecutionPolicy) => void;
   onAccept?: () => void;
   mode?: "skip" | "revise";
   onMode: (mode?: "skip" | "revise") => void;
@@ -165,6 +167,7 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
   if (!work) return picker;
   return <div className="mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
     {picker}
+    {!skip && !revising && bound && !bound.archived_by && <ModeTrigger task={bound} session={detail} policy={policy} onPolicy={onPolicy} disabled={disabled} />}
     {!skip && !revising && onAccept && <Button data-testid="composer-accept" type="button" variant="outline" size="xs"
       className="text-primary" onClick={() => onAccept()}>
       <ClipboardCheck />{t(state.acceptance === "complete" ? "complete" : "acceptTask")}

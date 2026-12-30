@@ -926,6 +926,60 @@ try {
     tasks.push(node);
     return node;
   };
+  // Planning is outside the execution ledger. Enter Goal only after approval.
+  const modeTask = addNode("mode-test", null, "导出回归测试", { current: undefined });
+  let planText = "";
+  await page.route("**/api/v1/tasks/mode-test/plans", route => {
+    const request = route.request().postDataJSON();
+    assert.equal(request.version, modeTask.version);
+    planText = request.markdown;
+    modeTask.plan = { revision: 1, status: "draft", harness_id: request.harness_id };
+    modeTask.version++;
+    return route.fulfill({ json: modeTask });
+  });
+  await page.route("**/api/v1/tasks/mode-test/plans/1", route =>
+    route.fulfill({ json: { markdown: planText, instruction: "", materials: "" } }));
+  await page.route("**/api/v1/tasks/mode-test/plans/1/decide", route => {
+    const input = route.request().postDataJSON();
+    assert.equal(input.version, modeTask.version);
+    assert.equal(input.action, "execute");
+    assert.equal(input.execution_policy.mode, "goal");
+    assert.equal(input.execution_policy.done_when, "导出测试均通过");
+    modeTask.version++;
+    modeTask.plan.status = "approved";
+    modeTask.current = { id: "planned", attempt: 1, status: "driving", created_at: now,
+      execution_policy: input.execution_policy, harness_id: modeTask.plan.harness_id,
+      goal: { phase: "paused", reason: "user", extra_turns: 0, generation: "token", checks: [] } };
+    return route.fulfill({ json: modeTask });
+  });
+  await page.route("**/api/v1/tasks/mode-test/runs/planned/control", route => {
+    const input = route.request().postDataJSON();
+    assert.equal(input.generation, "token");
+    assert.equal(input.action, "resume");
+    modeTask.current.goal.phase = "checking";
+    return route.fulfill({ json: modeTask });
+  });
+  await button(center, "刷新").click();
+  await search.fill(modeTask.title);
+  await button(list, "派发「" + modeTask.title + "」").click();
+  await dialog.getByTestId("mode-plan").click();
+  await dialog.locator('[type="submit"]').click();
+  await button(dialog, "手工编辑").click();
+  await dialog.locator("textarea").first().fill("## 验证方案\n\n1. 复现问题\n2. 修复换行处理\n3. 核对列顺序");
+  await button(dialog, "保存为新版本").click();
+  await dialog.getByRole("heading", {name: "验证方案"}).waitFor();
+  assert.equal(modeTask.current, undefined);
+  await screenshot("task-plan-zh");
+  await dialog.getByTestId("mode-goal").click();
+  await dialog.locator("[name=done_when]").fill("导出测试均通过");
+  await button(dialog, "批准并按目标推进").click();
+  await dialog.waitFor({ state: "hidden" });
+  await button(list, "执行模式与方案 · " + modeTask.title).click();
+  await button(dialog, "恢复推进").click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(modeTask.current.goal.phase, "checking");
+  tasks.splice(tasks.indexOf(modeTask), 1);
+  await search.fill("");
   const bundle = addNode("bundle", plan.id, "P1 模型接口与验证");
   const part = addNode("part", bundle.id, "整理模型输入与接口");
   const check = addNode("check", part.id, "运行最小验证样例", { depends_on: [part.id] });
@@ -962,6 +1016,20 @@ try {
   assert.equal(await target("reserved").count(), 0);
   await scope.selectOption("task");
   assert.equal(await dialog.locator(".dispatch-row").count(), 1);
+  await dialog.getByTestId("mode-goal").click();
+  assert.equal(await dialog.locator("[name=max_turns]").inputValue(), "5");
+  await dialog.locator("[name=done_when]").fill("全部 12 个用例通过，列顺序保持不变，并提供测试报告。");
+  assert.equal(await button(dialog, "启动目标推进").isEnabled(), true);
+  await screenshot("dispatch-goal-zh");
+  await dialog.getByTestId("mode-plan").click();
+  await dialog.locator('[type="submit"]').click();
+  await button(dialog, "手工编辑").click();
+  await dialog.locator("textarea").first().fill("## 修复方案");
+  assert.equal(await button(dialog, "保存为新版本").isEnabled(), true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(dispatches.length, 0);
+  await launch.click();
   await scope.selectOption("subtree");
   await pick(target("part"), "second");
   const defaults = dialog.locator('[name="default_harness_id"]');
@@ -1347,7 +1415,7 @@ try {
   await dialog.getByText(previousHint, { exact: true }).waitFor();
   assert.equal(await dialog.locator("[name=mode]").inputValue(), "ready");
   assert.ok(await dialog.locator('[name=mode] option[value=now]').isDisabled());
-  await dialog.locator("[name=mode]").selectOption("plan");
+  await dialog.locator("[name=mode]").selectOption("create_only");
   if (process.env.TASK_ORDER_FORM) await dialog.screenshot({ path: process.env.TASK_ORDER_FORM });
   await submit();
   const release = tasks.at(-1);

@@ -14,7 +14,7 @@ export const fields = ["completed", "pending", "decisions", "verification", "art
 export type Checkpoint = Record<typeof fields[number], string[]>;
 export type TaskTurn = {
   turn_id: string;
-  origin?: "dispatch" | "chat" | "revision" | "recovery" | "imported";
+  origin?: "dispatch" | "goal_auto" | "chat" | "revision" | "recovery" | "imported";
   prompt_preview: string;
   model: string | null;
   started_at: number;
@@ -32,7 +32,41 @@ export type TaskTurnDetail = {
   task_context: Run["task_context"];
   result: Run["result"];
 };
+export type ExecutionPolicy = {
+  mode: "direct" | "goal";
+  task_version?: number;
+  plan_revision?: number;
+  objective: string;
+  done_when: string;
+  required_paths: string[];
+  limits: { max_turns: number; window_minutes: number; max_stalled_turns: number };
+};
+export type PlanSummary = {
+  revision: number;
+  status: "generating" | "draft" | "approved" | "discarded" | "failed";
+  session_id?: string | null;
+  harness_id: string;
+  error?: string | null;
+};
+export type GoalCheck = {
+  turn_id: string;
+  at: number;
+  verdict: "met" | "continue" | "blocked" | "needs_input";
+  reason: string;
+  unmet: string[];
+  next_step: string;
+  evidence: string;
+};
 export type Run = {
+  execution_policy?: ExecutionPolicy;
+  goal?: {
+    phase: "running" | "checking" | "continue_pending" | "waiting_user" | "paused" | "stopped";
+    generation: string;
+    extra_turns: number;
+    deadline: number;
+    reason?: string | null;
+    checks: GoalCheck[];
+  };
   turns?: TaskTurn[];
   candidate_turn_id?: string;
   id: string;
@@ -61,6 +95,7 @@ export type Run = {
   review: { source_turn_ids?: string[]; through_turn_id?: string; decision: string; reviewer: string; at: number; note: string; evidence: string | null; evidence_sha256: string | null } | null;
 };
 export type Task = {
+  plan?: PlanSummary;
   id: string;
   version: number;
   updated_at: number;
@@ -83,14 +118,14 @@ export type Task = {
   current?: Run;
   history: Run[];
   discussions?: TaskDiscussion[];
-  attention?: "permission" | "question" | "review" | "changes_requested" | "failure" | "missed_schedule" | "reconciliation";
+  attention?: "plan" | "goal" | "permission" | "question" | "review" | "changes_requested" | "failure" | "missed_schedule" | "reconciliation";
 };
 export type Data = {
   tasks: Task[];
   workspaces: AcpWorkspace[];
   harnesses: HarnessConfig[];
 };
-export type TaskCommand = "archive" | "restore" | "newTask" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
+export type TaskCommand = "executionModes" | "archive" | "restore" | "newTask" | "edit" | "move" | "start" | "pause" | "resume" | "complete" | "cancel"
   | "deleteTask" | "cancelRun" | "retry" | "confirm" | "reconcile" | "audit" | "checkpoint" | "continue";
 export type Action =
   | { kind: "newTask" }
@@ -104,16 +139,21 @@ export const harnessName = (data: Data, id: string) => data.harnesses.find(h => 
 export const workspaceName = (data: Data, task: Task) => data.workspaces.find(w => w.id === task.input.workspace_id)?.name ?? task.input.workspace_id;
 export type Write = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
-export const unresolved = (task: Task) => ["preparing", "dispatching", "running", "unknown"].includes(task.current?.status ?? "");
+export const unresolved = (task: Task) => ["preparing", "dispatching", "running", "driving", "unknown"].includes(task.current?.status ?? "");
 export const openTask = (task: Task) => !task.paused && !["done", "cancelled"].includes(task.status);
 export function pendingSession(task: Task) {
   return (task.attention === "permission" || task.attention === "question") ? task.current?.binding?.session_id : undefined;
 }
 
+export const pendingPlan = (task: Task) => !!task.plan && ["generating", "draft", "failed"].includes(task.plan.status);
+export const activeGoal = (task: Task) => !!task.current?.goal && task.current.goal.phase !== "stopped"
+  && ["running", "dispatching", "driving"].includes(task.current.status);
 export function taskStatus(task: Task) {
   if (task.attention === "permission" || task.attention === "question" || task.attention === "changes_requested") return task.attention;
   if (task.attention === "failure") return task.current?.status ?? "failed";
   if (task.paused) return "paused";
+  if (pendingPlan(task)) return "plan_" + task.plan!.status;
+  if (task.current?.status === "driving") return "goal_" + task.current.goal?.phase;
   const status = task.current?.status;
   if (task.order_blocked_by && !status && task.status === "blocked") return "waiting_order";
   return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
@@ -248,9 +288,11 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const deleteBlock = tree.referenced(task) ? "deleteReferenced" : busy ? "deleteRunning" : tree.archivedChild(task) ? "deleteArchived" : undefined;
   const primary: TaskCommand[] = [];
   const more: TaskCommand[] = [];
-  const canFinish = active && resolved && tree.ready(task) && (!run || run.review?.decision === "accept");
+  const canFinish = active && !pendingPlan(task) && resolved && tree.ready(task) && (!run || run.review?.decision === "accept");
   if (canFinish && task.status === "in_review") primary.push("complete");
-  if (tree.planned(task)) primary.push("start");
+  if (pendingPlan(task) || activeGoal(task)) primary.push("executionModes");
+  else if (task.plan || run?.goal) more.push("executionModes");
+  if (tree.planned(task) && !pendingPlan(task)) primary.push("start");
   if (run?.status === "succeeded" && !run.review) primary.push("audit");
   if (run?.status === "needs_confirmation" && active && tree.ready(task)) primary.push("confirm");
   if (run?.status === "unknown") primary.push("reconcile");
@@ -267,7 +309,7 @@ export function taskControls(task: Task, tree: TaskIndex) {
     more.push(task.paused ? "resume" : "pause");
     if (!run && resolved) more.push("cancel");
   }
-  if (run && ["awaiting_claim", "scheduled", "queued", "needs_confirmation", "preparing", "running", "dispatching"].includes(run.status)) primary.push("cancelRun");
+  if (run && ["awaiting_claim", "scheduled", "queued", "needs_confirmation", "preparing", "running", "dispatching", "driving"].includes(run.status)) primary.push("cancelRun");
   more.push("archive", "deleteTask");
   const disabled = (kind: TaskCommand) => kind === "archive" ? tree.archiveLocked(task)
     : kind === "deleteTask" ? !!deleteBlock : kind === "cancelRun" && !!run?.cancel_requested_at;
