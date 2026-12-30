@@ -40,7 +40,8 @@ pub(crate) struct ReviewInput {
     #[schema(ignore)]
     pub(super) reviewer: String,
     pub(super) decision: Decision,
-    note: String,
+    /// Optional for both approval and return.
+    note: Option<String>,
     pub(super) evidence: Option<String>,
 }
 
@@ -252,8 +253,8 @@ impl Task {
                 "only an unreviewed successful run can be reviewed",
             ));
         }
-        if input.reviewer.trim().is_empty() || input.note.trim().is_empty() {
-            return Err(Error::Invalid("reviewer and review note are required"));
+        if input.reviewer.trim().is_empty() {
+            return Err(Error::Invalid("reviewer is required"));
         }
         let mut evidence = input.evidence;
         let mut evidence_sha256 = None;
@@ -276,7 +277,10 @@ impl Task {
             at: now(),
             reviewer: input.reviewer,
             decision: input.decision,
-            note: input.note,
+            note: input
+                .note
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_default(),
             evidence,
             evidence_sha256,
         });

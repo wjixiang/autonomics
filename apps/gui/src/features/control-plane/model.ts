@@ -14,7 +14,7 @@ export const fields = ["completed", "pending", "decisions", "verification", "art
 export type Checkpoint = Record<typeof fields[number], string[]>;
 export type TaskTurn = {
   turn_id: string;
-  origin?: "dispatch" | "chat" | "revision";
+  origin?: "dispatch" | "chat" | "revision" | "recovery" | "imported";
   prompt_preview: string;
   model: string | null;
   started_at: number;
@@ -116,7 +116,6 @@ export function taskStatus(task: Task) {
   if (task.paused) return "paused";
   const status = task.current?.status;
   if (task.order_blocked_by && !status && task.status === "blocked") return "waiting_order";
-  if (task.status === "in_review" && status === "succeeded" && !task.current?.review) return "review";
   return status && ["scheduled", "queued", "awaiting_claim", "needs_confirmation", "running", "unknown", "failed"].includes(status)
     ? status : task.status;
 }
@@ -278,7 +277,10 @@ export function taskControls(task: Task, tree: TaskIndex) {
   if (task.archived_by) {
     const canRestore = task.archived_by === task.id && !parent;
     return { primary: canRestore ? ["restore" as const] : [], more: [] as TaskCommand[],
-      disabled, label, canContinue: false, deleteBlock: undefined, active, expandable };
+      disabled, label, canContinue: false, deleteBlock: undefined, active, expandable, acceptance: undefined };
   }
-  return { primary, more, disabled, label, canContinue, deleteBlock, active, expandable };
+  const acceptance = taskStatus(task) === "in_review"
+    ? primary.find(kind => kind === "audit" || kind === "complete")
+    : undefined;
+  return { primary, more, disabled, label, canContinue, deleteBlock, active, expandable, acceptance };
 }

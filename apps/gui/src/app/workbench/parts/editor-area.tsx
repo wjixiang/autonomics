@@ -210,7 +210,7 @@ function LayoutNode({ node, path, registry }: { node: EditorLayout; path: string
     if (typeof ratio === "number" && Math.abs(ratio - node.ratio) > 0.1) setEditorLayoutRatio(path, ratio);
   }} className="min-h-0 min-w-0 flex-1">
     <ResizablePanel id={first} minSize="15%" className="flex min-h-0 min-w-0"><LayoutNode node={node.first} path={`${path}0`} registry={registry} /></ResizablePanel>
-    <ResizableHandle aria-label={node.axis === "horizontal" ? i18n.t("workbench:editorArea.resizeSplitWidth") : i18n.t("workbench:editorArea.resizeSplitHeight")} className={node.axis === "vertical" ? "h-px w-full after:-inset-x-2 after:-top-1 after:h-2.5 after:w-auto" : undefined} />
+    <ResizableHandle aria-label={node.axis === "horizontal" ? i18n.t("workbench:editorArea.resizeSplitWidth") : i18n.t("workbench:editorArea.resizeSplitHeight")} />
     <ResizablePanel id={second} minSize="15%" className="flex min-h-0 min-w-0"><LayoutNode node={node.second} path={`${path}1`} registry={registry} /></ResizablePanel>
   </ResizablePanelGroup>;
 }

@@ -7,7 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps } from "@/features/acp";
-import { DecisionHistory, Status, TaskActions, TaskConstraints, TaskOrder, TaskOverview } from "./details";
+import { DecisionHistory, Status, TaskAcceptanceProvider, TaskActions, TaskConstraints, TaskOrder, TaskOverview, TaskStatusControl } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow, type RunPart } from "./explorer-rows";
 import { DiscussionBody, ReviseButton, TurnBody, turnLabel } from "./task-turn";
 import { RunActivity, RunPartBody, RunSessionButton } from "./run-record";
@@ -106,7 +106,7 @@ function Entry({ row, expanded, data }: { row: ExplorerRow; expanded: boolean; d
       </span>}
     </span>
     <span className="explorer-status">
-      {isTask && <Status value={taskStatus(task)} />}
+      {isTask && <TaskStatusControl task={task} />}
       {kind === "runs" && !expanded && task.current && <Status value={task.current.status} />}
     </span>
     <span className="explorer-date">
@@ -245,6 +245,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
     else setOpened(openKey === row.key ? null : row.key);
   }
   function keyDown(event: KeyboardEvent, index: number) {
+    if (event.target !== event.currentTarget) return;
     const { row, folder, expanded } = visible[index];
     const session = row.kind === "task" && pendingSession(row.task);
     let next = index;
@@ -258,8 +259,9 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
           openAcpSessionTab(session);
           break;
         }
-        if (row.kind !== "task" || !folder) return;
-        setFolder(row, !expanded);
+        if (row.kind !== "task") return;
+        if (folder) setFolder(row, !expanded);
+        else activate(index);
         break;
       case "ArrowDown": next++; break;
       case "ArrowUp": next--; break;
@@ -282,11 +284,11 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
     event.preventDefault();
     if (next !== index && visible[next]) {
       select(visible[next].row);
-      list.current?.querySelectorAll<HTMLButtonElement>(".explorer-node")[next]?.focus();
+      list.current?.querySelectorAll<HTMLElement>(".explorer-node")[next]?.focus();
     }
   }
 
-  return <article className="task-explorer">
+  return <TaskAcceptanceProvider tree={tree}><article className="task-explorer">
     <div className="work-tools">
       <div className="work-search">
         <Search size={14} />
@@ -318,6 +320,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
         const chosen = row === current.row;
         const shown = folder ? expanded : openKey === key;
         const isTask = kind === "task";
+        const TreeItem = isTask ? "div" : "button";
         // Keep the live action on just the deepest visible row of this run.
         const showActivity = task.current && liveRun(task.current) && (kind === "attempt"
           ? row.run === task.current : (isTask || kind === "runs") && !expanded);
@@ -329,7 +332,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
           {isTask && folder ? <button className="explorer-caret" tabIndex={-1} aria-label={t("toggleChildren", { title: task.title })} aria-expanded={expanded}
             onClick={() => { select(row); setFolder(row, !expanded); }}><ChevronRight size={15} /></button>
             : isTask && <span className="explorer-caret" />}
-          <button className="explorer-node" role="treeitem" tabIndex={chosen ? 0 : -1} aria-level={depth + 1}
+          <TreeItem className="explorer-node" role="treeitem" tabIndex={chosen ? 0 : -1} aria-level={depth + 1}
             aria-selected={chosen} aria-expanded={folder || !isTask ? shown : undefined}
             title={row.name}
             {...(controls && dragSource(task, controls.more.includes("move")))}
@@ -341,7 +344,7 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
             {!isTask && <span className="explorer-caret" aria-hidden="true"><ChevronRight size={14} /></span>}
             <Entry row={row} expanded={shown} data={data} />
             {showActivity && task.current && <RunActivity task={task} run={task.current} />}
-          </button>
+          </TreeItem>
           {(kind === "attempt" || kind === "turn" || kind === "discussion") && <RunSessionButton run={row.run}
             turnId={kind === "turn" ? row.turn.turn_id : kind === "discussion" ? row.discussion.turn_id : undefined} compact />}
           {controls && controls.primary.includes("restore") && <button className="explorer-add" title={t("restore")} aria-label={t("restore")}
@@ -382,5 +385,5 @@ export function TaskExplorer({ projectId, tree, data, reveal, open, navigate }: 
       })}
       {root}
     </div>
-  </article>;
+  </article></TaskAcceptanceProvider>;
 }

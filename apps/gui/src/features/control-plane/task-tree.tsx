@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEven
 import { useTranslation } from "react-i18next";
 import {
   type LucideIcon, Archive, ArchiveRestore, Ban, Check, ChevronRight, CircleCheck, ClipboardCheck, ClipboardList, CornerDownRight,
-  ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, SquareTerminal, Trash2,
+  ListTree, Move, Pause, Pencil, Play, Plus, RotateCcw, Save, SearchCheck, Square, Trash2,
 } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps, useAcpSelector } from "@/features/acp";
-import { Status, TaskOrder } from "./details";
+import { Status, TaskAcceptanceProvider, TaskOrder, TaskStatusControl } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow } from "./explorer-rows";
 import { RunActivity, RunSessionButton } from "./run-record";
 import { taskControls, pendingSession, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
@@ -193,7 +193,7 @@ export function useTaskDashboard(projectId: string, tree: TaskIndex) {
   useEffect(() => {
     if (filter && !active) setFilter(undefined);
   }, [active, filter]);
-  const priority = ["permission", "question", "running", "review", "in_review", "failed", "blocked", "waiting_order", "queued", "in_progress", "todo"];
+  const priority = ["permission", "question", "running", "in_review", "failed", "blocked", "waiting_order", "queued", "in_progress", "todo"];
   const summaries = [...new Set([...priority, ...counts.keys()])].filter(s => s !== "done" && counts.has(s)).slice(0, 2);
   if (active && active !== "done" && !summaries.includes(active)) summaries[1] = active;
   summaries.push("done");
@@ -241,15 +241,20 @@ function Progress({ progress, label }: { progress: Task["progress"]; label: stri
 
 function Attempt({ row }: { row: Extract<ExplorerRow, { kind: "attempt" }> }) {
   const { t } = useTranslation("work");
+  const { task, run } = row;
+  const sessionId = run.binding?.session_id ?? run.claimed_session_id;
+  const title = useAcpSelector(s => s.sessions.find(session =>
+    session.id === sessionId && session.workspace_id === task.input.workspace_id)?.title?.trim());
   const harnesses = useAcpSelector(s => s.harnesses);
-  const id = row.run.harness_id || row.task.input.harness_id;
+  const id = run.harness_id || task.input.harness_id;
   const name = harnesses.find(h => h.id === id)?.name ?? id;
   const icon = resolveHarnessIconProps({ harness_id: id, harness_name: name }, harnesses);
   return <>
     <AcpAgentIcon {...icon} variant="inline" size={13} />
-    <span className="truncate" title={[name, row.run.model].filter(Boolean).join(" · ")}>{row.name}</span>
-    {!!row.run.turns?.length && <small>{t("turnCount", { count: row.run.turns.length })}</small>}
-    <Status value={row.run.status} />
+    <span className="truncate" title={[title, row.name, name, run.model].filter(Boolean).join(" · ")}>{title || row.name}</span>
+    {title && task.history.length > 0 && <small title={row.name}>#{run.attempt}</small>}
+    {!!run.turns?.length && <small>{t("turnCount", { count: run.turns.length })}</small>}
+    <Status value={run.status} dotOnly />
   </>;
 }
 
@@ -257,10 +262,9 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
   const { t } = useTranslation("work");
   const { task, kind, progress } = row;
   if (kind === "attempt") return <Attempt row={row} />;
-  if (kind === "runs") return <><SquareTerminal size={14} /><span>{row.name}</span><small>{row.count}</small></>;
   const Icon = task.status === "done" ? ClipboardCheck : ClipboardList;
-  const status = taskStatus(task);
   const showMetrics = !!progress?.total || !!pendingSession(task);
+  const marker = <TaskStatusControl task={task} dotOnly={!showMetrics} />;
   return <>
     <span className="task-node-heading">
       <Icon className="task-clipboard" size={14} data-done={task.status === "done"} />
@@ -268,10 +272,10 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
       <span className="task-node-title">{task.title}</span>
       <TaskOrder task={task} blocker={row.orderBlocker} compact />
       {!!row.pendingChildren && <span className="task-attention" title={t("pendingChildren", { n: row.pendingChildren })}>{row.pendingChildren}</span>}
-      {!showMetrics && <Status value={status} />}
+      {!showMetrics && marker}
     </span>
     {showMetrics && <span className="task-node-metrics">
-      <Status value={status} />
+      {marker}
       {!!progress?.total && <Progress progress={progress} label={t("children")} />}
     </span>}
     {task.current && liveRun(task.current) && <RunActivity task={task} run={task.current} />}
@@ -292,14 +296,15 @@ export function TaskTree({ dashboard, tree, show }: Props) {
     if (parent) dashboard.expand(parent.id, true);
   });
 
-  function keyDown(event: KeyboardEvent, index: number) {
+  function keyDown(event: KeyboardEvent<HTMLDivElement>, index: number) {
+    if (event.target !== event.currentTarget) return;
     const { row, folder, expanded } = items[index];
     const session = row.kind === "task" && pendingSession(row.task);
     let next = index;
     switch (event.key) {
-      case "Enter":
-        if (!session) return;
-        openAcpSessionTab(session);
+      case "Enter": case " ":
+        if (event.key === "Enter" && session) openAcpSessionTab(session);
+        else event.currentTarget.click();
         break;
       case "ArrowDown": next++; break;
       case "ArrowUp": next--; break;
@@ -316,10 +321,10 @@ export function TaskTree({ dashboard, tree, show }: Props) {
       default: return;
     }
     event.preventDefault();
-    if (next !== index && items[next]) list.current?.querySelectorAll<HTMLButtonElement>(".task-node")[next]?.focus();
+    if (next !== index && items[next]) list.current?.querySelectorAll<HTMLElement>(".task-node")[next]?.focus();
   }
 
-  return <div className="task-dashboard">
+  return <TaskAcceptanceProvider tree={tree}><div className="task-dashboard">
     {tree.byId.size > 1 && <div className="task-totals" role="group" aria-label={t("filter")}>
       {summaries.map(status => <button key={status} aria-pressed={status === active} disabled={!counts.has(status)}
         title={t("status." + status)} onClick={() => select(status)}>
@@ -341,22 +346,20 @@ export function TaskTree({ dashboard, tree, show }: Props) {
           style: { "--depth": depth } as CSSProperties,
         };
         const content = <>
-          {folder && isTask ? <button className="task-tree-toggle" tabIndex={-1}
+          {folder ? <button className="task-tree-toggle" tabIndex={-1}
             aria-label={t("toggleBranch", { title: task.title })} aria-expanded={expanded} onClick={toggle}>
             <ChevronRight size={13} />
-          </button> : !folder && <span className="task-tree-spacer" />}
-          <button className="task-node" role="treeitem" title={title} aria-level={depth + 1}
+          </button> : <span className="task-tree-spacer" />}
+          <div className="task-node" role="treeitem" title={title} aria-level={depth + 1}
             aria-expanded={folder ? expanded : undefined} tabIndex={tabStop === key ? 0 : -1}
             onFocus={() => setFocus(key)} onKeyDown={event => keyDown(event, index)}
             {...(controls && dragSource(task, controls.more.includes("move")))}
             onClick={event => {
               if (session && (event.target as Element).closest(".work-status")) openAcpSessionTab(session);
-              else if (!isTask && folder) toggle();
               else onOpen();
             }}>
-            {!isTask && folder && <ChevronRight className="task-tree-caret" size={13} />}
             <SidebarEntry row={row} />
-          </button>
+          </div>
           {row.kind === "attempt" && <RunSessionButton run={row.run} compact />}
           {controls && <div className="task-quick-actions">
             {controls.primary.includes("start") && <button title={t("dispatchFor", { title })} aria-label={t("dispatchFor", { title })}
@@ -372,5 +375,5 @@ export function TaskTree({ dashboard, tree, show }: Props) {
       })}
       {root}
     </div>
-  </div>;
+  </div></TaskAcceptanceProvider>;
 }

@@ -256,7 +256,9 @@ struct ActiveTurn {
     wiki_recommendations: crate::wiki_recommendations::Recommendations,
 }
 
-fn native_invocation(text: &str) -> bool {
+/// Native commands and skill invocations are excluded from task turns,
+/// both at submission and when attaching a previously untracked reply.
+pub fn native_invocation(text: &str) -> bool {
     command_only_prompt(text).is_some()
         || text
             .split_whitespace()
@@ -273,6 +275,7 @@ fn same_target(expected: &crate::SessionWorkContext, actual: &crate::SessionWork
 
 struct QueuedTurn {
     work: Option<crate::SessionWorkContext>,
+    skip_task: bool,
     require_tracking: bool,
     task_intent: Option<crate::TaskPromptIntent>,
     turn_id: String,
@@ -306,6 +309,9 @@ impl QueuedTurn {
         });
         if !self.file_mentions.is_empty() {
             payload["file_mentions"] = json!(self.file_mentions);
+        }
+        if self.skip_task {
+            payload["skip_task"] = json!(true);
         }
         payload
     }
@@ -3959,6 +3965,7 @@ impl AcpManager {
         }
         let entry = QueuedTurn {
             work,
+            skip_task,
             require_tracking: task_target.is_some(),
             task_intent,
             turn_id: turn_id.clone(),

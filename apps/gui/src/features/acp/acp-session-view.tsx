@@ -1,19 +1,21 @@
 import { activeProjectId } from "@/app/workbench/workbench-store";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, LoaderCircle, MessageCircleQuestion, ShieldAlert, Sparkles } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeftRight, ExternalLink, File, FolderOpen, GitFork, LoaderCircle, MessageCircleQuestion, ShieldAlert, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
+import { TaskAcceptanceDialog, type TaskAcceptance } from "@/features/control-plane";
 import {
   combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
 } from "@/features/context";
 import type { ChatItem, PromptFileMention, QueuedMessage } from "@/types";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { Spinner } from "@/components/ui/spinner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { useSessionWork } from "./session-work";
 import { useTaskTurnLinks } from "./task-turn-links";
@@ -261,9 +263,13 @@ export function AcpSessionBody({
   const work = useSessionWork(detail, false, !!detail.work_context);
   const scope = detail.id + "/" + detail.work_context?.task_id + "/" + detail.work_context?.run_id;
   const [choice, setChoice] = useState<{ scope: string; mode: "skip" | "revise" }>();
+  const [accepting, setAccepting] = useState<TaskAcceptance>();
   const mode = choice?.scope === scope ? choice.mode : undefined;
   const revisionFocus = useAcpSelector(s => s.revisionFocus?.sessionId === detail.id ? s.revisionFocus : undefined);
-  useEffect(() => setChoice(undefined), [scope]);
+  useEffect(() => {
+    setChoice(undefined);
+    setAccepting(undefined);
+  }, [scope]);
   useEffect(() => {
     if (!showComposer || !revisionFocus || !work?.snapshot) return;
     consumeRevisionFocus(revisionFocus);
@@ -323,7 +329,10 @@ export function AcpSessionBody({
   const [sideQuestion, setSideQuestion] = useState<{
     sessionId: string;
     question: string;
-    result?: { answer: string } | { error: string };
+    closing?: boolean;
+    answer: string;
+    streaming: boolean;
+    error?: string;
   }>();
   const sideRequest = useRef<AbortController | null>(null);
   useEffect(() => () => sideRequest.current?.abort(), [detail.id]);
@@ -337,13 +346,19 @@ export function AcpSessionBody({
     const request = new AbortController();
     sideRequest.current = request;
     const pending = { sessionId: detail.id, question };
-    setSideQuestion(pending);
+    let answer = "";
+    setSideQuestion({ ...pending, answer, streaming: true });
     try {
-      const result = await askAcpSideQuestion(detail.id, question, request.signal);
-      if (!request.signal.aborted) setSideQuestion({ ...pending, result });
+      for await (const delta of askAcpSideQuestion(detail.id, question, request.signal)) {
+        if (request.signal.aborted) return;
+        answer += delta;
+        setSideQuestion({ ...pending, answer, streaming: true });
+      }
+      if (!request.signal.aborted) setSideQuestion({ ...pending, answer, streaming: false });
     } catch (cause) {
       if (!request.signal.aborted) {
-        setSideQuestion({ ...pending, result: { error: cause instanceof Error ? cause.message : String(cause) } });
+        const error = cause instanceof Error ? cause.message : String(cause);
+        setSideQuestion({ ...pending, answer, streaming: false, error });
       }
     } finally {
       if (sideRequest.current === request) sideRequest.current = null;
@@ -460,8 +475,6 @@ export function AcpSessionBody({
       }),
     [detail.events, detail.forked_from, detail.last_error, detail.status, localErrors, harnesses, streamTurnId],
   );
-
-  const renderFooter = useTaskTurnLinks(detail.id, work?.snapshot, historyTranscript.messages);
 
   // Map harness-reported commands & disk-scanned skills plus session lifecycle
   // commands into the composer's Orca-style slash command catalog.
@@ -872,7 +885,16 @@ export function AcpSessionBody({
   );
   const [bindingSession, setBindingSession] = useState<string>();
   const binding = bindingSession === detail.id;
-  const taskControl = <ComposerTask key={detail.id} detail={detail} busy={!!rewindDisabledReason || archiving}
+  const taskBusy = !!rewindDisabledReason || archiving;
+  const acceptance = useMemo(() => {
+    const kind = work?.acceptance;
+    const task = work?.bound;
+    if (!showComposer || taskBusy || binding || !kind || !task) return;
+    return { kind, runId: task.current?.id, open: (turnId?: string) => setAccepting({ kind, task, turnId }) };
+  }, [showComposer, taskBusy, binding, work?.acceptance, work?.bound]);
+  const renderFooter = useTaskTurnLinks(detail.id, work?.snapshot, historyTranscript.messages,
+    acceptance?.kind === "audit" ? acceptance : undefined);
+  const taskControl = <ComposerTask key={detail.id} detail={detail} busy={taskBusy} onAccept={acceptance?.open}
     mode={mode} onMode={next => setChoice(next && { scope, mode: next })}
     saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (
@@ -1017,6 +1039,9 @@ export function AcpSessionBody({
       data-acp-session={detail.id}
       data-context-drop={basket?.scope ?? undefined}
     >
+      {accepting && <TaskAcceptanceDialog action={accepting} sourceEditorId={sourceEditorId}
+        invalidated={acceptance?.kind !== accepting.kind || acceptance.runId !== accepting.task.current?.id}
+        dismiss={() => setAccepting(undefined)} />}
       <div data-session-header={sourceEditorId && !detail.handoff?.context_pending ? "standalone" : undefined} className="tab-header flex items-center gap-1.5 md:gap-2 overflow-hidden border-b px-2 md:px-1.5 text-xs text-muted-foreground">
         <AgentStatusIcon status={status} />
         {detail.forked_from && (
@@ -1172,24 +1197,51 @@ export function AcpSessionBody({
             {composer}
           </>
         ))}
-      <Dialog open={sideQuestion?.sessionId === detail.id} onOpenChange={(open) => {
-        if (!open) {
-          sideRequest.current?.abort();
-          setSideQuestion(undefined);
-        }
-      }}>
-        <DialogContent className="sm:max-w-xl">
-          <DialogTitle>/btw</DialogTitle>
-          <p className="whitespace-pre-wrap break-words font-medium">{sideQuestion?.question}</p>
-          {!sideQuestion?.result ? (
-            <p role="status" className="text-muted-foreground">{t("session.btwWaiting")}</p>
-          ) : "error" in sideQuestion.result ? (
-            <p role="alert" className="break-words text-destructive">{sideQuestion.result.error}</p>
-          ) : (
-            <AssistantMarkdown text={sideQuestion.result.answer} streaming={false} />
+      <Drawer
+        showSwipeHandle
+        open={sideQuestion?.sessionId === detail.id && !sideQuestion.closing}
+        onOpenChange={(open) => {
+          if (!open) {
+            sideRequest.current?.abort();
+            setSideQuestion((current) => current && { ...current, closing: true });
+          }
+        }}
+        onOpenChangeComplete={(open) => {
+          if (!open) setSideQuestion((current) => current?.closing ? undefined : current);
+        }}
+      >
+        <DrawerContent className="h-auto max-h-[80dvh]">
+          <DrawerHeader className="mx-auto w-full max-w-3xl flex-row items-center justify-between py-2">
+            <DrawerTitle>/btw</DrawerTitle>
+            <DrawerClose render={<Button variant="ghost" size="icon-sm" />} aria-label={t("session.btwClose")}>
+              <X />
+            </DrawerClose>
+          </DrawerHeader>
+          {sideQuestion && (
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 overflow-auto overscroll-contain px-4 pb-6 wrap-anywhere">
+              <DrawerDescription className="whitespace-pre-wrap">{sideQuestion.question}</DrawerDescription>
+              {sideQuestion.answer && (
+                <AssistantMarkdown text={sideQuestion.answer} streaming={sideQuestion.streaming} />
+              )}
+              {sideQuestion.streaming && !sideQuestion.answer && (
+                <p role="status" className="flex items-center gap-2 text-muted-foreground">
+                  <Spinner aria-hidden="true" />
+                  {t("session.btwWaiting")}
+                </p>
+              )}
+              {sideQuestion.error !== undefined && (
+                <>
+                  <p role="alert" className="text-destructive">{sideQuestion.error}</p>
+                  <Button variant="outline" size="sm" className="self-start" onClick={() => askSideQuestion(sideQuestion.question)}>
+                    {t("session.btwRetry")}
+                  </Button>
+                </>
+
+              )}
+            </div>
           )}
-        </DialogContent>
-      </Dialog>
+        </DrawerContent>
+      </Drawer>
       <AcpRewindDialog
         sessionId={detail.id}
         target={rewindTarget}

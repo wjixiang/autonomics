@@ -1,6 +1,6 @@
 //! The daemon owns the state directory exclusively. Serialize read/modify/write
-//! on one connection and commit a task, its attempts and workspace claim in
-//! one SQL statement. No database lock is held across calls to ACP.
+//! on one connection and commit a task, its attempts and schedule together.
+//! No database lock is held across calls to ACP.
 use super::projects::ProjectCatalog;
 use super::*;
 use turso::Connection;
@@ -100,7 +100,7 @@ impl Store {
         for &key in &subtree {
             let node = tree.get(key)?;
             node.require_unarchived()?;
-            if node.current.status.occupies_workspace() {
+            if node.current.status.is_unresolved() {
                 return Err(Error::Conflict("subtree has an unresolved run"));
             }
             if key != id && tasks.remove(&key) != Some(node.version) {
@@ -185,29 +185,12 @@ impl ControlPlane {
 }
 
 pub(super) async fn save(conn: &Connection, task: &Task) -> Result<()> {
-    let claim = task
-        .current
-        .status
-        .occupies_workspace()
-        .then_some(task.input.workspace_id.as_str());
-    if let Some(workspace) = claim {
-        let mut rows = conn
-            .query(
-                "SELECT id FROM tasks WHERE claim = ? AND id <> ?",
-                (workspace, task.id.to_string()),
-            )
-            .await?;
-        if rows.next().await?.is_some() {
-            return Err(Error::Conflict("workspace has an unresolved run"));
-        }
-    }
     conn.execute(
-        "INSERT INTO tasks(id, claim, snapshot, updated_at, due_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET claim=excluded.claim, due_at=excluded.due_at,
+        "INSERT INTO tasks(id, snapshot, updated_at, due_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET due_at=excluded.due_at,
             snapshot=excluded.snapshot, updated_at=excluded.updated_at",
         (
             task.id.to_string(),
-            claim,
             serde_json::to_string(task)?,
             task.updated_at,
             match task.current.status {
@@ -303,9 +286,13 @@ impl Store {
             (),
         )
         .await?;
-        conn.execute("CREATE TABLE IF NOT EXISTS tasks (
-            id TEXT PRIMARY KEY, claim TEXT UNIQUE, snapshot TEXT NOT NULL, updated_at INTEGER NOT NULL, due_at INTEGER
-        )", ()).await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, updated_at INTEGER NOT NULL, due_at INTEGER
+        )",
+            (),
+        )
+        .await?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS removed_work (
            kind TEXT NOT NULL, id TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 1,
@@ -345,7 +332,7 @@ impl Store {
             .await?
             .nodes
             .into_values()
-            .filter(|t| !active_only || t.current.status.occupies_workspace())
+            .filter(|t| !active_only || t.current.status.is_unresolved())
             .collect();
         tasks.sort_by_key(|t| (t.sort_order, t.id));
         Ok(tasks)
@@ -516,12 +503,6 @@ impl Store {
         }
         let tree = self.tree().await?;
         let mut eligible = Vec::new();
-        let mut busy: std::collections::HashSet<_> = tree
-            .nodes
-            .values()
-            .filter(|task| task.current.status.occupies_workspace())
-            .map(|task| &task.input.workspace_id)
-            .collect();
         for task in tree.nodes.values() {
             let run = &task.current;
             let due =
@@ -540,11 +521,7 @@ impl Store {
                 t.id,
             )
         });
-        Ok(eligible
-            .into_iter()
-            .filter(|t| recovering || busy.insert(&t.input.workspace_id))
-            .map(|t| (t.id, t.current.id))
-            .collect())
+        Ok(eligible.into_iter().map(|t| (t.id, t.current.id)).collect())
     }
 
     pub(super) async fn mark_missed(&self, at: i64) -> Result<()> {
@@ -1252,13 +1229,21 @@ mod tests {
         let store = Store::open(dir.path()).await.unwrap();
         store.mark_missed(now()).await.unwrap();
         let due = store.due(now(), false).await.unwrap();
-        assert_eq!(due.len(), 1);
-        assert_eq!(due[0].0, urgent);
+        assert_eq!(
+            due.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            [urgent, early]
+        );
         assert_eq!(
             store.get(blocked).await.unwrap().current.status,
             Status::Queued
         );
-        store.change(urgent, due[0].1, Task::cancel).await.unwrap();
-        assert_eq!(store.due(now(), false).await.unwrap()[0].0, early);
+        store
+            .change(urgent, due[0].1, |task| {
+                task.current.status = Status::Preparing;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(store.due(now(), false).await.unwrap(), [due[1]]);
     }
 }

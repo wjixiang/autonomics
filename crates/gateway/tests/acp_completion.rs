@@ -105,5 +105,52 @@ async fn independent_text_turns_resolve_defaults_deny_tools_and_leave_no_history
             .all(|path| !std::path::Path::new(path).exists())
     );
     assert!(daemon.acp.list_sessions().await.unwrap().is_empty());
+    // The same isolated runner serves both JSON and streaming side questions.
+    let source = daemon
+        .acp
+        .create_session(
+            serde_json::from_value(json!({
+                "harness_id": ids[0], "cwd": log.path().parent().unwrap()
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let ask = |body| {
+        http.post(format!("{base}/acp/sessions/{}/btw", source.summary.id))
+            .bearer_auth(&daemon.token)
+            .json(&body)
+    };
+    let answer = ask(json!({"question":"first-turn"}))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(answer, json!({"answer":"Draftanswer"}));
+    let response = ask(json!({"question":"first-turn", "stream":true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let frames: Vec<serde_json::Value> = response
+        .text()
+        .await
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(|data| serde_json::from_str(data).unwrap())
+        .collect();
+    assert_eq!(
+        frames,
+        [
+            json!({"delta":"Draft"}),
+            json!({"delta":"answer"}),
+            json!({"done":true})
+        ]
+    );
     daemon.stop().await;
 }

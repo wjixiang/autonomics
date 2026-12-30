@@ -318,7 +318,7 @@ impl Request for UpdateTask {
 
 #[tool(
     name = "task_submit",
-    description = "Only on explicit user request, start a planned task in a separate session with this harness or schedule a single run at scheduled_at (UTC milliseconds). Set when_ready to queue until dependencies are complete and the workspace is free. Execution may consume credits."
+    description = "Only on explicit user request, start a planned task in a separate session with this harness or schedule a single run at scheduled_at (UTC milliseconds). Set when_ready to queue until dependencies and ordering requirements are met. Independent tasks may run concurrently in the same workspace. Execution may consume credits."
 )]
 #[serde(deny_unknown_fields)]
 struct SubmitTask {

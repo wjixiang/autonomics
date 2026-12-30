@@ -1,0 +1,63 @@
+.task-binding-row {
+  --toggle-width: 20px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-start: 2px;
+  border-radius: 6px;
+}
+.task-binding-indent {
+  flex: none;
+  align-self: stretch;
+  max-width: 22%;
+  transform: translateX(calc(var(--toggle-width) / 2));
+  background: repeating-linear-gradient(to right, color-mix(in srgb, var(--border) 60%, transparent) 0 1px, transparent 1px 12px);
+  pointer-events: none;
+}
+.task-binding-row:hover { background: var(--accent); }
+.task-binding-row[data-selected=true] {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  font-weight: 500;
+}
+.task-binding-row:has(:focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.task-binding-row button:focus-visible { outline: none; }
+.task-binding-toggle, .task-binding-spacer {
+  flex: none;
+  width: var(--toggle-width);
+}
+.task-binding-toggle {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+}
+.task-binding-toggle:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  color: var(--foreground);
+}
+.task-binding-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.task-binding-list .work-status {
+  flex: none;
+  max-width: 39%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+.task-binding-list .work-status::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  vertical-align: 2px;
+}
+@media (pointer: coarse) {
+  .task-binding-row { --toggle-width: 28px; }
+  .task-binding-toggle { height: 36px; }
+  .task-binding-row [data-task-choice] { min-height: 40px; }
+}

@@ -56,7 +56,7 @@ import {
 } from "./agent";
 import { ToolPayloadPreview, ToolPayloadView, parseMaybeJson } from "./agent-json";
 import { CompactionRow } from "./compaction-row";
-import { buildRailItems, useRailItems, MESSAGE_ATTR, type RailItems } from "./rail/rail-items";
+import { buildRailItems, useRailItems, MESSAGE_ATTR, scrollToMessageRow, type RailItems } from "./rail/rail-items";
 import { TranscriptRail } from "./rail/message-rail";
 import { WorkContainer, getToolCallIcon, isAgentWorkingStatus, parseToolCall, parseToolResult } from "./work-container";
 import { computeTurnDiffs, type TurnDiffSummary } from "./turn-diff";
@@ -1704,7 +1704,7 @@ export function AgentTranscript({
       return;
     }
     const frame = requestAnimationFrame(() => {
-      node.scrollIntoView({ block: "start" });
+      scrollToMessageRow(transcriptNode, node);
       node.animate?.([{ backgroundColor: "var(--accent)" }, { backgroundColor: "transparent" }], 1300);
       focusTurn.done();
     });

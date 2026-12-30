@@ -1,15 +1,54 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDown, ChevronRight, CircleCheck, Ellipsis, Flag, Folder, Hourglass, ListOrdered, Play, Plus, RotateCcw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { WorkReport } from "./work-report";
+import { ReportEditorId, WorkReport } from "./work-report";
+import { TaskAcceptanceDialog, type TaskAcceptance } from "./action-dialog";
 import { Button } from "@/components/ui/button";
 import { openAcpSessionTab, useAcpSelector } from "@/features/acp";
 import { type TaskCommand, type TaskIndex, taskControls, taskStatus, date, reviewerName, workspaceName, type Data, type Navigate, type Open, type Task } from "./model";
 
-export function Status({ value }: { value: string }) {
+export function Status({ value, dotOnly }: { value: string; dotOnly?: boolean }) {
   const { t } = useTranslation("work");
-  return <span className="work-status" data-status={value}>{t("status." + value)}</span>;
+  const label = t("status." + value);
+  if (dotOnly) return <span className="work-status" data-status={value} role="img" aria-label={label} title={label} />;
+  return <span className="work-status" data-status={value}>{label}</span>;
+}
+
+const AcceptanceContext = createContext<{
+  tree: TaskIndex;
+  open: (action: TaskAcceptance) => void;
+} | null>(null);
+
+// Keep the dialog independent of the row. Filtering or refreshing can remove its trigger.
+export function TaskAcceptanceProvider({ tree, children }: { tree: TaskIndex; children: ReactNode }) {
+  const [action, setAction] = useState<TaskAcceptance>();
+  const sourceEditorId = useContext(ReportEditorId);
+  const current = action && tree.byId.get(action.task.id);
+  return <AcceptanceContext.Provider value={{ tree, open: setAction }}>
+    {children}
+    {action && <TaskAcceptanceDialog action={action} sourceEditorId={sourceEditorId}
+      invalidated={!current || taskControls(current, tree).acceptance !== action.kind}
+      dismiss={() => setAction(undefined)} />}
+  </AcceptanceContext.Provider>;
+}
+
+export function TaskStatusControl({ task, dotOnly }: { task: Task; dotOnly?: boolean }) {
+  const { t } = useTranslation("work");
+  const context = useContext(AcceptanceContext);
+  const status = taskStatus(task);
+  const kind = context && !context.tree.archived && status === "in_review"
+    && context.tree.byId.has(task.id) && taskControls(task, context.tree).acceptance;
+  if (!kind) return <Status value={status} dotOnly={dotOnly} />;
+  const label = t("status." + status);
+  return <button type="button" className="work-status task-accept" data-status={status}
+    aria-label={t(kind) + " · " + task.title} title={label + " · " + t(kind)}
+    onClick={event => {
+      event.stopPropagation();
+      context.open({ kind, task });
+    }} onDoubleClick={event => event.stopPropagation()}>
+    {!dotOnly && label}
+  </button>;
 }
 
 export function TaskOrder({ task, blocker, compact }: { task: Task; blocker?: Task; compact?: boolean }) {
@@ -98,11 +137,13 @@ export function TaskActions({ task, open, controls, showAddChild = false }: { sh
 }
 
 function TaskLink({ node, navigate }: { node: Task; navigate: Navigate }) {
-  return <button key={node.id} className="work-row" onClick={() => navigate("tasks", node.id)}>
-    <span className="min-w-0 flex-1 line-clamp-2">{node.title}</span>
-    {node.progress.total > 0 && <small>{node.progress.done}/{node.progress.total}</small>}
-    <Status value={taskStatus(node)} /><ChevronRight size={14} />
-  </button>;
+  return <div className="work-row">
+    <button type="button" className="work-row-link" onClick={() => navigate("tasks", node.id)}>
+      <span className="min-w-0 flex-1 line-clamp-2">{node.title}</span>
+      {node.progress.total > 0 && <small>{node.progress.done}/{node.progress.total}</small>}
+    </button>
+    <TaskStatusControl task={node} /><ChevronRight size={14} />
+  </div>;
 }
 
 export function TaskOverview({ task, tree, data, navigate, commands }: {
@@ -116,13 +157,16 @@ export function TaskOverview({ task, tree, data, navigate, commands }: {
   const run = task.current;
   const controls = taskControls(task, tree);
   const sessions = useAcpSelector(s => s.sessions);
+  const recoverySession = run?.binding && ["unknown", "failed"].includes(run.status) && tree.active(task) && tree.ready(task)
+    && sessions.find(s => !s.archived && s.id === run.binding?.session_id && s.work_context?.task_id === task.id &&
+      s.work_context.run_id === run.id && s.harness_id === run.harness_id);
   const linked = sessions.filter(s => s.work_context?.task_id === task.id && s.id !== run?.binding?.session_id);
   const description = task.description.startsWith(task.title + "\n")
     ? task.description.slice(task.title.length + 1).trimStart() : task.description;
 
   return <div className="work-overview">
     <div className="work-meta">
-      <Status value={taskStatus(task)} />
+      <TaskStatusControl task={task} />
       {parents.length > 0 && <div className="work-path">
         {parents.map(p => <button key={p.id} title={p.title} className="work-link min-w-0" onClick={() => navigate("tasks", p.id)}>
           <ChevronRight size={13} /><span className="truncate">{p.title}</span>
@@ -142,7 +186,12 @@ export function TaskOverview({ task, tree, data, navigate, commands }: {
     {parents.some(p => p.paused) && <p className="work-note">{t("inactiveParent")}</p>}
     {run?.status === "awaiting_claim" && <p className="work-note">{t("awaitClaimHint")}</p>}
     {run?.status === "needs_confirmation" && <p className="work-note">{t("missedHint")}</p>}
-    {run?.status === "unknown" && <p className="work-note">{t("unknownHint")}</p>}
+    {recoverySession ? <div className="work-actions">
+      <button className="work-link" onClick={() => openAcpSessionTab(recoverySession.id)}>
+        <ArrowUpRight size={13} />{t("turnOpenRecovery")}
+      </button>
+      <span className="work-note">{t("turnRecoveryHint")}</span>
+    </div> : run?.status === "unknown" && <p className="work-note">{t("unknownHint")}</p>}
     {controls.canContinue && !run?.checkpoint && <p className="work-note">{t("checkpointHint")}</p>}
     {!!linked.length && <div className="work-actions">{linked.map(s =>
       <button className="work-link max-w-full" key={s.id} onClick={() => openAcpSessionTab(s.id)}>

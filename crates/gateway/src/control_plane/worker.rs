@@ -385,7 +385,7 @@ impl ControlPlane {
     }
 }
 
-fn recover_result(binding: &Binding, events: &[StoredSessionEvent]) -> ExecutionResult {
+pub(super) fn recover_result(binding: &Binding, events: &[StoredSessionEvent]) -> ExecutionResult {
     let turn = binding.turn_id.to_string();
     let mut text = Vec::new();
     let mut reason = None;
@@ -485,10 +485,7 @@ mod tests {
         .unwrap()
     }
 
-    #[tokio::test]
-    async fn recovers_persisted_turn_after_restart_without_resubmitting() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+    async fn recovery_fixture(root: &std::path::Path) -> (Store, Input, String) {
         let acp = manager(root).await;
         let workspace = acp
             .workspaces()
@@ -527,19 +524,128 @@ mod tests {
             .await
             .unwrap();
         drop(acp);
-        let turn = Uuid::new_v4();
-        let previous = Uuid::new_v4();
+        let input = Input {
+            workspace_id: workspace.id,
+            harness_id: harness.id,
+            ..input()
+        };
+        (store, input, session)
+    }
+
+    #[tokio::test]
+    async fn import_latest_completed_reply_preserves_interruption_and_original_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (store, input, session) = recovery_fixture(root).await;
+        let workspace = input.workspace_id.clone();
         let id = Uuid::new_v4();
-        let (task, _) = store
-            .create(
-                id,
-                Input {
-                    workspace_id: workspace.id,
-                    ..input()
-                },
+        let run = store.create(id, input).await.unwrap().0.current.id;
+        let first = Uuid::new_v4();
+        let interrupted = Uuid::new_v4();
+        let missed = Uuid::new_v4();
+        for turn_id in [first, interrupted] {
+            store
+                .register_turn(id, run, "edit", TurnOrigin::Chat, |task| {
+                    task.current.binding = Some(Binding {
+                        session_id: session.clone(),
+                        turn_id,
+                    });
+                    task.current.status = Status::Running;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let result = if turn_id == first {
+                ExecutionResult {
+                    stop_reason: Some("end_turn".into()),
+                    assistant_text: "original candidate".into(),
+                    ..Default::default()
+                }
+            } else {
+                ExecutionResult::default()
+            };
+            store
+                .finish_turn(id, run, turn_id, result, None)
+                .await
+                .unwrap();
+        }
+        drop(store);
+        let storage = acp::AcpStorage::open(&root.join("acp.db")).await.unwrap();
+        for (turn, kind, payload) in [
+            (interrupted, "user_prompt", json!({"text":"edit"})),
+            (missed, "user_prompt", json!({"text":"verify output"})),
+            (
+                missed,
+                "tool_call",
+                json!({"toolCallId":"edit","kind":"edit","status":"completed",
+                "content":[{"type":"diff","path":"result.md","oldText":"a","newText":"b"}]}),
+            ),
+            (
+                missed,
+                "assistant_message",
+                json!({"text":"verified report"}),
+            ),
+            (missed, "turn_end", json!({"stop_reason":"end_turn"})),
+        ] {
+            storage
+                .append_event(&session, Some(&turn.to_string()), kind, &payload)
+                .await
+                .unwrap();
+        }
+        drop(storage);
+        let plane = ControlPlane::open(root, manager(root).await, CancellationToken::new())
+            .await
+            .unwrap();
+        plane
+            .acp
+            .set_work_context(
+                &session,
+                &workspace,
+                Some(&acp::SessionWorkContext {
+                    project_id: "p".into(),
+                    task_id: id,
+                    run_id: Some(run),
+                }),
             )
             .await
             .unwrap();
+        let original = plane.store.get(id).await.unwrap();
+        assert_eq!(original.current.status, Status::Unknown);
+        let import =
+            |turn| plane.recover_chat_turn(id, run, original.version, session.clone(), turn);
+        assert!(matches!(import(interrupted).await, Err(Error::Conflict(_))));
+        let recovered = import(missed).await.unwrap();
+        assert_eq!(recovered.status, TaskStatus::InReview);
+        assert_eq!(recovered.current.status, Status::Succeeded);
+        assert_eq!(recovered.current.candidate_turn_id, Some(first));
+        assert_eq!(
+            recovered.current.result.unwrap().assistant_text,
+            "original candidate"
+        );
+        assert_eq!(recovered.current.turns.len(), 3);
+        assert_eq!(recovered.current.turns[1].status, Status::Unknown);
+        assert!(matches!(
+            recovered.current.turns[2].origin,
+            Some(TurnOrigin::Imported)
+        ));
+        let detail = plane.store.turn_detail(id, run, missed).await.unwrap();
+        assert_eq!(detail.prompt, "verify output");
+        let result = detail.result.unwrap();
+        assert_eq!(result.assistant_text, "verified report");
+        assert_eq!(result.diff_turn_id, Some(missed));
+        assert!(import(missed).await.is_err());
+        assert!(!plane.acp.get_session(&session).await.unwrap().summary.live);
+    }
+
+    #[tokio::test]
+    async fn recovers_persisted_turn_after_restart_without_resubmitting() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (store, input, session) = recovery_fixture(root).await;
+        let turn = Uuid::new_v4();
+        let previous = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let (task, _) = store.create(id, input).await.unwrap();
         // An already finished attempt from before task-owned diffs existed.
         let mut prior = Run::new(1);
         let prior_id = prior.id;
@@ -710,7 +816,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reopening_dispatch_without_evidence_blocks_replay_and_workspace_reuse() {
+    async fn reopening_dispatch_without_evidence_blocks_only_that_task() {
         let dir = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();
         let store = Store::open(dir.path()).await.unwrap();
@@ -741,14 +847,13 @@ mod tests {
             plane.store.change(id, run, Task::retry).await,
             Err(Error::Conflict(_))
         ));
-        assert!(matches!(
-            plane.store.create(Uuid::new_v4(), input()).await,
-            Err(Error::Conflict(_))
-        ));
+        let (other, _) = plane.store.create(Uuid::new_v4(), input()).await.unwrap();
+        assert_eq!(other.current.status, Status::Preparing);
+        assert_eq!(plane.store.list(true).await.unwrap().len(), 2);
     }
 
     #[tokio::test]
-    async fn followups_recheck_workspace_and_recover_only_the_active_turn() {
+    async fn followups_recheck_session_reservations_and_recover_only_the_active_turn() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).await.unwrap();
         store.seed_project().await;
@@ -782,6 +887,13 @@ mod tests {
             .unwrap();
         let other = Uuid::new_v4();
         let busy = store.create(other, input()).await.unwrap().0.current.id;
+        store
+            .change(other, busy, |task| {
+                task.current.claimed_session_id = Some("missing".into());
+                Ok(())
+            })
+            .await
+            .unwrap();
         let second = Uuid::new_v4();
         assert!(matches!(register(second).await, Err(Error::Conflict(_))));
         assert!(matches!(
@@ -789,6 +901,8 @@ mod tests {
             Err(Error::Missing)
         ));
         store.change(other, busy, Task::cancel).await.unwrap();
+        // A different task preparing a new session is independent.
+        let (parallel, _) = store.create(Uuid::new_v4(), input()).await.unwrap();
         register(second).await.unwrap();
         // A delayed tool request from the previous turn cannot mutate this turn's branch.
         let child = Input {
@@ -823,10 +937,9 @@ mod tests {
         assert_eq!(task.current.turns[1].status, Status::Unknown);
         assert_eq!(task.current.candidate_turn_id, Some(first));
         assert_eq!(task.current.result.unwrap().assistant_text, "first report");
-        assert!(matches!(
-            plane.store.create(Uuid::new_v4(), input()).await,
-            Err(Error::Conflict(_))
-        ));
+        let other = plane.store.get(parallel.id).await.unwrap();
+        assert_eq!(other.current.id, parallel.current.id);
+        assert_eq!(other.current.status, Status::Preparing);
     }
 
     #[tokio::test]

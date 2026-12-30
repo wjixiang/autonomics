@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { Button } from "@/components/ui/button";
-import { taskIndex, taskOptionLabel, taskStatus, unresolved, useWorkSnapshot } from "@/features/control-plane";
+import { taskControls, taskIndex, taskOptionLabel, taskStatus, unresolved, useWorkSnapshot } from "@/features/control-plane";
 import { gatewayRequest } from "@/gateway";
 import { loadAcpSessionDetail, refreshAcpOverview } from "./acp-store";
 import type { SessionDetail } from "./acp-types";
@@ -47,12 +47,28 @@ export function useSessionWork(detail: SessionDetail, busy: boolean, active = tr
   const sameAttempt = !!(work?.run_id && work.project_id === project.id && attempt?.id === work.run_id
     && attempt.binding?.session_id === detail.id && (!attempt.harness_id || attempt.harness_id === detail.harness_id)
     && !bound?.archived_by && bound?.status !== "cancelled");
-  const continuing = sameAttempt && !attempt.review && ["dispatching", "running", "succeeded"].includes(attempt.status);
+  const interrupted = sameAttempt && !attempt.review && !detail.archived && ["unknown", "failed"].includes(attempt.status);
+  const recovering = interrupted && !!bound && tree.active(bound) && tree.ready(bound);
+  const continuing = recovering || sameAttempt && !attempt.review && ["dispatching", "running", "succeeded"].includes(attempt.status);
   const reviewed = sameAttempt && !!attempt.review && attempt.status === "succeeded" && !detail.archived;
+  const acceptance = !disabled && !loadError && work?.project_id === project.id && bound
+    && (sameAttempt || (!work.run_id && !attempt))
+    ? taskControls(bound, tree).acceptance
+    : undefined;
   const canRevise = reviewed && !!bound && tree.expandable(bound) && tree.ready(bound)
     && !detail.queued_prompts?.some(item => item.task_intent === "revise" && item.task_target?.run_id === attempt.id);
   const target = work && bound && (continuing || reviewed || !work.run_id && canClaim(bound)) ? work : undefined;
-  return { tree, rows, bound, blocker, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing, reviewed, canRevise };
+  async function recoverTurn(turnId: string) {
+    if (!recovering || !bound || !attempt) return;
+    try {
+      await gatewayRequest("POST", "/tasks/" + bound.id + "/runs/" + attempt.id + "/recover-turn", {
+        version: bound.version, session_id: detail.id, turn_id: turnId,
+      });
+    } finally {
+      await refresh(true);
+    }
+  }
+  return { tree, rows, bound, blocker, work, locked, disabled, snapshot, loadError, bind, canClaim, claimTask, target, continuing, reviewed, acceptance, canRevise, recovering, recoverTurn };
 }
 
 export function SessionWork({ detail, busy, run }: Props) {
@@ -80,6 +96,7 @@ export function SessionWork({ detail, busy, run }: Props) {
     {work && <div className="space-y-1">
       <p className="break-words">{bound ? [...tree.ancestors(bound), bound].map(t => t.title).join(" / ") + " · " + t("status." + taskStatus(bound)) : work.task_id}</p>
       {state.blocker && <p className="work-order-wait">{t("waitingPrevious", { title: state.blocker.title })}</p>}
+      {state.recovering && <p className="text-muted-foreground">{t("turnRecoveryHint")}</p>}
       {!locked && work.run_id && bound && !bound.archived_by &&
         <Button size="xs" variant="outline" disabled={disabled} onClick={() => update(() => bind(bound.id))}>{t("focusOnly")}</Button>}
     </div>}

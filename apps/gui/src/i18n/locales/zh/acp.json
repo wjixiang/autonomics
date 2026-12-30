@@ -503,6 +503,8 @@
     "commandsGroup": "斜杠命令",
     "btwDescription": "根据当前会话回答一个临时问题",
     "btwHint": "输入问题",
+    "btwClose": "关闭临时问答",
+    "btwRetry": "重试",
     "btwWaiting": "正在等待回答…",
     "btwEmpty": "请在 /btw 后输入问题。",
     "slashRestartDesc": "重启外部 ACP Harness 进程",

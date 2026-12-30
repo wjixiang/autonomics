@@ -17,6 +17,8 @@ import "./review-dialog.css";
 
 type Props = DialogContext & {
   task: Task;
+  initialDecision?: "accept" | "return";
+  initialTurnId?: string;
 };
 
 type TurnResults = Record<string, Run["result"]>;
@@ -63,11 +65,11 @@ function ReviewDocument({ workspaceId, label, text, edit, writing, changes, chil
   label: string; text: string; edit?: (value: string) => void; writing: boolean;
 }) {
   const { t } = useTranslation("work");
-  const [editing, setEditing] = useState(() => !text.trim());
+  const [editing, setEditing] = useState<boolean>();
   const [raw, setRaw] = useState(false);
   // Mount diffs on first use, then preserve expanded files and both scroll positions.
   const [tab, setTab] = useState<"report" | "changes">();
-  const source = edit ? editing : raw;
+  const source = edit ? editing ?? !text.trim() : raw;
   const sourceAction = t(source ? "showReport" : edit ? "editSource" : "showSource");
   return <Tabs className="review-document" value={tab ?? "report"}
     onValueChange={value => setTab(value === "changes" ? "changes" : "report")}>
@@ -78,7 +80,7 @@ function ReviewDocument({ workspaceId, label, text, edit, writing, changes, chil
       </TabsList>
       {tab !== "changes" && <>
         <Button size="xs" variant="ghost" aria-label={sourceAction} title={sourceAction}
-          onClick={() => edit ? setEditing(!editing) : setRaw(!raw)}>
+          onClick={() => edit ? setEditing(!source) : setRaw(!raw)}>
           {source ? <Eye /> : edit ? <Pencil /> : <FileText />}
           <span>{sourceAction}</span>
         </Button>
@@ -89,7 +91,10 @@ function ReviewDocument({ workspaceId, label, text, edit, writing, changes, chil
     <TabsContent value="report" keepMounted className="review-preview data-[hidden]:hidden">
       {source && edit
         ? <Textarea className="review-editor" name="evidence" aria-label={label} value={text}
-          placeholder={t("writeEvidence")} spellCheck={false} disabled={writing} onChange={e => edit(e.target.value)} />
+          placeholder={t("writeEvidence")} spellCheck={false} disabled={writing} onChange={e => {
+            setEditing(true);
+            edit(e.target.value);
+          }} />
         : text.trim() ? <ReportBody workspaceId={workspaceId} text={text} source={source} />
           : <p className="work-note p-4">{t(edit ? "emptyEvidence" : "noRunOutput")}</p>}
     </TabsContent>
@@ -99,7 +104,7 @@ function ReviewDocument({ workspaceId, label, text, edit, writing, changes, chil
   </Tabs>;
 }
 
-export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: Props) {
+export function ReviewDialog({ task, data, dismiss, navigate, write, writing, invalidated, initialDecision, initialTurnId }: Props) {
   const { t, i18n } = useTranslation("work");
   const run = task.current;
   const turns = run?.turns ?? [];
@@ -107,7 +112,9 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
   // An empty successful turn can still be reviewed with hand-written evidence.
   const candidate = run?.candidate_turn_id ?? latest?.turn_id;
   const candidateIndex = turns.findIndex(turn => turn.turn_id === candidate);
-  const [sources, setSources] = useState<string[]>(() => candidate ? [candidate] : []);
+  // The stored result belongs only to the candidate. Fetch any other selected turn independently.
+  const initialSource = initialTurnId ?? candidate;
+  const [sources, setSources] = useState<string[]>(() => initialSource ? [initialSource] : []);
   const [results, setResults] = useState<TurnResults>(() => candidate ? { [candidate]: run?.result ?? null } : {});
   const [sourceError, setSourceError] = useState("");
   const loading = sources.some(id => results[id] === undefined);
@@ -135,8 +142,10 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
     return () => controller.abort();
   }, [task.id, run, sources, results, loading]);
   const [error, setError] = useState("");
-  const stale = data.tasks.find(node => node.id === task.id)?.version !== task.version;
-  const [decision, setDecision] = useState<"accept" | "return">();
+  const current = data.tasks.find(node => node.id === task.id);
+  const stale = invalidated || current?.version !== task.version || current.current?.id !== run?.id
+    || current.current?.binding?.turn_id !== run?.binding?.turn_id;
+  const [decision, setDecision] = useState(initialDecision);
   const [notes, setNotes] = useState({ accept: "", return: "" });
   const returning = decision === "return";
   const sessionId = run?.binding?.session_id;
@@ -217,7 +226,6 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
     if (unavailable || writing || stale || generation || !decision) return;
     const note = notes[decision].trim();
     if (editable && !snapshot.trim()) return setError(t("emptyEvidence"));
-    if (!note) return setError(t("reviewRequired", { field: noteLabel }));
     setError("");
     try {
       const path = "/tasks/" + task.id;
@@ -293,7 +301,9 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
             : <p className="work-note">{t("manualReturn")}</p>)}
           {decision && <div className="grid min-w-0 gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-1">
-              <label htmlFor={noteId}>{noteLabel}</label>
+              <label htmlFor={noteId} className="grid-flow-col items-baseline">
+                {noteLabel}<span className="text-xs text-muted-foreground">{t("optional")}</span>
+              </label>
               <Button type="button" size="xs" variant="ghost" className="text-primary"
                 disabled={!generation && (unavailable || writing || stale || !run || (editable && !evidence.trim()))}
                 onClick={() => generation ? cancelGeneration() : void generateNote()}>
@@ -301,7 +311,7 @@ export function ReviewDialog({ task, data, dismiss, navigate, write, writing }: 
                 {t(generation ? "cancelAuditGeneration" : "generateAudit")}
               </Button>
             </div>
-            <Textarea id={noteId} name="note" required disabled={writing} value={notes[decision]}
+            <Textarea id={noteId} name="note" disabled={writing} value={notes[decision]}
               onChange={event => {
                 cancelGeneration();
                 setNotes({ ...notes, [decision]: event.target.value });

@@ -536,7 +536,7 @@ impl Tree {
                 || run.returned()
             {
                 TaskStatus::Blocked
-            } else if run.status.occupies_workspace() {
+            } else if run.status.is_unresolved() {
                 TaskStatus::InProgress
             } else if run.status == Status::Succeeded && run.review.is_none() {
                 TaskStatus::InReview
@@ -679,7 +679,7 @@ impl Tree {
             && self
                 .subtree(id)
                 .iter()
-                .any(|key| self.nodes[key].current.status.occupies_workspace())
+                .any(|key| self.nodes[key].current.status.is_unresolved())
         {
             return Err(Error::Conflict(
                 "resolve running attempts before moving a subtree",
@@ -735,7 +735,7 @@ impl Tree {
                     continue;
                 }
                 let status = node.current.status;
-                if status.occupies_workspace()
+                if status.is_unresolved()
                     || matches!(
                         status,
                         Status::Scheduled | Status::Queued | Status::NeedsConfirmation

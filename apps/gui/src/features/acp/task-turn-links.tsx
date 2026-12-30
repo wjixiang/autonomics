@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { ClipboardCheck } from "lucide-react";
 import { openEditor, patchEditorState } from "@/app/workbench/workbench-store";
+import { Button } from "@/components/ui/button";
 import { CandidateButton, turnLabel } from "@/features/control-plane";
 import type { ChatItem } from "@/types";
 import type { ReactNode } from "react";
@@ -12,6 +14,7 @@ export function useTaskTurnLinks(
   sessionId: string,
   snapshot: NonNullable<ReturnType<typeof useSessionWork>>["snapshot"],
   messages: ChatItem[],
+  acceptance?: { runId?: string; open: (turnId: string) => void },
 ) {
   const { t } = useTranslation("work");
   return useMemo(() => {
@@ -52,10 +55,13 @@ export function useTaskTurnLinks(
             </button>
             <span className="text-primary">{turnLabel(run, turn.turn_id, t)}</span>
             <CandidateButton task={task} run={run} turn={turn} />
+            {acceptance?.runId === run.id && turn.status === "succeeded" &&
+              <Button type="button" size="xs" variant="ghost" className="text-primary"
+                onClick={() => acceptance.open(turn.turn_id)}><ClipboardCheck />{t("acceptTurn")}</Button>}
           </div>);
         });
       }
     }
     return (message: ChatItem) => links.get(message.id);
-  }, [messages, snapshot, sessionId, t]);
+  }, [messages, snapshot, sessionId, t, acceptance]);
 }

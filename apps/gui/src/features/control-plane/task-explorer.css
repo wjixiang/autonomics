@@ -57,7 +57,7 @@
   box-shadow: inset 0 0 0 1px var(--primary);
 }
 .task-explorer .task-drop-root { position: sticky; bottom: 0; background: var(--background); margin: 4px; }
-.explorer-node { flex: 1; min-height: 35px; padding-block: 6px; }
+.explorer-node { flex: 1; min-height: 35px; padding-block: 6px; cursor: pointer; }
 .explorer-caret, .explorer-add, .explorer-dispatch, .explorer-line > .explorer-session {
   position: absolute;
   display: grid;
@@ -127,6 +127,8 @@ button.explorer-caret:hover, .explorer-add:hover, button.explorer-session:hover 
 .explorer-progress > span { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
 .explorer-progress .work-progress { max-width: 56px; height: 4px; }
 .explorer-status { display: flex; align-items: center; }
+.explorer-status:has(.task-accept) { overflow: visible; }
+.explorer-status .task-accept { margin-inline-start: -6px; }
 .explorer-name .explorer-icon[data-accepted=true] { color: light-dark(#13744d, #66dba4); }
 .explorer-body {
   padding: 1px 20px 14px min(calc(var(--gutter) + var(--indent) + 46px), 13cqw);

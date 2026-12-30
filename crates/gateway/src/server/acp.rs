@@ -5,7 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response, sse};
 use axum::routing::{get, patch, post, put};
 use serde::{Deserialize, Serialize};
 
@@ -786,6 +786,9 @@ pub(crate) async fn complete(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub(crate) struct SideQuestionRequest {
     question: String,
+    /// Emit SSE JSON frames with delta, then done or error, instead of a single answer.
+    #[serde(default)]
+    stream: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -799,19 +802,50 @@ pub(crate) struct SideQuestionResponse {
     tag = "acp",
     params(("id" = String, Path, description = "Source ACP session ID")),
     request_body = SideQuestionRequest,
-    responses((status = 200, body = SideQuestionResponse))
+    responses((status = 200, description = "JSON answer by default, or server-sent events when stream is true",
+        content((SideQuestionResponse = "application/json"), (String = "text/event-stream"))))
 )]
 pub(crate) async fn answer_side_question(
     State(state): State<GatewayState>,
     Path(id): Path<String>,
     Json(req): Json<SideQuestionRequest>,
-) -> GatewayResult<Json<SideQuestionResponse>> {
+) -> GatewayResult<Response> {
+    if req.stream {
+        // Only nonempty text deltas are queued, bounded by the ACP turn's byte limit.
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let turn = state
+                .acp
+                .answer_side_question_with_chunks(&id, &req.question, |delta| {
+                    let _ = tx.send(serde_json::json!({ "delta": delta }));
+                });
+            // Dropping the turn also tears down its private ACP process.
+            tokio::select! {
+                () = tx.closed() => {}
+                result = turn => {
+                    let terminal = match result {
+                        Ok(_) => serde_json::json!({ "done": true }),
+                        Err(error) => serde_json::json!({ "error": error.to_string() }),
+                    };
+                    let _ = tx.send(terminal);
+                }
+            }
+        });
+        let frames = futures::stream::unfold(rx, |mut rx| async move {
+            let data = rx.recv().await?;
+            Some((sse::Event::default().json_data(data), rx))
+        });
+        return Ok(sse::Sse::new(frames)
+            .keep_alive(sse::KeepAlive::default())
+            .into_response());
+    }
+
     let answer = state
         .acp
         .answer_side_question(&id, &req.question)
         .await
         .map_err(map_err)?;
-    Ok(Json(SideQuestionResponse { answer }))
+    Ok(Json(SideQuestionResponse { answer }).into_response())
 }
 
 #[utoipa::path(

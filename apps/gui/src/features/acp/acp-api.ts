@@ -1,5 +1,6 @@
 import type { PromptFileMention } from "@/types";
-import { gatewayRequest, gatewayRequestOptional } from "@/gateway";
+import { GatewayHttpError, gatewayRequest, gatewayRequestOptional, webApiPath } from "@/gateway";
+import { readSseJson } from "@/gateway-stream";
 import type {
   AcpPromptAttachment,
   AcpPromptReceipt,
@@ -357,10 +358,39 @@ export function completeAcp(
   return gatewayRequest("POST", "/acp/complete", { prompt, harness_id: options.harnessId }, { signal: options.signal });
 }
 
-export function askAcpSideQuestion(
+export async function* askAcpSideQuestion(
   sessionId: string, question: string, signal: AbortSignal,
-): Promise<{ answer: string }> {
-  return gatewayRequest("POST", `/acp/sessions/${encodeURIComponent(sessionId)}/btw`, { question }, { signal });
+): AsyncGenerator<string> {
+  const response = await fetch(webApiPath(`/acp/sessions/${encodeURIComponent(sessionId)}/btw`), {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ question, stream: true }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new GatewayHttpError(response.status, payload?.error ?? response.statusText);
+  }
+  // Older gateways ignore the stream flag and return the complete answer.
+  if (response.headers.get("content-type")?.includes("application/json")) {
+    const { answer } = await response.json();
+    if (typeof answer !== "string" || !answer.trim()) throw new Error("Invalid side question answer");
+    yield answer;
+    return;
+  }
+  if (!response.body) throw new Error("Missing side question stream");
+  for await (const frame of readSseJson(response.body)) {
+    if (frame && typeof frame === "object") {
+      if ("error" in frame && typeof frame.error === "string") throw new Error(frame.error);
+      if ("done" in frame && frame.done === true) return;
+      if ("delta" in frame && typeof frame.delta === "string") {
+        yield frame.delta;
+        continue;
+      }
+    }
+    throw new Error("Invalid side question event");
+  }
+  throw new Error("Side question stream ended unexpectedly");
 }
 
 export function sendAcpPrompt(

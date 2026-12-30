@@ -38,9 +38,8 @@ impl ControlPlane {
             if self.shutdown.is_cancelled() {
                 break;
             }
-            // Recheck under the store lock. The write that clears due_at also
-            // claims the workspace. A busy workspace or paused ancestor leaves
-            // the deadline untouched for a later pass.
+            // Recheck the run, dependencies and ancestors under the store lock.
+            // Only the transition to Preparing clears this task's deadline.
             match self
                 .store
                 .change(id, run, |task| {

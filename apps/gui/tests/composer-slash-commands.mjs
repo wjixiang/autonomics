@@ -122,6 +122,8 @@ const stats = {
   sideQuestions: [],
 };
 
+const firstChunk = Promise.withResolvers();
+const pendingQuestion = Promise.withResolvers();
 const mock = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://mock');
   const path = decodeURIComponent(url.pathname);
@@ -181,7 +183,22 @@ const mock = http.createServer((req, res) => {
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
       stats.sideQuestions.push(JSON.parse(body));
-      json({ answer: 'A **side answer**.' });
+      const answer = 'A **side answer**.' + '\n\nMore details.'.repeat(80);
+      if (stats.sideQuestions.at(-1).question === 'Question while stopped?') {
+        return json({ answer }); // Legacy gateway.
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const frame = (data) => `data: ${JSON.stringify(data)}\n\n`;
+      if (stats.sideQuestions.at(-1).question === 'Cancel me') {
+        res.write(': waiting\n\n');
+        pendingQuestion.resolve(() => res.end(frame({ done: true })));
+        return;
+      }
+      if (stats.sideQuestions.length === 1) {
+        return res.end(frame({ delta: 'Partial answer' }) + frame({ error: 'Stream failed' }));
+      }
+      res.write(frame({ delta: '第一段' }));
+      firstChunk.resolve(() => res.end(frame({ delta: '\n\n' + answer }) + frame({ done: true })));
     });
     return;
   }
@@ -347,14 +364,45 @@ try {
     await acpComposer.fill(`/btw Question while ${status}?`);
     await acpPane.getByRole('button', { name: '发送', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '/btw' });
+    await dialog.locator('[data-slot="drawer-swipe-handle"]').waitFor();
+    await dialog.getByText(`Question while ${status}?`, { exact: true }).waitFor();
+    if (live) {
+      await dialog.getByRole('alert').filter({ hasText: 'Stream failed' }).waitFor();
+      await dialog.getByText('Partial answer').waitFor();
+      await dialog.getByRole('button', { name: '重试' }).click();
+      await dialog.getByText('第一段', { exact: true }).waitFor();
+      assert.equal(await dialog.getByText('Partial answer').count(), 0);
+      const finish = await firstChunk.promise;
+      finish();
+    }
     await dialog.getByText('side answer', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
+    await dialog.getByText('More details.', { exact: true }).last().scrollIntoViewIfNeeded();
+    if (!live) await page.setViewportSize({ width: 390, height: 680 });
+    const close = dialog.getByRole('button', { name: '关闭临时问答' });
+    const bounds = await close.boundingBox();
+    assert.ok(bounds && bounds.y >= 0 && bounds.x + bounds.width <= page.viewportSize().width);
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (live) await page.keyboard.press('Escape');
+    else await close.click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await acpPane.getByText('side answer', { exact: true }).count(), 0);
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const pending = page.getByRole('dialog', { name: '/btw' });
+  const requestFailed = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/btw'));
+  await acpComposer.fill('/btw Cancel me');
+  await acpPane.getByRole('button', { name: '发送', exact: true }).click();
+  const answerPendingQuestion = await pendingQuestion.promise;
+  await pending.getByRole('status').waitFor();
+  await page.keyboard.press('Escape');
+  await requestFailed;
+  answerPendingQuestion();
+  await pending.waitFor({ state: 'hidden' });
   assert.deepEqual(stats.sideQuestions, [
-    { question: 'Question while running?' },
-    { question: 'Question while stopped?' },
+    { stream: true, question: 'Question while running?' },
+    { stream: true, question: 'Question while running?' },
+    { stream: true, question: 'Question while stopped?' },
+    { stream: true, question: 'Cancel me' },
   ]);
   assert.equal(stats.acpPrompts.length, 3);
   assert.deepEqual(errors, []);

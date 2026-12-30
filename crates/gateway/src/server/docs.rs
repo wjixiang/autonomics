@@ -28,6 +28,7 @@ use crate::proto::*;
         tasks::start_task,
         tasks::dispatch_tasks,
         tasks::turn_detail,
+        tasks::recover_turn,
         tasks::turn_diff,
         tasks::select_candidate,
         tasks::review_task,

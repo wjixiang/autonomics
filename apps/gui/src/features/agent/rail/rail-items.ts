@@ -36,6 +36,12 @@ export type RailItem = {
 export const MESSAGE_ATTR = "data-transcript-message";
 export const ROW_SELECTOR = `[${MESSAGE_ATTR}]`;
 
+/** Keep turn jumps inside the transcript, even when an enclosing editor pane can scroll. */
+export function scrollToMessageRow(viewport: HTMLElement, row: HTMLElement) {
+  const offset = row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  viewport.scrollTo({ top: Math.max(0, viewport.scrollTop + offset) });
+}
+
 const previews = new WeakMap<ChatItem, { text: string; hasImages: boolean }>();
 
 function userPreview(message: ChatItem): { text: string; hasImages: boolean } {

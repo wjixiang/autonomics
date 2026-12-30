@@ -32,10 +32,12 @@ function ResizableHandle({
     <Separator
       data-slot="resizable-handle"
       className={cn(
-        "relative w-px shrink-0 bg-border outline-none transition-colors",
+        "relative shrink-0 bg-border outline-none transition-colors",
         "hover:bg-foreground/30 data-[separator=focus]:bg-ring focus-visible:ring-2 focus-visible:ring-ring/60",
-        // Enlarge the grab area beyond the 1px line without moving it.
-        "after:absolute after:-inset-y-2 after:-left-1 after:w-2.5",
+        // Widen the grab area across the line only. Extending past its ends makes the group scrollable.
+        "after:absolute aria-[orientation=vertical]:w-px aria-[orientation=horizontal]:h-px",
+        "aria-[orientation=vertical]:after:inset-y-0 aria-[orientation=vertical]:after:-left-1 aria-[orientation=vertical]:after:w-2.5",
+        "aria-[orientation=horizontal]:after:inset-x-0 aria-[orientation=horizontal]:after:-top-1 aria-[orientation=horizontal]:after:h-2.5",
         className
       )}
       {...props}

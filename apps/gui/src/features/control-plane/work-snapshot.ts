@@ -1,5 +1,6 @@
-import { useMemo, useSyncExternalStore } from "react";
-import { gatewayRequest } from "@/gateway";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useTranslation } from "react-i18next";
+import { gatewayRequest, GatewayHttpError } from "@/gateway";
 import type { Data, Task } from "./model";
 
 export type Snapshot = Pick<Data, "tasks">;
@@ -80,4 +81,29 @@ export function useWorkSnapshot(projectId: string, active: boolean) {
     return created;
   }, [projectId]);
   return { ...useSyncExternalStore(active ? feed.subscribe : inactive, feed.read), refresh: feed.refresh };
+}
+
+/** Refresh the shared project snapshot even when a write lost a version race. */
+export function useTaskWriter(refresh: (force: boolean) => Promise<void>) {
+  const { t } = useTranslation("work");
+  const [writing, setWriting] = useState(false);
+  const writingRef = useRef(false);
+  async function write(method: string, path: string, body?: unknown) {
+    if (writingRef.current) throw new Error(t("saving"));
+    writingRef.current = true;
+    setWriting(true);
+    try {
+      return await gatewayRequest(method, path, body);
+    } catch (cause) {
+      if (cause instanceof GatewayHttpError && cause.status === 409) {
+        throw new Error(t("conflict") + " " + cause.message);
+      }
+      throw cause;
+    } finally {
+      await refresh(true);
+      setWriting(false);
+      writingRef.current = false;
+    }
+  }
+  return { write, writing };
 }

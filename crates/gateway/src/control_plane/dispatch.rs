@@ -1,5 +1,5 @@
 //! Validate one reviewed set of task assignments, then reserve all of its
-//! attempts together. The normal scheduler still owns workspace admission.
+//! attempts together. The scheduler rechecks dependencies before each launch.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -111,16 +111,7 @@ impl Store {
         let reserved: HashSet<_> = tree
             .nodes
             .values()
-            .filter_map(|task| {
-                let run = &task.current;
-                if run.status.occupies_workspace() || run.status == Status::Queued {
-                    run.claimed_session_id
-                        .as_deref()
-                        .or_else(|| run.binding.as_ref().map(|b| b.session_id.as_str()))
-                } else {
-                    None
-                }
-            })
+            .filter_map(|task| task.current.reserved_session())
             .collect();
         if request
             .tasks

@@ -60,10 +60,9 @@ impl ControlPlane {
         };
         if self.store.list(false).await?.iter().any(|task| {
             let run = &task.current;
-            (run.status.occupies_workspace() || run.status == Status::Queued)
-                && (run.claimed_session_id.as_deref() == Some(id)
-                    || run.binding.as_ref().is_some_and(|b| b.session_id == id)
-                    || session.work_context.as_ref().and_then(|c| c.run_id) == Some(run.id))
+            run.reserved_session() == Some(id)
+                || (run.status.is_unresolved() || run.status == Status::Queued)
+                    && session.work_context.as_ref().and_then(|c| c.run_id) == Some(run.id)
         }) {
             return Err(Error::Conflict("session has an unresolved task"));
         }
@@ -259,12 +258,12 @@ impl acp::WorkContextProvider for ControlPlane {
         }
         let current = &task.current;
         let same_attempt = work.run_id == Some(current.id)
-            && current.status == Status::Succeeded
             && current
                 .binding
                 .as_ref()
                 .is_some_and(|b| b.session_id == turn.session_id);
         let reviewed = same_attempt
+            && current.status == Status::Succeeded
             && current.review.is_some()
             && !task.cancelled
             && task.archived_by.is_none();
@@ -279,7 +278,7 @@ impl acp::WorkContextProvider for ControlPlane {
             && (turn.intent == Some(acp::TaskPromptIntent::Discussion)
                 || (!turn.require_tracking && turn.intent.is_none()));
         let revise = turn.intent == Some(acp::TaskPromptIntent::Revise);
-        let followup = same_attempt && current.review.is_none();
+        let followup = same_attempt && current.can_follow_up();
         let fresh = work.run_id.is_none()
             && matches!(current.status, Status::Planned | Status::AwaitingClaim);
         if !fresh && !followup && !discussion && !revise {
@@ -310,8 +309,8 @@ impl acp::WorkContextProvider for ControlPlane {
                         task.begin_revision(turn.session_id, turn.harness_id)?;
                     } else if followup {
                         task.active()?;
-                        if task.current.status != Status::Succeeded
-                            || task.current.review.is_some()
+                        if !task.current.can_follow_up()
+                            || task.current.status != current.status
                             || task.current.harness_id.as_deref() != Some(turn.harness_id)
                             || task.current.last_turn_id() != current.last_turn_id()
                         {
@@ -403,7 +402,9 @@ impl acp::WorkContextProvider for ControlPlane {
             data["run_id"] = serde_json::json!(id);
             data["run_status"] = serde_json::json!(run.status);
             data["attempt"] = serde_json::json!(run.attempt);
-            instruction = if executing && followup {
+            instruction = if executing && data.get("recovery").is_some() {
+                "Resume this task using the user's new message. The previous turn failed or has no confirmed outcome. Check existing changes and external jobs first. Do not replay the original prompt, repeat side effects or dispatch child work. Respect inherited constraints and leave acceptance to the user."
+            } else if executing && followup {
                 "Continue this task using the user's new message. Do not replay the original assignment or dispatch child work. Respect inherited constraints and leave acceptance to the user."
             } else if executing && data.get("resumed_from").is_some() {
                 "Revise the previous result using the user's new message. Respect inherited constraints. Do not replay the original assignment or dispatch child tasks. Leave acceptance to the user."
@@ -418,7 +419,7 @@ impl acp::WorkContextProvider for ControlPlane {
             };
         }
         if data.get("revision").is_some() {
-            instruction = "Revise your previous result for this task according to revision.note. Respect inherited constraints. Do not dispatch child tasks. Submit the revised result for user review.";
+            instruction = "Recheck your previous result against the task requirements. Apply revision.note when provided and correct any verified gaps. Respect inherited constraints. Do not dispatch child tasks. Submit the revised result for user review.";
         }
         data["workspace_id"] = serde_json::json!(workspace);
         Some(format!(

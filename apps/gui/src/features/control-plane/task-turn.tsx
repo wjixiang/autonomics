@@ -10,6 +10,10 @@ import { RunPartBody, useSessionAvailable } from "./run-record";
 import { WorkReport } from "./work-report";
 import { useWorkSnapshot } from "./work-snapshot";
 
+const turnOrigin = {
+  dispatch: "turnDispatch", chat: "turnChat", revision: "turnRevise", recovery: "turnRecovery", imported: "turnImported",
+} as const;
+
 export function turnLabel(run: Run, turnId: string, t: TFunction<"work">) {
   if (run.review) return run.review.source_turn_ids?.includes(turnId)
     ? t(run.review.decision === "accept" ? "turnAdopted" : "turnEvidence") : "";
@@ -68,7 +72,7 @@ export function TurnBody({ task, run, turn }: { task: Task; run: Run; turn: Task
   const workspaceId = task.input.workspace_id;
   return <div className="work-run">
     <div className="flex flex-wrap items-center gap-2">
-      <small>{[turn.origin && t(turn.origin === "revision" ? "turnRevise" : turn.origin === "chat" ? "turnChat" : "turnDispatch"),
+      <small>{[turn.origin && t(turnOrigin[turn.origin]),
         turn.model, date(turn.started_at), turn.finished_at && ((turn.finished_at - turn.started_at) / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " s",
         usage?.used != null && usage.used.toLocaleString() + " tokens"].filter(Boolean).join(" · ")}</small>
       <CandidateButton task={task} run={run} turn={turn} />
@@ -90,7 +94,7 @@ export function ReviseButton({ task, run }: { task: Task; run: Run }) {
     || work.task_id !== task.id || work.run_id !== run.id || run.harness_id && session.harness_id !== run.harness_id) return null;
   return <Button type="button" variant="outline" size="xs" className="mt-2" title={t("turnReviseHint")}
     onClick={() => openAcpSessionTab(session.id, undefined, { reviseRunId: run.id })}>
-    {t(run.review.decision === "return" ? "turnReviseReturned" : "turnRevise")}
+    {t(run.review.decision === "return" && run.review.note ? "turnReviseReturned" : "turnRevise")}
   </Button>;
 }
 

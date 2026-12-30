@@ -89,7 +89,7 @@ export function RunPartBody({ taskId, workspaceId, run, part, inline }: { taskId
       {!!review.source_turn_ids?.length && !!run.turns?.length && <p className="work-note">
         {t("turnEvidence")} · {run.turns.flatMap((turn, i) => review.source_turn_ids?.includes(turn.turn_id) ? [t("turnNumber", { n: i + 1 })] : []).join(" · ")}
       </p>}
-      <p>{review.note}</p>
+      {review.note && <p>{review.note}</p>}
       {review.evidence && <><WorkReport workspaceId={workspaceId} text={review.evidence} evidence initialOpen={false} />
         <small className="block font-mono">SHA-256 {review.evidence_sha256}</small></>}
     </div>;
@@ -97,7 +97,7 @@ export function RunPartBody({ taskId, workspaceId, run, part, inline }: { taskId
       {context.ancestors?.length ? <small>{context.ancestors.map(p => p.title).join(" / ")}</small> : null}
       <p className="font-medium">{context.task?.title}</p>
       {context.task?.description && <p className="whitespace-pre-wrap">{context.task.description}</p>}
-      {context.revision && <p className="whitespace-pre-wrap"><b>{t("feedback")}</b> · {context.revision.note}</p>}
+      {context.revision?.note && <p className="whitespace-pre-wrap"><b>{t("feedback")}</b> · {context.revision.note}</p>}
       {!!context.constraints?.length && <>
         <p>{t("constraints")}</p>
         <ul className="list-disc pl-5">{context.constraints.map((line, i) => <li key={i}>{line}</li>)}</ul>

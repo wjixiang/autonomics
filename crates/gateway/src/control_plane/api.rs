@@ -43,6 +43,7 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/runs/{run}/cancel", post(cancel_task))
         .route("/tasks/{id}/runs/{run}/retry", post(retry_task))
         .route("/tasks/{id}/runs/{run}/reconcile", post(reconcile_task))
+        .route("/tasks/{id}/runs/{run}/recover-turn", post(recover_turn))
 }
 
 impl IntoResponse for Error {
@@ -412,6 +413,27 @@ pub(crate) async fn turn_detail(
     Path((id, run, turn)): Path<(Uuid, Uuid, Uuid)>,
 ) -> Result<Json<TaskTurnDetail>> {
     Ok(Json(state.tasks.store.turn_detail(id, run, turn).await?))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoverTurn {
+    version: u64,
+    session_id: String,
+    turn_id: Uuid,
+}
+
+#[utoipa::path(post,path="/api/v1/tasks/{id}/runs/{run}/recover-turn",tag="tasks",request_body=RecoverTurn,responses((status=200,body=Task),(status=409)))]
+pub(crate) async fn recover_turn(
+    State(state): State<GatewayState>,
+    Path((id, run)): Path<(Uuid, Uuid)>,
+    Json(body): Json<RecoverTurn>,
+) -> Result<Json<Task>> {
+    let task = state
+        .tasks
+        .recover_chat_turn(id, run, body.version, body.session_id, body.turn_id)
+        .await?;
+    task_response(&state, task).await
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]

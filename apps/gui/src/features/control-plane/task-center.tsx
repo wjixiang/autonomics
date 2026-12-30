@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ChevronRight, Folder, ListTree, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { gatewayRequest, GatewayHttpError } from "@/gateway";
 import { ensureAcpLoaded, ensureAcpWorkspacesLoaded, refreshAcpOverview, refreshAcpWorkspaces, useAcpSelector, useAcpWorkspaces } from "@/features/acp";
 import { taskControls, taskIndex, type TaskCommand, type Action, type Data, type Section } from "./model";
 import { activeProjectId, useProjectIndex } from "@/app/workbench/workbench-store";
-import { useWorkSnapshot } from "./work-snapshot";
+import { useTaskWriter, useWorkSnapshot } from "./work-snapshot";
 import { ReportEditorId } from "./work-report";
 import { ActionDialog } from "./action-dialog";
 import { TaskExplorer } from "./task-explorer";
@@ -32,8 +31,7 @@ export function TaskCenter({ active, onSetup, request, consume, sourceEditorId }
   const [action, setAction] = useState<Action>();
   const { snapshot, loadError, refresh } = useWorkSnapshot(projectId, active);
   const canCreate = !!project?.workspaceId && !project.archived;
-  const [writing, setWriting] = useState(false);
-  const writingRef = useRef(false);
+  const { write, writing } = useTaskWriter(refresh);
   const { workspaces, error: workspaceError } = useAcpWorkspaces();
   const harnesses = useAcpSelector(s => s.harnesses);
   const harnessError = useAcpSelector(s => s.error);
@@ -47,25 +45,6 @@ export function TaskCenter({ active, onSetup, request, consume, sourceEditorId }
   const archived = section === "archives";
   const tree = useMemo(() => taskIndex(data.tasks, archived), [data.tasks, archived]);
   const archiveCount = data.tasks.filter(t => t.archived_by).length;
-  async function write(method: string, path: string, body?: unknown) {
-    if (writingRef.current) throw new Error(t("saving"));
-    writingRef.current = true;
-    setWriting(true);
-    try {
-      const result = await gatewayRequest(method, path, body);
-      await refresh(true);
-      return result;
-    } catch (cause) {
-      await refresh(true);
-      if (cause instanceof GatewayHttpError && cause.status === 409) {
-        throw new Error(t("conflict") + " " + cause.message);
-      }
-      throw cause;
-    } finally {
-      setWriting(false);
-      writingRef.current = false;
-    }
-  }
 
   const empty = !tree.byId.size;
   const Icon = sections[section];

@@ -3,7 +3,7 @@
 // virtualizer offsets.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RAIL_MAX_TICKS, railTickCapacity, ROW_SELECTOR, type RailItem, type RailItems } from "./rail-items";
+import { RAIL_MAX_TICKS, railTickCapacity, ROW_SELECTOR, scrollToMessageRow, type RailItem, type RailItems } from "./rail-items";
 
 /** Compute the active tick after scrolling settles to avoid flickering position reports mid-scroll. */
 export const RAIL_IDLE_MS = 120;
@@ -165,19 +165,12 @@ export function useMessageRail({
     [scheduleRead],
   );
 
-  /** Puts a row at the top edge and drops the owner's bottom pin, so streaming cannot undo the jump. */
-  const land = useCallback((row: HTMLElement) => {
-    const element = viewportRef.current!;
-    const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    element.scrollTo({ top: Math.max(0, element.scrollTop + top) });
-  }, []);
-
   const onSelect = useCallback(
     (item: RailItem) => {
       onActivate(item.id);
       const row = viewport ? rowOf(viewport, item.id) : null;
-      if (row) {
-        land(row);
+      if (viewport && row) {
+        scrollToMessageRow(viewport, row);
         setPendingId(null);
       } else if (onReveal) {
         // Outside the transcript window: the owner mounts it, and the jump lands once its row is committed.
@@ -185,17 +178,17 @@ export function useMessageRail({
         setPendingId(item.id);
       }
     },
-    [onActivate, viewport, land, onReveal],
+    [onActivate, viewport, onReveal],
   );
 
   // Jumps that wait for a row land as soon as a commit mounts it.
   useLayoutEffect(() => {
-    if (pendingId === null) return;
-    const row = viewport ? rowOf(viewport, pendingId) : null;
+    if (pendingId === null || !viewport) return;
+    const row = rowOf(viewport, pendingId);
     if (!row) return;
-    land(row);
+    scrollToMessageRow(viewport, row);
     setPendingId(null);
-  }, [pendingId, mountedKey, viewport, land]);
+  }, [pendingId, mountedKey, viewport]);
 
   const { items } = rail;
   return useMemo(

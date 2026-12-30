@@ -82,7 +82,7 @@
 .work-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .work-status:is([data-status=in_progress],[data-status=running],[data-status=scheduled]) { color: var(--primary); }
 .work-status:is([data-status=done],[data-status=succeeded]) { color: light-dark(#13744d, #66dba4); }
-.work-status:is([data-status=permission],[data-status=question],[data-status=review],[data-status=in_review],[data-status=missed_schedule],[data-status=needs_confirmation],[data-status=changes_requested]) { color: light-dark(#995510, #ecb567); }
+.work-status:is([data-status=permission],[data-status=question],[data-status=in_review],[data-status=missed_schedule],[data-status=needs_confirmation],[data-status=changes_requested]) { color: light-dark(#995510, #ecb567); }
 .work-status:is([data-status=failure],[data-status=failed],[data-status=unknown],[data-status=blocked],[data-status=reconciliation]) { color: var(--destructive); }
 .work-empty { margin: auto; text-align: center; max-width: 390px; padding: 24px; overflow: auto; }
 .work-empty > span { display: inline-flex; padding: 16px; color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); border-radius: 18px; }
@@ -93,6 +93,15 @@
 .work-meta > span { display: inline-flex; align-items: center; gap: 5px; }
 .work-meta .work-workspace { display: none; }
 .work-meta .work-status { padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.work-center .task-accept {
+  position: relative;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.work-center .task-accept:is(:hover, :focus-visible) { background: color-mix(in srgb, currentColor 20%, transparent); }
+.work-center .task-accept:focus-visible { outline: 1px solid currentColor; }
 .work-path { min-width: 0; gap: 5px; flex: 1; overflow-x: auto; }
 .work-path .work-link { min-width: min(80px, 100%); }
 .work-overview h1 { font-size: 17px; line-height: 1.5; font-weight: 600; letter-spacing: -0.012em; text-wrap: balance; white-space-collapse: preserve; user-select: text; }
@@ -104,7 +113,9 @@
 .work-link { gap: 5px; color: var(--primary); text-align: left; }
 .work-link:hover { text-decoration: underline; }
 .work-link svg, .work-row svg { flex-shrink: 0; }
-.work-row { width: 100%; text-align: left; padding: 11px 8px; border-radius: 6px; }
+.work-row { position: relative; width: 100%; padding: 11px 8px; border-radius: 6px; }
+.work-row-link { display: flex; flex: 1; min-width: 0; gap: 8px; align-items: center; text-align: left; }
+.work-row-link::after { content: ""; position: absolute; inset: 0; }
 .work-row:hover { background: var(--accent); }
 .work-row > svg { color: var(--muted-foreground); }
 .work-run { display: grid; gap: 9px; grid-template-columns: minmax(0, 1fr); }

@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { resolveDefaultHarness, useAcpSelector } from "@/features/acp";
+import { toast } from "sonner";
+import { openAcpHarnessesTab, resolveDefaultHarness, useAcpSelector, useAcpWorkspaces } from "@/features/acp";
 import { ReviewDialog } from "./review-dialog";
 import { TaskHarnessPicker } from "./task-harness-picker";
 import { DispatchDialog } from "./dispatch-dialog";
@@ -11,10 +12,13 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { newGatewayRequestId } from "@/gateway";
 import { useProjectIndex } from "@/app/workbench/workbench-store";
 import { CheckpointView } from "./run-record";
-import { fields, taskIndex, taskOptionLabel, type Action, type Data, type Navigate, type Write } from "./model";
+import { fields, taskIndex, taskOptionLabel, type Action, type Data, type Navigate, type Task, type Write } from "./model";
+import { useTaskWriter, useWorkSnapshot } from "./work-snapshot";
+import { ReportEditorId } from "./work-report";
 
 export type DialogContext = {
   data: Data;
+  invalidated?: boolean;
   dismiss: () => void;
   navigate: Navigate;
   write: Write;
@@ -29,6 +33,33 @@ type Props = DialogContext & {
 
 const lines = (value: string) => value.split("\n").map(line => line.trim()).filter(Boolean);
 
+export type TaskAcceptance = { kind: "audit" | "complete"; task: Task; turnId?: string };
+
+/** Keep the selected revision pinned while the session and task tree continue to update. */
+export function TaskAcceptanceDialog({ action, sourceEditorId, invalidated, dismiss }: {
+  action: TaskAcceptance;
+  sourceEditorId?: string;
+  invalidated: boolean;
+  dismiss: () => void;
+}) {
+  const { t } = useTranslation("work");
+  const { task, kind, turnId } = action;
+  const { snapshot, refresh } = useWorkSnapshot(task.project_id, true);
+  const writer = useTaskWriter(refresh);
+  const harnesses = useAcpSelector(s => s.harnesses);
+  const { workspaces } = useAcpWorkspaces();
+  const context: DialogContext = {
+    ...writer, dismiss, invalidated,
+    data: { tasks: snapshot?.tasks ?? [], harnesses, workspaces: workspaces ?? [] },
+    navigate: () => toast.success(t(kind === "audit" ? "auditSaved" : "status.done")),
+  };
+  return <ReportEditorId.Provider value={sourceEditorId}>
+    {kind === "audit"
+      ? <ReviewDialog {...context} task={task} initialDecision="accept" initialTurnId={turnId} />
+      : <TaskActionDialog {...context} action={action} projectId={task.project_id} onSetup={openAcpHarnessesTab} />}
+  </ReportEditorId.Provider>;
+}
+
 export function ActionDialog(props: Props) {
   const { action } = props;
   if (action.kind === "audit") {
@@ -40,7 +71,7 @@ export function ActionDialog(props: Props) {
   return <TaskActionDialog {...props} />;
 }
 
-function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, writing, onSetup }: Props) {
+function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, writing, onSetup, invalidated }: Props) {
   const { t } = useTranslation("work");
   const { kind } = action;
   // Hold the reviewed revision while the list is refreshed in the background.
@@ -76,7 +107,7 @@ function TaskActionDialog({ projectId, action, data, dismiss, write, navigate, w
   const descendantIds = new Set(task && (kind === "move" || deleting) ? tree.descendants(task).map(t => t.id) : []);
   const dependencies = tree.rows().filter(row => !excluded.has(row.task.id));
   const stale = creating ? !!parentId && (!parent || !tree.expandable(parent))
-    : deleting && (children.length !== descendantIds.size ||
+    : invalidated || deleting && (children.length !== descendantIds.size ||
       children.some(child => !descendantIds.has(child.id) || tree.byId.get(child.id)?.version !== child.version))
     || task && tree.byId.get(task.id)?.version !== task.version;
   const decision = ["archive", "restore", "complete", "pause", "resume", "cancel"].includes(kind);

@@ -48,7 +48,7 @@ impl AcpManager {
         // Include runner preparation, authentication and teardown in the deadline.
         tokio::time::timeout(
             Duration::from_secs(150),
-            self.run_text_turn(&harness, &prompt),
+            self.run_text_turn(&harness, &prompt, |_| {}),
         )
         .await
         .map_err(|_| AcpError::Timeout("ACP completion timed out".into()))?
@@ -58,6 +58,7 @@ impl AcpManager {
         &self,
         harness: &HarnessConfig,
         prompt: &str,
+        mut on_chunk: impl FnMut(String) + Send,
     ) -> Result<CompletionResponse> {
         let prompt = escape_context_commands(harness.preset.as_deref(), prompt);
 
@@ -107,7 +108,7 @@ impl AcpManager {
                     result = &mut call => break result?,
                     notification = notifications.recv(), if notifications_open => {
                         if let Some(notification) = notification {
-                            append_text_chunk(&mut text, id, notification)?;
+                            append_text_chunk(&mut text, id, notification, &mut on_chunk)?;
                         } else {
                             notifications_open = false;
                         }
@@ -118,7 +119,7 @@ impl AcpManager {
             // Drain any that arrived between the last channel poll and the reply.
             for _ in 0..notifications.len() {
                 if let Ok(notification) = notifications.try_recv() {
-                    append_text_chunk(&mut text, id, notification)?;
+                    append_text_chunk(&mut text, id, notification, &mut on_chunk)?;
                 }
             }
             let Some(reason @ ("end_turn" | "max_tokens")) = result["stopReason"].as_str() else {
@@ -150,7 +151,12 @@ impl AcpManager {
     }
 }
 
-fn append_text_chunk(text: &mut String, id: &str, notification: InboundNotification) -> Result<()> {
+fn append_text_chunk(
+    text: &mut String,
+    id: &str,
+    notification: InboundNotification,
+    on_chunk: &mut impl FnMut(String),
+) -> Result<()> {
     if notification.method != "session/update"
         || notification.params["sessionId"].as_str() != Some(id)
     {
@@ -162,6 +168,9 @@ fn append_text_chunk(text: &mut String, id: &str, notification: InboundNotificat
                 return Err(AcpError::Protocol("completion is too large".into()));
             }
             text.push_str(&chunk);
+            if !chunk.is_empty() {
+                on_chunk(chunk);
+            }
         }
         ParsedSessionUpdate::ToolCall(_) | ParsedSessionUpdate::ToolCallUpdate(_) => {
             return Err(AcpError::Protocol(

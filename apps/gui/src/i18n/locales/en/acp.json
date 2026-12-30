@@ -503,6 +503,8 @@
     "commandsGroup": "Commands",
     "btwDescription": "Ask a side question using this conversation",
     "btwHint": "Your question",
+    "btwClose": "Close side question",
+    "btwRetry": "Retry",
     "btwWaiting": "Waiting for an answer…",
     "btwEmpty": "Enter a question after /btw.",
     "slashRestartDesc": "Restart the external ACP harness process",

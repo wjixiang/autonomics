@@ -178,7 +178,6 @@ async function review() {
   await fill("evidence", snapshot);
   await click(dialog, "Preview");
   await dialog.locator(".review-preview pre code").waitFor();
-  await fill("note", "Checked arithmetic");
   await submit();
   assert.equal((await api("/tasks/" + task.parent_id)).attention, "review");
   await center.locator("select").selectOption("");
@@ -195,6 +194,7 @@ async function review() {
   assert.equal(accepted.history.length, handoff ? 1 : 0);
   assert.ok(accepted.current.review.evidence_sha256);
   assert.equal(accepted.current.review.reviewer, "user:local");
+  assert.equal(accepted.current.review.note, "");
   assert.ok(parent.decisions.every(record => record.reviewer === "user:local"));
   assert.equal(accepted.current.review.evidence, snapshot);
 

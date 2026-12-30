@@ -84,10 +84,12 @@ try {
       }));
       Object.assign(waiting.current, { status: "succeeded", created_at: Date.now(), finished_at: Date.now(), turns, binding: { session_id: "one", turn_id: "followup" },
         candidate_turn_id: "draft", result: { assistant_text: "Original result", touched_paths: [] } });
+      // Leave enough history below the draft for a real jump back to its prompt.
+      const replies = ["Result 0", "Follow-up details. ".repeat(160)];
       sessions[0].events = turns.flatMap(({ turn_id, prompt_preview }, i) =>
         ["user_prompt", "assistant_message", "turn_end"].map((kind, j) => ({
           turn_id, kind, seq: 3 * i + j + 1, created_at: Date.now(),
-          payload: j === 2 ? { stop_reason: "end_turn" } : { text: j ? "Result " + i : prompt_preview },
+          payload: j === 2 ? { stop_reason: "end_turn" } : { text: j ? replies[i] : prompt_preview },
         })));
       return route.fulfill({ json: waiting });
     }
@@ -160,14 +162,21 @@ try {
   await settings.click();
   await tabs.first().waitFor();
   const sidebarTabs = sidebar.getByRole("tablist", { name: "Workspace navigation" });
-  const editorTabs = page.locator('[role="tablist"]:has(> [data-editor-tabs-scroll])').first();
+  const editorTabs = page.locator('[role="tablist"]:has(> [data-editor-tabs-scroll])');
+  async function assertTabsAligned(count) {
+    const left = await sidebarTabs.boundingBox();
+    assert.equal(await editorTabs.count(), count);
+    for (const tablist of await editorTabs.all()) {
+      const right = await tablist.boundingBox();
+      assert.equal(right.height, left.height);
+      assert.equal(right.y, left.y);
+    }
+    return left.height;
+  }
   for (const height of [null, 44]) {
     if (height) await page.evaluate(h => document.documentElement.style.setProperty("--workbench-tab-height", h + "px"), height);
-    const left = await sidebarTabs.boundingBox();
-    const right = await editorTabs.boundingBox();
-    assert.equal(left.height, right.height);
-    assert.equal(left.y + left.height, right.y + right.height);
-    if (height) assert.equal(left.height, height);
+    const actual = await assertTabsAligned(1);
+    if (height) assert.equal(actual, height);
   }
   await page.evaluate(() => document.documentElement.style.removeProperty("--workbench-tab-height"));
   const globalId = await tabs.first().getAttribute("data-context-tab-id");
@@ -191,6 +200,8 @@ try {
     store.setEditorLayoutRatio("", 61);
   });
   await panes.nth(1).waitFor();
+  const split = page.locator('[data-slot="resizable-panel-group"]');
+  assert.equal(await split.evaluate(el => el.scrollHeight - el.clientHeight), 0);
   await create("Beta");
   assert.equal(await panes.count(), 1);
   assert.equal(await tabs.count(), 0);
@@ -358,17 +369,39 @@ try {
   Object.assign(waiting, { sort_order: 2, ordered: true, order_blocked_by: predecessor.id, status: "blocked" });
   const composerTask = page.locator('[data-acp-session="one"]').getByTestId("composer-task");
   const taskPicker = page.getByTestId("composer-task-picker");
+  const taskSearch = taskPicker.getByRole("searchbox");
+  const taskChoices = taskPicker.getByRole("group", { name: "Task list" });
+  const abstractChoice = taskChoices.getByRole("button", { name: "Read abstract", exact: true });
   const taskDraft = page.locator('[data-acp-session="one"] [data-composer-input]');
   await taskDraft.click();
   await taskDraft.pressSequentially("Keep my draft");
   await composerTask.click();
-  await taskPicker.getByRole("searchbox").fill("abstract");
-  await taskPicker.getByRole("button", { name: "Read abstract", exact: true }).click();
+  await taskPicker.getByRole("button", { name: "Collapse all" }).click();
+  assert.equal(await abstractChoice.count(), 0);
+  const searchPosition = await taskSearch.boundingBox();
+  await taskSearch.fill("abstract");
+  await abstractChoice.getByText(/Assess sources .* Part 7/).waitFor();
+  assert.ok(Math.abs((await taskSearch.boundingBox()).y - searchPosition.y) < 1);
+  await taskSearch.press("ArrowDown");
+  assert.ok(await abstractChoice.evaluate(el => document.activeElement === el));
+  await page.keyboard.press("Enter");
   await composerTask.getByText("Read abstract").waitFor();
   assert.equal(sessions[0].work_context.task_id, "waiting");
   assert.equal(sessions[0].work_context.run_id, undefined);
   await composerTask.click();
   await taskPicker.getByText("Waiting for “Get source” to finish").waitFor();
+  await page.waitForFunction(() => {
+    const current = document.querySelector('[data-task-choice="waiting"][aria-pressed="true"]');
+    if (!current) return false;
+    const list = current.closest('[role="group"]').getBoundingClientRect();
+    const row = current.getBoundingClientRect();
+    return row.top >= list.top && row.bottom <= list.bottom;
+  });
+  await taskSearch.fill("nonexistent");
+  await taskChoices.getByRole("status").waitFor();
+  await taskSearch.press("Escape");
+  await abstractChoice.waitFor();
+  assert.equal(await taskSearch.inputValue(), "");
   assert.equal(await taskPicker.getByRole("button", { name: "Claim and run" }).count(), 0);
   predecessor.status = "done";
   waiting.status = "todo";
@@ -407,6 +440,21 @@ try {
   const firstReply = page.locator('[data-task-turn="draft"]');
   await firstReply.getByText("Candidate").waitFor();
   await page.locator('[data-task-turn="followup"]').getByRole("button", { name: "Use as result" }).waitFor();
+  // Review the candidate without opening the task center or sending the composer draft.
+  const acceptTask = page.locator('[data-acp-session="one"]').getByTestId("composer-accept");
+  const audit = page.getByRole("dialog", { name: "Audit result" });
+  await taskDraft.click();
+  await taskDraft.pressSequentially("Unsent note");
+  await acceptTask.click();
+  assert.ok(await audit.getByRole("radio", { name: "Approve" }).isChecked());
+  await audit.locator(".review-preview").getByText("Original result", { exact: true }).waitFor();
+  assert.ok(await audit.getByRole("checkbox", { name: /Task message 0/ }).isChecked());
+  await audit.getByRole("button", { name: "Back" }).click();
+  await audit.waitFor({ state: "hidden" });
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Unsent note");
+  await taskDraft.click();
+  await taskDraft.press("ControlOrMeta+a");
+  await taskDraft.press("Backspace");
   await page.route("**/tasks/waiting/runs/attempt/turns/draft", route => route.fulfill({ json: {
     prompt: "Task message 0", result: waiting.current.result,
   } }));
@@ -417,6 +465,13 @@ try {
   await draftEntry.getByRole("button", { name: "Open session" }).click();
   await page.getByText("Task message 0", { exact: true }).first().waitFor();
   await composerTask.waitFor();
+  // Focusing a task turn must not scroll either pane's tab strip out of view.
+  await page.waitForFunction(() => {
+    const prompt = document.querySelector('[data-acp-session="one"] [data-transcript-message]');
+    const viewport = prompt?.closest('[data-slot="scroll-area-viewport"]');
+    return viewport && Math.abs(prompt.getBoundingClientRect().top - viewport.getBoundingClientRect().top) <= 1;
+  });
+  await assertTabsAligned(2);
   if (await inspector.isVisible()) await toggleSettings.press("Enter");
   const sentPrompts = [];
   await page.route("**/api/v1/acp/sessions/one/prompt", route => {
@@ -441,12 +496,79 @@ try {
   assert.equal(sentPrompts[0].task_target, undefined);
   assert.deepEqual(sentPrompts[1].task_target, sessions[0].work_context);
   assert.equal(sentPrompts[1].skip_task, undefined);
-  waiting.status = "done";
-  waiting.current.review = { decision: "accept", source_turn_ids: ["draft"], note: "OK", at: Date.now(), reviewer: "user:local" };
+  const taskProjectId = waiting.project_id;
   const refreshWork = () => page.evaluate(async project => {
     (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(project);
-  }, waiting.project_id);
+  }, taskProjectId);
+  waiting.status = "blocked";
+  waiting.current.status = "unknown";
+  waiting.current.turns[1].status = "unknown";
   await refreshWork();
+  await composerTask.getByText(/Resume task/).waitFor();
+  assert.equal(await acceptTask.count(), 0);
+  assert.equal(await firstReply.getByRole("button", { name: "Accept this turn" }).count(), 0);
+  await composerTask.click();
+  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).check();
+  await sendTaskMessage("Skip while interrupted");
+  assert.equal(sentPrompts.pop().skip_task, true);
+  await composerTask.getByText(/Resume task/).waitFor();
+  await sendTaskMessage("Verify progress and resume");
+  assert.deepEqual(sentPrompts.pop().task_target, sessions[0].work_context);
+
+  // The previous client could record a successful ACP reply without attaching it to this run.
+  sessions[0].events.push(...["user_prompt", "assistant_message", "turn_end"].map((kind, i) => ({
+    kind, session_id: "one", turn_id: "missed", seq: 7 + i, created_at: Date.now(),
+    payload: i === 2 ? { stop_reason: "end_turn" } : { text: i ? "Verified." : "Verify progress" },
+  })));
+  await page.evaluate(async () => (await import("/src/features/acp/acp-store.ts")).loadAcpSessionDetail("one"));
+  await page.route("**/tasks/waiting/runs/attempt/recover-turn", route => {
+    assert.equal(route.request().method(), "POST");
+    assert.deepEqual(route.request().postDataJSON(), { version: 2, session_id: "one", turn_id: "missed" });
+    waiting.current.status = "succeeded";
+    waiting.status = "in_review";
+    waiting.current.binding.turn_id = "missed";
+    waiting.current.turns.push({ turn_id: "missed", origin: "imported", status: "succeeded",
+      started_at: Date.now(), finished_at: Date.now(), prompt_preview: "Verify progress", files: 0 });
+    return route.fulfill({ json: waiting });
+  });
+  await composerTask.click();
+  await taskPicker.getByText("Verify progress", { exact: true }).waitFor();
+  if (process.env.TASK_RECOVERY_SHOT) {
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+    await taskPicker.getByText("补记最近一轮").waitFor();
+    await taskPicker.screenshot({ path: process.env.TASK_RECOVERY_SHOT });
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+  }
+  await taskPicker.getByRole("button", { name: "Add latest turn to run" }).click();
+  await composerTask.getByText(/Continue task/).waitFor();
+  assert.equal(sentPrompts.length, 2);
+  // A specific turn must use its own evidence without changing the selected candidate.
+  const imported = page.locator('[data-task-turn="missed"]');
+  await page.route("**/tasks/waiting/runs/attempt/turns/missed", route => route.fulfill({ json: {
+    prompt: "Verify progress", result: { assistant_text: "**Verified.**", touched_paths: [] },
+  } }));
+  const reviews = [];
+  await page.route("**/tasks/waiting/runs/attempt/review", route => {
+    assert.equal(route.request().method(), "POST");
+    const body = route.request().postDataJSON();
+    reviews.push(body);
+    waiting.version++;
+    waiting.status = "done";
+    waiting.current.review = { ...body, at: Date.now(), reviewer: "user:local" };
+    return route.fulfill({ json: waiting });
+  });
+  await imported.getByRole("button", { name: "Accept this turn" }).click();
+  await audit.locator(".review-preview strong").filter({ hasText: "Verified." }).waitFor();
+  assert.ok(!await audit.getByRole("checkbox", { name: /Task message 0/ }).isChecked());
+  assert.ok(await audit.getByRole("checkbox", { name: /Verify progress/ }).isChecked());
+  await audit.locator('[name="note"]').fill("OK");
+  await audit.getByRole("button", { name: "Submit audit" }).click();
+  await audit.waitFor({ state: "hidden" });
+  assert.deepEqual(reviews, [{ version: 2, decision: "accept", evidence: "**Verified.**", note: "OK",
+    source_turn_ids: ["missed"], through_turn_id: "missed" }]);
+  assert.equal(waiting.current.candidate_turn_id, "draft");
+  await imported.getByText("Accepted", { exact: true }).waitFor();
+  assert.equal(await acceptTask.count(), 0);
   const revise = page.locator('[data-acp-session="one"]').getByTestId("composer-revise");
   await composerTask.getByText(/Follow-up discussion/).waitFor();
   await revise.click();
@@ -460,7 +582,7 @@ try {
     prompt_preview: "What did we agree on?", reply_preview: "We agreed.", started_at: Date.now(), finished_at: Date.now() };
   waiting.discussions = [discussion];
   sessions[0].events.push(...["user_prompt", "assistant_message", "turn_end"].map((kind, i) => ({
-    kind, session_id: "one", turn_id: "discussion", seq: 7 + i, created_at: Date.now(),
+    kind, session_id: "one", turn_id: "discussion", seq: 10 + i, created_at: Date.now(),
     payload: i === 2 ? { stop_reason: "end_turn" } : { text: i ? discussion.reply_preview : discussion.prompt_preview },
   })));
   await page.route("**/acp/sessions/one/events?*", route => route.fulfill({ json: {
@@ -492,6 +614,9 @@ try {
   await composerTask.getByText(/Address feedback/).waitFor();
   await revise.click();
   await composerTask.getByText(/Follow-up discussion/).waitFor();
+  waiting.current.review.note = "";
+  await refreshWork();
+  await revise.getByText("Continue editing").waitFor();
   if (await inspector.isVisible()) await toggleSettings.press("Enter");
   await toggleSettings.press("Enter");
   await inspector.locator('[data-acp-settings-tab="settings"]').click();
@@ -504,6 +629,9 @@ try {
   assert.equal(sessions[0].work_context, null);
   await toggleSettings.press("Enter");
   rootTask = branch = waiting = undefined;
+  // Clear the fixture tree before measuring the sidebar so polling can't resize it mid-drag.
+  await refreshWork();
+  await sidebar.locator('[data-task-node="root"]').waitFor({ state: "detached" });
   const projectSession = linkedSession("one");
   assert.equal(await links.locator("[data-acp-workspace-row]").count(), 0);
   await projectSession.getByText("External fixture", { exact: true }).waitFor();

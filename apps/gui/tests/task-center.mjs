@@ -160,7 +160,10 @@ try {
           : (siblings.at(-1)?.sort_order ?? 0) + 1);
       }
       if (action.kind === "pause" || action.kind === "resume") node.paused = action.kind === "pause";
-      if (action.kind === "complete") node.status = "done";
+      if (action.kind === "complete") {
+        node.status = "done";
+        delete node.attention;
+      }
       return reply(node);
     }
     return route.fulfill({ status: 404, json: {} });
@@ -464,11 +467,11 @@ try {
   await autoReturn.uncheck();
   await button(dialog, "Submit audit").waitFor();
   await autoReturn.check();
-  await fill("note", "Revise the report.");
+  assert.equal(await auditNote.evaluate(el => el.required), false);
   await page.route("**/tasks/*/runs/run/review", route => {
     const request = route.request().postDataJSON();
     assert.equal(request.redispatch, true);
-    assert.equal(request.note, "Revise the report.");
+    assert.equal(request.note, "");
     return route.fulfill({ status: 409, json: { error: "Session busy" } });
   }, { times: 1 });
   await button(dialog, "Return and dispatch").click();
@@ -615,8 +618,10 @@ try {
   await button(dialog, "Preview").click();
   await preview.locator("table").waitFor();
   task.title = originalTitle;
+  await auditNote.clear();
   await submit();
   assert.equal(task.current.review.decision, "accept");
+  assert.equal(task.current.review.note, "");
   assert.equal(task.current.review.evidence, task.current.result.assistant_text);
   assert.equal(task.current.review.reviewer, "user:local");
   await button(pane, "Needs attention").waitFor({ state: "hidden" });
@@ -844,7 +849,8 @@ try {
   await submit();
   await entries.getByText(group.title).waitFor({ state: "hidden" });
   assert.equal(tasks.length, 2);
-  await taskAction(root, "Complete task");
+  await taskRow(root).getByText("In review", { exact: true }).click();
+  await dialog.getByRole("heading", { name: "Complete task" }).waitFor();
   await submit();
   assert.equal(root.status, "done");
   assert.equal(await button(detail, "Split task").count(), 0);
@@ -1087,9 +1093,28 @@ try {
   await capturePane("dashboard-live");
   const sideBound = dashboard.locator('[data-task-node="bound"]').getByRole("treeitem");
   await sideBound.press("ArrowRight");
-  await dashboard.locator('[data-kind="runs"][data-task-id="bound"]').getByRole("treeitem").click();
+  assert.equal(await dashboard.locator('[data-kind="runs"]').count(), 0);
+  assert.equal(await dashboard.locator('[data-task-node="reserved"]').getByRole("treeitem").getAttribute("aria-expanded"), null);
   const sideAttempts = dashboard.locator('[data-kind="attempt"][data-task-id="bound"]');
   assert.equal(await sideAttempts.count(), 2);
+  assert.equal(await sideAttempts.getByText(linked.title, { exact: true }).count(), 2);
+  assert.deepEqual(await sideAttempts.locator("small").allTextContents(), ["#2", "#1"]);
+  const sideCurrent = sideAttempts.first().getByRole("treeitem");
+  for (const [row, label] of [[sideBound, "运行中"], [sideCurrent, "运行中"], [sideAttempts.last(), "执行成功"]]) {
+    const dot = row.getByRole("img", { name: label, exact: true });
+    await dot.hover();
+    assert.equal(await dot.getAttribute("title"), label);
+    assert.equal(await dot.textContent(), "");
+    assert.ok(await dot.evaluate(el => getComputedStyle(el, "::before").width === getComputedStyle(el, "::before").height
+      && parseFloat(getComputedStyle(el, "::before").width) > 0));
+  }
+  assert.equal(Number(await sideCurrent.getAttribute("aria-level")), Number(await sideBound.getAttribute("aria-level")) + 1);
+  await sideBound.press("ArrowRight");
+  assert.ok(await sideCurrent.evaluate(el => el === document.activeElement));
+  await sideCurrent.press("ArrowLeft");
+  assert.ok(await sideBound.evaluate(el => el === document.activeElement));
+  await button(sideAttempts.first(), "打开会话").waitFor();
+  assert.ok(await dashboard.evaluate(fits));
   await sideAttempts.last().getByRole("treeitem").click();
   await list.getByRole("treeitem", { selected: true }).getByText("第 1 次尝试").waitFor();
   await sideAttempts.first().getByRole("treeitem").click();
@@ -1135,6 +1160,21 @@ try {
   assert.equal(bound.description, "追加输出校验");
   assert.equal(bound.current.status, "running");
   assert.equal(bound.current.task_context.task.description, "");
+  // An interrupted run can resume only from the session still bound to that attempt.
+  bound.current.status = "unknown";
+  bound.status = "blocked";
+  Object.assign(linked, { status: "stopped", live: false });
+  await update({});
+  await button(center, "刷新").press("Enter");
+  await active.getByText("结果未知").waitFor();
+  await taskRow(bound).dblclick();
+  const recover = button(detail, "回原会话恢复任务");
+  await recover.waitFor();
+  await update({ work_context: { ...linked.work_context, run_id: "another-run" } });
+  await recover.waitFor({ state: "hidden" });
+  await update({});
+  await recover.waitFor();
+  await taskRow(bound).dblclick();
   bound.current.status = "succeeded";
   bound.status = "in_review";
   // Continuation is limited to the original harness and approved alternatives.
@@ -1188,7 +1228,7 @@ try {
   });
   await button(center, "Refresh").click();
   await active.getByText(/4 turns/).waitFor();
-  await taskRow(bound).getByText("Awaiting audit").waitFor();
+  await taskRow(bound).getByText("In review", { exact: true }).waitFor();
   if (await active.getByRole("treeitem").getAttribute("aria-expanded") === "false") await active.getByRole("treeitem").click();
   const revised = list.locator('[data-turn-id="step-2"]');
   await revised.getByRole("treeitem").click();
@@ -1196,7 +1236,8 @@ try {
   await revised.locator('[data-turn-diff="t:step-2"] [data-turn-diff-file="fields.csv"]').waitFor();
   await button(revised, "Use as result").click();
   await revised.getByText("Candidate").waitFor();
-  await taskAction(bound, "Audit result");
+  await taskRow(bound).getByText("In review", { exact: true }).click();
+  await dialog.getByRole("heading", { name: "Audit result" }).waitFor();
   const choices = dialog.locator(".review-turns input");
   assert.equal(await choices.nth(3).isDisabled(), true);
   assert.equal(await choices.nth(2).isChecked(), true);
@@ -1385,6 +1426,75 @@ try {
   assert.equal(await taskRow(delivery).locator(".task-attention").innerText(), "1");
   await dashboard.locator('[data-task-node="' + source.id + '"] .work-status').click();
   assert.deepEqual(await page.evaluate(() => window.openedSessions), Array(3).fill("deep-session"));
+
+  // A completed branch and a new agent result share one filter but offer different actions.
+  source.status = "done";
+  delete source.attention;
+  delete source.current;
+  deepest.attention = "review";
+  Object.assign(release, { status: "in_review", attention: "review",
+    current: { id: "run", attempt: 1, status: "succeeded", created_at: now, finished_at: now,
+      result: { assistant_text: "交付报告已生成", touched_paths: [] } } });
+  await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+  await button(center, "刷新").click();
+  const pendingReview = pane.locator('.task-totals button[title="待验收"]');
+  await pendingReview.getByText("2", { exact: true }).waitFor();
+  await pendingReview.click();
+  await deepRow.getByText("待验收", { exact: true }).waitFor();
+  const auditDot = button(dashboard, "审计结果 · " + release.title);
+  await auditDot.waitFor();
+  assert.equal(await auditDot.textContent(), "");
+  assert.equal(await dashboard.locator('[data-task-node="' + source.id + '"]').count(), 0);
+  await attentionFilter.selectOption({ label: "待验收" });
+  assert.equal(await attentionFilter.inputValue(), "in_review");
+  assert.equal(await list.locator('[data-kind="task"] .work-status[data-status="in_review"]').count(), 2);
+  // Activating the status must not toggle the row, switch tasks or reset filtering.
+  const releaseRow = taskRow(release);
+  const expandedBefore = await releaseRow.getAttribute("aria-expanded");
+  await button(releaseRow, "审计结果 · " + release.title).press("Enter");
+  await dialog.getByRole("heading", { name: "审计结果" }).waitFor();
+  await button(dialog, "返回").click();
+  assert.equal(await releaseRow.getAttribute("aria-expanded"), expandedBefore);
+  assert.equal(await taskRow(deepest).getAttribute("aria-selected"), "true");
+  await taskRow(deepest).getByText(deepest.title, { exact: true }).dblclick();
+  const overviewStatus = detail.locator(".work-overview .work-meta").getByText("待验收", { exact: true });
+  await overviewStatus.click();
+  await dialog.getByRole("heading", { name: "确认完成" }).waitFor();
+  await button(dialog, "返回").click();
+  await overviewStatus.waitFor();
+  assert.equal(await attentionFilter.inputValue(), "in_review");
+  await taskRow(deepest).click({ button: "right" });
+  await menu("确认完成").waitFor();
+  assert.equal(await menu("审计结果").count(), 0);
+  await page.keyboard.press("Escape");
+  await taskRow(release).click({ button: "right" });
+  await menu("审计结果").waitFor();
+  assert.equal(await menu("确认完成").count(), 0);
+  await page.keyboard.press("Escape");
+
+  // Sidebar acceptance opens in place, preserves the filter and pins the reviewed version.
+  await auditDot.click();
+  await dialog.getByRole("heading", { name: "审计结果" }).waitFor();
+  await dialog.getByText("交付报告已生成", { exact: true }).waitFor();
+  assert.equal(release.current.review, undefined);
+  release.version++;
+  await page.evaluate(async id => (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(id), release.project_id);
+  await dialog.getByRole("alert").filter({ hasText: "记录已更新" }).waitFor();
+  assert.ok(await button(dialog, "提交审计").isDisabled());
+  await button(dialog, "返回").click();
+  await auditDot.press("Enter");
+  await submit();
+  assert.equal(release.current.review.decision, "accept");
+  assert.equal(release.current.review.version, release.version);
+  await pendingReview.getByText("1", { exact: true }).waitFor();
+  assert.equal(await pendingReview.getAttribute("aria-pressed"), "true");
+  await button(deepRow, "确认完成 · " + deepest.title).click();
+  await dialog.getByRole("heading", { name: "确认完成" }).waitFor();
+  assert.equal(deepest.status, "in_review");
+  await submit();
+  assert.equal(deepest.status, "done");
+  assert.equal(await attentionFilter.inputValue(), "in_review");
+  await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
   await button(sidebar, "Global workbench").click();
   await tab("Tasks");
   await center.locator(".work-empty").waitFor();

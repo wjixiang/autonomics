@@ -203,7 +203,7 @@ enum Status {
 }
 
 impl Status {
-    fn occupies_workspace(self) -> bool {
+    fn is_unresolved(self) -> bool {
         matches!(
             self,
             Self::Preparing | Self::Dispatching | Self::Running | Self::Unknown
@@ -281,6 +281,15 @@ impl ExecutionResult {
 }
 
 impl Run {
+    fn reserved_session(&self) -> Option<&str> {
+        if self.status != Status::Queued && !self.status.is_unresolved() {
+            return None;
+        }
+        self.claimed_session_id
+            .as_deref()
+            .or_else(|| self.binding.as_ref().map(|b| b.session_id.as_str()))
+    }
+
     fn planned() -> Self {
         Self {
             id: Uuid::nil(),

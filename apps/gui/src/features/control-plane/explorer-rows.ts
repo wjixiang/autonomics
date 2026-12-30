@@ -51,11 +51,12 @@ export function explorerRows(tree: TaskIndex, t: TFunction<"work">, sidebar = fa
     const base = { task, depth };
     if (task.current) {
       const folder = task.id + "/runs";
-      rows.push({ ...base, kind: "runs", key: folder, name: t("runs"), count: task.history.length + 1, initiallyOpen: !sidebar && liveRun(task.current) });
-      // Stable run IDs keep an expanded record attached to the same attempt after a retry.
+      if (!sidebar) rows.push({ ...base, kind: "runs", key: folder, name: t("runs"), count: task.history.length + 1, initiallyOpen: liveRun(task.current) });
+      // Sidebar sessions are direct children but keep the keys used to reveal attempts in the task center.
       for (const run of [task.current, ...task.history.slice().reverse()]) {
+        if (sidebar && !run.binding?.session_id && !run.claimed_session_id) continue;
         const key = folder + "/" + run.id;
-        rows.push({ task, run, depth: depth + 1, kind: "attempt", key, name: t("attempt", { n: run.attempt }) });
+        rows.push({ task, run, depth: sidebar ? depth : depth + 1, kind: "attempt", key, name: t("attempt", { n: run.attempt }) });
         if (sidebar) continue;
         run.turns?.forEach((turn, index) => {
           const name = turn.prompt_preview || run.task_context?.task?.title || t("runOutput");

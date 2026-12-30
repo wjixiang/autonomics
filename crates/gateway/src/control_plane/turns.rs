@@ -3,7 +3,7 @@
 use super::*;
 use turso::Connection;
 
-/// Discussion does not participate in execution, review or workspace ownership.
+/// Discussion does not participate in execution or review.
 /// Full messages remain in the source ACP session.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(super) struct TaskDiscussion {
@@ -36,6 +36,8 @@ pub(super) struct TaskTurn {
 pub(super) enum TurnOrigin {
     Dispatch,
     Chat,
+    Recovery,
+    Imported,
     Revision,
 }
 
@@ -55,6 +57,47 @@ impl ExecutionResult {
 }
 
 impl Run {
+    // A new message in the original session can resume interrupted work.
+    // Retrying the original dispatch still requires a resolved outcome.
+    pub(super) fn can_follow_up(&self) -> bool {
+        self.review.is_none()
+            && matches!(
+                self.status,
+                Status::Succeeded | Status::Unknown | Status::Failed
+            )
+    }
+
+    async fn preserve_first_turn(&mut self, conn: &Connection, task: Uuid) -> Result<()> {
+        if !self.turns.is_empty() {
+            return Ok(());
+        }
+        let turn = self
+            .single_turn()
+            .ok_or(Error::Conflict("no original turn"))?;
+        insert(
+            conn,
+            task,
+            self.id,
+            self.binding.as_ref().ok_or(Error::Missing)?,
+            &TaskTurnDetail {
+                prompt: String::new(),
+                task_context: self.task_context.clone(),
+                result: self.result.clone(),
+            },
+        )
+        .await?;
+        if self.status == Status::Succeeded
+            && self
+                .result
+                .as_ref()
+                .is_some_and(ExecutionResult::has_content)
+        {
+            self.candidate_turn_id = Some(turn.turn_id);
+        }
+        self.turns.push(turn);
+        Ok(())
+    }
+
     pub(super) fn turn(&self, id: Uuid) -> Result<&TaskTurn> {
         self.turns
             .iter()
@@ -116,6 +159,129 @@ pub(super) async fn read_turn(
         .await?;
     let row = rows.next().await?.ok_or(Error::Missing)?;
     Ok(serde_json::from_str(&row.get::<String>(0)?)?)
+}
+
+impl ControlPlane {
+    // Older clients sent messages as context-only after an interruption.
+    // Import just the explicitly selected reply, never replay it through ACP.
+    pub(super) async fn recover_chat_turn(
+        &self,
+        id: Uuid,
+        run_id: Uuid,
+        version: u64,
+        session: String,
+        turn: Uuid,
+    ) -> Result<Task> {
+        let _gate = self.work_gate.lock().await;
+        let summary = self
+            .acp
+            .idle_work_session(&session)
+            .await
+            .map_err(|_| Error::Conflict("original session is not idle"))?;
+        let work = summary
+            .work_context
+            .filter(|w| w.task_id == id && w.run_id == Some(run_id))
+            .ok_or(Error::Conflict("session binding changed"))?;
+        let events = self.acp.get_session(&session).await?.events;
+        let key = turn.to_string();
+        let prompt = events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "user_prompt")
+            .filter(|e| e.turn_id.as_deref() == Some(&key) && e.payload["skip_task"] != true)
+            .ok_or(Error::Conflict("select the latest eligible message"))?;
+        let text = prompt.payload["text"]
+            .as_str()
+            .filter(|text| !acp::manager::native_invocation(text))
+            .ok_or(Error::Conflict("cannot import a command"))?;
+        let binding = Binding {
+            session_id: session,
+            turn_id: turn,
+        };
+        let mut result = worker::recover_result(&binding, &events);
+        if result.status() != Status::Succeeded {
+            return Err(Error::Conflict("no unambiguous completed reply"));
+        }
+        let end = events
+            .iter()
+            .find(|e| {
+                e.turn_id.as_deref() == Some(&key) && e.kind == "turn_end" && e.seq > prompt.seq
+            })
+            .ok_or(Error::Conflict("missing terminal event"))?;
+        let (diff, paths) = acp::TurnDiffSnapshot::from_events(&binding.session_id, &key, &events);
+        result.touched_paths = paths;
+        if !result.has_content() && diff.edits.is_empty() {
+            return Err(Error::Conflict("empty reply"));
+        }
+
+        let mut conn = self.store.db.lock().await;
+        let mut tree = store::load(&conn).await?;
+        let mut task = tree.take(id)?;
+        task.check_version(version)?;
+        store::project_access(&conn, &task).await?;
+        task.active()?;
+        tree.dispatchable(&task)?;
+        let run = &mut task.current;
+        let previous = run
+            .binding
+            .as_ref()
+            .ok_or(Error::Conflict("no original session"))?;
+        let previous_id = previous.turn_id.to_string();
+        if run.id != run_id
+            || run.review.is_some()
+            || !matches!(run.status, Status::Unknown | Status::Failed)
+            || work.project_id != task.project_id
+            || summary.workspace_id.as_ref() != Some(&task.input.workspace_id)
+            || run.harness_id.as_ref() != Some(&summary.harness_id)
+            || previous.session_id != binding.session_id
+            || !events.iter().any(|e| {
+                e.kind == "user_prompt"
+                    && e.turn_id.as_deref() == Some(&previous_id)
+                    && e.seq < prompt.seq
+            })
+            || run.turns.iter().any(|t| t.turn_id == turn)
+        {
+            return Err(Error::Conflict("attempt or original session changed"));
+        }
+        let tx = conn.transaction().await?;
+        run.preserve_first_turn(&tx, id).await?;
+        if !diff.edits.is_empty() || !result.touched_paths.is_empty() {
+            diffs::save(&tx, id, run_id, turn, &diff).await?;
+            result.diff_turn_id = Some(turn);
+        }
+        let files = result.touched_paths.len();
+        let detail = TaskTurnDetail {
+            prompt: text.into(),
+            task_context: None,
+            result: Some(result),
+        };
+        insert(&tx, id, run_id, &binding, &detail).await?;
+        run.turns.push(TaskTurn {
+            turn_id: turn,
+            origin: Some(TurnOrigin::Imported),
+            prompt_preview: text.chars().take(120).collect(),
+            model: None,
+            started_at: prompt.created_at,
+            finished_at: Some(end.created_at),
+            status: Status::Succeeded,
+            files,
+        });
+        if run.candidate_turn_id.is_none() {
+            run.candidate_turn_id = Some(turn);
+            run.result = detail.result;
+        }
+        run.binding = Some(binding);
+        run.status = Status::Succeeded;
+        run.finished_at = Some(end.created_at);
+        run.cancel_requested_at = None;
+        task.bump();
+        tree.nodes.insert(id, task);
+        tree.refresh()?;
+        let task = tree.take(id)?;
+        store::save(&tx, &task).await?;
+        tx.commit().await?;
+        Ok(task)
+    }
 }
 
 impl Store {
@@ -182,7 +348,7 @@ impl Store {
     }
 
     // The session/turn pair identifies an invocation, even across restarts.
-    // Commit its registration and workspace claim before submission to ACP.
+    // Commit its registration before submission to ACP.
     pub(super) async fn register_turn(
         &self,
         id: Uuid,
@@ -209,39 +375,32 @@ impl Store {
             Vec::new()
         };
         let tx = conn.transaction().await?;
-        let followup = !revise && task.current.status == Status::Succeeded;
-        if followup && task.current.turns.is_empty() {
-            let old = &mut task.current;
-            let turn = old
-                .single_turn()
-                .ok_or(Error::Conflict("no original turn"))?;
-            insert(
-                &tx,
-                id,
-                old.id,
-                old.binding.as_ref().ok_or(Error::Missing)?,
-                &TaskTurnDetail {
-                    prompt: String::new(),
-                    task_context: old.task_context.clone(),
-                    result: old.result.clone(),
-                },
-            )
-            .await?;
-            if old
-                .result
-                .as_ref()
-                .is_some_and(ExecutionResult::has_content)
-            {
-                old.candidate_turn_id = Some(turn.turn_id);
-            }
-            old.turns.push(turn);
+        let followup = task.current.can_follow_up();
+        let interrupted = followup && task.current.status != Status::Succeeded;
+        if followup {
+            task.current.preserve_first_turn(&tx, id).await?;
         }
+        let previous = interrupted.then(|| {
+            serde_json::json!({
+                "turn_id": task.current.last_turn_id(), "status": task.current.status
+            })
+        });
         bind(&mut task)?;
         tree.dispatchable(&task)?;
-        if revise {
+        if revise || interrupted {
             task.status = TaskStatus::InProgress;
         }
         let mut context = tree.context(&task)?;
+        let mut origin = origin;
+        if let Some(previous) = previous {
+            context["recovery"] = previous;
+            origin = TurnOrigin::Recovery;
+            // The interrupted turn keeps its own result. Only an earlier
+            // successful candidate remains a deliverable during recovery.
+            if task.current.candidate_turn_id.is_none() {
+                task.current.result = None;
+            }
+        }
         if revise {
             context["resumed_from"] = serde_json::json!(run_id);
         }
@@ -250,6 +409,15 @@ impl Store {
         }
         let run = &mut task.current;
         let binding = run.binding.as_ref().ok_or(Error::Missing)?;
+        // A session can already be reserved for a different task while its
+        // worker is preparing. The current task was taken out of the tree.
+        if tree
+            .nodes
+            .values()
+            .any(|other| other.current.reserved_session() == Some(binding.session_id.as_str()))
+        {
+            return Err(Error::Conflict("session has an unresolved task"));
+        }
         if !followup {
             run.task_context = Some(context.clone());
         }
