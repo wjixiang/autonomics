@@ -962,8 +962,12 @@ try {
   await button(center, "刷新").click();
   await search.fill(modeTask.title);
   await button(list, "派发「" + modeTask.title + "」").click();
+  const modeChoices = dialog.locator("button[data-work-mode]");
+  await modeChoices.first().waitFor();
+  assert.deepEqual(await modeChoices.allTextContents(), ["普通", "计划", "目标"]);
+  assert.equal(new Set(await modeChoices.evaluateAll(items => items.map(item => getComputedStyle(item).color))).size, 3);
   await dialog.getByTestId("mode-plan").click();
-  await dialog.locator('[type="submit"]').click();
+  await button(dialog, "制定计划").click();
   await button(dialog, "手工编辑").click();
   await dialog.locator("textarea").first().fill("## 验证方案\n\n1. 复现问题\n2. 修复换行处理\n3. 核对列顺序");
   await button(dialog, "保存为新版本").click();

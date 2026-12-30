@@ -118,6 +118,7 @@ const snapshot = {
 const stats = {
   acpCommandProbes: 0,
   acpPrompts: [],
+  acpStarts: 0,
   acpRenames: [],
   sideQuestions: [],
 };
@@ -169,6 +170,7 @@ const mock = http.createServer((req, res) => {
   }
   if (path === '/api/v1/acp/sessions/sess-1') return json(acpSession);
   if (path === '/api/v1/acp/sessions/sess-1/start' && req.method === 'POST') {
+    stats.acpStarts += 1;
     acpSession.live = true;
     acpSession.status = 'idle';
     return json(acpSession);
@@ -248,6 +250,7 @@ try {
   const acpPane = page.locator('[data-acp-session="sess-1"]');
   const acpComposer = acpPane.locator('[data-composer-input]');
   await acpComposer.waitFor({ state: 'visible' });
+  assert.equal(await acpPane.getByTestId('composer-slash-trigger').count(), 0, 'desktop toolbar has no slash command button');
 
   // Trigger `/` on dormant session -> probes commands and groups Commands + Skills
   await acpComposer.click();
@@ -268,13 +271,12 @@ try {
   await acpMenu.waitFor({ state: 'detached' });
   assert.equal(await acpComposer.getAttribute('data-composer-value'), '/compact ', 'clicking command option completes instead of sending');
   assert.equal(stats.acpPrompts.length, 0, 'clicking command option must not send prompt');
-  await acpPane.getByRole('button', { name: /未运行，点击启动/ }).click();
-  await acpPane.getByRole('button', { name: '发送', exact: true }).waitFor();
-  await acpComposer.press('Control+Enter');
+  await acpPane.getByRole('button', { name: '发送', exact: true }).click();
   await page.waitForFunction(
     () => document.querySelector('[data-acp-session="sess-1"] [data-composer-input]')?.getAttribute('data-composer-value') === '',
   );
   assert.equal(stats.acpPrompts.length, 1);
+  assert.equal(stats.acpStarts, 0, "sending directly uses the prompt endpoint");
   assert.equal(stats.acpPrompts[0].text, '/compact');
 
   // Command with input_hint: Tab/Enter completes `/review `, highlights pill, shows ghost hint

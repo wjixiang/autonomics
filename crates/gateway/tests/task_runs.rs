@@ -47,14 +47,31 @@ async fn fixture(daemon: &TestGateway) -> Value {
                     echo '{"jsonrpc":"2.0","id":'"$n"',"result":{"stopReason":"end_turn"}}'
                     read -r prompt || exit 0
                 done ;;
-            *goal-example*)
+            *mode-switch*)
+                while ! test -f "$PROBE/release"; do sleep 0.02; done
+                for n in 3 4 5 6; do
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"final-deliverable"}}}}'
+                    echo '{"jsonrpc":"2.0","id":'"$n"',"result":{"stopReason":"end_turn"}}'
+                    read -r prompt || exit 0
+                done ;;
+            *"Plan the report"*|*goal-example*)
+                n=3
+                case "$prompt" in
+                    *"Plan the report"*)
+                        printf '%s\n' "$prompt" > "$PROBE/plan-prompt"
+                        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Live report plan"}}}}'
+                        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+                        read -r prompt || exit 0
+                        n=4 ;;
+                esac
                 printf '%s\n' "$prompt" >> "$PROBE/goal-turns"
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"plan","entries":[{"content":"Write draft","status":"completed"},{"content":"Verify","status":"in_progress"}]}}}'
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"first draft"}}}}'
-                echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+                echo '{"jsonrpc":"2.0","id":'"$n"',"result":{"stopReason":"end_turn"}}'
                 read -r prompt || exit 0
                 printf '%s\n' "$prompt" >> "$PROBE/goal-turns"
                 echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"final-deliverable"}}}}'
-                echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+                echo '{"jsonrpc":"2.0","id":'"$((n+1))"',"result":{"stopReason":"end_turn"}}'
                 ;;
             *resume_verified_work*)
                 printf '%s\n' "$prompt" >> "$PROBE/recovery"
@@ -1105,13 +1122,20 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
         echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true}}}}'
         IFS= read -r open
         echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"worker"}}'
-        IFS= read -r prompt
-        printf '%s' "$prompt" > "$PROBE/prompt.tmp"
-        mv "$PROBE/prompt.tmp" "$PROBE/prompt"
-        while ! test -f "$PROBE/finish"; do sleep 0.03; done
-        echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"worker","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}'
-        echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
-        cat >/dev/null
+        n=3
+        while IFS= read -r prompt; do
+            case "$prompt" in
+                *"Refine the follow-up tasks"*)
+                    while ! test -f "$PROBE/finish-plan"; do sleep 0.03; done ;;
+                *)
+                    printf '%s' "$prompt" > "$PROBE/prompt.tmp"
+                    mv "$PROBE/prompt.tmp" "$PROBE/prompt"
+                    while ! test -f "$PROBE/finish"; do sleep 0.03; done
+                    echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"worker","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}' ;;
+            esac
+            echo '{"jsonrpc":"2.0","id":'"$n"',"result":{"stopReason":"end_turn"}}'
+            n=$((n+1))
+        done
     "#;
     let harness = daemon
         .acp
@@ -1212,6 +1236,7 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     let mut spoof = create.clone();
     spoof["workspace_id"] = json!("other");
     assert_eq!(call("task_create", spoof).await["isError"], true);
+    let mut changes = daemon.acp.subscribe();
     let created = payload(call("task_create", create.clone()).await);
     assert_eq!(
         payload(call("task_create", create.clone()).await)["run_id"],
@@ -1225,6 +1250,9 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
         )
         .await,
     );
+    assert_eq!(std::iter::from_fn(|| changes.try_recv().ok()).filter(|event|
+        matches!(event, acp::AcpGatewayEvent::TaskTreeChanged { project_id } if project_id == "p")
+    ).count(), 2, "only committed creates and updates refresh the tree");
     let url = format!("http://{}/api/v1/tasks/{id}", daemon.addr);
     let stored = send(http.get(&url), &daemon.token, StatusCode::OK).await;
     assert_eq!(
@@ -1322,6 +1350,93 @@ async fn project_session_creates_work_and_only_bound_turn_reports_progress() {
     assert_eq!(result["result"]["assistant_text"], "done");
     assert_eq!(result["task"]["status"], "in_review");
     assert_eq!(result["checkpoint"]["completed"], json!(["checked"]));
+
+    // Plan from the original worker after delivery. Its MCP grant is scoped
+    // to the bound subtree and the lifetime of this user turn.
+    let child = planned["task_id"].clone();
+    let edit = json!({"task_id":child, "version":planned["version"], "title":"Verify scores"});
+    assert_eq!(report("task_update", edit.clone()).await["isError"], true);
+    let receipt = send(
+        http.post(format!("{base}/acp/sessions/{worker}/prompt"))
+            .json(&json!({
+                "text":"Refine the follow-up tasks", "plan_only":true,
+                "task_target":{"task_id":id, "project_id":"p", "run_id":run["id"]}
+            })),
+        &daemon.token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    assert!(
+        daemon
+            .acp
+            .is_active_turn(worker, receipt["turn_id"].as_str().unwrap())
+            .await
+    );
+    // A completed dispatch may have released and relaunched its idle process.
+    let token = daemon.acp.relay().grants.token_of(worker).await.unwrap();
+    let report = |name, args| project_rpc(&daemon, &token, name, args);
+    let list = payload(report("task_list", json!({})).await);
+    assert_eq!(list["tasks"].as_array().unwrap().len(), 5);
+    let detail = payload(report("task_get", json!({"task_id":child})).await);
+    let mut edit = edit;
+    edit["version"] = detail["task"]["version"].clone();
+    let updated = payload(report("task_update", edit.clone()).await);
+    assert_eq!(updated["title"], "Verify scores");
+    assert_eq!(report("task_update", edit.clone()).await["isError"], true);
+    let new_child = payload(
+        report(
+            "task_create",
+            json!({"task_id":Uuid::new_v4(), "parent_id":cursor, "title":"Recheck totals"}),
+        )
+        .await,
+    );
+    assert_eq!(new_child["parent_id"], cursor);
+    assert!(new_child["run_id"].is_null());
+    assert_eq!(
+        report("task_get", json!({"task_id":parent})).await["isError"],
+        true
+    );
+    assert_eq!(
+        report(
+            "task_create",
+            json!({"task_id":Uuid::new_v4(), "parent_id":parent, "title":"Outside"})
+        )
+        .await["isError"],
+        true
+    );
+    assert_eq!(
+        report(
+            "task_update",
+            json!({"task_id":parent, "version":1, "title":"Outside"})
+        )
+        .await["isError"],
+        true
+    );
+    std::fs::write(probe.join("finish-plan"), "").unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while daemon
+            .acp
+            .is_active_turn(worker, receipt["turn_id"].as_str().unwrap())
+            .await
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    edit["version"] = updated["version"].clone();
+    assert_eq!(report("task_update", edit).await["isError"], true);
+    assert_eq!(
+        report("task_get", json!({"task_id":child})).await["isError"],
+        true
+    );
+    let after = send(http.get(&url), &daemon.token, StatusCode::OK).await;
+    assert_eq!(after["current"]["id"], run["id"]);
+    assert_eq!(after["current"]["result"]["assistant_text"], "done");
+    assert_eq!(
+        after["current"]["binding"]["turn_id"],
+        run["binding"]["turn_id"]
+    );
     daemon.stop().await;
 }
 
@@ -2762,6 +2877,7 @@ async fn execution_mode_plan_to_goal_and_interactive_goal_share_one_attempt() {
             .json(&json!({"title":"goal-example","project_id":"p"})))
         .await;
         let policy = json!({"mode":"goal","task_version":task["version"],"done_when":"deliver a finished document"});
+        let mut events = daemon.acp.subscribe();
         if chat {
             let session=daemon.acp.create_session(serde_json::from_value(json!({
                 "harness_id":input["harness_id"],"workspace_id":input["workspace_id"],"auto_start":false
@@ -2811,6 +2927,11 @@ async fn execution_mode_plan_to_goal_and_interactive_goal_share_one_attempt() {
         assert_eq!(run["goal"]["checks"][0]["verdict"], "continue");
         assert_eq!(run["goal"]["checks"][1]["verdict"], "met");
         assert_eq!(done["attention"], "review");
+        assert!(
+            std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+                event, acp::AcpGatewayEvent::TaskTreeChanged { project_id } if project_id == "p"
+            ))
+        );
         if !chat {
             assert_eq!(run["task_context"]["approved_plan"], "## Regression plan");
         }
@@ -2824,6 +2945,409 @@ async fn execution_mode_plan_to_goal_and_interactive_goal_share_one_attempt() {
         assert!(!daemon.acp.home_dir().join("escaped").exists());
         daemon.stop().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn execution_mode_plan_uses_the_live_queue_tools_and_project_without_claiming() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    ok(http
+        .put(&url)
+        .json(&json!({"title":"Methods","project_id":"p"})))
+    .await;
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":input["harness_id"], "workspace_id":input["workspace_id"], "auto_start":false
+    })).unwrap()).await.unwrap().summary.id;
+    let endpoint = format!("{base}/acp/sessions/{session}");
+    http.put(format!("{endpoint}/work"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({"task_id":id}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let post = |input: Value| {
+        send(
+            http.post(format!("{endpoint}/prompt")).json(&input),
+            &daemon.token,
+            StatusCode::ACCEPTED,
+        )
+    };
+    let target = json!({"project_id":"p","task_id":id});
+    let first = post(json!({"text":"multi_begin: plan the methods","plan_only":true,
+        "task_target":target,"attachments":[{"name":"chart.png","mime_type":"image/png","data":"iVBORw0KGgo="}]})).await;
+    let second = post(json!({"text":"Old draft","plan_only":true,"task_target":target})).await;
+    assert_eq!(second["queued"], true);
+    let queue = daemon
+        .acp
+        .update_queued_prompt(
+            &session,
+            second["turn_id"].as_str().unwrap(),
+            "$project-tasks Include verification".into(),
+        )
+        .await
+        .unwrap();
+    assert!(queue[0].plan_only);
+    let native = post(json!({"text":"/help","plan_only":true,"task_target":target})).await;
+    let last = post(json!({"text":"Regular message","skip_task":true})).await;
+    let probe = daemon.acp.home_dir();
+    std::fs::write(probe.join("release"), "").unwrap();
+    let events =
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            loop {
+                let detail = daemon.acp.get_session(&session).await.unwrap();
+                if detail.events.iter().any(|e| {
+                    e.kind == "turn_end" && e.turn_id.as_deref() == last["turn_id"].as_str()
+                }) {
+                    break detail.events;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+    let raw = std::fs::read_to_string(probe.join("multi")).unwrap();
+    let prompts = raw
+        .lines()
+        .map(|line| {
+            let message: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(message["method"], "session/prompt");
+            message["params"]["prompt"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(prompts.len(), 4);
+    for (index, (receipt, text)) in [
+        (&first, "multi_begin: plan the methods"),
+        (&second, "$project-tasks Include verification"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let wire = &prompts[index];
+        assert_eq!(wire.matches("[Autonomics Plan mode").count(), 1);
+        let (before, guidance) = wire.split_once("[Autonomics Plan mode").unwrap();
+        assert!(before.contains(text));
+        assert!(!wire.contains("Old draft"));
+        for term in [
+            "task_list",
+            "task_get",
+            "task_create",
+            "task_update",
+            "MCP",
+            "skill",
+            &id.to_string(),
+            r#""project_id":"p""#,
+        ] {
+            assert!(guidance.contains(term), "{wire}");
+        }
+        let turn = receipt["turn_id"].as_str();
+        let prompt = events
+            .iter()
+            .find(|e| e.kind == "user_prompt" && e.turn_id.as_deref() == turn)
+            .unwrap();
+        assert_eq!(prompt.payload["text"], *text);
+        assert_eq!(prompt.payload["plan_only"], true);
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "tool_call" && e.turn_id.as_deref() == turn)
+        );
+        assert!(events.iter().any(|e| e.kind == "assistant_message"
+            && e.turn_id.as_deref() == turn
+            && e.payload.get("proposal").is_none()));
+    }
+    assert!(
+        prompts[0]
+            .split_once("[Autonomics Plan mode")
+            .unwrap()
+            .0
+            .contains("chart.png")
+    );
+    assert!(prompts[1].starts_with("$project-tasks Include verification"));
+    assert_eq!(native["queued"], true);
+    assert_eq!(prompts[2], "/help");
+    assert!(prompts[3].ends_with("Regular message"));
+    assert!(!prompts[3].contains("[Autonomics Plan mode"));
+    let task = ok(http.get(&url)).await;
+    assert!(task["current"].is_null() && task["plan"].is_null());
+    daemon.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn execution_mode_session_plan_and_goal_without_a_task() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id": input["harness_id"], "workspace_id":input["workspace_id"], "auto_start":false,
+    })).unwrap()).await.unwrap().summary.id;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let endpoint = format!("{base}/acp/sessions/{session}");
+    let tasks = || {
+        send(
+            http.get(format!("{base}/tasks")),
+            &daemon.token,
+            StatusCode::OK,
+        )
+    };
+    let before = tasks().await;
+    let plan = send(
+        http.post(format!("{endpoint}/plan"))
+            .json(&json!({"instruction":"draft only"})),
+        &daemon.token,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(plan, "## Regression plan");
+    assert!(!daemon.acp.home_dir().join("submitted").exists());
+    let proposal = send(
+        http.post(format!("{endpoint}/prompt"))
+            .json(&json!({"text":"Plan the report","plan_only":true,"skip_task":true})),
+        &daemon.token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let detail = daemon.acp.get_session(&session).await.unwrap();
+            if detail.events.iter().any(|e| {
+                e.kind == "turn_end" && e.turn_id.as_deref() == proposal["turn_id"].as_str()
+            }) {
+                assert!(detail.events.iter().any(|e| e.kind == "assistant_message"
+                    && e.payload["text"] == "Live report plan"
+                    && e.payload.get("proposal").is_none()));
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let prompt = std::fs::read_to_string(daemon.acp.home_dir().join("plan-prompt")).unwrap();
+    assert!(prompt.contains("Autonomics Plan mode") && prompt.contains("project_id"));
+    let wire: Value = serde_json::from_str(&prompt).unwrap();
+    assert!(
+        !wire["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(r#""focus""#)
+    );
+    let policy = json!({"mode":"goal"});
+    let mut events = daemon.acp.subscribe();
+    let mut plans = daemon.acp.subscribe();
+    send(
+        http.post(format!("{endpoint}/prompt")).json(&json!({
+            "text":"goal-example", "skip_task":true, "execution_policy":policy
+        })),
+        &daemon.token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let finished = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let state = daemon.acp.get_session(&session).await.unwrap().summary;
+            assert!(state.work_context.is_none());
+            if let Some(goal) = state.session_goal
+                && goal.reason.is_some()
+            {
+                break goal;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(finished.reason.as_deref(), Some("verified"));
+    assert_eq!(finished.turns, 2);
+    assert_eq!(
+        finished.objective, None,
+        "the previous proposal is not the objective"
+    );
+    let check = finished.last_check.as_ref().unwrap();
+    assert_eq!(check.verdict, acp::GoalVerdict::Met);
+    assert_eq!(check.reason, "verified");
+    assert!(check.unmet.is_empty());
+    let first_turn = finished.id.to_string();
+    assert!(std::iter::from_fn(|| plans.try_recv().ok()).any(|event| {
+        matches!(event, acp::AcpGatewayEvent::PlanUpdated { session_id, turn_id: Some(turn), entries }
+            if session_id == session && turn == first_turn && entries.len() == 2)
+    }));
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+        matches!(event, acp::AcpGatewayEvent::SessionUpdated { session: s }
+            if s.id == session && s.session_goal.as_ref().is_some_and(|goal|
+                goal.turns == 2 && goal.reason.is_none() && goal.last_check.as_ref().is_some_and(|check|
+                    check.verdict == acp::GoalVerdict::Continue && check.next_step == "finish the document")))
+    }));
+    let turns = std::fs::read_to_string(daemon.acp.home_dir().join("goal-turns")).unwrap();
+    assert_eq!(turns.lines().count(), 2);
+    assert!(!turns.contains("Autonomics Plan mode"));
+    assert!(!turns.contains("Live report plan"));
+    assert_eq!(tasks().await, before);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn execution_mode_standalone_takeover_keeps_current_turn_and_disarms_continuation() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":input["harness_id"], "workspace_id":input["workspace_id"], "auto_start":false,
+    })).unwrap()).await.unwrap().summary.id;
+    let endpoint = format!("http://{}/api/v1/acp/sessions/{session}", daemon.addr);
+    let msg = json!({"text":"multi_begin","skip_task":true,
+        "execution_policy":{"mode":"goal","objective":"produce a report","done_when":"verify report"}});
+    let receipt = send(
+        http.post(format!("{endpoint}/prompt")).json(&msg),
+        &daemon.token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let id = receipt["turn_id"].as_str().unwrap();
+    let stop = || {
+        http.post(format!("{endpoint}/goal/{id}/stop"))
+            .bearer_auth(&daemon.token)
+            .send()
+    };
+    assert_eq!(stop().await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(stop().await.unwrap().status(), StatusCode::CONFLICT);
+    assert!(daemon.acp.is_active_turn(&session, id).await);
+    assert!(
+        !daemon
+            .acp
+            .session_goal_active(&session, Uuid::parse_str(id).unwrap())
+            .await
+    );
+    std::fs::write(daemon.acp.home_dir().join("release"), "").unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while daemon.acp.is_active_turn(&session, id).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let goal = daemon
+        .acp
+        .get_session(&session)
+        .await
+        .unwrap()
+        .summary
+        .session_goal
+        .unwrap();
+    assert_eq!(goal.reason.as_deref(), Some("user"));
+    assert_eq!(goal.turns, 1);
+    assert_eq!(goal.objective.as_deref(), Some("produce a report"));
+    assert!(goal.last_check.is_none());
+    daemon.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn execution_mode_queued_goal_and_reviewed_revision_keep_original_turns() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":input["harness_id"], "workspace_id":input["workspace_id"], "auto_start":false,
+    })).unwrap()).await.unwrap().summary.id;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    let endpoint = format!("{base}/acp/sessions/{session}");
+    let id = Uuid::new_v4();
+    let url = format!("{base}/tasks/{id}");
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    ok(http
+        .put(&url)
+        .json(&json!({"project_id":"p","title":"Test"})))
+    .await;
+    http.put(format!("{endpoint}/work"))
+        .bearer_auth(&daemon.token)
+        .json(&json!({"task_id":id}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let post = |body: Value| {
+        send(
+            http.post(format!("{endpoint}/prompt")).json(&body),
+            &daemon.token,
+            StatusCode::ACCEPTED,
+        )
+    };
+    let first =
+        post(json!({"text":"mode-switch", "task_target":{"project_id":"p","task_id":id}})).await;
+    let running = wait(&daemon, &url, "running").await;
+    let run = running["current"]["id"].as_str().unwrap();
+    let target = json!({"task_id":id,"project_id":"p","run_id":run});
+    let policy = json!({"mode":"goal","task_version":running["version"],
+        "after_turn":first["turn_id"],"limits":{"max_turns":1}});
+    let next =
+        post(json!({"text":"continue as goal","task_target":target,"execution_policy":policy}))
+            .await;
+    assert_eq!(next["queued"], true);
+    let queued = daemon
+        .acp
+        .update_queued_prompt(
+            &session,
+            next["turn_id"].as_str().unwrap(),
+            "Write the revised document".into(),
+        )
+        .await
+        .unwrap();
+    assert!(queued[0].goal);
+    std::fs::write(daemon.acp.home_dir().join("release"), "").unwrap();
+    let task = await_field(&daemon, &url, "/current/goal/phase", "stopped").await;
+    assert_eq!(task["current"]["turns"][1]["turn_id"], next["turn_id"]);
+    assert_eq!(task["current"]["goal"]["start_turn"], 1);
+    assert_eq!(
+        task["current"]["execution_policy"]["done_when"],
+        "Write the revised document"
+    );
+    assert_eq!(task["current"]["goal"]["checks"][0]["verdict"], "met");
+    assert!(task["current"]["goal"]["deadline"].as_i64().unwrap() > 0);
+    let changed = post(
+        json!({"text":"edit","task_target":target,"execution_policy":{
+            "mode":"goal","done_when":"verify","task_version":task["version"]
+        }}),
+    )
+    .await;
+    let edited = wait(&daemon, &url, "succeeded").await;
+    assert_eq!(edited["current"]["candidate_turn_id"], changed["turn_id"]);
+    let approved = ok(http.post(format!("{url}/runs/{run}/review")).json(&json!({
+        "version":edited["version"],"decision":"accept","evidence":"v1","note":"done"
+    })))
+    .await;
+    let revision = json!({"mode":"goal","done_when":"improve","task_version":approved["version"]});
+    send(
+        http.post(format!("{endpoint}/prompt"))
+            .json(&json!({"text":"discuss","task_target":target,
+        "task_intent":"discussion","execution_policy":revision})),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    post(json!({"text":"start revision","task_target":target,"task_intent":"revise","execution_policy":revision})).await;
+    let revised = wait(&daemon, &url, "succeeded").await;
+    assert_eq!(revised["current"]["attempt"], 2);
+    assert_eq!(revised["current"]["goal"]["checks"][0]["verdict"], "met");
+    assert_eq!(revised["history"][0], approved["current"]);
+    daemon.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

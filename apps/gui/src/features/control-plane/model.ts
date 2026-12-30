@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { AcpWorkspace, HarnessConfig } from "@/features/acp";
+import type { AcpWorkspace, HarnessConfig, SessionGoal } from "@/features/acp";
 
 export type Section = "tasks" | "archives";
 type DecisionRecord = {
@@ -57,6 +57,7 @@ export type SubtreeGoal = {
 export type ExecutionPolicy = {
   mode: "direct" | "goal";
   task_version?: number;
+  after_turn?: string;
   plan_revision?: number;
   objective: string;
   done_when: string;
@@ -70,18 +71,15 @@ export type PlanSummary = {
   harness_id: string;
   error?: string | null;
 };
-export type GoalCheck = {
+export type GoalCheck = NonNullable<SessionGoal["last_check"]> & {
   turn_id: string;
   at: number;
-  verdict: "met" | "continue" | "blocked" | "needs_input";
-  reason: string;
-  unmet: string[];
-  next_step: string;
   evidence: string;
 };
 export type Run = {
   execution_policy?: ExecutionPolicy;
   goal?: {
+    start_turn?: number;
     phase: "running" | "checking" | "continue_pending" | "waiting_user" | "paused" | "stopped";
     generation: string;
     extra_turns: number;
@@ -172,6 +170,7 @@ export function pendingSession(task: Task) {
 
 export const pendingPlan = (task: Task) => !!task.plan && ["generating", "draft", "failed"].includes(task.plan.status);
 export const activeSubtree = (task: Task) => !!task.subtree_goal && !["stopped", "finished"].includes(task.subtree_goal.state);
+export const goalTurns = (run: Run) => Math.max(0, (run.turns?.length ?? 0) - (run.goal?.start_turn ?? 0));
 export const activeGoal = (task: Task) => !!task.current?.goal && task.current.goal.phase !== "stopped"
   && ["running", "dispatching", "driving"].includes(task.current.status);
 export function taskStatus(task: Task) {

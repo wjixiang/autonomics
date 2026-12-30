@@ -443,7 +443,23 @@ export type SessionActivitySummary = {
   pending_attention_title?: string | null;
 };
 
+export type SessionGoal = {
+  id: string;
+  objective?: string | null;
+  turns: number;
+  max_turns: number;
+  deadline: number;
+  reason: string | null;
+  last_check?: {
+    verdict: "met" | "continue" | "blocked" | "needs_input";
+    reason: string;
+    next_step: string;
+    unmet: string[];
+  } | null;
+};
+
 export type SessionSummary = {
+  session_goal?: SessionGoal | null;
   work_context?: { project_id: string; task_id: string; run_id?: string | null } | null;
   research_task?: ResearchTask;
   id: string;
@@ -500,13 +516,16 @@ export type AcpPromptAttachment = {
 export type AcpPromptReceipt = { turn_id: string; queued?: boolean };
 
 export type PromptTaskOptions = {
+  plan_only?: boolean;
   skip_task?: boolean;
   task_target?: NonNullable<SessionSummary["work_context"]>;
   task_intent?: "discussion" | "revise";
-  execution_policy?: import("@/features/control-plane").ExecutionPolicy;
+  execution_policy?: Pick<import("@/features/control-plane").ExecutionPolicy, "mode" | "task_version" | "after_turn" | "plan_revision">;
 };
 
 export type QueuedPrompt = {
+  plan_only?: boolean;
+  goal?: boolean;
   task_target?: SessionSummary["work_context"];
   task_intent?: PromptTaskOptions["task_intent"];
   id: string;
@@ -524,6 +543,8 @@ export type SessionDetail = SessionSummary & {
   available_commands: AvailableCommand[];
   prompt_suggestion?: string | null;
   plan: PlanEntry[];
+  /** Owner of a live plan update. Historical plans are scoped by stored events. */
+  plan_turn_id?: string | null;
   usage?: UsageInfo | null;
   pending_permissions: PendingPermission[];
   queued_prompts?: QueuedPrompt[];
@@ -626,6 +647,7 @@ export type AcpWorkspace = {
 
 export type AcpGatewayEvent =
   | { kind: "harnesses_changed" }
+  | { kind: "task_tree_changed"; project_id: string }
   | { kind: "session_created"; session: SessionSummary }
   | { kind: "session_updated"; session: SessionSummary }
   | { kind: "session_deleted"; session_id: string }
@@ -636,7 +658,7 @@ export type AcpGatewayEvent =
   | { kind: "message_chunk"; session_id: string; turn_id: string; text: string }
   | { kind: "thought_chunk"; session_id: string; turn_id: string; text: string }
   | { kind: "tool_call"; session_id: string; turn_id: string; tool_call: any }
-  | { kind: "plan_updated"; session_id: string; entries: PlanEntry[] }
+  | { kind: "plan_updated"; session_id: string; turn_id?: string | null; entries: PlanEntry[] }
   | { kind: "config_options_updated"; session_id: string; config_options: ConfigOption[] }
   | { kind: "mode_updated"; session_id: string; current_mode_id: string; modes?: SessionModesState | null }
   | { kind: "models_updated"; session_id: string; models: SessionModelsState }

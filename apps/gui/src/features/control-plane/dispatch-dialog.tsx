@@ -187,7 +187,7 @@ export function DispatchDialog({ task, data, classic, onSetup, dismiss, writing,
           {!task.current && mode === "direct" && <Button type="button" className="sm:mr-auto" size="sm" variant="ghost" disabled={writing}
             onClick={() => setAdvanced(true)}>{t("dispatchAdvanced")}</Button>}
           <Button type="button" variant="outline" disabled={writing} onClick={dismiss}>{t("back")}</Button>
-          <Button type="submit" disabled={disabled}><Play />{writing ? t("saving") : mode === "plan" ? t("modes.plan") : grouped ? t("subtree.start", { count }) : mode === "goal" ? t("startGoal") : t("dispatchConfirm", { count })}</Button>
+          <Button type="submit" disabled={disabled}><Play />{writing ? t("saving") : mode === "plan" ? t("openPlanner") : grouped ? t("subtree.start", { count }) : mode === "goal" ? t("startGoal") : t("dispatchConfirm", { count })}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

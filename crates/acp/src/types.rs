@@ -157,6 +157,9 @@ pub struct TaskExecutionPolicy {
     pub plan_revision: Option<u64>,
     /// Required for interactive starts, where the normal turn has no version.
     pub task_version: Option<u64>,
+    /// Allow the exact running turn to settle while this prompt waits in FIFO.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<uuid::Uuid>,
     #[serde(default)]
     pub objective: String,
     #[serde(default)]
@@ -210,6 +213,22 @@ pub struct InteractiveWorkTurn<'a> {
 /// Resolve the latest project context at prompt time, without coupling ACP to gateway storage.
 #[async_trait::async_trait]
 pub trait WorkContextProvider: Send + Sync {
+    /// Resolve the current project and optional task focus without starting a run.
+    async fn plan_scope(
+        &self,
+        workspace: &str,
+        target: Option<&SessionWorkContext>,
+    ) -> crate::Result<Option<Value>>;
+
+    /// An explicitly task-free Goal lives only as long as the current ACP process.
+    async fn start_session_goal(
+        self: std::sync::Arc<Self>,
+        session: &str,
+        goal: SessionGoal,
+        policy: TaskExecutionPolicy,
+        outcome: tokio::sync::oneshot::Receiver<TurnOutcome>,
+    ) -> crate::Result<()>;
+
     /// Return a run ID and a terminal-result channel only for an eligible task.
     async fn track_prompt(
         self: std::sync::Arc<Self>,
@@ -1038,9 +1057,46 @@ pub struct SessionActivitySummary {
     pub pending_attention_title: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GoalVerdict {
+    Met,
+    Continue,
+    NeedsInput,
+    Blocked,
+}
+
+/// The latest validated decision, without the underlying evidence or transcript.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionGoalCheck {
+    pub verdict: GoalVerdict,
+    pub reason: String,
+    pub next_step: String,
+    pub unmet: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
+pub struct SessionGoal {
+    pub id: uuid::Uuid,
+    /// Implicit objectives are already available in the initial user prompt.
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub last_check: Option<Box<SessionGoalCheck>>,
+    pub turns: u32,
+    pub max_turns: u32,
+    pub deadline: i64,
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SessionSummary {
+    #[serde(default)]
+    pub session_goal: Option<SessionGoal>,
     #[serde(default)]
     pub work_context: Option<SessionWorkContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1141,6 +1197,10 @@ pub struct StoredSessionEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct QueuedPrompt {
+    #[serde(default)]
+    pub plan_only: bool,
+    #[serde(default)]
+    pub goal: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_target: Option<SessionWorkContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1308,6 +1368,9 @@ pub struct PromptFileMention {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PromptRequest {
+    /// Append planning guidance to this live ACP turn without recording a task attempt.
+    #[serde(default)]
+    pub plan_only: bool,
     /// Exclude this prompt only. The session keeps its task binding.
     #[serde(default)]
     pub skip_task: bool,
@@ -1469,6 +1532,9 @@ pub struct SetModelRequest {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum AcpGatewayEvent {
     HarnessesChanged,
+    TaskTreeChanged {
+        project_id: String,
+    },
     SessionCreated {
         session: SessionSummary,
     },
@@ -1503,6 +1569,8 @@ pub enum AcpGatewayEvent {
     },
     PlanUpdated {
         session_id: String,
+        #[serde(default)]
+        turn_id: Option<String>,
         entries: Vec<PlanEntry>,
     },
     ConfigOptionsUpdated {

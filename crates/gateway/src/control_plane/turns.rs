@@ -189,7 +189,11 @@ impl ControlPlane {
             .iter()
             .rev()
             .find(|e| e.kind == "user_prompt")
-            .filter(|e| e.turn_id.as_deref() == Some(&key) && e.payload["skip_task"] != true)
+            .filter(|e| {
+                e.turn_id.as_deref() == Some(&key)
+                    && e.payload["skip_task"] != true
+                    && e.payload["plan_only"] != true
+            })
             .ok_or(Error::Conflict("select the latest eligible message"))?;
         let text = prompt.payload["text"]
             .as_str()
@@ -394,7 +398,15 @@ impl Store {
         });
         bind(&mut task)?;
         tree.dispatchable(&task)?;
-        let budget_root = if managed {
+        let starting_goal = task
+            .current
+            .goal
+            .as_ref()
+            .is_some_and(|g| g.active() && g.deadline == 0);
+        let budget_root = if managed || starting_goal {
+            if task.subtree_wait.is_some() {
+                return Err(Error::Deferred);
+            }
             tree.debit_subtree(&mut task)?
         } else {
             None

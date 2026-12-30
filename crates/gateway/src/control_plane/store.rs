@@ -9,6 +9,57 @@ pub(super) struct Store {
     pub(super) db: tokio::sync::Mutex<Connection>,
 }
 
+/// Validate a worker's assignment and the parent path on the same snapshot as
+/// the operation. A Plan turn is tied to a session, never to a new execution.
+#[derive(Clone)]
+pub(super) enum WorkerBranch {
+    Execution {
+        owner: Uuid,
+        run: Uuid,
+        turn: Uuid,
+    },
+    Planning {
+        owner: Uuid,
+        run: Uuid,
+        session: String,
+        ended: CancellationToken,
+    },
+}
+
+impl WorkerBranch {
+    pub(super) fn check(&self, tree: &Tree, id: Uuid) -> Result<()> {
+        let (Self::Execution { owner, run, .. } | Self::Planning { owner, run, .. }) = self;
+        let root = tree.get(*owner)?;
+        root.require_unarchived()?;
+        let attempt = &root.current;
+        let current = match self {
+            Self::Execution { turn, .. } => {
+                attempt.last_turn_id() == Some(*turn)
+                    && matches!(attempt.status, Status::Running | Status::Dispatching)
+                    && attempt.cancel_requested_at.is_none()
+            }
+            Self::Planning { session, ended, .. } => {
+                !ended.is_cancelled()
+                    && attempt
+                        .binding
+                        .as_ref()
+                        .is_some_and(|b| b.session_id == *session)
+            }
+        };
+        if !current
+            || attempt.id != *run
+            || id != *owner
+                && !tree
+                    .ancestors(tree.get(id)?)?
+                    .iter()
+                    .any(|t| t.id == *owner)
+        {
+            return Err(Error::Conflict("outside the active task branch"));
+        }
+        Ok(())
+    }
+}
+
 fn decode(row: turso::Row) -> Result<Task> {
     decode_snapshot(&row.get::<String>(0)?)
 }
@@ -371,25 +422,19 @@ impl Store {
         &self,
         id: Uuid,
         mut input: Input,
-        worker: Option<(Uuid, Uuid, Uuid)>,
+        worker: Option<WorkerBranch>,
     ) -> Result<(Task, bool)> {
         input.normalize()?;
         let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         // Check the current branch under the same lock as the insert. A parent
         // may have been moved since the session's active turn was checked.
-        if let Some((owner, run, turn)) = worker {
-            let attempt = &tree.get(owner)?.current;
-            let parent = tree.get(input.parent_id.ok_or(Error::Missing)?)?;
-            if attempt.id != run
-                || attempt.last_turn_id() != Some(turn)
-                || !matches!(attempt.status, Status::Running | Status::Dispatching)
-                || attempt.cancel_requested_at.is_some()
-                || parent.id != owner && !tree.ancestors(parent)?.iter().any(|t| t.id == owner)
-                || tree
-                    .nodes
-                    .get(&id)
-                    .is_some_and(|t| t.parent_id != input.parent_id)
+        if let Some(branch) = worker {
+            branch.check(&tree, input.parent_id.ok_or(Error::Missing)?)?;
+            if tree
+                .nodes
+                .get(&id)
+                .is_some_and(|t| t.parent_id != input.parent_id)
             {
                 return Err(Error::Conflict("outside the active task branch"));
             }
@@ -508,9 +553,21 @@ impl Store {
     }
 
     pub(super) async fn command(&self, id: Uuid, command: Command) -> Result<Task> {
+        self.command_scoped(id, command, None).await
+    }
+
+    pub(super) async fn command_scoped(
+        &self,
+        id: Uuid,
+        command: Command,
+        planning: Option<&WorkerBranch>,
+    ) -> Result<Task> {
         let mut conn = self.db.lock().await;
         let mut tree = load(&conn).await?;
         project_access(&conn, tree.get(id)?).await?;
+        if let Some(branch) = planning {
+            branch.check(&tree, id)?;
+        }
         let changed = tree.command(id, command)?;
         save_changes(&mut conn, &tree, &changed).await?;
         tree.take(id)

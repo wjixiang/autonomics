@@ -104,10 +104,15 @@
     "tasks": "先创建任务，再按需添加子任务、安排执行或交给已有会话认领。"
   },
   "modes": {
-    "direct": "普通执行",
-    "plan": "先做计划",
-    "goal": "目标推进"
+    "direct": "普通",
+    "plan": "计划",
+    "goal": "目标"
   },
+  "openPlanner": "制定计划",
+  "composerPlanPrompt": "描述需求，Agent 将调研并更新项目任务树…",
+  "composerGoalPrompt": "描述目标，Agent 将自动执行、验证并跟进…",
+  "composerUsePlan": "发送后采用计划 v{{revision}} 并开始执行",
+  "modeNeedsPrompt": "请输入本次请求。",
   "executionModes": "执行模式与方案",
   "subtree": {
     "title": "子树编排",
@@ -152,6 +157,13 @@
   },
   "pendingPlanHint": "请先批准或弃用范围内的方案草稿。",
   "goalObjective": "本次目标",
+  "goalProgress": "目标进度",
+  "goalTurnBudget": "{{used}}/{{limit}} 轮",
+  "goalSteps": "{{done}}/{{total}} 步",
+  "goalCheckingEvidence": "正在核对交付物和证据",
+  "goalWorking": "正在推进目标",
+  "goalUnmet": "尚未完成",
+  "goalNextStep": "下一步",
   "goalCriteria": "完成标准",
   "goalCriteriaHint": "说明应交付的成果和验证方式",
   "limits": {
@@ -163,8 +175,6 @@
   "goalPathsHint": "每行一个路径，须与执行记录中的文件路径一致",
   "goalHint": "首轮计入上限。每轮结束后由隔离的 ACP 进程独立检查，按需在原会话继续，达标后由你验收。",
   "startGoal": "启动目标推进",
-  "directHint": "每次发送执行一轮，由你决定下一步。",
-  "useNextMessage": "用于下一条任务消息",
   "turnGoalAuto": "目标自动续跑",
   "goalCheck": "目标检查",
   "verdict": {
@@ -209,6 +219,7 @@
   "goalGuidance": "补充材料或调整方向",
   "goalRounds": "轮",
   "reason": {
+    "interrupted": "执行中断",
     "turn_limit": "达到轮数上限",
     "time_limit": "续跑时间已用完",
     "stalled": "连续多轮无进展，请调整方向",
@@ -234,6 +245,7 @@
     "goal_continue_pending": "即将续跑",
     "goal_waiting_user": "待补充",
     "goal_paused": "已暂停",
+    "goal_stopped": "已停止",
     "paused": "已暂停",
     "changes_requested": "待修改",
     "awaiting_claim": "待认领",

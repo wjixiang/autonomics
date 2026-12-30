@@ -272,7 +272,6 @@
     "permissionLabel": "Permissions",
     "permissionTitle": "Permission policy: {{policy}}",
     "slashCommands": "Slash commands",
-    "slashCommandsTitle": "Insert slash command (/)",
     "slashCommandsGroup": "Commands",
     "slashSkillsGroup": "Skills",
     "slashLoading": "Discovering commands…",

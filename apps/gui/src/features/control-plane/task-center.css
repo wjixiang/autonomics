@@ -70,6 +70,11 @@
 .work-progress { flex: 1; height: 5px; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 10%, transparent); overflow: hidden; }
 .work-progress span { display: block; background: var(--primary); height: 100%; border-radius: inherit; }
 .task-drop-root { display: flex; align-items: center; min-width: 0; padding: 8px; gap: 8px; border-radius: 7px; border: 1px dashed var(--border); }
+[data-work-mode=direct] { color: var(--primary); }
+[data-work-mode=plan] { color: light-dark(var(--info-foreground), var(--chart-3)); }
+[data-work-mode=goal] { color: light-dark(var(--success-foreground), var(--chart-2)); }
+/* Keep the label, icon and checkmark in the mode color on keyboard focus. */
+[data-work-mode][data-slot=select-item] * { color: inherit; }
 .work-status {
   display: inline-flex;
   align-items: center;

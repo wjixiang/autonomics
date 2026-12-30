@@ -110,6 +110,11 @@
     "plan": "Plan",
     "goal": "Goal"
   },
+  "openPlanner": "Create plan",
+  "composerPlanPrompt": "Describe what to investigate and update in the project task tree…",
+  "composerGoalPrompt": "Describe the goal. The agent will work, verify and follow up…",
+  "composerUsePlan": "Sending adopts plan v{{revision}} and starts work",
+  "modeNeedsPrompt": "Enter a request for this mode.",
   "executionModes": "Execution and plans",
   "subtree": {
     "title": "Subtree orchestration",
@@ -154,6 +159,13 @@
   },
   "pendingPlanHint": "Approve or discard the pending plans in this selection first.",
   "goalObjective": "Objective",
+  "goalProgress": "Goal progress",
+  "goalTurnBudget": "{{used}}/{{limit}} turns",
+  "goalSteps": "{{done}}/{{total}} steps",
+  "goalCheckingEvidence": "Verifying deliverables and evidence",
+  "goalWorking": "Working toward the goal",
+  "goalUnmet": "Remaining",
+  "goalNextStep": "Next step",
   "goalCriteria": "Completion criteria",
   "goalCriteriaHint": "Describe the deliverable and how to verify it",
   "limits": {
@@ -165,8 +177,6 @@
   "goalPathsHint": "One path per line, matching the recorded file paths",
   "goalHint": "The first turn counts. An isolated ACP process checks each result and continues the same session as needed. You approve the final result.",
   "startGoal": "Start Goal",
-  "directHint": "Send one turn at a time. You decide what to do next.",
-  "useNextMessage": "Use for next task message",
   "turnGoalAuto": "Automatic Goal turn",
   "goalCheck": "Goal check",
   "verdict": {
@@ -211,6 +221,7 @@
   "goalGuidance": "Additional material or guidance",
   "goalRounds": "turns",
   "reason": {
+    "interrupted": "Execution interrupted",
     "turn_limit": "Turn limit reached",
     "time_limit": "Time limit reached",
     "stalled": "No progress. Adjust the approach to continue.",
@@ -236,6 +247,7 @@
     "goal_continue_pending": "Continuing",
     "goal_waiting_user": "Needs input",
     "goal_paused": "Paused",
+    "goal_stopped": "Stopped",
     "paused": "Paused",
     "changes_requested": "Changes requested",
     "awaiting_claim": "Awaiting claim",

@@ -9,7 +9,7 @@ import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps, useAcpSelecto
 import { Status, SubtreeBadge, TaskAcceptanceProvider, TaskOrder, TaskStatusControl } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow } from "./explorer-rows";
 import { RunActivity, RunSessionButton } from "./run-record";
-import { taskControls, pendingSession, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
+import { goalTurns, taskControls, pendingSession, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
 import type { WorkRequest } from "./task-center";
 import { toast } from "sonner";
 import { gatewayRequest, GatewayHttpError } from "@/gateway";
@@ -280,7 +280,7 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
       {!!progress?.total && <Progress progress={progress} label={t("children")} />}
     </span>}
     {task.current?.goal && task.current.status === "driving" && <span className="task-node-metrics truncate">
-      Goal {task.current.turns?.length} / {(task.current.execution_policy?.limits.max_turns ?? 0) + task.current.goal.extra_turns}
+      Goal {goalTurns(task.current)} / {(task.current.execution_policy?.limits.max_turns ?? 0) + task.current.goal.extra_turns}
       <span className="truncate">{t("status." + taskStatus(task))}</span>
     </span>}
     {task.current && liveRun(task.current) && <RunActivity task={task} run={task.current} />}

@@ -22,7 +22,6 @@ import {
   Shield,
   Sparkles,
   Square,
-  SquareSlash,
   Terminal,
   Zap,
 } from "lucide-react";
@@ -192,7 +191,7 @@ export type AgentComposerProps = {
 export function AgentComposer(props: AgentComposerProps) {
   const { t } = useTranslation("agent");
   const isMobile = useIsMobile();
-  const { activeAgent, draft, busy, streamingActive, status, focusInput, activation } = props;
+  const { activeAgent, draft, busy, streamingActive, status, focusInput } = props;
   const showModel = Boolean(props.onLoadModels && props.onChangeModel);
   const showEffort = Boolean(props.onChangeEffort) && props.showEffort !== false;
   const showCompact = Boolean(props.onCompact) && props.showCompact !== false;
@@ -209,6 +208,8 @@ export function AgentComposer(props: AgentComposerProps) {
   const [pasting, setPasting] = useState(false);
   const [compactRequestPending, setCompactRequestPending] = useState(false);
   const hasContent = Boolean(resources.length || visibleDraft.trim());
+  const activation = props.activation && ("pending" in props.activation || !hasContent)
+    ? props.activation : undefined;
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const speedGroupName = useId();
@@ -260,8 +261,8 @@ export function AgentComposer(props: AgentComposerProps) {
     props.permissionOptions?.find((option) => option.value === props.permission?.value)?.icon ??
     <Shield className="size-3.5" />;
   const showModelSettings = showModel || (showEffort && props.agentEffort !== null);
-  const showToolbar = (isMobile && imagePaste) || showModelSettings || showPermission || showCompact || props.contextUsage ||
-    props.toolbarControl || props.contextControl || props.slashCommands?.length || props.onSlashOpen;
+  const showToolbar = (isMobile && imagePaste) ||
+    showModelSettings || showPermission || showCompact || props.contextUsage || props.toolbarControl || props.contextControl;
   const effortItems: EffortOption[] = (props.effortOptions ?? EFFORT_OPTIONS).map((option) => {
     const labelKey = option.value === "default"
       ? "effort.default"
@@ -524,10 +525,7 @@ export function AgentComposer(props: AgentComposerProps) {
   };
 
   const submitComposer = () => {
-    if (!independentSlash && activation) {
-      if ("onActivate" in activation && hasContent && !pasting) activation.onActivate();
-      return;
-    }
+    if (!independentSlash && activation) return;
     if (sendBlocked || pasting || !hasContent) return;
     setFileQuery(null);
     setSlashQuery(null);
@@ -890,16 +888,6 @@ export function AgentComposer(props: AgentComposerProps) {
     </>
   );
 
-  const toggleSlash = () => {
-    if (slashOpen) {
-      setSlashQuery(null);
-      return;
-    }
-    dismissedSlashRef.current = null;
-    editorRef.current?.insertSlashTrigger();
-  };
-  const hasSlash = allSlashCommands.length > 0 || props.onSlashOpen;
-
   const renderSendButton = (size: "icon" | "icon-sm", className?: string) => {
     const button = (
       <Button
@@ -979,6 +967,8 @@ export function AgentComposer(props: AgentComposerProps) {
     <form
       className="agent-content-width relative shrink-0 px-2 pb-2 pt-0 sm:px-3 sm:pb-3 keyboard-open:pb-1"
       onSubmit={(event) => {
+        // Portalled dialogs (including execution modes) have their own forms.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         submitComposer();
       }}
@@ -1269,15 +1259,14 @@ export function AgentComposer(props: AgentComposerProps) {
             renderSendButton("icon", "mb-0.5")
           ))}
         </div>
-        {Boolean(showToolbar) && <div className="flex items-center gap-x-1 gap-y-1 px-1.5 pb-1 text-xs text-muted-foreground md:flex-wrap md:gap-x-1.5 md:px-2.5 md:pb-2 md:pt-1 md:text-[11px]">
-          {/* Left utility controls: context attachment, permission policy and slash commands. */}
+        {Boolean(showToolbar) && <div className="@container/toolbar flex items-center gap-x-1 gap-y-1 px-1.5 pb-1 text-xs text-muted-foreground md:flex-wrap md:gap-x-1.5 md:px-2.5 md:pb-2 md:pt-1 md:text-[11px]">
+          {/* Left utility controls for attachments, execution mode and permissions. */}
           <div className="flex shrink-0 items-center gap-0.5">
             {isMobile ? (
               <MobileComposerTools
                 resources={resources}
                 onAttach={props.onPasteContext}
                 onImages={imagePaste && !pasting ? files => void handlePasteImages(files, "", true) : undefined}
-                onSlash={hasSlash && activeAgent ? toggleSlash : undefined}
                 contextControl={props.contextControl}
               />
             ) : props.contextControl}
@@ -1319,22 +1308,6 @@ export function AgentComposer(props: AgentComposerProps) {
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>}
-            {!isMobile && hasSlash && (
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                data-composer-popover=""
-                data-testid="composer-slash-trigger"
-                aria-label={t("composer.slashCommands")}
-                title={t("composer.slashCommandsTitle")}
-                aria-expanded={slashOpen}
-                disabled={!activeAgent}
-                onClick={toggleSlash}
-              >
-                <SquareSlash className="size-3.5" />
-              </Button>
-            )}
           </div>
 
           {/* Right controls: model settings, context ring, and primary send/cancel button. */}

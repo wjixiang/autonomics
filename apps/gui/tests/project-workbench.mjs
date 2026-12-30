@@ -368,12 +368,44 @@ try {
   branch.push(predecessor);
   Object.assign(waiting, { sort_order: 2, ordered: true, order_blocked_by: predecessor.id, status: "blocked" });
   const composerTask = page.locator('[data-acp-session="one"]').getByTestId("composer-task");
+  const execution = page.locator('[data-acp-session="one"]').getByTestId("composer-execution");
+  const modeList = page.getByTestId("composer-modes");
+  const modePanel = page.locator('[data-acp-session="one"]').getByTestId("composer-execution-panel");
+  const modeColor = locator => locator.evaluate(el => getComputedStyle(el).color);
+  async function checkModeColors() {
+    const colors = await modeList.getByRole("option").evaluateAll(items => items.map(item => {
+      const color = getComputedStyle(item).color;
+      return [...item.querySelectorAll("div, span, svg")].every(el => getComputedStyle(el).color === color) ? color : null;
+    }));
+    assert.ok(colors.every(Boolean));
+    assert.equal(new Set(colors).size, 3);
+    assert.equal(await modeColor(execution), colors[0]);
+    return colors;
+  }
+  async function checkModes() {
+    await execution.click();
+    await modeList.getByRole("option").first().waitFor();
+    for (const id of ["direct", "plan", "goal"]) assert.ok(await modeList.getByTestId("mode-" + id).isEnabled());
+    assert.equal(await page.getByRole("dialog", { name: "Execution and plans" }).count(), 0);
+    assert.equal(await modeList.getByRole("option").count(), 3);
+    await page.keyboard.press("Escape");
+    await modeList.waitFor({ state: "hidden" });
+  }
   const taskPicker = page.getByTestId("composer-task-picker");
   const taskSearch = taskPicker.getByRole("searchbox");
+  async function openBoundTask(status) {
+    await composerTask.click();
+    const badge = taskPicker.locator(`.work-status[data-status="${status}"]`).first();
+    const color = await badge.evaluate(el => getComputedStyle(el).color);
+    assert.equal(await composerTask.getAttribute("data-status"), status);
+    assert.ok(await composerTask.evaluate((el, expected) =>
+      [el, ...el.children].every(child => getComputedStyle(child).color === expected), color));
+  }
   const taskChoices = taskPicker.getByRole("group", { name: "Task list" });
   const abstractChoice = taskChoices.getByRole("button", { name: "Read abstract", exact: true });
   const taskDraft = page.locator('[data-acp-session="one"] [data-composer-input]');
   await taskDraft.click();
+  await checkModes();
   await taskDraft.pressSequentially("Keep my draft");
   await composerTask.click();
   await taskPicker.getByRole("button", { name: "Collapse all" }).click();
@@ -412,21 +444,51 @@ try {
   await composerTask.getByText("0/1").waitFor();
   assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
   await taskPicker.waitFor({ state: "hidden" });
-  const execution = page.locator('[data-acp-session="one"]').getByTestId("composer-execution");
   await execution.click();
-  const modeDialog = page.getByRole("dialog", { name: "Execution and plans" });
-  await modeDialog.getByTestId("mode-goal").click();
-  await modeDialog.locator("[name=done_when]").fill("Provide a summary with an explanation");
-  await modeDialog.getByRole("button", {name: "Use for next task message"}).click();
+  await modeList.getByTestId("mode-goal").click();
+  assert.equal(await modePanel.count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Execution and plans" }).count(), 0);
   await execution.filter({ hasText: "Goal" }).waitFor();
   assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
   await execution.click();
-  await modeDialog.getByTestId("mode-direct").click();
-  await modeDialog.getByRole("button", {name: "Use for next task message"}).click();
+  await modeList.getByTestId("mode-direct").click();
+  await execution.filter({ hasText: "Direct" }).waitFor();
+  await modeList.waitFor({ state: "hidden" });
+  assert.equal(await modePanel.count(), 0);
   if (process.env.TASK_COMPOSER_SHOT) {
     await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_COMPOSER_SHOT });
   }
-  await composerTask.click();
+  // The bound plan remains a draft until an explicit execution message.
+  rootTask.plan = { revision: 2, session_id: "one", harness_id: "fixture", status: "draft" };
+  rootTask.version++;
+  await page.evaluate(async project => {
+    (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(project);
+  }, rootTask.project_id);
+  await execution.filter({ hasText: "Plan" }).waitFor();
+  await page.route("**/tasks/root/plans/2/decide", route => {
+    assert.deepEqual(route.request().postDataJSON(), { version: rootTask.version, action: "save" });
+    rootTask.plan.status = "approved";
+    rootTask.version++;
+    return route.fulfill({ json: rootTask });
+  });
+  await page.route("**/acp/sessions/one/prompt", route => route.fulfill({
+    status: 202, json: { turn_id: "approved-plan" },
+  }), { times: 1 });
+  await execution.click();
+  await modeList.getByTestId("mode-goal").click();
+  await page.getByText("Sending adopts plan v2 and starts work").waitFor();
+  assert.equal(rootTask.plan.status, "draft");
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Keep my draft");
+  const [approvedMessage] = await Promise.all([
+    page.waitForRequest("**/acp/sessions/one/prompt"),
+    page.locator('[data-acp-session="one"]').getByRole("button", { name: "Send", exact: true }).click(),
+  ]);
+  const promptBody = approvedMessage.postDataJSON();
+  assert.equal(rootTask.plan.status, "approved");
+  assert.deepEqual(promptBody.task_target, sessions[0].work_context);
+  assert.deepEqual(promptBody.execution_policy, { mode: "goal", task_version: rootTask.version, plan_revision: 2 });
+  assert.equal(promptBody.text, "Keep my draft");
+  await openBoundTask("in_progress");
   await taskPicker.getByRole("button", { name: "Unbind task" }).click();
   await page.getByRole("button", { name: "Bind task", exact: true }).waitFor();
   await taskDraft.click();
@@ -489,9 +551,11 @@ try {
     sentPrompts.push(route.request().postDataJSON());
     return route.fulfill({ status: 202, json: { turn_id: "prompt-" + sentPrompts.length } });
   });
-  await composerTask.click();
-  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).check();
+  await checkModes();
+  await openBoundTask("in_review");
+  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).click();
   await composerTask.getByText("Outside task").waitFor();
+  await checkModes();
   async function sendTaskMessage(text) {
     await taskDraft.click();
     await taskDraft.pressSequentially(text);
@@ -511,15 +575,52 @@ try {
   const refreshWork = () => page.evaluate(async project => {
     (await import("/src/features/control-plane/work-snapshot.ts")).notifyTaskTurn(project);
   }, taskProjectId);
+  const goalPanel = page.locator('[data-acp-session="one"]').getByTestId("composer-goal");
+  const emitAcp = (...events) => page.evaluate(async events => {
+    const { applyAcpEvent } = await import("/src/features/acp/acp-store.ts");
+    for (const event of events) applyAcpEvent(event);
+  }, events);
+  const goalChanged = () => emitAcp({ kind: "task_tree_changed", project_id: taskProjectId });
+  const deadline = Date.now() + 30 * 60_000;
+  // The first turn of this attempt predates the goal. Only the second counts.
+  waiting.current.status = "driving";
+  waiting.current.goal = { phase: "checking", generation: "g", start_turn: 1, extra_turns: 2, deadline, checks: [] };
+  waiting.current.execution_policy = { mode: "goal", objective: "Verify the abstract", done_when: "Check both sources", limits: { max_turns: 5 } };
+  await goalChanged();
+  await goalPanel.getByText("Verify the abstract").waitFor({ timeout: 3000 });
+  await goalPanel.getByText("1/7 turns").waitFor();
+  await goalPanel.locator('[data-status="goal_checking"]').waitFor();
+  await goalPanel.getByRole("button").click();
+  await goalPanel.getByText(/Check both sources/).waitFor();
+  waiting.current.goal.phase = "waiting_user";
+  waiting.current.goal.reason = "Select a source";
+  waiting.current.goal.checks = [{ turn_id: "followup", verdict: "needs_input", reason: "Select a source", unmet: ["Second source"], next_step: "" }];
+  await goalChanged();
+  await goalPanel.locator('[data-status="goal_waiting_user"]').waitFor({ timeout: 3000 });
+  await goalPanel.getByText(/Second source/).waitFor();
+  // A goal started in chat keeps its original request through handoff for review.
+  waiting.current.execution_policy.objective = waiting.title;
+  waiting.current.execution_policy.done_when = "Task message 1";
+  waiting.current.status = "succeeded";
+  waiting.current.goal.phase = "stopped";
+  waiting.current.goal.reason = null;
+  waiting.current.goal.checks.push({ turn_id: "followup", verdict: "met", reason: "Both sources checked", unmet: [], next_step: "" });
+  await goalChanged();
+  await goalPanel.locator('[data-status="in_review"]').waitFor({ timeout: 3000 });
+  await goalPanel.getByText("Task message 1", { exact: true }).waitFor();
+  delete waiting.current.goal;
+  delete waiting.current.execution_policy;
   waiting.status = "blocked";
   waiting.current.status = "unknown";
   waiting.current.turns[1].status = "unknown";
   await refreshWork();
   await composerTask.getByText(/Resume task/).waitFor();
+  await goalPanel.waitFor({ state: "detached" });
   assert.equal(await acceptTask.count(), 0);
   assert.equal(await firstReply.getByRole("button", { name: "Accept this turn" }).count(), 0);
   await composerTask.click();
-  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).check();
+  await taskPicker.getByRole("checkbox", { name: "Skip task for this message" }).click();
+  await composerTask.getByText("Outside task").waitFor();
   await sendTaskMessage("Skip while interrupted");
   assert.equal(sentPrompts.pop().skip_task, true);
   await composerTask.getByText(/Resume task/).waitFor();
@@ -582,6 +683,10 @@ try {
   assert.equal(await acceptTask.count(), 0);
   const revise = page.locator('[data-acp-session="one"]').getByTestId("composer-revise");
   await composerTask.getByText(/Follow-up discussion/).waitFor();
+  await checkModes();
+  await openBoundTask("done");
+  await taskSearch.press("Escape");
+  await taskPicker.waitFor({ state: "hidden" });
   await revise.click();
   await composerTask.getByText(/Run 2 · Continue editing/).waitFor();
   assert.equal(sentPrompts.length, 2);
@@ -610,11 +715,36 @@ try {
   if (process.env.TASK_REVISION_SHOT) {
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
     await composerTask.getByText(/继续修改/).waitFor();
+    if (process.env.TASK_MODES_SHOT) {
+      await execution.click();
+      await modeList.getByTestId("mode-direct").waitFor();
+      const card = await page.locator('[data-acp-session="one"] .agent-composer-card').boundingBox();
+      const menu = await modeList.boundingBox();
+      const y = Math.min(menu.y, card.y) - 8;
+      await page.screenshot({ path: process.env.TASK_MODES_SHOT, animations: "disabled",
+        clip: { x: card.x - 4, y, width: card.width + 8, height: card.y + card.height - y + 4 } });
+      await page.keyboard.press("Escape");
+      await modeList.waitFor({ state: "hidden" });
+    }
     await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_REVISION_SHOT });
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
     await composerTask.getByText(/Run 2 · Continue editing/).waitFor();
   }
+  await execution.press("Enter");
+  await modeList.getByRole("option").first().waitFor();
+  await page.evaluate(async () => (await import("/src/lib/theme.ts")).setThemeMode("light"));
+  await checkModeColors();
+  await page.evaluate(async () => (await import("/src/lib/theme.ts")).setThemeMode("dark"));
+  const modeColors = await checkModeColors();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await execution.filter({ hasText: "Goal" }).waitFor();
+  assert.equal(await modeColor(execution), modeColors[2]);
+  assert.equal(await modePanel.count(), 0);
+  await assertTabsAligned(2);
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "");
   await sendTaskMessage("Revise it once");
+  assert.deepEqual(sentPrompts[3].execution_policy, { mode: "goal", task_version: waiting.version });
   assert.equal(sentPrompts[3].task_intent, "revise");
   assert.deepEqual(sentPrompts[3].task_target, sessions[0].work_context);
   waiting.status = "blocked";
@@ -639,6 +769,123 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Session task"] option:checked')?.value === "");
   assert.equal(sessions[0].work_context, null);
   await toggleSettings.press("Enter");
+  await execution.click();
+  await modeList.getByTestId("mode-plan").click();
+  await execution.filter({ hasText: "Plan" }).waitFor();
+  assert.equal(await modeColor(execution), modeColors[1]);
+  assert.equal(await modePanel.count(), 0);
+  assert.equal(sentPrompts.length, 4);
+  await sendTaskMessage("Propose a method");
+  assert.equal(sentPrompts[4].text, "Propose a method");
+  assert.equal(sentPrompts[4].plan_only, true);
+  assert.equal(sentPrompts[4].skip_task, true);
+  assert.equal(sentPrompts[4].execution_policy, undefined);
+  // An unbound planning turn can still edit the current project's tree.
+  rootTask.title = "Assess sources and verify totals";
+  rootTask.version++;
+  await emitAcp({ kind: "task_tree_changed", project_id: taskProjectId });
+  await sidebar.locator('[data-task-node="root"]').getByText(rootTask.title).waitFor({ timeout: 3000 });
+  await execution.filter({ hasText: "Plan" }).waitFor();
+  await sendTaskMessage("Add a verification step");
+  assert.equal(sentPrompts[5].text, "Add a verification step");
+  assert.equal(sentPrompts[5].plan_only, true);
+  assert.equal(sentPrompts[5].execution_policy, undefined);
+  await execution.filter({ hasText: "Plan" }).waitFor();
+  await taskDraft.click();
+  await taskDraft.pressSequentially("Implement the plan");
+  await execution.click();
+  await modeList.getByTestId("mode-goal").click();
+  await execution.filter({ hasText: "Goal" }).waitFor();
+  assert.equal(await modePanel.count(), 0);
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Implement the plan");
+  assert.equal(sentPrompts.length, 6, "switching execution modes must not submit the draft");
+  await sendTaskMessage(" now");
+  assert.equal(sentPrompts[6].text, "Implement the plan now");
+  assert.equal(sentPrompts[6].skip_task, true);
+  assert.equal(sentPrompts[6].task_target, undefined);
+  assert.equal(sentPrompts[6].plan_only, undefined);
+  assert.deepEqual(sentPrompts[6].execution_policy, { mode: "goal" });
+  const goal = { id: "goal-1", turns: 1, max_turns: 5, deadline, reason: null };
+  const goalUpdate = (status, session_goal = goal, extras = {}) => {
+    const session = { ...sessions[0], status, session_goal, ...extras };
+    delete session.events;
+    delete session.plan;
+    return { kind: "session_updated", session };
+  };
+  let goalSeq = 500;
+  const goalEvent = (turn_id, kind, payload) => ({
+    kind: "session_event", session_id: "one",
+    event: { session_id: "one", turn_id, kind, payload, seq: ++goalSeq, created_at: Date.now() },
+  });
+  const planEvents = (turn, entries) => [
+    goalEvent(turn, "plan", { entries }),
+    { kind: "plan_updated", session_id: "one", turn_id: turn, entries },
+  ];
+  const request = "为项目补齐导出功能，并验证生成的报告";
+  await emitAcp(...planEvents("old", [{ content: "Previous unrelated work", status: "completed" }]),
+    goalUpdate("running"), goalEvent(goal.id, "user_prompt", { text: request }),
+    { kind: "tool_call", session_id: "one", turn_id: goal.id, tool_call: { title: "Read export.ts", status: "in_progress" } });
+  await goalPanel.getByText(request).waitFor();
+  await goalPanel.getByText("Read export.ts").waitFor();
+  assert.equal(await goalPanel.getByRole("progressbar").count(), 0);
+  await emitAcp(goalUpdate("waiting_permission", goal, { pending_permissions_count: 1 }));
+  await goalPanel.locator('[data-status="permission"]').waitFor();
+  await emitAcp(goalUpdate("idle"));
+  await goalPanel.locator('[data-status="goal_checking"]').waitFor();
+  goal.turns++;
+  goal.last_check = { verdict: "continue", reason: "导出功能已实现，报告格式还需要验证。", unmet: ["验证导出的报告"], next_step: "运行导出测试" };
+  const steps = [
+    { content: "检查现有导出逻辑", status: "completed" },
+    { content: "实现报告导出", status: "in_progress" },
+    { content: "验证报告格式", status: "pending" },
+    { content: "运行回归测试", status: "pending" },
+  ];
+  await emitAcp(goalUpdate("running"), goalEvent("goal-2", "user_prompt", { text: "Continue the same goal" }),
+    ...planEvents("goal-2", steps));
+  await goalPanel.getByText("2/5 turns").waitFor();
+  await goalPanel.getByText("1/4 steps").waitFor();
+  await goalPanel.getByText(request).waitFor();
+  steps[1].status = "completed";
+  steps[2].status = "in_progress";
+  // A live update must work even if the corresponding history event is delayed.
+  await emitAcp({ kind: "plan_updated", session_id: "one", turn_id: "goal-2", entries: steps });
+  await goalPanel.getByText("验证报告格式").waitFor();
+  assert.equal(await goalPanel.getByRole("progressbar").getAttribute("aria-valuenow"), "2");
+  if (process.env.TASK_GOAL_SHOT) {
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("zh"));
+    await goalPanel.getByText("2/4 步").waitFor();
+    await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_GOAL_SHOT, animations: "disabled" });
+    if (process.env.TASK_GOAL_DETAIL_SHOT) {
+      await goalPanel.getByRole("button").click();
+      await page.locator('[data-acp-session="one"] .agent-composer-card').screenshot({ path: process.env.TASK_GOAL_DETAIL_SHOT, animations: "disabled" });
+      await goalPanel.getByRole("button").click();
+    }
+    await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
+  }
+  await taskDraft.click();
+  await taskDraft.pressSequentially("Unsent follow-up");
+  await goalPanel.getByRole("button").click();
+  await goalPanel.getByText(/Next step · 运行导出测试/).waitFor();
+  assert.equal(await goalPanel.getByRole("listitem").count(), 4);
+  assert.ok(await goalPanel.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await assertTabsAligned(2);
+  await emitAcp(goalUpdate("idle", { ...goal, reason: "Verified", last_check: {
+    verdict: "met", reason: "Verified", unmet: [], next_step: "",
+  } }));
+  await goalPanel.locator('[data-status="succeeded"]').waitFor();
+  assert.equal(await taskDraft.getAttribute("data-composer-value"), "Unsent follow-up");
+  const replacement = { ...goal, id: "new-goal", objective: "Start a new goal", turns: 1, last_check: null };
+  await emitAcp(goalUpdate("running", replacement), goalEvent(replacement.id, "user_prompt", { text: "Start" }));
+  await goalPanel.getByText(replacement.objective).waitFor();
+  assert.equal(await goalPanel.getByRole("button").getAttribute("aria-expanded"), "false");
+  assert.equal(await goalPanel.getByRole("progressbar").count(), 0);
+  await emitAcp(goalUpdate("running", { ...replacement, reason: "user" }));
+  await goalPanel.waitFor({ state: "detached" });
+  await emitAcp(goalUpdate("idle", null));
+  await goalPanel.waitFor({ state: "detached" });
+  await taskDraft.click();
+  await taskDraft.press("ControlOrMeta+a");
+  await taskDraft.press("Backspace");
   rootTask = branch = waiting = undefined;
   // Clear the fixture tree before measuring the sidebar so polling can't resize it mid-drag.
   await refreshWork();

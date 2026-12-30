@@ -18,6 +18,11 @@ pub(crate) fn routes() -> Router<GatewayState> {
     Router::new()
         .route("/acp/sessions/{id}/work", axum::routing::put(bind_task))
         .route("/acp/sessions/{id}/claim", post(claim_task))
+        .route("/acp/sessions/{id}/plan", post(session_plan))
+        .route(
+            "/acp/sessions/{id}/goal/{goal}/stop",
+            post(stop_session_goal),
+        )
         .route("/projects", get(list_projects).put(save_projects))
         .route("/tasks/{id}/runs/{run}/confirm", post(confirm_schedule))
         .route("/tasks/{id}/actions", post(task_action))
@@ -49,6 +54,52 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/runs/{run}/retry", post(retry_task))
         .route("/tasks/{id}/runs/{run}/reconcile", post(reconcile_task))
         .route("/tasks/{id}/runs/{run}/recover-turn", post(recover_turn))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SessionPlanRequest {
+    instruction: String,
+    #[serde(default)]
+    materials: String,
+}
+
+#[utoipa::path(post,path="/api/v1/acp/sessions/{id}/plan",tag="tasks",request_body=SessionPlanRequest,responses((status=200,body=String)))]
+pub(crate) async fn session_plan(
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+    Json(body): Json<SessionPlanRequest>,
+) -> Result<Json<String>> {
+    if body.instruction.trim().is_empty()
+        || body.instruction.len() > 16_384
+        || body.materials.len() > 128 * 1024
+    {
+        return Err(Error::Invalid(
+            "provide a planning instruction and bounded materials",
+        ));
+    }
+    let session = state.acp.get_session(&id).await?;
+    let material =
+        serde_json::json!({"instruction": body.instruction, "selected_materials": body.materials});
+    Ok(Json(
+        state
+            .tasks
+            .plan_from_material(&session.summary.harness_id, material)
+            .await?,
+    ))
+}
+
+#[utoipa::path(post,path="/api/v1/acp/sessions/{id}/goal/{goal}/stop",tag="tasks",responses((status=204)))]
+pub(crate) async fn stop_session_goal(
+    State(state): State<GatewayState>,
+    Path((id, goal)): Path<(String, Uuid)>,
+) -> Result<StatusCode> {
+    state
+        .acp
+        .finish_session_goal(&id, goal, "user".into())
+        .await
+        .map_err(|_| Error::Conflict("session goal changed"))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(post,path="/api/v1/tasks/{id}/plans",tag="tasks",request_body=PlanRequest,responses((status=200,body=Task)))]

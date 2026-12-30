@@ -1023,6 +1023,8 @@ export async function updateAcpDefaultPermissionMode(
 
 const suggestionRevisions = new Map<string, number>();
 const questionRevisions = new Map<string, number>();
+// Session-only checks update live state without changing the stored session timestamp.
+const goalRevisions = new Map<string, number>();
 
 function mergeSessionDetail(
   existing: SessionDetail | undefined,
@@ -1036,7 +1038,7 @@ function mergeSessionDetail(
     if (!eventsBySeq.has(ev.seq)) eventsBySeq.set(ev.seq, ev);
   }
   const mergedEvents = Array.from(eventsBySeq.values()).sort((a, b) => a.seq - b.seq);
-  const existingNewer = existing.updated_at > fetched.updated_at;
+  const existingNewer = existing.updated_at > fetched.updated_at || (goalRevisions.get(fetched.id) ?? 0) > revisionAtStart;
   const keepExistingOptions =
     (existingNewer || fetched.config_options.length === 0) && existing.config_options.length > 0;
   const keepExistingModels = (existingNewer || !fetched.models) && Boolean(existing.models);
@@ -1051,6 +1053,7 @@ function mergeSessionDetail(
       ? {
           status: existing.status,
           work_context: existing.work_context,
+          session_goal: existing.session_goal,
           live: existing.live,
           last_error: existing.last_error,
           updated_at: existing.updated_at,
@@ -1086,7 +1089,7 @@ export async function loadAcpSessionDetail(sessionId: string): Promise<SessionDe
     let revision = revisionAtStart;
     // A first fetch may overlap a live input event before there is a cached detail to update.
     while (!state.details[sessionId] &&
-      Math.max(suggestionRevisions.get(sessionId) ?? 0, questionRevisions.get(sessionId) ?? 0) > revision) {
+      Math.max(suggestionRevisions.get(sessionId) ?? 0, questionRevisions.get(sessionId) ?? 0, goalRevisions.get(sessionId) ?? 0) > revision) {
       revision = state.revision;
       fetched = await fetchAcpSession(sessionId);
     }
@@ -1328,6 +1331,9 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
   if (applyAcpWorkspaceEvent(event)) return;
 
   switch (event.kind) {
+    case "task_tree_changed":
+      notifyTaskTurn(event.project_id);
+      return;
     case "harnesses_changed": {
       void fetchAcpHarnesses()
         .then((harnesses) => emit({ harnesses }))
@@ -1337,6 +1343,12 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
     case "session_created":
     case "session_updated": {
       const prevSummary = state.sessions.find((s) => s.id === event.session.id);
+      const goal = event.session.session_goal;
+      const previousGoal = prevSummary?.session_goal;
+      if (goal?.id !== previousGoal?.id || goal?.turns !== previousGoal?.turns
+        || goal?.reason !== previousGoal?.reason || (goal && event.session.status !== prevSummary?.status)) {
+        goalRevisions.set(event.session.id, state.revision + 1);
+      }
       const summary: SessionSummary =
         event.session.activity || !prevSummary?.activity
           ? event.session
@@ -1397,6 +1409,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
       liveStreamActivity.delete(event.session_id);
       suggestionRevisions.delete(event.session_id);
       questionRevisions.delete(event.session_id);
+      goalRevisions.delete(event.session_id);
       const sessions = state.sessions.filter((s) => s.id !== event.session_id);
       const { [event.session_id]: _removed, ...restDetails } = state.details;
       const { [event.session_id]: _removedStream, ...restStreaming } = state.streaming;
@@ -1661,6 +1674,7 @@ export function applyAcpEvent(event: AcpGatewayEvent): void {
                 [event.session_id]: {
                   ...existing,
                   plan: event.entries,
+                  plan_turn_id: event.turn_id === undefined ? existing.events.at(-1)?.turn_id : event.turn_id,
                   activity: {
                     ...(existing.activity ?? defaultActivitySummary()),
                     ...planSummary,
@@ -1971,6 +1985,7 @@ function extractSummary(detail: SessionDetail): SessionSummary {
   return {
     research_task: detail.research_task,
     work_context: detail.work_context,
+    session_goal: detail.session_goal,
     id: detail.id,
     harness_id: detail.harness_id,
     harness_name: detail.harness_name,

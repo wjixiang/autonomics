@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
-import { type ExecutionPolicy, ModeTrigger, TaskBindingList, TaskStatus, taskStatus } from "@/features/control-plane";
+import { TaskBindingList, TaskStatus, taskStatus } from "@/features/control-plane";
 import type { SessionDetail } from "./acp-types";
 import { useSessionWork } from "./session-work";
 
@@ -14,7 +14,7 @@ function missedReply(detail: SessionDetail, previousId: string) {
   let index = detail.events.length - 1;
   while (index >= 0 && detail.events[index].kind !== "user_prompt") index--;
   const prompt = detail.events[index];
-  if (!prompt?.turn_id || prompt.turn_id === previousId || prompt.payload?.skip_task ||
+  if (!prompt?.turn_id || prompt.turn_id === previousId || prompt.payload?.skip_task || prompt.payload?.plan_only ||
       typeof prompt.payload?.text !== "string") return;
   // Match ACP's native_invocation, including Codex $commands and paths with arguments.
   const text = prompt.payload.text.trim();
@@ -28,9 +28,7 @@ function missedReply(detail: SessionDetail, previousId: string) {
   return { id: prompt.turn_id, text };
 }
 
-export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onAccept, policy, onPolicy }: {
-  policy?: ExecutionPolicy;
-  onPolicy: (value?: ExecutionPolicy) => void;
+export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onAccept }: {
   onAccept?: () => void;
   mode?: "skip" | "revise";
   onMode: (mode?: "skip" | "revise") => void;
@@ -51,7 +49,8 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
   const parents = bound ? tree.ancestors(bound).map(task => task.title) : [];
   const path = bound ? [...parents, bound.title].join(" / ") : work?.task_id;
   const title = bound?.title ?? (snapshot ? work?.task_id : t("loading"));
-  const status = bound?.archived_by ? t("archives") : bound ? t("status." + taskStatus(bound)) : undefined;
+  const statusKey = bound && !bound.archived_by ? taskStatus(bound) : undefined;
+  const status = bound?.archived_by ? t("archives") : statusKey ? t("status." + statusKey) : undefined;
   const label = work ? t("focusTask") + " · " + path : t("bindTask");
   const claimable = !disabled && !query.trim() && bound && canClaim(bound);
   const Icon = saving ? LoaderCircle : ClipboardList;
@@ -88,20 +87,20 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
     }
   }}>
     <PopoverTrigger type="button" data-composer-popover="" data-testid="composer-task"
-      title={label} aria-label={label}
+      title={label} aria-label={label} data-status={statusKey}
       className={work
-        ? "flex min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-primary/8 px-2 py-1 text-xs text-foreground hover:bg-primary/15"
+        ? "work-status min-w-0 max-w-full rounded-lg bg-current/10 px-2 py-1 text-xs before:hidden hover:bg-current/20 aria-expanded:bg-current/20"
         : "flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-accent-foreground pointer-coarse:size-11"}>
       <Icon className={saving ? "size-3.5 shrink-0 animate-spin" : "size-3.5 shrink-0"} />
       {work && <>
         <span className="truncate font-medium">{title}</span>
-        {skip ? <span className="shrink-0 text-amber-500">{t("turnSkipped")}</span>
-          : state.reviewed && bound?.current ? <span className="shrink-0 text-primary">
+        {skip ? <span className="shrink-0 font-semibold">{t("turnSkipped")}</span>
+          : state.reviewed && bound?.current ? <span className="shrink-0">
             {t("attempt", { n: bound.current.attempt + Number(revising) })} · {revising ? reviseLabel : t("turnDiscussion")}
           </span>
-          : state.continuing && bound?.current ? <span className="shrink-0 text-primary">{t("attempt", { n: bound.current.attempt })} · {t(recovery ? "turnRecovery" : "turnContinue")}</span>
-          : snapshot && !state.target && <span className="shrink-0 text-muted-foreground">{t("turnContext")}</span>}
-        {status && !revising && <span className="shrink-0 text-muted-foreground">{status}</span>}
+          : state.continuing && bound?.current ? <span className="shrink-0">{t("attempt", { n: bound.current.attempt })} · {t(recovery ? "turnRecovery" : "turnContinue")}</span>
+          : snapshot && !state.target && <span className="shrink-0">{t("turnContext")}</span>}
+        {status && !revising && <span className="shrink-0">{status}</span>}
         {bound && bound.progress.total > 0 && <span className="shrink-0 tabular-nums">{bound.progress.done}/{bound.progress.total}</span>}
         <ChevronDown className="size-3 shrink-0" />
       </>}
@@ -126,8 +125,8 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
           </span>}
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="line-clamp-2 text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">{title}</span>
-            {bound && (bound.archived_by ? <span className="text-muted-foreground">{status}</span>
-              : <TaskStatus value={taskStatus(bound)} />)}
+            {bound && (statusKey ? <TaskStatus value={statusKey} />
+              : <span className="text-muted-foreground">{status}</span>)}
           </div>
         </div>}
         {state.blocker && <p className="work-order-wait line-clamp-2" title={state.blocker.title}>
@@ -167,7 +166,6 @@ export function ComposerTask({ detail, busy, saving, onSaving, mode, onMode, onA
   if (!work) return picker;
   return <div className="mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
     {picker}
-    {!skip && !revising && bound && !bound.archived_by && <ModeTrigger task={bound} session={detail} policy={policy} onPolicy={onPolicy} disabled={disabled} />}
     {!skip && !revising && onAccept && <Button data-testid="composer-accept" type="button" variant="outline" size="xs"
       className="text-primary" onClick={() => onAccept()}>
       <ClipboardCheck />{t(state.acceptance === "complete" ? "complete" : "acceptTask")}

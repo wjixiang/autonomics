@@ -254,7 +254,6 @@
     "permissionLabel": "权限",
     "permissionTitle": "权限策略：{{policy}}",
     "slashCommands": "斜杠命令",
-    "slashCommandsTitle": "插入斜杠命令（/）",
     "slashCommandsGroup": "斜杠命令",
     "slashSkillsGroup": "技能 (Skills)",
     "slashLoading": "正在发现可用命令…",

@@ -15,6 +15,7 @@ struct Scope {
     harness: String,
     focus: Option<Uuid>,
     worker: Option<Uuid>,
+    planning: Option<store::WorkerBranch>,
 }
 
 impl ControlPlane {
@@ -50,6 +51,21 @@ impl ControlPlane {
                     .and_then(|s| s.strip_prefix("task:"))
                     .and_then(|id| id.parse().ok())
             });
+        let planning = if let Some(work) = &access.work_context
+            && let Some(run) = work.run_id
+        {
+            self.acp
+                .task_plan_turn(session, work.task_id, run)
+                .await
+                .map(|ended| store::WorkerBranch::Planning {
+                    owner: work.task_id,
+                    run,
+                    session: session.into(),
+                    ended,
+                })
+        } else {
+            None
+        };
         let scope = Arc::new(Scope {
             plane: self.clone(),
             session: session.into(),
@@ -59,16 +75,19 @@ impl ControlPlane {
             harness: access.harness_id,
             focus: access.work_context.map(|work| work.task_id),
             worker,
+            planning,
         });
         let mut tools = vec![
             scope.register::<GetTask>(McpTier::ReadOnly),
             scope.register::<ListTasks>(McpTier::ReadOnly),
             scope.register::<CreateTask>(McpTier::Curate),
+            // Harnesses can cache tools/list at startup. Check the live
+            // planning turn again on each worker update.
+            scope.register::<UpdateTask>(McpTier::Curate),
         ];
         if worker.is_some() {
             tools.push(scope.register::<ReportProgress>(McpTier::Curate));
         } else {
-            tools.push(scope.register::<UpdateTask>(McpTier::Curate));
             tools.push(scope.register::<ClaimTask>(McpTier::Full));
             tools.push(scope.register::<SubmitTask>(McpTier::Full));
         }
@@ -94,23 +113,31 @@ impl Scope {
         )
     }
 
-    async fn task(&self, id: Uuid) -> Result<Task> {
-        let task = self.plane.store.get(id).await?;
+    fn check_task(&self, tree: &Tree, id: Uuid) -> Result<()> {
+        let task = tree.get(id)?;
         task.require_unarchived()?;
-        if task.project_id != self.project
-            || task.input.workspace_id != self.workspace
-            || self.worker.is_some_and(|own| {
-                own != id
-                    || task
-                        .current
-                        .binding
-                        .as_ref()
-                        .is_none_or(|b| b.session_id != self.session)
-            })
-        {
+        if task.project_id != self.project || task.input.workspace_id != self.workspace {
             return Err(Error::Missing);
         }
-        Ok(task)
+        if let Some(branch) = &self.planning {
+            branch.check(tree, id)?;
+        } else if self.worker.is_some_and(|own| {
+            own != id
+                || task
+                    .current
+                    .binding
+                    .as_ref()
+                    .is_none_or(|b| b.session_id != self.session)
+        }) {
+            return Err(Error::Missing);
+        }
+        Ok(())
+    }
+
+    async fn task(&self, id: Uuid) -> Result<Task> {
+        let mut tree = self.plane.store.tree().await?;
+        self.check_task(&tree, id)?;
+        tree.take(id)
     }
 
     fn key(&self, id: Option<&str>) -> Result<Uuid> {
@@ -130,10 +157,16 @@ impl Scope {
         constraints: Option<Vec<String>>,
         ordered: Option<bool>,
     ) -> Result<Value> {
-        let worker = if let Some(owner) = self.worker {
+        let worker = if let Some(branch) = &self.planning {
+            Some(branch.clone())
+        } else if let Some(owner) = self.worker {
             let task = self.task(owner).await?;
             let turn = self.require_turn(&task).await?;
-            Some((owner, task.current.id, turn))
+            Some(store::WorkerBranch::Execution {
+                owner,
+                run: task.current.id,
+                turn,
+            })
         } else {
             if let Some(parent) = parent {
                 self.task(parent).await?;
@@ -150,7 +183,10 @@ impl Scope {
             ordered: ordered.unwrap_or_default(),
             ..Default::default()
         };
-        let (task, _) = self.plane.store.create_scoped(id, input, worker).await?;
+        let (task, created) = self.plane.store.create_scoped(id, input, worker).await?;
+        if created {
+            self.plane.acp.notify_task_tree_changed(&self.project);
+        }
         Ok(task.overview())
     }
 
@@ -200,7 +236,7 @@ fn uuid(value: &str) -> Result<Uuid> {
 
 #[tool(
     name = "task_list",
-    description = "List tasks and parent links in the current project. Workers see their assigned task only."
+    description = "List tasks and parent links in the current project. Workers see their assigned task and, during a user Plan turn, its descendants."
 )]
 #[serde(deny_unknown_fields)]
 struct ListTasks {
@@ -214,7 +250,16 @@ impl Request for ListTasks {
             scope.task(id).await?;
         }
         let tasks = if let Some(id) = scope.worker {
-            vec![scope.task(id).await?]
+            let mut tree = scope.plane.store.tree().await?;
+            scope.check_task(&tree, id)?;
+            let ids = if scope.planning.is_some() {
+                tree.subtree(id)
+            } else {
+                vec![id]
+            };
+            ids.into_iter()
+                .filter_map(|key| tree.nodes.remove(&key))
+                .collect()
         } else {
             scope.plane.store.scoped_tasks(Some(&scope.project)).await?
         };
@@ -237,8 +282,8 @@ struct GetTask {
 impl Request for GetTask {
     async fn execute(self, scope: &Scope) -> Result<Value> {
         let id = scope.key(self.task_id.as_deref())?;
-        scope.task(id).await?;
         let tree = scope.plane.store.tree().await?;
+        scope.check_task(&tree, id)?;
         let task = tree.get(id)?;
         let mut response = tree.context(task)?;
         response["result"] = json!(task.current.result);
@@ -277,7 +322,7 @@ impl Request for CreateTask {
 
 #[tool(
     name = "task_update",
-    description = "On user request edit the title, description, priority or ordered flag of a task. Ordered tasks wait for all previous unarchived siblings. Editing a completed task reopens it and its completed ancestors. Supply version from task_get."
+    description = "On user request edit the title, description, priority or ordered flag of a task. Workers can edit only their assigned branch during a user Plan turn. Ordered tasks wait for all previous unarchived siblings. Editing a completed task reopens it and its completed ancestors. Supply version from task_get."
 )]
 #[serde(deny_unknown_fields)]
 struct UpdateTask {
@@ -291,6 +336,11 @@ struct UpdateTask {
 #[async_trait::async_trait]
 impl Request for UpdateTask {
     async fn execute(self, scope: &Scope) -> Result<Value> {
+        if scope.worker.is_some() && scope.planning.is_none() {
+            return Err(Error::Conflict(
+                "worker edits require an active planning turn",
+            ));
+        }
         let task = scope.task(uuid(&self.task_id)?).await?;
         let action = Action::Edit {
             title: self.title.unwrap_or(task.title),
@@ -300,19 +350,21 @@ impl Request for UpdateTask {
             constraints: task.constraints,
             depends_on: task.depends_on,
         };
-        Ok(scope
+        let updated = scope
             .plane
             .store
-            .command(
+            .command_scoped(
                 task.id,
                 Command {
                     version: self.version,
                     reviewer: format!("session:{}", scope.session),
                     action,
                 },
+                scope.planning.as_ref(),
             )
-            .await?
-            .overview())
+            .await?;
+        scope.plane.acp.notify_task_tree_changed(&scope.project);
+        Ok(updated.overview())
     }
 }
 

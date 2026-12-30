@@ -1,14 +1,13 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Check, ImagePlus, Paperclip, SquareSlash } from "lucide-react";
+import { Check, ImagePlus, Paperclip } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ContextResourceIcon, resourceKey, useTrayResources, type ContextResource } from "@/features/context";
 
-export function MobileComposerTools({ resources, onAttach, onImages, onSlash, contextControl }: {
+export function MobileComposerTools({ resources, onAttach, onImages, contextControl }: {
   resources: ContextResource[];
   onAttach?: (items: ContextResource[]) => void;
   onImages?: (files: File[]) => void;
-  onSlash?: () => void;
   contextControl?: ReactNode;
 }) {
   const { t } = useTranslation("agent");
@@ -36,10 +35,6 @@ export function MobileComposerTools({ resources, onAttach, onImages, onSlash, co
             picker.current?.click();
             setOpen(false);
           }}><ImagePlus className="size-5" />{t("image.choose")}</button>}
-          {onSlash && <button type="button" className={row} data-testid="composer-slash-trigger"
-            onClick={() => { setOpen(false); onSlash(); }}>
-            <SquareSlash className="size-5" />{t("composer.slashCommands")}
-          </button>}
           {contextControl}
           {onAttach && tray.length > 0 && <>
             <h3 className="mt-2 border-t px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">{t("context:tray.title")}</h3>

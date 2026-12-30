@@ -98,6 +98,7 @@ export type {
   RuntimeAcpConfig,
   SessionActivitySummary,
   SessionDetail,
+  SessionGoal,
   SessionStatus,
   SessionSummary,
   WikiDistillationConfig,

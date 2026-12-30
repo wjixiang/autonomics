@@ -26,6 +26,8 @@ use crate::proto::*;
         tasks::confirm_schedule,
         tasks::task_action,
         tasks::start_task,
+        tasks::session_plan,
+        tasks::stop_session_goal,
         tasks::request_plan,
         tasks::plan_detail,
         tasks::decide_plan,

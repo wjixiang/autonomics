@@ -25,7 +25,6 @@ export type ComposerEditorHandle = {
   removeAttachment: (resource: ContextResource) => void;
   insertText: (text: string) => void;
   replaceRange: (from: number, to: number, insert: string, caret: number, mention?: FileMention) => void;
-  insertSlashTrigger: () => void;
 };
 
 export type ComposerEditorProps = {
@@ -110,22 +109,6 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           changes: { from: clampedFrom, to: clampedTo, insert },
           selection: { anchor: clampedCaret },
           effects: mention ? addFileMention.of({ ...mention, from: clampedFrom }) : undefined,
-          scrollIntoView: true,
-        });
-        view.focus();
-      },
-      insertSlashTrigger() {
-        const view = viewRef.current;
-        if (!view) return;
-        const doc = view.state.doc.toString();
-        const sel = view.state.selection.main;
-        const before = doc.slice(0, sel.from);
-        const needsSpace = before.length > 0 && !/\s$/.test(before);
-        const insert = needsSpace ? " /" : "/";
-        const caret = sel.from + insert.length;
-        view.dispatch({
-          changes: { from: sel.from, to: sel.to, insert },
-          selection: { anchor: caret },
           scrollIntoView: true,
         });
         view.focus();

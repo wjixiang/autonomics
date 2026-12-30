@@ -227,6 +227,72 @@ impl ControlPlane {
 
 #[async_trait::async_trait]
 impl acp::WorkContextProvider for ControlPlane {
+    async fn plan_scope(
+        &self,
+        workspace: &str,
+        target: Option<&SessionWorkContext>,
+    ) -> acp::Result<Option<serde_json::Value>> {
+        let conflict = |e: Error| acp::AcpError::Conflict(e.to_string());
+        let projects = self.store.projects().await.map_err(conflict)?;
+        let Some((project, name)) = projects.owner(workspace) else {
+            if target.is_some() {
+                return Err(acp::AcpError::Conflict("task project unavailable".into()));
+            }
+            return Ok(None);
+        };
+        let mut scope = serde_json::json!({"project_id": project, "project_name": name});
+        if let Some(work) = target {
+            let task = self.store.get(work.task_id).await.map_err(conflict)?;
+            task.require_unarchived().map_err(conflict)?;
+            if work.project_id != project
+                || task.project_id != project
+                || task.input.workspace_id != workspace
+                || work.run_id.is_some_and(|run| run != task.current.id)
+            {
+                return Err(acp::AcpError::Conflict("task outside plan scope".into()));
+            }
+            scope["focus"] = serde_json::json!({"task_id": task.id, "title": task.title});
+        }
+        Ok(Some(scope))
+    }
+
+    async fn start_session_goal(
+        self: Arc<Self>,
+        session: &str,
+        goal: acp::SessionGoal,
+        policy: TaskExecutionPolicy,
+        outcome: tokio::sync::oneshot::Receiver<acp::TurnOutcome>,
+    ) -> acp::Result<()> {
+        validate_goal(&policy).map_err(|e| acp::AcpError::InvalidConfig(e.to_string()))?;
+        let detail = self.acp.get_session(session).await?;
+        if worker::native_loop(&detail) {
+            return Err(acp::AcpError::Conflict(
+                "native goal mode is already active".into(),
+            ));
+        }
+        let model = worker::session_model(&detail);
+        let session = detail.summary;
+        crate::supervise::spawn_safe(
+            &tokio::runtime::Handle::current(),
+            "session-goal",
+            async move {
+                let reason = tokio::select! {
+                    _ = self.shutdown.cancelled() => return,
+                    result = self.drive_session_goal(&session, model, &goal, policy, outcome) =>
+                        result.unwrap_or_else(|e| {
+                            tracing::warn!(%e, "standalone goal stopped");
+                            "check_failed".into()
+                        }),
+                };
+                let _ = self
+                    .acp
+                    .finish_session_goal(&session.id, goal.id, reason)
+                    .await;
+            },
+        );
+        Ok(())
+    }
+
     async fn track_prompt(
         self: Arc<Self>,
         work: &SessionWorkContext,
@@ -291,19 +357,25 @@ impl acp::WorkContextProvider for ControlPlane {
         }
         let fresh = work.run_id.is_none()
             && matches!(current.status, Status::Planned | Status::AwaitingClaim);
-        if let Some(policy) = &turn.execution_policy
-            && (!fresh || policy.task_version != Some(task.version))
-        {
-            return Err(acp::AcpError::Conflict(
-                "task changed before execution".into(),
-            ));
+        if let Some(policy) = &turn.execution_policy {
+            let settled = followup
+                && policy.after_turn.is_some()
+                && policy.after_turn == current.last_turn_id()
+                && policy.task_version.and_then(|v| v.checked_add(1)) == Some(task.version);
+            if !(fresh || followup || revise)
+                || discussion
+                || policy.task_version != Some(task.version) && !settled
+            {
+                return Err(acp::AcpError::Conflict(
+                    "task changed before execution".into(),
+                ));
+            }
         }
-        if fresh
-            && (turn
-                .execution_policy
-                .as_ref()
-                .is_some_and(|p| p.mode == TaskExecutionMode::Goal)
-                || current.goal.is_some())
+        if (turn
+            .execution_policy
+            .as_ref()
+            .is_some_and(|p| p.mode == TaskExecutionMode::Goal)
+            || fresh && current.goal.is_some())
             && worker::native_loop(&self.acp.get_session(turn.session_id).await?)
         {
             return Err(acp::AcpError::Conflict(
@@ -331,9 +403,13 @@ impl acp::WorkContextProvider for ControlPlane {
             } else {
                 TurnOrigin::Chat
             };
+            let task_version = task.version;
             let claim = self
                 .store
                 .register_turn(id, current.id, turn.prompt, origin, |task| {
+                    if turn.execution_policy.is_some() {
+                        task.check_version(task_version)?;
+                    }
                     if revise {
                         task.begin_revision(turn.session_id, turn.harness_id)?;
                     } else if followup {
@@ -350,9 +426,9 @@ impl acp::WorkContextProvider for ControlPlane {
                         task.current.cancel_requested_at = None;
                     } else {
                         task.claim_session(task.version, turn.session_id, turn.harness_id)?;
-                        if turn.execution_policy.is_some() {
-                            task.configure_execution(turn.execution_policy.clone())?;
-                        }
+                    }
+                    if turn.execution_policy.is_some() {
+                        task.configure_execution(turn.execution_policy.clone())?;
                     }
                     task.current.model = turn.model;
                     task.current.binding = Some(Binding {
@@ -444,7 +520,7 @@ impl acp::WorkContextProvider for ControlPlane {
             {
                 "Synthesize the accepted child results from completed_children for this parent only. Follow the approved plan if present. Do not repeat their work, dispatch children, poll other tasks or approve results. Report evidence and unresolved gaps. The gateway controls continuation."
             } else if executing && run.goal.as_ref().is_some_and(GoalDrive::active) {
-                "Work only on this task toward execution_policy.done_when. Follow the approved plan when present. Report the actual deliverable, verification evidence, and remaining gaps. The gateway owns continuation. Never start a goal loop, dispatch children or approve your result."
+                "Work only on this task. Derive verifiable criteria from execution_policy.done_when and the user's request. Track each requirement against evidence. For multi-step work, keep your native progress checklist up to date if available. Follow the approved plan when present. Report deliverables, evidence and remaining gaps. Ask if a decision is needed. The gateway owns continuation. Never start a goal loop, dispatch children or approve your result."
             } else if executing && data.get("recovery").is_some() {
                 "Resume this task using the user's new message. The previous turn failed or has no confirmed outcome. Check existing changes and external jobs first. Do not replay the original prompt, repeat side effects or dispatch child work. Respect inherited constraints and leave acceptance to the user."
             } else if executing && followup {

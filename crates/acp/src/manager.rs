@@ -60,6 +60,8 @@ use crate::skills::install::library;
 mod completion;
 mod distillation;
 mod mcp_install;
+mod session_goal;
+mod session_plan;
 mod side_question;
 mod skill_lifecycle;
 mod skill_trial;
@@ -245,6 +247,7 @@ impl ActiveCompaction {
 
 struct ActiveTurn {
     task_id: Option<uuid::Uuid>,
+    plan_run: Option<(uuid::Uuid, tokio_util::sync::DropGuard)>,
     turn_id: String,
     cancel: CancellationToken,
     progress_tx: Option<mpsc::UnboundedSender<TurnProgress>>,
@@ -273,7 +276,9 @@ fn same_target(expected: &crate::SessionWorkContext, actual: &crate::SessionWork
         && (expected.run_id.is_none() || expected.run_id == actual.run_id)
 }
 
+#[derive(Default)]
 struct QueuedTurn {
+    plan_only: bool,
     work: Option<crate::SessionWorkContext>,
     skip_task: bool,
     require_tracking: bool,
@@ -289,8 +294,7 @@ struct QueuedTurn {
     attachment_names: Vec<String>,
     file_mentions: Vec<PromptFileMention>,
     images: Vec<(i64, String, Vec<u8>)>,
-    /// Path references for attachments the harness must open itself; appended
-    /// to the wire prompt only.
+    /// Wire-only suffix. Attachment paths come first, then any planning guidance.
     note: Option<String>,
 }
 
@@ -300,7 +304,7 @@ impl QueuedTurn {
     fn task_target(&self) -> Option<&crate::SessionWorkContext> {
         self.work
             .as_ref()
-            .filter(|_| !native_invocation(&self.text))
+            .filter(|_| self.plan_only || !native_invocation(&self.text))
     }
 
     fn event_payload(&self) -> Value {
@@ -313,6 +317,12 @@ impl QueuedTurn {
         }
         if self.skip_task {
             payload["skip_task"] = json!(true);
+        }
+        if self.plan_only {
+            payload["plan_only"] = json!(true);
+        }
+        if let Some(policy) = &self.execution_policy {
+            payload["execution_mode"] = json!(policy.mode);
         }
         payload
     }
@@ -328,6 +338,7 @@ struct ResolvedAttachments {
 }
 
 struct LiveSessionState {
+    session_goal: Option<crate::SessionGoal>,
     skill_guidance: bool,
     skill_access: Option<McpAccessMode>,
     status: SessionStatus,
@@ -489,6 +500,11 @@ impl LiveSessionState {
         self.queued_turns
             .iter()
             .map(|entry| QueuedPrompt {
+                plan_only: entry.plan_only,
+                goal: entry
+                    .execution_policy
+                    .as_ref()
+                    .is_some_and(|p| p.mode == crate::TaskExecutionMode::Goal),
                 task_target: entry.task_target().cloned(),
                 task_intent: entry.task_target().and(entry.task_intent),
                 id: entry.turn_id.clone(),
@@ -3142,7 +3158,7 @@ impl AcpManager {
         context: Option<&crate::SessionWorkContext>,
     ) -> Result<()> {
         let live = self.live.read().await.get(id).cloned();
-        let guard = match &live {
+        let mut guard = match &live {
             Some(live) => Some(live.state.lock().await),
             None => None,
         };
@@ -3157,6 +3173,9 @@ impl AcpManager {
         self.storage
             .set_work_context(id, workspace, context)
             .await?;
+        if let Some(state) = guard.as_mut() {
+            state.session_goal = None;
+        }
         drop(guard);
         self.emit_session_summary(id).await;
         Ok(())
@@ -3518,7 +3537,27 @@ impl AcpManager {
 
     /// Reserve only once the prompt reaches the head of the queue. Never replace a
     /// tracked dispatch's outcome channel or silently reassign an old queued message.
-    async fn prepare_work(&self, live: &LiveSession, entry: &QueuedTurn) -> Result<Option<String>> {
+    async fn prepare_work(
+        &self,
+        live: &LiveSession,
+        entry: &mut QueuedTurn,
+    ) -> Result<Option<String>> {
+        if entry.plan_only {
+            self.prepare_plan(live, entry).await?;
+            return Ok(None);
+        }
+        if native_invocation(&entry.text) {
+            return Ok(None);
+        }
+        let execution_policy = entry.prompt_policy();
+        if entry.skip_task
+            && let Some(policy) = &execution_policy
+        {
+            return self
+                .prepare_session_goal(live, entry, policy)
+                .await
+                .map(Some);
+        }
         let Some(target) = entry.task_target() else {
             return Ok(None);
         };
@@ -3564,7 +3603,7 @@ impl AcpManager {
                 prompt: &entry.text,
                 require_tracking: entry.require_tracking,
                 intent: entry.task_intent,
-                execution_policy: entry.execution_policy.clone(),
+                execution_policy,
             };
             if let Some((run, tx)) = provider.clone().track_prompt(&work, turn).await? {
                 let mut state = live.state.lock().await;
@@ -3852,6 +3891,7 @@ impl AcpManager {
         }
 
         let PromptRequest {
+            plan_only,
             text,
             attachments,
             skip_task,
@@ -3861,14 +3901,31 @@ impl AcpManager {
             file_mentions,
             ..
         } = request;
-        if execution_policy.is_some()
-            && (skip_task
+        if plan_only
+            && (execution_policy.is_some()
                 || task_intent.is_some()
-                || task_target.as_ref().is_none_or(|t| t.run_id.is_some())
-                || native_invocation(&text))
+                || skip_task && task_target.is_some())
+        {
+            return Err(AcpError::InvalidConfig(
+                "planning cannot be combined with execution options or conflicting task targets"
+                    .into(),
+            ));
+        }
+        if let Some(policy) = &execution_policy
+            && (native_invocation(&text)
+                || task_intent == Some(crate::TaskPromptIntent::Discussion)
+                || if skip_task {
+                    task_target.is_some()
+                        || policy.after_turn.is_some()
+                        || policy.task_version.is_some()
+                        || policy.plan_revision.is_some()
+                        || policy.mode != crate::TaskExecutionMode::Goal
+                } else {
+                    task_target.is_none()
+                })
         {
             return Err(AcpError::Conflict(
-                "execution policy requires a new, explicitly targeted task".into(),
+                "choose an explicit task or a standalone goal for this message".into(),
             ));
         }
         if task_intent.is_some()
@@ -3969,7 +4026,7 @@ impl AcpManager {
                 .and_then(|row| row.work_context)
         };
         if let Some(target) = &task_target
-            && !native_invocation(&text)
+            && (plan_only || !native_invocation(&text))
             && !work.as_ref().is_some_and(|work| same_target(target, work))
         {
             return Err(AcpError::Conflict(
@@ -3977,6 +4034,7 @@ impl AcpManager {
             ));
         }
         let entry = QueuedTurn {
+            plan_only,
             work,
             skip_task,
             require_tracking: task_target.is_some(),
@@ -4028,7 +4086,7 @@ impl AcpManager {
         };
         // A bound message can wait for the previous task transaction. Keep the
         // reservation alive if its HTTP client disconnects during that wait.
-        if entry.work.is_some() {
+        if entry.work.is_some() || entry.execution_policy.is_some() {
             let manager = self.clone();
             tokio::spawn(async move {
                 manager
@@ -4054,8 +4112,11 @@ impl AcpManager {
     ) -> (CancellationToken, Option<String>) {
         let cancel = CancellationToken::new();
         self.set_prompt_suggestion(live, st, None);
+        // Any newly reserved user or task turn supersedes standalone continuation.
+        st.session_goal = None;
         st.active_turn = Some(ActiveTurn {
             task_id: entry.task_target().map(|w| w.task_id),
+            plan_run: None,
             turn_id: entry.turn_id.clone(),
             cancel: cancel.clone(),
             progress_tx,
@@ -4169,11 +4230,11 @@ impl AcpManager {
     async fn start_reserved_prompt(
         self: &Arc<Self>,
         live: Arc<LiveSession>,
-        entry: QueuedTurn,
+        mut entry: QueuedTurn,
         (cancel, started_compaction_id): (CancellationToken, Option<String>),
     ) -> Result<()> {
         let session_id = live.session_id.as_str();
-        let task_context = match self.prepare_work(&live, &entry).await {
+        let task_context = match self.prepare_work(&live, &mut entry).await {
             Ok(context) => context,
             Err(error) => {
                 self.reject_work_prompt(&live, entry, &error).await;
@@ -4640,8 +4701,8 @@ impl AcpManager {
                 });
             }
 
-            if let Some((next_turn, next_cancel, next_compact_id)) = next_queued {
-                let task_context = match self.prepare_work(&live, &next_turn).await {
+            if let Some((mut next_turn, next_cancel, next_compact_id)) = next_queued {
+                let task_context = match self.prepare_work(&live, &mut next_turn).await {
                     Ok(context) => context,
                     Err(error) => {
                         self.append_session_error(
@@ -7263,6 +7324,7 @@ impl AcpManager {
             freehand_home,
             freehand_synthetic_options,
             state: Mutex::new(LiveSessionState {
+                session_goal: None,
                 skill_access: has_research_mcp.then_some(row.mcp_access),
                 skill_guidance: row.skill_guidance
                     && !row.standing_instructions.as_deref().is_some_and(opts_out),
@@ -7914,6 +7976,7 @@ impl AcpManager {
                 }
                 self.emit(AcpGatewayEvent::PlanUpdated {
                     session_id: live.session_id.clone(),
+                    turn_id: turn_id.filter(|_| !suppress_replay),
                     entries,
                 });
             }
@@ -8948,6 +9011,7 @@ impl AcpManager {
             Some(live) => {
                 let st = live.state.lock().await;
                 SessionSummary {
+                    session_goal: st.session_goal.clone(),
                     research_task,
                     id: row.id,
                     harness_id: row.harness_id,
@@ -8982,6 +9046,7 @@ impl AcpManager {
                 }
             }
             None => SessionSummary {
+                session_goal: None,
                 research_task,
                 id: row.id,
                 harness_id: row.harness_id,
@@ -13129,6 +13194,7 @@ done
     #[test]
     fn activity_summary_projects_plan_tool_attention_and_preview() {
         let mut st = LiveSessionState {
+            session_goal: None,
             skill_guidance: false,
             skill_access: None,
             status: SessionStatus::Running,

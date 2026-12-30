@@ -1005,7 +1005,15 @@ mod tests {
         };
         assert!(matches!(
             store
-                .create_scoped(Uuid::new_v4(), child, Some((id, run, first)))
+                .create_scoped(
+                    Uuid::new_v4(),
+                    child,
+                    Some(store::WorkerBranch::Execution {
+                        owner: id,
+                        run,
+                        turn: first,
+                    })
+                )
                 .await,
             Err(Error::Conflict(_))
         ));

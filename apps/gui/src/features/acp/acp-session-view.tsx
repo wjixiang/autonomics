@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { SidebarHostActiveContext } from "@/components/ui/container-sidebar";
 import { useWorkbenchRuntime } from "@/app/workbench/runtime-context";
 import { AgentComposer, AgentStatusIcon, AgentTranscript, AssistantMarkdown, QueuedMessages, summarizeReportedUsage, type AgentFileLink, type DisplaySettings, type SlashCommandItem, type TranscriptRewind } from "@/features/agent";
-import { pendingPlan, TaskAcceptanceDialog, type TaskAcceptance } from "@/features/control-plane";
+import { pendingPlan, TaskAcceptanceDialog, useComposerModes, type TaskAcceptance } from "@/features/control-plane";
 import {
   combineResources, parseContextMessage, restoreFailedContextDraft,
   serializeContext, splitContextImages, useContextBasket, type ContextResource,
@@ -262,15 +262,20 @@ export function AcpSessionBody({
   const [draft, setDraft] = useState("");
   const work = useSessionWork(detail, false, !!detail.work_context);
   const scope = detail.id + "/" + detail.work_context?.task_id + "/" + detail.work_context?.run_id;
-  const [execution, setExecution] = useState<{ scope: string; policy: NonNullable<PromptTaskOptions["execution_policy"]> }>();
-  const policy = execution?.scope === scope ? execution.policy : undefined;
   const [choice, setChoice] = useState<{ scope: string; mode: "skip" | "revise" }>();
   const [accepting, setAccepting] = useState<TaskAcceptance>();
-  const mode = choice?.scope === scope ? choice.mode : undefined;
+  const intent = choice?.scope === scope ? choice.mode : undefined;
+  const modes = useComposerModes({
+    scope: scope + "/" + (intent === "skip" ? "outside" : "bound"),
+    session: detail,
+    task: intent !== "skip" && work?.bound && (work.target || pendingPlan(work.bound)) ? work.bound : undefined,
+    onError: cause => reportAcpSessionError(detail.id, cause),
+  });
+  const mode = intent === "skip" ? "skip" : modes.mode === "plan" ? undefined
+    : work?.reviewed && modes.mode === "goal" ? "revise" : intent;
   const revisionFocus = useAcpSelector(s => s.revisionFocus?.sessionId === detail.id ? s.revisionFocus : undefined);
   useEffect(() => {
     setChoice(undefined);
-    setExecution(undefined);
     setAccepting(undefined);
   }, [scope]);
   useEffect(() => {
@@ -590,10 +595,11 @@ export function AcpSessionBody({
         status: "queued",
         mutable: true,
         scheduledAt: item.scheduled_at,
-        taskLabel: item.task_target ? [
-          work?.tree.all.get(item.task_target.task_id)?.title ?? item.task_target.task_id,
+        taskLabel: [
+          item.plan_only ? workText("modes.plan") : item.goal ? workText("modes.goal") : undefined,
+          item.task_target && (work?.tree.all.get(item.task_target.task_id)?.title ?? item.task_target.task_id),
           item.task_intent && workText(item.task_intent === "revise" ? "turnRevise" : "turnDiscussion"),
-        ].filter(Boolean).join(" · ") : undefined,
+        ].filter(Boolean).join(" · ") || undefined,
       }));
     const serverIds = new Set(serverQueued.map((item) => String(item.id)));
     const localPending: QueuedMessage[] = (pendingPrompts ?? [])
@@ -667,20 +673,33 @@ export function AcpSessionBody({
     assigned.forEach(item => inFlightAttachments.current.add(item));
     setDraft("");
     try {
-      if (mode) setChoice(undefined);
+      if (modes.writing) throw new Error(workText("saving"));
       if (mode === "revise" && !work?.canRevise) throw new Error(workText("turnReviseUnavailable"));
-      if (!mode && work?.bound && pendingPlan(work.bound)) throw new Error(workText("pendingPlanHint"));
-      if (!mode && policy && (!work?.target || work.bound?.version !== policy.task_version)) throw new Error(workText("stale"));
-      const taskOptions: PromptTaskOptions | undefined = mode === "skip" ? { skip_task: true } : work?.target ? {
-        task_target: work.target,
-        execution_policy: mode ? undefined : policy,
-        task_intent: work.reviewed ? mode === "revise" ? "revise" : "discussion" : undefined,
-      } : undefined;
+      const planning = modes.mode === "plan";
+      const goal = modes.mode === "goal";
+      if (goal && !text.trim()) throw new Error(workText("modeNeedsPrompt"));
+      const outside = mode === "skip" || !detail.work_context;
+      const adopting = !planning && !outside && work?.bound && pendingPlan(work.bound);
+      const target = outside ? undefined : planning || adopting ? detail.work_context : work?.target;
+      if (goal && !outside && (!target || !work?.bound)) throw new Error(workText("stale"));
+      const task = await modes.prepare();
+      const run = task?.current;
+      const taskOptions: PromptTaskOptions = {
+        skip_task: (mode === "skip" || outside && (goal || planning)) || undefined,
+        task_target: target ?? undefined,
+        task_intent: !planning && target && work?.reviewed ? mode === "revise" ? "revise" : "discussion" : undefined,
+        plan_only: planning || undefined,
+        execution_policy: goal || adopting ? {
+          mode: goal ? "goal" : "direct", task_version: task?.version,
+          plan_revision: adopting && task?.plan?.status === "approved" ? task.plan.revision : undefined,
+          after_turn: run && ["running", "dispatching"].includes(run.status) ? run.binding?.turn_id : undefined,
+        } : undefined,
+      };
       await submitAcpPrompt(detail.id, body, attachments, scheduledAt, fileMentions, taskOptions);
-      if (!mode && policy) setExecution(undefined);
+      if (intent) setChoice(current => current === choice ? undefined : current);
+      modes.onSent();
       basket?.clearSent(assigned);
     } catch (cause) {
-      if (mode) setChoice({ scope, mode });
       // A failed POST keeps the request, images included, for retry.
       setDraft((current) =>
         current.trim() ? restoreFailedContextDraft(current, sent) : sent,
@@ -831,6 +850,7 @@ export function AcpSessionBody({
     };
   }, [rewindDisabledReason, showComposer]);
 
+  // The prompt endpoint starts a stopped harness when sending a draft.
   const harnessActivation = harnessStarting
     ? { label: t("session.harnessStarting", { name: detail.harness_name }), pending: true as const }
     : !detail.live
@@ -902,21 +922,28 @@ export function AcpSessionBody({
   const renderFooter = useTaskTurnLinks(detail.id, work?.snapshot, historyTranscript.messages,
     acceptance?.kind === "audit" ? acceptance : undefined);
   const taskControl = <ComposerTask key={detail.id} detail={detail} busy={taskBusy} onAccept={acceptance?.open}
-    policy={policy} onPolicy={value => setExecution(value && { scope, policy: value })}
-    mode={mode} onMode={next => setChoice(next && { scope, mode: next })}
+    mode={mode} onMode={next => {
+      setChoice(next && { scope, mode: next });
+      modes.reset();
+    }}
     saving={binding} onSaving={pending => setBindingSession(current => pending ? detail.id : current === detail.id ? undefined : current)} />;
   const composer = showComposer ? (
     <AgentComposer
-      headerControl={detail.work_context ? taskControl : undefined}
-      toolbarControl={!detail.work_context ? taskControl : undefined}
-      sendDisabled={binding}
+      headerControl={(detail.work_context || modes.hint || modes.goalProgress) && <>
+        {detail.work_context && taskControl}
+        {modes.goalProgress}
+        {modes.hint && <div className="truncate px-2 py-1 text-xs text-muted-foreground" title={modes.hint}>{modes.hint}</div>}
+      </>}
+      toolbarControl={<>{!detail.work_context && taskControl}{modes.trigger}</>}
+      sendDisabled={binding || modes.writing}
+      placeholder={modes.placeholder}
       contextAttachments={basket?.resources.filter(item => !inFlightAttachments.current.has(item))}
       onRemoveContext={basket?.remove}
       onPasteContext={basket?.addMany}
       activeAgent={detail.id}
       searchWorkspaceFiles={workspaceId ? searchWorkspaceFiles : undefined}
       draft={draft}
-      promptSuggestion={detail.live && detail.status === "idle" && !queuedMessages.length ? detail.prompt_suggestion : null}
+      promptSuggestion={!modes.placeholder && detail.live && detail.status === "idle" && !queuedMessages.length ? detail.prompt_suggestion : null}
       pendingQuestions={questions.length ? questions : undefined}
       replaceCancelWithSend
       busy={null}

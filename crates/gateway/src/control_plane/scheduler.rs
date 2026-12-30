@@ -112,6 +112,8 @@ impl ControlPlane {
                 self.pause_job(task, token, reason).await?;
             }
         }
+        // A check can pause or submit the result without another ACP turn.
+        self.acp.notify_task_tree_changed(&task.project_id);
         Ok(())
     }
 
