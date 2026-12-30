@@ -32,6 +32,28 @@ export type TaskTurnDetail = {
   task_context: Run["task_context"];
   result: Run["result"];
 };
+export type SubtreeOptions = {
+  parent_mode: "rollup" | "summarize";
+  max_turns: number;
+  window_minutes: number;
+  max_parallel: number;
+};
+export type SubtreeGoal = {
+  id: string;
+  revision: number;
+  state: "running" | "waiting" | "paused" | "turn_limit" | "time_limit" | "finished" | "stopped";
+  options: SubtreeOptions;
+  used_turns: number;
+  deadline: number;
+  members: {
+    task_id: string;
+    version: number;
+    role: "skipped" | "leaf" | "rollup" | "summary";
+    run_id: string | null;
+    harness_id: string | null;
+    session_id: string | null;
+  }[];
+};
 export type ExecutionPolicy = {
   mode: "direct" | "goal";
   task_version?: number;
@@ -78,6 +100,7 @@ export type Run = {
   harness_id: string | null;
   claimed_session_id?: string;
   dispatch_root_id?: string;
+  subtree?: { id: string; role: "leaf" | "summary"; children: string[] };
   binding: { session_id: string; turn_id: string } | null;
   model: string | null;
   result: { usage?: { used?: number; size?: number } | null; assistant_text: string; error: string | null; touched_paths: string[]; diff_turn_id?: string; stop_reason: string | null } | null;
@@ -96,6 +119,8 @@ export type Run = {
 };
 export type Task = {
   plan?: PlanSummary;
+  subtree_goal?: SubtreeGoal;
+  subtree_wait?: "paused" | "turn_limit" | "time_limit" | "parallel" | "dependency" | "children" | "scope_changed";
   id: string;
   version: number;
   updated_at: number;
@@ -146,6 +171,7 @@ export function pendingSession(task: Task) {
 }
 
 export const pendingPlan = (task: Task) => !!task.plan && ["generating", "draft", "failed"].includes(task.plan.status);
+export const activeSubtree = (task: Task) => !!task.subtree_goal && !["stopped", "finished"].includes(task.subtree_goal.state);
 export const activeGoal = (task: Task) => !!task.current?.goal && task.current.goal.phase !== "stopped"
   && ["running", "dispatching", "driving"].includes(task.current.status);
 export function taskStatus(task: Task) {
@@ -153,6 +179,7 @@ export function taskStatus(task: Task) {
   if (task.attention === "failure") return task.current?.status ?? "failed";
   if (task.paused) return "paused";
   if (pendingPlan(task)) return "plan_" + task.plan!.status;
+  if (task.subtree_wait) return "subtree_" + task.subtree_wait;
   if (task.current?.status === "driving") return "goal_" + task.current.goal?.phase;
   const status = task.current?.status;
   if (task.order_blocked_by && !status && task.status === "blocked") return "waiting_order";
@@ -218,7 +245,7 @@ export function taskIndex(allTasks: Task[], archived = false) {
   // and running descendants once for all rows, including collapsed branches.
   const order = rows();
   const state = new Map(order.map(({ task }, i) => [task.id, {
-    pending: Number(!!task.attention), start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task), active: !archived && openTask(task),
+    pending: Number(!!task.attention), start: i, end: i, minRef: i, maxRef: i, busy: unresolved(task) || !!task.current?.subtree && task.current.status === "queued", active: !archived && openTask(task),
     archivedChild: archivedParents.has(task.id),
     archiveLocked: ["queued", "scheduled", "needs_confirmation"].includes(task.current?.status ?? ""),
     expandable: !archived && !task.paused && task.status !== "cancelled",
@@ -290,9 +317,9 @@ export function taskControls(task: Task, tree: TaskIndex) {
   const more: TaskCommand[] = [];
   const canFinish = active && !pendingPlan(task) && resolved && tree.ready(task) && (!run || run.review?.decision === "accept");
   if (canFinish && task.status === "in_review") primary.push("complete");
-  if (pendingPlan(task) || activeGoal(task)) primary.push("executionModes");
-  else if (task.plan || run?.goal) more.push("executionModes");
-  if (tree.planned(task) && !pendingPlan(task)) primary.push("start");
+  if (pendingPlan(task) || activeGoal(task) || activeSubtree(task)) primary.push("executionModes");
+  else if (task.plan || run?.goal || task.subtree_goal) more.push("executionModes");
+  if (tree.planned(task) && !pendingPlan(task) && !activeSubtree(task)) primary.push("start");
   if (run?.status === "succeeded" && !run.review) primary.push("audit");
   if (run?.status === "needs_confirmation" && active && tree.ready(task)) primary.push("confirm");
   if (run?.status === "unknown") primary.push("reconcile");

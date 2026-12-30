@@ -24,6 +24,7 @@ pub(crate) struct DispatchRequest {
     project_id: String,
     scope: DispatchScope,
     execution_policy: Option<TaskExecutionPolicy>,
+    subtree_goal: Option<SubtreeOptions>,
     // All reviewed nodes, including skipped ones. A missing target on a
     // dispatchable node is an error, never permission to silently omit it.
     tasks: HashMap<Uuid, DispatchNode>,
@@ -33,6 +34,8 @@ pub(crate) struct DispatchRequest {
 pub(crate) struct DispatchResult {
     queued: Vec<Uuid>,
     skipped: Vec<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtree_goal_id: Option<Uuid>,
 }
 
 impl ControlPlane {
@@ -122,10 +125,31 @@ impl Store {
         {
             return Err(Error::Conflict("assigned session already has a task"));
         }
-        if matches!(request.scope, DispatchScope::Subtree) && request.execution_policy.is_some() {
-            return Err(Error::Invalid(
-                "execution policies apply to one task at a time",
-            ));
+        let mut group = request
+            .subtree_goal
+            .take()
+            .map(SubtreeGoal::new)
+            .transpose()?;
+        if group.is_some() {
+            if !matches!(request.scope, DispatchScope::Subtree)
+                || !request.execution_policy.as_ref().is_some_and(|p| {
+                    p.mode == TaskExecutionMode::Goal
+                        && p.plan_revision.is_none()
+                        && p.task_version.is_none()
+                        && p.required_paths.is_empty()
+                })
+            {
+                return Err(Error::Invalid(
+                    "subtree goals require shared criteria and a subtree scope",
+                ));
+            }
+            if task.subtree_goal.as_ref().is_some_and(SubtreeGoal::active) {
+                return Err(Error::Conflict("this subtree already has an active goal"));
+            }
+        } else if matches!(request.scope, DispatchScope::Subtree)
+            && request.execution_policy.is_some()
+        {
+            return Err(Error::Invalid("confirm a shared subtree budget first"));
         }
         let ids = match request.scope {
             DispatchScope::Task => vec![root],
@@ -135,6 +159,9 @@ impl Store {
                 .filter(|id| tree.nodes[id].archived_by.is_none())
                 .collect(),
         };
+        if group.is_some() && ids.len() < 2 {
+            return Err(Error::Invalid("select a subtree with child tasks"));
+        }
         let mut queued = vec![];
         let mut skipped = vec![];
         let mut inactive = HashSet::new();
@@ -145,6 +172,15 @@ impl Store {
                 .tasks
                 .remove(&id)
                 .ok_or(Error::Conflict("dispatch scope changed"))?;
+            let children: Vec<_> = if group.is_some() {
+                tree.children_of(id)
+                    .iter()
+                    .copied()
+                    .filter(|id| tree.nodes[id].archived_by.is_none())
+                    .collect()
+            } else {
+                vec![]
+            };
             let task = tree.nodes.get_mut(&id).ok_or(Error::Missing)?;
             task.check_version(node.version)?;
             if task.active().is_err()
@@ -154,7 +190,34 @@ impl Store {
             {
                 inactive.insert(id);
             }
-            if inactive.contains(&id) || !task.current.is_planned() {
+            let role = if inactive.contains(&id) || !task.current.is_planned() {
+                SubtreeRole::Skipped
+            } else if children.is_empty() {
+                SubtreeRole::Leaf
+            } else if group
+                .as_ref()
+                .is_some_and(|g| g.options.parent_mode == ParentMode::Rollup)
+            {
+                SubtreeRole::Rollup
+            } else {
+                SubtreeRole::Summary
+            };
+            if group.is_some() && task.plan.as_ref().is_some_and(PlanSummary::pending) {
+                return Err(Error::Conflict(
+                    "resolve pending plans before subtree dispatch",
+                ));
+            }
+            if matches!(role, SubtreeRole::Skipped | SubtreeRole::Rollup) {
+                if let Some(g) = &mut group {
+                    g.members.push(SubtreeMember {
+                        task_id: id,
+                        version: node.version,
+                        role,
+                        run_id: None,
+                        harness_id: None,
+                        session_id: None,
+                    });
+                }
                 if node.harness_id.is_some() || node.session_id.is_some() {
                     return Err(Error::Conflict("task is no longer dispatchable"));
                 }
@@ -163,7 +226,7 @@ impl Store {
             }
             task.plan_run(StartTask {
                 version: node.version,
-                execution_policy: request.execution_policy.take(),
+                execution_policy: request.execution_policy.clone(),
                 harness_id: node
                     .harness_id
                     .ok_or(Error::Invalid("missing agent assignment"))?,
@@ -173,6 +236,21 @@ impl Store {
             })?;
             task.current.claimed_session_id = node.session_id;
             task.current.dispatch_root_id = Some(root);
+            if let Some(g) = &mut group {
+                task.current.subtree = Some(SubtreeAssignment {
+                    id: g.id,
+                    role,
+                    children,
+                });
+                g.members.push(SubtreeMember {
+                    task_id: id,
+                    version: node.version,
+                    role,
+                    run_id: Some(task.current.id),
+                    harness_id: task.current.harness_id.clone(),
+                    session_id: task.current.claimed_session_id.clone(),
+                });
+            }
             task.bump();
             queued.push(id);
         }
@@ -184,12 +262,27 @@ impl Store {
             tree.freeze_spec(&mut node)?;
             tree.nodes.insert(id, node);
         }
+        let subtree_goal_id = group.as_ref().map(|g| g.id);
+        if let Some(g) = group {
+            let root_task = tree.nodes.get_mut(&root).ok_or(Error::Missing)?;
+            root_task.subtree_goal = Some(g);
+            if !queued.contains(&root) {
+                root_task.bump();
+            }
+        }
         tree.refresh()?;
         let tx = conn.transaction().await?;
         for &id in &queued {
             store::save(&tx, tree.get(id)?).await?;
         }
+        if subtree_goal_id.is_some() && !queued.contains(&root) {
+            store::save(&tx, tree.get(root)?).await?;
+        }
         tx.commit().await?;
-        Ok(DispatchResult { queued, skipped })
+        Ok(DispatchResult {
+            queued,
+            skipped,
+            subtree_goal_id,
+        })
     }
 }

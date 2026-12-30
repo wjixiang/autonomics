@@ -30,6 +30,7 @@ use crate::proto::*;
         tasks::plan_detail,
         tasks::decide_plan,
         tasks::control_goal,
+        tasks::control_subtree,
         tasks::dispatch_tasks,
         tasks::turn_detail,
         tasks::recover_turn,

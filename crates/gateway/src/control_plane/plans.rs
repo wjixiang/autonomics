@@ -112,7 +112,10 @@ impl Tree {
             .collect::<Vec<_>>();
         let scope = (
             chain,
-            self.children_of(task.id),
+            self.children_of(task.id)
+                .iter()
+                .filter(|id| task.current.includes_child(**id))
+                .collect::<Vec<_>>(),
             &task.project_id,
             &task.input.workspace_id,
         );

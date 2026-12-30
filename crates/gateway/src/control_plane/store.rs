@@ -100,6 +100,11 @@ impl Store {
         for &key in &subtree {
             let node = tree.get(key)?;
             node.require_unarchived()?;
+            if node.current.subtree.is_some() && node.current.status == Status::Queued {
+                return Err(Error::Conflict(
+                    "stop the queued subtree assignment before deleting",
+                ));
+            }
             if node.current.status.is_unresolved() {
                 return Err(Error::Conflict("subtree has an unresolved run"));
             }
@@ -202,6 +207,8 @@ pub(super) async fn save(conn: &Connection, task: &Task) -> Result<()> {
                 _ if task.job().is_some() => Some(-1),
                 Status::Scheduled => task.current.scheduled_at,
                 // Zero marks a ready queue entry, never a missed appointment.
+                // Subtree dependencies and shared limits wake on state changes.
+                Status::Queued if task.current.subtree.is_some() => Some(-2),
                 Status::Queued => Some(0),
                 _ => None,
             },
@@ -480,6 +487,9 @@ impl Store {
         let starting = task.current.status == Status::Preparing
             && (prior != Status::Preparing || task.current.id != run);
         if starting {
+            if task.current.subtree.is_some() && task.subtree_wait.is_some() {
+                return Err(Error::Conflict("waiting for subtree assignment"));
+            }
             project_access(&conn, &task).await?;
             tree.dispatchable(&task)?;
         } else if prior == Status::Planned
@@ -527,7 +537,17 @@ impl Store {
         // Avoid decoding the tree on idle ticks. On a busy tick validate the
         // whole queue once rather than loading all snapshots per blocked run.
         if self.next_deadline().await?.is_none_or(|next| next > at) {
-            return Ok(vec![]);
+            let conn = self.db.lock().await;
+            if recovering
+                || conn
+                    .query("SELECT id FROM tasks WHERE due_at=-2 LIMIT 1", ())
+                    .await?
+                    .next()
+                    .await?
+                    .is_none()
+            {
+                return Ok(vec![]);
+            }
         }
         let tree = self.tree().await?;
         let mut eligible = Vec::new();
@@ -536,7 +556,7 @@ impl Store {
             let due =
                 run.status == Status::Scheduled && run.scheduled_at.is_some_and(|ms| ms <= at);
             if (due || !recovering && run.status == Status::Queued)
-                && (recovering || tree.dispatchable(task).is_ok())
+                && (recovering || task.subtree_wait.is_none() && tree.dispatchable(task).is_ok())
             {
                 eligible.push(task);
             }

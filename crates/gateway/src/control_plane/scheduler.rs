@@ -56,6 +56,9 @@ impl ControlPlane {
             let Some(task) = tree.nodes.remove(&id) else {
                 continue;
             };
+            if task.subtree_wait.is_some() {
+                continue;
+            }
             let Some(token) = task.job() else { continue };
             if !self.jobs.lock().unwrap().insert((id, token)) {
                 continue;
@@ -86,11 +89,14 @@ impl ControlPlane {
             return self.finish_plan(task.id, token, output).await;
         }
         if let Err(error) = self.drive_goal(task, token).await {
+            if matches!(error, Error::Deferred) {
+                return Ok(());
+            }
             if self
                 .store
                 .get(task.id)
                 .await
-                .is_ok_and(|t| t.job() == Some(token))
+                .is_ok_and(|t| t.job() == Some(token) && t.subtree_wait.is_none())
             {
                 tracing::warn!(%error,"suspending automated task");
                 let reason = if task

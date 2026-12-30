@@ -10,6 +10,7 @@ mod review;
 mod scheduler;
 mod session;
 mod store;
+mod subtree;
 mod tree;
 mod turns;
 mod worker;
@@ -28,6 +29,7 @@ use goal::*;
 use plans::*;
 use review::*;
 use store::Store;
+use subtree::*;
 use tree::*;
 use turns::*;
 
@@ -51,6 +53,8 @@ pub(crate) enum Error {
     Missing,
     #[error("{0}")]
     Conflict(&'static str),
+    #[error("subtree assignment is not ready")]
+    Deferred,
     #[error("session binding cleanup: {0}")]
     Session(#[from] acp::AcpError),
     #[error("task storage: {0}")]
@@ -112,7 +116,15 @@ impl Task {
         if self.plan.as_ref().is_some_and(PlanSummary::needs_decision) {
             return Some(TaskAttention::Plan);
         }
-        if self.current.goal_waiting() {
+        if self.current.goal_waiting()
+            || self.subtree_wait == Some(SubtreeWait::ScopeChanged)
+            || self
+                .subtree_goal
+                .as_ref()
+                .is_some_and(SubtreeGoal::needs_attention)
+                && self.status != TaskStatus::InReview
+                && !matches!(self.current.status, Status::Running | Status::Dispatching)
+        {
             return Some(TaskAttention::Goal);
         }
         match self.current.status {
@@ -171,6 +183,10 @@ pub(crate) struct Task {
     /// Computed for task queries only. Live ACP requests are never persisted.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     attention: Option<TaskAttention>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subtree_goal: Option<SubtreeGoal>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    subtree_wait: Option<SubtreeWait>,
     input: Input,
     version: u64,
     created_at: i64,
@@ -251,6 +267,8 @@ struct Run {
     claimed_session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dispatch_root_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subtree: Option<SubtreeAssignment>,
     /// Most recent turn, used for live operations only while the run is active.
     binding: Option<Binding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -329,6 +347,7 @@ impl Run {
             cancel_requested_at: None,
             claimed_session_id: None,
             dispatch_root_id: None,
+            subtree: None,
             binding: None,
             turns: vec![],
             candidate_turn_id: None,
@@ -408,6 +427,8 @@ impl Task {
             reopened: false,
             cancelled: false,
             attention: None,
+            subtree_goal: None,
+            subtree_wait: None,
             input,
             version: 1,
             status: TaskStatus::Todo,

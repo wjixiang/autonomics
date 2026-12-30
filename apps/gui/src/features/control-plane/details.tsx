@@ -4,7 +4,7 @@ import { type LucideIcon, ArrowUpRight, CalendarClock, ClipboardCheck, ChevronDo
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ReportEditorId, WorkReport } from "./work-report";
 import { ExecutionDialog } from "./task-modes";
-import { activeGoal, pendingPlan } from "./model";
+import { activeGoal, activeSubtree, pendingPlan } from "./model";
 import { TaskAcceptanceDialog, type TaskAcceptance } from "./action-dialog";
 import { Button } from "@/components/ui/button";
 import { openAcpSessionTab, useAcpSelector } from "@/features/acp";
@@ -38,13 +38,26 @@ export function TaskAcceptanceProvider({ tree, children }: { tree: TaskIndex; ch
   </AcceptanceContext.Provider>;
 }
 
+export function SubtreeBadge({ task }: { task: Task }) {
+  const { t } = useTranslation("work");
+  const context = useContext(AcceptanceContext);
+  if (!context || context.tree.archived || !task.subtree_goal || !activeSubtree(task)) return null;
+  const group = task.subtree_goal;
+  const label = t("subtree.title") + " · " + task.title;
+  return <button type="button" aria-label={label} title={label + " · " + t("subtree.state." + group.state)}
+    className={"shrink-0 rounded px-1 text-[11px] tabular-nums hover:bg-muted " + (["time_limit", "turn_limit", "paused"].includes(group.state) ? "text-amber-600 dark:text-amber-400" : "text-primary")}
+    onClick={e => { e.stopPropagation(); context.modes(task); }} onDoubleClick={e => e.stopPropagation()}>
+    Goal {group.used_turns}/{group.options.max_turns}
+  </button>;
+}
+
 export function TaskStatusControl({ task, dotOnly }: { task: Task; dotOnly?: boolean }) {
   const { t } = useTranslation("work");
   const context = useContext(AcceptanceContext);
   const status = taskStatus(task);
   const kind = context && !context.tree.archived && status === "in_review"
     && context.tree.byId.has(task.id) && taskControls(task, context.tree).acceptance;
-  if (context && !context.tree.archived && (pendingPlan(task) || activeGoal(task)) && !["permission", "question"].includes(status)) {
+  if (context && !context.tree.archived && !kind && (pendingPlan(task) || activeGoal(task) || activeSubtree(task) || task.subtree_wait) && !["permission", "question"].includes(status)) {
     const hint = t("executionModes") + " · " + task.title;
     return <button type="button" className="work-status task-accept" data-status={status}
       aria-label={hint} title={hint} onClick={event => { event.stopPropagation(); context.modes(task); }}

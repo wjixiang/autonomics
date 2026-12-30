@@ -27,6 +27,7 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/tasks/{id}/plans/{revision}/decide", post(decide_plan))
         .route("/tasks/{id}/runs/{run}/control", post(control_goal))
         .route("/tasks/{id}/dispatch", post(dispatch_tasks))
+        .route("/tasks/{id}/subtree-goal/control", post(control_subtree))
         .route("/tasks/{id}/runs/{run}/turns/{turn}", get(turn_detail))
         .route("/tasks/{id}/runs/{run}/turns/{turn}/diff", get(turn_diff))
         .route(
@@ -87,12 +88,21 @@ pub(crate) async fn control_goal(
     task_response(&state, state.tasks.control_goal(id, run, body).await?).await
 }
 
+#[utoipa::path(post,path="/api/v1/tasks/{id}/subtree-goal/control",tag="tasks",request_body=SubtreeControl,responses((status=200,body=Task)))]
+pub(crate) async fn control_subtree(
+    State(state): State<GatewayState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<SubtreeControl>,
+) -> Result<Json<Task>> {
+    task_response(&state, state.tasks.control_subtree(id, body).await?).await
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let code = match self {
             Error::Invalid(_) => StatusCode::BAD_REQUEST,
             Error::Missing => StatusCode::NOT_FOUND,
-            Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::Conflict(_) | Error::Deferred => StatusCode::CONFLICT,
             _ => {
                 tracing::error!(%self, "task request failed");
                 return GatewayError::Status(
@@ -175,6 +185,7 @@ pub(crate) async fn cancel_task(
     Path((id, run)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<Task>> {
     let task = state.tasks.store.change(id, run, Task::cancel).await?;
+    state.tasks.schedule_changed.notify_one();
     if let Some(binding) = &task.current.binding {
         state
             .acp

@@ -565,7 +565,7 @@ impl Tree {
         if visited != counts.len() {
             return Err(Error::Conflict("task tree or dependency cycle"));
         }
-        Ok(())
+        self.refresh_subtrees()
     }
 
     pub fn ancestors(&self, t: &Task) -> Result<Vec<&Task>> {
@@ -785,7 +785,11 @@ impl Tree {
             .children_of(task.id)
             .iter()
             .map(|id| &self.nodes[id])
-            .filter(|child| child.archived_by.is_none() && child.status == TaskStatus::Done)
+            .filter(|child| {
+                child.archived_by.is_none()
+                    && child.status == TaskStatus::Done
+                    && task.current.includes_child(child.id)
+            })
             .map(Task::completed_summary)
             .collect();
         let mut context = json!({
@@ -799,7 +803,9 @@ impl Tree {
             let children: Vec<_> = self
                 .children_of(task.id)
                 .iter()
-                .filter(|id| self.nodes[id].archived_by.is_none())
+                .filter(|id| {
+                    self.nodes[id].archived_by.is_none() && task.current.includes_child(**id)
+                })
                 .map(|id| {
                     let child = &self.nodes[id];
                     json!({"task_id": id, "title": child.title, "status": child.status})
@@ -807,6 +813,9 @@ impl Tree {
                 .collect();
             context["dispatch"] =
                 json!({"root_task_id":root,"assigned_task_id":task.id,"children":children});
+        }
+        if let Some(assignment) = &task.current.subtree {
+            context["subtree_goal"] = json!({"id":assignment.id, "role":assignment.role});
         }
         Ok(context)
     }

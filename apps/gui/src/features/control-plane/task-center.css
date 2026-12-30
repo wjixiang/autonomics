@@ -81,6 +81,7 @@
 }
 .work-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .work-status:is([data-status=plan_draft],[data-status=goal_paused],[data-status=goal_waiting_user]) { color: light-dark(#995510, #ecb567); }
+.work-status:is([data-status=subtree_time_limit],[data-status=subtree_turn_limit],[data-status=subtree_paused],[data-status=subtree_scope_changed]) { color: light-dark(#995510, #ecb567); }
 .work-status[data-status=plan_failed] { color: var(--destructive); }
 .work-status:is([data-status=plan_generating],[data-status=driving],[data-status=goal_checking],[data-status=goal_continue_pending]) { color: var(--primary); }
 .work-status:is([data-status=in_progress],[data-status=running],[data-status=scheduled]) { color: var(--primary); }

@@ -366,6 +366,10 @@ impl Store {
         }
         store::project_access(&conn, &task).await?;
         task.require_unarchived()?;
+        let managed = matches!(origin, TurnOrigin::Dispatch | TurnOrigin::GoalAuto);
+        if managed && task.subtree_wait.is_some() {
+            return Err(Error::Deferred);
+        }
         let revise = matches!(origin, TurnOrigin::Revision);
         if revise != task.current.review.is_some() {
             return Err(Error::Conflict("task review changed before execution"));
@@ -390,6 +394,11 @@ impl Store {
         });
         bind(&mut task)?;
         tree.dispatchable(&task)?;
+        let budget_root = if managed {
+            tree.debit_subtree(&mut task)?
+        } else {
+            None
+        };
         if revise || interrupted {
             task.status = TaskStatus::InProgress;
         }
@@ -453,7 +462,7 @@ impl Store {
         tree.refresh()?;
         let task = tree.take(id)?;
         store::save(&tx, &task).await?;
-        for ancestor in reopened {
+        for ancestor in reopened.into_iter().chain(budget_root) {
             store::save(&tx, tree.get(ancestor)?).await?;
         }
         tx.commit().await?;

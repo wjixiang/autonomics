@@ -61,6 +61,16 @@ impl ControlPlane {
                     .await?;
             }
             let run = &task.current;
+            if run.status == Status::Preparing && run.subtree.is_some() {
+                // No turn was registered. Reacquire a slot after recovery.
+                self.store
+                    .change(task.id, run.id, |t| {
+                        t.current.status = Status::Queued;
+                        Ok(())
+                    })
+                    .await?;
+                continue;
+            }
             // Recovery runs before the HTTP server accepts requests. A task
             // paused before shutdown must not even start a new ACP process.
             if run.status == Status::Preparing
@@ -179,6 +189,7 @@ impl ControlPlane {
                     tracing::warn!(%id,%run,%error,"task worker stopped");
                 }
             }
+            plane.schedule_changed.notify_one();
         });
     }
 
@@ -337,7 +348,19 @@ impl ControlPlane {
                 if owned {
                     let _ = self.acp.delete_session(&session).await;
                 }
-                if let Err(error) = other {
+                if let Err(Error::Deferred) = other {
+                    // Budget, scope or dependencies changed during startup.
+                    // The registration transaction did not commit a turn.
+                    self.store
+                        .change(id, run, |t| {
+                            if t.current.status != Status::Preparing {
+                                return Err(Error::Conflict("assignment already resolved"));
+                            }
+                            t.current.status = Status::Queued;
+                            Ok(())
+                        })
+                        .await?;
+                } else if let Err(error) = other {
                     self.settle(id, run, Status::Failed, ExecutionResult::error(error))
                         .await?;
                 }

@@ -980,6 +980,78 @@ try {
   assert.equal(modeTask.current.goal.phase, "checking");
   tasks.splice(tasks.indexOf(modeTask), 1);
   await search.fill("");
+  const groupRoot = addNode("goal-tree", null, "模型输入与回归验证", { status: "in_progress", progress: { done: 0, total: 2 } });
+  const mapping = addNode("goal-map", groupRoot.id, "核对字段映射与列顺序");
+  const verify = addNode("goal-verify", groupRoot.id, "复现导出用例并整理报告", { ordered: true, order_blocked_by: mapping.id });
+  const groupNodes = [groupRoot, mapping, verify];
+  await page.route("**/api/v1/tasks/goal-tree/dispatch", route => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.scope, "subtree");
+    assert.equal(body.execution_policy.mode, "goal");
+    assert.deepEqual(body.subtree_goal, { parent_mode: "summarize", max_turns: 8, max_parallel: 2, window_minutes: 60 });
+    const members = groupNodes.map((node, i) => {
+      assert.ok(body.tasks[node.id].harness_id);
+      const role = i ? "leaf" : "summary";
+      node.current = { id: "attempt-" + node.id, status: i === 1 ? "succeeded" : "queued", created_at: now, attempt: 1,
+        execution_policy: body.execution_policy, subtree: { id: "shared", role, children: i ? [] : [mapping.id, verify.id] }, dispatch_root_id: groupRoot.id };
+      node.version++;
+      return { task_id: node.id, role, version: 1, run_id: node.current.id, harness_id: "fixture" };
+    });
+    mapping.status = "in_review";
+    mapping.attention = "review";
+    groupRoot.subtree_wait = "children";
+    verify.subtree_wait = "dependency";
+    groupRoot.subtree_goal = { id: "shared", revision: 1, state: "waiting", members,
+      deadline: Date.now() + 3_600_000, used_turns: 2, options: body.subtree_goal };
+    return route.fulfill({ json: { queued: groupNodes.map(n => n.id), skipped: [], subtree_goal_id: "shared" } });
+  });
+  await page.route("**/api/v1/tasks/goal-tree/subtree-goal/control", route => {
+    const action = route.request().postDataJSON();
+    const group = groupRoot.subtree_goal;
+    assert.equal(action.revision, group.revision++);
+    assert.equal(action.id, "shared");
+    group.state = action.action === "resume" ? "waiting" : "paused";
+    if (action.action === "resume") {
+      assert.equal(action.add_turns, 4);
+      group.options.max_turns += action.add_turns;
+    }
+    return route.fulfill({ json: groupRoot });
+  });
+  await button(center, "刷新").click();
+  await search.fill(groupRoot.title);
+  await button(list, "派发「" + groupRoot.title + "」").click();
+  await dialog.getByTestId("mode-goal").click();
+  assert.equal(await dialog.locator("[name=target-goal-tree]").count(), 0);
+  assert.equal(await dialog.locator("[name=parent_mode]").inputValue(), "rollup");
+  await dialog.locator("[name=parent_mode]").selectOption("summarize");
+  await dialog.locator("[name=target-goal-tree]").waitFor();
+  await fill("done_when", "保留原有列顺序，附可复核的样例与验证结果。");
+  await fill("shared_max_turns", "8");
+  await screenshot("subtree-dispatch-zh");
+  await page.setViewportSize({ width: 390, height: 820 });
+  assert.ok(await dialog.evaluate(fits));
+  await page.setViewportSize({ width: 1280, height: 1013 });
+  await submit();
+  await button(list, "子树编排 · " + groupRoot.title).click();
+  await dialog.getByTestId("subtree-panel").waitFor();
+  await dialog.getByText("等待「" + mapping.title + "」", { exact: true }).first().waitFor();
+  if (process.env.TASK_CENTER_SCREENSHOTS) {
+    await page.mouse.move(0, 0);
+    await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
+  }
+  await screenshot("subtree-budget-zh");
+  await page.setViewportSize({ width: 390, height: 820 });
+  assert.ok(await dialog.evaluate(fits));
+  await page.setViewportSize({ width: 1280, height: 1013 });
+  await button(dialog, "暂停整组").click();
+  await button(dialog, "恢复整组").waitFor();
+  await fill("add_turns", "4");
+  await button(dialog, "恢复整组").click();
+  await dialog.getByText("2 / 12", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  for (const n of groupNodes) tasks.splice(tasks.indexOf(n), 1);
+  await search.fill("");
   const bundle = addNode("bundle", plan.id, "P1 模型接口与验证");
   const part = addNode("part", bundle.id, "整理模型输入与接口");
   const check = addNode("check", part.id, "运行最小验证样例", { depends_on: [part.id] });
@@ -1358,6 +1430,9 @@ try {
   });
   await submit();
   await revised.getByText("Accepted").waitFor();
+  // A pointer over the success toast holds it open above the Refresh button.
+  await page.mouse.move(0, 0);
+  await page.locator("[data-sonner-toast]").first().waitFor({ state: "hidden" });
   // Discussion stays outside the audit sources, even when later attempts use the same session.
   const question = { session_id: linked.id, run_id: bound.current.id, turn_id: "question", model: "sonnet",
     started_at: now, finished_at: now, status: "succeeded", prompt_preview: "如何解释字段映射？", reply_preview: "字段映射摘要" };

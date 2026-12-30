@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { AcpAgentIcon, openAcpSessionTab, resolveHarnessIconProps, useAcpSelector } from "@/features/acp";
-import { Status, TaskAcceptanceProvider, TaskOrder, TaskStatusControl } from "./details";
+import { Status, SubtreeBadge, TaskAcceptanceProvider, TaskOrder, TaskStatusControl } from "./details";
 import { explorerRows, filterRows, liveRun, visibleRows, type ExplorerRow } from "./explorer-rows";
 import { RunActivity, RunSessionButton } from "./run-record";
 import { taskControls, pendingSession, taskStatus, type TaskIndex, type Task, type TaskCommand } from "./model";
@@ -193,7 +193,7 @@ export function useTaskDashboard(projectId: string, tree: TaskIndex) {
   useEffect(() => {
     if (filter && !active) setFilter(undefined);
   }, [active, filter]);
-  const priority = ["permission", "question", "plan_draft", "goal_waiting_user", "goal_paused", "running", "in_review", "failed", "blocked", "waiting_order", "queued", "in_progress", "todo"];
+  const priority = ["permission", "question", "subtree_turn_limit", "subtree_time_limit", "subtree_scope_changed", "plan_draft", "goal_waiting_user", "goal_paused", "running", "in_review", "failed", "blocked", "waiting_order", "queued", "in_progress", "todo"];
   const summaries = [...new Set([...priority, ...counts.keys()])].filter(s => s !== "done" && counts.has(s)).slice(0, 2);
   if (active && active !== "done" && !summaries.includes(active)) summaries[1] = active;
   summaries.push("done");
@@ -270,6 +270,7 @@ function SidebarEntry({ row }: { row: ExplorerRow }) {
       <Icon className="task-clipboard" size={14} data-done={task.status === "done"} />
       {row.depth > 5 && <small title={t("level", { n: row.depth + 1 })}>{row.depth + 1}</small>}
       <span className="task-node-title">{task.title}</span>
+      <SubtreeBadge task={task} />
       <TaskOrder task={task} blocker={row.orderBlocker} compact />
       {!!row.pendingChildren && <span className="task-attention" title={t("pendingChildren", { n: row.pendingChildren })}>{row.pendingChildren}</span>}
       {!showMetrics && marker}

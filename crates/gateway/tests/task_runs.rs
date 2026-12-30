@@ -35,6 +35,11 @@ async fn fixture(daemon: &TestGateway) -> Value {
         esac
         touch "$PROBE/submitted"
         case "$prompt" in
+            *tree-once*)
+                printf '%s\n' "$prompt" >> "$PROBE/tree-turns"
+                echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"task","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"final-deliverable"}}}}'
+                echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+                ;;
             *goal-stall*)
                 for n in 3 4 5 6; do
                     printf '%s\n' "$prompt" >> "$PROBE/goal-turns"
@@ -2870,7 +2875,7 @@ async fn execution_mode_paused_goal_survives_restart_and_rejects_stale_control()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn execution_mode_stalls_stop_and_subtree_cannot_opt_in() {
+async fn execution_mode_stalls_stop_and_subtree_requires_a_shared_budget() {
     let daemon = start_test_gateway().await;
     let input = fixture(&daemon).await;
     let http = Client::new();
@@ -2999,4 +3004,300 @@ async fn execution_mode_checker_suspends_on_stale_inputs_and_invalid_evidence() 
         }
         daemon.stop().await;
     }
+}
+
+fn subtree_dispatch(
+    input: &Value,
+    mode: &str,
+    turns: u32,
+    parallel: u32,
+    tasks: &[(Uuid, bool)],
+) -> Value {
+    let mut body = json!({"project_id":"p","scope":"subtree","tasks":{},
+        "subtree_goal":{"parent_mode":mode,"max_turns":turns,"window_minutes":60,"max_parallel":parallel},
+        "execution_policy":{"mode":"goal","done_when":"deliver the assigned result with evidence"}});
+    for &(id, assign) in tasks {
+        body["tasks"][id.to_string()] = if assign {
+            json!({"version":1,"harness_id":input["harness_id"]})
+        } else {
+            json!({"version":1})
+        };
+    }
+    body
+}
+
+async fn accept_member(daemon: &TestGateway, url: &str, task: &Value) {
+    let run = task["current"]["id"].as_str().unwrap();
+    send(Client::new().post(format!("{url}/runs/{run}/review")).json(&json!({
+        "version":task["version"],"decision":"accept","evidence":format!("Reviewed {}",task["title"])
+    })),&daemon.token,StatusCode::OK).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn subtree_goal_orders_and_summarizes_only_reviewed_snapshot_members() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let url = |id| format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let [root, a, b, late] = std::array::from_fn(|_| Uuid::new_v4());
+    for (id, parent, rank) in [(root, None, 0), (a, Some(root), 1), (b, Some(root), 2)] {
+        ok(http.put(url(id)).json(
+            &json!({"project_id":"p","parent_id":parent,"ordered":id==b,"sort_order":rank,
+            "title":format!("tree-once {rank}")}),
+        ))
+        .await;
+    }
+    let dispatch = format!("{}/dispatch", url(root));
+    let body = subtree_dispatch(
+        &input,
+        "summarize",
+        5,
+        3,
+        &[(root, true), (a, true), (b, true)],
+    );
+    let mut stale = body.clone();
+    stale["tasks"][b.to_string()]["version"] = json!(9);
+    send(
+        http.post(&dispatch).json(&stale),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(ok(http.get(url(root))).await["subtree_goal"].is_null());
+    let result = ok(http.post(&dispatch).json(&body)).await;
+    assert_eq!(result["queued"].as_array().unwrap().len(), 3);
+    send(
+        http.post(&dispatch).json(&body),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let first = wait(&daemon, &url(a), "succeeded").await;
+    assert_eq!(first["current"]["subtree"]["id"], result["subtree_goal_id"]);
+    assert_eq!(ok(http.get(url(b))).await["subtree_wait"], "dependency");
+    let parent = ok(http.get(url(root))).await;
+    assert_eq!(parent["subtree_wait"], "children");
+    assert_eq!(parent["subtree_goal"]["used_turns"], 1);
+    assert_eq!(parent["subtree_goal"]["state"], "waiting");
+    ok(http
+        .put(url(late))
+        .json(&json!({"parent_id":root,"title":"outside selection","sort_order":3})))
+    .await;
+    accept_member(&daemon, &url(a), &first).await;
+    let second = wait(&daemon, &url(b), "succeeded").await;
+    assert_eq!(
+        ok(http.get(url(root))).await["subtree_goal"]["used_turns"],
+        2
+    );
+    accept_member(&daemon, &url(b), &second).await;
+    let parent = wait(&daemon, &url(root), "succeeded").await;
+    assert_eq!(parent["subtree_goal"]["used_turns"], 3);
+    assert_eq!(parent["subtree_goal"]["state"], "finished");
+    assert_eq!(parent["status"], "in_review");
+    let ctx = &parent["current"]["task_context"];
+    assert_eq!(ctx["subtree_goal"]["role"], "summary");
+    assert_eq!(ctx["completed_children"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        ctx["completed_children"][0]["summary"],
+        "Reviewed \"tree-once 1\""
+    );
+    assert_eq!(ctx["dispatch"]["children"].as_array().unwrap().len(), 2);
+    assert!(ok(http.get(url(late))).await["current"].is_null());
+    assert_eq!(
+        std::fs::read_to_string(daemon.acp.home_dir().join("tree-turns"))
+            .unwrap()
+            .lines()
+            .count(),
+        3
+    );
+    daemon.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn subtree_goal_continuations_share_the_last_turn_and_resume_once() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let url = |id| format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let root = Uuid::parse_str(input["parent_id"].as_str().unwrap()).unwrap();
+    let [a, b] = std::array::from_fn(|_| Uuid::new_v4());
+    for id in [a, b] {
+        ok(http
+            .put(url(id))
+            .json(&json!({"parent_id":root,"title":"goal-example"})))
+        .await;
+    }
+    let body = subtree_dispatch(
+        &input,
+        "rollup",
+        3,
+        2,
+        &[(root, false), (a, true), (b, true)],
+    );
+    ok(http.post(format!("{}/dispatch", url(root))).json(&body)).await;
+    let parent = await_field(&daemon, &url(root), "/subtree_goal/state", "turn_limit").await;
+    let g = &parent["subtree_goal"];
+    assert_eq!(g["used_turns"], 3);
+    assert!(parent["current"].is_null());
+    assert_eq!(parent["attention"], "goal");
+    let turns = || {
+        std::fs::read_to_string(daemon.acp.home_dir().join("goal-turns"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    assert_eq!(turns(), 3);
+    let control = format!("{}/subtree-goal/control", url(root));
+    let resume = json!({"action":"resume","id":g["id"],"revision":g["revision"],"add_turns":1});
+    ok(http.post(&control).json(&resume)).await;
+    send(
+        http.post(&control).json(&resume),
+        &daemon.token,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    for id in [a, b] {
+        let task = wait(&daemon, &url(id), "succeeded").await;
+        assert_eq!(task["current"]["turns"][1]["origin"], "goal_auto");
+        assert_eq!(task["current"]["attempt"], 1);
+        accept_member(&daemon, &url(id), &task).await;
+    }
+    let parent = ok(http.get(url(root))).await;
+    assert_eq!(parent["subtree_goal"]["used_turns"], 4);
+    assert_eq!(parent["subtree_goal"]["state"], "finished");
+    assert_eq!(parent["status"], "in_review");
+    assert!(parent["current"].is_null());
+    assert_eq!(turns(), 4);
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn subtree_goal_pause_restart_and_stop_release_only_its_own_reservations() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let url = |id| format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let root = Uuid::parse_str(input["parent_id"].as_str().unwrap()).unwrap();
+    let [a, b, c, gate] = std::array::from_fn(|_| Uuid::new_v4());
+    ok(http
+        .put(url(gate))
+        .json(&json!({"project_id":"p","title":"outside"})))
+    .await;
+    for (rank, id) in [a, b, c].into_iter().enumerate() {
+        ok(http.put(url(id)).json(&json!({"parent_id":root,"title":"wait_for_cancel","sort_order":rank,"depends_on":[gate]}))).await;
+    }
+    let mut body = subtree_dispatch(
+        &input,
+        "rollup",
+        5,
+        2,
+        &[(root, false), (a, true), (b, true), (c, true)],
+    );
+    let dispatch = format!("{}/dispatch", url(root));
+    body["subtree_goal"]["max_turns"] = json!(0);
+    send(
+        http.post(&dispatch).json(&body),
+        &daemon.token,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    body["subtree_goal"]["max_turns"] = json!(5);
+    let batch = ok(http.post(&dispatch).json(&body)).await;
+    let batch_id = &batch["subtree_goal_id"];
+    let control =
+        |action: &str, revision: u64| json!({"id":batch_id,"revision":revision,"action":action});
+    ok(http
+        .post(format!("{}/subtree-goal/control", url(root)))
+        .json(&control("pause", 1)))
+    .await;
+    ok(http
+        .post(format!("{}/actions", url(gate)))
+        .json(&json!({"version":1,"action":{"kind":"complete"}})))
+    .await;
+    let daemon = daemon
+        .restart_after(std::time::Duration::from_millis(10))
+        .await;
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let url = |id| format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    assert_eq!(ok(http.get(url(a))).await["subtree_wait"], "paused");
+    let p = ok(http.get(url(root))).await;
+    assert_eq!(p["subtree_goal"]["state"], "paused");
+    assert_eq!(p["subtree_goal"]["used_turns"], 0);
+    assert!(!daemon.acp.home_dir().join("submitted").exists());
+    let path = format!("{}/subtree-goal/control", url(root));
+    ok(http.post(&path).json(&control("resume", 2))).await;
+    for id in [a, b] {
+        wait(&daemon, &url(id), "running").await;
+    }
+    assert_eq!(ok(http.get(url(c))).await["subtree_wait"], "parallel");
+    let unrelated = Uuid::new_v4();
+    ok(http.put(url(unrelated)).json(&input)).await;
+    wait(&daemon, &url(unrelated), "succeeded").await;
+    let stopped = ok(http.post(&path).json(&control("stop", 3))).await;
+    assert_eq!(stopped["subtree_goal"]["used_turns"], 2);
+    assert_eq!(stopped["subtree_goal"]["state"], "stopped");
+    for id in [a, b] {
+        wait(&daemon, &url(id), "cancelled").await;
+    }
+    assert!(ok(http.get(url(c))).await["current"].is_null());
+    assert_eq!(
+        ok(http.get(url(unrelated))).await["current"]["status"],
+        "succeeded"
+    );
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn subtree_goal_startup_pause_and_scope_edit_cannot_charge_or_send() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let url = |id| format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let root = Uuid::parse_str(input["parent_id"].as_str().unwrap()).unwrap();
+    let child = Uuid::new_v4();
+    ok(http
+        .put(url(child))
+        .json(&json!({"parent_id":root,"title":"wait_for_cancel"})))
+    .await;
+    let home = daemon.acp.home_dir();
+    std::fs::write(home.join("hold"), "").unwrap();
+    let body = subtree_dispatch(&input, "rollup", 1, 1, &[(root, false), (child, true)]);
+    let batch = ok(http.post(format!("{}/dispatch", url(root))).json(&body)).await;
+    let path = format!("{}/subtree-goal/control", url(root));
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while !home.join("starting").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let control = |action: &str, revision: u64| json!({"id":batch["subtree_goal_id"],"revision":revision,"action":action});
+    ok(http.post(&path).json(&control("pause", 1))).await;
+    std::fs::remove_file(home.join("hold")).unwrap();
+    let child_task = wait(&daemon, &url(child), "queued").await;
+    assert_eq!(child_task["subtree_wait"], "paused");
+    ok(http.post(format!("{}/actions",url(child))).json(&json!({"version":child_task["version"], "action":{
+        "kind":"edit","title":"different task","description":"","constraints":[],"priority":0,"depends_on":[]
+    }}))).await;
+    ok(http.post(&path).json(&control("resume", 2))).await;
+    let edited = ok(http.get(url(child))).await;
+    assert_eq!(edited["subtree_wait"], "scope_changed");
+    assert_eq!(edited["attention"], "goal");
+    let root_task = ok(http.post(&path).json(&control("stop", 3))).await;
+    assert_eq!(root_task["subtree_goal"]["used_turns"], 0);
+    assert!(ok(http.get(url(child))).await["current"].is_null());
+    assert!(!home.join("submitted").exists());
+    daemon.stop().await;
 }

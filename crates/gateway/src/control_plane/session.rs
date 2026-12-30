@@ -435,7 +435,15 @@ impl acp::WorkContextProvider for ControlPlane {
             data["run_id"] = serde_json::json!(id);
             data["run_status"] = serde_json::json!(run.status);
             data["attempt"] = serde_json::json!(run.attempt);
-            instruction = if executing && run.goal.as_ref().is_some_and(GoalDrive::active) {
+            instruction = if executing
+                && run.goal.as_ref().is_some_and(GoalDrive::active)
+                && run
+                    .subtree
+                    .as_ref()
+                    .is_some_and(|s| s.role == SubtreeRole::Summary)
+            {
+                "Synthesize the accepted child results from completed_children for this parent only. Follow the approved plan if present. Do not repeat their work, dispatch children, poll other tasks or approve results. Report evidence and unresolved gaps. The gateway controls continuation."
+            } else if executing && run.goal.as_ref().is_some_and(GoalDrive::active) {
                 "Work only on this task toward execution_policy.done_when. Follow the approved plan when present. Report the actual deliverable, verification evidence, and remaining gaps. The gateway owns continuation. Never start a goal loop, dispatch children or approve your result."
             } else if executing && data.get("recovery").is_some() {
                 "Resume this task using the user's new message. The previous turn failed or has no confirmed outcome. Check existing changes and external jobs first. Do not replay the original prompt, repeat side effects or dispatch child work. Respect inherited constraints and leave acceptance to the user."

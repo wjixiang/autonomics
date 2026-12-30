@@ -133,7 +133,12 @@ impl ControlPlane {
         };
         input.source_turn_ids = Some(sources);
         if !input.redispatch {
-            return self.store.change(id, run, |task| task.review(input)).await;
+            let task = self
+                .store
+                .change(id, run, |task| task.review(input))
+                .await?;
+            self.schedule_changed.notify_one();
+            return Ok(task);
         }
         if !matches!(input.decision, Decision::Return) {
             return Err(Error::Invalid(

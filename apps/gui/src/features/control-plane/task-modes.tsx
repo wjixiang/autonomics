@@ -10,6 +10,7 @@ import { useAcpSelector, type SessionDetail } from "@/features/acp";
 import { activeGoal, date, pendingPlan, taskStatus, type Task, type ExecutionPolicy } from "./model";
 import { useTaskWriter, useWorkSnapshot } from "./work-snapshot";
 import { ReportBody } from "./work-report";
+import { SubtreePanel } from "./subtree-goal";
 
 export type ExecutionMode = "direct" | "plan" | "goal";
 
@@ -36,28 +37,29 @@ export function ModeSelector({ value, onChange, disabled, allowPlan = true }: {
   </div>;
 }
 
-export function GoalFields({ value, onChange }: { value: ExecutionPolicy; onChange: (p: ExecutionPolicy) => void }) {
+export function GoalFields({ value, onChange, grouped }: { value: ExecutionPolicy; onChange: (p: ExecutionPolicy) => void; grouped?: boolean }) {
   const { t } = useTranslation("work");
   const [paths, setPaths] = useState(value.required_paths.join("\n"));
-  return <div className="grid min-w-0 gap-3 text-sm" data-testid="goal-fields">
-    <label>{t("goalObjective")}<Input required maxLength={2000} value={value.objective}
-      onChange={e => onChange({ ...value, objective: e.target.value })} /></label>
-    <label>{t("goalCriteria")}<Textarea name="done_when" required rows={3} maxLength={2000}
-      placeholder={t("goalCriteriaHint")} value={value.done_when} onChange={e => onChange({ ...value, done_when: e.target.value })} /></label>
-    <div className="grid grid-cols-3 gap-3">
+  const limits = <div className="grid grid-cols-3 gap-3">
       {(["max_turns", "window_minutes", "max_stalled_turns"] as const).map((key, i) => <label key={key}>
         {t("limits." + key)}
         <Input type="number" name={key} min={1} required max={[50, 1440, 10][i]} value={value.limits[key] || ""}
           onChange={e => onChange({ ...value, limits: { ...value.limits, [key]: Number(e.target.value) } })} />
       </label>)}
-    </div>
-    <details><summary>{t("goalPaths")}</summary>
+    </div>;
+  return <div className="grid min-w-0 gap-3 text-sm" data-testid="goal-fields">
+    <label>{t("goalObjective")}<Input required maxLength={2000} value={value.objective}
+      onChange={e => onChange({ ...value, objective: e.target.value })} /></label>
+    <label>{t(grouped ? "subtree.criteria" : "goalCriteria")}<Textarea name="done_when" required rows={grouped ? 2 : 3} maxLength={2000}
+      placeholder={t("goalCriteriaHint")} value={value.done_when} onChange={e => onChange({ ...value, done_when: e.target.value })} /></label>
+    {grouped ? <details><summary>{t("subtree.local", { turns: value.limits.max_turns, minutes: value.limits.window_minutes })}</summary>{limits}</details> : limits}
+    {!grouped && <details><summary>{t("goalPaths")}</summary>
       <Textarea rows={2} value={paths} placeholder={t("goalPathsHint")} onChange={e => {
         setPaths(e.target.value);
         onChange({ ...value, required_paths: e.target.value.split("\n").map(p => p.trim()).filter(Boolean) });
       }} />
-    </details>
-    <p className="work-note">{t("goalHint")}</p>
+    </details>}
+    {!grouped && <p className="work-note">{t("goalHint")}</p>}
   </div>;
 }
 
@@ -117,6 +119,8 @@ export function ExecutionDialog({ task: initial, dismiss, sessionId, harnessId, 
     }
   };
   const showExecution = !!run && run.status !== "awaiting_claim";
+  const sharedRoot = task.subtree_goal ? task : run?.subtree
+    ? snapshot?.tasks.find(node => node.id === run.dispatch_root_id && node.subtree_goal?.id === run.subtree?.id) : undefined;
   return <Dialog open onOpenChange={open => { if (!open && !writing) dismiss(); }}>
     <DialogContent className="sm:max-w-xl max-h-[88dvh] overflow-y-auto grid-cols-[minmax(0,1fr)]" showCloseButton={!writing}>
       <DialogHeader>
@@ -125,8 +129,16 @@ export function ExecutionDialog({ task: initial, dismiss, sessionId, harnessId, 
       </DialogHeader>
       <fieldset className="work-form" disabled={writing || locked}>
         {onPolicy && !pendingPlan(task) && !showExecution && <ModeSelector value={mode} onChange={setMode} allowPlan={!run} />}
-        {showExecution && run.goal && <GoalPanel task={task} post={post} />}
-        {mode === "plan" && (!showExecution || plan) && <PlanPanel
+        {sharedRoot?.subtree_goal && !pendingPlan(task) && <SubtreePanel key={sharedRoot.subtree_goal.id} root={sharedRoot} tasks={snapshot?.tasks ?? [task]}
+          control={async body => {
+            if (writing || locked) return;
+            setError("");
+            try {
+              await write("POST", "/tasks/" + sharedRoot.id + "/subtree-goal/control", body);
+            } catch (cause) { setError(String(cause)); }
+          }} />}
+        {showExecution && run.goal && !["queued", "preparing"].includes(run.status) && <GoalPanel task={task} post={post} />}
+        {mode === "plan" && (plan || !showExecution && (!sharedRoot?.subtree_goal || onPolicy)) && <PlanPanel
           key={[task.id, plan?.revision, plan?.status].join("/")} task={task} post={post}
           harnessId={harnessId ?? plan?.harness_id} sessionId={sessionId ?? plan?.session_id ?? undefined} />}
         {!showExecution && mode !== "plan" && !pendingPlan(task) && onPolicy &&
