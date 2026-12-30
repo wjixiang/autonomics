@@ -549,9 +549,10 @@ impl Tree {
                 TaskStatus::InProgress
             } else if run.status == Status::Succeeded && run.review.is_none() {
                 TaskStatus::InReview
-            } else if total > 0 && done < total {
+            } else if done < total {
                 TaskStatus::InProgress
-            } else if run.accepted() && !task.reopened && total == 0 {
+            } else if run.accepted() && !task.reopened {
+                // The review and the last child can finish in either order.
                 TaskStatus::Done
             } else if run.accepted() || total > 0 && run.is_planned() {
                 TaskStatus::InReview

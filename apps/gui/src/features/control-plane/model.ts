@@ -56,6 +56,7 @@ export type SubtreeGoal = {
 };
 export type ExecutionPolicy = {
   mode: "direct" | "goal";
+  persistent?: boolean;
   task_version?: number;
   after_turn?: string;
   plan_revision?: number;

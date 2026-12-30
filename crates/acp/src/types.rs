@@ -154,6 +154,9 @@ pub enum TaskPromptIntent {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct TaskExecutionPolicy {
     pub mode: TaskExecutionMode,
+    /// Opt in to a separate ACP audit fork and automatic acceptance for this Goal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
     pub plan_revision: Option<u64>,
     /// Required for interactive starts, where the normal turn has no version.
     pub task_version: Option<u64>,
@@ -1073,6 +1076,8 @@ pub enum GoalVerdict {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SessionGoalCheck {
     pub verdict: GoalVerdict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_session_id: Option<String>,
     pub reason: String,
     pub next_step: String,
     pub unmet: Vec<String>,
@@ -1082,6 +1087,8 @@ pub struct SessionGoalCheck {
 #[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SessionGoal {
     pub id: uuid::Uuid,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persistent: bool,
     /// Implicit objectives are already available in the initial user prompt.
     #[serde(default)]
     pub objective: Option<String>,

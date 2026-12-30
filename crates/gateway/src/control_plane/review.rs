@@ -186,6 +186,37 @@ impl ControlPlane {
 }
 
 impl Task {
+    /// Only the scheduler calls this, in the transaction that commits a
+    /// validated fork verdict and offers this exact turn as the candidate.
+    pub(super) fn accept_goal_audit(
+        &mut self,
+        turn: Uuid,
+        audit_session: &str,
+        note: String,
+    ) -> Result<()> {
+        let run = &self.current;
+        if run.candidate_turn_id != Some(turn)
+            || run.last_turn_id() != Some(turn)
+            || run.turn(turn)?.status != Status::Succeeded
+            || !run.execution_policy.as_ref().is_some_and(|p| p.persistent)
+        {
+            return Err(Error::Conflict(
+                "goal deliverable changed before acceptance",
+            ));
+        }
+        self.review(ReviewInput {
+            source_turn_ids: Some(vec![turn]),
+            through_turn_id: Some(turn),
+            version: self.version,
+            redispatch: false,
+            reviewer: format!("session:{audit_session}"),
+            decision: Decision::Accept,
+            note: Some(note),
+            // Use the actual delivery as the immutable evidence snapshot.
+            evidence: None,
+        })
+    }
+
     pub(super) fn require_reviewed_session(&self, session: &str, harness: &str) -> Result<()> {
         self.require_unarchived()?;
         if self.cancelled
@@ -275,6 +306,7 @@ impl Task {
                 return Err(Error::Invalid("missing evidence snapshot"));
             }
             evidence_sha256 = Some(digest(snapshot));
+            self.reopened = false;
         }
         self.current.review = Some(TaskReview {
             source_turn_ids: input.source_turn_ids.unwrap_or_default(),

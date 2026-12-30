@@ -42,6 +42,7 @@ impl AcpManager {
             .and_then(std::sync::Weak::upgrade)
             .ok_or_else(|| AcpError::Conflict("goal controller unavailable".into()))?;
         let goal = SessionGoal {
+            persistent: policy.persistent,
             id: uuid::Uuid::parse_str(&entry.turn_id)
                 .map_err(|_| AcpError::Conflict("invalid turn ID".into()))?,
             objective: entry
@@ -77,15 +78,26 @@ impl AcpManager {
     }
 
     pub async fn session_goal_active(&self, session: &str, id: uuid::Uuid) -> bool {
-        let Some(live) = self.live.read().await.get(session).cloned() else {
-            return false;
-        };
+        self.session_goal_persistent(session, id).await.is_some()
+    }
+
+    pub async fn session_goal_persistent(&self, session: &str, id: uuid::Uuid) -> Option<bool> {
+        let live = self.live.read().await.get(session).cloned()?;
         let state = live.state.lock().await;
-        state.queued_turns.is_empty()
-            && state
-                .session_goal
-                .as_ref()
-                .is_some_and(|g| g.id == id && g.reason.is_none())
+        state
+            .session_goal
+            .as_ref()
+            .filter(|g| g.id == id && g.reason.is_none() && state.queued_turns.is_empty())
+            .map(|g| g.persistent)
+    }
+
+    pub async fn enable_session_goal_persistent(
+        &self,
+        session: &str,
+        id: uuid::Uuid,
+    ) -> Result<()> {
+        self.update_session_goal(session, id, |goal| goal.persistent = true)
+            .await
     }
 
     /// Do not launch, reconnect or queue if the session has changed during a check.

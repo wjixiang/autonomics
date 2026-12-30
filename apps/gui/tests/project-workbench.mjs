@@ -415,17 +415,23 @@ try {
   const taskChoices = taskPicker.getByRole("group", { name: "Task list" });
   const abstractChoice = taskChoices.getByRole("button", { name: "Read abstract", exact: true });
   const taskDraft = page.locator('[data-acp-session="one"] [data-composer-input]');
+  const persistent = page.locator('[data-acp-session="one"]').getByTestId("goal-persistent");
   await taskDraft.click();
   await checkModes();
+  assert.equal(await persistent.count(), 0);
   assert.equal(await composerTask.count(), 0, "Direct has no standalone bind button");
   await execution.click();
   await modeList.getByTestId("mode-plan").click();
   await execution.filter({ hasText: "Plan" }).waitFor();
+  assert.equal(await persistent.count(), 0);
   assert.equal(await composerTask.count(), 0, "Plan has no standalone bind button");
   await execution.click();
   await modeList.getByTestId("mode-goal").click();
   const goalControls = page.locator('[data-acp-session="one"] [role="group"][data-work-mode="goal"]');
   await goalControls.getByRole("button", { name: "Bind task" }).waitFor();
+  assert.equal(await persistent.isChecked(), false);
+  await persistent.click();
+  assert.ok(await persistent.isChecked());
   assert.equal(await goalControls.getByTestId("composer-execution").count(), 1);
   assert.equal(await modeColor(composerTask), await modeColor(execution));
   if (process.env.TASK_GOAL_BIND_SHOT) {
@@ -435,6 +441,8 @@ try {
     await card.screenshot({ path: process.env.TASK_GOAL_BIND_SHOT, animations: "disabled" });
     await page.evaluate(async () => (await import("/src/i18n/index.ts")).setLanguage("en"));
   }
+  await persistent.click();
+  assert.equal(await persistent.isChecked(), false);
   await taskDraft.pressSequentially("Keep my draft");
   await composerTask.click();
   await taskPicker.getByRole("button", { name: "Collapse all" }).click();
@@ -650,6 +658,15 @@ try {
   waiting.current.execution_policy = { mode: "goal", objective: "Verify the abstract", done_when: "Check both sources", limits: { max_turns: 5 } };
   await goalChanged();
   await goalPanel.getByText("Verify the abstract").waitFor({ timeout: 3000 });
+  await page.route("**/tasks/waiting/runs/attempt/control", route => {
+    const body = route.request().postDataJSON();
+    assert.deepEqual(body, { action: "enable_persistent", version: waiting.version, generation: "g" });
+    waiting.current.execution_policy.persistent = true;
+    waiting.current.goal.generation = "persistent";
+    return route.fulfill({ json: waiting });
+  });
+  await persistent.click();
+  await goalControls.locator('[data-testid="goal-persistent"][aria-checked="true"]').waitFor({ timeout: 3000 });
   await emitAcp(shellUpdate("followup"));
   await composerTask.getByText(waiting.title, { exact: true }).waitFor();
   await assertNoCommand();
@@ -662,14 +679,16 @@ try {
   waiting.current.goal.phase = "checking";
   await goalChanged();
   await goalPanel.locator('[data-status="goal_checking"]').waitFor();
+  await goalPanel.getByText(/Auditing this turn/).waitFor();
   await goalPanel.getByRole("button").click();
   await goalPanel.getByText(/Check both sources/).waitFor();
   waiting.current.goal.phase = "waiting_user";
   waiting.current.goal.reason = "Select a source";
-  waiting.current.goal.checks = [{ turn_id: "followup", verdict: "needs_input", reason: "Select a source", unmet: ["Second source"], next_step: "" }];
+  waiting.current.goal.checks = [{ turn_id: "followup", audit_session_id: "audit-1", verdict: "needs_input", reason: "Select a source", unmet: ["Second source"], next_step: "" }];
   await goalChanged();
   await goalPanel.locator('[data-status="goal_waiting_user"]').waitFor({ timeout: 3000 });
   await goalPanel.getByText(/Second source/).waitFor();
+  await goalPanel.getByRole("button", { name: "Open audit branch" }).waitFor();
   // A goal started in chat keeps its original request through handoff for review.
   waiting.current.execution_policy.objective = waiting.title;
   waiting.current.execution_policy.done_when = "Task message 1";
@@ -680,6 +699,12 @@ try {
   await goalChanged();
   await goalPanel.locator('[data-status="in_review"]').waitFor({ timeout: 3000 });
   await goalPanel.getByText("Task message 1", { exact: true }).waitFor();
+  waiting.current.goal.checks.at(-1).audit_session_id = "audit-2";
+  waiting.current.review = { decision: "accept", reviewer: "session:audit-2", note: "Both sources checked", at: Date.now() };
+  await goalChanged();
+  await goalPanel.getByText(/Automatically accepted/).waitFor({ timeout: 3000 });
+  await persistent.waitFor({ state: "detached", timeout: 3000 });
+  delete waiting.current.review;
   delete waiting.current.goal;
   delete waiting.current.execution_policy;
   waiting.status = "blocked";
@@ -1005,14 +1030,16 @@ try {
   // Bind while drafting, then send directly without selecting Goal a second time.
   await execution.click();
   await modeList.getByTestId("mode-goal").click();
+  await persistent.click();
   await goalControls.getByRole("button", { name: "Bind task" }).click();
   await taskChoices.getByRole("button", { name: rootTask.title, exact: true }).click();
   await composerTask.getByText(rootTask.title).waitFor();
   assert.equal(sentPrompts.length, 7);
   assert.equal(await taskDraft.getAttribute("data-composer-value"), "Unsent follow-up");
+  assert.ok(await persistent.isChecked());
   await sendTaskMessage(" for the task");
   assert.deepEqual(sentPrompts[7].task_target, { project_id: taskProjectId, task_id: rootTask.id });
-  assert.deepEqual(sentPrompts[7].execution_policy, { mode: "goal", task_version: rootTask.version });
+  assert.deepEqual(sentPrompts[7].execution_policy, { mode: "goal", persistent: true, task_version: rootTask.version });
   assert.equal(sentPrompts[7].skip_task, undefined);
   await composerTask.click();
   await taskPicker.getByRole("button", { name: "Unbind task" }).click();

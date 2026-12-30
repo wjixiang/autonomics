@@ -2221,10 +2221,30 @@ impl AcpManager {
 
     async fn fork_session_to(
         self: &Arc<Self>,
-        mut source: StoredSessionRow,
+        source: StoredSessionRow,
         req: ForkSessionRequest,
         target: Option<HarnessConfig>,
     ) -> Result<SessionDetail> {
+        let (row, copied) = self.prepare_fork(source, req, target).await?;
+        let id = row.id.clone();
+        self.storage
+            .insert_session_with_events(&row, &copied)
+            .await?;
+        let summary = self.build_summary(row, None).await;
+        self.emit(AcpGatewayEvent::SessionCreated { session: summary });
+        let detail = self.get_session(&id).await?;
+        self.spawn_session_warmup(id);
+        Ok(detail)
+    }
+
+    // Audit forks share the same turn boundary, native fork negotiation and
+    // portable history as interactive forks, but never warm up a writable agent.
+    async fn prepare_fork(
+        self: &Arc<Self>,
+        mut source: StoredSessionRow,
+        req: ForkSessionRequest,
+        target: Option<HarnessConfig>,
+    ) -> Result<(StoredSessionRow, Vec<crate::StoredSessionEvent>)> {
         if source.citation_verification {
             let _launch = self.system_skill_launch_gate.read().await;
             if let Some(harness) = &target {
@@ -2326,14 +2346,7 @@ impl AcpManager {
             created_at: now,
             updated_at: now,
         };
-        self.storage
-            .insert_session_with_events(&row, &copied)
-            .await?;
-        let summary = self.build_summary(row, None).await;
-        self.emit(AcpGatewayEvent::SessionCreated { session: summary });
-        let detail = self.get_session(&id).await?;
-        self.spawn_session_warmup(id);
-        Ok(detail)
+        Ok((row, copied))
     }
 
     /// Ask a harness that advertises `session/fork` for a native copy of its
@@ -12925,14 +12938,22 @@ done
                         ;;
                     *'"method":"session/fork"'*)
                         case "$req" in *'"sessionId":"ext-source"'*) ;; *) exit 12;; esac
-                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"ext-forked"}}}}\n' "$req_id"
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"%s"}}}}\n' "$req_id" "${{fork_id:-ext-forked}}"
+                        fork_id=ext-audit
                         ;;
                     *'"method":"session/resume"'*)
-                        case "$req" in *'"sessionId":"ext-forked"'*) ;; *) exit 13;; esac
-                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"ext-forked"}}}}\n' "$req_id"
+                        case "$req" in
+                            *'"sessionId":"ext-forked"'*) sid=ext-forked ;;
+                            *'"sessionId":"ext-audit"'*)
+                                case "$req" in *'"mcpServers":[]'*) ;; *) exit 14;; esac
+                                sid=ext-audit ;;
+                            *) exit 13;;
+                        esac
+                        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"%s"}}}}\n' "$req_id" "$sid"
                         ;;
                     *'"method":"session/prompt"'*)
                         sid=$(printf '%s' "$req" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
+                        case "$req" in *TASK_GOAL_CHECK_V1*) test "$sid" = ext-audit || exit 15 ;; esac
                         printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"'"$sid"'","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Reply"}}}}}}}}'
                         printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$req_id"
                         ;;
@@ -13033,6 +13054,30 @@ done
         assert!(log.contains("\"method\":\"session/fork\""));
         assert!(log.contains("\"method\":\"session/resume\""));
         assert!(log.contains("\"sessionId\":\"ext-forked\""));
+        #[cfg(target_os = "linux")]
+        if std::path::Path::new("/usr/bin/bwrap").exists() {
+            let (audit_id, response) = manager
+                .audit_goal_fork(
+                    &sid,
+                    turn.turn_id.parse().unwrap(),
+                    &harness.id,
+                    "TASK_GOAL_CHECK_V1",
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.text, "Reply");
+            let audit = manager.get_session(&audit_id).await.unwrap();
+            assert_eq!(
+                audit.summary.forked_from.unwrap().kind,
+                SessionForkKind::Native
+            );
+            assert_eq!(
+                audit.summary.external_session_id.as_deref(),
+                Some("ext-audit")
+            );
+            assert!(audit.summary.archived && !audit.summary.attach_mcp);
+            assert_eq!(audit.events.len(), parent_before.events.len() + 3);
+        }
         let parent_after = manager.get_session(&sid).await.unwrap();
         assert_eq!(parent_after.events.len(), parent_before.events.len());
 

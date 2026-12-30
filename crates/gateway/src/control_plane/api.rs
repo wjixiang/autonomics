@@ -20,6 +20,10 @@ pub(crate) fn routes() -> Router<GatewayState> {
         .route("/acp/sessions/{id}/claim", post(claim_task))
         .route("/acp/sessions/{id}/plan", post(session_plan))
         .route(
+            "/acp/sessions/{id}/goal/{goal}/persistent",
+            post(enable_session_goal_persistent),
+        )
+        .route(
             "/acp/sessions/{id}/goal/{goal}/stop",
             post(stop_session_goal),
         )
@@ -87,6 +91,19 @@ pub(crate) async fn session_plan(
             .plan_from_material(&session.summary.harness_id, material)
             .await?,
     ))
+}
+
+#[utoipa::path(post,path="/api/v1/acp/sessions/{id}/goal/{goal}/persistent",tag="tasks",responses((status=204)))]
+pub(crate) async fn enable_session_goal_persistent(
+    State(state): State<GatewayState>,
+    Path((id, goal)): Path<(String, Uuid)>,
+) -> Result<StatusCode> {
+    state
+        .acp
+        .enable_session_goal_persistent(&id, goal)
+        .await
+        .map_err(|_| Error::Conflict("session goal changed"))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(post,path="/api/v1/acp/sessions/{id}/goal/{goal}/stop",tag="tasks",responses((status=204)))]

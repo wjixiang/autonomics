@@ -28,6 +28,7 @@ use crate::proto::*;
         tasks::start_task,
         tasks::session_plan,
         tasks::stop_session_goal,
+        tasks::enable_session_goal_persistent,
         tasks::request_plan,
         tasks::plan_detail,
         tasks::decide_plan,

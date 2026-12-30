@@ -69,6 +69,7 @@ export function RunActivity({ task, run }: { task: Task; run: Run }) {
 export function RunPartBody({ taskId, workspaceId, run, part, inline }: { taskId: string; workspaceId: string; run: Run; part: RunPart; inline?: boolean }) {
   const { t } = useTranslation("work");
   const { task_context: context, result, review } = run;
+  const audit = run.goal?.checks.find(check => check.audit_session_id && review?.reviewer === "session:" + check.audit_session_id)?.audit_session_id;
   switch (part) {
     case "runOutput": {
       const reason = result?.stop_reason;
@@ -85,7 +86,9 @@ export function RunPartBody({ taskId, workspaceId, run, part, inline }: { taskId
     case "paths": return <RunFiles key={run.id} taskId={taskId} workspaceId={workspaceId} runId={run.id}
       sessionId={run.binding?.session_id} turnId={result?.diff_turn_id ?? run.binding?.turn_id} paths={result?.touched_paths ?? []} />;
     case "reviewRecord": return review && <div className="work-panel">
-      <p><b>{t(review.decision === "accept" ? "accepted" : "returned")}</b> · {reviewerName(review.reviewer, t)} <small>{date(review.at)}</small></p>
+      <p><b>{t(audit ? "goalAutoAccepted" : review.decision === "accept" ? "accepted" : "returned")}</b> · {audit
+        ? <button type="button" className="work-link" onClick={() => openAcpSessionTab(audit)}>{t("openAuditBranch")}</button>
+        : reviewerName(review.reviewer, t)} <small>{date(review.at)}</small></p>
       {!!review.source_turn_ids?.length && !!run.turns?.length && <p className="work-note">
         {t("turnEvidence")} · {run.turns.flatMap((turn, i) => review.source_turn_ids?.includes(turn.turn_id) ? [t("turnNumber", { n: i + 1 })] : []).join(" · ")}
       </p>}

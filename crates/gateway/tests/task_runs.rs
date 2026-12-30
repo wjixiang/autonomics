@@ -586,6 +586,59 @@ async fn send(request: reqwest::RequestBuilder, token: &str, expected: StatusCod
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parent_approval_and_child_completion_roll_up_in_either_order() {
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let base = format!("http://{}/api/v1/tasks", daemon.addr);
+    for children_first in [true, false] {
+        let [parent, child, dependent] = std::array::from_fn(|_| Uuid::new_v4());
+        let url = format!("{base}/{parent}");
+        ok(http.put(&url).json(&input)).await;
+        wait(&daemon, &url, "succeeded").await;
+        ok(http.put(format!("{base}/{child}")).json(&json!({
+            "parent_id":parent, "title":"Check the appendix"
+        })))
+        .await;
+        let next = format!("{base}/{dependent}");
+        let blocked = ok(http.put(&next).json(&json!({
+            "project_id":"p", "title":"Publish", "depends_on":[parent]
+        })))
+        .await;
+        assert_eq!(blocked["status"], "blocked");
+        let finish_child = || {
+            http.post(format!("{base}/{child}/actions"))
+                .json(&json!({"version":1,"action":{"kind":"complete"}}))
+        };
+        if children_first {
+            ok(finish_child()).await;
+        }
+        let pending = ok(http.get(&url)).await;
+        assert_eq!(pending["attention"], "review");
+        accept_member(&daemon, &url, &pending).await;
+        if !children_first {
+            let waiting = ok(http.get(&url)).await;
+            assert_eq!(waiting["status"], "in_progress");
+            assert!(waiting["attention"].is_null());
+            assert_eq!(ok(http.get(&next)).await["status"], "blocked");
+            ok(finish_child()).await;
+        }
+        let done = ok(http.get(&url)).await;
+        assert_eq!(done["current"]["review"]["decision"], "accept");
+        assert_eq!(done["progress"], json!({"done":1, "total":1}));
+        assert_eq!(done["status"], "done");
+        assert!(done["attention"].is_null());
+        assert_eq!(ok(http.get(&next)).await["status"], "todo");
+    }
+    // A grouping task has no execution result to approve and still needs confirmation.
+    let root = ok(http.get(format!("{base}/{}", input["parent_id"].as_str().unwrap()))).await;
+    assert_eq!(root["progress"], json!({"done":2, "total":2}));
+    assert_eq!(root["status"], "in_review");
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parent_review_and_handoff_survive_session_deletion() {
     let daemon = start_test_gateway().await;
     let http = Client::new();
@@ -3082,6 +3135,133 @@ async fn execution_mode_plan_uses_the_live_queue_tools_and_project_without_claim
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn persistent_goal_forks_each_turn_and_accepts_only_the_verified_result() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let session = daemon.acp.create_session(serde_json::from_value(json!({
+        "harness_id":input["harness_id"], "workspace_id":input["workspace_id"], "auto_start":false
+    })).unwrap()).await.unwrap().summary.id;
+    let base = format!("http://{}/api/v1", daemon.addr);
+    send(
+        Client::new()
+            .post(format!("{base}/acp/sessions/{session}/prompt"))
+            .json(&json!({"text":"goal-example","goal_project_id":"p",
+            "execution_policy":{"mode":"goal","persistent":true}})),
+        &daemon.token,
+        StatusCode::ACCEPTED,
+    )
+    .await;
+    let work = daemon
+        .acp
+        .get_session(&session)
+        .await
+        .unwrap()
+        .summary
+        .work_context
+        .unwrap();
+    let url = format!("{base}/tasks/{}", work.task_id);
+    let done = await_field(&daemon, &url, "/current/review/decision", "accept").await;
+    let run = &done["current"];
+    assert_eq!(done["status"], "done");
+    assert_eq!(run["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(run["turns"][1]["origin"], "goal_auto");
+    let checks = run["goal"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["verdict"], "continue");
+    assert_eq!(checks[1]["verdict"], "met");
+    assert_ne!(checks[0]["audit_session_id"], checks[1]["audit_session_id"]);
+    for (i, check) in checks.iter().enumerate() {
+        let fork = daemon
+            .acp
+            .get_session(check["audit_session_id"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert!(fork.summary.archived && fork.summary.work_context.is_none());
+        assert_eq!(fork.summary.created_by_agent.as_deref(), Some("goal-audit"));
+        assert_eq!(fork.summary.forked_from.unwrap().session_id, session);
+        assert_eq!(
+            fork.events.iter().filter(|e| e.kind == "turn_end").count(),
+            i + 2
+        );
+        assert_eq!(check["turn_id"], run["turns"][i]["turn_id"]);
+        assert!(fork.events.iter().any(|e| {
+            e.kind == "user_prompt"
+                && e.payload["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("TASK_GOAL_CHECK_V1"))
+        }));
+    }
+    let review = &run["review"];
+    assert_eq!(
+        review["reviewer"],
+        format!(
+            "session:{}",
+            checks[1]["audit_session_id"].as_str().unwrap()
+        )
+    );
+    assert_eq!(review["note"], "verified");
+    assert_eq!(review["source_turn_ids"], json!([checks[1]["turn_id"]]));
+    assert_eq!(review["through_turn_id"], checks[1]["turn_id"]);
+    assert_eq!(review["evidence"], "final-deliverable");
+    assert_eq!(review["evidence_sha256"].as_str().unwrap().len(), 64);
+    let turns = std::fs::read_to_string(daemon.acp.home_dir().join("goal-turns")).unwrap();
+    assert_eq!(turns.lines().count(), 2);
+    assert!(
+        turns
+            .lines()
+            .nth(1)
+            .unwrap()
+            .contains("finish the document")
+    );
+    assert!(!turns.contains("TASK_GOAL_CHECK_V1"));
+    assert!(!daemon.acp.home_dir().join("escaped").exists());
+    daemon.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn persistent_goal_takeover_invalidates_an_inflight_audit() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let url = format!("http://{}/api/v1/tasks/{}", daemon.addr, Uuid::new_v4());
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let t = ok(http
+        .put(&url)
+        .json(&json!({"title":"mode-switch","project_id":"p"})))
+    .await;
+    ok(http.post(format!("{url}/start")).json(&json!({"version":t["version"],
+        "harness_id":input["harness_id"], "execution_policy":{"mode":"goal","done_when":"hold-check"}}))).await;
+    let control = |task: &Value, action: &str| {
+        let run = &task["current"];
+        ok(http.post(format!("{url}/runs/{}/control",run["id"].as_str().unwrap()))
+            .json(&json!({"version":task["version"],"generation":run["goal"]["generation"],"action":action})))
+    };
+    let running = wait(&daemon, &url, "running").await;
+    let armed = control(&running, "enable_persistent").await;
+    assert_eq!(armed["current"]["execution_policy"]["persistent"], true);
+    std::fs::write(daemon.acp.home_dir().join("release"), "").unwrap();
+    let checking = await_field(&daemon, &url, "/current/goal/phase", "checking").await;
+    let stopped = control(&checking, "takeover").await;
+    assert_eq!(stopped["current"]["goal"]["phase"], "stopped");
+    std::fs::write(daemon.acp.home_dir().join("check-release"), "").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let latest = ok(http.get(&url)).await;
+    assert_eq!(latest["current"]["status"], "succeeded");
+    assert!(latest["current"]["review"].is_null());
+    assert_ne!(latest["current"]["execution_policy"]["persistent"], true);
+    assert_eq!(latest["current"]["turns"].as_array().unwrap().len(), 1);
+    daemon.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn project_goal_creates_one_task_on_execution_and_direct_chat_stays_outside() {
     if !std::path::Path::new("/usr/bin/bwrap").exists() {
         return;
@@ -3367,6 +3547,20 @@ async fn execution_mode_standalone_takeover_keeps_current_turn_and_disarms_conti
             .bearer_auth(&daemon.token)
             .send()
     };
+    let enable = http
+        .post(format!("{endpoint}/goal/{id}/persistent"))
+        .bearer_auth(&daemon.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(enable.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        daemon
+            .acp
+            .session_goal_persistent(&session, id.parse().unwrap())
+            .await,
+        Some(true)
+    );
     assert_eq!(stop().await.unwrap().status(), StatusCode::NO_CONTENT);
     assert_eq!(stop().await.unwrap().status(), StatusCode::CONFLICT);
     assert!(daemon.acp.is_active_turn(&session, id).await);
@@ -3591,7 +3785,13 @@ async fn execution_mode_checker_suspends_on_stale_inputs_and_invalid_evidence() 
     if !std::path::Path::new("/usr/bin/bwrap").exists() {
         return;
     }
-    for case in ["bad-evidence", "scope", "pause", "cancel"] {
+    for case in [
+        "bad-evidence",
+        "persistent-bad-evidence",
+        "scope",
+        "pause",
+        "cancel",
+    ] {
         let daemon = start_test_gateway().await;
         let input = fixture(&daemon).await;
         let http = Client::new();
@@ -3603,17 +3803,17 @@ async fn execution_mode_checker_suspends_on_stale_inputs_and_invalid_evidence() 
             .put(&url)
             .json(&json!({"title":"goal-example","parent_id":input["parent_id"]})))
         .await;
-        let done_when = if case == "bad-evidence" {
+        let done_when = if case.ends_with("bad-evidence") {
             case
         } else {
             "hold-check"
         };
         ok(http.post(format!("{url}/start")).json(
             &json!({"harness_id":input["harness_id"],"version":task["version"],
-            "execution_policy":{"mode":"goal","done_when":done_when}}),
+            "execution_policy":{"mode":"goal","done_when":done_when,"persistent":case=="persistent-bad-evidence"}}),
         ))
         .await;
-        if case != "bad-evidence" {
+        if !case.ends_with("bad-evidence") {
             let checking = await_field(&daemon, &url, "/current/goal/phase", "checking").await;
             assert_eq!(checking["status"], "in_progress");
             assert!(checking["attention"].is_null());
@@ -3650,11 +3850,12 @@ async fn execution_mode_checker_suspends_on_stale_inputs_and_invalid_evidence() 
         let run = &result["current"];
         assert_eq!(run["turns"].as_array().unwrap().len(), 1);
         assert!(run["candidate_turn_id"].is_null());
+        assert!(run["review"].is_null());
         if case != "cancel" {
             assert_eq!(
                 run["goal"]["reason"],
                 match case {
-                    "bad-evidence" => "check_failed",
+                    "bad-evidence" | "persistent-bad-evidence" => "check_failed",
                     "scope" => "scope_changed",
                     _ => "user",
                 }
@@ -3700,6 +3901,47 @@ async fn accept_member(daemon: &TestGateway, url: &str, task: &Value) {
     send(Client::new().post(format!("{url}/runs/{run}/review")).json(&json!({
         "version":task["version"],"decision":"accept","evidence":format!("Reviewed {}",task["title"])
     })),&daemon.token,StatusCode::OK).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn persistent_goal_audits_ordered_children_and_summary_within_shared_budget() {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    let daemon = start_test_gateway().await;
+    let input = fixture(&daemon).await;
+    let http = Client::new();
+    let ok = |req| send(req, &daemon.token, StatusCode::OK);
+    let url = |id| format!("http://{}/api/v1/tasks/{id}", daemon.addr);
+    let [root, a, b] = std::array::from_fn(|_| Uuid::new_v4());
+    for (id, parent, rank) in [(root, None, 0), (a, Some(root), 1), (b, Some(root), 2)] {
+        ok(http
+            .put(url(id))
+            .json(&json!({"project_id":"p","parent_id":parent,
+            "ordered":id==b,"sort_order":rank,"title":format!("tree-once {rank}")})))
+        .await;
+    }
+    let mut body = subtree_dispatch(
+        &input,
+        "summarize",
+        3,
+        2,
+        &[(root, true), (a, true), (b, true)],
+    );
+    body["execution_policy"]["persistent"] = json!(true);
+    ok(http.post(format!("{}/dispatch", url(root))).json(&body)).await;
+    for id in [a, b, root] {
+        let done = await_field(&daemon, &url(id), "/current/review/decision", "accept").await;
+        assert_eq!(done["status"], "done");
+        assert_eq!(done["current"]["goal"]["checks"][0]["verdict"], "met");
+        assert_eq!(done["current"]["turns"].as_array().unwrap().len(), 1);
+    }
+    let result = ok(http.get(url(root))).await;
+    assert_eq!(result["progress"]["done"], 2);
+    assert_eq!(result["subtree_goal"]["used_turns"], 3);
+    assert_eq!(result["subtree_goal"]["state"], "finished");
+    daemon.stop().await;
 }
 
 #[cfg(target_os = "linux")]

@@ -174,9 +174,9 @@ pub(crate) struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     archived_by: Option<Uuid>,
     paused: bool,
+    // Explicit completion. Review-based completion is derived by Tree::refresh.
     completed: bool,
-    // An accepted leaf that gained new work needs explicit completion, even if
-    // its last child is later moved or deleted.
+    // An earlier approval cannot cover work added after completion.
     #[serde(default)]
     reopened: bool,
     cancelled: bool,

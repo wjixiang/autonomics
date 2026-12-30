@@ -445,12 +445,14 @@ export type SessionActivitySummary = {
 
 export type SessionGoal = {
   id: string;
+  persistent?: boolean;
   objective?: string | null;
   turns: number;
   max_turns: number;
   deadline: number;
   reason: string | null;
   last_check?: {
+    audit_session_id?: string;
     verdict: "met" | "continue" | "blocked" | "needs_input";
     reason: string;
     next_step: string;
@@ -521,7 +523,7 @@ export type PromptTaskOptions = {
   goal_project_id?: string;
   task_target?: NonNullable<SessionSummary["work_context"]>;
   task_intent?: "discussion" | "revise";
-  execution_policy?: Pick<import("@/features/control-plane").ExecutionPolicy, "mode" | "task_version" | "after_turn" | "plan_revision">;
+  execution_policy?: Pick<import("@/features/control-plane").ExecutionPolicy, "mode" | "persistent" | "task_version" | "after_turn" | "plan_revision">;
 };
 
 export type QueuedPrompt = {

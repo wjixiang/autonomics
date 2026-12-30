@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Circle, CircleCheck, CircleDot, Target } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { SessionDetail, SessionGoal } from "@/features/acp";
+import { openAcpSessionTab, type SessionDetail, type SessionGoal } from "@/features/acp";
 import { parseContextMessage } from "@/features/context";
 import { activeGoal, date, goalTurns, taskStatus, type Run, type Task } from "./model";
 
 type Progress = {
   firstTurn: string;
+  persistent?: boolean;
+  autoAccepted?: boolean;
   taskTitle?: string;
   taskTurns?: Run["turns"];
   objective?: string;
@@ -28,7 +30,7 @@ export function composerGoal(session: SessionDetail, task?: Task): Progress | un
       : check?.verdict === "needs_input" ? "goal_waiting_user"
       : check?.verdict === "blocked" ? "blocked" : "goal_stopped";
     return {
-      firstTurn: live.id, objective: live.objective ?? undefined, turns: live.turns,
+      firstTurn: live.id, objective: live.objective ?? undefined, turns: live.turns, persistent: live.persistent,
       limit: live.max_turns, deadline: live.deadline, status, reason: live.reason, check,
     };
   }
@@ -38,7 +40,8 @@ export function composerGoal(session: SessionDetail, task?: Task): Progress | un
   const policy = run?.execution_policy;
   if (!task || !run || !goal || !policy || run.binding?.session_id !== session.id) return;
   const check = goal.checks.at(-1);
-  const met = run.status === "succeeded" && !run.review
+  const autoAccepted = !!check?.audit_session_id && run.review?.reviewer === "session:" + check.audit_session_id;
+  const met = run.status === "succeeded" && (!run.review || autoAccepted)
     && check?.verdict === "met" && check.turn_id === run.binding.turn_id;
   if (!activeGoal(task) && !met) return;
   const first = run.turns?.[goal.start_turn ?? 0];
@@ -47,7 +50,8 @@ export function composerGoal(session: SessionDetail, task?: Task): Progress | un
     firstTurn: first?.turn_id ?? run.binding.turn_id, taskTurns: run.turns, taskTitle: task.title,
     objective: policy.objective || task.title, criteria: policy.done_when,
     turns: goalTurns(run), limit: policy.limits.max_turns + goal.extra_turns,
-    deadline: goal.deadline, status: met ? "in_review" : status, reason: goal.reason, check,
+    persistent: policy.persistent, autoAccepted,
+    deadline: goal.deadline, status: autoAccepted ? "succeeded" : met ? "in_review" : status, reason: goal.reason, check,
   };
 }
 
@@ -116,7 +120,8 @@ export function ComposerGoal({ progress, session }: { progress: Progress; sessio
   const focus = current?.content.trim() || (next && t("goalNextStep") + " · " + next)
     || (task && task !== objective ? objective : undefined);
   const note = reason && reason !== check?.reason ? t("reason." + reason, { defaultValue: reason }) : reason;
-  const action = status === "goal_checking" ? t("goalCheckingEvidence")
+  const action = progress.autoAccepted ? t("goalAutoAccepted") + " · " + check?.reason
+    : status === "goal_checking" ? t(progress.persistent ? "goalAuditing" : "goalCheckingEvidence")
     : status === "permission" || status === "question" ? focus
     : status === "running" ? focus || t("goalWorking")
     : note || check?.next_step || check?.reason;
@@ -174,6 +179,7 @@ export function ComposerGoal({ progress, session }: { progress: Progress; sessio
         <p>{check.reason}</p>
         {check.unmet.map((item, i) => <p key={i}>{t("goalUnmet")} · {item}</p>)}
         {check.next_step && <p>{t("goalNextStep")} · {check.next_step}</p>}
+        {check.audit_session_id && <button type="button" className="work-link" onClick={() => openAcpSessionTab(check.audit_session_id!)}>{t("openAuditBranch")}</button>}
       </div>}
       {!!progress.deadline && <p className="text-muted-foreground">{t("goalDeadline")} · {date(progress.deadline)}</p>}
     </div>}

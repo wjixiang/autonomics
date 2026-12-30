@@ -5,9 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { gatewayRequest, newGatewayRequestId } from "@/gateway";
-import { useAcpSelector, type SessionDetail } from "@/features/acp";
+import { openAcpSessionTab, useAcpSelector, type SessionDetail } from "@/features/acp";
 import { activeGoal, date, goalTurns, pendingPlan, taskStatus, type Task, type ExecutionPolicy } from "./model";
 import { useTaskWriter, useWorkSnapshot } from "./work-snapshot";
 import { ReportBody } from "./work-report";
@@ -41,6 +42,18 @@ export function ModeSelector({ value, onChange, disabled, allowPlan = true }: {
   </div>;
 }
 
+function PersistentSwitch({ checked, onChange, disabled, standalone }: {
+  checked: boolean; onChange: (value: boolean) => void; disabled?: boolean; standalone?: boolean;
+}) {
+  const { t } = useTranslation("work");
+  return <label data-composer-popover="" data-work-mode="goal" title={t(standalone ? "persistentSessionHint" : "persistentGoalHint")}
+    className="inline-flex h-7 w-fit shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs hover:bg-current/10">
+    <Switch size="sm" checked={checked} disabled={disabled} onCheckedChange={onChange}
+      className="after:inset-x-0 data-checked:bg-current" data-testid="goal-persistent" aria-label={t("persistentGoal")} />
+    <span className="@max-[18rem]/toolbar:sr-only">{t("persistentGoal")}</span>
+  </label>;
+}
+
 export function GoalFields({ value, onChange, grouped }: { value: ExecutionPolicy; onChange: (p: ExecutionPolicy) => void; grouped?: boolean }) {
   const { t } = useTranslation("work");
   const [paths, setPaths] = useState(value.required_paths.join("\n"));
@@ -56,6 +69,10 @@ export function GoalFields({ value, onChange, grouped }: { value: ExecutionPolic
       onChange={e => onChange({ ...value, objective: e.target.value })} /></label>
     <label>{t(grouped ? "subtree.criteria" : "goalCriteria")}<Textarea name="done_when" required rows={grouped ? 2 : 3} maxLength={2000}
       placeholder={t("goalCriteriaHint")} value={value.done_when} onChange={e => onChange({ ...value, done_when: e.target.value })} /></label>
+    <div className="flex items-center gap-2">
+      <PersistentSwitch checked={!!value.persistent} onChange={checked => onChange({ ...value, persistent: checked || undefined })} />
+      <p className="work-note">{t("persistentGoalHint")}</p>
+    </div>
     {grouped ? <details><summary>{t("subtree.local", { turns: value.limits.max_turns, minutes: value.limits.window_minutes })}</summary>{limits}</details> : limits}
     {!grouped && <details><summary>{t("goalPaths")}</summary>
       <Textarea rows={2} value={paths} placeholder={t("goalPathsHint")} onChange={e => {
@@ -63,7 +80,7 @@ export function GoalFields({ value, onChange, grouped }: { value: ExecutionPolic
         onChange({ ...value, required_paths: e.target.value.split("\n").map(p => p.trim()).filter(Boolean) });
       }} />
     </details>}
-    {!grouped && <p className="work-note">{t("goalHint")}</p>}
+    {!grouped && !value.persistent && <p className="work-note">{t("goalHint")}</p>}
   </div>;
 }
 
@@ -93,6 +110,16 @@ export function useComposerModes({ scope, task, session, projectId, onError }: {
   const active = task && run?.binding?.session_id === session.id && activeGoal(task);
   const live = session.session_goal;
   const driving = live && !live.reason;
+  // An unbound draft may acquire its first task. Never carry auto-approval
+  // across a subsequent task switch, attempt change or completed Goal.
+  const [armed, setArmed] = useState<{ session: string; scope?: string }>();
+  const draft = armed?.session === session.id && (!armed.scope || armed.scope === scope);
+  const persistent = active ? !!run?.execution_policy?.persistent : driving ? !!live.persistent : draft;
+  useEffect(() => {
+    if (!armed) return;
+    if (active || driving || !draft) setArmed(undefined);
+    else if (!armed.scope && session.work_context) setArmed({ ...armed, scope });
+  }, [scope, active, driving, armed, draft, session.work_context]);
   const selected = choice?.scope === scope && (choice.mode !== "goal" || !plan || plan.revision === choice.revision)
     ? choice.mode : undefined;
   const mode = selected ?? (plan ? "plan" : session.work_context || driving ? "goal" : "direct");
@@ -100,16 +127,34 @@ export function useComposerModes({ scope, task, session, projectId, onError }: {
   const progress = mode === "goal" && composerGoal(session, task);
   const goalProgress = progress && <ComposerGoal key={progress.firstTurn} progress={progress} session={session} />;
   const label = t("modes." + mode);
+  const controlSession = (action: "persistent" | "stop") =>
+    write("POST", "/acp/sessions/" + encodeURIComponent(session.id) + "/goal/" + live!.id + "/" + action, {});
+  const setPersistent = async (value: boolean) => {
+    if (writing) return;
+    try {
+      if (active && task && run?.goal) {
+        await write("POST", "/tasks/" + task.id + "/runs/" + run.id + "/control",
+          { version: task.version, generation: run.goal.generation, action: value ? "enable_persistent" : "takeover" });
+      } else if (driving) {
+        await controlSession(value ? "persistent" : "stop");
+      } else {
+        setArmed(value ? { session: session.id, scope: session.work_context ? scope : undefined } : undefined);
+      }
+    } catch (cause) { onError(cause); }
+  };
+  const persistentControl = <PersistentSwitch checked={persistent} onChange={value => void setPersistent(value)}
+    disabled={writing} standalone={!projectId && !session.work_context} />;
   const select = async (next: ExecutionMode | null) => {
     if (!next || writing) return;
     try {
       if (next !== "goal" && driving) {
-        await write("POST", "/acp/sessions/" + encodeURIComponent(session.id) + "/goal/" + live.id + "/stop", {});
+        await controlSession("stop");
       }
       if (next !== "goal" && task && active && run?.goal) {
         await write("POST", "/tasks/" + task.id + "/runs/" + run.id + "/control",
           { version: task.version, generation: run.goal.generation, action: "takeover" });
       }
+      if (next !== "goal") setArmed(undefined);
       setChoice({ scope, mode: next, revision: plan?.revision });
     } catch (cause) { onError(cause); }
   };
@@ -123,7 +168,8 @@ export function useComposerModes({ scope, task, session, projectId, onError }: {
   const placeholder = mode === "plan" ? t("composerPlanPrompt")
     : mode === "goal" ? t(projectId && !session.work_context ? "composerNewTaskPrompt" : "composerGoalPrompt") : undefined;
   const adopting = mode === "goal" && plan?.status === "draft";
-  const hint = adopting ? t("composerUsePlan", { revision: plan.revision }) : undefined;
+  const hint = adopting ? t("composerUsePlan", { revision: plan.revision })
+    : mode === "goal" && draft && (session.work_context || projectId) ? t("persistentApproval") : undefined;
   const trigger = <Select<ExecutionMode> value={mode} onValueChange={value => void select(value)} disabled={writing} modal={false}>
     <SelectTrigger size="sm" data-testid="composer-execution" data-composer-popover="" data-work-mode={mode}
       aria-label={t("executionModes") + " · " + label} title={t("executionModes") + " · " + label}
@@ -139,7 +185,7 @@ export function useComposerModes({ scope, task, session, projectId, onError }: {
       })}
     </SelectContent>
   </Select>;
-  return { mode, trigger, placeholder, hint, goalProgress, writing, prepare, select };
+  return { mode, trigger, persistent, persistentControl, placeholder, hint, goalProgress, writing, prepare, select };
 }
 
 type PlanDetail = { markdown: string; instruction: string; materials: string };
@@ -304,7 +350,7 @@ function GoalPanel({ task, post }: { task: Task; post: Post }) {
   });
   return <>
     <div className="grid gap-2 rounded-lg border bg-muted/20 p-3 text-sm">
-      <strong><span data-work-mode="goal">{t("modes.goal")}</span> · {goalTurns(run)}/{policy.limits.max_turns + goal.extra_turns} · {t("status." + taskStatus(task))}</strong>
+      <strong><span data-work-mode="goal">{t("modes.goal")}{policy.persistent && " · " + t("persistentGoal")}</span> · {goalTurns(run)}/{policy.limits.max_turns + goal.extra_turns} · {t("status." + taskStatus(task))}</strong>
       <p>{policy.done_when}</p>
       {!!goal.deadline && <small className="text-muted-foreground">{t("goalDeadline")} · {date(goal.deadline)}</small>}
       {goal.reason && goal.phase !== "waiting_user" && <p role="status" className="text-amber-600 dark:text-amber-400">{t("reason." + goal.reason, { defaultValue: goal.reason })}</p>}
@@ -314,6 +360,7 @@ function GoalPanel({ task, post }: { task: Task; post: Post }) {
       <p className="text-sm">{check.reason}</p>
       {check.evidence && <blockquote className="work-note whitespace-pre-wrap">{check.evidence}</blockquote>}
       {check.next_step && <p className="work-note">{check.next_step}</p>}
+      {check.audit_session_id && <button type="button" className="work-link" onClick={() => openAcpSessionTab(check.audit_session_id!)}>{t("openAuditBranch")}</button>}
     </details>)}
     {(activeGoal(task) || recheck) && <>
       {(waiting || recheck) && <>

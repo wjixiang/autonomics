@@ -698,7 +698,7 @@ export function AcpSessionBody({
         task_intent: discussion ? "discussion" : revising ? "revise" : undefined,
         plan_only: modes.mode === "plan" || undefined,
         execution_policy: goal && !discussion ? {
-          mode: "goal", task_version: task?.version,
+          mode: "goal", persistent: modes.persistent || undefined, task_version: task?.version,
           plan_revision: adopting && task?.plan?.status === "approved" ? task.plan.revision : undefined,
           after_turn: run && ["running", "dispatching"].includes(run.status) ? run.binding?.turn_id : undefined,
         } : undefined,
@@ -946,6 +946,7 @@ export function AcpSessionBody({
           <span aria-hidden="true" className="h-3.5 w-px bg-current/25" />
           {taskControl}
         </>}
+        {goal && !discussion && modes.persistentControl}
       </div>}
       sendDisabled={binding || modes.writing}
       placeholder={discussion ? workText("turnDiscussionHint") : modes.placeholder}

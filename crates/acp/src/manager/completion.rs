@@ -1,11 +1,17 @@
-//! Private ACP processes shared by one-shot generation and side questions.
-//! No session row, event log, workspace context or gateway MCP registration.
+//! Private ACP processes for text generation and isolated Goal audit forks.
+//! Only the audit path records a transcript. None register gateway MCP.
 use super::*;
 use crate::CompletionResponse;
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PROMPT_BYTES: usize = 512 * 1024;
 const MAX_ANSWER_BYTES: usize = 128 * 1024;
+
+enum TextSession<'a> {
+    Fresh,
+    Isolated,
+    NativeAudit(&'a StoredSessionRow),
+}
 
 impl AcpManager {
     /// Never silently route a prompt to another provider if a specific ID is stale.
@@ -69,7 +75,7 @@ impl AcpManager {
         }
         tokio::time::timeout(
             Duration::from_secs(150),
-            self.text_process(&harness, prompt, |_| {}, true),
+            self.text_process(&harness, prompt, |_| {}, TextSession::Isolated),
         )
         .await
         .map_err(|_| AcpError::Timeout("isolated completion timed out".into()))?
@@ -81,7 +87,96 @@ impl AcpManager {
         prompt: &str,
         on_chunk: impl FnMut(String) + Send,
     ) -> Result<CompletionResponse> {
-        self.text_process(harness, prompt, on_chunk, false).await
+        self.text_process(harness, prompt, on_chunk, TextSession::Fresh)
+            .await
+    }
+
+    /// Fork exactly the completed executor turn. Run the review in a separate
+    /// sandbox and publish it already archived, without starting a live chat.
+    pub async fn audit_goal_fork(
+        self: &Arc<Self>,
+        session: &str,
+        turn: uuid::Uuid,
+        harness_id: &str,
+        prompt: &str,
+    ) -> Result<(String, CompletionResponse)> {
+        let source = self
+            .storage
+            .get_session(session)
+            .await?
+            .ok_or_else(|| AcpError::NotFound(session.into()))?;
+        if source.harness_id != harness_id
+            || source.archived
+            || source.citation_verification
+            || source.experience_distillation
+            || source.created_by_agent.as_deref() == Some("goal-audit")
+        {
+            return Err(AcpError::Conflict("goal audit source changed".into()));
+        }
+        let harness = self.get_harness(harness_id).await?;
+        if !harness.enabled || prompt.trim().is_empty() || prompt.len() > MAX_PROMPT_BYTES {
+            return Err(AcpError::InvalidConfig("invalid goal audit request".into()));
+        }
+        let req = ForkSessionRequest {
+            through_turn_id: Some(turn.to_string()),
+            title: Some(format!("[Goal audit] {}", source.title)),
+            ..Default::default()
+        };
+        let (mut fork, mut events) = self.prepare_fork(source, req, None).await?;
+        let boundary = fork
+            .forked_from_event_seq
+            .ok_or_else(|| AcpError::Protocol("missing audit boundary".into()))?;
+        let portable;
+        let (wire, mode) = if fork.fork_kind == Some(SessionForkKind::Native) {
+            (prompt, TextSession::NativeAudit(&fork))
+        } else {
+            let history = build_portable_fork_context(&events, boundary)
+                .ok_or_else(|| AcpError::Conflict("missing audit history".into()))?;
+            portable = format!("{history}\n\n{prompt}");
+            (portable.as_str(), TextSession::Isolated)
+        };
+        let response = tokio::time::timeout(
+            Duration::from_secs(150),
+            self.text_process(&harness, wire, |_| {}, mode),
+        )
+        .await
+        .map_err(|_| AcpError::Timeout("goal audit timed out".into()))??;
+
+        fork.archived = true;
+        fork.distillation_opt_out = true;
+        fork.created_by_agent = Some("goal-audit".into());
+        fork.permission_mode = PermissionMode::Ask;
+        fork.attach_mcp = false;
+        fork.mcp_resume_cursor = None;
+        fork.skill_guidance = false;
+        fork.standing_instructions = None;
+        fork.updated_at = now_ms();
+        let audit_turn = uuid::Uuid::new_v4().to_string();
+        for (kind, payload) in [
+            ("user_prompt", json!({"text":prompt,"skip_task":true})),
+            ("assistant_message", json!({"text":response.text})),
+            ("turn_end", json!({"stop_reason":response.stop_reason})),
+        ] {
+            events.push(crate::StoredSessionEvent {
+                seq: events.last().map_or(boundary, |e| e.seq) + 1,
+                session_id: fork.id.clone(),
+                turn_id: Some(audit_turn.clone()),
+                kind: kind.into(),
+                payload,
+                created_at: if kind == "user_prompt" {
+                    fork.created_at
+                } else {
+                    fork.updated_at
+                },
+            });
+        }
+        self.storage
+            .insert_session_with_events(&fork, &events)
+            .await?;
+        let id = fork.id.clone();
+        let session = self.build_summary(fork, None).await;
+        self.emit(AcpGatewayEvent::SessionCreated { session });
+        Ok((id, response))
     }
 
     async fn text_process(
@@ -89,7 +184,7 @@ impl AcpManager {
         harness: &HarnessConfig,
         prompt: &str,
         mut on_chunk: impl FnMut(String) + Send,
-        isolated: bool,
+        mode: TextSession<'_>,
     ) -> Result<CompletionResponse> {
         let prompt = escape_context_commands(harness.preset.as_deref(), prompt);
 
@@ -97,7 +192,7 @@ impl AcpManager {
         let mut input = harness_to_input(harness);
         self.runners.ensure(&input).await?;
         self.runners.prepare(&mut input)?;
-        if isolated {
+        if !matches!(mode, TextSession::Fresh) {
             isolate_task_process(&mut input, cwd.path())?;
         }
         let (process, channels) = AcpProcess::spawn(&input, cwd.path(), None)?;
@@ -126,7 +221,15 @@ impl AcpManager {
         let mut external_id = None;
         let mut supports_close = false;
         let answer = async {
-            let (id, close) = open_text_session(&process, harness, cwd.path()).await?;
+            let fork = match mode {
+                TextSession::NativeAudit(fork) => Some(fork),
+                _ => None,
+            };
+            let (id, close) = open_text_session(&process, harness, cwd.path(), fork).await?;
+            // session/load may replay the entire executor transcript.
+            if fork.is_some() {
+                while notifications.try_recv().is_ok() {}
+            }
             supports_close = close;
             let id = external_id.insert(id);
             let call = process.rpc.call(
@@ -269,6 +372,7 @@ async fn open_text_session(
     process: &AcpProcess,
     harness: &HarnessConfig,
     cwd: &Path,
+    fork: Option<&StoredSessionRow>,
 ) -> Result<(String, bool)> {
     let init = process
         .rpc
@@ -291,14 +395,30 @@ async fn open_text_session(
             .await?;
     }
 
-    let params = json!({ "cwd": cwd, "mcpServers": [] });
+    let (method, params) = if let Some(fork) = fork {
+        let method = if init.capabilities.resume_session {
+            "session/resume"
+        } else if init.capabilities.load_session {
+            "session/load"
+        } else {
+            return Err(AcpError::Protocol(
+                "cannot load the native audit fork".into(),
+            ));
+        };
+        (
+            method,
+            json!({"sessionId":fork.external_session_id,"cwd":fork.cwd,"mcpServers":[]}),
+        )
+    } else {
+        ("session/new", json!({ "cwd": cwd, "mcpServers": [] }))
+    };
     let setup = match process
         .rpc
-        .call("session/new", params.clone(), Some(SETUP_TIMEOUT))
+        .call(method, params.clone(), Some(SETUP_TIMEOUT))
         .await
     {
         Err(err) if configured_auth.is_none() && is_auth_required_error(&err) => {
-            let method = harness
+            let auth_method = harness
                 .auth_method
                 .clone()
                 .or_else(|| {
@@ -313,21 +433,27 @@ async fn open_text_session(
                 .rpc
                 .call(
                     "authenticate",
-                    json!({ "methodId": method }),
+                    json!({ "methodId": auth_method }),
                     Some(SETUP_TIMEOUT),
                 )
                 .await?;
             process
                 .rpc
-                .call("session/new", params, Some(SETUP_TIMEOUT))
+                .call(method, params, Some(SETUP_TIMEOUT))
                 .await?
         }
         result => result?,
     };
     let setup = parse_session_setup(&setup);
-    let id = setup.session_id.ok_or_else(|| {
-        AcpError::Protocol("harness returned no sessionId for the text completion".into())
-    })?;
+    let id = setup
+        .session_id
+        .or_else(|| fork.and_then(|f| f.external_session_id.clone()))
+        .ok_or_else(|| {
+            AcpError::Protocol("harness returned no sessionId for the text completion".into())
+        })?;
+    if fork.is_some_and(|f| f.external_session_id.as_ref() != Some(&id)) {
+        return Err(AcpError::Protocol("audit fork session changed".into()));
+    }
     let permission_write = resolve_permission_wire_write(
         harness.preset.as_deref(),
         PermissionMode::Ask,

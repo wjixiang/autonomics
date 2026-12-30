@@ -992,6 +992,7 @@ try {
     const body = route.request().postDataJSON();
     assert.equal(body.scope, "subtree");
     assert.equal(body.execution_policy.mode, "goal");
+    assert.equal(body.execution_policy.persistent, true);
     assert.deepEqual(body.subtree_goal, { parent_mode: "summarize", max_turns: 8, max_parallel: 2, window_minutes: 60 });
     const members = groupNodes.map((node, i) => {
       assert.ok(body.tasks[node.id].harness_id);
@@ -1026,6 +1027,8 @@ try {
   await button(list, "派发「" + groupRoot.title + "」").click();
   await dialog.getByTestId("mode-goal").click();
   assert.equal(await dialog.locator("[name=target-goal-tree]").count(), 0);
+  assert.equal(await dialog.getByTestId("goal-persistent").isChecked(), false);
+  await dialog.getByTestId("goal-persistent").click();
   assert.equal(await dialog.locator("[name=parent_mode]").inputValue(), "rollup");
   await dialog.locator("[name=parent_mode]").selectOption("summarize");
   await dialog.locator("[name=target-goal-tree]").waitFor();
