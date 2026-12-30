@@ -124,5 +124,13 @@ export default defineConfig({
   build: {
     target: "es2022",
     manifest: true,
+    rolldownOptions: {
+      output: {
+        // Extensionless PDF font licenses must survive Windows extraction.
+        assetFileNames: ({ names }) => names.some(name => path.extname(name))
+          ? "assets/[name]-[hash][extname]"
+          : "assets/[name]-[hash].txt",
+      },
+    },
   },
 });
